@@ -9,7 +9,7 @@ namespace Lingmu.World
     [CreateAssetMenu(menuName = "Lingmu/Model Library")]
     public class ModelLibrary : ScriptableObject
     {
-        [System.Serializable] public class Entry { public string key; public GameObject model; public RuntimeAnimatorController animator; public float yaw; }   // yaw: turn so the model faces +Z
+        [System.Serializable] public class Entry { public string key; public GameObject model; public RuntimeAnimatorController animator; public float yaw; public Texture2D eyesClosed; }   // yaw: turn so the model faces +Z; eyesClosed: texture for blinking
         public List<Entry> entries = new List<Entry>();
 
         static ModelLibrary lib;
@@ -34,6 +34,8 @@ namespace Lingmu.World
             Foliage.Apply(g, Foliage.KindOf(key));   // trees and bushes sway in the wind
             if (key.StartsWith("pet_") && e.animator) SpringBones.Add(g);   // ears, tails and fur swing after the body (Tripo rigs)
             if (key.StartsWith("pet_") || key == "hero") Toon.Apply(g, key);  // painted-film shading: three tones, warm outline
+            if (e.eyesClosed) Blink.Add(g, e.eyesClosed);   // after the toon materials: blinking swaps copies of them
+            if (e.animator && (key.StartsWith("pet_") || key.StartsWith("npc_") || key == "hero" || key == "player")) ContactShadow.Add(g);   // soft darkening where it stands
             return g;
         }
 

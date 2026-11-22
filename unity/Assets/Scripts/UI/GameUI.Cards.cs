@@ -235,7 +235,7 @@ namespace Lingmu.UI
         {
             if (celebration) Destroy(celebration.gameObject);
             celebration = Rect("celebration", transform).Fill();
-            var dimC = celebration.gameObject.AddComponent<Image>(); dimC.color = new Color(0.08f, 0.05f, 0.03f, 0.8f);
+            var dimC = celebration.gameObject.AddComponent<Image>(); dimC.color = new Color(0.12f, 0.08f, 0.05f, 0.5f);
             var rays = Rect("rays", celebration).Place(new Vector2(0.5f, 0.56f), new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(900, 900)).gameObject.AddComponent<Image>();
             rays.sprite = Rays; rays.color = new Color(1, 0.9f, 0.6f, 0.55f); rays.raycastTarget = false;
             UiMotion.Add(rays, UiMotion.Kind.Spin, 10);

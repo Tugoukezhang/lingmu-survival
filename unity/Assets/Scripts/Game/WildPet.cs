@@ -19,6 +19,8 @@ namespace Lingmu.Game
         public float cooldown;                       // no encounter before this time
         Vector3 home, target;
         float modeUntil, wanderAt, phase, baseY;
+        Blink blink;
+        string fidget;   // the little action it is doing while standing (happy / eat / sleep), or null
         Animator anim;
         WorldTag tag;
         ExpeditionArea area;
@@ -32,6 +34,7 @@ namespace Lingmu.Game
             var g = ModelLibrary.Place("pet_" + sp, transform, at, h, true, 0);
             model = g.transform; baseY = model.localPosition.y;
             anim = g.GetComponentInChildren<Animator>();
+            blink = g.GetComponent<Blink>();
             var data = GameData.Species(sp);
             tag = WorldTag.Create(transform, $"Lv.{lv}", h + 0.32f, ElementColor(data.element));
             cooldown = Time.time + 3f;   // 3 seconds of peace after arriving
@@ -77,6 +80,14 @@ namespace Lingmu.Game
             HopAway();
         }
 
+        void EndFidget()
+        {
+            if (fidget == null) return;
+            if (fidget == "sleep" && anim) anim.CrossFadeInFixedTime("Move", 0.3f, 0);   // the nap loops; the others go back by themselves
+            if (blink) blink.Hold = false;
+            fidget = null;
+        }
+
         void Update()
         {
             var session = GameSession.I;
@@ -101,7 +112,18 @@ namespace Lingmu.Game
                 }
                 else if (mode == "calm" && Time.time > wanderAt)
                 {
-                    for (int k = 0; k < 6; k++)
+                    EndFidget();
+                    // now and then a little something instead of wandering: a happy bounce, a snack, or a nap with the eyes shut
+                    // (owner 11-22: pets should feel alive; Pokémon Legends' wild Pokémon keep doing small things)
+                    float roll = Random.value;
+                    string act = roll < 0.06f ? "sleep" : roll < 0.2f ? "eat" : roll < 0.34f ? "happy" : null;
+                    if (act != null && anim && PetClips.Play(anim, act, 0.25f))
+                    {
+                        fidget = act; target = transform.position;
+                        if (act == "sleep" && blink) blink.Hold = true;
+                        wanderAt = Time.time + (act == "sleep" ? 7 + Random.value * 5 : 2.2f + Random.value * 1.5f);
+                    }
+                    else for (int k = 0; k < 6; k++)
                     {
                         var t = home + new Vector3((Random.value - 0.5f) * 140, 0, (Random.value - 0.5f) * 100) / GameSession.PxPerMeter;
                         if (area.Walkable(t)) { target = t; break; }
@@ -109,6 +131,7 @@ namespace Lingmu.Game
                     wanderAt = Time.time + 2.5f + Random.value * 3.5f;
                 }
             }
+            if (fidget != null && (mode != "calm" || meter > 0.3f)) EndFidget();   // startled or noticed: wake up
             var to = target - transform.position; to.y = 0;
             float dist = to.magnitude;
             float speed = (mode == "flee" ? 120 : mode == "charge" ? 95 : 36) / GameSession.PxPerMeter;

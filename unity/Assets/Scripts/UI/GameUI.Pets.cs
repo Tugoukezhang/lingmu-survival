@@ -93,7 +93,11 @@ namespace Lingmu.UI
 
             // header: art, name, element, nature, stars, exp and affection bars
             var well = Panel(info, "well", Hex("f6efe0"), FlatCircle, false).rectTransform.Place(new Vector2(0, 1), new Vector2(0, 1), new Vector2(18, -14), new Vector2(226, 226));
-            Art(well, PetSprite(pet), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(212, 212));
+            // the live 3D pet standing in the well, a little taller than it so the head can rise above the rim: drag to turn
+            // it round, tap for a happy hop. Looks without a model (evolved, human form) keep the painted art.
+            var stage = PetStage.Create(well, "pet3d"); stage.Turnable = true;
+            ((RectTransform)stage.transform).Place(new Vector2(0.5f, 0), new Vector2(0.5f, 0), new Vector2(0, -6), new Vector2(300, 320));
+            if (!stage.Show(PetStage.KeyFor(pet.species, pet.evolved, pet.form), -22)) { Destroy(stage.gameObject); Art(well, PetSprite(pet), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(212, 212)); }
             var name = Label(info, $"{PetMath.DisplayName(pet)}  <size=32>Lv.{pet.level}</size>", FsTitle + 4, WoodDark, true, TextAlignmentOptions.Left);
             name.rectTransform.Place(new Vector2(0, 1), new Vector2(0, 1), new Vector2(266, -12), new Vector2(740, 64));
             KitImage(info, ElementBadge(sp.element), 48).rectTransform.Place(new Vector2(0, 1), new Vector2(0, 1), new Vector2(266, -78), new Vector2(48, 48));

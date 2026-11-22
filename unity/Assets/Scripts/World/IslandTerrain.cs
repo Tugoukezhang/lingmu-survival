@@ -254,6 +254,7 @@ namespace Lingmu.World
             return grassMap[y * gw + x];
         }
         public int Cols => S?.cols ?? 0;
+        public Texture2D Ground => ground;   // the painted ground (GrassField tints the grass with it)
         public int Rows => S?.rows ?? 0;
         public Vector2? Meadow => S?.meadow;
 

@@ -157,7 +157,10 @@ public class HomeIslandPlayTests
         }
         cam.yaw = 0; cam.distance = 4.6f; cam.pitch = 0.12f; GameSession.I.player.position += new Vector3(0, 0, -6); cam.Snap();
         cam.transform.position = basePos + new Vector3(2.25f, 1.1f, -3.6f); cam.transform.LookAt(basePos + new Vector3(2.25f, 0.4f, 0));
-        cam.enabled = false; yield return new WaitForSeconds(0.6f); Shot("pets_lineup"); cam.enabled = true;
+        cam.enabled = false; yield return new WaitForSeconds(0.6f); Shot("pets_lineup");
+        // blinking (tools/eyes/make_blink.py): every pet has its closed-eye texture; held shut for the picture
+        foreach (var pg in lineup) { var bl = pg.GetComponent<Blink>(); Assert.IsNotNull(bl, "会眨眼 " + pg.name); bl.Hold = true; }
+        yield return null; Shot("pets_blink"); cam.enabled = true;
         GameSession.I.player.position += new Vector3(0, 0, 6);
         foreach (var pg in lineup) Object.Destroy(pg);
         cam.distance = 6.875f;
@@ -256,7 +259,8 @@ public class HomeIslandPlayTests
         ui.Open("craft"); yield return null; Shot("craft"); ui.Close();
         // partner panel: the three tabs, learning from a skill book, the dex
         s.S.inventory.Add(new ItemStack("item_book_puff", 1));
-        ui.OpenParty("care"); yield return null; Shot("party");
+        ui.OpenParty("care"); yield return new WaitForSeconds(0.3f); Shot("party");
+        Assert.IsTrue(Object.FindObjectsByType<Lingmu.UI.PetStage>(FindObjectsSortMode.None).Any(x => x.Image && x.Image.enabled), "伙伴面板：3D 宠物");
         ui.OpenParty("skills"); yield return null; Shot("party_skills");
         var lead = s.S.Pet(s.S.party[0]); int known = lead.skills.Count;
         s.LearnSkill(lead.uid, "item_book_puff", known);
@@ -316,10 +320,12 @@ public class HomeIslandPlayTests
         yield return new WaitForSeconds(0.5f);
         Shot("battle");
         Assert.IsTrue(s.Clock.Paused, "对战中时间暂停");
+        Assert.IsTrue(Object.FindObjectsByType<Lingmu.UI.PetStage>(FindObjectsSortMode.None).Count(x => x.Image && x.Image.enabled) >= 1, "对战：3D 宠物");
+        bool shotHit = false;
         for (int i = 0; i < 60 && s.Battle != null; i++)
         {
             var auto = Object.FindObjectsByType<Button>(FindObjectsSortMode.None).FirstOrDefault(x => x.name == "button 自动" && x.isActiveAndEnabled && x.interactable);
-            if (auto) auto.onClick.Invoke();
+            if (auto) { auto.onClick.Invoke(); if (!shotHit) { shotHit = true; yield return new WaitForSeconds(0.35f); Shot("battle_attack"); } }
             else
             {
                 var sw = Object.FindObjectsByType<Button>(FindObjectsSortMode.None).FirstOrDefault(x => x.transform.parent && x.transform.parent.name == "grid" && x.interactable);

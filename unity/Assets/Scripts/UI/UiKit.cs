@@ -21,6 +21,9 @@ namespace Lingmu.UI
 
         public static Color Hex(string h, float a = 1) { ColorUtility.TryParseHtmlString("#" + h, out var c); c.a = a; return c; }
         // 暖云手绘 palette (docs/参考资料/界面零件总览_v3.jpg)
+        // HUD cards over the island: cream a little see-through, flat (no cocoa outline, no drop shadow), so they sit on the
+        // scene like the owner's reference HUD instead of framing it (owner 11-22: too heavy)
+        public static readonly Color HudGlass = new Color(0.984f, 0.961f, 0.902f, 0.86f);
         public static readonly Color WoodDark = Hex("5a3f32"), WoodMid = Hex("8d6a52"), Cream = Hex("fbf5e6"), CreamDark = Hex("e9dfcc"),
             Grass = Hex("93b26f"), GrassDark = Hex("6f8f4e"), Yellow = Hex("f2c35b"), Ink = Hex("5a4030"), Red = Hex("e2674f"), Orange = Hex("eba25a"), Sky = Hex("9cc3d5");
         public static readonly Color Edge = Hex("6b4f3f");

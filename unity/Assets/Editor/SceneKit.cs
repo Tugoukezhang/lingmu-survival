@@ -356,6 +356,10 @@ public static class SceneKit
         ("tool_can", Props + "T04_can", false), ("tool_net", Props + "T05_net", false),
     };
 
+    // the closed-eye copy of a model's texture, if tools/eyes/make_blink.py made one (World/Blink.cs)
+    static Texture2D EyesClosed(string folder) => AssetDatabase.FindAssets("t:Texture2D", new[] { folder }).Select(AssetDatabase.GUIDToAssetPath)
+        .Where(p => p.Contains("_eyes_closed")).Select(AssetDatabase.LoadAssetAtPath<Texture2D>).FirstOrDefault();
+
     // models that came out of the Tripo website facing −Z (the shark and the star bear remade from three views, 11-22)
     static readonly HashSet<string> TurnAround = new HashSet<string> { "pet_shark", "pet_starbear" };
 
@@ -373,7 +377,7 @@ public static class SceneKit
         {
             var model = Asset(folder);
             if (!model) { Debug.LogWarning("[Lingmu] library: missing " + folder); continue; }
-            lib.entries.Add(new ModelLibrary.Entry { key = key, model = model, animator = animated ? Locomotion(folder) : null, yaw = TurnAround.Contains(key) ? 180 : 0 });
+            lib.entries.Add(new ModelLibrary.Entry { key = key, model = model, animator = animated ? Locomotion(folder) : null, yaw = TurnAround.Contains(key) ? 180 : 0, eyesClosed = EyesClosed(folder) });
         }
         EditorUtility.SetDirty(lib);
         AssetDatabase.SaveAssets();

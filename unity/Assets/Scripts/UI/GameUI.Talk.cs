@@ -6,6 +6,7 @@ using System.Collections;
 using System.Collections.Generic;
 using System.Linq;
 using Lingmu.Game;
+using Lingmu.Player;
 using Lingmu.Rules;
 using TMPro;
 using UnityEngine;
@@ -29,6 +30,7 @@ namespace Lingmu.UI
 
         void FillNpc(string npc)
         {
+            OrbitCamera.Close = true;   // the camera comes in on the hero and the resident
             var s = session.S; var n = GameData.Npcs[npc];
             bool first = poppedFor != openPanel; poppedFor = openPanel;
             var scr = NewScreen();

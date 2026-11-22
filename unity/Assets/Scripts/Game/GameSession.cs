@@ -90,7 +90,7 @@ namespace Lingmu.Game
         public BattleState Battle { get; private set; }
         string battleWild;
 
-        Color sunColor; float sunIntensity; Color ambient, equator, groundAmb, fogColor; Material sky; float skyExposure;
+        Color sunColor; float sunIntensity; Vector3 sunEuler; Color ambient, equator, groundAmb, fogColor; Material sky; float skyExposure;
         int ticksSinceSave;
         bool leaving;
 
@@ -130,7 +130,7 @@ namespace Lingmu.Game
                 if (Area.Id == "expedition" && S.expedition == null) S.expedition = new ExpeditionState { seed = Travel.NewIslandSeed(S) };
                 S.player.area = Area.Id; S.player.x = S.player.y = null;
             }
-            if (sun) { sunColor = sun.color; sunIntensity = sun.intensity; }
+            if (sun) { sunColor = sun.color; sunIntensity = sun.intensity; sunEuler = sun.transform.eulerAngles; }
             ambient = RenderSettings.ambientSkyColor; equator = RenderSettings.ambientEquatorColor; groundAmb = RenderSettings.ambientGroundColor; fogColor = RenderSettings.fogColor;
             if (RenderSettings.skybox) { sky = new Material(RenderSettings.skybox); RenderSettings.skybox = sky; skyExposure = sky.HasProperty("_Exposure") ? sky.GetFloat("_Exposure") : 1; }   // a copy: never change the saved asset
             SwapHero();
@@ -226,6 +226,15 @@ namespace Lingmu.Game
             if (indoor && d > 0) { tint = Color.Lerp(tint, new Color(1f, 0.89f, 0.73f), 0.65f); d *= 0.4f; }
             float k = Mathf.Clamp01(d * 1.35f);                 // 0 day … 1 deep night
             if (sun) { sun.color = sunColor * tint; sun.intensity = sunIntensity * Mathf.Lerp(1, 0.12f, k); }
+            if (sun && !indoor)
+            {
+                // the sun travels: low from one side in the morning (long soft shadows), high at noon, low from the other side
+                // toward evening; at night the moon stands where the noon sun was (reference video: four times of day)
+                float h = S.clock / 60f, dayT = Mathf.InverseLerp(6, 19, h);
+                bool night = h < 5.5f || h > 19.5f;
+                float low = night ? 0 : Mathf.Pow(Mathf.Abs(dayT * 2 - 1), 1.5f);
+                sun.transform.rotation = Quaternion.Euler(Mathf.Lerp(sunEuler.x, 24f, low), sunEuler.y + (night ? 0 : (dayT - 0.5f) * 70f), sunEuler.z);
+            }
             var amb = Color.Lerp(tint, Color.white, 0.2f) * Mathf.Lerp(1, 0.38f, k);
             RenderSettings.ambientSkyColor = ambient * amb; RenderSettings.ambientEquatorColor = equator * amb; RenderSettings.ambientGroundColor = groundAmb * amb;
             RenderSettings.fogColor = Color.Lerp(fogColor * tint, new Color(0.16f, 0.19f, 0.32f), k * 0.85f);

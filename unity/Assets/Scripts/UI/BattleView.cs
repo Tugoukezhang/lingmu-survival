@@ -18,7 +18,7 @@ namespace Lingmu.UI
 {
     public class BattleView : MonoBehaviour
     {
-        class Side { public RectTransform root, portrait, card; public Image art, badge; public TextMeshProUGUI name; public Bar hp; public bool foe; }
+        class Side { public RectTransform root, portrait, card; public Image art, badge, shadow; public TextMeshProUGUI name; public Bar hp; public bool foe; public PetStage stage; public bool three; }
 
         GameSession session;
         BattleState b;
@@ -105,10 +105,14 @@ namespace Lingmu.UI
         {
             var s = new Side { foe = isFoe };
             s.root = Rect(isFoe ? "foe" : "me", root).Place(anchor, new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(size, size));
-            Panel(s.root, "shadow", new Color(0.25f, 0.33f, 0.12f, 0.28f), FlatCircle, false).rectTransform.Place(new Vector2(0.5f, 0), new Vector2(0.5f, 0.5f), new Vector2(0, 20), new Vector2(size * 0.7f, size * 0.16f));
+            s.shadow = Panel(s.root, "shadow", new Color(0.25f, 0.33f, 0.12f, 0.28f), FlatCircle, false);
+            s.shadow.rectTransform.Place(new Vector2(0.5f, 0), new Vector2(0.5f, 0.5f), new Vector2(0, 20), new Vector2(size * 0.7f, size * 0.16f));
             s.portrait = Rect("portrait", s.root).Fill();
             s.art = s.portrait.gameObject.AddComponent<Image>(); s.art.preserveAspect = true; s.art.raycastTarget = false;
             if (isFoe) s.portrait.localScale = new Vector3(-1, 1, 1);   // face each other
+            // the live 3D pet (PetStage) on the same spot; the painted art stays for looks without a model
+            s.stage = PetStage.Create(s.portrait, "pet3d");
+            var sr = (RectTransform)s.stage.transform; sr.anchorMin = new Vector2(-0.15f, 0); sr.anchorMax = new Vector2(1.15f, 1.15f); sr.offsetMin = sr.offsetMax = new Vector2(0, isFoe ? -10 : -60);   // feet on the sand patch
             s.card = Panel(root, "card", Cream, null, false, true).rectTransform;
             s.card.Place(anchor, new Vector2(0.5f, 0.5f), isFoe ? new Vector2(-480, 110) : new Vector2(0, -290), new Vector2(440, 136));
             s.badge = KitImage(s.card, "el_normal", 48); s.badge.rectTransform.Place(new Vector2(0, 1), new Vector2(0, 1), new Vector2(16, -12), new Vector2(48, 48));
@@ -170,6 +174,9 @@ namespace Lingmu.UI
         void Fill(Side s, Mon m)
         {
             s.art.sprite = PetArt(m);
+            s.three = s.stage.Show(PetStage.KeyFor(m.species, m.src != null && m.src.evolved, m.form), -38);   // turned toward the other side
+            if (s.three && m.hp <= 0) s.stage.Down();
+            s.art.enabled = !s.three; s.shadow.enabled = !s.three;
             s.name.text = $"{m.name}  <size=28>Lv.{m.level}</size>";
             s.badge.sprite = Kit(ElementBadge(m.element)); s.badge.enabled = s.badge.sprite;
             SetHp(s, m.hp, m.maxHp);
@@ -250,7 +257,7 @@ namespace Lingmu.UI
                 string text = Describe(e);
                 if (text != null) log.text = text;
                 PlaySound(e);
-                if (e.t == "use") StartCoroutine(Lunge(e.side == "me" ? me : foe));
+                if (e.t == "use") { var side = e.side == "me" ? me : foe; StartCoroutine(Lunge(side)); if (side.three) side.stage.Act((GameData.Skill(e.skill)?.power ?? 1) > 0 ? "attack" : "skill"); }
                 if (e.t == "damage")
                 {
                     var side = e.side == "me" ? me : foe;
@@ -260,7 +267,7 @@ namespace Lingmu.UI
                 }
                 if (e.t == "heal") { var side = e.side == "me" ? me : foe; SetHp(side, e.hp, e.maxHp); StartCoroutine(Popup(side, $"+{e.amount}", Hex("b8e08e"), 50)); }
                 if (e.t == "send") { var side = e.side == "me" ? me : foe; Fill(side, Rules.Battle.Active(b, e.side)); side.portrait.localScale = new Vector3(side.foe ? -1 : 1, 1, 1); StartCoroutine(Enter(side, side.foe ? 420 : -420)); }
-                if (e.t == "faint") StartCoroutine(Faint(e.side == "me" ? me : foe));
+                if (e.t == "faint") { var side = e.side == "me" ? me : foe; if (side.three) side.stage.Faint(); else StartCoroutine(Faint(side)); }
                 if (e.t == "caught") StartCoroutine(Faint(foe));
                 if (text != null || e.t == "damage") yield return new WaitForSecondsRealtime(e.t == "end" ? 0.4f : 0.75f);
             }
@@ -269,6 +276,7 @@ namespace Lingmu.UI
             me.portrait.localScale = new Vector3(1, 1, 1); foe.portrait.localScale = new Vector3(-1, 1, 1);
             me.portrait.anchoredPosition = foe.portrait.anchoredPosition = Vector2.zero;
             Refresh();
+            if ((b.over == "win" || b.over == "caught") && me.three) me.stage.Act("happy");
             if (b.over != null) ShowResult();
             else if (b.needSwitch) OpenSub("switch");
         }
@@ -332,13 +340,15 @@ namespace Lingmu.UI
         IEnumerator Shake(Side s)
         {
             var r = s.portrait;
+            if (s.three) s.stage.Act("hit");
             for (float t = 0; t < 0.3f; t += Time.unscaledDeltaTime)
             {
-                r.anchoredPosition = new Vector2(Mathf.Sin(t * 70) * 14, 0);
-                s.art.color = t < 0.14f ? new Color(1, 0.62f, 0.55f) : Color.white;
+                r.anchoredPosition = new Vector2(Mathf.Sin(t * 70) * (s.three ? 8 : 14), 0);
+                var c = t < 0.14f ? new Color(1, 0.62f, 0.55f) : Color.white;
+                s.art.color = c; s.stage.Tint(c);
                 yield return null;
             }
-            r.anchoredPosition = Vector2.zero; s.art.color = Color.white;
+            r.anchoredPosition = Vector2.zero; s.art.color = Color.white; s.stage.Tint(Color.white);
         }
 
         // a number floats up from the pet and fades (damage, healing)

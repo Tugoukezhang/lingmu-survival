@@ -81,6 +81,16 @@ public class LingmuModelImport : AssetPostprocessor
             }
             return;
         }
+        // the painted sky cards (cumulus, far islands): edge colours carried into the see-through parts (alphaIsTransparency),
+        // or the small mipmaps used far away mix in the dark hidden colour and the islands turn into dark silhouettes
+        if (assetPath.StartsWith("Assets/Resources/Sky/"))
+        {
+            var sk = (TextureImporter)assetImporter;
+            sk.textureType = TextureImporterType.Default; sk.sRGBTexture = true; sk.alphaIsTransparency = true; sk.mipmapEnabled = true;
+            sk.wrapMode = TextureWrapMode.Clamp; sk.maxTextureSize = 2048; sk.textureCompression = TextureImporterCompression.CompressedHQ;
+            var sa = sk.GetPlatformTextureSettings("Android"); sa.overridden = true; sa.maxTextureSize = 1024; sa.format = TextureImporterFormat.ASTC_6x6; sk.SetPlatformTextureSettings(sa);
+            return;
+        }
         if (assetPath.StartsWith("Assets/Art/Sky/"))
         {
             // the panorama: full width, no mipmaps (mipmaps show a seam where its ends meet); cloud textures tile

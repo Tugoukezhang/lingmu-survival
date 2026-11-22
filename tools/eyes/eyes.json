@@ -1,0 +1,109 @@
+{
+  "_doc": "Per model: which front view (face_pos / face_neg from face_render.py) and each eye's rough centre + radius in that 768 px view. Optional: maxr (how far from the centre the eye may reach, x radius), iters (fill smoothing), thresh (colour difference that counts as eye), grow (px added round the eye), sag / drop (lid line curve and height, x eye height), width (lid line length, x eye width).",
+  "P00_fox": {
+    "side": "pos",
+    "eyes": [
+      [
+        383,
+        293,
+        36
+      ],
+      [
+        523,
+        293,
+        36
+      ]
+    ]
+  },
+  "P02_pup": {
+    "side": "pos",
+    "eyes": [
+      [
+        365,
+        272,
+        42
+      ],
+      [
+        497,
+        272,
+        42
+      ]
+    ]
+  },
+  "P03_acorn": {
+    "side": "pos",
+    "eyes": [
+      [
+        300,
+        327,
+        30
+      ],
+      [
+        463,
+        325,
+        30
+      ]
+    ]
+  },
+  "P04_shark": {
+    "side": "neg",
+    "eyes": [
+      [
+        293,
+        253,
+        50
+      ],
+      [
+        470,
+        253,
+        50
+      ]
+    ],
+    "maxr": 1.12
+  },
+  "P05_starbear": {
+    "side": "neg",
+    "eyes": [
+      [
+        337,
+        290,
+        34
+      ],
+      [
+        440,
+        290,
+        34
+      ]
+    ]
+  },
+  "P06_shadecat": {
+    "side": "pos",
+    "eyes": [
+      [
+        327,
+        323,
+        38
+      ],
+      [
+        443,
+        323,
+        38
+      ]
+    ]
+  },
+  "H01_hero": {
+    "side": "neg",
+    "eyes": [
+      [
+        340,
+        237,
+        24
+      ],
+      [
+        433,
+        237,
+        24
+      ]
+    ]
+  }
+}

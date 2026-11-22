@@ -19,6 +19,10 @@ namespace Lingmu.Player
         public LayerMask groundMask = ~0;
         [Range(0, 1)] public float dragZone = 0.45f;   // the left part of the screen belongs to the joystick
 
+        // close-up while talking to a resident (GameUI.FillNpc → Close = true, panel closed → false): the camera eases in to
+        // 60 %, a little lower, aimed between the hero and what the hero faces, so faces and blinking read (docs/22)
+        public static bool Close;
+        float near;
         Vector3 focus; bool hasFocus; float k = 1; int dragTouch = -1; bool mouseDrag; float pinchFrom = -1;
         // set by the UI: true when a screen point is over a button or panel (a drag starting there doesn't turn the camera)
         public static System.Func<Vector2, bool> OverUi;
@@ -43,13 +47,15 @@ namespace Lingmu.Player
 
         void Place()
         {
-            float cp = Mathf.Cos(pitch), sp = Mathf.Sin(pitch);
+            near = Mathf.Lerp(near, Close ? 1 : 0, 1 - Mathf.Exp(-Time.deltaTime * 3.5f));
+            float pt = Mathf.Lerp(pitch, Mathf.Max(minPitch, pitch - 0.1f), near), dist = distance * Mathf.Lerp(1, 0.6f, near);
+            float cp = Mathf.Cos(pt), sp = Mathf.Sin(pt);
             var back = new Vector3(Mathf.Sin(yaw) * cp, sp, -Mathf.Cos(yaw) * cp);   // from the player toward the camera
-            var eye = focus + Vector3.up * lookHeight;
-            float want = distance;
-            if (Physics.SphereCast(eye, 0.25f, back, out var hit, distance, groundMask, QueryTriggerInteraction.Ignore)) want = Mathf.Max(distance * 0.28f, hit.distance - 0.2f);
-            k = Mathf.Lerp(k, want / distance, 1 - Mathf.Exp(-Time.deltaTime * (want / distance < k ? 12 : 3)));
-            transform.position = eye + back * distance * k;
+            var eye = focus + Vector3.up * lookHeight * Mathf.Lerp(1, 0.85f, near) + (target ? target.forward * 0.6f * near : Vector3.zero);
+            float want = dist;
+            if (Physics.SphereCast(eye, 0.25f, back, out var hit, dist, groundMask, QueryTriggerInteraction.Ignore)) want = Mathf.Max(dist * 0.28f, hit.distance - 0.2f);
+            k = Mathf.Lerp(k, want / dist, 1 - Mathf.Exp(-Time.deltaTime * (want / dist < k ? 12 : 3)));
+            transform.position = eye + back * dist * k;
             transform.rotation = Quaternion.LookRotation(eye - transform.position, Vector3.up);
             if (kick > 0.0005f)
             {

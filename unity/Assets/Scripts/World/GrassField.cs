@@ -18,6 +18,7 @@ namespace Lingmu.World
         const int Batch = 1000;
         Mesh tuft, petal;
         Material grassMat;
+        MaterialPropertyBlock groundProps;   // this island's painted ground for the grass shader (_GroundMap)
         readonly List<Material> flowerMats = new List<Material>();
         readonly List<Matrix4x4[]> tuftBatches = new List<Matrix4x4[]>();
         readonly List<(int mat, Matrix4x4[] m)> flowerBatches = new List<(int, Matrix4x4[])>();
@@ -44,15 +45,27 @@ namespace Lingmu.World
                     if (walk && !walk.IsFree(tx, ty)) continue;           // sea, trees, buildings, camp pieces
                     // denser in patches, sparser between them (an even carpet looks planted)
                     float patch = 0.35f + 1.3f * Mathf.PerlinNoise(tx * 0.19f + seed % 50, ty * 0.19f + 7);
-                    int n = Count(rnd, tuftsPerTile * patch);
-                    for (int i = 0; i < n; i++)
+                    // grass grows in clumps: a taller tuft in the middle, 2–5 shorter ones leaning round it (reference video /
+                    // owner refs); the same number of tufts as before, but gathered, so the meadow reads as grown, not stamped
+                    int clumps = Count(rnd, tuftsPerTile * patch / 3.4f);
+                    for (int c = 0; c < clumps; c++)
                     {
-                        float px = tx + (float)rnd.NextDouble(), py = ty + (float)rnd.NextDouble();
-                        if (rnd.NextDouble() > terrain.GrassAt(px, py)) continue;
+                        float cx = tx + (float)rnd.NextDouble(), cy = ty + (float)rnd.NextDouble();
+                        float g = terrain.GrassAt(cx, cy);
+                        if (rnd.NextDouble() > g) continue;
                         float r = (float)rnd.NextDouble();
-                        float h = Mathf.Lerp(0.14f, 0.38f, r * r) * (0.8f + 0.4f * patch / 1.65f);
-                        float w = h * Mathf.Lerp(1.1f, 1.5f, (float)rnd.NextDouble());
-                        tufts.Add(Matrix4x4.TRS(new Vector3(px, 0, -py), Quaternion.Euler(0, (float)rnd.NextDouble() * 360, 0), new Vector3(w, h, w)));
+                        float h0 = Mathf.Lerp(0.16f, 0.4f, r * r) * (0.8f + 0.4f * patch / 1.65f) * Mathf.Lerp(0.75f, 1f, g);
+                        int k = 3 + rnd.Next(4);
+                        for (int i = 0; i < k; i++)
+                        {
+                            float ang = (float)rnd.NextDouble() * Mathf.PI * 2, rad = i == 0 ? 0 : Mathf.Lerp(0.1f, 0.3f, (float)rnd.NextDouble());
+                            float px = cx + Mathf.Cos(ang) * rad, py = cy + Mathf.Sin(ang) * rad;
+                            if (walk && !walk.IsFree(Mathf.FloorToInt(px), Mathf.FloorToInt(py))) continue;
+                            float h = h0 * (i == 0 ? 1.1f : Mathf.Lerp(0.55f, 0.85f, (float)rnd.NextDouble()));
+                            float w = h * Mathf.Lerp(1.1f, 1.5f, (float)rnd.NextDouble());
+                            var lean = Quaternion.Euler(0, ang * Mathf.Rad2Deg, 0) * Quaternion.Euler(i == 0 ? 0 : Mathf.Lerp(4, 14, (float)rnd.NextDouble()), 0, 0);   // outer tufts lean outward
+                            tufts.Add(Matrix4x4.TRS(new Vector3(px, 0, -py), lean * Quaternion.Euler(0, (float)rnd.NextDouble() * 360, 0), new Vector3(w, h, w)));
+                        }
                     }
                     float fChance = flowersPerTile;
                     if (meadow is Vector2 m)
@@ -86,7 +99,16 @@ namespace Lingmu.World
         void Update()
         {
             if (!built) return;
-            var rp = new RenderParams(grassMat) { shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off, receiveShadows = true, worldBounds = bounds };
+            if (groundProps == null && terrain && terrain.Ground)
+            {
+                // terrain vertices are (tx, 0, -ty) in tile units with uv (tx / cols, 1 - ty / rows)
+                var t = terrain.transform; float sx = t.lossyScale.x * terrain.Cols, sz = t.lossyScale.z * terrain.Rows;
+                groundProps = new MaterialPropertyBlock();
+                groundProps.SetTexture("_GroundMap", terrain.Ground);
+                groundProps.SetVector("_GroundST", new Vector4(1 / sx, 1 / sz, -t.position.x / sx, 1 - t.position.z / sz));
+                groundProps.SetFloat("_GroundMix", 0.5f);
+            }
+            var rp = new RenderParams(grassMat) { shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off, receiveShadows = true, worldBounds = bounds, matProps = groundProps };
             foreach (var b in tuftBatches) Graphics.RenderMeshInstanced(rp, tuft, 0, b);
             foreach (var (k, b) in flowerBatches)
             {

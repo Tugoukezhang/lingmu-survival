@@ -4,7 +4,7 @@
 // slow gust rolls across the island, and the leaves add a small quick flutter. Soft wrapped light so the painted
 // clumps keep their shading, light coming through the leaves when the sun is behind them, sun shadows, fog.
 // The shadow and depth passes move the same way, so the shadows sway with the tree.
-// Near the camera the leaves dissolve (ordered dither, gone within 1.2 m, solid beyond 3.5 m), so the third-person camera
+// Near the camera the leaves dissolve (noise dither, gone within 0.9 m, solid beyond 2 m), so the third-person camera
 // swinging into a canopy shows the hero instead of a wall of green; the depth passes dissolve the same way.
 Shader "Lingmu/Foliage"
 {
@@ -41,11 +41,12 @@ Shader "Lingmu/Foliage"
         // dissolve near the camera (screen-door), call from fragment shaders with the pixel position
         void CameraFade(float3 ws, float4 positionCS)
         {
-            float a = saturate((distance(ws, _WorldSpaceCameraPos) - 1.2) / 2.3);
+            // narrow band (gone within 0.9 m, solid from 2 m) so few leaves are ever half gone, and interleaved gradient
+            // noise instead of a 4x4 grid: reads as fine grain, not a visible mesh pattern (owner 11-22: looked cheap)
+            float a = saturate((distance(ws, _WorldSpaceCameraPos) - 0.9) / 1.1);
             if (a >= 1) return;
-            uint2 q = uint2(positionCS.xy) % 4;
-            const float bayer[16] = { 0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5 };
-            clip(a - (bayer[q.y * 4 + q.x] + 0.5) / 16);
+            float n = frac(52.9829189 * frac(dot(positionCS.xy, float2(0.06711056, 0.00583715))));
+            clip(a - n);
         }
 
         // where a vertex is pushed by the wind (world space)

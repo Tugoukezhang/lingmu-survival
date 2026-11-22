@@ -86,7 +86,7 @@ namespace Lingmu.UI
             // ---- HUD v2 (docs/19 主界面, GPT 审稿 2026-11-21): light and uncluttered, every word sits on cream ----
             // status card: day · clock · phase on top, two thin bars with icons below; the numbers show when a value is
             // low (< 25 %) or for 3 s after tapping the card
-            var card = Panel(safe, "status", Cream, null, true, true).rectTransform.Place(new Vector2(0, 1), new Vector2(0, 1), new Vector2(32, -28), new Vector2(452, 128));
+            var card = Panel(safe, "status", HudGlass, null, true, false).rectTransform.Place(new Vector2(0, 1), new Vector2(0, 1), new Vector2(32, -28), new Vector2(452, 128));
             card.gameObject.AddComponent<Button>().onClick.AddListener(() => { peekUntil = Time.unscaledTime + 3; UpdateBarLabels(); });
             dayText = Label(card, "", FsSub, Ink, true, TextAlignmentOptions.Left); dayText.rectTransform.Place(new Vector2(0, 1), new Vector2(0, 1), new Vector2(22, -12), new Vector2(116, 50));
             clockText = Label(card, "", 40, WoodDark, true, TextAlignmentOptions.Left); clockText.rectTransform.Place(new Vector2(0, 1), new Vector2(0, 1), new Vector2(132, -8), new Vector2(140, 56));
@@ -99,14 +99,14 @@ namespace Lingmu.UI
             hungerBar = MakeBar(card, "hunger", Orange); hungerBar.root.Place(Vector2.zero, Vector2.zero, new Vector2(278, 21), new Vector2(158, 26));
 
             // today's goal: a paper strip with the quest mark, up to two lines
-            goalCard = Panel(safe, "goal", Cream, null, false, true).rectTransform.Place(new Vector2(0, 1), new Vector2(0, 1), new Vector2(32, -170), new Vector2(560, 104));
+            goalCard = Panel(safe, "goal", HudGlass, null, false, false).rectTransform.Place(new Vector2(0, 1), new Vector2(0, 1), new Vector2(32, -170), new Vector2(560, 104));
             var mark = KitImage(goalCard, "quest_mark", 56); mark.rectTransform.Place(new Vector2(0, 0.5f), new Vector2(0, 0.5f), new Vector2(12, 0), new Vector2(56, 56));
             goalText = Label(goalCard, "", FsSub, Ink, false, TextAlignmentOptions.Left); goalText.rectTransform.Fill(); goalText.rectTransform.offsetMin = new Vector2(mark.enabled ? 78 : 16, 8); goalText.rectTransform.offsetMax = new Vector2(-14, -8);
             goalText.lineSpacing = -12; goalText.overflowMode = TextOverflowModes.Ellipsis;
 
             // top right: one cream tray of icon buttons with captions (地图 任务 伙伴 制作 背包 更多); 更多 opens 图鉴 / 设置
             const float CellW = 100, CellH = 120;
-            var tray = Panel(safe, "menu", Cream, null, true, true).rectTransform.Place(new Vector2(1, 1), new Vector2(1, 1), new Vector2(-32, -28), new Vector2(CellW * 6 + 24, CellH + 12));
+            var tray = Panel(safe, "menu", HudGlass, null, true, false).rectTransform.Place(new Vector2(1, 1), new Vector2(1, 1), new Vector2(-32, -28), new Vector2(CellW * 6 + 24, CellH + 12));
             MenuCell(tray, "hud_map", "地图", () => Open("map"), 0);
             MenuCell(tray, "hud_quest", "任务", () => Open("daily"), 1);
             var pets = MenuCell(tray, "hud_pets", "伙伴", () => OpenParty("care"), 2);
@@ -120,7 +120,7 @@ namespace Lingmu.UI
             MenuCell(moreTray, "hud_settings", "设置", () => Open("settings"), 1);
             moreTray.gameObject.SetActive(false);
             // clover money under the tray
-            var clover = Panel(safe, "clover", Cream, null, true, true).rectTransform.Place(new Vector2(1, 1), new Vector2(1, 1), new Vector2(-32, -28 - CellH - 22), new Vector2(200, 62));
+            var clover = Panel(safe, "clover", HudGlass, null, true, false).rectTransform.Place(new Vector2(1, 1), new Vector2(1, 1), new Vector2(-32, -28 - CellH - 22), new Vector2(200, 62));
             cloverIcon = Clover(clover, 46).Place(new Vector2(0, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(36, 0), new Vector2(46, 46));
             cloverText = Label(clover, "", FsBody, WoodDark, true, TextAlignmentOptions.Right); cloverText.rectTransform.Fill(); cloverText.rectTransform.offsetMin = new Vector2(62, 0); cloverText.rectTransform.offsetMax = new Vector2(-20, 0);
             moreTray.SetAsLastSibling();
@@ -149,7 +149,7 @@ namespace Lingmu.UI
 
             // modal layer
             modal = Rect("modal", transform).Fill();
-            dim = modal.gameObject.AddComponent<Image>(); dim.color = new Color(0.08f, 0.05f, 0.03f, 0.66f);   // looks about half as dark after tone mapping
+            dim = modal.gameObject.AddComponent<Image>(); dim.color = new Color(0.16f, 0.11f, 0.07f, 0.22f);   // a light warm veil: the island stays in view behind panels (owner 11-22: too heavy)
             modal.gameObject.SetActive(false);
             battleView = BattleView.Create(transform);
             battleView.Closed = () => { openPanel = null; RefreshHud(); };
@@ -366,6 +366,7 @@ namespace Lingmu.UI
         public void Close()
         {
             if (openPanel == "battle") return;
+            OrbitCamera.Close = false;
             poppedFor = null;
             SetHud(true);
             if (openPanel == "report") { openPanel = null; modal.gameObject.SetActive(false); session.StartNewDay(); if (mover) mover.enabled = true; return; }
@@ -379,7 +380,7 @@ namespace Lingmu.UI
         RectTransform NewBox(string title, Vector2 size)
         {
             if (box) Destroy(box.gameObject);
-            dim.color = new Color(0.08f, 0.05f, 0.03f, 0.66f);
+            dim.color = new Color(0.16f, 0.11f, 0.07f, 0.22f);
             box = Panel(modal, "panel", Cream, null, true, true).rectTransform.Place(new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0, -10), size);
             Decorate(box);
             if (poppedFor != openPanel) { UiMotion.PopIn(box); poppedFor = openPanel; }

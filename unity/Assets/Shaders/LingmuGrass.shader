@@ -3,6 +3,9 @@
 // look the same), darker at the root, receives the sun's shadows, fog. Cheap enough for phones.
 // _Cells 2: the texture is a 2×2 sheet and every clump picks one picture from where it stands; _Vary: every clump and
 // every patch of meadow gets a slightly different shade (bluer and darker or warmer and lighter), so it isn't a carpet.
+// _GroundMap / _GroundST / _GroundMix (set per island by GrassField): each clump takes the colour of the painted ground
+// under its root, strongly at the root and less toward the tip, so the grass grows out of the ground's brush strokes
+// instead of sitting on it as a separate green (reference video 《绿野晚霞》: grass colour picked from the ground map).
 Shader "Lingmu/Grass"
 {
     Properties
@@ -15,6 +18,9 @@ Shader "Lingmu/Grass"
         _RootShade ("Root shade", Range(0, 1)) = 0.55
         _Cells ("Sheet cells per side (1 or 2)", Float) = 1
         _Vary ("Shade variation", Range(0, 1)) = 0
+        _GroundMap ("Ground (per island)", 2D) = "white" {}
+        _GroundST ("Ground mapping: u = x*X + Z, v = z*Y + W", Vector) = (0, 0, 0, 0)
+        _GroundMix ("Take the ground colour", Range(0, 1)) = 0
     }
     SubShader
     {
@@ -36,6 +42,7 @@ Shader "Lingmu/Grass"
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
 
             TEXTURE2D(_BaseMap); SAMPLER(sampler_BaseMap);
+            TEXTURE2D(_GroundMap); SAMPLER(sampler_GroundMap);
             CBUFFER_START(UnityPerMaterial)
                 float4 _BaseMap_ST;
                 half4 _Color;
@@ -45,6 +52,8 @@ Shader "Lingmu/Grass"
                 half _RootShade;
                 float _Cells;
                 half _Vary;
+                float4 _GroundST;
+                half _GroundMix;
             CBUFFER_END
 
             struct Attributes
@@ -60,6 +69,7 @@ Shader "Lingmu/Grass"
                 float3 positionWS : TEXCOORD1;
                 half fog : TEXCOORD2;
                 half3 tint : TEXCOORD3;
+                half3 ground : TEXCOORD4;
                 UNITY_VERTEX_INPUT_INSTANCE_ID
             };
 
@@ -85,6 +95,7 @@ Shader "Lingmu/Grass"
                 float patch = sin(origin.x * 0.21 + 1.3) * sin(origin.z * 0.17 + 0.4) * 0.5 + 0.5;   // big soft patches
                 float k = saturate(lerp(r2, patch, 0.6));
                 o.tint = lerp(half3(1, 1, 1), lerp(half3(0.72, 0.84, 0.8), half3(1.02, 1.0, 0.84), k), _Vary);
+                o.ground = _GroundMix > 0 ? SAMPLE_TEXTURE2D_LOD(_GroundMap, sampler_GroundMap, origin.xz * _GroundST.xy + _GroundST.zw, 2).rgb : half3(1, 1, 1);
                 o.fog = ComputeFogFactor(o.positionCS.z);
                 return o;
             }
@@ -100,7 +111,8 @@ Shader "Lingmu/Grass"
                 half ndl = saturate(dot(up, sun.direction)) * 0.75 + 0.25;
                 half3 light = sun.color * ndl * sun.shadowAttenuation + SampleSH(up);
                 float tipT = _Cells > 1.5 ? frac(i.uv.y * 2) : i.uv.y;  // height inside its own picture
-                half3 col = c.rgb * i.tint * light * lerp(_RootShade, 1.05, saturate(tipT * 1.4));
+                half3 albedo = lerp(c.rgb * i.tint, i.ground * 1.06, _GroundMix * (1 - 0.55 * saturate(tipT)));
+                half3 col = albedo * light * lerp(_RootShade, 1.05, saturate(tipT * 1.4));
                 col = MixFog(col, i.fog);
                 return half4(col, 1);
             }
