@@ -45,6 +45,7 @@ Shader "Lingmu/Toon"
             #pragma multi_compile _ _ADDITIONAL_LIGHTS
             #pragma multi_compile_fragment _ _SHADOWS_SOFT
             #pragma multi_compile_fog
+            #pragma multi_compile_fragment _ _LIGHT_COOKIES   // drifting cloud shadows (World/CloudShadows.cs)
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
 
             struct Attributes { float4 positionOS : POSITION; float3 normalOS : NORMAL; float2 uv : TEXCOORD0; };
@@ -66,7 +67,7 @@ Shader "Lingmu/Toon"
                 half4 base = SAMPLE_TEXTURE2D(_BaseMap, sampler_BaseMap, i.uv) * _BaseColor;
                 half3 n = normalize(i.normalWS);
                 half3 v = normalize(GetWorldSpaceViewDir(i.positionWS));
-                Light sun = GetMainLight(TransformWorldToShadowCoord(i.positionWS));
+                Light sun = GetMainLight(TransformWorldToShadowCoord(i.positionWS), i.positionWS, half4(1, 1, 1, 1));
                 half ndl = dot(n, sun.direction) * 0.5 + 0.5;
                 half shade = smoothstep(_Step - _Soft, _Step + _Soft, ndl);
                 half shadow = smoothstep(0.35, 0.65, sun.shadowAttenuation);

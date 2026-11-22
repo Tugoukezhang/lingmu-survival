@@ -131,6 +131,7 @@ namespace Lingmu.Game
                 S.player.area = Area.Id; S.player.x = S.player.y = null;
             }
             if (sun) { sunColor = sun.color; sunIntensity = sun.intensity; sunEuler = sun.transform.eulerAngles; }
+            if (sun && !indoor) Lingmu.World.CloudShadows.Attach(sun);   // soft shade drifting over the meadow (docs/22)
             ambient = RenderSettings.ambientSkyColor; equator = RenderSettings.ambientEquatorColor; groundAmb = RenderSettings.ambientGroundColor; fogColor = RenderSettings.fogColor;
             if (RenderSettings.skybox) { sky = new Material(RenderSettings.skybox); RenderSettings.skybox = sky; skyExposure = sky.HasProperty("_Exposure") ? sky.GetFloat("_Exposure") : 1; }   // a copy: never change the saved asset
             SwapHero();

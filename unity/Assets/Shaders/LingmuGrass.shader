@@ -38,6 +38,7 @@ Shader "Lingmu/Grass"
             #pragma multi_compile _ _MAIN_LIGHT_SHADOWS _MAIN_LIGHT_SHADOWS_CASCADE _MAIN_LIGHT_SHADOWS_SCREEN
             #pragma multi_compile_fragment _ _SHADOWS_SOFT
             #pragma multi_compile_fog
+            #pragma multi_compile_fragment _ _LIGHT_COOKIES   // drifting cloud shadows (World/CloudShadows.cs)
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
 
@@ -106,7 +107,7 @@ Shader "Lingmu/Grass"
                 half4 c = SAMPLE_TEXTURE2D(_BaseMap, sampler_BaseMap, i.uv) * _Color;
                 clip(c.a - _Cutoff);
                 float4 shadowCoord = TransformWorldToShadowCoord(i.positionWS);
-                Light sun = GetMainLight(shadowCoord);
+                Light sun = GetMainLight(shadowCoord, i.positionWS, half4(1, 1, 1, 1));
                 half3 up = half3(0, 1, 0);
                 half ndl = saturate(dot(up, sun.direction)) * 0.75 + 0.25;
                 half3 light = sun.color * ndl * sun.shadowAttenuation + SampleSH(up);

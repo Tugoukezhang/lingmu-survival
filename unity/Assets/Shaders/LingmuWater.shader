@@ -39,6 +39,7 @@ Shader "Lingmu/Water"
             #pragma multi_compile _ _MAIN_LIGHT_SHADOWS _MAIN_LIGHT_SHADOWS_CASCADE _MAIN_LIGHT_SHADOWS_SCREEN
             #pragma multi_compile_fragment _ _SHADOWS_SOFT
             #pragma multi_compile_fog
+            #pragma multi_compile_fragment _ _LIGHT_COOKIES   // drifting cloud shadows (World/CloudShadows.cs)
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
 
@@ -107,7 +108,7 @@ Shader "Lingmu/Water"
                 half3 n = normalize(half3(slope.x, 1, slope.y));         // tangent space → world (the pond is flat, facing up)
 
                 float4 shadowCoord = TransformWorldToShadowCoord(i.positionWS);
-                Light sun = GetMainLight(shadowCoord);
+                Light sun = GetMainLight(shadowCoord, i.positionWS, half4(1, 1, 1, 1));
                 half shadow = lerp(0.55, 1, sun.shadowAttenuation);
                 half3 V = normalize(GetWorldSpaceViewDir(i.positionWS));
                 half3 H = normalize(sun.direction + V);
