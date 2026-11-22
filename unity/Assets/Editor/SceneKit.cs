@@ -290,9 +290,10 @@ public static class SceneKit
         AssetDatabase.CreateAsset(profile, path);
         var bloom = profile.Add<Bloom>(true); bloom.intensity.Override(0.28f); bloom.threshold.Override(1.15f); bloom.scatter.Override(0.6f);   // 11-21: lower, so the bright cloud sea no longer veils the picture
         profile.Add<Tonemapping>(true).mode.Override(TonemappingMode.Neutral);
-        var ca = profile.Add<ColorAdjustments>(true); ca.postExposure.Override(0.15f); ca.saturation.Override(14f); ca.contrast.Override(6f);
+        profile.Add<ColorAdjustments>(true);
         profile.Add<Vignette>(true).intensity.Override(0.18f);
         PaperTone(profile);
+        Palette(profile);
         foreach (var comp in profile.components) AssetDatabase.AddObjectToAsset(comp, profile);
         volume.sharedProfile = profile;
     }
@@ -305,15 +306,29 @@ public static class SceneKit
         st.shadows.Override(new Color(0.40f, 0.50f, 0.66f)); st.highlights.Override(new Color(0.99f, 0.88f, 0.70f)); st.balance.Override(-8f);
     }
 
-    // adds the paper tone to the grading of scenes already built (batch: -executeMethod SceneKit.UpdateGrading)
+    // docs/22 (owner 11-22: "not natural"): the old grading pushed exposure (+0.15) and saturation (+14) up and the meadow went
+    // lime. Now neutral exposure and saturation, a touch more contrast, and only the yellow-greens lose saturation (hue vs
+    // saturation curve, 0.5 = unchanged), so grass and leaves lean sage like the reference videos while red fruit, skin,
+    // flowers and the dark pines keep their colour
+    static void Palette(VolumeProfile profile)
+    {
+        if (!profile.TryGet<ColorAdjustments>(out var ca)) ca = profile.Add<ColorAdjustments>(true);
+        ca.postExposure.Override(0f); ca.saturation.Override(0f); ca.contrast.Override(10f);
+        if (!profile.TryGet<ColorCurves>(out var cc)) cc = profile.Add<ColorCurves>(true);
+        var keys = new[] { new Keyframe(0.12f, 0.5f), new Keyframe(0.19f, 0.42f), new Keyframe(0.28f, 0.41f), new Keyframe(0.38f, 0.5f) };
+        cc.hueVsSat.Override(new TextureCurve(keys, 0.5f, true, new Vector2(0, 1)));
+    }
+
+    // adds the paper tone and the palette to the grading of scenes already built (batch: -executeMethod SceneKit.UpdateGrading)
     public static void UpdateGrading()
     {
         foreach (var path in AssetDatabase.FindAssets("Grading t:VolumeProfile", new[] { "Assets/Generated" }).Select(AssetDatabase.GUIDToAssetPath))
         {
             var profile = AssetDatabase.LoadAssetAtPath<VolumeProfile>(path);
-            if (!profile || profile.Has<SplitToning>()) continue;
+            if (!profile) continue;
             PaperTone(profile);
-            AssetDatabase.AddObjectToAsset(profile.components[profile.components.Count - 1], profile);
+            Palette(profile);
+            foreach (var comp in profile.components) { if (!AssetDatabase.Contains(comp)) AssetDatabase.AddObjectToAsset(comp, profile); EditorUtility.SetDirty(comp); }
             EditorUtility.SetDirty(profile);
         }
         AssetDatabase.SaveAssets();
