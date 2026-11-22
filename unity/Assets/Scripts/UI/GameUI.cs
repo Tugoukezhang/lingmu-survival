@@ -104,9 +104,10 @@ namespace Lingmu.UI
             goalText = Label(goalCard, "", FsSub, Ink, false, TextAlignmentOptions.Left); goalText.rectTransform.Fill(); goalText.rectTransform.offsetMin = new Vector2(mark.enabled ? 78 : 16, 8); goalText.rectTransform.offsetMax = new Vector2(-14, -8);
             goalText.lineSpacing = -12; goalText.overflowMode = TextOverflowModes.Ellipsis;
 
-            // top right: one cream tray of icon buttons with captions (地图 任务 伙伴 制作 背包 更多); 更多 opens 图鉴 / 设置
+            // top right: a row of small round badges with captions over the scene (地图 任务 伙伴 制作 背包 更多), no tray behind
+            // them (owner refs: light round icons sit on the world instead of a panel framing it); 更多 opens 图鉴 / 设置
             const float CellW = 100, CellH = 120;
-            var tray = Panel(safe, "menu", HudGlass, null, true, false).rectTransform.Place(new Vector2(1, 1), new Vector2(1, 1), new Vector2(-32, -28), new Vector2(CellW * 6 + 24, CellH + 12));
+            var tray = Panel(safe, "menu", new Color(1, 1, 1, 0), null, false, false).rectTransform.Place(new Vector2(1, 1), new Vector2(1, 1), new Vector2(-32, -28), new Vector2(CellW * 6 + 24, CellH + 12));
             MenuCell(tray, "hud_map", "地图", () => Open("map"), 0);
             MenuCell(tray, "hud_quest", "任务", () => Open("daily"), 1);
             var pets = MenuCell(tray, "hud_pets", "伙伴", () => OpenParty("care"), 2);
@@ -273,8 +274,10 @@ namespace Lingmu.UI
             b.onClick.AddListener(() => GameAudio.Play("click", 0.8f));
             b.onClick.AddListener(() => act());
             cell.gameObject.AddComponent<UiPress>();
-            var img = KitImage(cell, icon, 64); img.rectTransform.Place(new Vector2(0.5f, 1), new Vector2(0.5f, 1), new Vector2(0, -8), new Vector2(64, 64));
-            var c = Label(cell, caption, FsMin, WoodDark, true); c.rectTransform.Place(new Vector2(0.5f, 0), new Vector2(0.5f, 0), new Vector2(0, 6), new Vector2(100, 36));
+            var disc = Panel(cell, "disc", HudGlass, FlatCircle, false).rectTransform.Place(new Vector2(0.5f, 1), new Vector2(0.5f, 1), new Vector2(0, -4), new Vector2(80, 80));
+            var img = KitImage(disc, icon, 54); img.rectTransform.Place(new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(54, 54));
+            var c = Label(cell, caption, FsMin, Color.white, true); c.rectTransform.Place(new Vector2(0.5f, 0), new Vector2(0.5f, 0), new Vector2(0, 2), new Vector2(100, 36));
+            c.outlineWidth = 0.28f; c.outlineColor = new Color32(90, 63, 50, 255);   // readable straight over the island
             return cell;
         }
 
