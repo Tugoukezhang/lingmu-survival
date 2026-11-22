@@ -216,12 +216,17 @@ namespace Lingmu.World
                         float md = Mathf.Pow((tx - m.x - 0.5f) / 3.6f, 2) + Mathf.Pow((ty - m.y - 0.5f) / 2.4f, 2);
                         if (md < 1) c = Color.Lerp(c, grassLight, (1 - md) * 0.45f);
                     }
-                    // dirt paths: olive rim, warm body
-                    float d = 99; foreach (var s in paths) d = Mathf.Min(d, DistToSeg(new Vector2(tx, ty), s) - s.w * 0.5f + 0.18f * Mathf.PerlinNoise(tx * 1.7f, ty * 1.7f));
-                    if (d < 0.18f) c = Color.Lerp(c, dirtRim, Mathf.InverseLerp(0.18f, 0.05f, d) * 0.6f);
-                    if (d < 0.05f) c = Color.Lerp(c, dirt * (0.92f + 0.16f * fine), Mathf.InverseLerp(0.05f, -0.05f, d));
+                    // dirt paths, worn in rather than cut out (docs/22: the paths looked like stickers): the edge wanders and frays
+                    // (two noise layers), a wider olive rim, and little tufts of grass poking through the middle
+                    var turf = c;
+                    float fray = 0.2f * Mathf.PerlinNoise(tx * 1.7f, ty * 1.7f) + 0.12f * Mathf.PerlinNoise(tx * 4.6f + 13, ty * 4.6f + 7);
+                    float d = 99; foreach (var s in paths) d = Mathf.Min(d, DistToSeg(new Vector2(tx, ty), s) - s.w * 0.5f + fray);
+                    if (d < 0.26f) c = Color.Lerp(c, dirtRim, Mathf.InverseLerp(0.26f, 0.04f, d) * 0.55f);
+                    if (d < 0.06f) c = Color.Lerp(c, dirt * (0.92f + 0.16f * fine), Mathf.InverseLerp(0.06f, -0.1f, d));
+                    float poke = d < -0.04f ? Mathf.Clamp01((Mathf.PerlinNoise(tx * 6.3f + 31, ty * 6.3f + 17) - 0.68f) * 5f) : 0;   // grass through the dirt
+                    if (poke > 0) c = Color.Lerp(c, Color.Lerp(turf, dirtRim, 0.35f), poke * 0.7f);
                     det = Mathf.Lerp(0.45f, 1, Mathf.InverseLerp(-0.05f, 0.12f, d));
-                    grassy = Mathf.InverseLerp(0.06f, 0.4f, d);
+                    grassy = Mathf.Max(Mathf.InverseLerp(-0.02f, 0.32f, d), poke * 0.45f);
                     // the field: tilled soil in rows
                     if (S.field is RectInt f && tx >= f.x + 0.06f && tx <= f.x + f.width - 0.06f && ty >= f.y + 0.06f && ty <= f.y + f.height - 0.06f)
                     { c = soil * (0.85f + 0.25f * Mathf.Abs(Mathf.Sin(ty * Mathf.PI * 2)) + 0.08f * fine); det = 0.4f; grassy = 0; }
