@@ -19,6 +19,7 @@ Shader "Lingmu/Toon"
         _OutlineColor ("Outline (× base colour)", Color) = (0.42, 0.30, 0.26, 1)
         _OutlineWidth ("Outline width", Range(0, 0.01)) = 0.0028
         _Blink ("Blink (0 open, 1 shut)", Range(0, 1)) = 0
+        _Cavity ("Crevice darkening", Range(0, 1)) = 0.5
     }
     SubShader
     {
@@ -30,7 +31,7 @@ Shader "Lingmu/Toon"
             CBUFFER_START(UnityPerMaterial)
                 float4 _BaseMap_ST;
                 half4 _BaseColor, _ShadowTint, _DeepTint, _RimColor, _OutlineColor;
-                half _Step, _Soft, _Ambient, _Rim, _OutlineWidth, _Blink;
+                half _Step, _Soft, _Ambient, _Rim, _OutlineWidth, _Blink, _Cavity;
             CBUFFER_END
         ENDHLSL
 
@@ -77,6 +78,11 @@ Shader "Lingmu/Toon"
                 half3 sunCol = sun.color / max(1, max(sun.color.r, max(sun.color.g, sun.color.b)) * 0.85);   // keep the cels from blowing out
                 half3 col = base.rgb * tone * sunCol;
                 col += base.rgb * SampleSH(n) * _Ambient;
+                // crevices (docs/22: the cels flatten the sculpted fur clumps and cloth folds the Tripo viewer shows): where the
+                // texture is darker than its neighbourhood (a 2-mip softer sample of itself), press it a little darker still
+                half3 near = SAMPLE_TEXTURE2D_BIAS(_BaseMap, sampler_BaseMap, i.uv, 2).rgb * _BaseColor.rgb;
+                half dip = max(0, dot(near - base.rgb, half3(0.3, 0.59, 0.11)));
+                col *= 1 - saturate(dip * 3) * _Cavity * 0.6;
                 half rim = pow(saturate(1 - dot(n, v)), 3) * _Rim * (0.4 + 0.6 * lit);
                 col += _RimColor.rgb * rim;
                 #if defined(_ADDITIONAL_LIGHTS)
