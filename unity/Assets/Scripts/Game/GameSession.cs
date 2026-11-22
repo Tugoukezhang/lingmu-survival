@@ -179,10 +179,14 @@ namespace Lingmu.Game
         }
 
         // ---------- the clock ----------
+        int framesHere;   // frames since this scene's session started (the first ones are loading hitches)
         void Update()
         {
             if (leaving) return;
-            foreach (var e in Clock.Advance(S, Time.deltaTime * 1000 * timeScale))
+            // the first half second after a scene loads is loading hitches (long frames), not play time: crossing to town
+            // with the heavier resident models cost 1–2 game minutes on a slow PC before this
+            float dt = ++framesHere <= 10 || Time.timeSinceLevelLoad < 0.5f ? 0 : Time.deltaTime;
+            foreach (var e in Clock.Advance(S, dt * 1000 * timeScale))
             {
                 if (e.type == "tick") OnTick();
                 else if (e.type == "phase") OnPhase(e.to);
