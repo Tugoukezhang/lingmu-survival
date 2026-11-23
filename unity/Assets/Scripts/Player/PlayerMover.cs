@@ -15,6 +15,7 @@ namespace Lingmu.Player
         public IslandWalkMap map;
         public Transform cameraTransform;
         public Transform model;                 // the visible character (turned to face where it walks)
+        Lingmu.World.FootDust dust;
         public float speed = 170f / 48f;        // web SPEED 170 px/s → tiles (m) per second
         public static Vector2 Stick;            // set by the on-screen joystick (UI), -1..1
         public static float LastPush;           // how hard the player pushes (0..1); below 0.6 counts as sneaking
@@ -174,6 +175,8 @@ namespace Lingmu.Player
             walk = Mathf.Lerp(walk, moving, 1 - Mathf.Exp(-Time.deltaTime * 10));
             if (moving > 0.1f) { yaw = Mathf.LerpAngle(yaw, Mathf.Atan2(move.x, move.z) * Mathf.Rad2Deg, 1 - Mathf.Exp(-Time.deltaTime * 12)); turnTo = float.NaN; }
             else if (!float.IsNaN(turnTo)) yaw = Mathf.LerpAngle(yaw, turnTo, 1 - Mathf.Exp(-Time.deltaTime * 14));
+            if (!dust) dust = Lingmu.World.FootDust.Add(transform);
+            dust.Set(walk * speed > 2.0f && actionUntil <= 0);   // puffs of dust only while running
             if (!model) return;
             model.localRotation = Quaternion.Euler(0, yaw, 0) * baseRotation;
             // ground speed picks the clip (Speed 0 idle, 1 walk at 1 m/s, 2 run from 2.2 m/s) and its playback rate, so the

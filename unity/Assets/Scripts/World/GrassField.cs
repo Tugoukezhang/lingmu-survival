@@ -67,6 +67,22 @@ namespace Lingmu.World
                             tufts.Add(Matrix4x4.TRS(new Vector3(px, 0, -py), lean * Quaternion.Euler(0, (float)rnd.NextDouble() * 360, 0), new Vector3(w, h, w)));
                         }
                     }
+                    // tall-grass patches (owner refs, Pokémon Legends): here and there the meadow grows knee-high and denser and the
+                    // wind moves it in waves; low-frequency noise keeps them to ~1/8 of the island, away from paths (GrassAt)
+                    float tallN = Mathf.PerlinNoise(tx * 0.12f + seed % 37 + 11, ty * 0.12f + 5);
+                    if (tallN > 0.64f)
+                    {
+                        float tk = Mathf.InverseLerp(0.64f, 0.8f, tallN);
+                        int extra = Count(rnd, 6 + 10 * tk);
+                        for (int i = 0; i < extra; i++)
+                        {
+                            float px = tx + (float)rnd.NextDouble(), py = ty + (float)rnd.NextDouble();
+                            if (terrain.GrassAt(px, py) < 0.75f) continue;
+                            float h = Mathf.Lerp(0.38f, 0.62f, (float)rnd.NextDouble()) * Mathf.Lerp(0.8f, 1.1f, tk);
+                            float w = h * Mathf.Lerp(0.8f, 1.1f, (float)rnd.NextDouble());
+                            tufts.Add(Matrix4x4.TRS(new Vector3(px, 0, -py), Quaternion.Euler(0, (float)rnd.NextDouble() * 360, 0), new Vector3(w, h, w)));
+                        }
+                    }
                     float fChance = flowersPerTile;
                     if (meadow is Vector2 m)
                     {

@@ -23,7 +23,7 @@ namespace Lingmu.UI
         readonly List<(ScrollRect sr, string key, bool horizontal)> scrollPending = new List<(ScrollRect, string, bool)>();
 
         static readonly Vector2 ItemBox = new Vector2(1600, 900);
-        static readonly Vector2 DetailAt = new Vector2(-44, -92), DetailSize = new Vector2(560, 768);
+        static readonly Vector2 DetailAt = new Vector2(0, -60), DetailSize = new Vector2(560, 800);   // its own card at the right (SplitCards)
 
         // item categories for the tabs 【建议】
         static readonly (string key, string label, string icon)[] ItemTabs =
@@ -144,9 +144,20 @@ namespace Lingmu.UI
 
         // the detail card: art on a soft round well, name, category chip, description and quip. Buttons go along the
         // bottom (main action bottom-right); compact leaves room for a stepper and a total line above them.
+        // item panels (bag, storage, shipping box, crafting, shops) as two cards on the island instead of one big box (owner
+        // refs: the bag's detail card stands apart from the grid with the scene showing between): the box goes see-through,
+        // a sheet sits behind the tabs and the grid, and the detail card (DetailCard) is a card of its own at the right
+        void SplitCards(RectTransform b)
+        {
+            var img = b.GetComponent<Image>(); if (img) img.color = new Color(1, 1, 1, 0);
+            var sh = b.GetComponent<Shadow>(); if (sh) Destroy(sh);
+            var sheet = Panel(b, "sheet", Cream, null, false, true).rectTransform.Place(new Vector2(0, 1), new Vector2(0, 1), new Vector2(0, -40), new Vector2(980, 860));
+            sheet.SetAsFirstSibling();
+        }
+
         RectTransform DetailCard(RectTransform parent, string id, string extra, bool compact = false)
         {
-            var card = Panel(parent, "detail", CreamDark, null, false).rectTransform.Place(new Vector2(1, 1), new Vector2(1, 1), DetailAt, DetailSize);
+            var card = Panel(parent, "detail", Cream, null, false, true).rectTransform.Place(new Vector2(1, 1), new Vector2(1, 1), DetailAt, DetailSize);
             var def = GameData.Item(id);
             if (def == null) return card;
             float well = compact ? 150 : 186, y = compact ? -16 : -22;
@@ -232,7 +243,7 @@ namespace Lingmu.UI
         {
             var s = session.S;
             int slots = Crafting.BagSlots(s);
-            var b = NewBox($"背包  {s.inventory.Count}/{slots}", ItemBox);
+            var b = NewBox($"背包  {s.inventory.Count}/{slots}", ItemBox); SplitCards(b);
             ItemTabsRow(b, new Vector2(44, -92), s.inventory.Select(x => x.id));
             var shown = s.inventory.Where(x => itemTab == "all" || TabOf(x.id) == itemTab).ToList();
             if (selectedItem == null || !shown.Any(x => x.id == selectedItem)) selectedItem = shown.FirstOrDefault()?.id;
@@ -244,7 +255,7 @@ namespace Lingmu.UI
             var def = GameData.Item(selectedItem);
             if (def == null)
             {
-                var empty = Panel(b, "detail", CreamDark, null, false).rectTransform.Place(new Vector2(1, 1), new Vector2(1, 1), DetailAt, DetailSize);
+                var empty = Panel(b, "detail", Cream, null, false, true).rectTransform.Place(new Vector2(1, 1), new Vector2(1, 1), DetailAt, DetailSize);
                 Hint(empty, s.inventory.Count == 0 ? "背包是空的" : "这一类还没有东西", new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(480, 60));
                 return;
             }
@@ -287,7 +298,7 @@ namespace Lingmu.UI
         {
             var s = session.S; int slots = Crafting.BagSlots(s);
             var store = s.storage ?? new List<ItemStack>();
-            var b = NewBox("仓库", ItemBox);
+            var b = NewBox("仓库", ItemBox); SplitCards(b);
             const float colW = 698, top = -160, height = 590;
             void Column(float x, string head, string tip, List<ItemStack> list, int cap, string key, Action<string> move)
             {
@@ -311,7 +322,7 @@ namespace Lingmu.UI
         void FillShip()
         {
             var s = session.S; var box = Farm.Of(s).shipping;
-            var b = NewBox("出货箱", ItemBox);
+            var b = NewBox("出货箱", ItemBox); SplitCards(b);
             var sell = s.inventory.Where(x => Farm.PriceOf(x.id) != null).ToList();
             if (selectedShip == null || !sell.Any(x => x.id == selectedShip)) { selectedShip = sell.FirstOrDefault()?.id; qty = 1; }
             var h = Label(b, "背包里能卖的", FsBody, WoodDark, true, TextAlignmentOptions.Left); h.rectTransform.Place(new Vector2(0, 1), new Vector2(0, 1), new Vector2(48, -96), new Vector2(600, 48));
@@ -332,7 +343,7 @@ namespace Lingmu.UI
 
             if (selectedShip == null)
             {
-                var empty = Panel(b, "detail", CreamDark, null, false).rectTransform.Place(new Vector2(1, 1), new Vector2(1, 1), DetailAt, DetailSize);
+                var empty = Panel(b, "detail", Cream, null, false, true).rectTransform.Place(new Vector2(1, 1), new Vector2(1, 1), DetailAt, DetailSize);
                 Hint(empty, "去远征岛采集、在农田种点东西吧", new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(480, 80));
                 return;
             }
@@ -354,7 +365,7 @@ namespace Lingmu.UI
         {
             var s = session.S;
             var recipes = GameData.Recipes.Where(r => Crafting.Unlocked(s, r.id)).ToList();
-            var b = NewBox("制作", ItemBox);
+            var b = NewBox("制作", ItemBox); SplitCards(b);
             ItemTabsRow(b, new Vector2(44, -92), recipes.Select(r => r.@out));
             var shown = recipes.Where(r => itemTab == "all" || TabOf(r.@out) == itemTab)
                 .OrderByDescending(r => Makeable(s, r) > 0 && Crafting.StationOk(s, r.id)).ToList();   // what can be made now comes first
@@ -405,7 +416,7 @@ namespace Lingmu.UI
                 ? GameData.CropIds.Select(c => (id: GameData.Crops[c].seed, price: GameData.Crops[c].seedPrice, crop: c)).ToList()
                 : Town.Stock(s).Select(e => (id: e.id, price: e.price, crop: (string)null)).ToList();
             var today = seeds ? new HashSet<string>() : new HashSet<string>(stock.Skip(GameData.Shop.Count).Select(e => e.id));   // the two skill books of the day
-            var b = NewBox(seeds ? "种子摊" : "杂货铺", ItemBox);
+            var b = NewBox(seeds ? "种子摊" : "杂货铺", ItemBox); SplitCards(b);
             CloverChip(b);
             float top = -92;
             if (!seeds) { ItemTabsRow(b, new Vector2(44, -92), stock.Select(x => x.id)); top = -212; }
