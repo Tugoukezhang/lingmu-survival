@@ -47,7 +47,7 @@ namespace Lingmu.World
                     float patch = 0.35f + 1.3f * Mathf.PerlinNoise(tx * 0.19f + seed % 50, ty * 0.19f + 7);
                     // grass grows in clumps: a taller tuft in the middle, 2–5 shorter ones leaning round it (reference video /
                     // owner refs); the same number of tufts as before, but gathered, so the meadow reads as grown, not stamped
-                    int clumps = Count(rnd, tuftsPerTile * patch / 3.4f);
+                    int clumps = Count(rnd, tuftsPerTile * patch / 2.6f);   // 11-23: owner found the meadow thinner after the switch to clumps
                     for (int c = 0; c < clumps; c++)
                     {
                         float cx = tx + (float)rnd.NextDouble(), cy = ty + (float)rnd.NextDouble();
@@ -81,6 +81,18 @@ namespace Lingmu.World
                             float h = Mathf.Lerp(0.38f, 0.62f, (float)rnd.NextDouble()) * Mathf.Lerp(0.8f, 1.1f, tk);
                             float w = h * Mathf.Lerp(0.8f, 1.1f, (float)rnd.NextDouble());
                             tufts.Add(Matrix4x4.TRS(new Vector3(px, 0, -py), Quaternion.Euler(0, (float)rnd.NextDouble() * 360, 0), new Vector3(w, h, w)));
+                        }
+                    }
+                    // reeds round ponds: taller, thinner tufts on the shore band
+                    float shore = terrain.WaterDepthAt(tx + 0.5f, ty + 0.5f);
+                    if (shore > 0.05f && shore < 0.42f)
+                    {
+                        int reeds = Count(rnd, 5);
+                        for (int i = 0; i < reeds; i++)
+                        {
+                            float px = tx + (float)rnd.NextDouble(), py = ty + (float)rnd.NextDouble();
+                            float h = Mathf.Lerp(0.45f, 0.78f, (float)rnd.NextDouble());
+                            tufts.Add(Matrix4x4.TRS(new Vector3(px, 0, -py), Quaternion.Euler(0, (float)rnd.NextDouble() * 360, 0), new Vector3(h * 0.55f, h, h * 0.55f)));
                         }
                     }
                     float fChance = flowersPerTile;

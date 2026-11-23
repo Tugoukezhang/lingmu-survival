@@ -19,6 +19,7 @@ namespace Lingmu.World
 
         Light lit; float baseIntensity, seed;
         ParticleSystem[] fireSystems = new ParticleSystem[0];
+        Transform[] flameCards = new Transform[0];   // painted flame cards over the particles (owner 11-23: the fire looked crude)
 
         void Start()
         {
@@ -118,6 +119,25 @@ namespace Lingmu.World
 
             fireSystems = new[] { flames, embers, smoke };
             foreach (var ps in fireSystems) ps.Play();
+            // a painted flame (GPT, Resources/UI/Fx/flame.png): one big card facing the camera and two smaller ones behind it,
+            // each flickering and swaying on its own rhythm; the particles stay for embers, sparks and smoke
+            var ftex = Resources.Load<Texture2D>("UI/Fx/flame");
+            var fmat = Mat("FxAdd");
+            if (ftex && fmat)
+            {
+                var cm = new Material(fmat) { name = "flame card" }; cm.SetTexture("_BaseMap", ftex); cm.mainTexture = ftex;
+                if (cm.HasProperty("_BaseColor")) cm.SetColor("_BaseColor", new Color(1f, 0.85f, 0.7f, 0.9f));
+                var cards = new System.Collections.Generic.List<Transform>();
+                foreach (var (x, z, k) in new[] { (0f, 0f, 1f), (-0.12f, 0.06f, 0.72f), (0.13f, 0.08f, 0.66f) })
+                {
+                    var q = GameObject.CreatePrimitive(PrimitiveType.Quad); Destroy(q.GetComponent<Collider>());
+                    q.name = "flame card"; q.transform.SetParent(transform, false); q.transform.localPosition = new Vector3(x * s, 0.42f * s * k, z * s);
+                    q.transform.localScale = new Vector3(0.7f * s * k, 0.85f * s * k, 1);
+                    var cr = q.GetComponent<Renderer>(); cr.sharedMaterial = cm; cr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off; cr.receiveShadows = false;
+                    q.AddComponent<FaceCamera>(); cards.Add(q.transform);
+                }
+                flameCards = cards.ToArray();
+            }
 
             lit = GetComponentInChildren<Light>();
             if (!lit && addLight)
@@ -134,6 +154,15 @@ namespace Lingmu.World
             bool burning = lit.enabled;
             if (burning) lit.intensity = baseIntensity * (0.62f + 0.38f * Mathf.PerlinNoise(Time.time * 6.5f, seed) + 0.22f * (Mathf.PerlinNoise(Time.time * 2.1f, seed + 7) - 0.5f));
             foreach (var ps in fireSystems) { var e = ps.emission; if (e.enabled != burning) e.enabled = burning; }
+            for (int i = 0; i < flameCards.Length; i++)
+            {
+                var c = flameCards[i]; if (!c) continue;
+                if (c.gameObject.activeSelf != burning) c.gameObject.SetActive(burning);
+                float k = i == 0 ? 1f : 0.7f - 0.04f * i, t = Time.time * (5.5f + i * 1.3f) + seed * 3 + i * 7;
+                float fy = 1 + 0.16f * (Mathf.PerlinNoise(t, i) - 0.5f) * 2, fx = 1 + 0.08f * (Mathf.PerlinNoise(i, t * 0.8f) - 0.5f) * 2;
+                c.localScale = new Vector3(0.7f * size * k * fx, 0.85f * size * k * fy, 1);
+                c.localPosition = new Vector3(c.localPosition.x, 0.42f * size * k * fy, c.localPosition.z);
+            }
         }
 
         // ---------- fountain ----------

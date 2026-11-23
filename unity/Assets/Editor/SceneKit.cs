@@ -376,7 +376,8 @@ public static class SceneKit
         .Where(p => p.Contains("_eyes_closed")).Select(AssetDatabase.LoadAssetAtPath<Texture2D>).FirstOrDefault();
 
     // models that came out of the Tripo website facing −Z (the shark and the star bear remade from three views, 11-22)
-    static readonly HashSet<string> TurnAround = new HashSet<string> { "pet_shark", "pet_starbear" };
+    // + the hero (11-23: re-exported with 22 motions after Tripo flipped its export, the owner saw him running backwards)
+    static readonly HashSet<string> TurnAround = new HashSet<string> { "pet_shark", "pet_starbear", "hero" };
 
     // after new models arrive: short clip names, then the runtime library (batch: -executeMethod SceneKit.RefreshModels)
     public static void RefreshModels() { AssetDatabase.Refresh(); LingmuModelImport.FixClips(); UpdateLibrary(); EnsureSharedMaterials(); UpdateGrading(); }

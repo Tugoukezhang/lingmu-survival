@@ -23,7 +23,7 @@ namespace Lingmu.World
             Foliage.ApplyScene();
             if (ModelLibrary.Get)
             {
-                ModelLibrary.Place("hero", transform, heroAt, 1.35f, true, 200);
+                ModelLibrary.Place("hero", transform, heroAt, 1.35f, true, 20);   // 20 + the library's 180 turn = the old 200
                 ModelLibrary.Place("pet_fox", transform, heroAt + new Vector3(0.95f, 0, -0.25f), 0.65f, true, 170);
             }
             t0 = Time.time;

@@ -81,6 +81,8 @@ namespace Lingmu.Game
         public readonly GameClock Clock = new GameClock();
         public event Action Changed;                         // something the HUD shows changed
         public event Action<string> Toast;
+        public event Action Hurt;                 // the hero took damage: the UI flashes red edges
+        public void HurtFlash() => Hurt?.Invoke();
         public event Action<SettlementReport> DayEnded;
         public event Action<BattleState> BattleStarted;
         public event Action<BattleSummary> BattleFinished;

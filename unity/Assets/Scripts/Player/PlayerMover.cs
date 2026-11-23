@@ -168,6 +168,7 @@ namespace Lingmu.Player
                 var nz = p + new Vector3(0, 0, move.z); if (map.FootFits(nz)) p = nz;
             }
             else p += move;
+            p = Lingmu.World.SolidBody.PushOut(p, 0.25f, map ? (System.Func<Vector3, bool>)map.FootFits : null);   // slide round residents and pets
             transform.position = p;
 
             float moving = Mathf.Clamp01(input.magnitude);

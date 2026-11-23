@@ -173,6 +173,8 @@ public class HomeIslandPlayTests
         ui = Object.FindAnyObjectByType<GameUI>(); if (ui) ui.canvas.enabled = false;
         foreach (var w in Object.FindObjectsByType<WildPet>(FindObjectsSortMode.None)) w.cooldown = Time.time + 999;
         cam.yaw = 3.1f; cam.Snap(); yield return new WaitForSeconds(0.5f); Shot("look_exp_0");
+        // running away from the camera shows the hero's back (owner 11-23 saw him running backwards: the re-exported model faces -Z)
+        Lingmu.Player.PlayerMover.Stick = new Vector2(0, 1); yield return new WaitForSeconds(0.8f); Shot("hero_run_away"); Lingmu.Player.PlayerMover.Stick = Vector2.zero;
         cam.yaw = 0.6f; cam.pitch = 0.26f; cam.Snap(); yield return new WaitForSeconds(0.4f); Shot("look_exp_1");
         GameSession.I.S.clock = 18 * 60 + 40; GameSession.I.ApplyLight(); yield return new WaitForSeconds(0.4f); Shot("look_exp_dusk");
     }

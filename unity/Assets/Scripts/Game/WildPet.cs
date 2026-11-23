@@ -34,6 +34,7 @@ namespace Lingmu.Game
             var g = ModelLibrary.Place("pet_" + sp, transform, at, h, true, 0);
             model = g.transform; baseY = model.localPosition.y;
             anim = g.GetComponentInChildren<Animator>();
+            SolidBody.Add(gameObject, h * 0.45f);   // the hero bumps into it instead of walking through
             blink = g.GetComponent<Blink>();
             var data = GameData.Species(sp);
             tag = WorldTag.Create(transform, $"Lv.{lv}", h + 0.32f, ElementColor(data.element));

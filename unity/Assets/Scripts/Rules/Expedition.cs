@@ -102,7 +102,9 @@ namespace Lingmu.Rules
             return null;
         }
 
-        public class Monster { public double x, y; public bool stopped, retreating; public double nextAttack; public Monster With(double nx, double ny, bool st, bool re) => new Monster { x = nx, y = ny, stopped = st, retreating = re, nextAttack = nextAttack }; }
+        // hp: hits the hero can land before it breaks apart (驱散, owner 11-23: "I can't fight the ghosts")
+        public const int MonsterHp = 3, DispelKnockPx = 72;
+        public class Monster { public double x, y; public bool stopped, retreating; public double nextAttack; public int hp = MonsterHp; public Monster With(double nx, double ny, bool st, bool re) => new Monster { x = nx, y = ny, stopped = st, retreating = re, nextAttack = nextAttack, hp = hp }; }
 
         // monsters walk toward the player, stop at the edge of any light, back out if inside one
         public static Monster MonsterStep(Monster m, double px, double py, List<NightLight> ls, double dt, Func<double, double, bool> canStand = null)

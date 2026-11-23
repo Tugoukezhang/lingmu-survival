@@ -45,6 +45,8 @@ namespace Lingmu.World
 
         static Vector3 WithY(this Vector3 v, float y) { v.y = y; return v; }
 
+        public static void Puff(Vector3 at, string kind, float radius = 0.1f) => Burst(at, kind, radius);   // just the spray (fog monsters)
+
         // a one-shot spray of small bits; colours and weight by kind
         static void Burst(Vector3 at, string kind, float radius)
         {

@@ -132,6 +132,8 @@ namespace Lingmu.Game
             var p2 = new Vector2(p.x, p.z);
             float D(Vector3 w) => Vector2.Distance(p2, new Vector2(w.x, w.z));
             var isl = Island;
+            // 驱散: a fog monster within reach beats everything else (owner 11-23: "I can't fight the ghosts")
+            foreach (var (_, mgo) in monsters) if (mgo && D(mgo.transform.position) < 2.0f) return new Spot { kind = "dispel", verb = "驱散", label = "雾怪 · 挥一下把它打散", pos = mgo.transform.position, data = mgo };
             var ship = W(isl.airship.tx, isl.airship.ty);
             spots.Add((new Spot { kind = "airship", verb = "回家", label = "飞艇 · 坐飞艇回家（1 小时）", pos = ship }, D(ship) - 0.6f));
             if (S.expedition.lostBag != null)
@@ -198,6 +200,7 @@ namespace Lingmu.Game
             {
                 case "airship": if (Travel.LostBagCount(S) > 0) return "leave"; g.GoTo("home"); return null;   // a confirm first when the lost bag is still out
                 case "gather": Gather((IslandThing)s.data); return null;
+                case "dispel": Dispel((GameObject)s.data); return null;
                 case "chest": OpenChest((IslandThing)s.data); return null;
                 case "thorn":
                 {
@@ -356,6 +359,43 @@ namespace Lingmu.Game
 
         // ---------- night ----------
         readonly List<(Night.Monster m, GameObject go)> monsters = new List<(Night.Monster, GameObject)>();
+
+        // the hero swings at a fog monster: on the swing's impact it flinches, is knocked back and can't attack for a while;
+        // the third hit breaks it into sparkles
+        void Dispel(GameObject go)
+        {
+            Session.HeroAction("axe_chop", 0.3f, 0.85f);
+            StartCoroutine(DispelHit(go));
+        }
+
+        System.Collections.IEnumerator DispelHit(GameObject go)
+        {
+            yield return new WaitForSeconds(0.32f);
+            int i = monsters.FindIndex(x => x.go == go);
+            if (i < 0 || !go) yield break;
+            var m = monsters[i].m;
+            var p = Player.position; var at = go.transform.position;
+            m.hp--;
+            var away = new Vector2(at.x - p.x, -(at.z - p.z)); away = away.sqrMagnitude > 1e-4f ? away.normalized : Vector2.right;   // web y = -z
+            m.x += away.x * Night.DispelKnockPx; m.y += away.y * Night.DispelKnockPx;
+            m.nextAttack = Time.time * 1000 + Night.AttackEveryMs;
+            monsters[i] = (m, go);
+            Impact.Puff(at, "crystal", 0.25f);
+            Lingmu.Player.OrbitCamera.Kick(0.03f);
+            UI.GameAudio.Play("hit");
+            if (m.hp <= 0)
+            {
+                FloatText.Show(at + Vector3.up * 0.7f, "驱散！", new Color(1f, 0.86f, 0.42f), 3.8f);
+                Impact.Puff(at, "crystal", 0.6f);
+                UI.GameAudio.Play("sparkle");
+                monsters.RemoveAt(i); Destroy(go);
+                Session.Say("雾怪散开了");
+                yield break;
+            }
+            FloatText.Show(at + Vector3.up * 0.7f, $"驱散 {Night.MonsterHp - m.hp}/{Night.MonsterHp}", new Color(1f, 0.86f, 0.42f), 2.8f);
+            for (float t = 0; t < 0.22f && go; t += Time.deltaTime) { go.transform.localScale = Vector3.one * (1 + 0.3f * (1 - t / 0.22f)); yield return null; }   // flinch
+            if (go) go.transform.localScale = Vector3.one;
+        }
         readonly List<(Vector3 at, float landAt, GameObject go)> warnings = new List<(Vector3, float, GameObject)>();
         readonly List<GameObject> wicks = new List<GameObject>();
         int? lastSpawn; int wicksNight = -1;
@@ -430,6 +470,12 @@ namespace Lingmu.Game
                 if (!Night.WarningHits(Px(at.x), Px(-at.z), Night.WarnRadius, ppx, ppy)) continue;
                 var ev = Survival.ApplyDamage(S.player, Night.Damage, "expedition");
                 g.HeroAction("hit_to_body_01", 0f, 0.9f);
+                // feel the hit (owner 11-23: "no feedback when a ghost hits me, no damage numbers"): red number, jolt, a step back, red edges
+                FloatText.Show(p + Vector3.up * 1.6f, $"-{Night.Damage}", new Color(1f, 0.42f, 0.36f));
+                Lingmu.Player.OrbitCamera.Kick(0.07f);
+                var push = new Vector3(p.x - at.x, 0, p.z - at.z); if (push.sqrMagnitude < 0.01f) push = -Player.forward;
+                var pushed = p + push.normalized * 0.6f; if (Walkable(pushed)) Player.position = pushed;
+                g.HurtFlash();
                 g.Say($"被雾怪打中了！生命 −{Night.Damage}");
                 g.AfterAction();
                 if (ev.Contains("faint")) { g.Faint(); return; }

@@ -55,6 +55,7 @@ namespace Lingmu.UI
             Build();
             session.Changed += RefreshHud;
             session.Toast += ShowToast;
+            session.Hurt += HurtFlash;
             session.DayEnded += ShowReport;
             session.BattleStarted += ShowBattle;
             OrbitCamera.OverUi = OverUi;
@@ -62,7 +63,7 @@ namespace Lingmu.UI
             RefreshHud();
         }
 
-        void OnDestroy() { if (ring) Destroy(ring.gameObject); if (session != null) { session.Changed -= RefreshHud; session.Toast -= ShowToast; session.DayEnded -= ShowReport; session.BattleStarted -= ShowBattle; session.ItemGained -= FlyToBag; } if (OrbitCamera.OverUi == (Func<Vector2, bool>)OverUi) OrbitCamera.OverUi = null; }
+        void OnDestroy() { if (ring) Destroy(ring.gameObject); if (session != null) { session.Changed -= RefreshHud; session.Toast -= ShowToast; session.Hurt -= HurtFlash; session.DayEnded -= ShowReport; session.BattleStarted -= ShowBattle; session.ItemGained -= FlyToBag; } if (OrbitCamera.OverUi == (Func<Vector2, bool>)OverUi) OrbitCamera.OverUi = null; }
 
         // ---------- building ----------
         void Build()
@@ -378,6 +379,33 @@ namespace Lingmu.UI
             session.ResumeFor("menu");
             if (mover) mover.enabled = true;
             GameAudio.Play("close", 0.6f);
+        }
+
+        // red edges for a moment when the hero is hurt (owner 11-23: "no feedback when a ghost hits me")
+        Image hurt;
+        void HurtFlash()
+        {
+            if (!hurt)
+            {
+                const int n = 64; var t = new Texture2D(n, n, TextureFormat.RGBA32, false) { wrapMode = TextureWrapMode.Clamp };
+                var px = new Color32[n * n];
+                for (int y = 0; y < n; y++) for (int x = 0; x < n; x++)
+                {
+                    float dx = (x + 0.5f) / n * 2 - 1, dy = (y + 0.5f) / n * 2 - 1, d = Mathf.Clamp01((Mathf.Max(Mathf.Abs(dx), Mathf.Abs(dy)) - 0.55f) / 0.45f);
+                    px[y * n + x] = new Color32(255, 255, 255, (byte)(d * d * 255));
+                }
+                t.SetPixels32(px); t.Apply();
+                hurt = Rect("hurt", canvas.transform).Fill().gameObject.AddComponent<Image>();
+                hurt.sprite = Sprite.Create(t, new UnityEngine.Rect(0, 0, n, n), new Vector2(0.5f, 0.5f)); hurt.raycastTarget = false;
+            }
+            hurt.transform.SetAsLastSibling();
+            StopCoroutine(nameof(HurtFade)); StartCoroutine(nameof(HurtFade));
+        }
+
+        System.Collections.IEnumerator HurtFade()
+        {
+            for (float t = 0; t < 0.5f; t += Time.unscaledDeltaTime) { hurt.color = new Color(0.9f, 0.18f, 0.12f, 0.55f * (1 - t / 0.5f)); yield return null; }
+            hurt.color = Color.clear;
         }
 
         RectTransform NewBox(string title, Vector2 size)

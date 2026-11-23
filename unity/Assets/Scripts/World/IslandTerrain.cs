@@ -259,6 +259,7 @@ namespace Lingmu.World
             return grassMap[y * gw + x];
         }
         public int Cols => S?.cols ?? 0;
+        public float WaterDepthAt(float tx, float ty) => S?.water != null ? WaterDepth(tx, ty) : 0;   // 0 dry … 1 deep (GrassField: reeds on the shore)
         public Texture2D Ground => ground;   // the painted ground (GrassField tints the grass with it)
         public int Rows => S?.rows ?? 0;
         public Vector2? Meadow => S?.meadow;
@@ -287,7 +288,10 @@ namespace Lingmu.World
             {
                 float tx = i * Step, ty = j * Step;
                 index[j * (nx + 1) + i] = verts.Count;
-                verts.Add(new Vector3(tx, 0, -ty));
+                // ponds sit in a shallow bowl (owner 11-23: "the pond looks like a sticker"): the ground dips only where it is
+                // well under water, so the shore stays level for walking and the water's edge is where the ground drops below it
+                float bowl = S.water != null ? -0.32f * Mathf.SmoothStep(0, 1, Mathf.InverseLerp(0.3f, 1f, WaterDepth(tx, ty))) : 0;
+                verts.Add(new Vector3(tx, bowl, -ty));
                 uvs.Add(new Vector2(tx / S.cols, 1 - ty / S.rows));
             }
             for (int j = 0; j < ny; j++) for (int i = 0; i < nx; i++)
@@ -316,7 +320,7 @@ namespace Lingmu.World
                 int k = j * (nx + 1) + i;
                 if (index.TryGetValue(k, out int v)) return v;
                 index[k] = verts.Count;
-                verts.Add(new Vector3(i * Step, 0.035f, -j * Step));
+                verts.Add(new Vector3(i * Step, -0.04f, -j * Step));   // a little below the bank
                 cols.Add(new Color32((byte)(Mathf.Clamp01(depth[k]) * 255), 0, 0, 255));
                 return verts.Count - 1;
             }
