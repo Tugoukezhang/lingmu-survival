@@ -30,6 +30,29 @@ namespace Lingmu.World
             return root;
         }
 
+        // smooth river cobbles nestled along a pond shore (docs/22 #4: shore stones with the reeds, non-blocking)
+        public static GameObject ShoreStones(Transform parent, Vector3 at, int seed)
+        {
+            if (!stone) stone = Tpl("Stone");
+            var root = new GameObject("shore stones"); root.transform.SetParent(parent, false); root.transform.position = at;
+            root.transform.rotation = Quaternion.Euler(0, (seed * 37) % 360, 0);
+            var rnd = new System.Random(seed);
+            int count = 2 + seed % 3;
+            for (int i = 0; i < count; i++)
+            {
+                float a = i * 2.1f + (float)rnd.NextDouble() * 0.8f;
+                float d = i == 0 ? 0f : 0.28f + (float)rnd.NextDouble() * 0.28f;
+                float s = i == 0 ? 0.52f + (float)rnd.NextDouble() * 0.24f : 0.28f + (float)rnd.NextDouble() * 0.18f;
+                var go = new GameObject("pebble"); go.transform.SetParent(root.transform, false);
+                go.transform.localPosition = new Vector3(Mathf.Cos(a) * d, -0.04f, Mathf.Sin(a) * d);
+                go.transform.localRotation = Quaternion.Euler((float)rnd.NextDouble() * 10f - 5f, (float)rnd.NextDouble() * 360f, (float)rnd.NextDouble() * 10f - 5f);
+                go.transform.localScale = new Vector3(s * 1.18f, s * 0.65f, s);
+                go.AddComponent<MeshFilter>().sharedMesh = RockMesh((seed + i * 3) % 12);
+                go.AddComponent<MeshRenderer>().sharedMaterial = stone;
+            }
+            return root;
+        }
+
         public static GameObject Crystal(Transform parent, Vector3 at, int seed, bool rare)
         {
             if (!crystal) { crystal = Tpl("Crystal"); crystalRare = Tpl("CrystalRare"); }

@@ -158,13 +158,18 @@ public static class SceneKit
             if (waterN) m.SetTexture("_NormalMap", waterN);
             m.SetColor("_Shallow", new Color(0.3f, 0.78f, 0.8f)); m.SetColor("_Deep", new Color(0.07f, 0.38f, 0.64f)); m.SetColor("_Sky", new Color(0.62f, 0.8f, 0.96f));
         });
-        var skyTex = Tex("Assets/Art/Sky/sky_day.jpg");
+        var skyShader = Shader.Find("Lingmu/Sky");
         Material sky = null;
-        if (skyTex)
-            sky = Make("SkyDay", Shader.Find("Skybox/Panoramic"), m =>
+        if (skyShader)
+            sky = Make("SkyDay", skyShader, m =>
             {
-                m.SetTexture("_MainTex", skyTex); m.SetFloat("_Mapping", 1); m.SetFloat("_ImageType", 0); m.SetFloat("_MirrorOnBack", 0);
-                m.SetFloat("_Exposure", 1.05f); m.SetFloat("_Rotation", SkyRotation); m.SetColor("_Tint", new Color(0.5f, 0.5f, 0.5f, 0.5f));
+                m.SetColor("_Zenith", new Color(0.11f, 0.37f, 0.9f, 1f));
+                m.SetColor("_Horizon", new Color(0.62f, 0.8f, 0.96f, 1f));
+                m.SetColor("_Below", new Color(0.8f, 0.88f, 0.95f, 1f));
+                m.SetColor("_Warm", new Color(1f, 0.93f, 0.82f, 1f));
+                m.SetFloat("_SunGlow", 0.45f);
+                m.SetFloat("_Exposure", 1f);
+                m.SetColor("_Tint", new Color(0.5f, 0.5f, 0.5f, 0.5f));
             });
         AssetDatabase.SaveAssets();
         return new Shared { sky = sky };
@@ -273,7 +278,7 @@ public static class SceneKit
     public static Camera MakeCamera(Transform target, PlayerMover mover, float distance = 330f / 48f, float pitch = 0.34f)
     {
         var camGo = new GameObject("Main Camera") { tag = "MainCamera" };
-        var cam = camGo.AddComponent<Camera>(); cam.fieldOfView = 50; cam.nearClipPlane = 0.1f; cam.farClipPlane = 300;
+        var cam = camGo.AddComponent<Camera>(); cam.fieldOfView = 50; cam.nearClipPlane = 0.1f; cam.farClipPlane = 600;
         var data = camGo.AddComponent<UniversalAdditionalCameraData>(); data.renderPostProcessing = true; data.antialiasing = AntialiasingMode.None;   // edges are smoothed by 4× MSAA in the render pipeline asset (cheap on phone GPUs)
         var orbit = camGo.AddComponent<OrbitCamera>(); orbit.target = target; orbit.distance = distance; orbit.pitch = pitch;
         if (mover) mover.cameraTransform = camGo.transform;

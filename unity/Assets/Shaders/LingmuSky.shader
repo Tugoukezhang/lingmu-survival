@@ -41,7 +41,7 @@ Shader "Lingmu/Sky"
                 float y = d.y;
                 half3 col = lerp(_Horizon.rgb, _Zenith.rgb, pow(saturate(y), 0.55));        // up: horizon → deep blue
                 col = lerp(col, _Warm.rgb, exp(-abs(y) * 18) * 0.3);                     // a warm haze right at the horizon
-                col = lerp(col, _Below.rgb, smoothstep(0, -0.12, y));                     // below: the cloud sea's colour
+                col = lerp(col, _Below.rgb, smoothstep(0.012, -0.045, y));               // below: melts smoothly into the fogged cloud sea
                 Light sun = GetMainLight();
                 float s = saturate(dot(d, sun.direction));
                 col += sun.color * (pow(s, 600) * 2.5 + pow(s, 40) * 0.35 + pow(s, 6) * 0.12) * _SunGlow;

@@ -206,10 +206,12 @@ namespace Lingmu.World
                 {
                     float tx = (pxl + 0.5f) / PixPerTile;
                     float big = Mathf.PerlinNoise(ox + tx * 0.11f, oy + ty * 0.11f), mid = Mathf.PerlinNoise(ox + tx * 0.45f + 40, oy + ty * 0.45f), fine = Mathf.PerlinNoise(tx * 3.1f, ty * 3.1f);
+                    float stroke = Mathf.PerlinNoise(ox + tx * 1.35f + 19, oy + ty * 0.85f + 23);     // soft painterly brush patches across the turf
                     Color c = Color.Lerp(grassDark, grass, Mathf.SmoothStep(0.2f, 0.62f, big));
                     float det = 1, grassy = 1;      // grain strength; how much 3D grass may grow here
                     c = Color.Lerp(c, grassLight, Mathf.SmoothStep(0.62f, 0.9f, mid) * 0.55f);
-                    c *= 0.93f + 0.14f * fine;
+                    c = Color.Lerp(c, new Color(0.39f, 0.65f, 0.31f), Mathf.SmoothStep(0.55f, 0.88f, stroke) * 0.22f);
+                    c *= 0.94f + 0.12f * fine;
                     // the pets' meadow: lighter
                     if (S.meadow is Vector2 m)
                     {
@@ -217,12 +219,19 @@ namespace Lingmu.World
                         if (md < 1) c = Color.Lerp(c, grassLight, (1 - md) * 0.45f);
                     }
                     // dirt paths, worn in rather than cut out (docs/22: the paths looked like stickers): the edge wanders and frays
-                    // (two noise layers), a wider olive rim, and little tufts of grass poking through the middle
+                    // (two noise layers), a wider olive rim, little tufts of grass poking through, and scattered warm/cool earth pebbles
                     var turf = c;
                     float fray = 0.2f * Mathf.PerlinNoise(tx * 1.7f, ty * 1.7f) + 0.12f * Mathf.PerlinNoise(tx * 4.6f + 13, ty * 4.6f + 7);
                     float d = 99; foreach (var s in paths) d = Mathf.Min(d, DistToSeg(new Vector2(tx, ty), s) - s.w * 0.5f + fray);
                     if (d < 0.26f) c = Color.Lerp(c, dirtRim, Mathf.InverseLerp(0.26f, 0.04f, d) * 0.55f);
-                    if (d < 0.06f) c = Color.Lerp(c, dirt * (0.92f + 0.16f * fine), Mathf.InverseLerp(0.06f, -0.1f, d));
+                    if (d < 0.06f)
+                    {
+                        float pathPatch = Mathf.PerlinNoise(tx * 1.9f + 53, ty * 1.9f + 41);
+                        var pathCol = dirt * (0.91f + 0.14f * fine + 0.06f * (pathPatch - 0.5f));
+                        float peb = Mathf.PerlinNoise(tx * 11.5f + 7, ty * 11.5f + 29);
+                        if (peb > 0.77f) pathCol = Color.Lerp(pathCol, new Color(0.68f, 0.58f, 0.45f), (peb - 0.77f) * 2.2f);
+                        c = Color.Lerp(c, pathCol, Mathf.InverseLerp(0.06f, -0.1f, d));
+                    }
                     float poke = d < -0.04f ? Mathf.Clamp01((Mathf.PerlinNoise(tx * 6.3f + 31, ty * 6.3f + 17) - 0.68f) * 5f) : 0;   // grass through the dirt
                     if (poke > 0) c = Color.Lerp(c, Color.Lerp(turf, dirtRim, 0.35f), poke * 0.7f);
                     det = Mathf.Lerp(0.45f, 1, Mathf.InverseLerp(-0.05f, 0.12f, d));
@@ -230,11 +239,17 @@ namespace Lingmu.World
                     // the field: tilled soil in rows
                     if (S.field is RectInt f && tx >= f.x + 0.06f && tx <= f.x + f.width - 0.06f && ty >= f.y + 0.06f && ty <= f.y + f.height - 0.06f)
                     { c = soil * (0.85f + 0.25f * Mathf.Abs(Mathf.Sin(ty * Mathf.PI * 2)) + 0.08f * fine); det = 0.4f; grassy = 0; }
-                    // shallow ponds: sandy rim, then water getting deeper towards the middle
+                    // shallow ponds: sandy rim, damp waterline, then water getting deeper towards the middle
                     if (S.water != null)
                     {
                         float wd = WaterDepth(tx, ty);
-                        if (wd > 0) { c = Color.Lerp(c, sand, Mathf.Clamp01(wd * 3f)); det = Mathf.Lerp(det, 0.3f, Mathf.Clamp01(wd * 3f)); grassy *= Mathf.Clamp01(1 - wd * 6f); }
+                        if (wd > 0)
+                        {
+                            var bank = Color.Lerp(sand, new Color(0.66f, 0.60f, 0.44f), Mathf.SmoothStep(0.18f, 0.32f, wd));
+                            c = Color.Lerp(c, bank, Mathf.Clamp01(wd * 3f));
+                            det = Mathf.Lerp(det, 0.28f, Mathf.Clamp01(wd * 3f));
+                            grassy *= Mathf.Clamp01(1 - wd * 6f);
+                        }
                         if (wd > 0.3f) { c = Color.Lerp(waterC, waterDeep, Mathf.Clamp01((wd - 0.3f) * 1.4f)) * (0.95f + 0.1f * mid); det = 0; }
                     }
                     c.a = MaskAt(tx, ty);

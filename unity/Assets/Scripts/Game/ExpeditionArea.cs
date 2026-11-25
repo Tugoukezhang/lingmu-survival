@@ -20,6 +20,7 @@ namespace Lingmu.Game
         public IslandMap Island { get; private set; }
         public Transform Player => Session.player;
         public IslandWalkMap walk;
+        IslandTerrain terrain;
         Transform props;
         readonly Dictionary<string, GameObject> things = new Dictionary<string, GameObject>();   // resource / chest / thorn id → object
         readonly List<WildPet> wild = new List<WildPet>();
@@ -41,7 +42,7 @@ namespace Lingmu.Game
             shape.curves.Add((landing + new Vector2(-0.9f, 0.4f), landing + new Vector2(0.9f, 0.4f), 0, -1.4f));
             foreach (var c in isl.camps) shape.curves.Add((landing, new Vector2(c.tx + 0.5f, c.ty + 0.5f), (c.tx % 3 - 1) * 0.08f, 0.7f));
             var ground = new GameObject("Island"); ground.SetActive(false);
-            ground.AddComponent<IslandTerrain>().shape = shape;
+            terrain = ground.AddComponent<IslandTerrain>(); terrain.shape = shape;
             ground.SetActive(true);
 
             walk = ground.AddComponent<IslandWalkMap>();
@@ -77,6 +78,21 @@ namespace Lingmu.Game
             }
             foreach (var c in isl.chests) things[c.id] = ModelLibrary.Place("chest", props, W(c.tx, c.ty), c.bonus ? 1.05f : 0.85f, false, 90);
             foreach (var t in isl.thorns) things[t.id] = ModelLibrary.Place("thorn", props, W(t.tx, t.ty), 0.95f, true, Hash(t.id, isl.seed) % 360);
+            if (terrain != null)
+            {
+                var srnd = new System.Random(isl.seed * 17 + 9);
+                for (int ty = 1; ty < isl.rows - 1; ty++)
+                    for (int tx = 1; tx < isl.cols - 1; tx++)
+                    {
+                        if (!isl.walk[ty][tx]) continue;
+                        float wd = terrain.WaterDepthAt(tx + 0.5f, ty + 0.5f);
+                        if (wd > 0.18f && wd < 0.44f && srnd.NextDouble() < 0.34)
+                        {
+                            float ox = ((float)srnd.NextDouble() - 0.5f) * 0.4f, oy = ((float)srnd.NextDouble() - 0.5f) * 0.4f;
+                            StoneKit.ShoreStones(props, W(tx + ox, ty + oy), isl.seed * 73 + ty * 97 + tx);
+                        }
+                    }
+            }
             ModelLibrary.Place("airship", props, W(isl.airship.tx, isl.airship.ty + 1.8f) + Vector3.down * 1.6f, 3.0f, false, 90);   // floats just off the south edge, below the landing
             for (int i = 0; i < isl.pets.Count; i++)
             {

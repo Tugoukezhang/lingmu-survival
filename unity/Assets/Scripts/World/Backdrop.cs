@@ -69,6 +69,8 @@ namespace Lingmu.World
                 float R() => (float)rnd.NextDouble();
                 for (int i = 0; i < 5; i++) { var c = AddSky(islandMat, 30 + i * 72 + R() * 30, 125 + R() * 70, -8 + R() * 16, 26 + R() * 16, 0.04f + R() * 0.05f, 0); c.bob = 0.6f; }
             }
+            var mc = Camera.main;
+            if (mc && mc.farClipPlane < 600f) mc.farClipPlane = 600f;     // sky clouds sit out to ~350 m: never slice them with a 300 m far plane
             sky = RenderSettings.skybox;
             if (sky && sky.HasProperty("_Rotation")) skyTurn = sky.GetFloat("_Rotation");
         }
@@ -77,7 +79,7 @@ namespace Lingmu.World
         {
             var g = GameObject.CreatePrimitive(PrimitiveType.Plane); g.name = name; Destroy(g.GetComponent<Collider>());
             g.transform.SetParent(transform, false);
-            g.transform.position = new Vector3(centre.x, y, centre.z); g.transform.localScale = new Vector3(90, 1, 90);   // 900 m across
+            g.transform.position = new Vector3(centre.x, y, centre.z); g.transform.localScale = new Vector3(135, 1, 135);   // 1350 m across
             var r = g.GetComponent<Renderer>(); r.sharedMaterial = m; r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off; r.receiveShadows = false;
         }
 

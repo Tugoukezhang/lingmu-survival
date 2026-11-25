@@ -42,31 +42,70 @@ def normal_from_height(h, strength):
     return ((nrm * 0.5 + 0.5) * 255).astype(np.uint8)
 
 
-# ---------- ground detail: grass grain seen from above ----------
+# ---------- ground detail: soft painterly brush strokes, curved blade fans & tiny clovers ----------
 def grass_detail(n=512):
     S = 3
-    big = Image.new('L', (n * S, n * S), 128)
+    N = n * S
+    big = Image.new('L', (N, N), 128)
     d = ImageDraw.Draw(big)
-    for _ in range(9000):
+    # 1. Soft painterly gouache brush dabs (breaks up flat CG surface without harsh scratches)
+    for _ in range(1400):
         x, y = rng.random() * n, rng.random() * n
-        ang = rng.gauss(-math.pi / 2, 0.9)
-        ln = rng.uniform(5, 16)
-        w = rng.choice([1, 1, 2, 2, 3])
-        v = int(rng.choice([rng.uniform(150, 205), rng.uniform(55, 100)]))
+        rx, ry = rng.uniform(7, 20) * S, rng.uniform(4, 11) * S
+        v = int(rng.choice([rng.uniform(136, 162), rng.uniform(96, 120)]))
         for ox in (-n, 0, n):
             for oy in (-n, 0, n):
-                x0, y0 = (x + ox) * S, (y + oy) * S
-                x1, y1 = x0 + math.cos(ang) * ln * S, y0 + math.sin(ang) * ln * S
-                if -n * S < x0 < 2 * n * S and -n * S < y0 < 2 * n * S:
-                    d.line([(x0, y0), (x1, y1)], fill=v, width=w * S)
+                cx, cy = (x + ox) * S, (y + oy) * S
+                if -rx < cx < N + rx and -ry < cy < N + ry:
+                    d.ellipse([cx - rx, cy - ry, cx + rx, cy + ry], fill=v)
+    big = big.filter(ImageFilter.GaussianBlur(3.2 * S))
+    d = ImageDraw.Draw(big)
+    # 2. Small organic fans of tapered grass blades (soft, curved, cohesive)
+    for _ in range(2200):
+        bx, by = rng.random() * n, rng.random() * n
+        k = rng.randint(2, 4)
+        dark = int(rng.uniform(86, 110))
+        light = int(rng.uniform(148, 178))
+        for i in range(k):
+            ang = -math.pi / 2 + (i - (k - 1) / 2) * rng.uniform(0.28, 0.48) + rng.gauss(0, 0.18)
+            ln = rng.uniform(6, 14) * S
+            bw = rng.uniform(1.1, 2.2) * S
+            bend = rng.gauss(0, 0.22)
+            for ox in (-n, 0, n):
+                for oy in (-n, 0, n):
+                    x0, y0 = (bx + ox) * S, (by + oy) * S
+                    if not (-ln < x0 < N + ln and -ln < y0 < N + ln):
+                        continue
+                    xm = x0 + math.cos(ang + bend * 0.5) * ln * 0.55
+                    ym = y0 + math.sin(ang + bend * 0.5) * ln * 0.55
+                    xt = x0 + math.cos(ang + bend) * ln
+                    yt = y0 + math.sin(ang + bend) * ln
+                    nx, ny = -math.sin(ang) * bw, math.cos(ang) * bw
+                    d.polygon([(x0 - nx, y0 - ny), (x0 + nx, y0 + ny), (xm + nx * 0.45, ym + ny * 0.45), (xt, yt), (xm - nx * 0.45, ym - ny * 0.45)],
+                              fill=light if i % 2 == 0 else dark)
+    # 3. Sparse tiny three-leaf clover flecks
+    for _ in range(280):
+        cx, cy = rng.random() * n, rng.random() * n
+        r = rng.uniform(2.0, 3.4) * S
+        a0 = rng.random() * math.tau
+        val = int(rng.uniform(146, 172))
+        for ox in (-n, 0, n):
+            for oy in (-n, 0, n):
+                px, py = (cx + ox) * S, (cy + oy) * S
+                if -12 * S < px < N + 12 * S and -12 * S < py < N + 12 * S:
+                    for leaf in range(3):
+                        la = a0 + leaf * math.tau / 3
+                        lx, ly = px + math.cos(la) * r * 1.05, py + math.sin(la) * r * 1.05
+                        d.ellipse([lx - r, ly - r, lx + r, ly + r], fill=val)
+    big = big.filter(ImageFilter.GaussianBlur(0.85 * S))
     img = big.resize((n, n), Image.LANCZOS)
     a = np.asarray(img, np.float64) / 255
-    a = a * 0.75 + tile_noise(n, 6, 4, 3) * 0.25
-    a = (a - a.mean()) * 1.15 + 0.5          # mean 0.5: neutral for URP's ×2 detail blend
+    a = a * 0.72 + tile_noise(n, 6, 4, 3) * 0.28
+    a = (a - a.mean()) * 0.78 + 0.5          # mean 0.5: neutral for URP's ×2 detail blend, gentle painterly contrast
     a = np.clip(a, 0, 1)
     Image.fromarray((np.stack([a] * 3, -1) * 255).astype(np.uint8)).save(os.path.join(ROOT, 'Ground', 'grass_detail.png'))
-    h = np.asarray(Image.fromarray((a * 255).astype(np.uint8)).filter(ImageFilter.GaussianBlur(0.8)), np.float64) / 255
-    Image.fromarray(normal_from_height(h, 2.2)).save(os.path.join(ROOT, 'Ground', 'grass_detail_n.png'))
+    h = np.asarray(Image.fromarray((a * 255).astype(np.uint8)).filter(ImageFilter.GaussianBlur(1.1)), np.float64) / 255
+    Image.fromarray(normal_from_height(h, 1.35)).save(os.path.join(ROOT, 'Ground', 'grass_detail_n.png'))
 
 
 # ---------- a tuft of grass blades (alpha), drawn big then scaled down for smooth edges ----------
