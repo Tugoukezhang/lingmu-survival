@@ -27,7 +27,7 @@ namespace Lingmu.UI
             { "north", ("lock", "断桥", true) }, { "bed", ("act_sleep", "床", true) }, { "storage", ("act_chest", "仓库", true) }, { "ship", ("act_ship", "出货箱", true) },
             { "seeds", ("act_seed", "种子摊", true) }, { "expand", ("act_build", "扩建用地", true) }, { "decorate", ("act_build", "布置板", true) },
         };
-        RenderTexture mapPhoto;
+        RenderTexture mapPhoto, mapPainted;
 
         void FillMap()
         {
@@ -58,12 +58,20 @@ namespace Lingmu.UI
             cam.targetTexture = mapPhoto; cam.Render(); cam.targetTexture = null;
             RenderSettings.fog = fog;
             Destroy(cam.gameObject);
+            // painted, not a photo (owner 11-23, refs: the hand-painted world map): soft colour patches, ink edges, paper, parchment rim
+            var paint = Resources.Load<Material>("Materials/MapPaint");
+            if (paint)
+            {
+                if (mapPainted && (mapPainted.width != pw || mapPainted.height != ph)) { mapPainted.Release(); mapPainted = null; }
+                if (!mapPainted) mapPainted = new RenderTexture(pw, ph, 0) { name = "map painted" };
+                Graphics.Blit(mapPhoto, mapPainted, paint);
+            }
 
-            var frame = Panel(b, "frame", Hex("f6efe0"), null, false, true).rectTransform.Place(new Vector2(0, 1), new Vector2(0, 1), new Vector2(40, -96), new Vector2(pw + 32, ph + 32));
-            var mask = Panel(frame, "mask", Color.white, FlatRound, false).rectTransform.Place(new Vector2(0, 1), new Vector2(0, 1), new Vector2(16, -16), new Vector2(pw, ph));
+            var frame = Framed(b, "frame", false).rectTransform.Place(new Vector2(0, 1), new Vector2(0, 1), new Vector2(40, -96), new Vector2(pw + 48, ph + 48));
+            var mask = Panel(frame, "mask", Color.white, FlatRound, false).rectTransform.Place(new Vector2(0, 1), new Vector2(0, 1), new Vector2(24, -24), new Vector2(pw, ph));
             mask.gameObject.AddComponent<Mask>().showMaskGraphic = false;
-            var photo = Rect("photo", mask).Fill().gameObject.AddComponent<RawImage>(); photo.texture = mapPhoto; photo.raycastTarget = false;
-            var marks = Rect("marks", frame).Place(new Vector2(0, 1), new Vector2(0, 1), new Vector2(16, -16), new Vector2(pw, ph));
+            var photo = Rect("photo", mask).Fill().gameObject.AddComponent<RawImage>(); photo.texture = paint ? mapPainted : mapPhoto; photo.raycastTarget = false;
+            var marks = Rect("marks", frame).Place(new Vector2(0, 1), new Vector2(0, 1), new Vector2(24, -24), new Vector2(pw, ph));
             Vector2 At(Vector3 p) => new Vector2(p.x / T * cell, p.z / T * cell);   // world x east, z north (rows run south)
 
             var legend = new List<(string icon, string label)>();

@@ -108,6 +108,7 @@ public static class SceneKit
         Make("CloudCard", unlit, m => { Transparent(m); if (puff) m.SetTexture("_BaseMap", puff); m.SetColor("_BaseColor", new Color(1, 1, 1, 0.95f)); });
         Make("MistCard", unlit, m => { Transparent(m); if (mist) m.SetTexture("_BaseMap", mist); m.SetColor("_BaseColor", new Color(1, 1, 1, 0.9f)); });
         Make("TransparentUnlit", unlit, m => { Transparent(m); });
+        var mapPaint = Shader.Find("Hidden/Lingmu/MapPaint"); if (mapPaint) Make("MapPaint", mapPaint, m => { });   // the painted map (GameUI.Map), kept in the build
         // particles (fire, embers, smoke, water): URP's particle shader, additive for light, alpha for smoke and water
         var particle = Shader.Find("Universal Render Pipeline/Particles/Unlit");
         var fxSoft = Tex("Assets/Art/FX/fx_soft.png"); var fxFlame = Tex("Assets/Art/FX/fx_flame.png"); var fxRing = Tex("Assets/Art/FX/fx_ring.png");
