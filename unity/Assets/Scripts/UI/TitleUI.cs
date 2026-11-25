@@ -118,15 +118,58 @@ namespace Lingmu.UI
                 var en = Label(plate, EnglishName, FsSub, WoodMid); en.characterSpacing = 8; en.rectTransform.Place(new Vector2(0.5f, 0), new Vector2(0.5f, 0), new Vector2(0, 24), new Vector2(500, 44));
             }
 
+            // owner 11-23 ("the title looks good, but the UI is too simple"), after the refs: a foreground of soft leaves framing
+            // the corners (GPT, depth like looking out of a wood), chevrons on the button, a notice badge, the age badge
+            var leaves = Art("title_leaves");
+            if (leaves)
+            {
+                var lf = Rect("leaves", page).Fill(); lf.SetAsFirstSibling();
+                var li = lf.gameObject.AddComponent<Image>(); li.sprite = leaves; li.raycastTarget = false;
+                var fit = lf.gameObject.AddComponent<AspectRatioFitter>(); fit.aspectMode = AspectRatioFitter.AspectMode.EnvelopeParent; fit.aspectRatio = leaves.rect.width / leaves.rect.height;
+                UiMotion.Bob(lf, 5, 0.25f, 0.6f);
+            }
             // one light capsule; with a save it continues, and starting over is a small quiet button in the corner
             var start = saved != null ? Soft("继续游戏", 400, 96, 38, Continue) : Soft("开始游戏", 400, 96, 38, () => Show("choose"));
             ((RectTransform)start.transform).Place(new Vector2(0.5f, 0), new Vector2(0.5f, 0.5f), new Vector2(0, 96), new Vector2(400, 96));
-            UiMotion.Pulse(Wrap(start.transform), 0.02f, 0.6f);
+            var holder = Wrap(start.transform);
+            UiMotion.Pulse(holder, 0.02f, 0.6f);
+            foreach (var (txt, x) in new[] { ("»", 1f), ("«", -1f) })
+            {
+                var c = Label(holder, txt, 64, Color.white, true); c.outlineWidth = 0.25f; c.outlineColor = new Color32(90, 70, 50, 255);
+                c.rectTransform.Place(new Vector2(x > 0 ? 0 : 1, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(-x * 46, 4), new Vector2(80, 90));
+                UiMotion.Bob(c, 4, 0.9f, x > 0 ? 0 : 0.5f);
+            }
+            // top right: a round notice badge (what's new in this test build)
+            var nb = Button(page, "", Color.white, WoodDark, 26, ShowNotice, FlatCircle);
+            ((RectTransform)nb.transform).Place(new Vector2(1, 1), new Vector2(1, 1), new Vector2(-36, saved != null ? -116 : -32), new Vector2(84, 84));
+            nb.GetComponent<Image>().color = HudGlass;
+            KitImage(nb.transform, "hud_mail", 50).rectTransform.Place(new Vector2(0.5f, 0.56f), new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(50, 50));
+            var nl = Label(nb.transform, "公告", 20, Color.white, true); nl.outlineWidth = 0.28f; nl.outlineColor = new Color32(90, 63, 50, 255);
+            nl.rectTransform.Place(new Vector2(0.5f, 0), new Vector2(0.5f, 1), new Vector2(0, -2), new Vector2(90, 30));
+            // bottom left: the age-appropriate badge (shown on the title page in China); tap for the full text
+            var age = Button(page, "12+", Hex("5c9a4a"), Color.white, 34, ShowAge, RoundSmall);
+            ((RectTransform)age.transform).Place(new Vector2(0, 0), new Vector2(0, 0), new Vector2(28, 44), new Vector2(76, 76));
+            var al = Label(page, "适龄提示", 20, Color.white, true); al.outlineWidth = 0.28f; al.outlineColor = new Color32(70, 50, 40, 255);
+            al.rectTransform.Place(new Vector2(0, 0), new Vector2(0.5f, 1), new Vector2(66, 40), new Vector2(110, 30));
             if (saved != null)
             {
                 var fresh = Soft("新的开始", 200, 66, 26, () => Show("confirm"), "btn_pill_sky");
                 ((RectTransform)fresh.transform).Place(new Vector2(1, 1), new Vector2(1, 1), new Vector2(-36, -32), new Vector2(190, 64));
             }
+        }
+
+        void ShowNotice() => Note("公告", "暖云 · 测试版\n\n· 新的树、房子、居民和旅店老板，都重新建模了\n· 夜里的雾灵可以「驱散」了：靠近它，挥三下\n· 草地更茂密，水边有芦苇，云影会从岛上飘过\n· 界面换上了手绘边框\n\n谢谢你来岛上玩，有什么想法随时告诉我们！");
+        void ShowAge() => Note("适龄提示", "本游戏适合 12 岁以上的玩家。\n\n游戏里有轻度的卡通冒险和宠物对战，没有血腥画面。请合理安排游戏时间，注意休息。");
+
+        void Note(string title, string body)
+        {
+            var dim = Rect("note dim", page).Fill(); var di = dim.gameObject.AddComponent<Image>(); di.color = new Color(0.12f, 0.08f, 0.05f, 0.25f);
+            var b = dim.gameObject.AddComponent<Button>(); b.transition = Selectable.Transition.None; b.onClick.AddListener(() => Destroy(dim.gameObject));
+            var card = Framed(dim, "note").rectTransform.Place(new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(900, 560));
+            GameUI.Decorate(card);
+            var t = Label(card, title, FsTitle, WoodDark, true); t.rectTransform.Place(new Vector2(0.5f, 1), new Vector2(0.5f, 1), new Vector2(0, -40), new Vector2(700, 70));
+            var tx = Label(card, body, FsBody, Ink, false, TMPro.TextAlignmentOptions.TopLeft); tx.rectTransform.Fill(); tx.rectTransform.offsetMin = new Vector2(70, 60); tx.rectTransform.offsetMax = new Vector2(-70, -120);
+            UiMotion.PopIn(card);
         }
 
         // puts a button inside a holder of the same place and size, so a breathing motion and the press feedback don't fight

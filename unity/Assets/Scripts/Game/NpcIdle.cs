@@ -11,6 +11,7 @@ namespace Lingmu.Game
         void Start()
         {
             home = transform.rotation;
+            Lingmu.World.SolidBody.Add(gameObject, 0.32f);   // the hero bumps into residents instead of walking through (owner 11-23)
             var anim = GetComponentInChildren<Animator>();
             if (anim && anim.runtimeAnimatorController) anim.Play(0, 0, Mathf.Repeat(transform.position.x * 0.37f + transform.position.z * 0.11f, 1f));
         }

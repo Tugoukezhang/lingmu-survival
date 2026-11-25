@@ -139,6 +139,7 @@ namespace Lingmu.UI
             // naming what you stand next to
             actionBtn = Button(safe, "互动", Yellow, WoodDark, FsBody, DoAction, Circle);
             ((RectTransform)actionBtn.transform).Place(new Vector2(1, 0), new Vector2(0.5f, 0.5f), new Vector2(-196, 186), new Vector2(200, 200));
+            { var ai = actionBtn.GetComponent<Image>(); var rb = FrameArt("round_button"); if (rb) { ai.sprite = rb; ai.type = Image.Type.Simple; ai.color = Color.white; ai.preserveAspect = true; } }   // the hand-drawn round frame (matches the panels)
             actionText = actionBtn.GetComponentInChildren<TextMeshProUGUI>();
             actionIcon = KitImage(actionBtn.transform, "act_pick", 96); actionIcon.rectTransform.Place(new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0, 26), new Vector2(96, 96));
             UiMotion.Bob(actionIcon, 4, 0.9f);
@@ -276,6 +277,7 @@ namespace Lingmu.UI
             b.onClick.AddListener(() => act());
             cell.gameObject.AddComponent<UiPress>();
             var disc = Panel(cell, "disc", HudGlass, FlatCircle, false).rectTransform.Place(new Vector2(0.5f, 1), new Vector2(0.5f, 1), new Vector2(0, -4), new Vector2(80, 80));
+            { var di = disc.GetComponent<Image>(); var rb = FrameArt("round_button"); if (rb) { di.sprite = rb; di.type = Image.Type.Simple; di.color = Color.white; } }
             var img = KitImage(disc, icon, 54); img.rectTransform.Place(new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(54, 54));
             var c = Label(cell, caption, FsMin, Color.white, true); c.rectTransform.Place(new Vector2(0.5f, 0), new Vector2(0.5f, 0), new Vector2(0, 2), new Vector2(100, 36));
             c.outlineWidth = 0.28f; c.outlineColor = new Color32(90, 63, 50, 255);   // readable straight over the island
