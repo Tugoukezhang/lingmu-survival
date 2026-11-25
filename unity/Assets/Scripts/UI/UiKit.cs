@@ -147,6 +147,37 @@ namespace Lingmu.UI
 
         // the painted UI kit (GPT sheets sliced by tools/art/sprite_sheet.py, docs/19 第三节): hud_*, act_*, el_*, btn_close, clover …
         static readonly Dictionary<string, Sprite> kit = new Dictionary<string, Sprite>();
+        // the hand-drawn panel frame (GPT, Resources/UI/Frame/panel_frame.png, owner 11-23: the UI looked half-finished next to
+        // the refs): cream paper in a thick wobbly cocoa border, 9-sliced so corners stay crisp at any size
+        static Sprite frame;
+        public static Sprite Frame
+        {
+            get
+            {
+                if (frame) return frame;
+                var t = Resources.Load<Texture2D>("UI/Frame/panel_frame");
+                if (!t) return Round;
+                float b = t.width * 0.108f;
+                return frame = Sprite.Create(t, new UnityEngine.Rect(0, 0, t.width, t.height), new Vector2(0.5f, 0.5f), 100, 0, SpriteMeshType.FullRect, new Vector4(b, b, b, b));
+            }
+        }
+        // a big panel in the frame (dialog boxes, cards, battle panels); the frame's own colours, so the tint is white
+        public static Image Framed(Transform parent, string name, bool raycast = true)
+        {
+            var img = Rect(name, parent).gameObject.AddComponent<Image>();
+            img.sprite = Frame; img.type = Image.Type.Sliced; img.color = Color.white; img.raycastTarget = raycast;
+            img.pixelsPerUnitMultiplier = 2.4f;   // the cocoa border drawn ~21 px on the 1920 canvas (refs), corners ~46 px
+            var sh = img.gameObject.AddComponent<Shadow>(); sh.effectColor = new Color(0.25f, 0.17f, 0.1f, 0.18f); sh.effectDistance = new Vector2(0, -6);
+            return img;
+        }
+        static readonly Dictionary<string, Sprite> frameArt = new Dictionary<string, Sprite>();
+        public static Sprite FrameArt(string name)
+        {
+            if (frameArt.TryGetValue(name, out var s)) return s;
+            var t = Resources.Load<Texture2D>("UI/Frame/" + name);
+            return frameArt[name] = t ? Sprite.Create(t, new UnityEngine.Rect(0, 0, t.width, t.height), new Vector2(0.5f, 0.5f)) : null;
+        }
+
         public static Sprite Kit(string name)
         {
             if (name == null) return null;

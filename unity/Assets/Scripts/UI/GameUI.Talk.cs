@@ -41,7 +41,7 @@ namespace Lingmu.UI
             UiMotion.Bob(art, 5, 0.35f);
 
             // the note
-            var note = Panel(scr, "note", Cream, null, true, true).rectTransform;
+            var note = Framed(scr, "note").rectTransform;
             note.anchorMin = new Vector2(0, 0); note.anchorMax = new Vector2(1, 0); note.pivot = new Vector2(0.5f, 0);
             note.offsetMin = new Vector2(560, 36); note.offsetMax = new Vector2(-40, 286);
             if (first) UiMotion.PopIn(note);
@@ -102,7 +102,7 @@ namespace Lingmu.UI
 
         RectTransform SubBox(RectTransform scr, string title)
         {
-            var bx = Panel(scr, "sub", Cream, null, true, true).rectTransform.Place(new Vector2(1, 0), new Vector2(1, 0), new Vector2(-400, 316), new Vector2(900, 660));
+            var bx = Framed(scr, "sub").rectTransform.Place(new Vector2(1, 0), new Vector2(1, 0), new Vector2(-400, 316), new Vector2(900, 660));
             if (subFor != npcTab) UiMotion.PopIn(bx);
             var t = Label(bx, title, FsBody + 2, WoodDark, true, TextAlignmentOptions.Left); t.rectTransform.Place(new Vector2(0, 1), new Vector2(0, 1), new Vector2(30, -18), new Vector2(720, 54));
             ((RectTransform)CloseButton(bx, () => { npcTab = "talk"; Fill(openPanel); }, 88).transform).Place(new Vector2(1, 1), new Vector2(0.5f, 0.5f), new Vector2(-14, -14), new Vector2(88, 88));

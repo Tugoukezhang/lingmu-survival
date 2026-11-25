@@ -151,13 +151,13 @@ namespace Lingmu.UI
         {
             var img = b.GetComponent<Image>(); if (img) img.color = new Color(1, 1, 1, 0);
             var sh = b.GetComponent<Shadow>(); if (sh) Destroy(sh);
-            var sheet = Panel(b, "sheet", Cream, null, false, true).rectTransform.Place(new Vector2(0, 1), new Vector2(0, 1), new Vector2(0, -40), new Vector2(980, 860));
+            var sheet = Framed(b, "sheet", false).rectTransform.Place(new Vector2(0, 1), new Vector2(0, 1), new Vector2(0, -40), new Vector2(980, 860));
             sheet.SetAsFirstSibling();
         }
 
         RectTransform DetailCard(RectTransform parent, string id, string extra, bool compact = false)
         {
-            var card = Panel(parent, "detail", Cream, null, false, true).rectTransform.Place(new Vector2(1, 1), new Vector2(1, 1), DetailAt, DetailSize);
+            var card = Framed(parent, "detail", false).rectTransform.Place(new Vector2(1, 1), new Vector2(1, 1), DetailAt, DetailSize);
             var def = GameData.Item(id);
             if (def == null) return card;
             float well = compact ? 150 : 186, y = compact ? -16 : -22;

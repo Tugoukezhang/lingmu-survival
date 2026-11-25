@@ -412,7 +412,7 @@ namespace Lingmu.UI
         {
             if (box) Destroy(box.gameObject);
             dim.color = new Color(0.16f, 0.11f, 0.07f, 0.22f);
-            box = Panel(modal, "panel", Cream, null, true, true).rectTransform.Place(new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0, -10), size);
+            box = Framed(modal, "panel").rectTransform.Place(new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0, -10), size);
             Decorate(box);
             if (poppedFor != openPanel) { UiMotion.PopIn(box); poppedFor = openPanel; }
             var head = Panel(box, "title", Yellow, null, false, true).rectTransform.Place(new Vector2(0.5f, 1), new Vector2(0.5f, 0.5f), new Vector2(0, -6), new Vector2(Mathf.Min(520, size.x - 160), 76));
@@ -424,8 +424,14 @@ namespace Lingmu.UI
         // the panel ornaments of the kit: a cloud sitting on the top-left edge, a sprouting cloud in the bottom-right corner
         public static void Decorate(RectTransform panel)
         {
-            var cloud = KitImage(panel, "orn_cloud", 150); cloud.rectTransform.Place(new Vector2(0, 1), new Vector2(0, 0), new Vector2(30, -30), new Vector2(150, 85));
-            var sprout = KitImage(panel, "orn_sprout", 76); sprout.rectTransform.Place(new Vector2(1, 0), new Vector2(1, 0), new Vector2(-34, -20), new Vector2(76, 71));
+            // a leafy vine hugging the top-left corner and a sprig of daisies on the bottom-right (owner refs, GPT art)
+            void Orn(string art, Vector2 anchor, Vector2 pivot, Vector2 pos, Vector2 size)
+            {
+                var sp = FrameArt(art); if (!sp) return;
+                var im = Rect(art, panel).Place(anchor, pivot, pos, size).gameObject.AddComponent<Image>(); im.sprite = sp; im.preserveAspect = true; im.raycastTarget = false;
+            }
+            Orn("orn_vine", new Vector2(0, 1), new Vector2(0, 1), new Vector2(-18, 18), new Vector2(170, 180));
+            Orn("orn_flowers", new Vector2(1, 0), new Vector2(1, 0), new Vector2(18, -16), new Vector2(150, 135));
         }
 
         // the HUD (all of the safe area but the toasts) steps aside while talking to a resident; only what was showing

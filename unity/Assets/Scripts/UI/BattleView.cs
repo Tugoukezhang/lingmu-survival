@@ -65,10 +65,10 @@ namespace Lingmu.UI
             }
             foe = MakeSide(root, new Vector2(0.75f, 0.62f), 340, true);
             me = MakeSide(root, new Vector2(0.25f, 0.39f), 420, false);
-            var logBox = Panel(root, "log", Cream, null, false, true).rectTransform.Place(new Vector2(0.5f, 1), new Vector2(0.5f, 1), new Vector2(0, -26), new Vector2(1100, 90));
+            var logBox = Framed(root, "log", false).rectTransform.Place(new Vector2(0.5f, 1), new Vector2(0.5f, 1), new Vector2(0, -26), new Vector2(1100, 90));
             log = Label(logBox, "", 32, Ink, true); log.rectTransform.Fill(12);
 
-            actions = Panel(root, "actions", Cream, null, true, true).rectTransform.Place(new Vector2(1, 0), new Vector2(1, 0), new Vector2(-28, 24), new Vector2(860, 380));
+            actions = Framed(root, "actions").rectTransform.Place(new Vector2(1, 0), new Vector2(1, 0), new Vector2(-28, 24), new Vector2(860, 380));
             for (int i = 0; i < 4; i++)
             {
                 int k = i;
@@ -113,7 +113,7 @@ namespace Lingmu.UI
             // the live 3D pet (PetStage) on the same spot; the painted art stays for looks without a model
             s.stage = PetStage.Create(s.portrait, "pet3d");
             var sr = (RectTransform)s.stage.transform; sr.anchorMin = new Vector2(-0.15f, 0); sr.anchorMax = new Vector2(1.15f, 1.15f); sr.offsetMin = sr.offsetMax = new Vector2(0, isFoe ? -10 : -60);   // feet on the sand patch
-            s.card = Panel(root, "card", Cream, null, false, true).rectTransform;
+            s.card = Framed(root, "card", false).rectTransform;
             s.card.Place(anchor, new Vector2(0.5f, 0.5f), isFoe ? new Vector2(-480, 110) : new Vector2(0, -290), new Vector2(440, 136));
             s.badge = KitImage(s.card, "el_normal", 48); s.badge.rectTransform.Place(new Vector2(0, 1), new Vector2(0, 1), new Vector2(16, -12), new Vector2(48, 48));
             s.name = Label(s.card, "", 32, WoodDark, true, TextAlignmentOptions.Left); s.name.rectTransform.Place(new Vector2(0, 1), new Vector2(0, 1), new Vector2(74, -10), new Vector2(350, 52));
