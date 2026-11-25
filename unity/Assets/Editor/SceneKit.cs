@@ -137,6 +137,7 @@ public static class SceneKit
             Grass("FlowerYellow", "Assets/Art/Ground/flower_yellow.png", 0.5f, 1f, 0.03f, 1, 0.3f);
             Grass("FlowerBlue", "Assets/Art/Ground/flower_blue.png", 0.5f, 1f, 0.03f, 1, 0.3f);
             Grass("FlowerPink", "Assets/Art/Ground/flower_pink.png", 0.5f, 1f, 0.03f, 1, 0.3f);
+            Grass("LilyPad", "Assets/Art/Ground/lily_pad.png", 0.42f, 1f, 0.012f, 1, 0.08f);
             // farm crops (tools/art/make_farm.py): leaves sway like the grass
             Grass("CropLeaf", "Assets/Art/Farm/leaf.png", 0.45f, 0.8f, 0.05f);
             Grass("CropLeafThin", "Assets/Art/Farm/leaf_thin.png", 0.45f, 0.75f, 0.06f);
@@ -193,7 +194,12 @@ public static class SceneKit
         g.transform.localScale *= size / Mathf.Max(now, 1e-4f);
         b = Bounds(g);
         var at = HomeIslandLayout.TileToWorld(tx, ty);
-        g.transform.position += new Vector3(at.x - b.center.x, -b.min.y, at.z - b.center.z);
+        float sink = folder.Contains("C38-C40_tree_round") ? -0.052f * size : 0f;   // sink the round tree's flat root disc below the grass
+        g.transform.position += new Vector3(at.x - b.center.x, -b.min.y + sink, at.z - b.center.z);
+        if (!folder.StartsWith(Chars) && !folder.Contains("C05_airship") && !folder.Contains("C13_dock"))
+            ContactShadow.AddStatic(g, folder.Contains("tree") ? 0.36f : 0.86f);
+        else if (folder.StartsWith(Chars) && !folder.Contains("A01_player"))
+            ContactShadow.Add(g);
         return g;
     }
 

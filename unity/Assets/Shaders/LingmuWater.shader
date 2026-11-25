@@ -94,6 +94,17 @@ Shader "Lingmu/Water"
                 return slope;
             }
 
+            // dancing sunlit waterbed caustics: two counter-drifting Voronoi-like wave lattices
+            half caustics(float2 p, float t)
+            {
+                float2 a = p * 2.1 + float2(t * 0.18, -t * 0.14);
+                float2 b = p * 2.5 + float2(-t * 0.15, t * 0.21);
+                float w1 = abs(sin(a.x + sin(a.y * 1.4)) + cos(a.y + cos(a.x * 1.3)));
+                float w2 = abs(sin(b.x * 1.1 - cos(b.y * 1.3)) + cos(b.y * 1.2 + sin(b.x * 1.2)));
+                float net = saturate(1.0 - min(w1, w2) * 1.45);
+                return pow(net, 2.4);
+            }
+
             half4 frag(Varyings i) : SV_Target
             {
                 float t = _Time.y;
@@ -113,10 +124,12 @@ Shader "Lingmu/Water"
                 half3 V = normalize(GetWorldSpaceViewDir(i.positionWS));
                 half3 H = normalize(sun.direction + V);
 
-                // body colour: turquoise at the edge, blue in the middle, a little light and dark from the ripples
+                // body colour: turquoise at the edge, blue in the middle, plus warm sunlit caustics dancing on the shallow bed
                 half3 body = lerp(_Shallow.rgb, _Deep.rgb, smoothstep(0.35, 0.8, d));
                 half3 ambient = SampleSH(half3(0, 1, 0));
                 body *= (saturate(dot(n, sun.direction)) * 0.35 + 0.65) * sun.color * shadow + ambient * 0.35;
+                half caus = caustics(p + slope * 0.28, t) * smoothstep(0.16, 0.38, d) * (1 - smoothstep(0.66, 0.92, d));
+                body += sun.color * caus * 0.34 * sun.shadowAttenuation;
                 // the sky at a glancing angle
                 half fres = pow(1 - saturate(dot(n, V)), 4);
                 half3 col = lerp(body, _Sky.rgb * (sun.color * 0.5 + ambient * 0.6), saturate(fres * 0.55 + 0.04));

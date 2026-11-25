@@ -18,7 +18,8 @@ public class LingmuModelImport : AssetPostprocessor
     // 6: town residents rigged in Blender (Generic, idle clips)
     // 7: round-2 models from the Tripo website (Smart Mesh P2.0, Tripo auto-rig "Unity Humanoid Compatible"): H0* = Humanoid
     // 8: round-2 quadruped pets P0* (Tripo quadruped rig + tools/blender/pet_motions.py clips): Generic
-    public override uint GetVersion() => 8;
+    // 9: cottage interior textures (Art/House) + crisp HD NPC portraits (Resources/UI/Portraits)
+    public override uint GetVersion() => 9;
 
     static bool IsArt(string p) => p.StartsWith("Assets/Art/");
     // pets, the player and the town residents are rigged by tools/blender/rig_pet.py with their own skeleton: Generic;
@@ -66,8 +67,8 @@ public class LingmuModelImport : AssetPostprocessor
             // bleeds their edges) keeps mipmaps: its icons are shown 2–3× smaller and would shimmer without them.
             var ui = (TextureImporter)assetImporter;
             ui.textureType = TextureImporterType.Sprite; ui.spriteImportMode = SpriteImportMode.Single;
-            // Full-screen art (UI/Title: background, island, logo; UI/Battle: the battle backdrop) keeps up to 2048 px and skips mipmaps.
-            bool title = assetPath.StartsWith("Assets/Resources/UI/Title/") || assetPath.StartsWith("Assets/Resources/UI/Battle/") || assetPath.StartsWith("Assets/Resources/UI/Frame/");   // Frame: hand-drawn panel frame + ornaments, kept sharp
+            // Full-screen art (UI/Title: background, island, logo; UI/Battle: the battle backdrop; UI/Frame & UI/Portraits: crisp UI frames & HD NPC portraits) keeps up to 2048 px and skips mipmaps.
+            bool title = assetPath.StartsWith("Assets/Resources/UI/Title/") || assetPath.StartsWith("Assets/Resources/UI/Battle/") || assetPath.StartsWith("Assets/Resources/UI/Frame/") || assetPath.StartsWith("Assets/Resources/UI/Portraits/");
             ui.mipmapEnabled = assetPath.StartsWith("Assets/Resources/UI/") && !title; ui.alphaIsTransparency = true; ui.maxTextureSize = title ? 2048 : 512;
             var a = ui.GetPlatformTextureSettings("Android");
             a.overridden = true; a.maxTextureSize = title ? 2048 : 512; a.format = title ? TextureImporterFormat.ASTC_6x6 : TextureImporterFormat.ASTC_4x4;
@@ -146,6 +147,23 @@ public class LingmuModelImport : AssetPostprocessor
             fm.alphaIsTransparency = !tile; fm.sRGBTexture = !normal; fm.mipmapEnabled = true; fm.anisoLevel = 4;
             fm.wrapMode = tile ? TextureWrapMode.Repeat : TextureWrapMode.Clamp; fm.maxTextureSize = 512;
             fm.textureCompression = TextureImporterCompression.CompressedHQ;
+            return;
+        }
+        if (assetPath.StartsWith("Assets/Art/House/"))
+        {
+            var hs = (TextureImporter)assetImporter;
+            bool normal = assetPath.EndsWith("_n.png");
+            bool floor = assetPath.Contains("house_floor"), wall = assetPath.Contains("house_wall");
+            hs.textureType = normal ? TextureImporterType.NormalMap : TextureImporterType.Default;
+            hs.sRGBTexture = !normal;
+            hs.alphaIsTransparency = !floor && !wall && !normal;
+            hs.mipmapEnabled = true; hs.anisoLevel = 4; hs.maxTextureSize = 1024;
+            hs.wrapModeU = (floor || wall) ? TextureWrapMode.Repeat : TextureWrapMode.Clamp;
+            hs.wrapModeV = floor ? TextureWrapMode.Repeat : TextureWrapMode.Clamp;
+            hs.textureCompression = TextureImporterCompression.CompressedHQ;
+            var ha = hs.GetPlatformTextureSettings("Android");
+            ha.overridden = true; ha.maxTextureSize = 1024; ha.format = TextureImporterFormat.ASTC_6x6;
+            hs.SetPlatformTextureSettings(ha);
             return;
         }
         if (assetPath.StartsWith("Assets/Art/FX/"))

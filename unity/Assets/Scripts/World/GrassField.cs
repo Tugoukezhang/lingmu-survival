@@ -111,6 +111,29 @@ namespace Lingmu.World
                         var rot = Quaternion.Euler(0, (float)rnd.NextDouble() * 360, 0) * Quaternion.Euler(-55, 0, 0);
                         flowers.Add((kind, Matrix4x4.TRS(new Vector3(px, Mathf.Lerp(0.1f, 0.2f, (float)rnd.NextDouble()), -py), rot, Vector3.one * s)));
                     }
+                    // nestle soft tufts and wildflowers right around the base of trees, rocks and cottage walls
+                    if (walk)
+                    {
+                        bool nearProp = (walk.IsLand(tx + 1, ty) && !walk.IsFree(tx + 1, ty)) || (walk.IsLand(tx - 1, ty) && !walk.IsFree(tx - 1, ty))
+                            || (walk.IsLand(tx, ty + 1) && !walk.IsFree(tx, ty + 1)) || (walk.IsLand(tx, ty - 1) && !walk.IsFree(tx, ty - 1));
+                        if (nearProp && terrain.GrassAt(tx + 0.5f, ty + 0.5f) > 0.35f)
+                        {
+                            int nBase = 2 + rnd.Next(3);
+                            for (int i = 0; i < nBase; i++)
+                            {
+                                float px = tx + (float)rnd.NextDouble(), py = ty + (float)rnd.NextDouble();
+                                float h = Mathf.Lerp(0.20f, 0.36f, (float)rnd.NextDouble());
+                                tufts.Add(Matrix4x4.TRS(new Vector3(px, 0, -py), Quaternion.Euler(0, (float)rnd.NextDouble() * 360, 0), new Vector3(h * 1.25f, h, h * 1.25f)));
+                            }
+                            if (flowerMats.Count > 0 && rnd.NextDouble() < 0.55)
+                            {
+                                float px = tx + (float)rnd.NextDouble(), py = ty + (float)rnd.NextDouble();
+                                float s = Mathf.Lerp(0.11f, 0.16f, (float)rnd.NextDouble());
+                                var rot = Quaternion.Euler(0, (float)rnd.NextDouble() * 360, 0) * Quaternion.Euler(-55, 0, 0);
+                                flowers.Add((rnd.Next(flowerMats.Count), Matrix4x4.TRS(new Vector3(px, 0.13f, -py), rot, Vector3.one * s)));
+                            }
+                        }
+                    }
                 }
             for (int i = 0; i < tufts.Count; i += Batch) tuftBatches.Add(tufts.GetRange(i, Mathf.Min(Batch, tufts.Count - i)).ToArray());
             for (int k = 0; k < flowerMats.Count; k++)

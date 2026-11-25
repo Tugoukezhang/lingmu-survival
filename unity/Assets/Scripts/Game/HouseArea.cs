@@ -18,6 +18,7 @@ namespace Lingmu.Game
 
         public IslandWalkMap walk;
         Transform furn;
+        GameObject selTile;
         readonly List<Spot> spots = new List<Spot>();
 
         public static Vector3 Cell(float x, float y) => HomeIslandLayout.TileToWorld(OX + x, OY + y);
@@ -26,7 +27,7 @@ namespace Lingmu.Game
         {
             spots.Add(new Spot { kind = "bed", verb = "睡觉", label = "床 · 睡觉开始新的一天", pos = Cell(0.5f, 1.6f) });
             spots.Add(new Spot { kind = "door", verb = "出门", label = "门 · 回到家园", pos = Cell(5.5f, House.RoomH - 0.6f) });
-            spots.Add(new Spot { kind = "decorate", verb = "布置", label = "布置板 · 摆放家具", pos = Cell(8f, 0.2f) });
+            spots.Add(new Spot { kind = "decorate", verb = "布置", label = "布置板 · 摆放家具", pos = Cell(7.5f, 0.2f) });
             furn = new GameObject("Furniture").transform;
         }
 
@@ -89,8 +90,29 @@ namespace Lingmu.Game
             Session.Say("面前放不下");
         }
 
-        public void Rotate(int index) { var r = House.Rotate(S, index); if (!r.ok) Session.Say("转过来会碰到别的东西"); Refresh(); Session.Save(); Session.AfterAction(); }
-        public void PickUp(int index) { var r = House.PickUp(S, index); if (!r.ok) Session.Say("背包满了"); Refresh(); Session.Save(); Session.AfterAction(); }
+        public void Rotate(int index) { var r = House.Rotate(S, index); if (!r.ok) Session.Say("转过来会碰到别的东西"); Refresh(); HighlightPlaced(index); Session.Save(); Session.AfterAction(); }
+        public void PickUp(int index) { var r = House.PickUp(S, index); if (!r.ok) Session.Say("背包满了"); Refresh(); HighlightPlaced(-1); Session.Save(); Session.AfterAction(); }
+
+        public void HighlightPlaced(int index)
+        {
+            if (selTile) Destroy(selTile);
+            if (S == null) return;
+            var items = House.Of(S).items;
+            if (index < 0 || index >= items.Count) return;
+            var it = items[index];
+            var (w, h) = House.Footprint(it.id, it.rot);
+            var centre = Cell(it.x + w / 2f - 0.5f, it.y + h / 2f - 0.5f);
+            selTile = new GameObject("selected tile");
+            selTile.transform.SetParent(furn, false);
+            selTile.transform.position = centre + Vector3.up * 0.025f;
+            selTile.transform.rotation = Quaternion.Euler(90, 0, 0);
+            var sr = selTile.AddComponent<SpriteRenderer>();
+            sr.sprite = UI.UiKit.Round;
+            sr.drawMode = SpriteDrawMode.Sliced;
+            sr.size = new Vector2(w * 0.96f, h * 0.96f);
+            sr.color = new Color(1f, 0.88f, 0.42f, 0.68f);
+            sr.sortingOrder = 2;
+        }
 
         public void Refresh()
         {

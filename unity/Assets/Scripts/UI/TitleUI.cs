@@ -107,19 +107,26 @@ namespace Lingmu.UI
 
         void BuildTitle()
         {
-            // only the logo and one button over the live island (owner 11-22: "只留暖云就行 下面那些小字都不需要的")
-            var logo = Layer(page, "title_logo", new Vector2(0.5f, 0.79f), new Vector2(470, 300));
+            var logo = Layer(page, "title_logo", new Vector2(0.5f, 0.79f), new Vector2(490, 312));
             if (logo) UiMotion.Bob(logo, 6, 0.42f, 0.2f);
             else
             {
-                // text title until the logo art exists
-                var plate = Panel(page, "plate", Cream, null, false, true).rectTransform.Place(new Vector2(0.5f, 0.78f), new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(620, 260));
+                var plate = Framed(page, "plate", false).rectTransform.Place(new Vector2(0.5f, 0.78f), new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(620, 260));
                 var t = Label(plate, GameName, 140, WoodDark, true); t.characterSpacing = 30; t.rectTransform.Fill(); t.rectTransform.offsetMin = new Vector2(0, 64);
                 var en = Label(plate, EnglishName, FsSub, WoodMid); en.characterSpacing = 8; en.rectTransform.Place(new Vector2(0.5f, 0), new Vector2(0.5f, 0), new Vector2(0, 24), new Vector2(500, 44));
             }
+            // gentle storybook subtitle floating under the logo (owner ref 01_标题页.jpg)
+            var subRow = Rect("subtitle", page).Place(new Vector2(0.5f, 0.63f), new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(540, 46));
+            var sub = Label(subRow, Subtitle, FsSub, Hex("fffaf0"), true);
+            sub.characterSpacing = 8; sub.outlineWidth = 0.28f; sub.outlineColor = new Color32(82, 56, 38, 225);
+            sub.rectTransform.Fill();
+            foreach (float sx in new[] { -216f, 216f })
+            {
+                var spk = KitImage(subRow, "sparkle", 26); spk.color = new Color(1f, 0.96f, 0.82f, 0.9f);
+                spk.rectTransform.Place(new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(sx, 2), new Vector2(26, 26));
+            }
 
-            // owner 11-23 ("the title looks good, but the UI is too simple"), after the refs: a foreground of soft leaves framing
-            // the corners (GPT, depth like looking out of a wood), chevrons on the button, a notice badge, the age badge
+            // soft leaves framing the corners + warm floating light motes
             var leaves = Art("title_leaves");
             if (leaves)
             {
@@ -128,29 +135,47 @@ namespace Lingmu.UI
                 var fit = lf.gameObject.AddComponent<AspectRatioFitter>(); fit.aspectMode = AspectRatioFitter.AspectMode.EnvelopeParent; fit.aspectRatio = leaves.rect.width / leaves.rect.height;
                 UiMotion.Bob(lf, 5, 0.25f, 0.6f);
             }
-            // one light capsule; with a save it continues, and starting over is a small quiet button in the corner
-            var start = saved != null ? Soft("继续游戏", 400, 96, 38, Continue) : Soft("开始游戏", 400, 96, 38, () => Show("choose"));
-            ((RectTransform)start.transform).Place(new Vector2(0.5f, 0), new Vector2(0.5f, 0.5f), new Vector2(0, 96), new Vector2(400, 96));
+            var motePos = new[] { new Vector2(-640, 220), new Vector2(-380, -140), new Vector2(420, 190), new Vector2(680, -80), new Vector2(-180, 310), new Vector2(260, -230) };
+            for (int i = 0; i < motePos.Length; i++)
+            {
+                float sz = 24 + (i % 3) * 8;
+                var m = KitImage(page, "sparkle", sz); m.color = new Color(1f, 0.96f, 0.82f, 0.65f);
+                m.rectTransform.Place(new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), motePos[i], new Vector2(sz, sz));
+                UiMotion.Bob(m, 10 + i * 2, 0.35f + i * 0.08f, i * 0.3f);
+            }
+
+            // one warm hand-drawn capsule button; with a save it continues, and starting over sits cleanly top-right
+            var start = saved != null ? Soft("继续游戏", 420, 100, 38, Continue) : Soft("开始游戏", 420, 100, 38, () => Show("choose"));
+            ((RectTransform)start.transform).Place(new Vector2(0.5f, 0), new Vector2(0.5f, 0.5f), new Vector2(0, 100), new Vector2(420, 100));
             var holder = Wrap(start.transform);
             UiMotion.Pulse(holder, 0.02f, 0.6f);
             foreach (var (txt, x) in new[] { ("»", 1f), ("«", -1f) })
             {
-                var c = Label(holder, txt, 64, Color.white, true); c.outlineWidth = 0.25f; c.outlineColor = new Color32(90, 70, 50, 255);
+                var c = Label(holder, txt, 60, Hex("fffaf0"), true); c.outlineWidth = 0.28f; c.outlineColor = new Color32(90, 66, 46, 235);
                 c.rectTransform.Place(new Vector2(x > 0 ? 0 : 1, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(-x * 46, 4), new Vector2(80, 90));
                 UiMotion.Bob(c, 4, 0.9f, x > 0 ? 0 : 0.5f);
             }
-            // top right: a round notice badge (what's new in this test build)
-            var nb = Button(page, "", Color.white, WoodDark, 26, ShowNotice, FlatCircle);
-            ((RectTransform)nb.transform).Place(new Vector2(1, 1), new Vector2(1, 1), new Vector2(-36, saved != null ? -116 : -32), new Vector2(84, 84));
-            nb.GetComponent<Image>().color = HudGlass;
-            KitImage(nb.transform, "hud_mail", 50).rectTransform.Place(new Vector2(0.5f, 0.56f), new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(50, 50));
-            var nl = Label(nb.transform, "公告", 20, Color.white, true); nl.outlineWidth = 0.28f; nl.outlineColor = new Color32(90, 63, 50, 255);
-            nl.rectTransform.Place(new Vector2(0.5f, 0), new Vector2(0.5f, 1), new Vector2(0, -2), new Vector2(90, 30));
-            // bottom left: the age-appropriate badge (shown on the title page in China); tap for the full text
-            var age = Button(page, "12+", Hex("5c9a4a"), Color.white, 34, ShowAge, RoundSmall);
-            ((RectTransform)age.transform).Place(new Vector2(0, 0), new Vector2(0, 0), new Vector2(28, 44), new Vector2(76, 76));
-            var al = Label(page, "适龄提示", 20, Color.white, true); al.outlineWidth = 0.28f; al.outlineColor = new Color32(70, 50, 40, 255);
-            al.rectTransform.Place(new Vector2(0, 0), new Vector2(0.5f, 1), new Vector2(66, 40), new Vector2(110, 30));
+
+            // right-side round painted icon column (owner ref 01_标题页.jpg): 公告 + 声音开关
+            void SideBadge(string icon, string text, float y, System.Action act)
+            {
+                var b = Button(page, "", Cream, WoodDark, 26, act, Circle);
+                ((RectTransform)b.transform).Place(new Vector2(1, 1), new Vector2(1, 1), new Vector2(-36, y), new Vector2(82, 82));
+                KitImage(b.transform, icon, 46).rectTransform.Place(new Vector2(0.5f, 0.54f), new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(46, 46));
+                var lb = Label(b.transform, text, FsMin, Hex("fffaf0"), true); lb.enableAutoSizing = true; lb.fontSizeMin = 20; lb.fontSizeMax = 24;
+                lb.outlineWidth = 0.28f; lb.outlineColor = new Color32(82, 56, 38, 240);
+                lb.rectTransform.Place(new Vector2(0.5f, 0), new Vector2(0.5f, 1), new Vector2(0, -2), new Vector2(96, 28));
+            }
+            float y0 = saved != null ? -114 : -32;
+            SideBadge("hud_mail", "公告", y0, ShowNotice);
+            SideBadge("hud_settings", Prefs.Music > 0 ? "音乐" : "静音", y0 - 114, () => { Prefs.Music = Prefs.Music > 0 ? 0 : 0.7f; Prefs.Sfx = Prefs.Music > 0 ? 0.8f : 0; GameAudio.Refresh(); Show("title"); });
+
+            // bottom left: the age-appropriate badge
+            var age = Button(page, "12+", Grass, Color.white, 32, ShowAge);
+            ((RectTransform)age.transform).Place(new Vector2(0, 0), new Vector2(0, 0), new Vector2(28, 44), new Vector2(86, 78));
+            var al = Label(page, "适龄提示", FsMin, Hex("fffaf0"), true); al.enableAutoSizing = true; al.fontSizeMin = 20; al.fontSizeMax = 22;
+            al.outlineWidth = 0.28f; al.outlineColor = new Color32(70, 50, 40, 240);
+            al.rectTransform.Place(new Vector2(0, 0), new Vector2(0.5f, 1), new Vector2(71, 40), new Vector2(110, 28));
             if (saved != null)
             {
                 var fresh = Soft("新的开始", 200, 66, 26, () => Show("confirm"), "btn_pill_sky");
@@ -185,50 +210,123 @@ namespace Lingmu.UI
 
         void BuildConfirm()
         {
-            var c = Panel(page, "confirm", Cream, null, true, true).rectTransform.Place(new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(900, 440));
-            var t = Label(c, $"现在的存档（第 {saved?.day} 天）会被清除，\n确定要重新开始吗？", 38, Ink); t.rectTransform.Fill(); t.rectTransform.offsetMin = new Vector2(40, 160);
-            var no = Button(c, "取消", Yellow, WoodDark, 36, () => Show("title")); ((RectTransform)no.transform).Place(new Vector2(0.5f, 0), new Vector2(1, 0), new Vector2(-16, 50), new Vector2(260, 96));
-            var yes = Button(c, "重新开始", CreamDark, WoodDark, 36, () => Show("choose")); ((RectTransform)yes.transform).Place(new Vector2(0.5f, 0), new Vector2(0, 0), new Vector2(16, 50), new Vector2(260, 96));
+            var c = Framed(page, "confirm", true).rectTransform.Place(new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(920, 460));
+            GameUI.Decorate(c);
+            var t = Label(c, $"现在的存档（第 {saved?.day} 天）会被清除，\n确定要重新开始吗？", 38, Ink); t.rectTransform.Fill(); t.rectTransform.offsetMin = new Vector2(48, 160);
+            var no = Button(c, "取消", Yellow, WoodDark, 36, () => Show("title")); ((RectTransform)no.transform).Place(new Vector2(0.5f, 0), new Vector2(1, 0), new Vector2(-18, 48), new Vector2(260, 96));
+            var yes = Button(c, "重新开始", CreamDark, WoodDark, 36, () => Show("choose")); ((RectTransform)yes.transform).Place(new Vector2(0.5f, 0), new Vector2(0, 0), new Vector2(18, 48), new Vector2(260, 96));
         }
 
         void BuildChoose()
         {
-            var head = Label(page, "选一只宠物，陪你一起出发", 54, WoodDark, true); head.rectTransform.Place(new Vector2(0.5f, 1), new Vector2(0.5f, 1), new Vector2(0, -50), new Vector2(1400, 90));
-            head.outlineWidth = 0.15f; head.outlineColor = new Color32(251, 243, 220, 255);
-            var back = Kit("btn_back") ? Button(page, "", Color.white, WoodDark, 32, () => Show("title"), Kit("btn_back")) : Button(page, "返回", WoodMid, Cream, 32, () => Show("title"), Circle); ((RectTransform)back.transform).Place(new Vector2(0, 1), new Vector2(0, 1), new Vector2(40, -40), new Vector2(120, 120));
+            RectTransform headBox;
+            if (HeaderRibbon is Sprite rib)
+            {
+                var hi = Rect("head", page).Place(new Vector2(0.5f, 1), new Vector2(0.5f, 1), new Vector2(0, -28), new Vector2(680, 92)).gameObject.AddComponent<Image>();
+                hi.sprite = rib; hi.type = Image.Type.Sliced; hi.pixelsPerUnitMultiplier = 1.55f; hi.raycastTarget = false;
+                headBox = hi.rectTransform;
+            }
+            else headBox = Panel(page, "head", Yellow, null, false, true).rectTransform.Place(new Vector2(0.5f, 1), new Vector2(0.5f, 1), new Vector2(0, -28), new Vector2(680, 84));
+            var head = Label(headBox, "选一只伙伴，陪你一起出发", 40, WoodDark, true); head.rectTransform.Fill();
+            var back = BackButton(page, () => Show("title"), 108); ((RectTransform)back.transform).Place(new Vector2(0, 1), new Vector2(0, 1), new Vector2(36, -26), new Vector2(108, 108));
             var starters = GameData.Starters;
+            var turfSp = FrameArt("pet_turf_pad");
+            var ribSp = FrameArt("npc_ribbon");
             for (int i = 0; i < starters.Count; i++)
             {
                 var id = starters[i]; var sp = GameData.Species(id);
                 bool on = picked == id;
-                var card = Panel(page, "card " + id, on ? Yellow : Cream, null, true, true);
-                card.rectTransform.Place(new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2((i - 1) * 520, 30), new Vector2(480, 640));
-                card.gameObject.AddComponent<Button>().onClick.AddListener(() => { picked = id; Show("choose"); });
-                var img = Rect("art", card.transform).Place(new Vector2(0.5f, 1), new Vector2(0.5f, 1), new Vector2(0, on ? -4 : -20), new Vector2(300, 300)).gameObject.AddComponent<Image>();
-                img.sprite = Resources.Load<Sprite>("Icons/Pets/pet_" + id); img.preserveAspect = true; img.raycastTarget = false;
-                var n = Label(card.transform, sp.name, 48, WoodDark, true); n.rectTransform.Place(new Vector2(0.5f, 1), new Vector2(0.5f, 1), new Vector2(0, -320), new Vector2(440, 64));
-                var chip = Panel(card.transform, "element", ElementColor(sp.element), RoundSmall, false).rectTransform.Place(new Vector2(0.5f, 1), new Vector2(0.5f, 1), new Vector2(0, -392), new Vector2(120, 46));
-                var ct = Label(chip, sp.element + "属性", FsMin, Readable(ElementColor(sp.element), Color.white), true); ct.rectTransform.Fill();
+                var card = Framed(page, "card " + id, true);
+                card.color = on ? Hex("fff7e0") : Color.white;
+                card.rectTransform.Place(new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2((i - 1) * 536, on ? 34 : 16), new Vector2(496, 668));
+                if (on) card.rectTransform.localScale = Vector3.one * 1.03f;
+                var btn = card.gameObject.AddComponent<Button>(); btn.transition = Selectable.Transition.None;
+                btn.onClick.AddListener(() => { GameAudio.Play("click", 0.8f); picked = id; Show("choose"); });
+                card.gameObject.AddComponent<UiPress>();
+
+                // element-tinted storybook stage backdrop + grass/daisy turf pad + live 3D pet
+                var stageWell = SubPanel(card.transform, "stage well", Color.Lerp(ElementColor(sp.element), Color.white, 0.78f), false).rectTransform;
+                stageWell.Place(new Vector2(0.5f, 1), new Vector2(0.5f, 1), new Vector2(0, -28), new Vector2(436, 286));
+                if (turfSp)
+                {
+                    var tf = Rect("turf", stageWell).Place(new Vector2(0.5f, 0), new Vector2(0.5f, 0), new Vector2(0, 12), new Vector2(310, 180)).gameObject.AddComponent<Image>();
+                    tf.sprite = turfSp; tf.preserveAspect = true; tf.raycastTarget = false;
+                }
+                var stage = PetStage.Create(stageWell, "pet3d");
+                ((RectTransform)stage.transform).Place(new Vector2(0.5f, 0), new Vector2(0.5f, 0), new Vector2(0, 32), new Vector2(290, 290));
+                if (stage.Show("pet_" + id, on ? -14 : 12)) { if (on) stage.Act("happy"); }
+                else
+                {
+                    Destroy(stage.gameObject);
+                    var img = Rect("art", stageWell).Place(new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0, 12), new Vector2(240, 240)).gameObject.AddComponent<Image>();
+                    img.sprite = Resources.Load<Sprite>("Icons/Pets/pet_" + id); img.preserveAspect = true; img.raycastTarget = false;
+                }
+                KitImage(stageWell, ElementBadge(sp.element), 52).rectTransform.Place(new Vector2(0, 1), new Vector2(0, 1), new Vector2(14, -14), new Vector2(52, 52));
+                Chip(stageWell, sp.element + "属性", ElementColor(sp.element), 112, 42).Place(new Vector2(0, 1), new Vector2(0, 1), new Vector2(72, -19), new Vector2(112, 42));
+                if (on)
+                {
+                    var tk = KitImage(stageWell, "tick", 54); tk.rectTransform.Place(new Vector2(1, 1), new Vector2(1, 1), new Vector2(-14, -14), new Vector2(54, 54));
+                    UiMotion.PopIn(tk.rectTransform);
+                }
+
+                // curved name ribbon
+                RectTransform namePlate;
+                var ribSlice = SlicedFrame("npc_ribbon", new Vector4(110, 20, 110, 20));
+                if (ribSlice)
+                {
+                    var rp = Rect("ribbon", card.transform).Place(new Vector2(0.5f, 1), new Vector2(0.5f, 0.5f), new Vector2(0, -326), new Vector2(360, 86)).gameObject.AddComponent<Image>();
+                    rp.sprite = ribSlice; rp.type = Image.Type.Sliced; rp.pixelsPerUnitMultiplier = 1.45f; rp.raycastTarget = false;
+                    namePlate = rp.rectTransform;
+                }
+                else namePlate = Panel(card.transform, "ribbon", Picked, RoundSmall, false).rectTransform.Place(new Vector2(0.5f, 1), new Vector2(0.5f, 0.5f), new Vector2(0, -326), new Vector2(300, 64));
+                var n = Label(namePlate, sp.name, 38, WoodDark, true); n.rectTransform.Fill(); n.rectTransform.offsetMin = new Vector2(44, 12); n.rectTransform.offsetMax = new Vector2(-44, -4);
+
+                // structured trait + explore/work tags
+                var trait = Label(card.transform, Traits.GetValueOrDefault(id, ""), FsSub, WoodDark, true);
+                trait.rectTransform.Place(new Vector2(0.5f, 1), new Vector2(0.5f, 1), new Vector2(0, -378), new Vector2(436, 44));
                 var strong = GameData.Elements.Where(e => Elements.Multiplier(sp.element, e) > 1).ToList();
                 var weak = GameData.Elements.Where(e => Elements.Multiplier(e, sp.element) > 1).ToList();
-                string info = $"{Traits.GetValueOrDefault(id, "")}\n克制：{string.Join("、", strong)}　怕：{string.Join("、", weak)}\n探索：{Explore.SkillNames.GetValueOrDefault(sp.explore, sp.explore)}　打工：{PetCare.Work.GetValueOrDefault(sp.work)?.name}";
-                var t = Label(card.transform, info, 28, Ink); t.rectTransform.Place(new Vector2(0.5f, 0), new Vector2(0.5f, 0), new Vector2(0, 30), new Vector2(440, 170));
+                var matchup = Label(card.transform, $"克制：{string.Join("、", strong)}　　弱点：{string.Join("、", weak)}", FsMin, WoodMid);
+                matchup.rectTransform.Place(new Vector2(0.5f, 1), new Vector2(0.5f, 1), new Vector2(0, -424), new Vector2(436, 40));
+
+                void SkillLine(float y, string tag, string val)
+                {
+                    Chip(card.transform, tag, Hex("e4d6bb"), 92, 40).Place(new Vector2(0, 0), new Vector2(0, 0), new Vector2(38, y), new Vector2(92, 40));
+                    var v = Label(card.transform, val, FsMin, Ink, true, TextAlignmentOptions.Left);
+                    v.rectTransform.Place(new Vector2(0, 0), new Vector2(0, 0), new Vector2(142, y), new Vector2(316, 40));
+                }
+                SkillLine(84, "探索", Explore.SkillNames.GetValueOrDefault(sp.explore, sp.explore));
+                SkillLine(34, "打工", PetCare.Work.GetValueOrDefault(sp.work)?.name ?? sp.work);
             }
-            var go = Button(page, "就选它", picked != null ? Yellow : CreamDark, WoodDark, 40, () => { if (picked != null) Show("intro"); });
+            var go = Button(page, "就选它", picked != null ? Yellow : CreamDark, WoodDark, 38, () => { if (picked != null) Show("intro"); });
             go.interactable = picked != null;
-            ((RectTransform)go.transform).Place(new Vector2(0.5f, 0), new Vector2(0.5f, 0), new Vector2(0, 40), new Vector2(380, 104));
+            ((RectTransform)go.transform).Place(new Vector2(0.5f, 0), new Vector2(0.5f, 0), new Vector2(0, 28), new Vector2(380, 98));
         }
 
         void BuildIntro()
         {
             var sp = GameData.Species(picked);
-            var c = Panel(page, "intro", Cream, null, true, true).rectTransform.Place(new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(1240, 640));
-            var img = Rect("art", c).Place(new Vector2(0, 0.5f), new Vector2(0, 0.5f), new Vector2(40, 30), new Vector2(380, 380)).gameObject.AddComponent<Image>();
-            img.sprite = Resources.Load<Sprite>("Icons/Pets/pet_" + picked); img.preserveAspect = true; img.raycastTarget = false;
-            var h = Label(c, $"{sp.name}成为了你的伙伴！", 46, WoodDark, true, TextAlignmentOptions.Left); h.rectTransform.Place(new Vector2(0, 1), new Vector2(0, 1), new Vector2(450, -60), new Vector2(760, 70));
+            var c = Framed(page, "intro", true).rectTransform.Place(new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(1260, 660));
+            GameUI.Decorate(c);
+            var well = SubPanel(c, "well", Color.Lerp(ElementColor(sp.element), Color.white, 0.8f), false).rectTransform.Place(new Vector2(0, 0.5f), new Vector2(0, 0.5f), new Vector2(48, 0), new Vector2(380, 460));
+            if (FrameArt("pet_turf_pad") is Sprite turf)
+            {
+                var tf = Rect("turf", well).Place(new Vector2(0.5f, 0), new Vector2(0.5f, 0), new Vector2(0, 24), new Vector2(320, 190)).gameObject.AddComponent<Image>();
+                tf.sprite = turf; tf.preserveAspect = true; tf.raycastTarget = false;
+            }
+            var stage = PetStage.Create(well, "pet3d");
+            ((RectTransform)stage.transform).Place(new Vector2(0.5f, 0), new Vector2(0.5f, 0), new Vector2(0, 52), new Vector2(320, 340));
+            if (stage.Show("pet_" + picked, -16)) stage.Act("happy");
+            else
+            {
+                Destroy(stage.gameObject);
+                var img = Rect("art", well).Place(new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(300, 300)).gameObject.AddComponent<Image>();
+                img.sprite = Resources.Load<Sprite>("Icons/Pets/pet_" + picked); img.preserveAspect = true; img.raycastTarget = false;
+            }
+            var h = Label(c, $"{sp.name}成为了你的伙伴！", 46, WoodDark, true, TextAlignmentOptions.Left); h.rectTransform.Place(new Vector2(0, 1), new Vector2(0, 1), new Vector2(468, -64), new Vector2(740, 70));
             var t = Label(c, "飞艇把你们送到了云海上的一座小浮岛。\n从今天起，这里就是你们的家。\n\n坐飞艇去远方的岛屿探险，\n天黑前记得回家。", 34, Ink, false, TextAlignmentOptions.TopLeft);
-            t.rectTransform.Place(new Vector2(0, 1), new Vector2(0, 1), new Vector2(450, -150), new Vector2(760, 320));
-            var go = Button(c, "开始冒险", Yellow, WoodDark, 40, StartNew); ((RectTransform)go.transform).Place(new Vector2(0, 0), new Vector2(0, 0), new Vector2(450, 50), new Vector2(380, 104));
+            t.rectTransform.Place(new Vector2(0, 1), new Vector2(0, 1), new Vector2(468, -156), new Vector2(740, 320));
+            var go = Button(c, "开始冒险", Yellow, WoodDark, 38, StartNew); ((RectTransform)go.transform).Place(new Vector2(0, 0), new Vector2(0, 0), new Vector2(468, 52), new Vector2(380, 100));
         }
 
         void StartNew()

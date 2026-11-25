@@ -1,7 +1,7 @@
 // One-time UI setup (safe to repeat): imports the TextMeshPro essentials (shaders, settings) and makes dynamic
-// font assets from Noto Sans SC (SIL Open Font License, Assets/Fonts/OFL.txt) in Resources/Fonts, so every Chinese
-// character works without baking a fixed character list.
-//   Unity.exe -batchmode -projectPath unity -executeMethod LingmuUISetup.Setup -quit
+// font assets from Resource Han Rounded CN (SIL Open Font License, Assets/Fonts/OFL.txt) in Resources/Fonts, so every
+// Chinese character works with warm rounded strokes without baking a fixed character list.
+//   Unity.exe -batchmode -force-d3d11 -projectPath unity -executeMethod LingmuUISetup.Setup -quit
 using System.IO;
 using TMPro;
 using UnityEditor;
@@ -21,15 +21,15 @@ public static class LingmuUISetup
             AssetDatabase.Refresh();
         }
         if (!AssetDatabase.IsValidFolder("Assets/Resources/Fonts")) AssetDatabase.CreateFolder("Assets/Resources", "Fonts");
-        foreach (var w in new[] { "Regular", "Bold" }) MakeFont(w);
+        MakeFont("Assets/Fonts/ResourceHanRoundedCN-Medium.ttf", "Assets/Resources/Fonts/WarmCloud-Regular SDF.asset");
+        MakeFont("Assets/Fonts/ResourceHanRoundedCN-Bold.ttf", "Assets/Resources/Fonts/WarmCloud-Bold SDF.asset");
+        foreach (var w in new[] { "Regular", "Bold" }) MakeFont($"Assets/Fonts/NotoSansSC-{w}.otf", $"Assets/Resources/Fonts/NotoSansSC-{w} SDF.asset");
         AssetDatabase.SaveAssets();
         Debug.Log("[Lingmu] UI fonts ready");
     }
 
-    static void MakeFont(string weight)
+    static void MakeFont(string src, string dst)
     {
-        var src = $"Assets/Fonts/NotoSansSC-{weight}.otf";
-        var dst = $"Assets/Resources/Fonts/NotoSansSC-{weight} SDF.asset";
         var font = AssetDatabase.LoadAssetAtPath<Font>(src);
         if (!font) { Debug.LogError("[Lingmu] missing font " + src); return; }
         if (AssetDatabase.LoadAssetAtPath<TMP_FontAsset>(dst)) { Debug.Log("[Lingmu] exists " + dst); return; }

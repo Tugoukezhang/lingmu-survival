@@ -2,6 +2,8 @@
 // The camera drifts slowly to and fro in front of the cottage after a gentle push-in; the hero and the starter fox wait at
 // the door; trees sway and clouds pass as in the game. Owner 11-22: "主界面背景不好看 … 总体给我的感觉就是太厚重了".
 using UnityEngine;
+using UnityEngine.Rendering;
+using UnityEngine.Rendering.Universal;
 
 namespace Lingmu.World
 {
@@ -25,6 +27,16 @@ namespace Lingmu.World
             {
                 ModelLibrary.Place("hero", transform, heroAt, 1.35f, true, 20);   // 20 + the library's 180 turn = the old 200
                 ModelLibrary.Place("pet_fox", transform, heroAt + new Vector3(0.95f, 0, -0.25f), 0.65f, true, 170);
+            }
+            // gentle distant bokeh so the foreground cottage, hero and fox stand crisp against soft background trees & sky
+            var vol = FindAnyObjectByType<Volume>();
+            if (vol && vol.sharedProfile)
+            {
+                var p = Instantiate(vol.sharedProfile);
+                if (!p.TryGet<DepthOfField>(out var dof)) dof = p.Add<DepthOfField>(true);
+                dof.mode.Override(DepthOfFieldMode.Gaussian);
+                dof.gaussianStart.Override(28f); dof.gaussianEnd.Override(92f); dof.gaussianMaxRadius.Override(0.6f);
+                vol.profile = p;
             }
             t0 = Time.time;
             Place(0);

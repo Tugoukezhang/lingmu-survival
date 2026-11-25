@@ -26,7 +26,7 @@ namespace Lingmu.UI
             float y = -156;
             RectTransform Row(string label)
             {
-                var row = Panel(b, "row " + label, CreamDark, RoundSmall, false).rectTransform.Place(new Vector2(0.5f, 1), new Vector2(0.5f, 1), new Vector2(0, y), new Vector2(1060, 108));
+                var row = SubPanel(b, "row " + label, Color.white, false).rectTransform.Place(new Vector2(0.5f, 1), new Vector2(0.5f, 1), new Vector2(0, y), new Vector2(1060, 108));
                 var t = Label(row, label, FsBody, WoodDark, true, TextAlignmentOptions.Left); t.rectTransform.Place(new Vector2(0, 0.5f), new Vector2(0, 0.5f), new Vector2(30, 0), new Vector2(300, 60));
                 y -= 120;
                 return row;

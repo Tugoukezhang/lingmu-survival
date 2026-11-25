@@ -24,7 +24,9 @@ namespace Lingmu.World
 
         class Cloud { public Transform t; public MeshRenderer r; public float angle, radius, y, speed, phase, alpha, size, bob; public bool mist, sky; }
         readonly List<Cloud> clouds = new List<Cloud>();
-        Material seaMat, layerMat, cardMat, mistMat, sky, cumulusMat, islandMat;
+        readonly List<(Transform t, MeshRenderer r, float phase)> sunbeams = new List<(Transform, MeshRenderer, float)>();
+        Material seaMat, layerMat, cardMat, mistMat, sky, cumulusMat, islandMat, beamMat;
+        static Texture2D beamTex;
         Color seaBase, layerBase, cardBase, mistBase;
         Mesh[] quads;                          // the card textures are 2×2 sheets: one quad per picture
         MaterialPropertyBlock mpb;
@@ -73,6 +75,43 @@ namespace Lingmu.World
             if (mc && mc.farClipPlane < 600f) mc.farClipPlane = 600f;     // sky clouds sit out to ~350 m: never slice them with a 300 m far plane
             sky = RenderSettings.skybox;
             if (sky && sky.HasProperty("_Rotation")) skyTurn = sky.GetFloat("_Rotation");
+            BuildSunbeams();
+        }
+
+        void BuildSunbeams()
+        {
+            var addTpl = Resources.Load<Material>("Materials/FxAdd");
+            if (!addTpl) return;
+            if (!beamTex)
+            {
+                const int w = 64, h = 128;
+                beamTex = new Texture2D(w, h, TextureFormat.RGBA32, false) { wrapMode = TextureWrapMode.Clamp, name = "sunbeam" };
+                var px = new Color32[w * h];
+                for (int y = 0; y < h; y++)
+                    for (int x = 0; x < w; x++)
+                    {
+                        float ux = (x + 0.5f) / w * 2 - 1;
+                        float uy = (y + 0.5f) / h;
+                        float ax = Mathf.Exp(-ux * ux * 3.8f);
+                        float ay = Mathf.SmoothStep(0f, 0.28f, uy) * Mathf.SmoothStep(1f, 0.35f, uy);
+                        px[y * w + x] = new Color(1f, 0.94f, 0.78f, ax * ay);
+                    }
+                beamTex.SetPixels32(px); beamTex.Apply();
+            }
+            beamMat = new Material(addTpl); beamMat.SetTexture(BaseMap, beamTex);
+            var q = GameObject.CreatePrimitive(PrimitiveType.Quad); var qMesh = q.GetComponent<MeshFilter>().sharedMesh; Destroy(q);
+            var rnd = new System.Random(seed * 41 + 3);
+            for (int i = 0; i < 5; i++)
+            {
+                var go = new GameObject("sunbeam"); go.transform.SetParent(transform, false);
+                go.AddComponent<MeshFilter>().sharedMesh = qMesh;
+                var r = go.AddComponent<MeshRenderer>(); r.sharedMaterial = beamMat; r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off; r.receiveShadows = false;
+                float ang = (-40f + i * 24f + (float)rnd.NextDouble() * 10f) * Mathf.Deg2Rad;
+                float rad = islandRadius * (0.45f + (float)rnd.NextDouble() * 0.65f);
+                go.transform.position = centre + new Vector3(Mathf.Sin(ang) * rad, 8.5f + (float)rnd.NextDouble() * 3f, Mathf.Cos(ang) * rad);
+                go.transform.localScale = new Vector3(4.5f + (float)rnd.NextDouble() * 3.5f, 22f + (float)rnd.NextDouble() * 6f, 1f);
+                sunbeams.Add((go.transform, r, (float)rnd.NextDouble() * 6.28f));
+            }
         }
 
         void Plane(string name, float y, Material m)
@@ -187,6 +226,36 @@ namespace Lingmu.World
                 mpb.SetColor(BaseColor, col);
                 c.r.SetPropertyBlock(mpb);
                 c.r.enabled = col.a > 0.01f;
+            }
+
+            // golden morning & warm dusk sunbeams slanting across the island
+            if (sunbeams.Count > 0)
+            {
+                float beamStr = 0.09f;   // gentle morning glow on the title island
+                Color beamCol = new Color(1f, 0.93f, 0.74f, 1f);
+                if (s != null && s.S != null)
+                {
+                    float hr = s.S.clock / 60f;
+                    float morn = Mathf.SmoothStep(5.8f, 6.8f, hr) * (1f - Mathf.SmoothStep(8.2f, 10.2f, hr));
+                    float dusk = Mathf.SmoothStep(16.0f, 17.4f, hr) * (1f - Mathf.SmoothStep(18.8f, 19.6f, hr));
+                    beamStr = Mathf.Max(morn * 0.11f, dusk * 0.14f);
+                    if (dusk > morn) beamCol = new Color(1f, 0.78f, 0.52f, 1f);
+                }
+                foreach (var (bt, br, ph) in sunbeams)
+                {
+                    if (beamStr < 0.004f) { br.enabled = false; continue; }
+                    if (cam)
+                    {
+                        var d = bt.position - cp; d.y = 0;
+                        if (d.sqrMagnitude > 0.01f) bt.rotation = Quaternion.LookRotation(d) * Quaternion.Euler(0, 0, -24f);
+                    }
+                    float near = cam ? Mathf.SmoothStep(6f, 18f, Vector3.Distance(bt.position, cp)) : 1f;
+                    float pulse = 0.8f + 0.2f * Mathf.Sin(t * 0.45f + ph);
+                    var bc = beamCol; bc.a = beamStr * pulse * near;
+                    mpb.SetColor(BaseColor, bc);
+                    br.SetPropertyBlock(mpb);
+                    br.enabled = bc.a > 0.004f;
+                }
             }
         }
     }

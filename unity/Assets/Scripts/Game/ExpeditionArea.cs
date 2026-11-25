@@ -80,16 +80,27 @@ namespace Lingmu.Game
             foreach (var t in isl.thorns) things[t.id] = ModelLibrary.Place("thorn", props, W(t.tx, t.ty), 0.95f, true, Hash(t.id, isl.seed) % 360);
             if (terrain != null)
             {
+                var lilyMat = Resources.Load<Material>("Materials/LilyPad");
                 var srnd = new System.Random(isl.seed * 17 + 9);
                 for (int ty = 1; ty < isl.rows - 1; ty++)
                     for (int tx = 1; tx < isl.cols - 1; tx++)
                     {
-                        if (!isl.walk[ty][tx]) continue;
                         float wd = terrain.WaterDepthAt(tx + 0.5f, ty + 0.5f);
-                        if (wd > 0.18f && wd < 0.44f && srnd.NextDouble() < 0.34)
+                        if (isl.walk[ty][tx] && wd > 0.18f && wd < 0.44f && srnd.NextDouble() < 0.34)
                         {
                             float ox = ((float)srnd.NextDouble() - 0.5f) * 0.4f, oy = ((float)srnd.NextDouble() - 0.5f) * 0.4f;
                             StoneKit.ShoreStones(props, W(tx + ox, ty + oy), isl.seed * 73 + ty * 97 + tx);
+                        }
+                        else if (lilyMat && wd > 0.52f && srnd.NextDouble() < 0.24)
+                        {
+                            var q = GameObject.CreatePrimitive(PrimitiveType.Quad); Destroy(q.GetComponent<Collider>());
+                            q.name = "lily pad"; q.transform.SetParent(props, false);
+                            float ox = ((float)srnd.NextDouble() - 0.5f) * 0.35f, oy = ((float)srnd.NextDouble() - 0.5f) * 0.35f;
+                            float sz = 0.72f + (float)srnd.NextDouble() * 0.34f;
+                            q.transform.position = W(tx + ox, ty + oy) + Vector3.up * 0.022f;
+                            q.transform.rotation = Quaternion.Euler(90, (float)srnd.NextDouble() * 360f, 0);
+                            q.transform.localScale = new Vector3(sz, sz, 1);
+                            var qr = q.GetComponent<Renderer>(); qr.sharedMaterial = lilyMat; qr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
                         }
                     }
             }

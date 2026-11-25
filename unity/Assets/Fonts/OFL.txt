@@ -1,5 +1,6 @@
-This Font Software is licensed under the SIL Open Font License,
-Version 1.1.
+This Font Software (Resource Han Rounded CN, Copyright 2014-2024 Adobe / CyanoHao;
+and Noto Sans CJK SC, Copyright 2014-2021 Google / Adobe) is licensed under the
+SIL Open Font License, Version 1.1.
 
 This license is copied below, and is also available with a FAQ at:
 http://scripts.sil.org/OFL

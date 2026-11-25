@@ -33,12 +33,12 @@ namespace Lingmu.UI
             goalCard.GetComponent<Image>().raycastTarget = true;
             goalCard.gameObject.AddComponent<Button>().onClick.AddListener(() => { GameAudio.Play("click", 0.8f); Open("goals"); });
             goalCard.gameObject.AddComponent<UiPress>();
-            goalChip = Panel(safe, "goal distance", Picked, null, false, true).rectTransform.Place(new Vector2(0, 1), new Vector2(1, 1), new Vector2(32 + 560, -170 - 104 - 8), new Vector2(220, 50));
-            goalChipText = Label(goalChip, "", FsMin, WoodDark, true); goalChipText.rectTransform.Fill(); goalChipText.rectTransform.offsetMin = new Vector2(14, 0); goalChipText.rectTransform.offsetMax = new Vector2(-14, 0);
+            goalChip = Panel(hudRoot, "goal distance", new Color(0.98f, 0.89f, 0.62f, 0.88f), RoundSmall, false, false).rectTransform.Place(new Vector2(0, 1), new Vector2(0, 1), new Vector2(88, -278), new Vector2(196, 38));
+            goalChipText = Label(goalChip, "", FsMin, WoodDark, true); goalChipText.rectTransform.Fill(); goalChipText.rectTransform.offsetMin = new Vector2(12, 0); goalChipText.rectTransform.offsetMax = new Vector2(-12, 0);
             goalChipText.textWrappingMode = TextWrappingModes.NoWrap;
 
             // the marker over the goal's place and the edge arrow (under the panels, above the world)
-            flyLayer = Rect("world marks", safe).Fill(); flyLayer.SetAsFirstSibling();
+            flyLayer = Rect("world marks", hudRoot).Fill(); flyLayer.SetAsFirstSibling();
             goalMarker = Rect("goal mark", flyLayer).Place(Vector2.zero, new Vector2(0.5f, 0), Vector2.zero, new Vector2(80, 80));
             var mk = KitImage(goalMarker, "quest_mark", 80); mk.rectTransform.Fill();
             UiMotion.Bob(mk, 8, 0.8f);
@@ -52,21 +52,20 @@ namespace Lingmu.UI
             ring.sprite = GroundRing; ring.color = new Color(1f, 0.86f, 0.42f, 0.9f); ring.sortingOrder = 50;
             rg.transform.rotation = Quaternion.Euler(90, 0, 0); rg.SetActive(false);
 
-            // the fog strip: cream with an orange edge, the moon, a line, two small buttons
-            // between the status card (ends at x 484) and the menu tray (starts at 1920 − 656): 740 wide, centred at −100
-            nightStrip = Panel(safe, "fog strip", Cream, null, true, true).rectTransform.Place(new Vector2(0.5f, 1), new Vector2(0.5f, 1), new Vector2(-100, -28), new Vector2(740, 104));
-            Panel(nightStrip, "edge", Orange, FlatSmall, false).rectTransform.Place(new Vector2(0, 0.5f), new Vector2(0, 0.5f), new Vector2(10, 0), new Vector2(12, 76));
-            var moon = KitImage(nightStrip, "moon", 60); moon.rectTransform.Place(new Vector2(0, 0.5f), new Vector2(0, 0.5f), new Vector2(32, 0), new Vector2(60, 60));
-            nightText = Label(nightStrip, "", FsMin, Ink, false, TextAlignmentOptions.Left); nightText.rectTransform.Fill(); nightText.rectTransform.offsetMin = new Vector2(100, 6); nightText.rectTransform.offsetMax = new Vector2(-300, -6);
+            // the fog strip: framed hand-drawn card centred cleanly between status (x 528) and menu (x 1284)
+            nightStrip = Framed(hudRoot, "fog strip", true).rectTransform.Place(new Vector2(0.5f, 1), new Vector2(0.5f, 1), new Vector2(-54, -24), new Vector2(700, 108));
+            var moon = KitImage(nightStrip, "moon", 58); moon.rectTransform.Place(new Vector2(0, 0.5f), new Vector2(0, 0.5f), new Vector2(26, 0), new Vector2(58, 58));
+            nightText = Label(nightStrip, "", FsMin, Ink, false, TextAlignmentOptions.Left); nightText.rectTransform.Fill(); nightText.rectTransform.offsetMin = new Vector2(94, 8); nightText.rectTransform.offsetMax = new Vector2(-296, -8);
             nightText.lineSpacing = -8;
             var go = Button(nightStrip, "指路回飞艇", Yellow, WoodDark, FsMin, () => { followShip = true; nightStrip.gameObject.SetActive(false); RefreshGoal(); });
             ((RectTransform)go.transform).Place(new Vector2(1, 0.5f), new Vector2(1, 0.5f), new Vector2(-124, 0), new Vector2(164, 80));
             var camp = Button(nightStrip, "扎营", CreamDark, WoodDark, FsMin, () => { nightStrip.gameObject.SetActive(false); CampHere(); });
-            ((RectTransform)camp.transform).Place(new Vector2(1, 0.5f), new Vector2(1, 0.5f), new Vector2(-12, 0), new Vector2(104, 80));
+            ((RectTransform)camp.transform).Place(new Vector2(1, 0.5f), new Vector2(1, 0.5f), new Vector2(-14, 0), new Vector2(104, 80));
             nightStrip.gameObject.SetActive(false);
             if (session.S.player.area != "expedition") followShip = false;
 
             session.ItemGained += FlyToBag;
+            RenderMinimap();
         }
 
         void CampHere()
@@ -181,7 +180,7 @@ namespace Lingmu.UI
             foreach (var g in all)
             {
                 bool on = cur != null && g.id == cur.id && !followShip;
-                var row = Panel(list, "goal", on ? Picked : CreamDark, RoundSmall, false).rectTransform; row.sizeDelta = new Vector2(0, 120);
+                var row = SubPanel(list, "goal", on ? Hex("fbedba") : Color.white, false).rectTransform; row.sizeDelta = new Vector2(0, 120);
                 var tag = Panel(row, "line", g.line == "daily" ? Sky : g.line == "town" ? Grass : Yellow, RoundSmall, false).rectTransform.Place(new Vector2(0, 0.5f), new Vector2(0, 0.5f), new Vector2(18, 0), new Vector2(104, 56));
                 Label(tag, Goals.LineNames[g.line], FsMin, WoodDark, true).rectTransform.Fill();
                 var t = Label(row, g.text + (g.have >= 0 ? $"（{g.have}/{g.need}）" : ""), FsSub, Ink, false, TextAlignmentOptions.Left); t.rectTransform.Fill(); t.rectTransform.offsetMin = new Vector2(140, 8); t.rectTransform.offsetMax = new Vector2(-240, -8);

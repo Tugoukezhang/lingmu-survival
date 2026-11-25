@@ -29,13 +29,15 @@ namespace Lingmu.World
             float now = fitHeight ? b.size.y : Mathf.Max(b.size.x, b.size.z);
             g.transform.localScale = e.model.transform.localScale * (size / Mathf.Max(now, 1e-4f));
             b = Bounds(g);
-            g.transform.position += new Vector3(at.x - b.center.x, at.y - b.min.y, at.z - b.center.z);
+            float sink = key == "tree" ? -0.052f * size : 0f;   // sink the round tree's Tripo root disc just below the turf
+            g.transform.position += new Vector3(at.x - b.center.x, at.y - b.min.y + sink, at.z - b.center.z);
             if (e.animator) { var an = g.GetComponentInChildren<Animator>(); if (an) { an.runtimeAnimatorController = e.animator; an.applyRootMotion = false; } }
             Foliage.Apply(g, Foliage.KindOf(key));   // trees and bushes sway in the wind
             if (key.StartsWith("pet_") && e.animator) SpringBones.Add(g);   // ears, tails and fur swing after the body (Tripo rigs)
             if (key.StartsWith("pet_") || key == "hero") Toon.Apply(g, key);  // painted-film shading: three tones, warm outline
             if (e.eyesClosed) Blink.Add(g, e.eyesClosed);   // after the toon materials: blinking swaps copies of them
             if (e.animator && (key.StartsWith("pet_") || key.StartsWith("npc_") || key == "hero" || key == "player")) ContactShadow.Add(g);   // soft darkening where it stands
+            else if (!e.animator && key != "airship" && !key.StartsWith("tool_") && at.y > -0.2f) ContactShadow.AddStatic(g, key == "tree" || key == "pine" ? 0.36f : 0.85f);
             return g;
         }
 

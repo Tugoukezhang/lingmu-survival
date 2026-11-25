@@ -121,7 +121,7 @@ namespace Lingmu.UI
             var id = f.id;
             var add = Button(b, "添柴：木材 −1，多烧 2 小时", Yellow, WoodDark, FsSub, () => ex.AddWood(id)); ((RectTransform)add.transform).Place(new Vector2(0.5f, 0), new Vector2(1, 0), new Vector2(-14, 40), new Vector2(420, 96));
             add.interactable = have > 0;
-            var sleep = Button(b, "在帐篷里睡到天亮", Grass, Color.white, FsBody, () => { var c = Camp.CanCampSleep(s, id); if (c.ok) { openPanel = null; poppedFor = null; modal.gameObject.SetActive(false); session.ResumeFor("menu"); if (mover) mover.enabled = true; } ex.CampSleep(id); });
+            var sleep = Button(b, "在帐篷里睡到天亮", Grass, Color.white, FsBody, () => { var c = Camp.CanCampSleep(s, id); if (c.ok) { openPanel = null; poppedFor = null; modal.gameObject.SetActive(false); SetHud(true); session.ResumeFor("menu"); if (mover) mover.enabled = true; } ex.CampSleep(id); });
             ((RectTransform)sleep.transform).Place(new Vector2(0.5f, 0), new Vector2(0, 0), new Vector2(14, 40), new Vector2(420, 96));
             sleep.interactable = tent && wood == 0;
         }
@@ -142,7 +142,7 @@ namespace Lingmu.UI
             {
                 var t = d.tasks[i];
                 int prog = Mathf.Max(0, Daily.Progress(s, t));
-                var row = Panel(b, "task", t.done ? Hex("eef3df") : Hex("f6efe0"), RoundSmall, false).rectTransform.Place(new Vector2(0.5f, 1), new Vector2(0.5f, 1), new Vector2(0, -96 - i * 158), new Vector2(1140, 142));
+                var row = Panel(b, "task", t.done ? Hex("eef3df") : Hex("f6efe0"), null, false).rectTransform.Place(new Vector2(0.5f, 1), new Vector2(0.5f, 1), new Vector2(0, -96 - i * 158), new Vector2(1140, 142));
                 var well = Panel(row, "well", Cream, FlatCircle, false).rectTransform.Place(new Vector2(0, 0.5f), new Vector2(0, 0.5f), new Vector2(20, 0), new Vector2(104, 104));
                 var ic = TaskIcon(t.stat);
                 var img = Rect("icon", well).Fill(14).gameObject.AddComponent<Image>(); img.sprite = ic.StartsWith("item_") ? Icon(ic) : Kit(ic); img.preserveAspect = true; img.raycastTarget = false;
@@ -162,7 +162,7 @@ namespace Lingmu.UI
             }
             // all three: the bonus
             int done = d.tasks.Count(x => x.done);
-            var bonus = Panel(b, "bonus", d.bonus ? Hex("eef3df") : Picked, RoundSmall, false).rectTransform.Place(new Vector2(0.5f, 0), new Vector2(0.5f, 0), new Vector2(0, 40), new Vector2(1140, 120));
+            var bonus = Panel(b, "bonus", d.bonus ? Hex("eef3df") : Picked, null, false).rectTransform.Place(new Vector2(0.5f, 0), new Vector2(0.5f, 0), new Vector2(0, 40), new Vector2(1140, 120));
             var bt = Label(bonus, d.bonus ? "今天的奖励都领完了，明天再来！" : $"额外奖励 · 完成 {done}/3", FsBody, WoodDark, true, TextAlignmentOptions.Left); bt.rectTransform.Place(new Vector2(0, 0.5f), new Vector2(0, 0.5f), new Vector2(30, 0), new Vector2(520, 56));
             for (int i = 0; i < 3; i++)
             {
@@ -190,6 +190,7 @@ namespace Lingmu.UI
         void ShowReport(SettlementReport r)
         {
             openPanel = "report";
+            SetHud(false);
             GameAudio.Play("dayend");
             modal.gameObject.SetActive(true);
             if (mover) mover.enabled = false;

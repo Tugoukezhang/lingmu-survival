@@ -22,6 +22,7 @@ namespace Lingmu.UI
         {
             if (openPanel != null && openPanel != "battle") { modal.gameObject.SetActive(false); session.ResumeFor("menu"); }
             openPanel = "battle";
+            SetHud(false);
             PlayerMover.Stick = Vector2.zero;
             battleView.transform.SetAsLastSibling();
             battleView.Show(session, b);

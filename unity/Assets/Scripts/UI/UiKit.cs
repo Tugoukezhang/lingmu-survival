@@ -34,17 +34,17 @@ namespace Lingmu.UI
         // CreamDark panels and see-through colours are always drawn flat (Panel picks the flat twin).
         static Sprite round, circle, roundSmall, flatRound, flatSmall, flatCircle, pill, pillCircle;
         public static Sprite Round => round ? round : round = MakeRound(96, 30, 4, 0);
-        public static Sprite RoundSmall => roundSmall ? roundSmall : roundSmall = MakeRound(48, 14, 3, 0);
+        public static Sprite RoundSmall => roundSmall ? roundSmall : roundSmall = MakeRound(64, 24, 3, 0);
         public static Sprite Circle => circle ? circle : circle = MakeRound(256, 128, 9, 0);
         public static Sprite FlatRound => flatRound ? flatRound : flatRound = MakeRound(96, 30, 0, 0);
-        public static Sprite FlatSmall => flatSmall ? flatSmall : flatSmall = MakeRound(48, 14, 0, 0);
+        public static Sprite FlatSmall => flatSmall ? flatSmall : flatSmall = MakeRound(64, 22, 0, 0);
         public static Sprite FlatCircle => flatCircle ? flatCircle : flatCircle = MakeRound(256, 128, 0, 0);
-        // buttons: the same shapes with a slightly darker band along the bottom (about 8 % of the height), so they look pressable
+        // buttons: fallback procedural shapes when painted sprites are absent
         static Sprite Pill => pill ? pill : pill = MakeRound(96, 30, 4, 7);
         static Sprite PillCircle => pillCircle ? pillCircle : pillCircle = MakeRound(256, 128, 9, 20);
 
         static Sprite FlatTwin(Sprite s) => s == Round || s == Pill ? FlatRound : s == RoundSmall ? FlatSmall : s == Circle || s == PillCircle ? FlatCircle : s;
-        static bool Same(Color a, Color b) => Mathf.Abs(a.r - b.r) + Mathf.Abs(a.g - b.g) + Mathf.Abs(a.b - b.b) < 0.03f;
+        public static bool Same(Color a, Color b) => Mathf.Abs(a.r - b.r) + Mathf.Abs(a.g - b.g) + Mathf.Abs(a.b - b.b) < 0.03f;
 
         // a white rounded rectangle with a soft 1.5 px edge, 9-sliced so it stretches to any size; optional cocoa outline
         // (edge px) and a grey band along the bottom (band px, inside the outline)
@@ -134,8 +134,8 @@ namespace Lingmu.UI
         }
 
         static TMP_FontAsset font, bold;
-        public static TMP_FontAsset Font => font ? font : font = Resources.Load<TMP_FontAsset>("Fonts/NotoSansSC-Regular SDF");
-        public static TMP_FontAsset Bold => bold ? bold : bold = Resources.Load<TMP_FontAsset>("Fonts/NotoSansSC-Bold SDF") ?? Font;
+        public static TMP_FontAsset Font => font ? font : font = Resources.Load<TMP_FontAsset>("Fonts/WarmCloud-Regular SDF") ?? Resources.Load<TMP_FontAsset>("Fonts/NotoSansSC-Regular SDF");
+        public static TMP_FontAsset Bold => bold ? bold : bold = Resources.Load<TMP_FontAsset>("Fonts/WarmCloud-Bold SDF") ?? Resources.Load<TMP_FontAsset>("Fonts/NotoSansSC-Bold SDF") ?? Font;
 
         static readonly Dictionary<string, Sprite> icons = new Dictionary<string, Sprite>();
         public static Sprite Icon(string itemId)
@@ -178,6 +178,40 @@ namespace Lingmu.UI
             return frameArt[name] = t ? Sprite.Create(t, new UnityEngine.Rect(0, 0, t.width, t.height), new Vector2(0.5f, 0.5f)) : null;
         }
 
+        static readonly Dictionary<string, Sprite> slicedArt = new Dictionary<string, Sprite>();
+        public static Sprite SlicedFrame(string name, Vector4 border)
+        {
+            if (slicedArt.TryGetValue(name, out var s)) return s;
+            var t = Resources.Load<Texture2D>("UI/Frame/" + name);
+            return slicedArt[name] = t ? Sprite.Create(t, new UnityEngine.Rect(0, 0, t.width, t.height), new Vector2(0.5f, 0.5f), 100, 0, SpriteMeshType.FullRect, border) : null;
+        }
+
+        public static Sprite SlotEmpty => SlicedFrame("slot_empty", new Vector4(64, 64, 64, 64));
+        public static Sprite SlotSelected => SlicedFrame("slot_selected", new Vector4(64, 64, 64, 64));
+        public static Sprite TabOff => SlicedFrame("tab_off", new Vector4(72, 14, 72, 68));
+        public static Sprite TabOn => SlicedFrame("tab_on", new Vector4(72, 14, 72, 68));
+        public static Sprite HeaderRibbon => SlicedFrame("header_ribbon", new Vector4(96, 36, 96, 36));
+        public static Sprite SubCard => SlicedFrame("sub_card", new Vector4(64, 64, 64, 64));
+        public static Sprite BarTrack => SlicedFrame("bar_track", new Vector4(44, 30, 44, 30));
+        public static Sprite BarFill => SlicedFrame("bar_fill", new Vector4(28, 18, 28, 18));
+        public static Sprite SignTag => SlicedFrame("sign_tag", new Vector4(68, 34, 48, 34));
+        public static Sprite BtnYellow => SlicedFrame("btn_yellow", new Vector4(82, 50, 82, 50));
+        public static Sprite BtnGreen => SlicedFrame("btn_green", new Vector4(82, 50, 82, 50));
+        public static Sprite BtnCream => SlicedFrame("btn_cream", new Vector4(82, 50, 82, 50));
+        public static Sprite BtnRed => SlicedFrame("btn_red", new Vector4(82, 50, 82, 50));
+
+        // an inner parchment sub-card with a soft hand-drawn cocoa border (rows, detail boxes, task cards)
+        public static Image SubPanel(Transform parent, string name, Color? tint = null, bool raycast = false, bool shadow = false)
+        {
+            var sp = SubCard;
+            if (!sp) return Panel(parent, name, tint ?? CreamDark, RoundSmall, raycast, shadow);
+            var img = Rect(name, parent).gameObject.AddComponent<Image>();
+            img.sprite = sp; img.type = Image.Type.Sliced; img.pixelsPerUnitMultiplier = 1.85f;
+            img.color = tint ?? Color.white; img.raycastTarget = raycast;
+            if (shadow) { var sh = img.gameObject.AddComponent<Shadow>(); sh.effectColor = new Color(0.25f, 0.17f, 0.1f, 0.16f); sh.effectDistance = new Vector2(0, -4); }
+            return img;
+        }
+
         public static Sprite Kit(string name)
         {
             if (name == null) return null;
@@ -218,13 +252,19 @@ namespace Lingmu.UI
 
         public static Image Panel(Transform parent, string name, Color color, Sprite sprite = null, bool raycast = true, bool shadow = false)
         {
+            bool defaultSprite = sprite == null;
+            if (defaultSprite && color.a >= 0.92f && SubCard && (Same(color, Cream) || Same(color, CreamDark) || Same(color, Hex("f6efe0")) || Same(color, Hex("f1e6cf")) || Same(color, Hex("eef3df")) || Same(color, Picked)))
+            {
+                Color tint = Same(color, Cream) ? Color.white : Same(color, Picked) ? Hex("fbedba") : Same(color, Hex("eef3df")) ? Hex("eff5e2") : Hex("f7efe0");
+                return SubPanel(parent, name, tint, raycast, shadow);
+            }
             var img = Rect(name, parent).gameObject.AddComponent<Image>();
             sprite = sprite ? sprite : Round;
             if (color.a < 0.9f || Same(color, CreamDark)) sprite = FlatTwin(sprite);
             // circles are drawn whole (sliced, a big circle turns into a rounded square); the rest is 9-sliced
-            bool round = sprite == circle || sprite == flatCircle || sprite == pillCircle;
-            img.sprite = sprite; img.type = round ? Image.Type.Simple : Image.Type.Sliced; img.color = color; img.raycastTarget = raycast;
-            if (shadow) { var sh = img.gameObject.AddComponent<Shadow>(); sh.effectColor = new Color(0.25f, 0.17f, 0.1f, 0.22f); sh.effectDistance = new Vector2(0, -5); }
+            bool isCircle = sprite == circle || sprite == flatCircle || sprite == pillCircle;
+            img.sprite = sprite; img.type = isCircle ? Image.Type.Simple : Image.Type.Sliced; img.color = color; img.raycastTarget = raycast;
+            if (shadow) { var sh = img.gameObject.AddComponent<Shadow>(); sh.effectColor = new Color(0.25f, 0.17f, 0.1f, 0.2f); sh.effectDistance = new Vector2(0, -5); }
             return img;
         }
 
@@ -233,6 +273,7 @@ namespace Lingmu.UI
             var t = Rect("text", parent).gameObject.AddComponent<TextMeshProUGUI>();
             size = Mathf.Max(size, FsMin);
             t.font = isBold ? Bold : Font; t.text = text; t.fontSize = size; t.color = color; t.alignment = align;
+            t.characterSpacing = isBold ? 2f : 1f;
             if (TextScale > 1) { t.enableAutoSizing = true; t.fontSizeMin = size; t.fontSizeMax = size * TextScale; }
             t.raycastTarget = false; t.textWrappingMode = TextWrappingModes.Normal; t.overflowMode = TextOverflowModes.Overflow;
             return t;
@@ -250,15 +291,47 @@ namespace Lingmu.UI
 
         public static Button Button(Transform parent, string text, Color bg, Color fg, float size, Action onClick, Sprite sprite = null)
         {
-            var face = !sprite || sprite == Round ? Pill : sprite == Circle ? PillCircle : sprite;
-            var img = Panel(parent, "button " + text, bg, face, true, true);
+            Image img;
+            bool paintedPill = false;
+            if ((!sprite || sprite == Round) && bg.a >= 0.9f && BtnCream)
+            {
+                Sprite art = BtnCream; Color tint = Color.white;
+                if (Same(bg, Yellow)) { art = BtnYellow ?? BtnCream; tint = Color.white; }
+                else if (Same(bg, Picked)) { art = BtnCream; tint = Hex("fbedba"); }
+                else if (Same(bg, Grass) || Same(bg, GrassDark)) { art = BtnGreen ?? BtnCream; tint = Color.white; }
+                else if (Same(bg, Red)) { art = BtnRed ?? BtnCream; tint = Color.white; }
+                else if (Same(bg, Orange)) { art = BtnRed ?? BtnCream; tint = new Color(1f, 0.92f, 0.78f); }
+                else if (Same(bg, Cream)) { art = BtnCream; tint = Color.white; }
+                else if (Same(bg, CreamDark)) { art = BtnCream; tint = Hex("eee3ce"); }
+                else { art = BtnCream; tint = Color.Lerp(bg, Color.white, 0.25f); }
+                img = Rect("button " + text, parent).gameObject.AddComponent<Image>();
+                img.sprite = art; img.type = Image.Type.Sliced; img.pixelsPerUnitMultiplier = 1.65f; img.color = tint; img.raycastTarget = true;
+                var sh = img.gameObject.AddComponent<Shadow>(); sh.effectColor = new Color(0.25f, 0.17f, 0.1f, 0.16f); sh.effectDistance = new Vector2(0, -4);
+                paintedPill = true;
+            }
+            else if (sprite == Circle && bg.a >= 0.9f && FrameArt("round_button") is Sprite rb)
+            {
+                img = Rect("button " + text, parent).gameObject.AddComponent<Image>();
+                img.sprite = rb; img.type = Image.Type.Simple; img.preserveAspect = true; img.raycastTarget = true;
+                img.color = Same(bg, Cream) ? Color.white : Same(bg, Yellow) ? Hex("ffe49a") : Color.Lerp(bg, Color.white, 0.35f);
+                var sh = img.gameObject.AddComponent<Shadow>(); sh.effectColor = new Color(0.25f, 0.17f, 0.1f, 0.16f); sh.effectDistance = new Vector2(0, -4);
+            }
+            else
+            {
+                var face = !sprite || sprite == Round ? Pill : sprite == Circle ? PillCircle : sprite;
+                img = Panel(parent, "button " + text, bg, face, true, true);
+            }
             var b = img.gameObject.AddComponent<Button>();
-            var colors = b.colors; colors.highlightedColor = new Color(1, 1, 1, 1); colors.pressedColor = new Color(0.85f, 0.85f, 0.85f, 1); colors.disabledColor = new Color(0.75f, 0.75f, 0.75f, 0.6f); colors.fadeDuration = 0.05f; b.colors = colors;
+            var colors = b.colors; colors.highlightedColor = new Color(1, 1, 1, 1); colors.pressedColor = new Color(0.88f, 0.86f, 0.82f, 1); colors.disabledColor = new Color(0.78f, 0.76f, 0.73f, 0.62f); colors.fadeDuration = 0.05f; b.colors = colors;
             b.onClick.AddListener(() => GameAudio.Play("click", 0.8f));
             img.gameObject.AddComponent<UiPress>();
             if (onClick != null) b.onClick.AddListener(() => onClick());
-            var l = Label(img.transform, text, size, Readable(bg, fg), true); l.rectTransform.Fill(6); l.name = "label";
-            if (face == Pill || face == PillCircle) l.rectTransform.offsetMin = new Vector2(6, 10);   // centred above the bottom band
+            bool darkFill = Same(bg, Grass) || Same(bg, GrassDark) || Same(bg, Red);
+            var txtCol = darkFill ? Hex("fffaf0") : Readable(bg, fg);
+            var l = Label(img.transform, text, size, txtCol, true); l.rectTransform.Fill(6); l.name = "label";
+            if (paintedPill) { l.rectTransform.offsetMin = new Vector2(10, 8); l.rectTransform.offsetMax = new Vector2(-10, -4); }
+            else if (img.sprite == Pill || img.sprite == PillCircle) l.rectTransform.offsetMin = new Vector2(6, 10);
+            if (darkFill) { l.outlineWidth = 0.24f; l.outlineColor = new Color32(68, 48, 34, 235); }
             return b;
         }
 
@@ -377,13 +450,24 @@ namespace Lingmu.UI
 
         public class Bar { public Image fill; public TextMeshProUGUI value; public RectTransform root; }
 
-        // a rounded bar: cream track with the cocoa edge, a flat coloured fill (0..1) and the value written on it
+        // a rounded bar: hand-drawn recessed track with a soft watercolour fill (0..1) and the value written on it
         public static Bar MakeBar(Transform parent, string name, Color fillColor)
         {
-            var bg = Panel(parent, name, Cream, RoundSmall, false);
-            var fill = Panel(bg.transform, "fill", fillColor, FlatSmall, false);
+            Image bg, fill;
+            if (BarTrack && BarFill)
+            {
+                bg = Rect(name, parent).gameObject.AddComponent<Image>();
+                bg.sprite = BarTrack; bg.type = Image.Type.Sliced; bg.pixelsPerUnitMultiplier = 2.2f; bg.color = Color.white; bg.raycastTarget = false;
+                fill = Rect("fill", bg.transform).gameObject.AddComponent<Image>();
+                fill.sprite = BarFill; fill.type = Image.Type.Sliced; fill.pixelsPerUnitMultiplier = 2.4f; fill.color = fillColor; fill.raycastTarget = false;
+            }
+            else
+            {
+                bg = Panel(parent, name, Cream, RoundSmall, false);
+                fill = Panel(bg.transform, "fill", fillColor, FlatSmall, false);
+            }
             fill.rectTransform.anchorMin = Vector2.zero; fill.rectTransform.anchorMax = new Vector2(1, 1); fill.rectTransform.pivot = new Vector2(0, 0.5f);
-            fill.rectTransform.offsetMin = new Vector2(4, 4); fill.rectTransform.offsetMax = new Vector2(-4, -4);
+            fill.rectTransform.offsetMin = new Vector2(5, 5); fill.rectTransform.offsetMax = new Vector2(-5, -5);
             // light fills (sky, grass, pink …) get cocoa numbers; dark ones white numbers with a cocoa outline
             bool dark = Readable(fillColor, Color.white) != Color.white;
             var v = Label(bg.transform, "", FsMin, dark ? WoodDark : Color.white, true); v.rectTransform.Fill();
