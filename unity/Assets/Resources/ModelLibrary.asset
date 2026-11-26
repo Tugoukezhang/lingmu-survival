@@ -38,6 +38,11 @@ MonoBehaviour:
     animator: {fileID: 0}
     yaw: 0
     eyesClosed: {fileID: 0}
+  - key: fog_spirit
+    model: {fileID: 919132149155446097, guid: 38ccde4137ebd944e91b4f56c783d33b, type: 3}
+    animator: {fileID: 0}
+    yaw: 0
+    eyesClosed: {fileID: 0}
   - key: chest
     model: {fileID: 919132149155446097, guid: abba88c06090c844db74ac7d889febeb, type: 3}
     animator: {fileID: 0}

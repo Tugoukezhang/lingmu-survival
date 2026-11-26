@@ -1,5 +1,3 @@
-// The battle screen: your 3D pet bottom-left on a painted daisy-grass turf pad, the wild 3D pet top-right on its turf pad,
-// compact hand-drawn HP plaques, message banner, element-tinted skill cards, and framed victory summary.
 using System;
 using System.Collections;
 using System.Collections.Generic;
@@ -15,8 +13,15 @@ namespace Lingmu.UI
 {
     public class BattleView : MonoBehaviour
     {
-        class Side { public RectTransform root, portrait, card; public Image art, badge, shadow, turf; public TextMeshProUGUI name; public Bar hp; public bool foe; public PetStage stage; public bool three; }
-
+        class Side
+        {
+            public RectTransform root, portrait, card;
+            public Image art, badge, shadow, turf;
+            public TextMeshProUGUI name;
+            public Bar hp;
+            public bool foe, three;
+            public PetStage stage;
+        }
         GameSession session;
         BattleState b;
         Side me, foe;
@@ -32,433 +37,373 @@ namespace Lingmu.UI
         public static BattleView Create(Transform parent)
         {
             var root = Rect("battle", parent).Fill();
-            var v = root.gameObject.AddComponent<BattleView>();
-            v.Build(root);
-            root.gameObject.SetActive(false);
-            return v;
+            var v = root.gameObject.AddComponent<BattleView>(); v.Build(root); root.gameObject.SetActive(false); return v;
         }
-
         static Sprite PetArt(Mon m)
         {
-            var key = m.src != null && m.src.evolved ? $"pet_{m.species}_evo" : m.form == "human" ? $"pet_{m.species}_human" : $"pet_{m.species}";
+            string key = m.src != null && m.src.evolved ? $"pet_{m.species}_evo" : m.form == "human" ? $"pet_{m.species}_human" : $"pet_{m.species}";
             return Resources.Load<Sprite>("Icons/Pets/" + key) ?? Resources.Load<Sprite>("Icons/Pets/pet_" + m.species);
         }
-
         void Build(RectTransform root)
         {
-            var art = Resources.Load<Sprite>("UI/Battle/battle_bg");
-            if (art)
+            var bg = Resources.Load<Sprite>("UI/Battle/battle_bg");
+            var sky = root.gameObject.AddComponent<Image>(); sky.color = Hex("cfe6ec");
+            if (bg)
             {
-                var bg = Rect("backdrop", root); bg.anchorMin = bg.anchorMax = new Vector2(0.5f, 0.5f); bg.pivot = new Vector2(0.5f, 0.5f);
-                backdrop = bg.gameObject.AddComponent<Image>(); backdrop.sprite = art;
-                var fit = bg.gameObject.AddComponent<AspectRatioFitter>(); fit.aspectMode = AspectRatioFitter.AspectMode.EnvelopeParent; fit.aspectRatio = art.rect.width / art.rect.height;
+                backdrop = KitGlyph(root, "backdrop", bg); backdrop.preserveAspect = false; backdrop.rectTransform.Fill();
+                var fit = backdrop.gameObject.AddComponent<AspectRatioFitter>();
+                fit.aspectMode = AspectRatioFitter.AspectMode.EnvelopeParent; fit.aspectRatio = bg.rect.width / bg.rect.height;
             }
             else
             {
-                var sky = root.gameObject.AddComponent<Image>(); sky.color = Hex("cfe8f3");
-                var hill = Panel(root, "hill", Hex("a9d67e"), FlatCircle, false).rectTransform; hill.anchorMin = new Vector2(-0.3f, -0.9f); hill.anchorMax = new Vector2(1.3f, 0.42f); hill.offsetMin = hill.offsetMax = Vector2.zero;
-                var hill2 = Panel(root, "hill2", Hex("bfe39a"), FlatCircle, false).rectTransform; hill2.anchorMin = new Vector2(0.35f, 0.25f); hill2.anchorMax = new Vector2(1.25f, 0.72f); hill2.offsetMin = hill2.offsetMax = Vector2.zero;
+                var hill = Panel(root, "hill", Hex("bbd79d"), FlatCircle, false).rectTransform;
+                hill.anchorMin = new Vector2(-.4f, -.85f); hill.anchorMax = new Vector2(1.4f, .62f); hill.offsetMin = hill.offsetMax = Vector2.zero;
             }
-            foe = MakeSide(root, new Vector2(0.74f, 0.61f), 340, true);
-            me = MakeSide(root, new Vector2(0.25f, 0.39f), 420, false);
-            var logBox = Framed(root, "log", false).rectTransform.Place(new Vector2(0.5f, 1), new Vector2(0.5f, 1), new Vector2(0, -22), new Vector2(1060, 88));
-            log = Label(logBox, "", 32, Ink, true); log.rectTransform.Fill(12);
+            foe = MakeSide(root, new Vector2(.74f, .61f), 340, true); me = MakeSide(root, new Vector2(.25f, .39f), 420, false);
+            var logBox = Panel(root, "log", Hex("34372e", .77f), Capsule, false).Dock(.5f, 1, .5f, 1, 0, -24, 1060, 72);
+            log = Label(logBox, "", FsSub, Milk, true); log.Pad(26, 2, 26, 2);
 
-            actions = Framed(root, "actions").rectTransform.Place(new Vector2(1, 0), new Vector2(1, 0), new Vector2(-28, 22), new Vector2(856, 372));
+            actions = Panel(root, "actions", Cream, FlatRound, true, true).LowR(28, 24, 856, 358);
             for (int i = 0; i < 4; i++)
             {
-                int k = i;
-                var btn = Button(actions, "", Cream, WoodDark, FsBody - 2, () => UseSkill(k));
-                ((RectTransform)btn.transform).Place(new Vector2(0, 1), new Vector2(0, 1), new Vector2(24 + (i % 2) * 408, -20 - (i / 2) * 120), new Vector2(396, 108));
-                var lbl = btn.GetComponentInChildren<TextMeshProUGUI>(); lbl.alignment = TextAlignmentOptions.Left; lbl.margin = new Vector4(72, 0, 8, 0); lbl.richText = true;
-                var badge = KitImage(btn.transform, "el_normal", 50); badge.rectTransform.Place(new Vector2(0, 0.5f), new Vector2(0, 0.5f), new Vector2(16, 2), new Vector2(50, 50));
-                skillButtons.Add(btn); skillBadges.Add(badge);
+                int k = i; var bt = Button(actions, "", CreamDark, WoodDark, 30, () => UseSkill(k), FlatSmall);
+                bt.TopL(20 + i % 2 * 412, 18 + i / 2 * 116, 402, 104);
+                var lbl = bt.GetComponentInChildren<TextMeshProUGUI>(); lbl.alignment = TextAlignmentOptions.Left; lbl.Pad(76, 4, 8, 4);
+                var badge = KitImage(bt.transform, "el_normal", 46); badge.Dock(0, .5f, 0, .5f, 16, 0, 46, 46);
+                skillButtons.Add(bt); skillBadges.Add(badge);
             }
-            float bw = 156, gap = 8, y = 20;
-            Button Small(string t, string icon, Color bg, int i, Action a)
+            Button Small(string text, Sprite sprite, Color color, int index, Action click)
             {
-                var x = Button(actions, t, bg, WoodDark, FsSub, a);
-                ((RectTransform)x.transform).Place(new Vector2(0, 0), new Vector2(0, 0), new Vector2(24 + i * (bw + gap), y), new Vector2(bw, TouchMin));
-                var sp = icon.StartsWith("item_") ? Icon(icon) : Kit(icon);
-                if (sp)
+                var bt = Button(actions, text, color, Ink, FsMin, click);
+                bt.LowL(19 + index * 165, 18, 156, 78);
+                if (sprite)
                 {
-                    var img = Rect("icon", x.transform).Place(new Vector2(0, 0.5f), new Vector2(0, 0.5f), new Vector2(12, 2), new Vector2(40, 40)).gameObject.AddComponent<Image>();
-                    img.sprite = sp; img.preserveAspect = true; img.raycastTarget = false;
-                    x.GetComponentInChildren<TextMeshProUGUI>().rectTransform.offsetMin = new Vector2(50, 8);
+                    KitGlyph(bt.transform, "icon", sprite).Dock(0, .5f, 0, .5f, 11, 0, 34, 34);
+                    bt.GetComponentInChildren<TextMeshProUGUI>().Pad(45, 3, 6, 2);
                 }
-                return x;
+                return bt;
             }
-            snackBtn = Small("零食", "item_berry", Cream, 0, () => OpenSub("snack"));
-            netBtn = Small("扔网", "act_net", Cream, 1, () => OpenSub("net"));
-            switchBtn = Small("换伙伴", "hud_pets", Cream, 2, () => OpenSub("switch"));
-            autoBtn = Small("自动", "sparkle", Grass, 3, () => Do(Rules.Battle.AutoAction(b)));
-            fleeBtn = Small("溜走", "btn_back", Cream, 4, () => Do(BattleAction.Flee()));
-            quickBtn = Button(root, "一键结算", Grass, Color.white, FsBody, QuickResolve);
-            ((RectTransform)quickBtn.transform).Place(new Vector2(1, 0), new Vector2(1, 0), new Vector2(-28, 408), new Vector2(250, TouchMin));
+            snackBtn = Small("零食", Icon("item_berry"), CreamDark, 0, () => OpenSub("snack"));
+            netBtn = Small("扔网", Kit("act_net"), CreamDark, 1, () => OpenSub("net"));
+            switchBtn = Small("换伙伴", Kit("hud_pets"), CreamDark, 2, () => OpenSub("switch"));
+            autoBtn = Small("自动", Kit("sparkle"), Picked, 3, () => Do(Rules.Battle.AutoAction(b)));
+            fleeBtn = Small("溜走", null, CreamDark, 4, () => Do(BattleAction.Flee()));
+            quickBtn = Button(root, "一键结算", Grass, Color.white, FsSub, QuickResolve); quickBtn.LowR(28, 396, 218, 76);
         }
-
         Side MakeSide(RectTransform root, Vector2 anchor, float size, bool isFoe)
         {
             var s = new Side { foe = isFoe };
-            s.root = Rect(isFoe ? "foe" : "me", root).Place(anchor, new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(size, size));
-            if (FrameArt("pet_turf_pad") is Sprite turfSp)
-            {
-                s.turf = Rect("turf", s.root).Place(new Vector2(0.5f, 0), new Vector2(0.5f, 0.5f), new Vector2(0, isFoe ? 42 : 18), new Vector2(size * 0.92f, size * 0.52f)).gameObject.AddComponent<Image>();
-                s.turf.sprite = turfSp; s.turf.preserveAspect = true; s.turf.raycastTarget = false;
-            }
-            s.shadow = Panel(s.root, "shadow", new Color(0.25f, 0.33f, 0.12f, 0.28f), FlatCircle, false);
-            s.shadow.rectTransform.Place(new Vector2(0.5f, 0), new Vector2(0.5f, 0.5f), new Vector2(0, 20), new Vector2(size * 0.65f, size * 0.15f));
+            s.root = Rect(isFoe ? "foe" : "me", root).Place(anchor, Vector2.one * .5f, Vector2.zero, Vector2.one * size);
+            s.turf = Panel(s.root, "turf", Hex("a4be86", .85f), FlatCircle, false);
+            s.turf.Dock(.5f, 0, .5f, .5f, 0, 20, size * .86f, size * .22f);
+            s.shadow = Panel(s.root, "shadow", Hex("4a5940", .22f), FlatCircle, false);
+            s.shadow.Dock(.5f, 0, .5f, .5f, 0, 20, size * .57f, size * .13f);
             s.portrait = Rect("portrait", s.root).Fill();
             s.art = s.portrait.gameObject.AddComponent<Image>(); s.art.preserveAspect = true; s.art.raycastTarget = false;
             if (isFoe) s.portrait.localScale = new Vector3(-1, 1, 1);
             s.stage = PetStage.Create(s.portrait, "pet3d");
-            var sr = (RectTransform)s.stage.transform; sr.anchorMin = new Vector2(-0.15f, 0); sr.anchorMax = new Vector2(1.15f, 1.15f); sr.offsetMin = sr.offsetMax = new Vector2(0, isFoe ? -42 : -48);
-            s.card = Framed(root, "card", false).rectTransform;
-            s.card.Place(anchor, new Vector2(0.5f, 0.5f), isFoe ? new Vector2(-460, 108) : new Vector2(0, -284), new Vector2(428, 128));
-            s.badge = KitImage(s.card, "el_normal", 46); s.badge.rectTransform.Place(new Vector2(0, 1), new Vector2(0, 1), new Vector2(18, -14), new Vector2(46, 46));
-            s.name = Label(s.card, "", 32, WoodDark, true, TextAlignmentOptions.Left); s.name.rectTransform.Place(new Vector2(0, 1), new Vector2(0, 1), new Vector2(72, -12), new Vector2(338, 48));
-            KitImage(s.card, "heart", 30).rectTransform.Place(new Vector2(0, 0), new Vector2(0, 0), new Vector2(20, 20), new Vector2(30, 30));
-            s.hp = MakeBar(s.card, "hp", Grass); s.hp.root.Place(new Vector2(0, 0), new Vector2(0, 0), new Vector2(58, 18), new Vector2(348, 34));
-            s.hp.value.color = WoodDark; s.hp.value.outlineWidth = 0.18f; s.hp.value.outlineColor = new Color32(255, 250, 238, 220);
+            var sr = (RectTransform)s.stage.transform;
+            sr.anchorMin = new Vector2(-.15f, 0); sr.anchorMax = new Vector2(1.15f, 1.15f);
+            sr.offsetMin = sr.offsetMax = new Vector2(0, isFoe ? -42 : -48);
+            s.card = Panel(root, "card", Hex("fcf8ef", .95f), FlatRound, false, true).rectTransform.Place(anchor, Vector2.one * .5f,
+                isFoe ? new Vector2(-434, 110) : new Vector2(0, -276), new Vector2(428, 108));
+            s.badge = KitImage(s.card, "el_normal", 39); s.badge.TopL(16, 13, 39, 39);
+            s.name = Single(Label(s.card, "", FsBody, Ink, true, TextAlignmentOptions.Left)); s.name.TopL(65, 8, 347, 47);
+            KitImage(s.card, "heart", 26).LowL(16, 21, 26, 26);
+            s.hp = MakeBar(s.card, "hp", Grass); s.hp.root.LowL(50, 28, 222, 12);
+            s.hp.value.rectTransform.SetParent(s.card, false); s.hp.value.LowR(12, 12, 137, 44);
+            s.hp.value.color = Ink;
             return s;
         }
-
+        static void Remove(ref RectTransform r)
+        {
+            if (r) { r.gameObject.SetActive(false); Destroy(r.gameObject); }
+            r = null;
+        }
         public void Show(GameSession g, BattleState battle)
         {
-            session = g; b = battle; playing = false;
-            gameObject.SetActive(true);
-            if (result) Destroy(result.gameObject);
-            if (sub) Destroy(sub.gameObject);
-            actions.gameObject.SetActive(true);
-            if (log) log.transform.parent.gameObject.SetActive(true);
+            session = g; b = battle; playing = false; gameObject.SetActive(true); StopAllCoroutines();
+            Remove(ref result); Remove(ref sub); actions.gameObject.SetActive(true); log.transform.parent.gameObject.SetActive(true);
             int clock = g.S.clock;
-            var tint = clock >= 19 * 60 || clock < 6 * 60 ? Hex("a3b2d8") : clock >= 17 * 60 ? Hex("ffe2c4") : Color.white;
+            var tint = clock >= 19 * 60 || clock < 6 * 60 ? Hex("abb9d8") : clock >= 17 * 60 ? Hex("ffe4ca") : Color.white;
             if (backdrop) backdrop.color = tint;
-            if (me.turf) me.turf.color = tint;
-            if (foe.turf) foe.turf.color = tint;
+            me.turf.color = foe.turf.color = Hex("a4be86", .85f) * tint;
+            me.portrait.localScale = Vector3.one; foe.portrait.localScale = new Vector3(-1, 1, 1);
             var f = Rules.Battle.Active(b, "foe");
             log.text = b.ambush ? $"你悄悄靠近了野生的{f.name}！它这回合来不及行动，点一个技能出招" : $"野生的{f.name}（Lv.{f.level}）出现了！点一个技能出招";
-            Refresh();
-            StartCoroutine(Enter(me, -520)); StartCoroutine(Enter(foe, 520));
-            UiMotion.PopIn(actions);
+            Refresh(); StartCoroutine(Enter(me, -520)); StartCoroutine(Enter(foe, 520)); UiMotion.PopIn(actions);
         }
-
         void Refresh()
         {
-            Fill(me, Rules.Battle.Active(b, "me"));
-            Fill(foe, Rules.Battle.Active(b, "foe"));
-            var m = Rules.Battle.Active(b, "me");
-            var target = Rules.Battle.Active(b, "foe");
-            for (int i = 0; i < 4; i++)
-            {
-                var btn = skillButtons[i];
-                if (i >= m.skills.Count) { btn.gameObject.SetActive(false); continue; }
-                btn.gameObject.SetActive(true);
-                var s = GameData.Skill(m.skills[i]);
-                int uses = m.uses[m.skills[i]];
-                string useText = uses == int.MaxValue ? "" : $"  <size=26>{uses}/{s.uses}</size>";
-                double mult = s.power > 0 ? Elements.Multiplier(s.element, target.element) : 1;
-                string hint = mult > 1 ? "　<color=#3d7a28>拔群</color>" : mult < 1 ? "　<color=#a8503c>微弱</color>" : "";
-                string power = s.power > 0 ? $"<size=26>威力 {s.power}{hint}</size>" : "<size=26>状态技能</size>";
-                btn.SetLabel($"{s.name}{useText}\n{power}");
-                bool plain = string.IsNullOrEmpty(s.element) || s.element == Elements.Normal;
-                btn.GetComponent<Image>().color = plain ? Color.white : Color.Lerp(ElementColor(s.element), Color.white, 0.62f);
-                skillBadges[i].sprite = Kit(ElementBadge(s.element)); skillBadges[i].enabled = skillBadges[i].sprite;
-                btn.interactable = !playing && !b.needSwitch && uses > 0;
-            }
+            var m = Rules.Battle.Active(b, "me"); var target = Rules.Battle.Active(b, "foe");
+            Fill(me, m); Fill(foe, target);
             bool can = !playing && b.over == null;
-            snackBtn.interactable = can && !b.needSwitch && b.inventory.Any(x => GameData.Item(x.id)?.food != null);
-            netBtn.interactable = can && !b.needSwitch && b.inventory.Any(x => GameData.Item(x.id)?.netMult != null);
+            for (int i = 0; i < skillButtons.Count; i++)
+            {
+                var bt = skillButtons[i]; bt.gameObject.SetActive(i < m.skills.Count); if (i >= m.skills.Count) continue;
+                var s = GameData.Skill(m.skills[i]); int uses = m.uses[m.skills[i]];
+                string use = uses == int.MaxValue ? "" : $"  <size=26>{uses}/{s.uses}</size>";
+                double mult = s.power > 0 ? Elements.Multiplier(s.element, target.element) : 1;
+                string hint = mult > 1 ? "　<color=#406b38>拔群</color>" : mult < 1 ? "　<color=#995440>微弱</color>" : "";
+                bt.SetLabel($"{s.name}{use}\n<size=26>{(s.power > 0 ? $"威力 {s.power}{hint}" : "状态技能")}</size>");
+                bt.GetComponent<Image>().color = string.IsNullOrEmpty(s.element) || s.element == Elements.Normal ? CreamDark :
+                    Color.Lerp(ElementColor(s.element), Cream, .65f);
+                skillBadges[i].sprite = Kit(ElementBadge(s.element)); skillBadges[i].enabled = skillBadges[i].sprite;
+                bt.interactable = can && !b.needSwitch && uses > 0;
+            }
+            snackBtn.interactable = can && !b.needSwitch && b.inventory.Any(st => GameData.Item(st.id)?.food != null);
+            netBtn.interactable = can && !b.needSwitch && b.inventory.Any(st => GameData.Item(st.id)?.netMult != null);
             switchBtn.interactable = can && b.me.mons.Count(x => x.hp > 0) > (b.needSwitch ? 0 : 1);
             autoBtn.interactable = can; fleeBtn.interactable = can && !b.needSwitch;
             quickBtn.gameObject.SetActive(can && Rules.Battle.CanQuickResolve(b));
         }
-
         void Fill(Side s, Mon m)
         {
-            s.art.sprite = PetArt(m);
-            s.three = s.stage.Show(PetStage.KeyFor(m.species, m.src != null && m.src.evolved, m.form), -38);
+            s.art.sprite = PetArt(m); s.three = s.stage.Show(PetStage.KeyFor(m.species, m.src != null && m.src.evolved, m.form), -38);
             if (s.three && m.hp <= 0) s.stage.Down();
-            s.art.enabled = !s.three; s.shadow.enabled = !s.three && !s.turf;
-            s.name.text = $"{m.name}  <size=28>Lv.{m.level}</size>";
-            s.badge.sprite = Kit(ElementBadge(m.element)); s.badge.enabled = s.badge.sprite;
-            SetHp(s, m.hp, m.maxHp);
+            s.art.enabled = !s.three && s.art.sprite; s.shadow.enabled = !s.three;
+            s.name.text = $"{m.name}  <size=26>Lv.{m.level}</size>";
+            s.badge.sprite = Kit(ElementBadge(m.element)); s.badge.enabled = s.badge.sprite; SetHp(s, m.hp, m.maxHp);
         }
-
         static void SetHp(Side s, int hp, int max)
         {
             float f = hp / (float)Mathf.Max(1, max);
-            SetBar(s.hp, f, $"{hp}/{max}");
-            s.hp.fill.color = f > 0.5f ? Grass : f > 0.2f ? Orange : Red;
+            SetBar(s.hp, f, $"{hp}/{max}"); s.hp.fill.color = f > .5f ? Grass : f > .2f ? Orange : Red;
         }
-
-        void UseSkill(int i) { var m = Rules.Battle.Active(b, "me"); if (i < m.skills.Count) Do(BattleAction.Skill(m.skills[i])); }
-
+        void UseSkill(int i)
+        {
+            var m = Rules.Battle.Active(b, "me"); if (i >= 0 && i < m.skills.Count) Do(BattleAction.Skill(m.skills[i]));
+        }
         void Do(BattleAction a)
         {
             if (playing || b.over != null) return;
-            if (sub) Destroy(sub.gameObject);
-            var r = Rules.Battle.ResolveTurn(b, a);
-            if (!r.ok) { log.text = r.reason switch { "no-uses" => "这个技能用完了", "must-switch" => "先换上一只伙伴", "no-net" => "没有捕宠网了", "fainted" => "倒下的宠物不能捕捉", _ => "现在不能这样做" }; return; }
+            Remove(ref sub); var r = Rules.Battle.ResolveTurn(b, a);
+            if (!r.ok)
+            {
+                log.text = r.reason switch { "no-uses" => "这个技能用完了", "must-switch" => "先换上一只伙伴",
+                    "no-net" => "没有捕宠网了", "fainted" => "倒下的宠物不能捕捉", _ => "现在不能这样做" }; return;
+            }
             StartCoroutine(Play(r.events));
         }
-
         void QuickResolve()
         {
-            if (playing) return;
-            Rules.Battle.QuickResolve(b);
-            Refresh();
+            if (playing || b.over != null || !Rules.Battle.CanQuickResolve(b)) return;
+            Remove(ref sub); Rules.Battle.QuickResolve(b);
             StartCoroutine(Play(new List<BattleEvent> { new BattleEvent { t = "end", result = b.over } }));
         }
-
+        static RectTransform ScrollContent(RectTransform p, string name, float top, float bottom)
+        {
+            var v = Rect(name, p).Pad(32, bottom, 32, top); v.gameObject.AddComponent<RectMask2D>();
+            v.gameObject.AddComponent<Image>().color = Color.clear;
+            var c = Rect("content", v);
+            c.anchorMin = new Vector2(0, 1); c.anchorMax = Vector2.one; c.pivot = new Vector2(.5f, 1); c.offsetMin = c.offsetMax = Vector2.zero;
+            var sr = v.gameObject.AddComponent<ScrollRect>(); sr.viewport = v; sr.content = c; sr.horizontal = false;
+            sr.movementType = ScrollRect.MovementType.Clamped; sr.scrollSensitivity = 40;
+            return c;
+        }
         void OpenSub(string kind)
         {
-            if (sub) Destroy(sub.gameObject);
-            if (playing) return;
-            sub = Framed(transform, "sub", true).rectTransform.Place(new Vector2(1, 0), new Vector2(1, 0), new Vector2(-28, 408), new Vector2(856, 420));
+            Remove(ref sub); if (playing) return;
+            sub = Framed(transform, "sub").LowR(28, 396, 856, 444);
             UiMotion.PopIn(sub);
-            var title = Label(sub, kind == "snack" ? "喂零食（喜欢的食物：捕捉率 ×1.5）" : kind == "net" ? "扔网" : "换上哪只伙伴？", FsBody, WoodDark, true); title.rectTransform.Place(new Vector2(0.5f, 1), new Vector2(0.5f, 1), new Vector2(0, -18), new Vector2(780, 50));
-            var close = CloseButton(sub, () => Destroy(sub.gameObject), TouchMin); ((RectTransform)close.transform).Place(new Vector2(1, 1), new Vector2(0.5f, 0.5f), new Vector2(-12, -12), new Vector2(TouchMin, TouchMin));
-            var grid = Rect("grid", sub).Place(new Vector2(0, 1), new Vector2(0, 1), new Vector2(24, -76), new Vector2(808, 326));
-            var gl = grid.gameObject.AddComponent<GridLayoutGroup>(); gl.cellSize = new Vector2(194, 150); gl.spacing = new Vector2(10, 10); gl.constraint = GridLayoutGroup.Constraint.FixedColumnCount; gl.constraintCount = 4;
+            KitHeading(sub, kind == "snack" ? "喂零食 · 最爱捕捉率 ×1.5" : kind == "net" ? "扔网" : "换上哪只伙伴？", 856);
+            CloseButton(sub, () => Remove(ref sub), 84).TopR(12, 5, 84, 84);
+            var grid = ScrollContent(sub, "grid", 96, 32);
+            var gl = grid.gameObject.AddComponent<GridLayoutGroup>(); gl.cellSize = new Vector2(190, 148); gl.spacing = Vector2.one * 10;
+            gl.constraint = GridLayoutGroup.Constraint.FixedColumnCount; gl.constraintCount = 4;
+            grid.gameObject.AddComponent<ContentSizeFitter>().verticalFit = ContentSizeFitter.FitMode.PreferredSize;
+            void Cell(string text, Sprite icon, bool enabled, Action click)
+            {
+                var bt = Button(grid, text, CreamDark, Ink, FsMin, click, FlatSmall); bt.interactable = enabled;
+                var art = KitGlyph(bt.transform, "art", icon); art.Dock(.5f, 1, .5f, 1, 0, -5, 68, 68);
+                if (!enabled) art.color = new Color(1, 1, 1, .5f);
+                bt.GetComponentInChildren<TextMeshProUGUI>().Pad(3, 3, 3, 72);
+            }
             if (kind == "switch")
             {
                 for (int i = 0; i < b.me.mons.Count; i++)
                 {
-                    var m = b.me.mons[i]; int idx = i;
-                    bool ok = m.hp > 0 && (i != b.me.active || b.needSwitch);
-                    var cell = Button(grid, $"{m.name}\n<size=26>{m.hp}/{m.maxHp}</size>", ok ? Cream : CreamDark, WoodDark, FsMin, () => Do(BattleAction.Switch(idx)));
-                    var art = Rect("art", cell.transform).Place(new Vector2(0.5f, 1), new Vector2(0.5f, 1), new Vector2(0, -6), new Vector2(70, 70)).gameObject.AddComponent<Image>();
-                    art.sprite = PetArt(m); art.preserveAspect = true; art.raycastTarget = false;
-                    if (m.hp <= 0) art.color = new Color(1, 1, 1, 0.4f);
-                    cell.GetComponentInChildren<TextMeshProUGUI>().margin = new Vector4(4, 68, 4, 4);
-                    cell.interactable = ok;
+                    int idx = i; var m = b.me.mons[i];
+                    Cell($"{m.name}\n{m.hp}/{m.maxHp}", PetArt(m), m.hp > 0 && (idx != b.me.active || b.needSwitch), () => Do(BattleAction.Switch(idx)));
                 }
-                return;
             }
-            var foeMon = Rules.Battle.Active(b, "foe");
-            foreach (var st in b.inventory.Where(x => kind == "snack" ? GameData.Item(x.id)?.food != null : GameData.Item(x.id)?.netMult != null).ToList())
+            else
             {
-                var id = st.id;
-                string extra = kind == "net" ? $"成功率 {Mathf.RoundToInt((float)Rules.Battle.CatchChance(b, id) * 100)}%" : PetMath.BaitMultiplier(foeMon.species, id) == 1.5 ? "<color=#3d7a28>最爱吃！</color>" : "×1.2";
-                var cell = Button(grid, $"{GameData.Item(id).name} ×{st.count}\n<size=26>{extra}</size>", Cream, WoodDark, FsMin, () => Do(kind == "snack" ? BattleAction.Snack(id) : BattleAction.Catch(id)));
-                var icon = Rect("icon", cell.transform).Place(new Vector2(0.5f, 1), new Vector2(0.5f, 1), new Vector2(0, -6), new Vector2(62, 62)).gameObject.AddComponent<Image>();
-                icon.sprite = Icon(id); icon.preserveAspect = true; icon.raycastTarget = false;
-                var lbl = cell.GetComponentInChildren<TextMeshProUGUI>(); lbl.margin = new Vector4(4, 60, 4, 4); lbl.richText = true;
+                var target = Rules.Battle.Active(b, "foe");
+                foreach (var st in b.inventory.Where(x => kind == "snack" ? GameData.Item(x.id)?.food != null : GameData.Item(x.id)?.netMult != null))
+                {
+                    var id = st.id;
+                    string extra = kind == "net" ? $"成功率 {Mathf.RoundToInt((float)Rules.Battle.CatchChance(b, id) * 100)}%" :
+                        PetMath.BaitMultiplier(target.species, id) == 1.5 ? "<color=#406b38>最爱吃！</color>" : "×1.2";
+                    Cell($"{GameData.Item(id).name} ×{st.count}\n{extra}", Icon(id), true,
+                        () => Do(kind == "snack" ? BattleAction.Snack(id) : BattleAction.Catch(id)));
+                }
             }
         }
-
         IEnumerator Play(List<BattleEvent> events)
         {
-            playing = true;
-            Refresh();
+            playing = true; Refresh();
             foreach (var e in events)
             {
-                string text = Describe(e);
-                if (text != null) log.text = text;
+                var side = e.side == "me" ? me : foe;
+                string text = Describe(e); if (text != null) log.text = text;
                 PlaySound(e);
-                if (e.t == "use") { var side = e.side == "me" ? me : foe; StartCoroutine(Lunge(side)); if (side.three) side.stage.Act((GameData.Skill(e.skill)?.power ?? 1) > 0 ? "attack" : "skill"); }
-                if (e.t == "damage")
+                switch (e.t)
                 {
-                    var side = e.side == "me" ? me : foe;
-                    SetHp(side, e.hp, e.maxHp);
-                    StartCoroutine(Shake(side));
-                    StartCoroutine(Popup(side, e.eff == "super" ? $"-{e.amount}!" : $"-{e.amount}", e.eff == "super" ? Yellow : e.eff == "weak" ? Hex("e9dfcc") : Color.white, e.eff == "super" ? 68 : e.eff == "weak" ? 40 : 54));
+                    case "use":
+                        StartCoroutine(Lunge(side)); if (side.three) side.stage.Act((GameData.Skill(e.skill)?.power ?? 1) > 0 ? "attack" : "skill"); break;
+                    case "damage":
+                        SetHp(side, e.hp, e.maxHp); StartCoroutine(Shake(side));
+                        StartCoroutine(Popup(side, $"-{e.amount}" + (e.eff == "super" ? "!" : ""), e.eff == "super" ? Yellow : Milk,
+                            e.eff == "super" ? 66 : e.eff == "weak" ? 40 : 54)); break;
+                    case "heal": SetHp(side, e.hp, e.maxHp); StartCoroutine(Popup(side, $"+{e.amount}", Hex("c5e89e"), 50)); break;
+                    case "send":
+                        Fill(side, Rules.Battle.Active(b, e.side)); side.portrait.localScale = new Vector3(side.foe ? -1 : 1, 1, 1);
+                        StartCoroutine(Enter(side, side.foe ? 420 : -420)); break;
+                    case "faint": if (side.three) side.stage.Faint(); else StartCoroutine(Faint(side)); break;
+                    case "caught": StartCoroutine(Faint(foe)); break;
                 }
-                if (e.t == "heal") { var side = e.side == "me" ? me : foe; SetHp(side, e.hp, e.maxHp); StartCoroutine(Popup(side, $"+{e.amount}", Hex("b8e08e"), 50)); }
-                if (e.t == "send") { var side = e.side == "me" ? me : foe; Fill(side, Rules.Battle.Active(b, e.side)); side.portrait.localScale = new Vector3(side.foe ? -1 : 1, 1, 1); StartCoroutine(Enter(side, side.foe ? 420 : -420)); }
-                if (e.t == "faint") { var side = e.side == "me" ? me : foe; if (side.three) side.stage.Faint(); else StartCoroutine(Faint(side)); }
-                if (e.t == "caught") StartCoroutine(Faint(foe));
-                if (text != null || e.t == "damage") yield return new WaitForSecondsRealtime(e.t == "end" ? 0.4f : 0.75f);
+                if (text != null || e.t == "damage" || e.t == "end") yield return new WaitForSecondsRealtime(e.t == "end" ? .35f : .72f);
             }
-            playing = false;
-            Fill(me, Rules.Battle.Active(b, "me")); Fill(foe, Rules.Battle.Active(b, "foe"));
-            me.portrait.localScale = new Vector3(1, 1, 1); foe.portrait.localScale = new Vector3(-1, 1, 1);
-            me.portrait.anchoredPosition = foe.portrait.anchoredPosition = Vector2.zero;
-            Refresh();
+            playing = false; me.portrait.localScale = Vector3.one; foe.portrait.localScale = new Vector3(-1, 1, 1);
+            me.portrait.anchoredPosition = foe.portrait.anchoredPosition = Vector2.zero; Refresh();
             if ((b.over == "win" || b.over == "caught") && me.three) me.stage.Act("happy");
-            if (b.over != null) ShowResult();
-            else if (b.needSwitch) OpenSub("switch");
+            if (b.over != null) ShowResult(); else if (b.needSwitch) OpenSub("switch");
         }
-
         static void PlaySound(BattleEvent e)
         {
             string n = e.t switch
             {
-                "use" => "swish", "damage" => e.eff == "super" ? "hit_super" : e.eff == "weak" ? "hit_weak" : "hit", "heal" => "heal",
-                "stat" => e.up ? "buff" : "debuff", "faint" => "faint", "throw" => "throw", "escape" => "escape", "caught" => "catch",
-                "send" => "send", "snack" => "eat", "flee" => "flee", _ => null,
+                "use" => "swish", "damage" => e.eff == "super" ? "hit_super" : e.eff == "weak" ? "hit_weak" : "hit",
+                "heal" => "heal", "stat" => e.up ? "buff" : "debuff", "faint" => "faint", "throw" => "throw",
+                "escape" => "escape", "caught" => "catch", "send" => "send", "snack" => "eat", "flee" => "flee", _ => null
             };
             if (n != null) GameAudio.Play(n);
         }
-
         string Describe(BattleEvent e)
         {
-            string Who(string side) => side == "me" ? "" : "野生的";
+            string who = e.side == "me" ? "" : "野生的";
             return e.t switch
             {
-                "use" => $"{Who(e.side)}{e.name}使用了{e.skillName}！",
+                "use" => $"{who}{e.name}使用了{e.skillName}！",
                 "damage" => e.eff == "super" ? "效果拔群！" : e.eff == "weak" ? "效果不太好……" : null,
-                "bond" => $"{e.name}为了你咬牙坚持住了！",
-                "heal" => $"恢复了 {e.amount} 点体力",
+                "bond" => $"{e.name}为了你咬牙坚持住了！", "heal" => $"恢复了 {e.amount} 点体力",
                 "stat" => $"{e.name}的{(e.stat == "atk" ? "攻击" : e.stat == "def" ? "防御" : "速度")}{(e.up ? "提高了" : "降低了")}",
-                "faint" => $"{Who(e.side)}{e.name}倒下了",
-                "exp" => $"{e.name}得到 {e.amount} 点经验",
+                "faint" => $"{who}{e.name}倒下了", "exp" => $"{e.name}得到 {e.amount} 点经验",
                 "send" => e.side == "me" ? $"上吧，{e.name}！" : $"野生的{e.name}上场了",
                 "snack" => e.favourite ? $"{e.name}很喜欢{e.itemName}！（捕捉率 ×1.5）" : $"{e.name}吃了{e.itemName}",
                 "throw" => $"扔出了{e.itemName}……（成功率 {Mathf.RoundToInt((float)e.rate * 100)}%）",
-                "escape" => $"{e.name}挣脱了网！",
-                "caught" => $"抓到了{e.name}！",
-                "surprised" => $"{e.name}吓了一跳，没能行动",
-                "flee" => "溜走了",
-                "need-switch" => "换上一只伙伴吧",
-                _ => null,
+                "escape" => $"{e.name}挣脱了网！", "caught" => $"抓到了{e.name}！", "surprised" => $"{e.name}吓了一跳，没能行动",
+                "flee" => "溜走了", "need-switch" => "换上一只伙伴吧", _ => null
             };
         }
-
         IEnumerator Enter(Side s, float from)
         {
-            for (float t = 0; t < 0.35f; t += Time.unscaledDeltaTime)
-            {
-                float k = 1 - Mathf.Pow(1 - t / 0.35f, 3);
-                s.portrait.anchoredPosition = new Vector2(Mathf.Lerp(from, 0, k), 0);
-                yield return null;
-            }
+            for (float t = 0; t < .35f; t += Time.unscaledDeltaTime)
+            { s.portrait.anchoredPosition = new Vector2(from * Mathf.Pow(1 - t / .35f, 3), 0); yield return null; }
             s.portrait.anchoredPosition = Vector2.zero;
         }
-
         IEnumerator Lunge(Side s)
         {
-            var dir = s.foe ? new Vector2(-60, -24) : new Vector2(60, 24);
-            for (float t = 0; t < 0.26f; t += Time.unscaledDeltaTime) { s.portrait.anchoredPosition = dir * Mathf.Sin(t / 0.26f * Mathf.PI); yield return null; }
+            var d = s.foe ? new Vector2(-60, -24) : new Vector2(60, 24);
+            for (float t = 0; t < .26f; t += Time.unscaledDeltaTime)
+            { s.portrait.anchoredPosition = d * Mathf.Sin(t / .26f * Mathf.PI); yield return null; }
             s.portrait.anchoredPosition = Vector2.zero;
         }
-
         IEnumerator Shake(Side s)
         {
-            var r = s.portrait;
             if (s.three) s.stage.Act("hit");
-            for (float t = 0; t < 0.3f; t += Time.unscaledDeltaTime)
+            for (float t = 0; t < .3f; t += Time.unscaledDeltaTime)
             {
-                r.anchoredPosition = new Vector2(Mathf.Sin(t * 70) * (s.three ? 8 : 14), 0);
-                var c = t < 0.14f ? new Color(1, 0.62f, 0.55f) : Color.white;
-                s.art.color = c; s.stage.Tint(c);
-                yield return null;
+                s.portrait.anchoredPosition = new Vector2(Mathf.Sin(t * 70) * (s.three ? 8 : 14), 0);
+                var color = t < .14f ? new Color(1, .67f, .60f) : Color.white;
+                s.art.color = color; s.stage.Tint(color); yield return null;
             }
-            r.anchoredPosition = Vector2.zero; s.art.color = Color.white; s.stage.Tint(Color.white);
+            s.portrait.anchoredPosition = Vector2.zero; s.art.color = Color.white; s.stage.Tint(Color.white);
         }
-
         IEnumerator Popup(Side s, string text, Color color, float size)
         {
-            var t = Label(transform, text, size, color, true);
-            t.outlineWidth = 0.3f; t.outlineColor = new Color32(90, 63, 50, 255); t.textWrappingMode = TextWrappingModes.NoWrap;
-            var r = t.rectTransform; r.anchorMin = r.anchorMax = s.root.anchorMin; r.pivot = new Vector2(0.5f, 0.5f); r.sizeDelta = new Vector2(320, 100);
-            var start = new Vector2(s.foe ? -40 : 40, s.root.sizeDelta.y * 0.32f);
-            for (float k = 0; k < 0.9f; k += Time.unscaledDeltaTime)
+            var t = Label(transform, text, size, color, true); FineEdge(t);
+            var start = new Vector2(s.foe ? -40 : 40, s.root.sizeDelta.y * .32f);
+            var r = t.rectTransform.Place(s.root.anchorMin, Vector2.one * .5f, start, new Vector2(320, 100));
+            for (float k = 0; k < .88f; k += Time.unscaledDeltaTime)
             {
-                r.anchoredPosition = start + new Vector2(0, 80 * k);
-                r.localScale = Vector3.one * (k < 0.12f ? Mathf.Lerp(1.35f, 1, k / 0.12f) : 1);
-                t.alpha = 1 - Mathf.Clamp01((k - 0.5f) / 0.4f);
-                yield return null;
+                r.anchoredPosition = start + Vector2.up * (82 * k); r.localScale = Vector3.one * Mathf.Lerp(1.22f, 1, k / .12f);
+                t.alpha = 1 - Mathf.Clamp01((k - .48f) / .4f); yield return null;
             }
             Destroy(t.gameObject);
         }
-
         IEnumerator Faint(Side s)
         {
-            var sc = s.portrait.localScale;
-            for (float t = 0; t < 0.4f; t += Time.unscaledDeltaTime) { s.portrait.localScale = new Vector3(sc.x * (1 - t * 2), sc.y * (1 - t * 2), 1); yield return null; }
+            var scale = s.portrait.localScale;
+            for (float k = 0; k < .4f; k += Time.unscaledDeltaTime)
+            { s.portrait.localScale = scale * (1 - k / .4f); yield return null; }
             s.portrait.localScale = Vector3.zero;
         }
-
         IEnumerator GrowBar(Bar bar, float from, float to, string text, float delay)
         {
-            SetBar(bar, from, text);
-            for (float t = -delay; t < 0.8f; t += Time.unscaledDeltaTime) { SetBar(bar, Mathf.Lerp(from, to, Mathf.Clamp01(t / 0.8f)), text); yield return null; }
+            for (float t = -delay; t < .8f; t += Time.unscaledDeltaTime)
+            { SetBar(bar, Mathf.Lerp(from, to, t / .8f), text); yield return null; }
             SetBar(bar, to, text);
         }
-
         void ShowResult()
         {
-            actions.gameObject.SetActive(false);
-            quickBtn.gameObject.SetActive(false);
-            if (log) log.transform.parent.gameObject.SetActive(false);
-            var over = b.over;
-            var summary = session.FinishBattle();
+            actions.gameObject.SetActive(false); quickBtn.gameObject.SetActive(false); log.transform.parent.gameObject.SetActive(false);
+            string over = b.over; var summary = session.FinishBattle(); var s = session.S;
             GameAudio.Play(over == "win" || over == "caught" ? "win" : over == "lose" ? "lose" : "flee");
-            if (summary.levelUps.Count > 0) GameAudio.Play("levelup", 0.8f);
-            var s = session.S;
-            int rows = summary.exp.Count + (summary.clover > 0 ? 1 : 0) + (summary.caught != null ? 1 : 0) + (over == "lose" ? 1 : 0) + (summary.firstWin ? 1 : 0);
-            float h = Mathf.Max(460, 250 + rows * 92);
-            result = Framed(transform, "result", true).rectTransform.Place(new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(900, h));
-            UiMotion.PopIn(result);
-            GameUI.Decorate(result);
-            bool good = over == "win" || over == "caught";
-            RectTransform head;
-            if (HeaderRibbon is Sprite rib)
+            if (summary.levelUps.Count > 0) GameAudio.Play("levelup", .8f);
+            float bodyH = summary.exp.Count * 94 + (summary.firstWin ? 66 : 0) + (summary.clover > 0 ? 68 : 0)
+                + (summary.caught != null ? 94 : 0) + (over == "lose" ? 70 : 0);
+            result = Framed(transform, "result").Middle(0, 0, 900, Mathf.Clamp(bodyH + 248, 414, 920)); UiMotion.PopIn(result);
+            KitHeading(result, over switch { "win" => "胜利！", "caught" => "抓到啦！", "flee" => "溜走了", _ => "伙伴们累倒了" }, 900);
+            var content = ScrollContent(result, "summary", 102, 128);
+            content.sizeDelta = new Vector2(0, bodyH);
+            float y = 0;
+            RectTransform Row(float h)
             {
-                var hi = Rect("head", result).Place(new Vector2(0.5f, 1), new Vector2(0.5f, 0.5f), new Vector2(0, 2), new Vector2(440, 86)).gameObject.AddComponent<Image>();
-                hi.sprite = rib; hi.type = Image.Type.Sliced; hi.pixelsPerUnitMultiplier = 1.6f; hi.color = good ? Color.white : Hex("e8dec8"); hi.raycastTarget = false;
-                head = hi.rectTransform;
+                var row = Rect("row", content).TopL(8, y, 808, h - 6); y += h; return row;
             }
-            else head = Panel(result, "head", good ? Yellow : over == "lose" ? Hex("cdb894") : Sky, null, false, true).rectTransform.Place(new Vector2(0.5f, 1), new Vector2(0.5f, 0.5f), new Vector2(0, -6), new Vector2(440, 84));
-            var ht = Label(head, over switch { "win" => "胜利！", "caught" => "抓到啦！", "flee" => "溜走了", _ => "伙伴们累倒了" }, 40, WoodDark, true); ht.rectTransform.Fill();
-            if (good)
-                for (int i = 0; i < 2; i++)
-                {
-                    var sp = KitImage(result, "sparkle", 56); sp.rectTransform.Place(new Vector2(0.5f, 1), new Vector2(0.5f, 0.5f), new Vector2(i == 0 ? -270 : 270, -4), new Vector2(56, 56));
-                    UiMotion.Bob(sp, 7, 1.1f, i * 0.5f);
-                }
-            float y = -76;
-            RectTransform Row(float height = 84) { var r = Rect("row", result).Place(new Vector2(0.5f, 1), new Vector2(0.5f, 1), new Vector2(0, y), new Vector2(780, height)); y -= height + 8; return r; }
             if (summary.firstWin)
-            {
-                var r = Row(56);
-                Chip(r, "今天第一场胜利：经验 ×2！", Picked, 440, 52).Place(new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(440, 52));
-            }
-            int k = 0;
+                Chip(Row(66), "今天第一场胜利：经验 ×2！", Picked, 426, 44).TopL(10, 5, 426, 44);
+            int index = 0;
             foreach (var (name, amount) in summary.exp)
             {
-                var r = Row();
-                var pet = s.pets.FirstOrDefault(p => PetMath.DisplayName(p) == name);
+                var row = Row(94); var pet = s.pets.FirstOrDefault(p => PetMath.DisplayName(p) == name);
                 if (pet != null)
                 {
-                    var art = Rect("art", r).Place(new Vector2(0, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0, 0), new Vector2(80, 80)).gameObject.AddComponent<Image>();
-                    art.sprite = Resources.Load<Sprite>("Icons/Pets/pet_" + pet.species + (pet.evolved ? "_evo" : "")) ?? Resources.Load<Sprite>("Icons/Pets/pet_" + pet.species); art.preserveAspect = true; art.raycastTarget = false;
+                    var art = Resources.Load<Sprite>("Icons/Pets/pet_" + pet.species + (pet.evolved ? "_evo" : ""))
+                        ?? Resources.Load<Sprite>("Icons/Pets/pet_" + pet.species);
+                    KitGlyph(row, "art", art).TopL(8, 4, 76, 76);
                 }
-                var n = Label(r, $"{name}  <size=26>经验 +{amount}</size>", FsSub, WoodDark, true, TextAlignmentOptions.Left); n.rectTransform.Place(new Vector2(0, 1), new Vector2(0, 1), new Vector2(96, 2), new Vector2(460, 42));
-                var up = summary.levelUps.FirstOrDefault(x => x.name == name);
-                if (up.name != null) { var c = Chip(r, $"升级！Lv.{up.level}", Yellow, 170, 44); c.Place(new Vector2(1, 1), new Vector2(1, 1), new Vector2(0, 0), new Vector2(170, 44)); UiMotion.Pulse(c, 0.06f); }
-                var bar = MakeBar(r, "exp", Sky); bar.root.Place(new Vector2(0, 0), new Vector2(0, 0), new Vector2(96, 4), new Vector2(684, 30));
+                Label(row, $"{name}  <size=26>经验 +{amount}</size>", FsSub, Ink, true, TextAlignmentOptions.Left).TopL(98, 0, 450, 44);
+                var up = summary.levelUps.FirstOrDefault(u => u.name == name);
+                if (up.name != null) Chip(row, $"升级！Lv.{up.level}", Yellow, 168, 39).TopR(8, 2, 168, 39);
+                var bar = MakeBar(row, "exp", Sky); bar.root.TopL(98, 54, 500, 14);
+                bar.value.rectTransform.SetParent(row, false); bar.value.TopR(6, 42, 186, 40);
                 if (pet != null)
                 {
-                    int next = PetMath.ExpToNext(pet.level);
-                    bool maxed = pet.level >= PetMath.MaxLevel;
-                    float to = maxed ? 1 : pet.exp / (float)next, from = up.name != null || maxed ? 0 : Mathf.Max(0, pet.exp - amount) / (float)next;
-                    StartCoroutine(GrowBar(bar, from, to, maxed ? "满级" : $"{pet.exp}/{next}", 0.25f + k * 0.2f));
+                    int next = Mathf.Max(1, PetMath.ExpToNext(pet.level)); bool max = pet.level >= PetMath.MaxLevel;
+                    float to = max ? 1 : pet.exp / (float)next;
+                    float from = max || up.name != null ? 0 : Mathf.Max(0, pet.exp - amount) / (float)next;
+                    StartCoroutine(GrowBar(bar, from, to, max ? "满级" : $"{pet.exp}/{next}", .18f + index * .14f));
                 }
-                k++;
+                index++;
             }
             if (summary.clover > 0)
             {
-                var r = Row(56);
-                Clover(r, 48).Place(new Vector2(0, 0.5f), new Vector2(0, 0.5f), new Vector2(16, 0), new Vector2(48, 48));
-                Label(r, $"四叶草 +{summary.clover}", FsBody, WoodDark, true, TextAlignmentOptions.Left).rectTransform.Place(new Vector2(0, 0.5f), new Vector2(0, 0.5f), new Vector2(96, 0), new Vector2(500, 50));
+                var row = Row(68); Clover(row, 42).TopL(20, 8, 42, 42);
+                Label(row, $"四叶草 +{summary.clover}", FsBody, Ink, true, TextAlignmentOptions.Left).Pad(98, 0, 12, 0);
             }
             if (summary.caught != null)
             {
-                var r = Row(96);
-                var caught = s.pets.LastOrDefault(p => PetMath.DisplayName(p) == summary.caught.name);
-                if (caught != null) { var art = Rect("art", r).Place(new Vector2(0, 0.5f), new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(96, 96)).gameObject.AddComponent<Image>(); art.sprite = Resources.Load<Sprite>("Icons/Pets/pet_" + caught.species); art.preserveAspect = true; art.raycastTarget = false; UiMotion.Bob(art, 5, 1); }
-                Label(r, summary.caught.joined ? $"{summary.caught.name} 加入了队伍（好感 {summary.caught.affection}）" : $"{summary.caught.name} 去家园等你了", FsSub, WoodDark, true, TextAlignmentOptions.Left).rectTransform.Place(new Vector2(0, 0.5f), new Vector2(0, 0.5f), new Vector2(110, 0), new Vector2(670, 50));
+                var row = Row(94); var caught = s.pets.LastOrDefault(p => PetMath.DisplayName(p) == summary.caught.name);
+                if (caught != null) KitGlyph(row, "art", Resources.Load<Sprite>("Icons/Pets/pet_" + caught.species)).TopL(5, 0, 80, 80);
+                Label(row, summary.caught.joined ? $"{summary.caught.name} 加入了队伍（好感 {summary.caught.affection}）" :
+                    $"{summary.caught.name} 去家园等你了", FsSub, Ink, true, TextAlignmentOptions.Left).Pad(98, 0, 8, 0);
             }
-            if (over == "lose")
-            {
-                var r = Row(56);
-                Label(r, "野生宠物跑开了。回家让伙伴们休息一下吧", FsSub, Ink, false).rectTransform.Fill();
-            }
-            var ok = Button(result, "继续", Yellow, WoodDark, 36, () => { gameObject.SetActive(false); Closed?.Invoke(); });
-            ((RectTransform)ok.transform).Place(new Vector2(0.5f, 0), new Vector2(0.5f, 0), new Vector2(0, 30), new Vector2(300, 92));
+            if (over == "lose") Label(Row(70), "野生宠物跑开了。回家让伙伴们休息一下吧", FsSub, Ink).rectTransform.Fill();
+            Button(result, "继续", Yellow, WoodDark, FsBody, () => { gameObject.SetActive(false); Closed?.Invoke(); })
+                .Dock(.5f, 0, .5f, 0, 0, 30, 288, 82);
         }
     }
 }

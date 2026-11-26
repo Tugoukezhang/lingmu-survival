@@ -1,6 +1,3 @@
-// A wild pet on an expedition island (web scenes/play/actors.js updateWild): wanders near its spot, fills a notice
-// meter while the player is close and visible (sneaking, cover and the night fog slow it), then shy pets run and bold
-// ones charge. Touching it starts a battle (an ambush if it never noticed you). Distances follow the web rules in px.
 using Lingmu.Rules;
 using Lingmu.World;
 using TMPro;
@@ -13,211 +10,280 @@ namespace Lingmu.Game
         public string id, species, temper;
         public int level;
         public Transform model;
-        public float meter;
-        public string mode = "calm";                 // calm | flee | charge
-        public Vector2 face = Vector2.down;          // web px direction (x east, y south)
-        public float cooldown;                       // no encounter before this time
-        Vector3 home, target;
-        float modeUntil, wanderAt, phase, baseY;
-        Blink blink;
-        string fidget;   // the little action it is doing while standing (happy / eat / sleep), or null
-        Animator anim;
-        WorldTag tag;
+        public float meter, cooldown;
+        public string mode = "calm";
+        public Vector2 face = Vector2.down;
         ExpeditionArea area;
+        Vector3 home, target, restSite, basePos, baseScale;
+        Quaternion baseRot;
+        Blink blink; Animator anim; new WorldTag tag;
+        string fidget;
+        int minutesOffset;
+        bool restingRoute, speedParam;
+        float modeUntil, wanderAt, phase, forageAt, rouseUntil, seekUntil, tilt, curl;
 
         public void Init(ExpeditionArea a, string wildId, string sp, int lv, Vector3 at)
         {
             area = a; id = wildId; species = sp; level = lv; temper = Stealth.TemperOf(sp);
             home = target = at; transform.position = at;
-            var a2 = Random.value * Mathf.PI * 2; face = new Vector2(Mathf.Cos(a2), Mathf.Sin(a2));
-            float h = sp == "starbear" || sp == "shark" ? 0.75f : 0.65f;
-            var g = ModelLibrary.Place("pet_" + sp, transform, at, h, true, 0);
-            model = g.transform; baseY = model.localPosition.y;
-            anim = g.GetComponentInChildren<Animator>();
-            SolidBody.Add(gameObject, h * 0.45f);   // the hero bumps into it instead of walking through
-            blink = g.GetComponent<Blink>();
-            var data = GameData.Species(sp);
-            tag = WorldTag.Create(transform, $"Lv.{lv}", h + 0.32f, ElementColor(data.element));
-            cooldown = Time.time + 3f;   // 3 seconds of peace after arriving
-            phase = Random.value * 6;
+            float angle = Random.value * Mathf.PI * 2; face = new Vector2(Mathf.Cos(angle), Mathf.Sin(angle));
+            float h = sp is "starbear" or "shark" ? .75f : .65f;
+            model = ModelLibrary.Place("pet_" + sp, transform, at, h, true, 0).transform;
+            basePos = model.localPosition; baseRot = model.localRotation; baseScale = model.localScale;
+            anim = model.GetComponentInChildren<Animator>(); blink = model.GetComponentInChildren<Blink>();
+            if (anim && anim.runtimeAnimatorController)
+            {
+                anim.applyRootMotion = false;
+                foreach (var p in anim.parameters) if (p.name == "Speed" && p.type == AnimatorControllerParameterType.Float) speedParam = true;
+            }
+            SolidBody.Add(gameObject, h * .45f);
+            tag = WorldTag.Create(transform, $"Lv.{lv}", h + .32f, ElementColor(GameData.Species(sp).element));
+            cooldown = Time.time + 3; phase = Random.value * 6;
+            int hash = 0; foreach (char ch in wildId) hash = (hash * 31 + ch) & 1023;
+            minutesOffset = hash % 42;
         }
 
         public static Color ElementColor(string el) => el switch
         {
-            "水" => new Color(0.30f, 0.62f, 0.9f), "火" => new Color(0.93f, 0.45f, 0.25f), "森" => new Color(0.38f, 0.7f, 0.3f),
-            "光" => new Color(0.95f, 0.75f, 0.2f), "暗" => new Color(0.55f, 0.35f, 0.7f), _ => new Color(0.6f, 0.55f, 0.5f),
+            "水" => new Color(.30f, .62f, .9f), "火" => new Color(.93f, .45f, .25f), "森" => new Color(.38f, .7f, .3f),
+            "光" => new Color(.95f, .75f, .2f), "暗" => new Color(.55f, .35f, .7f), _ => new Color(.6f, .55f, .5f)
         };
-
-        static Vector2 Px(Vector3 w) => new Vector2(w.x * GameSession.PxPerMeter, -w.z * GameSession.PxPerMeter);
-
-        // how the player stands relative to this pet right now (for the throw button and the meter)
+        static Vector2 Px(Vector3 p) => new Vector2(p.x, -p.z) * GameSession.PxPerMeter;
         public (float dist, float angle, string stealth) StealthTo(Vector3 player)
         {
             var d = Px(player) - Px(transform.position);
-            float angle = (float)Stealth.AngleFromFacing(face.x, face.y, d.x, d.y);
-            return (d.magnitude, angle, Stealth.StealthOf(meter, angle));
-        }
-
-        public void Noticed()
-        {
-            meter = 1;
-            if (temper == "bold") { mode = "charge"; modeUntil = Time.time + 6; }
-            else { mode = "flee"; modeUntil = Time.time + 3.5f; HopAway(170); }
-        }
-
-        public void HopAway(float farPx = 70)
-        {
-            var p = area.Player.position;
-            var away = transform.position - p; away.y = 0;
-            var t = transform.position + away.normalized * (farPx / GameSession.PxPerMeter);
-            target = area.Walkable(t) ? t : home;
-            wanderAt = Time.time + 3;
-        }
-
-        public void AfterBattle(string result)
-        {
-            cooldown = Time.time + (result == "lose" ? 8 : 4);
-            mode = "calm"; meter = 0;
-            HopAway();
+            float a = (float)Stealth.AngleFromFacing(face.x, face.y, d.x, d.y);
+            return (d.magnitude, a, Stealth.StealthOf(meter, a));
         }
 
         void EndFidget()
         {
             if (fidget == null) return;
-            if (fidget == "sleep" && anim) anim.CrossFadeInFixedTime("Move", 0.3f, 0);   // the nap loops; the others go back by themselves
             if (blink) blink.Hold = false;
+            if (anim && anim.runtimeAnimatorController && anim.HasState(0, Animator.StringToHash("Move")))
+                anim.CrossFadeInFixedTime("Move", .22f, 0);
             fidget = null;
+        }
+        void BeginFidget(string what)
+        {
+            if (fidget == what) return;
+            EndFidget(); fidget = what; target = transform.position;
+            PetClips.Play(anim, what, .23f);
+            if (blink) blink.Hold = what == "sleep";
+            forageAt = Time.time + .24f;
+        }
+
+        public void Noticed()
+        {
+            EndFidget(); restingRoute = false; meter = 1;
+            mode = temper == "bold" ? "charge" : "flee";
+            modeUntil = Time.time + (mode == "charge" ? 6 : 3.5f);
+            rouseUntil = modeUntil + 3;
+            if (mode == "flee") HopAway(170);
+        }
+        public void HopAway(float farPx = 70)
+        {
+            EndFidget(); restingRoute = false;
+            var away = Vector3.ProjectOnPlane(transform.position - area.Player.position, Vector3.up).normalized;
+            var t = transform.position + away * (farPx / GameSession.PxPerMeter);
+            target = area.Walkable(t) ? t : home; wanderAt = rouseUntil = Time.time + 3;
+        }
+        public void AfterBattle(string result)
+        {
+            cooldown = Time.time + (result == "lose" ? 8 : 4); mode = "calm"; meter = 0; HopAway();
+        }
+        bool NapTime(int minutes)
+        {
+            int t = minutes % 1440;
+            if (species == "starbear") return t >= 1140 || t < 360;
+            if (species == "shadecat") return t >= 480 && t < 1050;
+            return t >= 690 + minutesOffset && t < 765 + minutesOffset;
+        }
+        void CalmBehaviour(int clock, bool suspicious)
+        {
+            if (suspicious)
+            {
+                EndFidget(); restingRoute = false; target = transform.position;
+                rouseUntil = Time.time + 2.5f; wanderAt = Time.time + .7f; return;
+            }
+            if (NapTime(clock) && Time.time >= rouseUntil)
+            {
+                if (!restingRoute)
+                {
+                    EndFidget(); restingRoute = true;
+                    restSite = area.RestPlace(species, home); seekUntil = Time.time + 5.4f;
+                }
+                if (fidget != "sleep") target = restSite;
+                if ((transform.position - restSite).sqrMagnitude < .13f || Time.time >= seekUntil) BeginFidget("sleep");
+                return;
+            }
+            if (restingRoute) { EndFidget(); restingRoute = false; wanderAt = 0; }
+            if (Time.time < wanderAt) return;
+            EndFidget();
+            float roll = Random.value;
+            if (roll < .32f)
+            {
+                BeginFidget(roll < .23f ? "eat" : "happy");
+                wanderAt = Time.time + Random.Range(2.2f, 4.1f); return;
+            }
+            for (int i = 0; i < 7; i++)
+            {
+                var t = home + new Vector3(Random.Range(-1.48f, 1.48f), 0, Random.Range(-1.1f, 1.1f));
+                if (area.Walkable(t)) { target = t; break; }
+            }
+            wanderAt = Time.time + Random.Range(2.5f, 5.8f);
         }
 
         void Update()
         {
-            var session = GameSession.I;
-            if (session == null || session.Battle != null || !session.player) return;
-            bool calmWorld = session.Clock.Paused;
-            float dt = Mathf.Min(Time.deltaTime, 0.05f);
-            var p = session.player.position;
-            var look = StealthTo(p);
-            if (!calmWorld)
+            var g = GameSession.I;
+            if (!g || !area || !g.player || g.Battle != null) return;
+            float dt = Mathf.Min(Time.deltaTime, .05f);
+            var p = g.player.position; var look = StealthTo(p);
+            bool paused = g.Clock.Paused;
+            bool suspicious = false, moving = false;
+            if (!paused)
             {
                 if (mode == "calm" && Time.time > cooldown)
                 {
-                    bool sneaking = Player.PlayerMover.LastPush < Stealth.SneakPush;
-                    meter = (float)Stealth.NoticeStep(meter, look.dist, look.angle, dt, sneaking, area.PlayerCovered(), Night.IsFoggy(session.S.clock));
-                    if (meter >= 1) Noticed();
+                    float next = (float)Stealth.NoticeStep(meter, look.dist, look.angle, dt,
+                        Player.PlayerMover.LastPush < Stealth.SneakPush, area.PlayerCovered(), Night.IsFoggy(g.S.clock));
+                    // Only positive detection is halved. Forgetting the player still runs at the normal rate.
+                    meter = fidget == "sleep" && next > meter ? meter + .5f * (next - meter) : next;
+                    if (meter >= .99999f) Noticed();
                 }
-                else if (mode != "calm" && Time.time > modeUntil) { mode = "calm"; meter = 0.6f; wanderAt = 0; }
+                else if (mode != "calm" && Time.time > modeUntil) { mode = "calm"; meter = .6f; wanderAt = 0; }
+                suspicious = mode == "calm" && look.dist <= Stealth.Radius && meter >= Stealth.Look;
                 if (mode == "charge")
                 {
                     target = p;
-                    if (look.dist > Stealth.Radius * 1.6f) { mode = "calm"; meter = 0.5f; target = home; }
+                    if (look.dist > Stealth.Radius * 1.6f) { mode = "calm"; meter = .5f; target = home; }
                 }
-                else if (mode == "calm" && Time.time > wanderAt)
+                else if (mode == "calm") CalmBehaviour(g.S.clock, suspicious);
+                var to = Vector3.ProjectOnPlane(target - transform.position, Vector3.up);
+                float speed = (mode == "flee" ? 120 : mode == "charge" ? 95 : 36) / GameSession.PxPerMeter;
+                if (to.sqrMagnitude > .0039f && fidget == null)
                 {
-                    EndFidget();
-                    // now and then a little something instead of wandering: a happy bounce, a snack, or a nap with the eyes shut
-                    // (owner 11-22: pets should feel alive; Pokémon Legends' wild Pokémon keep doing small things)
-                    float roll = Random.value;
-                    string act = roll < 0.06f ? "sleep" : roll < 0.2f ? "eat" : roll < 0.34f ? "happy" : null;
-                    if (act != null && anim && PetClips.Play(anim, act, 0.25f))
+                    var step = Vector3.ClampMagnitude(to, speed * dt); var n = transform.position + step;
+                    if (!area.Walkable(n))
                     {
-                        fidget = act; target = transform.position;
-                        if (act == "sleep" && blink) blink.Hold = true;
-                        wanderAt = Time.time + (act == "sleep" ? 7 + Random.value * 5 : 2.2f + Random.value * 1.5f);
+                        n = transform.position + Vector3.right * step.x;
+                        if (Mathf.Abs(step.x) < .0001f || !area.Walkable(n)) n = transform.position + Vector3.forward * step.z;
                     }
-                    else for (int k = 0; k < 6; k++)
-                    {
-                        var t = home + new Vector3((Random.value - 0.5f) * 140, 0, (Random.value - 0.5f) * 100) / GameSession.PxPerMeter;
-                        if (area.Walkable(t)) { target = t; break; }
-                    }
-                    wanderAt = Time.time + 2.5f + Random.value * 3.5f;
+                    if (area.Walkable(n) && (n - transform.position).sqrMagnitude > .0000001f)
+                    { face = new Vector2(to.x, -to.z).normalized; transform.position = n; moving = true; }
+                    else wanderAt = 0;
+                }
+                if (suspicious)
+                {
+                    var d = p - transform.position; if (d.sqrMagnitude > .001f) face = new Vector2(d.x, -d.z).normalized;
+                }
+                if (fidget == "eat" && Time.time >= forageAt)
+                {
+                    PropFx.Bits(transform.position + transform.forward * .24f + Vector3.up * .14f, "leaf",
+                        PropFx.Green, new Color(.85f, .87f, .41f), 4, .31f, .17f, .055f, .59f);
+                    forageAt = Time.time + 1.12f;
                 }
             }
-            if (fidget != null && (mode != "calm" || meter > 0.3f)) EndFidget();   // startled or noticed: wake up
-            var to = target - transform.position; to.y = 0;
-            float dist = to.magnitude;
-            float speed = (mode == "flee" ? 120 : mode == "charge" ? 95 : 36) / GameSession.PxPerMeter;
-            bool moving = dist > 3 / GameSession.PxPerMeter && !calmWorld;
-            if (moving)
-            {
-                var step = to / dist * Mathf.Min(dist, speed * dt);
-                var n = transform.position + step;
-                if (area.Walkable(n)) transform.position = n; else wanderAt = 0;
-                face = new Vector2(to.x, -to.z).normalized;
-            }
-            if (mode == "calm" && meter >= Stealth.Look && look.dist <= Stealth.Radius) { var d = p - transform.position; face = new Vector2(d.x, -d.z).normalized; }
-            // turn the model to face where it looks (web y is south = -z)
             var fw = new Vector3(face.x, 0, -face.y);
-            if (fw.sqrMagnitude > 0.01f) transform.rotation = Quaternion.Slerp(transform.rotation, Quaternion.LookRotation(fw), 10 * dt);
-            phase += dt * (moving ? 9 : 2.5f);
-            // blend idle → hop → run smoothly instead of snapping between clips
-            if (anim) anim.SetFloat("Speed", !moving ? 0 : mode == "calm" ? 1 : 2, 0.12f, dt);
-            else if (model) model.localPosition = new Vector3(model.localPosition.x, baseY + Mathf.Abs(Mathf.Sin(phase)) * (moving ? 0.08f : 0.025f), model.localPosition.z);
-            tag.SetMeter(meter > 0.02f && meter < 1 ? meter : 0, meter >= Stealth.Look);
-            tag.SetAlert(mode != "calm");
-            // touching it: a battle
-            if (!calmWorld && Time.time > cooldown && look.dist < 34)
+            if (fw.sqrMagnitude > .01f) transform.rotation = Quaternion.Slerp(transform.rotation, Quaternion.LookRotation(fw), 1 - Mathf.Exp(-10 * dt));
+            bool nap = fidget == "sleep";
+            phase += dt * (moving ? 9 : nap ? 2.0f : 2.7f);
+            if (speedParam) anim.SetFloat("Speed", moving ? (mode == "calm" ? 1 : 2) : 0, .12f, dt);
+            curl = Mathf.Lerp(curl, nap ? 1 : 0, 1 - Mathf.Exp(-5 * dt));
+            tilt = Mathf.Lerp(tilt, suspicious ? 8 + 3 * Mathf.Sin(phase) : curl * 6, 1 - Mathf.Exp(-7 * dt));
+            model.localScale = Vector3.Scale(baseScale, new Vector3(1, 1 + curl * (-.095f + .021f * Mathf.Sin(phase)), 1));
+            model.localRotation = Quaternion.Euler(curl * 9 + (fidget == "eat" ? 4 + 4 * Mathf.Sin(phase * 2) : 0), 0, tilt) * baseRot;
+            model.localPosition = basePos + Vector3.up * (anim ? 0 : Mathf.Abs(Mathf.Sin(phase)) * (moving ? .077f : .013f));
+            tag.SetMeter(meter > .02f && meter < 1 ? meter : 0, meter >= Stealth.Look);
+            if (mode != "calm") tag.SetAlert(true);
+            else if (nap) tag.SetMood("zZ", new Color(.79f, .86f, 1));
+            else if (meter > .04f && meter < 1 && look.dist <= Stealth.Radius) tag.SetMood("?", PropFx.Gold);
+            else tag.SetMood(null, Color.white);
+
+            if (!paused && Time.time > cooldown && look.dist < 34)
             {
                 cooldown = Time.time + 4;
-                bool ambush = mode == "calm" && meter < 1;
-                if (!area.Encounter(this, ambush)) HopAway();
+                if (!area.Encounter(this, mode == "calm" && meter < 1)) HopAway();
             }
         }
     }
 
-    // a label that floats over a thing and always faces the camera; can show a small notice meter and a "!"
     public class WorldTag : MonoBehaviour
     {
         TextMeshPro text, mark;
         Transform bar, barFill;
-        Renderer fillR;
-
+        Renderer fill;
+        string mood;
+        float shownAt, markY;
+        static Material flat;
+        public static WorldTag Bubble(Transform parent, float height)
+        {
+            var t = PropFx.Child(parent, "mood", Vector3.up * height).gameObject.AddComponent<WorldTag>();
+            t.MakeMark(0, 2.85f); return t;
+        }
         public static WorldTag Create(Transform parent, string label, float height, Color bg)
         {
-            var go = new GameObject("tag"); go.transform.SetParent(parent, false); go.transform.localPosition = new Vector3(0, height, 0);
-            var t = go.AddComponent<WorldTag>();
-            t.text = MakeText(go.transform, label, 2.2f, Color.white, Vector3.zero);
-            t.text.fontStyle = FontStyles.Bold; t.text.outlineWidth = 0.25f; t.text.outlineColor = bg;
-            t.mark = MakeText(go.transform, "!", 4f, new Color(0.91f, 0.27f, 0.23f), new Vector3(0, 0.42f, 0));
-            t.mark.outlineWidth = 0.3f; t.mark.outlineColor = Color.white; t.mark.gameObject.SetActive(false);
-            t.bar = GameObject.CreatePrimitive(PrimitiveType.Quad).transform; Destroy(t.bar.GetComponent<Collider>());
-            t.bar.SetParent(go.transform, false); t.bar.localPosition = new Vector3(0, 0.24f, 0.001f); t.bar.localScale = new Vector3(0.5f, 0.08f, 1);
-            t.bar.GetComponent<Renderer>().sharedMaterial = Unlit(new Color(0.23f, 0.15f, 0.09f, 1));
-            t.barFill = GameObject.CreatePrimitive(PrimitiveType.Quad).transform; Destroy(t.barFill.GetComponent<Collider>());
-            t.barFill.SetParent(go.transform, false); t.fillR = t.barFill.GetComponent<Renderer>(); t.fillR.material = Unlit(new Color(0.96f, 0.78f, 0.29f));
-            t.SetMeter(0, false);
-            return t;
+            var t = PropFx.Child(parent, "tag", Vector3.up * height).gameObject.AddComponent<WorldTag>();
+            t.text = MakeText(t.transform, label, 2.2f, Color.white, Vector3.zero);
+            t.text.fontStyle = FontStyles.Bold; t.text.outlineWidth = .25f; t.text.outlineColor = bg;
+            t.MakeMark(.43f, 3.1f);
+            if (!flat) flat = new Material(Shader.Find("Universal Render Pipeline/Unlit") ?? Shader.Find("Sprites/Default"));
+            Transform Quad(string name, Color c)
+            {
+                var q = PropFx.Piece(t.transform, name, Vector3.zero, Vector3.one, c, PrimitiveType.Quad);
+                var r = q.GetComponent<Renderer>(); r.sharedMaterial = flat; r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+                return q.transform;
+            }
+            t.bar = Quad("notice", new Color(.22f, .14f, .09f));
+            t.bar.localPosition = new Vector3(0, .24f, .002f); t.bar.localScale = new Vector3(.5f, .08f, 1);
+            t.barFill = Quad("fill", PropFx.Gold); t.fill = t.barFill.GetComponent<Renderer>();
+            t.SetMeter(0, false); return t;
         }
-
-        static TextMeshPro MakeText(Transform parent, string s, float size, Color c, Vector3 pos)
+        void MakeMark(float y, float size)
         {
-            var go = new GameObject("text"); go.transform.SetParent(parent, false); go.transform.localPosition = pos;
-            var t = go.AddComponent<TextMeshPro>();
-            t.font = UI.UiKit.Bold; t.text = s; t.fontSize = size; t.color = c; t.alignment = TextAlignmentOptions.Center;
-            t.rectTransform.sizeDelta = new Vector2(2, 0.6f); t.textWrappingMode = TextWrappingModes.NoWrap;
-            return t;
+            markY = y; mark = MakeText(transform, "", size, Color.white, Vector3.up * y);
+            mark.fontStyle = FontStyles.Bold; mark.outlineWidth = .22f; mark.outlineColor = new Color(.37f, .24f, .28f);
+            mark.gameObject.SetActive(false);
         }
-
-        static Material Unlit(Color c)
+        static TextMeshPro MakeText(Transform parent, string value, float size, Color c, Vector3 pos)
         {
-            var m = new Material(Shader.Find("Universal Render Pipeline/Unlit")); m.SetColor("_BaseColor", c); return m;
+            var go = PropFx.Child(parent, "text", pos).gameObject;
+            var t = go.AddComponent<TextMeshPro>(); t.font = UI.UiKit.Bold; t.text = value; t.fontSize = size;
+            t.color = c; t.alignment = TextAlignmentOptions.Center; t.rectTransform.sizeDelta = new Vector2(2, .6f);
+            t.textWrappingMode = TextWrappingModes.NoWrap; return t;
         }
-
-        public void SetText(string s) => text.text = s;
+        public void SetText(string s) { if (text) text.text = s; }
         public void SetMeter(float v, bool hot)
         {
+            if (!bar) return;
             bool on = v > 0;
-            bar.gameObject.SetActive(on); barFill.gameObject.SetActive(on);
+            if (bar.gameObject.activeSelf != on) { bar.gameObject.SetActive(on); barFill.gameObject.SetActive(on); }
             if (!on) return;
-            barFill.localScale = new Vector3(0.46f * v, 0.05f, 1);
-            barFill.localPosition = new Vector3(-0.23f + 0.23f * v, 0.24f, 0);
-            fillR.material.SetColor("_BaseColor", hot ? new Color(0.94f, 0.54f, 0.23f) : new Color(0.96f, 0.78f, 0.29f));
+            v = Mathf.Clamp01(v); barFill.localScale = new Vector3(.46f * v, .05f, 1);
+            barFill.localPosition = new Vector3(-.23f + .23f * v, .24f, 0);
+            PropFx.Tint(fill, hot ? new Color(.97f, .53f, .23f) : PropFx.Gold);
         }
-        public void SetAlert(bool on) { if (mark.gameObject.activeSelf != on) mark.gameObject.SetActive(on); }
-
+        public void SetAlert(bool on) => SetMood(on ? "!" : null, new Color(1, .48f, .34f));
+        public void SetMood(string s, Color color)
+        {
+            if (s == mood) return;
+            mood = s; mark.gameObject.SetActive(s != null);
+            if (s != null) { mark.text = s; mark.color = color; shownAt = Time.time; }
+        }
         void LateUpdate()
         {
             var cam = Camera.main;
-            if (cam) transform.rotation = Quaternion.LookRotation(transform.position - cam.transform.position, Vector3.up);
+            if (cam)
+            {
+                var d = transform.position - cam.transform.position;
+                if (d.sqrMagnitude > .001f) transform.rotation = Quaternion.LookRotation(d, Vector3.up);
+            }
+            if (mood == null) return;
+            float age = Time.time - shownAt;
+            float p = Mathf.Clamp01(age / .18f) - 1;
+            mark.transform.localScale = Vector3.one * (.7f + .3f * (1 + 3 * p * p * p + 2 * p * p));
+            mark.transform.localPosition = Vector3.up * (markY + .034f * Mathf.Sin(age * 3.8f));
         }
     }
 }

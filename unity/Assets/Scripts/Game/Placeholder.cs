@@ -81,9 +81,17 @@ namespace Lingmu.Game
         public static GameObject FogMonster(Transform parent)
         {
             var root = new GameObject("fog monster"); root.transform.SetParent(parent, false);
+            var libEntry = World.ModelLibrary.Get ? World.ModelLibrary.Get.Find("fog_spirit") : null;
             var tex = Resources.Load<Texture2D>("UI/Fx/fog_spirit");
             var tpl = Resources.Load<Material>("Materials/TransparentUnlit");
-            if (tex && tpl)
+            if (libEntry != null && libEntry.model != null)
+            {
+                var m3d = World.ModelLibrary.Place("fog_spirit", root.transform, Vector3.zero, 1.15f, true, 0);
+                m3d.transform.localPosition = new Vector3(0, -0.55f, 0);
+                foreach (var c in m3d.GetComponentsInChildren<Collider>()) Object.Destroy(c);
+                var cs = m3d.GetComponent<World.ContactShadow>(); if (cs) cs.Remove();
+            }
+            else if (tex && tpl)
             {
                 var card = GameObject.CreatePrimitive(PrimitiveType.Quad); Object.Destroy(card.GetComponent<Collider>());
                 card.name = "spirit"; card.transform.SetParent(root.transform, false); card.transform.localScale = Vector3.one * 1.25f;

@@ -16,7 +16,7 @@ Material:
   m_InvalidKeywords: []
   m_LightmapFlags: 4
   m_EnableInstancingVariants: 0
-  m_DoubleSidedGI: 0
+  m_DoubleSidedGI: 1
   m_CustomRenderQueue: 3000
   stringTagMap:
     RenderType: Transparent
@@ -29,11 +29,11 @@ Material:
     serializedVersion: 3
     m_TexEnvs:
     - _BaseMap:
-        m_Texture: {fileID: 2800000, guid: e66877b6c792c2848ac08515e650500b, type: 3}
+        m_Texture: {fileID: 2800000, guid: be069572328dcce42b37083974e88a62, type: 3}
         m_Scale: {x: 1, y: 1}
         m_Offset: {x: 0, y: 0}
     - _MainTex:
-        m_Texture: {fileID: 2800000, guid: e66877b6c792c2848ac08515e650500b, type: 3}
+        m_Texture: {fileID: 2800000, guid: be069572328dcce42b37083974e88a62, type: 3}
         m_Scale: {x: 1, y: 1}
         m_Offset: {x: 0, y: 0}
     m_Ints: []
@@ -43,7 +43,7 @@ Material:
     - _AlphaToMask: 0
     - _Blend: 0
     - _BlendOp: 0
-    - _Cull: 2
+    - _Cull: 0
     - _Cutoff: 0.5
     - _DstBlend: 10
     - _DstBlendAlpha: 10
@@ -55,8 +55,8 @@ Material:
     - _XRMotionVectorsPass: 1
     - _ZWrite: 0
     m_Colors:
-    - _BaseColor: {r: 1, g: 0.94, b: 0.74, a: 0.36}
-    - _Color: {r: 1, g: 0.94, b: 0.74, a: 0.36}
+    - _BaseColor: {r: 1, g: 0.94, b: 0.72, a: 0.42}
+    - _Color: {r: 1, g: 0.94, b: 0.72, a: 0.42}
   m_BuildTextureStacks: []
   m_AllowLocking: 1
 --- !u!114 &1991328575850959687

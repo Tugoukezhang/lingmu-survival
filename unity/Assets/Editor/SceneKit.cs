@@ -278,6 +278,7 @@ public static class SceneKit
             anim.runtimeAnimatorController = Locomotion(folder); anim.applyRootMotion = false;
         }
         var mover = player.AddComponent<PlayerMover>(); mover.map = walk; mover.model = body.transform;
+        ContactShadow.Add(player);
         return (player.transform, mover);
     }
 
@@ -368,7 +369,7 @@ public static class SceneKit
     static readonly (string key, string folder, bool animated)[] Library =
     {
         ("tree", Props + "C38-C40_tree_round", false), ("pine", Props + "C39_tree_b", false), ("bush", Props + "C41_bush", false), ("shrub", Props + "C40_shrub_leafy", false),
-        ("thorn", Props + "C42_thorn", false), ("chest", Props + "C08_chest", false), ("chest_open", Props + "C09_chest_open", false), ("airship", Props + "C05_airship", false),
+        ("thorn", Props + "C42_thorn", false), ("fog_spirit", Props + "C43_fog_spirit", false), ("chest", Props + "C08_chest", false), ("chest_open", Props + "C09_chest_open", false), ("airship", Props + "C05_airship", false),
         ("campfire", Props + "C15_campfire_lit", false), ("tent", Props + "C07_tent", false), ("lamp", Props + "C14_lamp", false), ("fountain", Props + "C06_fountain", false),
         ("bld_shop_granny", Props + "C02_bld_shop_granny", false), ("bld_workshop", Props + "C03_bld_workshop", false), ("bld_lab", Props + "C04_bld_lab", false),
         // round 2 (Tripo website, 11-22): smart mesh from GPT multi-views, 4K textures; quadrupeds' motions from tools/blender/pet_motions.py,

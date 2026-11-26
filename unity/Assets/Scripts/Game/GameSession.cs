@@ -1,7 +1,3 @@
-// Runs the game rules (Lingmu.Rules) inside a scene: keeps the one game state across scenes, loads / saves it, moves the
-// clock, applies survival, ends the day, switches areas (scenes), runs battles. What is special about a place
-// (home farm, expedition resources, town residents, the room) lives in that scene's Area component.
-// Everything that changes the game state goes through here or an Area, so the UI only draws and calls.
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -9,37 +5,38 @@ using System.Linq;
 using Lingmu.Rules;
 using UnityEngine;
 using UnityEngine.SceneManagement;
+using UnityEngine.UI;
 
 namespace Lingmu.Game
 {
-    // save files in the app's private folder: one file per key, written through a temp file so a crash can't half-write
     public class FileSaveStorage : ISaveStorage
     {
         readonly string dir;
         public FileSaveStorage(string dir) { this.dir = dir; Directory.CreateDirectory(dir); }
-        string PathOf(string key) => System.IO.Path.Combine(dir, key + ".txt");
+        string PathOf(string key) => Path.Combine(dir, key + ".txt");
         public string Get(string key) => File.Exists(PathOf(key)) ? File.ReadAllText(PathOf(key)) : null;
-        public void Set(string key, string value) { var tmp = PathOf(key) + ".tmp"; File.WriteAllText(tmp, value); if (File.Exists(PathOf(key))) File.Delete(PathOf(key)); File.Move(tmp, PathOf(key)); }
+        public void Set(string key, string value)
+        {
+            var path = PathOf(key); var tmp = path + ".tmp";
+            File.WriteAllText(tmp, value); if (File.Exists(path)) File.Delete(path); File.Move(tmp, path);
+        }
         public void Remove(string key) { if (File.Exists(PathOf(key))) File.Delete(PathOf(key)); }
     }
-
     public class Spot { public string kind, verb, label, key; public Vector3 pos; public object data; }
 
-    // one per scene: what can be done where, and what the place does every 10 game minutes
     public abstract class Area : MonoBehaviour
     {
-        public abstract string Id { get; }                                  // home | expedition | town | house
-        public abstract Vector3 ArrivePoint(GameState s);                   // where the player appears when not restoring a position
+        public abstract string Id { get; }
+        public abstract Vector3 ArrivePoint(GameState s);
         public virtual bool CanStand(Vector3 p) => true;
         public virtual Spot CurrentSpot(Vector3 p) => null;
-        public virtual string Act(Spot s) => null;                          // returns a panel for the UI to open, or null
-        public virtual GameObject ViewOf(Spot s) => null;                   // the object the spot is about (a tree, a rock …)
-        public GameObject keepView;                                         // not destroyed when used up: the action breaks it when the tool lands
+        public virtual string Act(Spot s) => null;
+        public virtual GameObject ViewOf(Spot s) => null;
+        public GameObject keepView;
         public virtual void OnTick() { }
         public virtual void OnDayEnded() { }
         public virtual void OnBattleEnded(string wildId, string result) { }
-        public virtual System.Collections.Generic.IEnumerable<Spot> MapSpots() => System.Array.Empty<Spot>();   // marks on the map panel
-        // where a goal's place is in this scene (Rules/Goals.cs): a spot kind, or "kind:key" for one thing; null = not here
+        public virtual IEnumerable<Spot> MapSpots() => Array.Empty<Spot>();
         public virtual Vector3? FindPlace(string place, Vector3 from)
         {
             int c = place.IndexOf(':');
@@ -48,55 +45,119 @@ namespace Lingmu.Game
             foreach (var s in MapSpots())
             {
                 if (s.kind != kind || (key != null && s.key != key)) continue;
-                float d = (s.pos - from).sqrMagnitude;
-                if (d < bd) { bd = d; best = s.pos; }
+                float d = (s.pos - from).sqrMagnitude; if (d < bd) { bd = d; best = s.pos; }
             }
             return best;
         }
         protected GameSession Session => GameSession.I;
-        protected GameState S => GameSession.I.S;
+        protected GameState S => Session.S;
     }
 
-    [DefaultExecutionOrder(-100)]   // before the Area, GameUI and everything else that asks GameSession.I in Awake / Start
+    // The aperture is geometry (in canvas pixels), not an Animator, a camera post effect or a blocking coroutine.
+    // No raycaster. Exactly one temporary persistent canvas, including during back-to-back GoTo calls.
+    public class TravelIris : MaskableGraphic
+    {
+        static TravelIris live;
+        string destination;
+        bool reveal, door;
+        float progress, armedAt;
+        Vector2 focus;
+        public static bool ArrivingThroughDoor(string scene) => live && live.door && live.destination == scene;
+        public static void Cross(string scene, bool throughDoor, Transform hero)
+        {
+            if (!live)
+            {
+                var root = new GameObject("Travel aperture", typeof(RectTransform), typeof(Canvas));
+                DontDestroyOnLoad(root);
+                var canvas = root.GetComponent<Canvas>(); canvas.renderMode = RenderMode.ScreenSpaceOverlay; canvas.sortingOrder = 32760;
+                var g = new GameObject("Iris", typeof(RectTransform), typeof(CanvasRenderer));
+                g.transform.SetParent(root.transform, false);
+                var rt = (RectTransform)g.transform; rt.anchorMin = Vector2.zero; rt.anchorMax = Vector2.one;
+                rt.offsetMin = rt.offsetMax = Vector2.zero;
+                live = g.AddComponent<TravelIris>(); live.raycastTarget = false; live.maskable = false;
+            }
+            live.focus = new Vector2(.5f, .49f);
+            var cam = Camera.main;
+            if (hero && cam)
+            {
+                var p = cam.WorldToViewportPoint(hero.position + Vector3.up * .64f);
+                if (p.z > 0) live.focus = new Vector2(Mathf.Clamp(p.x, .22f, .78f), Mathf.Clamp(p.y, .22f, .78f));
+            }
+            live.destination = scene; live.door = throughDoor; live.reveal = false;
+            live.progress = .22f; live.armedAt = Time.unscaledTime; live.SetVerticesDirty();
+        }
+        protected override void OnEnable() { base.OnEnable(); SceneManager.sceneLoaded += Loaded; }
+        protected override void OnDisable() { SceneManager.sceneLoaded -= Loaded; base.OnDisable(); }
+        void Loaded(Scene scene, LoadSceneMode mode)
+        {
+            if (mode != LoadSceneMode.Single && scene.name != destination) return;
+            reveal = true; progress = 0; armedAt = Time.unscaledTime; SetVerticesDirty();
+        }
+        void Update()
+        {
+            if (!reveal && Time.unscaledTime - armedAt > .6f) { reveal = true; armedAt = Time.unscaledTime; }
+            float t = Time.unscaledTime - armedAt;
+            progress = reveal ? Mathf.SmoothStep(0, 1, t / .28f) : Mathf.Lerp(.22f, 0, t / .075f);
+            SetVerticesDirty();
+            if (reveal && t >= .28f)
+            {
+                if (live == this) live = null;
+                Destroy(transform.parent.gameObject);
+            }
+        }
+        protected override void OnPopulateMesh(VertexHelper vh)
+        {
+            vh.Clear();
+            var rect = rectTransform.rect;
+            Vector2 centre = rect.min + Vector2.Scale(rect.size, focus);
+            float far = rect.size.magnitude * 1.03f + 12, radius = progress * far;
+            const int n = 80;
+            for (int i = 0; i <= n; i++)
+            {
+                float a = i * 2 * Mathf.PI / n; var d = new Vector2(Mathf.Cos(a), Mathf.Sin(a));
+                vh.AddVert(centre + d * radius, new Color32(172, 134, 96, 0), Vector2.zero);
+                vh.AddVert(centre + d * (radius + 3), new Color32(93, 76, 72, 220), Vector2.zero);
+                vh.AddVert(centre + d * (radius + 8), new Color32(40, 38, 48, 255), Vector2.zero);
+                vh.AddVert(centre + d * (far + 12), new Color32(34, 34, 44, 255), Vector2.zero);
+                if (i == 0) continue;
+                for (int j = 4 * (i - 1); j < 4 * (i - 1) + 3; j++)
+                { vh.AddTriangle(j, j + 4, j + 1); vh.AddTriangle(j + 1, j + 4, j + 5); }
+            }
+        }
+    }
+
+    [DefaultExecutionOrder(-100)]
     public class GameSession : MonoBehaviour
     {
         public static GameSession I { get; private set; }
-        public const float PxPerMeter = 48f;                 // web saves positions in px (1 tile = 48 px = 1 m)
-        public static readonly Dictionary<string, string> Scenes = new Dictionary<string, string> { { "home", "HomeIsland" }, { "expedition", "Expedition" }, { "town", "Town" }, { "house", "House" } };
-
-        public Transform player;
-        public Light sun;
-        public float timeScale = 1;                          // > 1 for testing day / night
-        public bool indoor;                                  // the room: warm lamplight instead of the night blue
-
-        public static string SaveDirOverride;                // tests: keep their saves away from the real one
-        static GameState shared;                             // survives scene changes
-        static SaveStore store;
-        static string storeDir;
-        public static SettlementReport PendingReport;        // to show after a scene change (fainting)
-        public static string PendingToast;
-
+        public const float PxPerMeter = 48f, HeroHeight = 1.35f;
+        public static readonly Dictionary<string, string> Scenes = new Dictionary<string, string> {
+            {"home","HomeIsland"}, {"expedition","Expedition"}, {"town","Town"}, {"house","House"}
+        };
+        public Transform player; public Light sun; public float timeScale = 1; public bool indoor;
+        public static string SaveDirOverride;
+        static GameState shared; static SaveStore store; static string storeDir;
+        public static SettlementReport PendingReport; public static string PendingToast;
         public GameState S { get; private set; }
         public Area Area { get; private set; }
         public readonly GameClock Clock = new GameClock();
-        public event Action Changed;                         // something the HUD shows changed
+        public event Action Changed, Hurt;
         public event Action<string> Toast;
-        public event Action Hurt;                 // the hero took damage: the UI flashes red edges
-        public void HurtFlash() => Hurt?.Invoke();
         public event Action<SettlementReport> DayEnded;
         public event Action<BattleState> BattleStarted;
         public event Action<BattleSummary> BattleFinished;
-        public event Action<string, Vector3> ItemGained;     // an item picked up here: its icon flies into the bag button
+        public event Action<string, Vector3> ItemGained;
+        public void HurtFlash() => Hurt?.Invoke();
         public void Gained(string itemId, Vector3 at) => ItemGained?.Invoke(itemId, at);
         public string LoadProblem { get; private set; }
         public BattleState Battle { get; private set; }
         string battleWild;
-
-        Color sunColor; float sunIntensity; Vector3 sunEuler; Color ambient, equator, groundAmb, fogColor; Material sky; float skyExposure;
-        int ticksSinceSave;
+        Color sunColor, ambient, equator, groundAmb, fogColor;
+        float sunIntensity, skyExposure; Vector3 sunEuler; Material sky;
+        int ticksSinceSave, framesHere;
         bool leaving;
-
-        static string Dir => SaveDirOverride ?? System.IO.Path.Combine(Application.persistentDataPath, "save");
+        Spot actingSpot;
+        static string Dir => SaveDirOverride ?? Path.Combine(Application.persistentDataPath, "save");
         public static SaveStore Store
         {
             get
@@ -105,57 +166,43 @@ namespace Lingmu.Game
                 return store;
             }
         }
-
         public static bool HasSave => Store.Load(() => null).source != "new";
-        public static void UseState(GameState s) { var _ = Store; shared = s; }   // the title page starts a new game with this
-        public static void ForgetState() { shared = null; }                       // tests
-
-        // the session of a scene that has closed is gone: the next scene's areas must not talk to it (they did, by luck,
-        // which hid the start-order bug the owner hit on 11-22)
-        void OnDestroy() { if (I == this) I = null; }
+        public static void UseState(GameState s) { var _ = Store; shared = s; }
+        public static void ForgetState() => shared = null;
+        void OnDestroy() { if (I == this) I = null; if (sky) Destroy(sky); }
 
         void Awake()
         {
-            I = this;
-            Area = FindAnyObjectByType<Area>();
-            var st = Store;
+            I = this; Area = FindAnyObjectByType<Area>(); var st = Store;
             if (shared == null)
             {
-                var loaded = st.Load(() => SaveRules.NewGameState(starter: "fox"));
-                shared = loaded.state;
-                LoadProblem = loaded.problem;
+                var loaded = st.Load(() => SaveRules.NewGameState(starter: "fox")); shared = loaded.state; LoadProblem = loaded.problem;
             }
             S = shared;
             if (Area != null && S.player.area != Area.Id)
             {
-                // opened this scene directly (editor / tests): pretend we arrived here
                 if (Area.Id == "expedition" && S.expedition == null) S.expedition = new ExpeditionState { seed = Travel.NewIslandSeed(S) };
                 S.player.area = Area.Id; S.player.x = S.player.y = null;
             }
             if (sun) { sunColor = sun.color; sunIntensity = sun.intensity; sunEuler = sun.transform.eulerAngles; }
-            if (sun && !indoor) Lingmu.World.CloudShadows.Attach(sun);   // soft shade drifting over the meadow (docs/22)
-            ambient = RenderSettings.ambientSkyColor; equator = RenderSettings.ambientEquatorColor; groundAmb = RenderSettings.ambientGroundColor; fogColor = RenderSettings.fogColor;
-            if (RenderSettings.skybox) { sky = new Material(RenderSettings.skybox); RenderSettings.skybox = sky; skyExposure = sky.HasProperty("_Exposure") ? sky.GetFloat("_Exposure") : 1; }   // a copy: never change the saved asset
+            if (sun && !indoor) World.CloudShadows.Attach(sun);
+            ambient = RenderSettings.ambientSkyColor; equator = RenderSettings.ambientEquatorColor;
+            groundAmb = RenderSettings.ambientGroundColor; fogColor = RenderSettings.fogColor;
+            if (RenderSettings.skybox)
+            {
+                sky = new Material(RenderSettings.skybox); RenderSettings.skybox = sky;
+                skyExposure = sky.HasProperty("_Exposure") ? sky.GetFloat("_Exposure") : 1;
+            }
             SwapHero();
         }
-
-        // round 2 (docs/21): the hero remade on the Tripo website replaces the model the scene was built with, at the same
-        // height, so the scenes don't have to be rebuilt. PlayerMover picks up the new model's animator in its Start.
-        public const float HeroHeight = 1.35f;
         void SwapHero()
         {
             if (!player) return;
-            var mover = player.GetComponent<Player.PlayerMover>();
-            var e = World.ModelLibrary.Get ? World.ModelLibrary.Get.Find("hero") : null;
-            if (!mover || !mover.model || e == null || !e.model) return;
-            var old = mover.model;
-            var g = World.ModelLibrary.Place("hero", player, player.position, HeroHeight, true, 0);
-            g.transform.localPosition = new Vector3(0, g.transform.localPosition.y, 0);
-            mover.model = g.transform;
-            // measured on the Tripo clips (Blender, foot speed in stance, 24 fps) at 1.35 m: walk 0.48 m/s, run 1.36 m/s at 1x.
-            // Played faster than ~1.6x the run looks fast-forwarded (owner 11-22), so the top speed is 2.6 m/s (was 3.54)
-            mover.walkRef = 0.48f; mover.runRef = 1.36f; mover.speed = 2.4f; mover.maxPlayback = 1.35f;   // 11-22 pm: arms still too quick at 1.6x
-            Destroy(old.gameObject);
+            var m = player.GetComponent<Player.PlayerMover>(); var e = World.ModelLibrary.Get ? World.ModelLibrary.Get.Find("hero") : null;
+            if (!m || !m.model || e == null || !e.model) return;
+            var old = m.model; var g = World.ModelLibrary.Place("hero", player, player.position, HeroHeight, true, 0);
+            g.transform.localPosition = new Vector3(0, g.transform.localPosition.y, 0); m.model = g.transform;
+            m.walkRef = .48f; m.runRef = 1.36f; m.speed = 2.4f; m.maxPlayback = 1.35f; Destroy(old.gameObject);
         }
 
         void Start()
@@ -168,26 +215,55 @@ namespace Lingmu.Game
                     var saved = new Vector3((float)S.player.x.Value / PxPerMeter, at.y, -(float)S.player.y.Value / PxPerMeter);
                     if (Area.CanStand(saved)) at = saved;
                 }
-                player.position = new Vector3(at.x, player.position.y, at.z);
-                S.flags.arriveAt = null;
+                player.position = new Vector3(at.x, player.position.y, at.z); S.flags.arriveAt = null;
+                (GetComponent<LeadPetFollower>() ?? gameObject.AddComponent<LeadPetFollower>()).Init(this);
+                if (Area.Id is "home" or "town" or "house") StartCoroutine(InstallDoors());
             }
             if (LoadProblem != null) Say("存档读取有问题，已用备份或新存档继续");
             if (PendingToast != null) { Say(PendingToast); PendingToast = null; }
-            ApplyLight();
-            World.Foliage.ApplyScene();   // the scene's trees and bushes sway in the wind
-            if (player && !indoor) { var fx = new GameObject("motes").AddComponent<World.FxEmitter>(); fx.kind = "motes"; fx.transform.SetParent(player, false); }
-            AfterAction();   // arriving may finish a goal (the trip out, the walk to town) before anything else happens
+            ApplyLight(); World.Foliage.ApplyScene();
+            if (player && !indoor)
+            {
+                var fx = new GameObject("motes").AddComponent<World.FxEmitter>(); fx.kind = "motes"; fx.transform.SetParent(player, false);
+            }
+            AfterAction();
             if (PendingReport != null) { var r = PendingReport; PendingReport = null; Clock.Pause("report"); DayEnded?.Invoke(r); }
         }
 
-        // ---------- the clock ----------
-        int framesHere;   // frames since this scene's session started (the first ones are loading hitches)
+        bool IsDoor(Spot s)
+        {
+            if (s == null || Area == null) return false;
+            if (s.kind == "door" || s.verb is "进屋" or "出屋" or "出门") return true;
+            if (Area.Id == "house") return s.kind is "exit" or "home" or "leave" or "back";
+            return Area.Id == "town" && (s.kind is "building" or "shop" or "store" or "inn" or "clinic" or "smith" or "guild" or "library");
+        }
+        World.DoorProp DoorAt(Vector3 p) => World.DoorProp.At(Area.transform, p, Area.Id == "house" ? Vector3.forward : Vector3.back);
+        System.Collections.IEnumerator InstallDoors()
+        {
+            // Other Areas can populate MapSpots in Start. This coroutine only installs scenery; it NEVER loads a scene.
+            bool arrive = TravelIris.ArrivingThroughDoor(gameObject.scene.name);
+            yield return null;
+            if (!Area || leaving) yield break;
+            Spot closest = null; float bd = float.MaxValue;
+            foreach (var s in Area.MapSpots())
+            {
+                if (!IsDoor(s)) continue;
+                DoorAt(s.pos);
+                float d = (s.pos - player.position).sqrMagnitude;
+                if (d < bd) { closest = s; bd = d; }
+            }
+            if (arrive)
+            {
+                var spot = closest ?? Area.CurrentSpot(player.position);
+                if (IsDoor(spot)) DoorAt(spot.pos).SwingOpen();
+                else if (Area.Id == "house") DoorAt(Area.ArrivePoint(S)).SwingOpen();
+            }
+        }
+
         void Update()
         {
             if (leaving) return;
-            // the first half second after a scene loads is loading hitches (long frames), not play time: crossing to town
-            // with the heavier resident models cost 1–2 game minutes on a slow PC before this
-            float dt = ++framesHere <= 10 || Time.timeSinceLevelLoad < 0.5f ? 0 : Time.deltaTime;
+            float dt = ++framesHere <= 10 || Time.timeSinceLevelLoad < .5f ? 0 : Time.deltaTime;
             foreach (var e in Clock.Advance(S, dt * 1000 * timeScale))
             {
                 if (e.type == "tick") OnTick();
@@ -197,119 +273,86 @@ namespace Lingmu.Game
                 if (leaving) break;
             }
         }
-
         void OnPhase(string to)
         {
-            ApplyLight();
-            bool away = S.player.area == "expedition";
-            Say(to switch
-            {
+            ApplyLight(); bool away = S.player.area == "expedition";
+            Say(to switch {
                 "dusk" => away ? "天黑了：20 点起雾。在岛上过夜大约要 8 份木材（营火 4 + 添柴 4），或者坐飞艇回家" : "天色暗下来了",
-                "night" => away ? "入夜了，小心雾怪" : "夜深了，早点去睡吧",
-                "day" => "天亮了",
-                _ => null,
+                "night" => away ? "入夜了，小心雾怪" : "夜深了，早点去睡吧", "day" => "天亮了", _ => null
             });
         }
-
         void OnTick()
         {
             foreach (var ev in Survival.Tick(S.player, S.player.area))
             {
-                Say(ev switch { "hungry" => "肚子有点饿了，记得吃东西", "empty" => "饿坏了！生命会慢慢减少，快吃点东西", "floor" => "快去吃点东西！再饿下去就走不动了", _ => null });
+                Say(ev switch { "hungry" => "肚子有点饿了，记得吃东西", "empty" => "饿坏了！生命会慢慢减少，快吃点东西",
+                    "floor" => "快去吃点东西！再饿下去就走不动了", _ => null });
                 if (ev == "faint") { Faint(); return; }
             }
-            Area?.OnTick();
-            ApplyLight();
-            AfterAction();
-            if (++ticksSinceSave >= 6) Save();      // every game hour
+            Area?.OnTick(); ApplyLight(); AfterAction(); if (++ticksSinceSave >= 6) Save();
         }
-
-        // the world colour by time of day (web tintAt): the sun, the sky, the ambient light and the fog all follow it
         public void ApplyLight()
         {
             var (rgb, dark) = GameTime.TintAt(S.clock);
             var tint = new Color(((rgb >> 16) & 255) / 255f, ((rgb >> 8) & 255) / 255f, (rgb & 255) / 255f);
             float d = (float)dark;
-            if (indoor && d > 0) { tint = Color.Lerp(tint, new Color(1f, 0.89f, 0.73f), 0.65f); d *= 0.4f; }
-            float k = Mathf.Clamp01(d * 1.35f);                 // 0 day … 1 deep night
-            if (sun) { sun.color = sunColor * tint; sun.intensity = sunIntensity * Mathf.Lerp(1, 0.12f, k); }
+            if (indoor && d > 0) { tint = Color.Lerp(tint, new Color(1, .89f, .73f), .65f); d *= .4f; }
+            float k = Mathf.Clamp01(d * 1.35f);
+            if (sun) { sun.color = sunColor * tint; sun.intensity = sunIntensity * Mathf.Lerp(1, .12f, k); }
             if (sun && !indoor)
             {
-                // the sun travels: low from one side in the morning (long soft shadows), high at noon, low from the other side
-                // toward evening; at night the moon stands where the noon sun was (reference video: four times of day)
-                float h = S.clock / 60f, dayT = Mathf.InverseLerp(6, 19, h);
-                bool night = h < 5.5f || h > 19.5f;
+                float h = S.clock / 60f, dayT = Mathf.InverseLerp(6, 19, h); bool night = h < 5.5f || h > 19.5f;
                 float low = night ? 0 : Mathf.Pow(Mathf.Abs(dayT * 2 - 1), 1.5f);
-                sun.transform.rotation = Quaternion.Euler(Mathf.Lerp(sunEuler.x, 24f, low), sunEuler.y + (night ? 0 : (dayT - 0.5f) * 70f), sunEuler.z);
+                sun.transform.rotation = Quaternion.Euler(Mathf.Lerp(sunEuler.x, 24, low), sunEuler.y + (night ? 0 : (dayT - .5f) * 70), sunEuler.z);
             }
-            var amb = Color.Lerp(tint, Color.white, 0.2f) * Mathf.Lerp(1, 0.38f, k);
-            RenderSettings.ambientSkyColor = ambient * amb; RenderSettings.ambientEquatorColor = equator * amb; RenderSettings.ambientGroundColor = groundAmb * amb;
-            RenderSettings.fogColor = Color.Lerp(fogColor * tint, new Color(0.16f, 0.19f, 0.32f), k * 0.85f);
+            var amb = Color.Lerp(tint, Color.white, .2f) * Mathf.Lerp(1, .38f, k);
+            RenderSettings.ambientSkyColor = ambient * amb; RenderSettings.ambientEquatorColor = equator * amb;
+            RenderSettings.ambientGroundColor = groundAmb * amb;
+            RenderSettings.fogColor = Color.Lerp(fogColor * tint, new Color(.16f, .19f, .32f), k * .85f);
             if (sky)
             {
-                sky.SetFloat("_Exposure", skyExposure * Mathf.Lerp(1, 0.2f, k));
-                if (sky.HasProperty("_SkyTint")) sky.SetColor("_SkyTint", Color.Lerp(new Color(0.55f, 0.72f, 0.95f), new Color(0.2f, 0.25f, 0.5f), k));   // procedural sky
-                if (sky.HasProperty("_Tint"))                                                                                                            // the panorama
+                if (sky.HasProperty("_Exposure")) sky.SetFloat("_Exposure", skyExposure * Mathf.Lerp(1, .2f, k));
+                if (sky.HasProperty("_SkyTint")) sky.SetColor("_SkyTint", Color.Lerp(new Color(.55f, .72f, .95f), new Color(.2f, .25f, .5f), k));
+                if (sky.HasProperty("_Tint"))
                 {
-                    var warm = Color.Lerp(new Color(0.5f, 0.5f, 0.5f), new Color(0.5f, 0.5f, 0.5f) * tint, 0.7f);
-                    sky.SetColor("_Tint", Color.Lerp(warm, new Color(0.22f, 0.26f, 0.45f), k));
+                    var grey = new Color(.5f, .5f, .5f);
+                    sky.SetColor("_Tint", Color.Lerp(Color.Lerp(grey, grey * tint, .7f), new Color(.22f, .26f, .45f), k));
                 }
             }
         }
 
-        // after anything that may finish a guide goal, a daily task or show a tip
         public void AfterAction()
         {
-            var goal = Guide.Check(S);
-            if (goal != null) Say("完成目标：" + goal.text.Split('，', '：')[0]);
-            var tip = Guide.NextTip(S);
-            if (tip != null) Say(tip);
-            var d = Daily.Check(S);
-            foreach (var t in d.done) Say($"每日任务完成：{t.text}（四叶草 +{Daily.TaskReward}）");
+            var goal = Guide.Check(S); if (goal != null) Say("完成目标：" + goal.text.Split('，', '：')[0]);
+            var tip = Guide.NextTip(S); if (tip != null) Say(tip);
+            var d = Daily.Check(S); foreach (var t in d.done) Say($"每日任务完成：{t.text}（四叶草 +{Daily.TaskReward}）");
             if (d.bonus) Say($"今天的任务全部完成！四叶草 +{d.bonusClover}，还有一包{GameData.Item(d.bonusSeed).name}");
             Changed?.Invoke();
         }
-
         static void Sfx(string name) => Lingmu.UI.GameAudio.Play(name);
         public void Say(string text) { if (!string.IsNullOrEmpty(text)) Toast?.Invoke(text); }
-
         public void Save()
         {
             ticksSinceSave = 0;
             if (player && !leaving) { S.player.x = Math.Round(player.position.x * PxPerMeter); S.player.y = Math.Round(-player.position.z * PxPerMeter); }
             if (!Store.Save(S)) Debug.LogWarning("[Lingmu] save failed: " + Store.lastError);
         }
-
         void OnApplicationPause(bool paused) { if (paused && Battle == null) Save(); }
         void OnApplicationQuit() { if (Battle == null && !leaving) Save(); }
-
-        // ---------- panels pause the clock (web: menus stop time) ----------
         public void PauseFor(string reason) => Clock.Pause(reason);
         public void ResumeFor(string reason) => Clock.Resume(reason);
-
         public Spot CurrentSpot() => player && Area != null && Battle == null ? Area.CurrentSpot(player.position) : null;
 
-        // the hero's body follows what the player does (docs/21: "动作还是很僵硬" — the action clips were never played)
-        // (clip, start, length) in seconds — where the motion sits inside each Tripo clip (hand heights traced in Blender):
-        // pick_strike (two hands overhead 0.9 s → strike 1.6 s → up 2.7 s), axe_chop (side swing 1.0–1.5 s), hoe_dig (raise 1.9 s
-        // → into the soil 2.6 s); pick_up bends 0.3–1.9 s; greet waves 1.2–2.6 s; dig is down from 1.5 s
-        // tools in hand (owner 11-22: "人物拿着稿子锤石头的动作也没有"): axe for trees and paths, pickaxe for stone and mist
-        // crystals, hoe for breaking ground, the watering can
-        // impact: seconds after the start when the tool lands (strike in the clip − start); reach: metres from the thing's centre
         static (string clip, float from, float hold, string tool, float impact, float reach) ActionClip(string verb) => verb switch
         {
-            "砍树" or "开路" => ("axe_chop", 0.35f, 1.75f, "tool_axe", 1.1f, 1.0f),
-            "敲石头" or "挖雾晶" => ("pick_strike", 0.4f, 2.1f, "tool_pickaxe", 1.2f, 0.95f),
-            "摘浆果" or "割草" or "捡回" or "打开" or "收获" => ("pick_up", 0.2f, 1.8f, null, 0.8f, 0.6f),
-            "播种" => ("dig", 1.4f, 1.6f, null, 0.5f, 0.55f),
-            "开垦" => ("hoe_dig", 1.35f, 1.55f, "tool_hoe", 1.2f, 0.9f),
-            "浇水" => ("water", 0f, 1.6f, "tool_can", 0.6f, 0.75f),
-            "聊天" => ("greet_01", 1.0f, 1.7f, null, 0f, 0f),
-            _ => (null, 0f, 0f, null, 0f, 0f),
+            "砍树" or "开路" => ("axe_chop", .35f, 1.75f, "tool_axe", 1.1f, 1),
+            "敲石头" or "挖雾晶" => ("pick_strike", .4f, 2.1f, "tool_pickaxe", 1.2f, .95f),
+            "摘浆果" or "割草" or "捡回" or "打开" or "收获" => ("pick_up", .2f, 1.8f, null, .8f, .6f),
+            "播种" => ("dig", 1.4f, 1.6f, null, .5f, .55f), "开垦" => ("hoe_dig", 1.35f, 1.55f, "tool_hoe", 1.2f, .9f),
+            "浇水" => ("water", 0, 1.6f, "tool_can", .6f, .75f), "聊天" => ("greet_01", 1, 1.7f, null, 0, 0),
+            "摸摸" or "喂食" => ("pick_up", .43f, 1.15f, null, .32f, 0), _ => (null, 0, 0, null, 0, 0)
         };
-
-        System.Collections.IEnumerator After(float seconds, System.Action a) { yield return new WaitForSeconds(seconds); a(); }
-
+        System.Collections.IEnumerator After(float seconds, Action a) { yield return new WaitForSeconds(seconds); a(); }
         public bool HeroAction(string clip, float from, float hold, string then = null, float thenFrom = 0, float thenHold = 0, string tool = null)
         {
             var m = player ? player.GetComponent<Player.PlayerMover>() : null;
@@ -318,309 +361,263 @@ namespace Lingmu.Game
 
         public string Act(Spot s)
         {
-            if (s == null || Area == null) return null;
+            if (s == null || Area == null || leaving) return null;
             var (clip, from, hold, tool, impact, reach) = ActionClip(s.verb);
             var view = Area.ViewOf(s);
+            var m = player ? player.GetComponent<Player.PlayerMover>() : null;
             bool acted = false;
-            if (clip != null && player)
+            if (m && clip != null)
             {
-                var m = player.GetComponent<Player.PlayerMover>();
-                if (m)
+                if (s.pos != Vector3.zero)
                 {
-                    if (s.pos != Vector3.zero)
-                    {
-                        m.FaceTowards(s.pos);
-                        var away = player.position - s.pos; away.y = 0;
-                        if (reach > 0 && away.sqrMagnitude > 0.01f) m.StepTo(s.pos + away.normalized * reach);
-                    }
-                    acted = m.PlayAction(clip, from, hold, null, 0, 0, tool);
+                    m.FaceTowards(s.pos);
+                    var away = Vector3.ProjectOnPlane(player.position - s.pos, Vector3.up);
+                    if (reach > 0 && away.sqrMagnitude > .01f) m.StepTo(s.pos + away.normalized * reach);
                 }
+                acted = m.PlayAction(clip, from, hold, tool: tool);
             }
-            if (!acted) Lingmu.UI.GameAudio.Verb(s.verb);
-            Area.keepView = view;
-            var panel = Area.Act(s);
-            Area.keepView = null;
-            if (acted)
+            bool harvest = s.kind == "plot" && s.verb == "收获" && Farm.PlotAction(S, s.key) == "harvest";
+            var sprig = harvest ? World.Impact.HarvestSprig(s.pos) : null;
+            string kind = World.Impact.KindOf(s.verb);
+            if (Area.Id == "town" && IsDoor(s)) DoorAt(s.pos).SwingOpen();
+            Area.keepView = kind != null ? view : null;
+            string panel;
+            actingSpot = s;
+            try { panel = Area.Act(s); }
+            finally { Area.keepView = null; actingSpot = null; }
+
+            bool gone = view && Area.ViewOf(s) != view;
+            if (sprig)
             {
-                // the thing reacts when the tool lands; one that is used up (gone from the area) breaks then
-                bool gone = view && Area.ViewOf(s) != view;
-                var kind = World.Impact.KindOf(s.verb); var at = s.pos;
-                StartCoroutine(After(impact, () =>
-                {
-                    Lingmu.UI.GameAudio.Verb(s.verb);
-                    if (kind is "wood" or "stone" or "crystal" or "dirt") player.GetComponent<Player.PlayerMover>()?.HitStop(kind == "dirt" ? 0.04f : 0.07f);
-                    World.Impact.Hit(view, at + Vector3.up * 0.3f, kind, gone, player ? player.position : at);
-                }));
+                if (Farm.PlotAction(S, s.key) != "harvest") { view = sprig; gone = true; }
+                else { Destroy(sprig); kind = null; }
             }
-            if (!leaving) AfterAction();
+            // ChestProp owns its release-beat sound. Care rules own happy/eat/levelup.
+            bool verbSound = s.kind != "chest" && s.kind != "companion";
+            void Land()
+            {
+                if (verbSound) Lingmu.UI.GameAudio.Verb(s.verb);
+                if (kind == null) return;
+                if (acted && m && (kind is "wood" or "stone" or "crystal" or "dirt")) m.HitStop(kind == "dirt" ? .04f : .065f);
+                Vector3? spout = null;
+                if (kind == "water" && m && m.HeldTool == "tool_can" && m.TryWorkingTip(out var tip)) spout = tip;
+                World.Impact.Hit(view, s.pos, kind, gone, player ? player.position : s.pos, spout);
+            }
+            if (!leaving)
+            {
+                if (acted && impact > 0 && (verbSound || kind != null)) StartCoroutine(After(impact, Land));
+                else Land();
+                if (s.kind != "companion") AfterAction();
+            }
             return panel;
         }
 
-        // ---------- the end of a day ----------
         public void EndDay(bool slept)
         {
-            var report = Settlement.Run(S, slept);
-            Clock.Pause("report");
-            Area?.OnDayEnded();
+            var report = Settlement.Run(S, slept); Clock.Pause("report"); Area?.OnDayEnded();
             if (player) S.player.x = S.player.y = null;
-            Save();
-            AfterAction();
-            DayEnded?.Invoke(report);
+            Save(); AfterAction(); DayEnded?.Invoke(report);
         }
-
-        // the report panel was closed: the new day starts running
         public void StartNewDay()
         {
             if (player && Area != null) { var at = Area.ArrivePoint(S); player.position = new Vector3(at.x, player.position.y, at.z); }
-            Clock.Restart();
-            Clock.Resume("report");
-            ApplyLight();
-            Changed?.Invoke();
+            Clock.Restart(); Clock.Resume("report"); ApplyLight(); Changed?.Invoke();
         }
-
-        // fainting on an expedition: one state change, then wake up at home (docs/06 第 2 节)
         public void Faint()
         {
             if (leaving) return;
-            double px = player ? player.position.x * PxPerMeter : 0, py = player ? -player.position.z * PxPerMeter : 0;
-            var r = Travel.Faint(S, px, py);
+            var r = Travel.Faint(S, player ? player.position.x * PxPerMeter : 0, player ? -player.position.z * PxPerMeter : 0);
             PendingReport = r.report;
-            PendingToast = r.isProtected ? "你晕倒了……新手保护期，东西都还在身上" : r.dropped.Count > 0 ? $"你晕倒了……背包里的 {r.dropped.Count} 样东西掉在了岛上，回去还能捡回来" : "你晕倒了……";
-            Store.Unblock("battle");
-            Store.Save(S);
-            LoadArea("home");
+            PendingToast = r.isProtected ? "你晕倒了……新手保护期，东西都还在身上" : r.dropped.Count > 0 ?
+                $"你晕倒了……背包里的 {r.dropped.Count} 样东西掉在了岛上，回去还能捡回来" : "你晕倒了……";
+            Store.Unblock("battle"); Store.Save(S); LoadArea("home");
         }
-
-        // ---------- going somewhere ----------
         public void LoadArea(string area)
         {
-            leaving = true;
-            Clock.Pause("travel");
-            SceneManager.LoadScene(Scenes[area]);
+            leaving = true; Clock.Pause("travel"); SceneManager.LoadScene(Scenes[area]);
         }
-
-        // rules first (time passes, records), then save, then the other scene
         public void GoTo(string where, string mode = "new")
         {
+            if (leaving) return;
+            string origin = S.player.area;
             Res r = where switch
             {
-                "expedition" => Travel.Depart(S, mode),
-                "home" when S.player.area == "expedition" => Travel.ReturnHome(S),
-                "home" when S.player.area == "town" => Travel.LeaveTown(S),
-                "home" when S.player.area == "house" => Travel.LeaveHouse(S),
-                "town" => Travel.GoTown(S),
-                "house" => Travel.EnterHouse(S),
-                _ => Res.No("where"),
+                "expedition" => Travel.Depart(S, mode), "home" when origin == "expedition" => Travel.ReturnHome(S),
+                "home" when origin == "town" => Travel.LeaveTown(S), "home" when origin == "house" => Travel.LeaveHouse(S),
+                "town" => Travel.GoTown(S), "house" => Travel.EnterHouse(S), _ => Res.No("where")
             };
             if (!r.ok) { Say("现在去不了"); return; }
-            S.player.x = S.player.y = null;
-            Store.Save(S);
-            LoadArea(where);
+            S.player.x = S.player.y = null; Store.Save(S);
+            bool door = origin == "house" || where == "house";
+            if (door || origin == "town" || where == "town")
+            {
+                if (door && Area && player)
+                {
+                    var spot = actingSpot;
+                    if (!IsDoor(spot)) spot = Area.MapSpots().Where(IsDoor).OrderBy(s => (s.pos - player.position).sqrMagnitude).FirstOrDefault();
+                    if (!IsDoor(spot)) spot = Area.CurrentSpot(player.position);
+                    if (IsDoor(spot)) DoorAt(spot.pos).SwingOpen();
+                    else if (Area.Id == "house") DoorAt(Area.ArrivePoint(S)).SwingOpen();
+                }
+                Sfx("pick"); TravelIris.Cross(Scenes[where], door, player);
+            }
+            LoadArea(where); // same call stack, including when timeScale == 0
         }
 
-        // ---------- battles (docs/02 第 4 节): time stops, no saving until the one commit at the end ----------
         public bool StartBattle(List<PetInstance> enemies, string wildId, bool ambush)
         {
             if (Battle != null) return false;
             var party = S.party.Select(S.Pet).Where(p => p != null).ToList();
             if (!Rules.Battle.CanStart(party)) { Say("伙伴们累了，回家休息吧"); return false; }
             foreach (var e in enemies) Growth.DexSee(S, e.species);
-            Battle = Rules.Battle.Create(party, enemies, S.inventory, null, ambush);
-            battleWild = wildId;
-            Clock.Pause("battle");
-            Store.Block("battle");
-            PlayerMoverEnabled(false);
-            BattleStarted?.Invoke(Battle);
-            return true;
+            Battle = Rules.Battle.Create(party, enemies, S.inventory, null, ambush); battleWild = wildId;
+            Clock.Pause("battle"); Store.Block("battle"); PlayerMoverEnabled(false); BattleStarted?.Invoke(Battle); return true;
         }
-
         public BattleSummary FinishBattle()
         {
-            var b = Battle;
-            if (b == null) return null;
-            var summary = Rules.Battle.Finish(S, b, battleWild);
-            Battle = null;
-            Store.Unblock("battle");
-            Clock.Resume("battle");
-            PlayerMoverEnabled(true);
-            Area?.OnBattleEnded(battleWild, summary.result);
-            Save();
-            AfterAction();
-            BattleFinished?.Invoke(summary);
-            return summary;
+            if (Battle == null) return null;
+            var summary = Rules.Battle.Finish(S, Battle, battleWild); Battle = null; Store.Unblock("battle"); Clock.Resume("battle");
+            PlayerMoverEnabled(true); Area?.OnBattleEnded(battleWild, summary.result);
+            Save(); AfterAction(); BattleFinished?.Invoke(summary); return summary;
         }
-
         void PlayerMoverEnabled(bool on)
         {
-            var m = player ? player.GetComponent<Player.PlayerMover>() : null;
-            if (m) m.enabled = on;
+            var m = player ? player.GetComponent<Player.PlayerMover>() : null; if (m) m.enabled = on;
             Player.PlayerMover.Stick = Vector2.zero;
         }
 
-        // ---------- bag actions ----------
         public bool Eat(string itemId)
         {
-            var r = Survival.Eat(S, itemId);
-            if (r.ok) Sfx("eat");
-            Say(r.ok ? $"吃了{GameData.Item(itemId).name}：饱食 +{r.hunger}" + (r.hp > 0 ? $"，生命 +{r.hp}" : "")
-                : r.reason == "full" ? "已经吃饱了" : r.reason == "not-food" ? "这个不能吃" : "没有了");
-            AfterAction();
-            return r.ok;
+            var r = Survival.Eat(S, itemId); if (r.ok) Sfx("eat");
+            Say(r.ok ? $"吃了{GameData.Item(itemId).name}：饱食 +{r.hunger}" + (r.hp > 0 ? $"，生命 +{r.hp}" : "") :
+                r.reason == "full" ? "已经吃饱了" : r.reason == "not-food" ? "这个不能吃" : "没有了");
+            AfterAction(); return r.ok;
         }
-
-        // the 使用 button in the bag (web ui/panels.js)
         public void Use(string itemId)
         {
-            var def = GameData.Item(itemId);
-            if (def == null) return;
+            var def = GameData.Item(itemId); if (def == null) return;
             if (def.food != null) { Eat(itemId); return; }
             switch (itemId)
             {
                 case "item_torch":
                     if (!Inventory.RemoveItem(S.inventory, "item_torch", 1)) return;
-                    Night.LightTorchNow(S);
-                    Say("点亮了火把：身边 2 格有光，能烧 3 小时");
-                    break;
-                case "item_campfire":
-                    if (Area is ExpeditionArea ex) ex.PlaceCampfireNear(); else Say("家园很安全，不需要营火");
-                    break;
+                    Night.LightTorchNow(S); Say("点亮了火把：身边 2 格有光，能烧 3 小时"); break;
+                case "item_campfire": if (Area is ExpeditionArea ex) ex.PlaceCampfireNear(); else Say("家园很安全，不需要营火"); break;
                 case "item_fox_bell": Say("在伙伴面板选焰尾狐，到「养成」页点「学会化形」"); break;
                 case "item_tent": Say("在点着的营火旁按「互动」，就能用帐篷睡觉"); break;
                 default:
                     if (def.netMult != null) Say("靠近野生宠物按「扔网」，或者在对战中使用");
                     else if (def.book != null) Say("在伙伴面板的「技能」页给宠物学");
-                    else if (House.IsFurniture(itemId)) Say("进小屋后可以摆放家具");
-                    else Say("这个不能直接使用");
+                    else if (House.IsFurniture(itemId)) Say("进小屋后可以摆放家具"); else Say("这个不能直接使用");
                     break;
             }
             AfterAction();
         }
-
         public bool Craft(string recipeId)
         {
-            var r = Crafting.Craft(S, recipeId);
-            var name = GameData.Item(GameData.Recipe(recipeId).@out).name;
+            var r = Crafting.Craft(S, recipeId); var name = GameData.Item(GameData.Recipe(recipeId).@out).name;
             if (r.ok) Sfx("craft");
-            Say(r.ok ? $"做好了：{name}" : r.reason switch { "missing" => "材料不够", "full" => "背包满了", "station" => "要在家园的工作台做", "locked" => "还没学会这个做法", _ => "做不了" });
-            AfterAction();
-            return r.ok;
+            Say(r.ok ? $"做好了：{name}" : r.reason switch { "missing" => "材料不够", "full" => "背包满了", "station" => "要在家园的工作台做",
+                "locked" => "还没学会这个做法", _ => "做不了" });
+            AfterAction(); return r.ok;
         }
-
-        // 制作 N 个 (the crafting panel's stepper): makes up to n, one message at the end
         public int CraftMany(string recipeId, int n)
         {
-            var rec = GameData.Recipe(recipeId);
-            int made = 0; string reason = null;
+            var rec = GameData.Recipe(recipeId); int made = 0; string reason = null;
             for (int i = 0; i < n; i++) { var r = Crafting.Craft(S, recipeId); if (!r.ok) { reason = r.reason; break; } made++; }
             if (made > 0) Sfx("craft");
-            Say(made > 0 ? $"做好了：{GameData.Item(rec.@out).name} ×{made * Math.Max(1, rec.n)}" + (made < n ? (reason == "full" ? "（背包满了）" : "（材料不够了）") : "")
-                : reason switch { "missing" => "材料不够", "full" => "背包满了", "station" => "要在家园的工作台做", "locked" => "还没学会这个做法", _ => "做不了" });
-            AfterAction();
-            return made;
+            Say(made > 0 ? $"做好了：{GameData.Item(rec.@out).name} ×{made * Math.Max(1, rec.n)}" + (made < n ? reason == "full" ? "（背包满了）" : "（材料不够了）" : "") :
+                reason switch { "missing" => "材料不够", "full" => "背包满了", "station" => "要在家园的工作台做", "locked" => "还没学会这个做法", _ => "做不了" });
+            AfterAction(); return made;
         }
-
         public bool BuySeed(string cropId, int n = 1)
         {
-            var r = Farm.BuySeed(S, cropId, n);
-            if (r.ok) Sfx("coin");
+            var r = Farm.BuySeed(S, cropId, n); if (r.ok) Sfx("coin");
             Say(r.ok ? $"买了 {n} 包{GameData.Item(GameData.Crops[cropId].seed).name}（四叶草 −{r.cost}）" : r.reason == "clover" ? "四叶草不够" : "背包满了");
-            AfterAction();
-            return r.ok;
+            AfterAction(); return r.ok;
         }
-
-        // the general store (风铃小镇杂货铺)
         public bool Buy(string itemId, int n = 1)
         {
-            var r = Town.Buy(S, itemId, n);
-            if (r.ok) Sfx("coin");
+            var r = Town.Buy(S, itemId, n); if (r.ok) Sfx("coin");
             Say(r.ok ? $"买了{GameData.Item(itemId).name} ×{n}（四叶草 −{r.cost}）" : r.reason == "clover" ? "四叶草不够" : r.reason == "full" ? "背包满了" : "今天没有卖这个");
-            AfterAction();
-            return r.ok;
+            AfterAction(); return r.ok;
         }
-
         public bool Ship(string itemId, int n = 1)
         {
-            var r = Farm.Ship(S, itemId, n);
-            if (r.ok) Sfx("coin");
+            var r = Farm.Ship(S, itemId, n); if (r.ok) Sfx("coin");
             Say(r.ok ? $"放进出货箱：{GameData.Item(itemId).name} ×{n}（明早 +{Farm.PriceOf(itemId) * n}）" : "这个不能出货");
-            AfterAction();
-            return r.ok;
+            AfterAction(); return r.ok;
         }
-
         public bool Unship(string itemId) { var r = Farm.Unship(S, itemId); if (!r.ok) Say("背包满了"); AfterAction(); return r.ok; }
-
         public void DepositAll()
         {
             int n = Explore.DepositAll(S, id => (GameData.Item(id)?.tool ?? false) || GameData.Item(id)?.food != null);
-            Say(n > 0 ? $"存进仓库 {n} 格（工具和食物留在身上）" : "没有要存的东西");
-            AfterAction();
+            Say(n > 0 ? $"存进仓库 {n} 格（工具和食物留在身上）" : "没有要存的东西"); AfterAction();
         }
-
-        public void Deposit(string itemId)
-        {
-            var r = Explore.Deposit(S, itemId);
-            if (r.ok) Sfx("pick");
-            AfterAction();
-        }
-
+        public void Deposit(string itemId) { var r = Explore.Deposit(S, itemId); if (r.ok) Sfx("pick"); AfterAction(); }
         public void Withdraw(string itemId)
         {
-            var r = Explore.Withdraw(S, itemId, Crafting.BagSlots(S));
-            if (r.ok) Sfx("pick"); else if (r.reason == "full") Say("背包满了");
+            var r = Explore.Withdraw(S, itemId, Crafting.BagSlots(S)); if (r.ok) Sfx("pick"); else if (r.reason == "full") Say("背包满了");
             AfterAction();
         }
-
         public void WithdrawAll()
         {
             var (took, left) = Explore.WithdrawAll(S, Crafting.BagSlots(S));
-            Say(took > 0 ? $"取回 {took} 格" + (left > 0 ? $"，还有 {left} 格放不下" : "") : "仓库是空的，或者背包满了");
-            AfterAction();
+            Say(took > 0 ? $"取回 {took} 格" + (left > 0 ? $"，还有 {left} 格放不下" : "") : "仓库是空的，或者背包满了"); AfterAction();
         }
 
-        // ---------- pets (party panel) ----------
         public void Feed(string uid, string food)
         {
             var r = PetCare.Feed(S, uid, food);
-            if (r.ok) Sfx(r.ups > 0 ? "levelup" : "eat");
-            Say(r.ok ? (r.favourite ? $"最爱吃的！好感 +{r.gain}" : $"好感 +{r.gain}") + $"，经验 +{r.exp}" + (r.ups > 0 ? $"，升到 Lv.{S.Pet(uid).level}！" : "") : r.reason switch { "fed" => "今天已经喂过了", "not-food" => "这个不能喂", _ => "没有了" });
+            if (r.ok) { Sfx(r.ups > 0 ? "levelup" : "eat"); HomePetRoamer.Celebrate(uid); }
+            Say(r.ok ? (r.favourite ? $"最爱吃的！好感 +{r.gain}" : $"好感 +{r.gain}") + $"，经验 +{r.exp}" + (r.ups > 0 ? $"，升到 Lv.{S.Pet(uid).level}！" : "") :
+                r.reason switch { "fed" => "今天已经喂过了", "not-food" => "这个不能喂", _ => "没有了" });
             AfterAction();
         }
-        public void PetPet(string uid) { var r = PetCare.PetPet(S, uid); if (r.ok) Sfx("happy"); Say(r.ok ? $"摸摸～好感 +{r.gain}" : "今天已经摸过了"); AfterAction(); }
-        public void JoinParty(string uid) { var r = Party.Join(S, uid); Say(r.ok ? "加入了队伍" : r.reason switch { "full" => "队伍最多 3 只", "away" => "出门在外，换不了伙伴", _ => "加入不了" }); AfterAction(); }
-        public void LeaveParty(string uid) { var r = Party.Leave(S, uid); Say(r.ok ? "回家休息了" + (r.moved?.Count > 0 ? $"（背包变小，{r.moved.Count} 格放进了仓库）" : "") : r.reason switch { "last" => "队伍里至少留 1 只", "away" => "出门在外，换不了伙伴", _ => "做不到" }); AfterAction(); }
+        public void PetPet(string uid)
+        {
+            var r = PetCare.PetPet(S, uid);
+            if (r.ok) { Sfx("happy"); HomePetRoamer.Celebrate(uid); }
+            Say(r.ok ? $"摸摸～好感 +{r.gain}" : "今天已经摸过了"); AfterAction();
+        }
+        public void JoinParty(string uid)
+        {
+            var r = Party.Join(S, uid); Say(r.ok ? "加入了队伍" : r.reason switch { "full" => "队伍最多 3 只", "away" => "出门在外，换不了伙伴", _ => "加入不了" }); AfterAction();
+        }
+        public void LeaveParty(string uid)
+        {
+            var r = Party.Leave(S, uid);
+            Say(r.ok ? "回家休息了" + (r.moved?.Count > 0 ? $"（背包变小，{r.moved.Count} 格放进了仓库）" : "") :
+                r.reason switch { "last" => "队伍里至少留 1 只", "away" => "出门在外，换不了伙伴", _ => "做不到" }); AfterAction();
+        }
         public void SetLead(string uid) { Party.SetLead(S, uid); AfterAction(); }
-        public void SetJob(string uid, bool on) { var r = PetCare.SetJob(S, uid, on); if (!r.ok) Say(r.reason == "party" ? "队伍里的伙伴不能打工" : "要在家园才能安排打工"); AfterAction(); }
+        public void SetJob(string uid, bool on)
+        {
+            var r = PetCare.SetJob(S, uid, on); if (!r.ok) Say(r.reason == "party" ? "队伍里的伙伴不能打工" : "要在家园才能安排打工"); AfterAction();
+        }
         public void LearnSkill(string uid, string bookId, int slot)
         {
-            var pet = S.Pet(uid); string old = slot < pet.skills.Count ? GameData.Skill(pet.skills[slot]).name : null;
-            var r = Growth.LearnSkill(S, uid, bookId, slot);
-            if (r.ok) Sfx("sparkle");
+            var p = S.Pet(uid); string old = slot < p.skills.Count ? GameData.Skill(p.skills[slot]).name : null;
+            var r = Growth.LearnSkill(S, uid, bookId, slot); if (r.ok) Sfx("sparkle");
             var learned = GameData.Skill(Growth.BookSkill(bookId)).name;
-            Say(r.ok ? (old != null ? $"忘掉了「{old}」，学会了「{learned}」！" : $"学会了「{learned}」！") : r.reason switch { "element" => "属性不合，学不了", "known" => "已经会这个技能了", "none" => "没有这本技能书了", _ => "学不了" });
-            AfterAction();
+            Say(r.ok ? old != null ? $"忘掉了「{old}」，学会了「{learned}」！" : $"学会了「{learned}」！" :
+                r.reason switch { "element" => "属性不合，学不了", "known" => "已经会这个技能了", "none" => "没有这本技能书了", _ => "学不了" }); AfterAction();
         }
-
         public void UnlockForm(string uid)
         {
-            var r = Growth.UnlockForm(S, uid);
-            if (r.ok) Sfx("sparkle");
-            Say(r.ok ? "叮铃——学会化形了！" : "还不能化形：" + string.Join("、", r.missing.Select(m => m switch { "evolved" => "要先进化", "affection" => "好感要 100", "bell" => "要化形铃", _ => m })));
-            AfterAction();
+            var r = Growth.UnlockForm(S, uid); if (r.ok) Sfx("sparkle");
+            Say(r.ok ? "叮铃——学会化形了！" : "还不能化形：" + string.Join("、", r.missing.Select(m => m switch {
+                "evolved" => "要先进化", "affection" => "好感要 100", "bell" => "要化形铃", _ => m }))); AfterAction();
         }
-
         public void ToggleForm(string uid)
         {
-            var r = Growth.ToggleForm(S, uid);
-            if (r.ok) Sfx("sparkle");
-            if (r.ok) Say(r.form == "human" ? "变成了人形！" : "变回了原形");
-            AfterAction();
+            var r = Growth.ToggleForm(S, uid); if (r.ok) { Sfx("sparkle"); Say(r.form == "human" ? "变成了人形！" : "变回了原形"); } AfterAction();
         }
-
         public void Evolve(string uid)
         {
-            var r = Growth.TryEvolve(S, uid);
-            if (r.ok) Sfx("evolve");
-            Say(r.ok ? $"进化成了{PetMath.DisplayName(S.Pet(uid))}！" : "还不能进化：" + string.Join("、", r.missing.Select(m => m switch { "level" => $"要 {PetMath.EvolveLevel} 级", "affection" => $"好感要 {PetMath.EvolveAffection}", "stone" => "要进化石", "evolved" => "已经进化过了", _ => m })));
+            var r = Growth.TryEvolve(S, uid); if (r.ok) Sfx("evolve");
+            Say(r.ok ? $"进化成了{PetMath.DisplayName(S.Pet(uid))}！" : "还不能进化：" + string.Join("、", r.missing.Select(m => m switch {
+                "level" => $"要 {PetMath.EvolveLevel} 级", "affection" => $"好感要 {PetMath.EvolveAffection}", "stone" => "要进化石", "evolved" => "已经进化过了", _ => m })));
             AfterAction();
         }
     }

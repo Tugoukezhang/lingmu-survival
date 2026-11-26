@@ -1,141 +1,198 @@
-// The moment the tool lands on the thing the hero works on (owner 11-22: "跟交互的石头也好木头也好都很割裂"):
-// the thing shakes (a tree sways and sheds leaves, a rock jolts), chips / soil / water fly, and the sound and a small
-// camera jolt land on that beat (GameSession times it to the action clip). A resource that is used up does not vanish
-// when the button is pressed any more: a tree topples away from the hero and fades, a rock or crystal bursts.
 using UnityEngine;
-using UnityEngine.Rendering;
 
 namespace Lingmu.World
 {
     public static class Impact
     {
-        // which effect an action makes; null = none
         public static string KindOf(string verb) => verb switch
         {
-            "砍树" or "开路" => "wood",
-            "敲石头" => "stone",
-            "挖雾晶" => "crystal",
-            "开垦" or "播种" => "dirt",
-            "浇水" => "water",
-            "摘浆果" or "割草" or "收获" => "leaf",
-            _ => null,
+            "砍树" or "开路" => "wood", "敲石头" => "stone", "挖雾晶" => "crystal",
+            "开垦" or "播种" => "dirt", "浇水" => "water", "摘浆果" or "割草" or "收获" => "leaf", _ => null
         };
 
-        public static void Hit(GameObject target, Vector3 at, string kind, bool breaks, Vector3 hero)
+        // Capture only rendered geometry, never duplicate the plot component, scripts or colliders.
+        // The farm presenter may rebuild the tile immediately after Harvest, before the hand reaches it.
+        public static GameObject HarvestSprig(Vector3 at)
+        {
+            var root = new GameObject("harvest rebound"); root.transform.position = at;
+            bool copied = false;
+            foreach (var mf in Object.FindObjectsByType<MeshFilter>(FindObjectsSortMode.None))
+            {
+                if (!mf.sharedMesh || !mf.TryGetComponent<MeshRenderer>(out var r) || !r.enabled) continue;
+                var b = r.bounds; var d = b.center - at;
+                if (Mathf.Abs(d.x) > .49f || Mathf.Abs(d.z) > .49f || d.y < .025f || d.y > 1.2f ||
+                    b.size.y < .065f || b.size.y > 1.65f || b.size.x > 1.28f || b.size.z > 1.28f) continue;
+                bool plant = false;
+                for (var t = mf.transform; t; t = t.parent)
+                {
+                    var n = t.name.ToLowerInvariant();
+                    if (n.Contains("crop") || n.Contains("plant") || n.Contains("plot") || n.Contains("farm")) { plant = true; break; }
+                }
+                if (!plant) continue;
+                var part = PropFx.Child(root.transform, "picked stem", Vector3.zero);
+                part.SetPositionAndRotation(mf.transform.position, mf.transform.rotation); part.localScale = mf.transform.lossyScale;
+                part.gameObject.AddComponent<MeshFilter>().sharedMesh = mf.sharedMesh;
+                var dst = part.gameObject.AddComponent<MeshRenderer>(); dst.sharedMaterials = r.sharedMaterials;
+                var mpb = new MaterialPropertyBlock(); r.GetPropertyBlock(mpb); dst.SetPropertyBlock(mpb);
+                copied = true;
+            }
+            if (!copied)
+            {
+                for (int i = 0; i < 4; i++)
+                {
+                    var leaf = PropFx.Piece(root.transform, "leaf", Vector3.up * .14f, new Vector3(.09f, .26f, .09f),
+                        PropFx.Green, PrimitiveType.Sphere).transform;
+                    leaf.localRotation = Quaternion.Euler(0, 90 * i, 0) * Quaternion.Euler(32, 0, 0);
+                    leaf.localPosition += leaf.up * .08f;
+                }
+            }
+            return root;
+        }
+
+        public static void Hit(GameObject target, Vector3 at, string kind, bool breaks, Vector3 hero) =>
+            Hit(target, at, kind, breaks, hero, null);
+        public static void Hit(GameObject target, Vector3 at, string kind, bool breaks, Vector3 hero, Vector3? spout)
         {
             if (kind == null) return;
+            if (kind == "water")
+            {
+                var dir = Vector3.ProjectOnPlane(at - hero, Vector3.up).normalized;
+                if (dir.sqrMagnitude < .1f) dir = Vector3.forward;
+                var source = spout ?? (hero + dir * .27f + Vector3.up * .68f);
+                var pour = new GameObject("watering arc").AddComponent<WaterArc>();
+                pour.Init(source, new Vector3(at.x, at.y + .025f, at.z));
+                return;
+            }
             if (target)
             {
-                var b = Bounds(target);
-                at = new Vector3(b.center.x, Mathf.Min(b.min.y + 0.55f, b.center.y), b.center.z) + (hero - b.center).WithY(0).normalized * Mathf.Min(b.extents.x, 0.35f);
-                if (kind == "wood") Burst(new Vector3(b.center.x, b.min.y + b.size.y * 0.72f, b.center.z), "leaves", b.extents.x * 0.8f);
+                var b = ModelLibrary.Bounds(target);
+                var toHero = Vector3.ProjectOnPlane(hero - b.center, Vector3.up).normalized;
+                at = new Vector3(b.center.x, Mathf.Min(b.min.y + .55f, b.center.y), b.center.z) + toHero * Mathf.Min(b.extents.x, .35f);
+                if (kind == "wood") Puff(b.center + Vector3.up * b.extents.y * .46f, "leaves", b.extents.x * .72f);
                 var r = target.GetComponent<HitReaction>() ?? target.AddComponent<HitReaction>();
                 r.Init(kind, breaks, hero);
             }
-            Burst(at, kind, 0.08f);
-            if (kind is "wood" or "stone" or "crystal") Player.OrbitCamera.Kick(breaks ? 0.06f : 0.035f);
+            Puff(at, kind, .09f);
+            if (kind is "wood" or "stone" or "crystal") Player.OrbitCamera.Kick(breaks ? .054f : .031f);
         }
 
-        static Bounds Bounds(GameObject g)
+        public static void Puff(Vector3 at, string kind, float radius = .1f)
         {
-            var rs = g.GetComponentsInChildren<Renderer>();
-            if (rs.Length == 0) return new Bounds(g.transform.position + Vector3.up * 0.5f, Vector3.one);
-            var b = rs[0].bounds; foreach (var r in rs) b.Encapsulate(r.bounds); return b;
-        }
-
-        static Vector3 WithY(this Vector3 v, float y) { v.y = y; return v; }
-
-        public static void Puff(Vector3 at, string kind, float radius = 0.1f) => Burst(at, kind, radius);   // just the spray (fog monsters)
-
-        // a one-shot spray of small bits; colours and weight by kind
-        static void Burst(Vector3 at, string kind, float radius)
-        {
-            var go = new GameObject("impact " + kind); go.transform.position = at;
-            var ps = go.AddComponent<ParticleSystem>();
-            ps.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
-            var rend = go.GetComponent<ParticleSystemRenderer>();
-            rend.sharedMaterial = Resources.Load<Material>("Materials/FxAlpha"); rend.shadowCastingMode = ShadowCastingMode.Off; rend.receiveShadows = false;
-            var m = ps.main;
-            m.loop = false; m.duration = 0.2f; m.simulationSpace = ParticleSystemSimulationSpace.World; m.playOnAwake = false; m.maxParticles = 60;
-            m.startRotation = new ParticleSystem.MinMaxCurve(0, Mathf.PI * 2);
-            Color a, b; int count; float speedLo, speedHi, sizeLo, sizeHi, life, gravity;
             switch (kind)
             {
-                case "wood": a = new Color(0.78f, 0.55f, 0.3f); b = new Color(0.95f, 0.8f, 0.55f); count = 16; speedLo = 1.6f; speedHi = 3.2f; sizeLo = 0.035f; sizeHi = 0.08f; life = 0.7f; gravity = 1.3f; break;
-                case "stone": a = new Color(0.55f, 0.55f, 0.58f); b = new Color(0.82f, 0.8f, 0.76f); count = 18; speedLo = 1.8f; speedHi = 3.6f; sizeLo = 0.03f; sizeHi = 0.07f; life = 0.6f; gravity = 1.6f; break;
-                case "crystal": a = new Color(0.55f, 0.75f, 1f); b = new Color(0.9f, 0.97f, 1f); count = 20; speedLo = 1.4f; speedHi = 3.0f; sizeLo = 0.025f; sizeHi = 0.06f; life = 0.8f; gravity = 0.9f; break;
-                case "dirt": a = new Color(0.45f, 0.31f, 0.2f); b = new Color(0.62f, 0.46f, 0.3f); count = 18; speedLo = 1.0f; speedHi = 2.4f; sizeLo = 0.035f; sizeHi = 0.075f; life = 0.6f; gravity = 1.5f; break;
-                case "water": a = new Color(0.55f, 0.8f, 1f, 0.9f); b = new Color(0.85f, 0.95f, 1f, 0.9f); count = 22; speedLo = 0.6f; speedHi = 1.6f; sizeLo = 0.025f; sizeHi = 0.05f; life = 0.55f; gravity = 1.2f; break;
-                case "leaves": a = new Color(0.45f, 0.7f, 0.25f); b = new Color(0.75f, 0.85f, 0.35f); count = 10; speedLo = 0.2f; speedHi = 0.7f; sizeLo = 0.05f; sizeHi = 0.09f; life = 1.8f; gravity = 0.12f; break;
-                default: a = new Color(0.5f, 0.75f, 0.3f); b = new Color(0.85f, 0.9f, 0.45f); count = 12; speedLo = 0.8f; speedHi = 1.8f; sizeLo = 0.035f; sizeHi = 0.06f; life = 0.7f; gravity = 0.8f; break;
+                case "wood":
+                    PropFx.Bits(at, "leaf", new Color(.60f, .36f, .18f), new Color(.97f, .78f, .50f), 16, 1.9f, .95f, .086f, .67f, radius); break;
+                case "stone":
+                    PropFx.Bits(at, "white", new Color(.48f, .48f, .51f), new Color(.83f, .81f, .76f), 16, 1.93f, 1.26f, .063f, .61f, radius); break;
+                case "crystal":
+                    PropFx.Bits(at, "star", new Color(.49f, .76f, 1), PropFx.Cream, 21, 1.55f, .64f, .098f, .82f, radius); break;
+                case "dirt":
+                    PropFx.Bits(at, "drop", new Color(.47f, .31f, .20f), new Color(.70f, .51f, .30f), 17, 1.31f, .92f, .074f, .58f, radius); break;
+                case "water":
+                    PropFx.Bits(at, "drop", PropFx.Blue, Color.white, 9, .64f, .52f, .049f, .34f, radius); break;
+                case "leaves":
+                    PropFx.Bits(at, "leaf", PropFx.Green, new Color(.83f, .87f, .39f), 10, .49f, .13f, .11f, 1.4f, radius); break;
+                default:
+                    PropFx.Bits(at, "leaf", PropFx.Green, new Color(.94f, .88f, .47f), 13, .97f, .44f, .096f, .77f, radius); break;
             }
-            m.startColor = new ParticleSystem.MinMaxGradient(a, b);
-            m.startSpeed = new ParticleSystem.MinMaxCurve(speedLo, speedHi);
-            m.startSize = new ParticleSystem.MinMaxCurve(sizeLo, sizeHi);
-            m.startLifetime = new ParticleSystem.MinMaxCurve(life * 0.7f, life);
-            m.gravityModifier = gravity;
-            var em = ps.emission; em.rateOverTime = 0; em.SetBursts(new[] { new ParticleSystem.Burst(0, (short)count) });
-            var sh = ps.shape; sh.enabled = true;
-            if (kind == "leaves") { sh.shapeType = ParticleSystemShapeType.Sphere; sh.radius = Mathf.Max(0.3f, radius); }
-            else if (kind == "water") { sh.shapeType = ParticleSystemShapeType.Cone; sh.angle = 25; sh.radius = 0.05f; go.transform.rotation = Quaternion.Euler(-60, 0, 0); }
-            else { sh.shapeType = ParticleSystemShapeType.Hemisphere; sh.radius = radius; go.transform.rotation = Quaternion.Euler(-90, 0, 0); }
-            var rot = ps.rotationOverLifetime; rot.enabled = true; rot.z = new ParticleSystem.MinMaxCurve(-6f, 6f);
-            var size = ps.sizeOverLifetime; size.enabled = true; size.size = new ParticleSystem.MinMaxCurve(1, AnimationCurve.EaseInOut(0, 1, 1, 0.2f));
-            if (kind == "leaves") { var vel = ps.velocityOverLifetime; vel.enabled = true; vel.x = new ParticleSystem.MinMaxCurve(-0.4f, 0.4f); vel.z = new ParticleSystem.MinMaxCurve(-0.4f, 0.4f); vel.y = new ParticleSystem.MinMaxCurve(-0.05f, 0.05f); }
-            ps.Play();
-            Object.Destroy(go, life + 1f);
         }
     }
 
-    // how the thing reacts: a decaying shake (trees sway about their base, rocks jolt and squash), or — when used up — a
-    // tree topples away from the hero and sinks away, a rock squashes and pops
-    public class HitReaction : MonoBehaviour
+    public class WaterArc : MonoBehaviour
     {
-        string kind; bool breaks; float t;
-        Quaternion baseRot; Vector3 basePos, baseScale, axis;
-        bool started;
-
-        public void Init(string k, bool b, Vector3 hero)
+        ParticleSystem ps;
+        Vector3 source, bed;
+        float age; int emitted;
+        bool splashed;
+        public void Init(Vector3 from, Vector3 to)
         {
-            if (!started) { baseRot = transform.rotation; basePos = transform.position; baseScale = transform.localScale; started = true; }
-            kind = k; breaks = breaks || b; t = 0;
-            var away = transform.position - hero; away.y = 0;
-            if (away.sqrMagnitude < 1e-4f) away = Vector3.forward;
-            axis = Vector3.Cross(Vector3.up, away.normalized);       // tipping over this axis leans the top away from the hero
+            source = from; bed = to; transform.position = from;
+            ps = PropFx.Emitter(transform, "drop", .88f);
         }
-
         void Update()
         {
-            t += Time.deltaTime;
-            bool tree = kind == "wood";
-            if (!breaks)
+            age += Time.deltaTime;
+            int goal = Mathf.Min(32, 1 + Mathf.FloorToInt(age * 103));
+            while (emitted < goal)
             {
-                float k = Mathf.Exp(-t * 5.5f) * Mathf.Sin(t * 26f);
-                if (tree) transform.rotation = Quaternion.AngleAxis(k * 4.5f, axis) * baseRot;
-                else
+                float u = emitted++ / 31f;
+                var j = Random.insideUnitCircle * .14f;
+                var end = bed + new Vector3(j.x + .16f * (u - .5f), 0, j.y);
+                var start = source + Vector3.up * (.035f * Mathf.Sin(u * Mathf.PI));
+                float flight = .31f + Random.value * .12f;
+                var vel = (end - start) / flight - Physics.gravity * (.44f * flight);
+                PropFx.Emit(ps, start, vel, Color.Lerp(PropFx.Blue, Color.white, Random.value),
+                    Random.Range(.028f, .064f), flight);
+            }
+            if (!splashed && age >= .36f) { splashed = true; Impact.Puff(bed, "water", .18f); }
+            if (age >= .83f) Destroy(gameObject);
+        }
+    }
+
+    public class HitReaction : MonoBehaviour
+    {
+        string kind; bool breaks, started, secondary;
+        float age;
+        Quaternion rot; Vector3 pos, scale, axis, away;
+        public void Init(string k, bool b, Vector3 hero)
+        {
+            if (!started) { rot = transform.rotation; pos = transform.position; scale = transform.localScale; started = true; }
+            kind = k; breaks |= b; age = 0; secondary = false;
+            away = Vector3.ProjectOnPlane(pos - hero, Vector3.up).normalized;
+            if (away.sqrMagnitude < .1f) away = Vector3.forward;
+            axis = Vector3.Cross(Vector3.up, away);
+        }
+        void Update()
+        {
+            age += Time.deltaTime;
+            float wave = Mathf.Exp(-6 * age) * Mathf.Sin(27 * age);
+            if (kind == "leaf")
+            {
+                float pull = Mathf.Sin(Mathf.PI * Mathf.Clamp01(age / .31f));
+                float s = breaks ? 1 - Mathf.SmoothStep(0, .998f, (age - .27f) / .30f) : 1;
+                transform.localScale = Vector3.Scale(scale, new Vector3(1 + .18f * wave, 1 - .27f * wave, 1 + .18f * wave)) * s;
+                transform.position = pos + Vector3.up * (pull * .09f);
+                transform.rotation = Quaternion.AngleAxis(7 * wave, axis) * rot;
+                if (breaks && age >= .58f) { Destroy(gameObject); return; }
+            }
+            else if (breaks && kind == "wood")
+            {
+                float t = Mathf.Clamp01((age - .14f) / .72f);
+                float angle = 83 * t * t - (t < 1 ? 4 * wave : 5 * Mathf.Exp(-7 * (age - .86f)) * Mathf.Abs(Mathf.Sin(19 * (age - .86f))));
+                transform.rotation = Quaternion.AngleAxis(angle, axis) * rot;
+                if (!secondary && t >= 1)
                 {
-                    transform.localScale = baseScale * (1 - 0.07f * Mathf.Abs(k));
-                    transform.position = basePos + new Vector3(Mathf.Sin(t * 61f), 0, Mathf.Cos(t * 53f)) * 0.02f * Mathf.Exp(-t * 7f);
+                    secondary = true; Impact.Puff(pos + away * .93f, "leaves", .47f);
+                    Impact.Puff(pos + away * .76f, "dirt", .30f);
+                    Lingmu.UI.GameAudio.Play("hit"); Player.OrbitCamera.Kick(.039f);
                 }
-                if (t > 0.8f) { transform.rotation = baseRot; transform.position = basePos; transform.localScale = baseScale; Destroy(this); }
+                float sink = Mathf.SmoothStep(0, 1, (age - 1.16f) / .50f);
+                transform.localScale = scale * (1 - .999f * sink); transform.position = pos + Vector3.down * (.24f * sink);
+                if (age >= 1.68f) Destroy(gameObject);
                 return;
             }
-            if (tree)
+            else if (breaks)
             {
-                // a short shiver, then falls away from the hero (gathering speed), bounces once, sinks into the ground
-                float fall = t < 0.15f ? 0 : Mathf.Clamp01((t - 0.15f) / 0.75f);
-                float angle = 82f * fall * fall;
-                if (fall >= 1) angle = 82f - 6f * Mathf.Exp(-(t - 0.9f) * 6f) * Mathf.Abs(Mathf.Sin((t - 0.9f) * 14f));
-                transform.rotation = Quaternion.AngleAxis(angle, axis) * baseRot;
-                if (t > 1.3f) { float s = Mathf.Clamp01(1 - (t - 1.3f) / 0.5f); transform.localScale = baseScale * Mathf.Max(0.001f, s); transform.position = basePos + Vector3.down * (1 - s) * 0.3f; }
-                if (t > 1.85f) Destroy(gameObject);
+                float t = Mathf.Clamp01(age / .105f), shrink = Mathf.SmoothStep(1, .002f, (age - .105f) / .20f);
+                transform.localScale = Vector3.Scale(scale, new Vector3(1 + .14f * t, 1 - .22f * t, 1 + .14f * t)) * shrink;
+                if (!secondary && t >= 1)
+                {
+                    secondary = true;
+                    var at = pos + Vector3.up * .22f;
+                    PropFx.Bits(at, "mist", new Color(.63f, .59f, .55f, .65f), new Color(.84f, .82f, .77f, .56f), 9, .58f, .055f, .26f, .55f, .19f);
+                    Impact.Puff(at, kind, .19f); Lingmu.UI.GameAudio.Play(kind == "crystal" ? "sparkle" : "hit");
+                }
+                if (age >= .32f) Destroy(gameObject);
+                return;
             }
+            else if (kind == "wood") transform.rotation = Quaternion.AngleAxis(wave * 5, axis) * rot;
             else
             {
-                float s = t < 0.12f ? 1 - 0.18f * (t / 0.12f) : Mathf.Max(0, 0.82f * (1 - (t - 0.12f) / 0.22f));
-                transform.localScale = new Vector3(baseScale.x * (1 + (1 - s) * 0.3f), baseScale.y * s, baseScale.z * (1 + (1 - s) * 0.3f));
-                if (t > 0.36f) Destroy(gameObject);
+                transform.localScale = scale * (1 - .075f * Mathf.Abs(wave));
+                transform.position = pos + away * (.034f * wave);
             }
+            if (!breaks && age > .80f)
+            { transform.rotation = rot; transform.localScale = scale; transform.position = pos; Destroy(this); }
         }
     }
 }

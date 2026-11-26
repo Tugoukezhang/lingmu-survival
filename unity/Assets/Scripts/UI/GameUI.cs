@@ -1,10 +1,5 @@
-// The in-game screen, built in code (landscape phone layout, 1920×1080 reference, safe area respected):
-//   top left  — circular hand-painted minimap, compact day/clock & HP/hunger pill, frameless outlined quest tracker
-//   top right — painted round menu badges (地图 任务 伙伴 制作 背包 更多) and clover pill
-//   left 45 % — floating joystick (nearly invisible at rest, clear when touched)
-//   bottom right — the hand-drawn action button with the verb of the spot you stand at (睡觉 / 浇水 / 出货 …)
-//   panels — bag, crafting, seed stand, shipping box, storage, map, party, talk, report; open panels hide the HUD cleanly
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.Linq;
 using Lingmu.Game;
@@ -22,48 +17,55 @@ namespace Lingmu.UI
 {
     public partial class GameUI : MonoBehaviour
     {
-        public const float JoyZone = 0.45f;      // same split as OrbitCamera.dragZone
-        const float JoyRadius = 110;
-
+        public const float JoyZone = .45f;
+        const float JoyRadius = 110, ToastLife = 1.9f;
         GameSession session;
         PlayerMover mover;
         public Canvas canvas;
-        RectTransform safe, hudRoot;
-        RectTransform miniRoot, miniMe, miniGoal;
+        RectTransform safe, hudRoot, miniRoot, miniMe, miniGoal;
         RenderTexture miniRt, miniPaintRt;
         Camera miniCam;
-        float nextMini;
-
+        Material mapPaint;
+        float nextMini, nextHud;
         TextMeshProUGUI dayText, clockText, phaseText, goalText, cloverText, spotText, actionText;
-        Image phaseIcon, actionIcon, joyBaseImg; Outline joyRing; string shownVerb = "?", shownSpot;
-        RectTransform moreTray, spotChip, cloverIcon; CanvasGroup joyKnobGroup;
-        float peekUntil, wiggleUntil; int lastClover = -1;
+        Image phaseIcon, actionIcon, spotIcon, joyBaseImg;
+        Outline joyRing;
+        string shownVerb = "?", shownSpot;
+        RectTransform moreTray, spotChip, cloverIcon, goalCard;
+        CanvasGroup joyKnobGroup;
+        float peekUntil, wiggleUntil;
+        int lastClover = -1;
         Bar hpBar, hungerBar;
-        RectTransform goalCard; GameObject partyDot;
+        GameObject partyDot;
         Button actionBtn;
-        RectTransform joyBase, joyKnob; Vector2 joyRest;
-        RectTransform toastRoot;
+        RectTransform joyBase, joyKnob, toastRoot, modal, box;
+        Vector2 joyRest, joyOrigin;
         readonly List<(RectTransform r, CanvasGroup g, float until)> toasts = new List<(RectTransform, CanvasGroup, float)>();
-
-        RectTransform modal; Image dim;
-        string openPanel; string selectedItem;
+        readonly List<RaycastResult> uiHits = new List<RaycastResult>();
+        Image dim, hurt;
+        string openPanel, selectedItem;
         Spot spot;
-
-        int joyTouch = -1; bool joyMouse; Vector2 joyOrigin;
+        int joyTouch = -1;
+        bool joyMouse;
+        UnityEngine.Rect lastSafe;
+        Vector2Int lastScreen;
 
         void Start()
         {
             session = GameSession.I;
             mover = session.player ? session.player.GetComponent<PlayerMover>() : null;
             Build();
-            session.Changed += RefreshHud;
-            session.Toast += ShowToast;
-            session.Hurt += HurtFlash;
-            session.DayEnded += ShowReport;
-            session.BattleStarted += ShowBattle;
-            OrbitCamera.OverUi = OverUi;
             BuildGuide();
+            session.Changed += RefreshHud; session.Toast += ShowToast; session.Hurt += HurtFlash;
+            session.DayEnded += ShowReport; session.BattleStarted += ShowBattle;
+            OrbitCamera.OverUi = OverUi;
             RefreshHud();
+        }
+
+        static void ReleasePhoto(ref RenderTexture t)
+        {
+            if (t) { t.Release(); Destroy(t); }
+            t = null;
         }
 
         void OnDestroy()
@@ -71,178 +73,192 @@ namespace Lingmu.UI
             SetTalkBlur(false);
             if (ring) Destroy(ring.gameObject);
             if (miniCam) Destroy(miniCam.gameObject);
-            if (miniRt) { miniRt.Release(); Destroy(miniRt); }
-            if (miniPaintRt) { miniPaintRt.Release(); Destroy(miniPaintRt); }
-            if (mapPhoto) { mapPhoto.Release(); Destroy(mapPhoto); }
-            if (mapPainted) { mapPainted.Release(); Destroy(mapPainted); }
-            if (session != null) { session.Changed -= RefreshHud; session.Toast -= ShowToast; session.Hurt -= HurtFlash; session.DayEnded -= ShowReport; session.BattleStarted -= ShowBattle; session.ItemGained -= FlyToBag; }
+            ReleasePhoto(ref miniRt); ReleasePhoto(ref miniPaintRt);
+            ReleasePhoto(ref mapPhoto); ReleasePhoto(ref mapPainted);
+            if (session != null)
+            {
+                session.Changed -= RefreshHud; session.Toast -= ShowToast; session.Hurt -= HurtFlash;
+                session.DayEnded -= ShowReport; session.BattleStarted -= ShowBattle; session.ItemGained -= FlyToBag;
+            }
             if (OrbitCamera.OverUi == (Func<Vector2, bool>)OverUi) OrbitCamera.OverUi = null;
+            PlayerMover.Stick = Vector2.zero;
         }
 
-        // ---------- building ----------
         void Build()
         {
             if (!FindAnyObjectByType<EventSystem>())
-            {
-                var es = new GameObject("EventSystem", typeof(EventSystem), typeof(InputSystemUIInputModule));
-                es.transform.SetParent(transform, false);
-            }
+                new GameObject("EventSystem", typeof(EventSystem), typeof(InputSystemUIInputModule)).transform.SetParent(transform, false);
             canvas = gameObject.AddComponent<Canvas>();
             canvas.renderMode = RenderMode.ScreenSpaceOverlay; canvas.sortingOrder = 10;
-            var scaler = gameObject.AddComponent<CanvasScaler>();
-            scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize; scaler.referenceResolution = new Vector2(1920, 1080);
-            scaler.screenMatchMode = CanvasScaler.ScreenMatchMode.MatchWidthOrHeight; scaler.matchWidthOrHeight = 1;
-            gameObject.AddComponent<GraphicRaycaster>();
-            gameObject.layer = 5;
-
-            safe = Rect("safe area", transform).Fill();
-            ApplySafeArea();
+            var sc = gameObject.AddComponent<CanvasScaler>(); sc.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
+            sc.referenceResolution = new Vector2(1920, 1080); sc.screenMatchMode = CanvasScaler.ScreenMatchMode.Expand;
+            gameObject.AddComponent<GraphicRaycaster>(); gameObject.layer = 5;
+            safe = Rect("safe area", transform).Fill(); ApplySafeArea();
             hudRoot = Rect("hud", safe).Fill();
 
-            // ---- HUD v3 (owner ref 05_游戏内HUD.jpg): circular minimap top-left + compact clock/bars + frameless outlined quest ----
-            miniRoot = Rect("minimap", hudRoot).Place(new Vector2(0, 1), new Vector2(0, 1), new Vector2(28, -22), new Vector2(168, 168));
-            var miniTap = miniRoot.gameObject.AddComponent<Image>(); miniTap.sprite = FlatCircle; miniTap.color = new Color(1, 1, 1, 0.01f);
-            var miniBtn = miniRoot.gameObject.AddComponent<Button>(); miniBtn.transition = Selectable.Transition.None;
-            miniBtn.onClick.AddListener(() => { GameAudio.Play("click", 0.8f); Open("map"); });
-            miniRoot.gameObject.AddComponent<UiPress>();
-            var miniMask = Panel(miniRoot, "mask", Color.white, FlatCircle, false).rectTransform.Place(new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(138, 138));
-            miniMask.gameObject.AddComponent<Mask>().showMaskGraphic = false;
-            miniRt = new RenderTexture(192, 192, 16) { name = "minimap rt" };
-            var miniRaw = Rect("photo", miniMask).Fill().gameObject.AddComponent<RawImage>(); miniRaw.texture = miniRt; miniRaw.raycastTarget = false;
-            if (Resources.Load<Material>("Materials/MapPaint")) { miniPaintRt = new RenderTexture(192, 192, 0) { name = "minimap paint" }; miniRaw.texture = miniPaintRt; }
-            var bezelSp = FrameArt("minimap_ring");
-            if (bezelSp)
+            miniRoot = Rect("minimap", hudRoot).TopL(28, 24, 160, 160);
+            var miniTap = miniRoot.gameObject.AddComponent<Image>(); miniTap.sprite = FlatCircle; miniTap.color = WoodMid;
+            KitClick(miniTap, () => Open("map"));
+            var mask = Panel(miniRoot, "mask", Color.white, FlatCircle, false).rectTransform.Fill(7);
+            mask.gameObject.AddComponent<Mask>().showMaskGraphic = false;
+            mapPaint = Resources.Load<Material>("Materials/MapPaint");
+            miniRt = new RenderTexture(192, 192, 24) { name = "minimap rt" };
+            if (mapPaint) miniPaintRt = new RenderTexture(192, 192, 0) { name = "minimap paint" };
+            var raw = Rect("photo", mask).Fill().gameObject.AddComponent<RawImage>();
+            raw.texture = miniPaintRt ? miniPaintRt : miniRt; raw.raycastTarget = false;
+            Panel(miniRoot, "ring", Color.white, MiniRing, false).rectTransform.Fill();
+            miniGoal = Rect("mini goal", miniRoot).Middle(0, 0, 26, 26);
+            KitImage(miniGoal, "quest_mark", 26).rectTransform.Fill(); miniGoal.gameObject.SetActive(false);
+            miniMe = Panel(miniRoot, "mini me", Yellow, UiKit.Pointer, false).Middle(0, 0, 30, 30);
+            var north = Panel(miniRoot, "north", WoodDark, FlatCircle, false).Dock(.5f, 1, .5f, .5f, 0, -3, 27, 27);
+            var nl = Label(north, "N", FsMin, Cream, true); nl.enableAutoSizing = true; nl.fontSizeMin = 16; nl.fontSizeMax = 20; nl.rectTransform.Fill();
+
+            var status = Panel(hudRoot, "status", Color.white, DarkGlass, true).TopL(204, 24, 344, 90);
+            status.gameObject.AddComponent<Button>().onClick.AddListener(() => { peekUntil = Time.unscaledTime + 3; UpdateBarLabels(); });
+            phaseIcon = KitImage(status, "sun", 30); phaseIcon.TopL(14, 11, 30, 30);
+            clockText = Label(status, "", 30, Milk, true, TextAlignmentOptions.Left); clockText.TopL(50, 2, 96, 48);
+            dayText = Single(Label(status, "", FsMin, Milk, true)); dayText.TopL(146, 2, 114, 48);
+            Panel(status, "rule", new Color(1, 1, 1, .30f), FlatSmall, false).TopL(264, 15, 1.5f, 20);
+            phaseText = Single(Label(status, "", FsMin, Milk)); phaseText.TopL(268, 2, 68, 48);
+            Panel(status, "row rule", new Color(1, 1, 1, .12f), FlatSmall, false).TopL(14, 50, 316, 1);
+            KitImage(status, "heart", 24).TopL(14, 57, 24, 24);
+            hpBar = MakeBar(status, "hp", Red); hpBar.root.TopL(44, 63, 116, 12);
+            KitGlyph(status, "food", Icon("item_berry")).TopL(174, 56, 26, 26);
+            hungerBar = MakeBar(status, "hunger", Orange); hungerBar.root.TopL(206, 63, 116, 12);
+            foreach (var bar in new[] { hpBar, hungerBar })
             {
-                var bz = Rect("ring", miniRoot).Fill().gameObject.AddComponent<Image>();
-                bz.sprite = bezelSp; bz.preserveAspect = true; bz.raycastTarget = false;
+                var peek = Panel(bar.root, "reading", Hex("302c26", .86f), Capsule, false).Dock(.5f, 0, .5f, 1, 0, -6, 128, 38);
+                bar.value.rectTransform.SetParent(peek, false); bar.value.rectTransform.Fill(); bar.value.color = Milk;
             }
-            else Panel(miniRoot, "ring", WoodMid, Circle, false).rectTransform.Fill();
-            miniGoal = Rect("mini goal", miniRoot).Place(new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(28, 28));
-            KitImage(miniGoal, "quest_mark", 28).rectTransform.Fill();
-            miniGoal.gameObject.SetActive(false);
-            miniMe = Rect("mini me", miniRoot).Place(new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(28, 28));
-            var meAr = miniMe.gameObject.AddComponent<Image>(); meAr.sprite = UiKit.Pointer; meAr.color = Yellow; meAr.raycastTarget = false;
-            var nTag = Panel(miniRoot, "north", WoodDark, Circle, false).rectTransform.Place(new Vector2(0.5f, 1), new Vector2(0.5f, 0.5f), new Vector2(0, -6), new Vector2(28, 28));
-            var nLbl = Label(nTag, "N", FsMin, Cream, true); nLbl.enableAutoSizing = true; nLbl.fontSizeMin = 16; nLbl.fontSizeMax = 20; nLbl.rectTransform.Fill();
 
-            // compact status pill & slim dual bars beside the minimap
-            var card = Panel(hudRoot, "status", new Color(0.99f, 0.965f, 0.91f, 0.82f), RoundSmall, true, false).rectTransform.Place(new Vector2(0, 1), new Vector2(0, 1), new Vector2(208, -28), new Vector2(320, 108));
-            card.gameObject.AddComponent<Button>().onClick.AddListener(() => { peekUntil = Time.unscaledTime + 3; UpdateBarLabels(); });
-            phaseIcon = KitImage(card, "sun", 34); phaseIcon.rectTransform.Place(new Vector2(0, 1), new Vector2(0, 1), new Vector2(12, -12), new Vector2(34, 34));
-            clockText = Label(card, "", 34, WoodDark, true, TextAlignmentOptions.Left); clockText.rectTransform.Place(new Vector2(0, 1), new Vector2(0, 1), new Vector2(52, -8), new Vector2(106, 44));
-            dayText = Label(card, "", FsMin, Ink, true, TextAlignmentOptions.Left); dayText.rectTransform.Place(new Vector2(0, 1), new Vector2(0, 1), new Vector2(160, -12), new Vector2(92, 38));
-            var chip = Panel(card, "phase", Picked, RoundSmall, false).rectTransform.Place(new Vector2(1, 1), new Vector2(1, 1), new Vector2(-10, -11), new Vector2(68, 36));
-            phaseText = Label(chip, "", FsMin, WoodDark, true); phaseText.rectTransform.Fill();
-            var heart = KitImage(card, "heart", 32); heart.rectTransform.Place(Vector2.zero, Vector2.zero, new Vector2(12, 13), new Vector2(32, 32));
-            hpBar = MakeBar(card, "hp", Red); hpBar.root.Place(Vector2.zero, Vector2.zero, new Vector2(48, 16), new Vector2(106, 24));
-            var food = Rect("food", card).Place(Vector2.zero, Vector2.zero, new Vector2(162, 11), new Vector2(36, 36)).gameObject.AddComponent<Image>(); food.sprite = Icon("item_berry"); food.preserveAspect = true; food.raycastTarget = false; food.enabled = food.sprite;
-            hungerBar = MakeBar(card, "hunger", Orange); hungerBar.root.Place(Vector2.zero, Vector2.zero, new Vector2(202, 16), new Vector2(106, 24));
+            goalCard = Panel(hudRoot, "goal", Color.white, GoalWash, true).TopL(28, 197, 506, 64);
+            KitImage(goalCard, "quest_mark", 40).TopL(10, 12, 40, 40);
+            goalText = Label(goalCard, "", FsSub, Milk, true, TextAlignmentOptions.Left);
+            goalText.Pad(60, 2, 14, 2); goalText.lineSpacing = -8; goalText.overflowMode = TextOverflowModes.Ellipsis;
+            FineEdge(goalText);
 
-            // today's goal: frameless outlined text floating lightly under the minimap (keeps exact name "goal" for tests)
-            goalCard = Panel(hudRoot, "goal", new Color(0.18f, 0.12f, 0.07f, 0.18f), FlatSmall, false, false).rectTransform.Place(new Vector2(0, 1), new Vector2(0, 1), new Vector2(28, -200), new Vector2(496, 74));
-            var mark = KitImage(goalCard, "quest_mark", 46); mark.rectTransform.Place(new Vector2(0, 0.5f), new Vector2(0, 0.5f), new Vector2(10, 0), new Vector2(46, 46));
-            goalText = Label(goalCard, "", FsSub, Hex("fffaf0"), true, TextAlignmentOptions.Left); goalText.rectTransform.Fill(); goalText.rectTransform.offsetMin = new Vector2(mark.enabled ? 64 : 14, 6); goalText.rectTransform.offsetMax = new Vector2(-12, -6);
-            goalText.lineSpacing = -10; goalText.overflowMode = TextOverflowModes.Ellipsis;
-            goalText.outlineWidth = 0.28f; goalText.outlineColor = new Color32(68, 46, 32, 245);
-
-            // top right: small round painted badges with captions over the scene (地图 任务 伙伴 制作 背包 更多)
-            const float CellW = 98, CellH = 116;
-            var tray = Panel(hudRoot, "menu", new Color(1, 1, 1, 0), FlatRound, false, false).rectTransform.Place(new Vector2(1, 1), new Vector2(1, 1), new Vector2(-28, -24), new Vector2(CellW * 6 + 20, CellH + 10));
+            var tray = Rect("menu", hudRoot).TopR(22, 20, 564, 108);
             MenuCell(tray, "hud_map", "地图", () => Open("map"), 0);
             MenuCell(tray, "hud_quest", "任务", () => Open("daily"), 1);
             var pets = MenuCell(tray, "hud_pets", "伙伴", () => OpenParty("care"), 2);
-            partyDot = Panel(pets, "dot", Red, Circle, false).rectTransform.Place(new Vector2(0.5f, 1), new Vector2(0.5f, 0.5f), new Vector2(28, -10), new Vector2(26, 26)).gameObject;
-            UiMotion.Pulse(partyDot.transform, 0.12f, 1.1f);
+            partyDot = Panel(pets, "dot", Red, FlatCircle, false).TopR(9, 4, 16, 16).gameObject;
+            UiMotion.Pulse(partyDot.transform, .08f, 1.1f);
             MenuCell(tray, "hud_craft", "制作", () => Open("craft"), 3);
             bagCell = MenuCell(tray, "hud_bag", "背包", () => Open("bag"), 4);
-            MenuCell(tray, "hud_more", "更多", () => { moreTray.gameObject.SetActive(!moreTray.gameObject.activeSelf); if (moreTray.gameObject.activeSelf) UiMotion.PopIn(moreTray); }, 5);
-            moreTray = Framed(hudRoot, "more", true).rectTransform.Place(new Vector2(1, 1), new Vector2(1, 1), new Vector2(-28, -24 - CellH - 18), new Vector2(CellW * 2 + 28, CellH + 20));
+            MenuCell(tray, "hud_more", "更多", () =>
+            {
+                moreTray.gameObject.SetActive(!moreTray.gameObject.activeSelf);
+                if (moreTray.gameObject.activeSelf) UiMotion.PopIn(moreTray);
+            }, 5);
+            var clover = Panel(hudRoot, "clover", Color.white, DarkGlass, false).TopR(28, 134, 168, 46);
+            cloverIcon = Clover(clover, 32).TopL(13, 7, 32, 32);
+            cloverText = Single(Label(clover, "", FsSub, Milk, true, TextAlignmentOptions.Right)); cloverText.Pad(50, 0, 18, 0);
+            moreTray = Panel(hudRoot, "more", Hex("3a3d32", .83f), FlatRound).TopR(24, 135, 188, 114);
             MenuCell(moreTray, "hud_dex", "图鉴", () => Open("dex"), 0);
             MenuCell(moreTray, "hud_settings", "设置", () => Open("settings"), 1);
             moreTray.gameObject.SetActive(false);
 
-            var clover = Panel(hudRoot, "clover", new Color(0.99f, 0.965f, 0.91f, 0.82f), RoundSmall, true, false).rectTransform.Place(new Vector2(1, 1), new Vector2(1, 1), new Vector2(-28, -24 - CellH - 16), new Vector2(188, 54));
-            cloverIcon = Clover(clover, 40).Place(new Vector2(0, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(30, 0), new Vector2(40, 40));
-            cloverText = Label(clover, "", FsBody, WoodDark, true, TextAlignmentOptions.Right); cloverText.rectTransform.Fill(); cloverText.rectTransform.offsetMin = new Vector2(54, 0); cloverText.rectTransform.offsetMax = new Vector2(-18, 0);
-            moreTray.SetAsLastSibling();
+            joyRest = new Vector2(224, 205);
+            joyBaseImg = Panel(hudRoot, "joystick", new Color(1, 1, 1, .05f), Circle, false);
+            joyBase = joyBaseImg.Dock(0, 0, .5f, .5f, joyRest.x, joyRest.y, 232, 232);
+            joyRing = joyBase.gameObject.AddComponent<Outline>(); joyRing.effectDistance = new Vector2(1, -1);
+            joyKnob = Panel(joyBase, "knob", Milk, FlatCircle, false).Middle(0, 0, 78, 78);
+            joyKnobGroup = joyKnob.gameObject.AddComponent<CanvasGroup>();
+            joyKnobGroup.alpha = .2f;
 
-            // joystick: nearly invisible when idle, clear while used
-            joyRest = new Vector2(228, 216);
-            var jb = Panel(hudRoot, "joystick", new Color(1, 1, 1, 0.05f), Circle, false); joyBaseImg = jb;
-            joyBase = jb.rectTransform.Place(Vector2.zero, new Vector2(0.5f, 0.5f), joyRest, new Vector2(JoyRadius * 2 + 16, JoyRadius * 2 + 16));
-            joyRing = joyBase.gameObject.AddComponent<Outline>(); joyRing.effectColor = new Color(0.38f, 0.29f, 0.21f, 0.10f); joyRing.effectDistance = new Vector2(2, -2);
-            joyKnob = Panel(joyBase, "knob", Cream, Circle, false, false).rectTransform.Place(new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(84, 84));
-            joyKnobGroup = joyKnob.gameObject.AddComponent<CanvasGroup>(); joyKnobGroup.alpha = 0.20f;
-
-            // action button
-            actionBtn = Button(hudRoot, "互动", Yellow, WoodDark, FsBody, DoAction, Circle);
-            ((RectTransform)actionBtn.transform).Place(new Vector2(1, 0), new Vector2(0.5f, 0.5f), new Vector2(-188, 178), new Vector2(192, 192));
-            { var ai = actionBtn.GetComponent<Image>(); var rb = FrameArt("round_button"); if (rb) { ai.sprite = rb; ai.type = Image.Type.Simple; ai.color = Color.white; ai.preserveAspect = true; } }
+            actionBtn = Button(hudRoot, "互动", HudGlass, Ink, FsBody, DoAction, FlatCircle);
+            actionBtn.Dock(1, 0, .5f, .5f, -150, 145, 162, 162);
+            Panel(actionBtn.transform, "face", Hex("fbf6ea", .9f), FlatCircle, false).rectTransform.Fill(7).SetAsFirstSibling();
             actionText = actionBtn.GetComponentInChildren<TextMeshProUGUI>();
-            actionIcon = KitImage(actionBtn.transform, "act_pick", 90); actionIcon.rectTransform.Place(new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0, 24), new Vector2(90, 90));
-            UiMotion.Bob(actionIcon, 4, 0.9f);
-            spotChip = SubPanel(hudRoot, "spot", Color.white, false, true).rectTransform.Place(new Vector2(1, 0), new Vector2(1, 0), new Vector2(-44, 290), new Vector2(520, 56));
-            spotText = Label(spotChip, "", FsMin, Ink, true); spotText.rectTransform.Fill(); spotText.rectTransform.offsetMin = new Vector2(20, 4); spotText.rectTransform.offsetMax = new Vector2(-20, -4);
-            spotText.textWrappingMode = TextWrappingModes.NoWrap; spotText.overflowMode = TextOverflowModes.Ellipsis;
+            actionIcon = KitImage(actionBtn.transform, "act_pick", 68); actionIcon.Middle(0, 18, 68, 68);
 
-            // modal layer
+            spotChip = Panel(hudRoot, "spot", Color.white, DarkGlass, false).LowR(60, 246, 154, 46);
+            var spotDisc = Panel(spotChip, "disc", Color.white, HudFrost, false).TopL(5, 5, 36, 36);
+            spotIcon = KitImage(spotDisc, "act_pick", 25); spotIcon.Middle(0, 0, 25, 25);
+            spotText = Single(Label(spotChip, "", FsMin, Milk, true, TextAlignmentOptions.Left)); spotText.Pad(47, 0, 12, 0);
+            FineEdge(spotText);
+            spotChip.SetAsFirstSibling(); spotChip.gameObject.SetActive(false);
+
             modal = Rect("modal", transform).Fill();
-            dim = modal.gameObject.AddComponent<Image>(); dim.color = new Color(0.16f, 0.11f, 0.07f, 0.24f);
-            modal.gameObject.SetActive(false);
+            dim = modal.gameObject.AddComponent<Image>(); modal.gameObject.SetActive(false);
             battleView = BattleView.Create(transform);
             battleView.Closed = () => { openPanel = null; SetHud(true); RefreshHud(); };
-
-            toastRoot = Rect("toasts", transform).Place(new Vector2(0.5f, 1), new Vector2(0.5f, 1), new Vector2(-30, -28), new Vector2(620, 400));
-            var vl = toastRoot.gameObject.AddComponent<VerticalLayoutGroup>(); vl.spacing = 10; vl.childAlignment = TextAnchor.UpperCenter; vl.childControlHeight = true; vl.childControlWidth = false; vl.childForceExpandHeight = false;
+            toastRoot = Rect("toasts", transform).Dock(.5f, 1, .5f, 1, 0, -22, 660, 112);
+            ApplySafeArea();
         }
 
         void ApplySafeArea()
         {
-            var a = Screen.safeArea; float w = Mathf.Max(1, Screen.width), h = Mathf.Max(1, Screen.height);
+            float w = Mathf.Max(1, Screen.width), h = Mathf.Max(1, Screen.height);
+            lastScreen = new Vector2Int(Screen.width, Screen.height); lastSafe = Screen.safeArea;
+            var a = lastSafe.width > 0 && lastSafe.height > 0 ? lastSafe : new UnityEngine.Rect(0, 0, w, h);
             safe.anchorMin = new Vector2(a.xMin / w, a.yMin / h); safe.anchorMax = new Vector2(a.xMax / w, a.yMax / h);
             safe.offsetMin = safe.offsetMax = Vector2.zero;
+            if (toastRoot) toastRoot.anchorMin = toastRoot.anchorMax = new Vector2(a.center.x / w, a.yMax / h);
         }
 
-        // ---------- every frame ----------
-        float nextHud;
         void Update()
         {
-            ReadJoystick();
-            ReadKeys();
+            if (!canvas) return;
+            if (Screen.safeArea != lastSafe || lastScreen.x != Screen.width || lastScreen.y != Screen.height) ApplySafeArea();
+            ReadJoystick(); ReadKeys();
             if (openPanel == null)
             {
                 spot = session.CurrentSpot();
                 actionBtn.interactable = spot != null && spot.verb != "等待";
-                ShowVerb(spot?.verb ?? "互动");
-                ShowSpot(spot?.label);
+                ShowVerb(spot?.verb ?? "互动"); ShowSpot(spot?.label);
                 UpdateMinimapPins();
-                if (Time.unscaledTime >= nextMini) { nextMini = Time.unscaledTime + 0.25f; RenderMinimap(); }
+                if (Time.unscaledTime >= nextMini) { nextMini = Time.unscaledTime + .25f; RenderMinimap(); }
             }
-            if (Time.unscaledTime >= nextHud) { nextHud = Time.unscaledTime + 0.2f; RefreshClock(); UpdateBarLabels(); RefreshGoal(); CheckFog(); }
-            UpdateGuide();
-            UpdateFlying();
-            if (cloverIcon) cloverIcon.localRotation = Quaternion.Euler(0, 0, Time.unscaledTime < wiggleUntil ? Mathf.Sin((wiggleUntil - Time.unscaledTime) / 0.35f * Mathf.PI * 3) * 6 : 0);
-            for (int i = toasts.Count - 1; i >= 0; i--)
+            if (Time.unscaledTime >= nextHud)
             {
-                var (r, g, until) = toasts[i];
-                float left = until - Time.unscaledTime;
-                g.alpha = Mathf.Clamp01(left / 0.4f);
-                if (left <= 0) { Destroy(r.gameObject); toasts.RemoveAt(i); }
+                nextHud = Time.unscaledTime + .2f;
+                RefreshClock(); UpdateBarLabels(); RefreshGoal(); CheckFog();
             }
+            UpdateGuide(); UpdateFlying();
+            cloverIcon.localRotation = Quaternion.Euler(0, 0, Time.unscaledTime < wiggleUntil ?
+                Mathf.Sin((wiggleUntil - Time.unscaledTime) * 27) * 5 : 0);
+            TickToasts();
+        }
+
+        void LateUpdate()
+        {
+            if (openPanel != null || spot == null || !spotChip || !spotChip.gameObject.activeSelf) return;
+            var cam = Camera.main;
+            if (cam)
+            {
+                float lift = spot.kind switch
+                {
+                    "airship" or "dock" => 1.32f,
+                    "tent" or "npc" => 1.12f,
+                    "home" or "bridge" or "north" or "door" => .82f,
+                    _ => .74f
+                };
+                var vp = cam.WorldToViewportPoint(spot.pos + Vector3.up * lift);
+                if (vp.z >= cam.nearClipPlane && vp.z <= cam.farClipPlane && vp.x >= .04f && vp.x <= .96f && vp.y >= .05f && vp.y <= .92f)
+                {
+                    float vx = Mathf.Clamp(vp.x, .09f, .91f), vy = Mathf.Clamp(vp.y, .08f, .88f);
+                    spotChip.anchorMin = spotChip.anchorMax = new Vector2(vx, vy);
+                    spotChip.pivot = new Vector2(.5f, 0);
+                    spotChip.anchoredPosition = new Vector2(0, 8);
+                    return;
+                }
+            }
+            spotChip.anchorMin = spotChip.anchorMax = new Vector2(1, 0); spotChip.pivot = new Vector2(.5f, 0);
+            spotChip.anchoredPosition = new Vector2(-150, 242);
         }
 
         bool OverUi(Vector2 screen)
         {
             if (!EventSystem.current) return false;
-            var data = new PointerEventData(EventSystem.current) { position = screen };
-            var hits = new List<RaycastResult>();
-            EventSystem.current.RaycastAll(data, hits);
-            return hits.Count > 0;
+            uiHits.Clear();
+            EventSystem.current.RaycastAll(new PointerEventData(EventSystem.current) { position = screen }, uiHits);
+            return uiHits.Count > 0;
         }
 
         void ReadJoystick()
         {
-            Vector2 stick = Vector2.zero; bool active = false; Vector2 pos = default;
+            bool active = false; Vector2 pos = default, stick = default;
             if (openPanel == null)
             {
                 var ts = Touchscreen.current;
@@ -250,34 +266,33 @@ namespace Lingmu.UI
                     foreach (var t in ts.touches)
                     {
                         int id = t.touchId.ReadValue();
-                        if (!t.press.isPressed) { if (id == joyTouch) joyTouch = -1; continue; }
-                        var start = t.startPosition.ReadValue();
-                        if (joyTouch == -1 && t.press.wasPressedThisFrame && start.x < Screen.width * JoyZone && !OverUi(start)) { joyTouch = id; joyOrigin = start; }
+                        if (!t.press.isPressed) { if (joyTouch == id) joyTouch = -1; continue; }
+                        var p = t.startPosition.ReadValue();
+                        if (joyTouch < 0 && t.press.wasPressedThisFrame && p.x < Screen.width * JoyZone && !OverUi(p))
+                        { joyOrigin = p; joyTouch = id; }
                         if (id == joyTouch) { active = true; pos = t.position.ReadValue(); }
                     }
                 var m = Mouse.current;
                 if (!active && m != null)
                 {
-                    var mp = m.position.ReadValue();
-                    if (m.leftButton.wasPressedThisFrame && mp.x < Screen.width * JoyZone && !OverUi(mp)) { joyMouse = true; joyOrigin = mp; }
+                    pos = m.position.ReadValue();
+                    if (m.leftButton.wasPressedThisFrame && pos.x < Screen.width * JoyZone && !OverUi(pos)) { joyMouse = true; joyOrigin = pos; }
                     if (!m.leftButton.isPressed) joyMouse = false;
-                    if (joyMouse) { active = true; pos = mp; }
+                    active = joyMouse;
                 }
             }
-            else { joyTouch = -1; joyMouse = false; }
-            float scale = canvas.scaleFactor > 0 ? canvas.scaleFactor : 1;
+            else { joyMouse = false; joyTouch = -1; }
             if (active)
             {
-                var d = (pos - joyOrigin) / scale;
-                stick = Vector2.ClampMagnitude(d / JoyRadius, 1);
+                float scale = Mathf.Max(.001f, canvas.scaleFactor);
+                stick = Vector2.ClampMagnitude((pos - joyOrigin) / (scale * JoyRadius), 1);
                 joyBase.anchoredPosition = (joyOrigin - Screen.safeArea.min) / scale;
-                joyKnob.anchoredPosition = stick * JoyRadius;
             }
-            else { joyBase.anchoredPosition = joyRest; joyKnob.anchoredPosition = Vector2.zero; }
-            joyBaseImg.color = new Color(1, 1, 1, active ? 0.28f : 0.05f);
-            if (joyRing) joyRing.effectColor = new Color(0.38f, 0.29f, 0.21f, active ? 0.42f : 0.10f);
-            joyKnobGroup.alpha = active ? 0.95f : 0.20f;
-            PlayerMover.Stick = stick;
+            else joyBase.anchoredPosition = joyRest;
+            joyKnob.anchoredPosition = stick * JoyRadius; PlayerMover.Stick = stick;
+            joyKnobGroup.alpha = active ? .84f : .20f;
+            joyBaseImg.color = new Color(1, 1, 1, active ? .24f : .05f);
+            joyRing.effectColor = new Color(1, 1, 1, active ? .5f : .12f);
         }
 
         void RenderMinimap()
@@ -285,39 +300,37 @@ namespace Lingmu.UI
             if (!session.player || !miniRt) return;
             if (!miniCam)
             {
-                var cg = new GameObject("minimap camera");
-                miniCam = cg.AddComponent<Camera>();
-                miniCam.enabled = false; miniCam.orthographic = true; miniCam.orthographicSize = 11f; miniCam.aspect = 1f;
-                miniCam.nearClipPlane = 1f; miniCam.farClipPlane = 180f;
-                miniCam.clearFlags = CameraClearFlags.SolidColor; miniCam.backgroundColor = Hex("a9d8e8");
+                miniCam = new GameObject("minimap camera").AddComponent<Camera>();
+                miniCam.enabled = false; miniCam.orthographic = true; miniCam.orthographicSize = 11; miniCam.aspect = 1;
+                miniCam.nearClipPlane = 1; miniCam.farClipPlane = 180;
+                miniCam.clearFlags = CameraClearFlags.SolidColor; miniCam.backgroundColor = Hex("aed6d9");
                 miniCam.cullingMask = ~(1 << 5) & ~(1 << PetStage.Layer);
             }
             var p = session.player.position;
-            miniCam.transform.SetPositionAndRotation(new Vector3(p.x, 60f, p.z), Quaternion.Euler(90, 0, 0));
-            bool fog = RenderSettings.fog; RenderSettings.fog = false;
-            miniCam.targetTexture = miniRt; miniCam.Render(); miniCam.targetTexture = null;
-            RenderSettings.fog = fog;
-            var paint = Resources.Load<Material>("Materials/MapPaint");
-            if (paint && miniPaintRt) Graphics.Blit(miniRt, miniPaintRt, paint);
+            miniCam.transform.SetPositionAndRotation(new Vector3(p.x, 60, p.z), Quaternion.Euler(90, 0, 0));
+            CaptureMapCamera(miniCam, miniRt, miniPaintRt);
+        }
+
+        void CaptureMapCamera(Camera cam, RenderTexture photo, RenderTexture painted)
+        {
+            bool fog = RenderSettings.fog; var active = RenderTexture.active; var target = cam.targetTexture;
+            try
+            {
+                RenderSettings.fog = false; cam.targetTexture = photo; cam.Render();
+                if (painted && mapPaint) Graphics.Blit(photo, painted, mapPaint);
+            }
+            finally { cam.targetTexture = target; RenderTexture.active = active; RenderSettings.fog = fog; }
         }
 
         void UpdateMinimapPins()
         {
-            if (!session.player || !miniRoot) return;
-            if (mover)
-            {
-                var f = mover.Facing;
-                miniMe.localEulerAngles = new Vector3(0, 0, Mathf.Atan2(f.z, f.x) * Mathf.Rad2Deg);
-            }
-            if (goalAt.HasValue)
-            {
-                var d = new Vector2(goalAt.Value.x - session.player.position.x, goalAt.Value.z - session.player.position.z);
-                miniGoal.gameObject.SetActive(d.sqrMagnitude > 1.5f);
-                var px = d / 11f * 64f;
-                if (px.magnitude > 56f) px = px.normalized * 56f;
-                miniGoal.anchoredPosition = px;
-            }
-            else miniGoal.gameObject.SetActive(false);
+            if (!session.player) return;
+            if (mover) miniMe.localEulerAngles = new Vector3(0, 0, Mathf.Atan2(mover.Facing.z, mover.Facing.x) * Mathf.Rad2Deg);
+            if (!goalAt.HasValue) { miniGoal.gameObject.SetActive(false); return; }
+            var d = goalAt.Value - session.player.position;
+            var delta = new Vector2(d.x, d.z);
+            miniGoal.gameObject.SetActive(delta.sqrMagnitude > 1.5f);
+            miniGoal.anchoredPosition = Vector2.ClampMagnitude(delta * (72f / 11), 61);
         }
 
         void ReadKeys()
@@ -326,212 +339,170 @@ namespace Lingmu.UI
             if (k == null) return;
             if (openPanel != null) { if (k.escapeKey.wasPressedThisFrame) Close(); return; }
             if (k.eKey.wasPressedThisFrame || k.spaceKey.wasPressedThisFrame) DoAction();
-            if (k.bKey.wasPressedThisFrame) Open("bag");
-            if (k.cKey.wasPressedThisFrame && !k.zKey.isPressed) Open("craft");
-            if (k.mKey.wasPressedThisFrame) Open("map");
+            else if (k.bKey.wasPressedThisFrame) Open("bag");
+            else if (k.cKey.wasPressedThisFrame && !k.zKey.isPressed) Open("craft");
+            else if (k.mKey.wasPressedThisFrame) Open("map");
         }
-
         void DoAction()
         {
-            if (openPanel != null || spot == null) return;
+            if (openPanel != null || spot == null || spot.verb == "等待") return;
             var panel = session.Act(spot);
             if (panel == null || session.Area == null) return;
             if (panel.StartsWith("talk:")) OpenNpc(panel.Substring(5)); else Open(panel);
         }
-
-        // ---------- HUD ----------
         void RefreshClock()
         {
-            var s = session.S;
-            dayText.text = $"第 {s.day} 天";
-            clockText.text = GameTime.Format(s.clock);
-            var phase = GameTime.PhaseAt(s.clock);
-            phaseText.text = GameTime.PhaseNames[phase];
-            var ps = Kit(phase == "night" ? "moon" : "sun"); if (ps && phaseIcon.sprite != ps) phaseIcon.sprite = ps;
+            var s = session.S; var phase = GameTime.PhaseAt(s.clock);
+            dayText.text = $"第 {s.day} 天"; clockText.text = GameTime.Format(s.clock); phaseText.text = GameTime.PhaseNames[phase];
+            phaseIcon.sprite = Kit(phase == "night" ? "moon" : "sun"); phaseIcon.enabled = phaseIcon.sprite;
         }
-
         RectTransform MenuCell(RectTransform tray, string icon, string caption, Action act, int i)
         {
-            var cell = Panel(tray, "button " + caption, new Color(1, 1, 1, 0), FlatRound, true).rectTransform.Place(new Vector2(0, 1), new Vector2(0, 1), new Vector2(10 + i * 98, -6), new Vector2(98, 116));
-            var b = cell.gameObject.AddComponent<Button>(); b.transition = Selectable.Transition.None;
-            b.onClick.AddListener(() => GameAudio.Play("click", 0.8f));
-            b.onClick.AddListener(() => act());
-            cell.gameObject.AddComponent<UiPress>();
-            var disc = Panel(cell, "disc", HudGlass, FlatCircle, false).rectTransform.Place(new Vector2(0.5f, 1), new Vector2(0.5f, 1), new Vector2(0, -4), new Vector2(78, 78));
-            { var di = disc.GetComponent<Image>(); var rb = FrameArt("round_button"); if (rb) { di.sprite = rb; di.type = Image.Type.Simple; di.color = Color.white; } }
-            var img = KitImage(disc, icon, 52); img.rectTransform.Place(new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(52, 52));
-            var c = Label(cell, caption, FsMin, Hex("fffaf0"), true); c.rectTransform.Place(new Vector2(0.5f, 0), new Vector2(0.5f, 0), new Vector2(0, 2), new Vector2(98, 34));
-            c.outlineWidth = 0.28f; c.outlineColor = new Color32(82, 56, 38, 245);
+            var hit = Panel(tray, "button " + caption, Color.clear, FlatSmall);
+            var cell = hit.TopL(i * 94, 2, 94, 108);
+            KitClick(hit, act);
+            var disc = Panel(cell, "disc", Color.white, HudFrost, false).Dock(.5f, 1, .5f, 1, 0, -1, 68, 68);
+            KitImage(disc, icon, 44).Middle(0, 0, 44, 44);
+            var pill = Panel(cell, "tag", Hex("2a3126", .56f), Capsule, false).Dock(.5f, 0, .5f, 0, 0, 2, 78, 30);
+            var c = Single(Label(pill, caption, 24, Milk, true)); c.Pad(4, 0, 4, 0); FineEdge(c);
             return cell;
         }
-
         void ShowSpot(string label)
         {
+            string iconKey = spot?.kind is "home" or "bridge" or "north" ? "act_build" : ActionIcon(spot?.verb ?? "");
+            var spIcon = Kit(iconKey) ?? Kit("quest_mark");
+            spotIcon.sprite = spIcon; spotIcon.enabled = spIcon;
+            if (spot?.kind is "home" or "bridge" && Kit("act_build") is Sprite br) { actionIcon.sprite = br; actionIcon.enabled = true; }
             if (label == shownSpot) return;
             shownSpot = label;
             spotChip.gameObject.SetActive(!string.IsNullOrEmpty(label));
             if (string.IsNullOrEmpty(label)) return;
-            int dot = label.IndexOf(" · 点互动");
-            if (dot > 0) label = label.Substring(0, dot);
+            int sep = label.IndexOf(" · 点互动", StringComparison.Ordinal);
+            if (sep >= 0) label = label.Substring(0, sep);
             spotText.text = label;
-            spotChip.sizeDelta = new Vector2(Mathf.Min(520, spotText.GetPreferredValues(label).x + 48), 56);
-            UiMotion.PopIn(spotChip);
+            spotChip.sizeDelta = new Vector2(Mathf.Clamp(spotText.GetPreferredValues(label).x + 68, 108, 316), 46);
         }
-
-        void UpdateBarLabels()
-        {
-            var p = session.S.player; bool peek = Time.unscaledTime < peekUntil;
-            hpBar.value.enabled = peek || p.hp < p.hpMax * 0.25f;
-            hungerBar.value.enabled = peek || p.hunger < p.hungerMax * 0.25f;
-        }
-
         void ShowVerb(string verb)
         {
-            if (verb == shownVerb) return;
-            shownVerb = verb;
-            actionText.text = verb;
-            var ic = Kit(ActionIcon(verb));
-            actionIcon.sprite = ic; actionIcon.enabled = ic;
-            var r = actionText.rectTransform;
-            if (ic) { r.offsetMin = new Vector2(10, 20); r.offsetMax = new Vector2(-10, -120); actionText.fontSize = FsBody - 2; }
-            else { r.offsetMin = new Vector2(6, 10); r.offsetMax = new Vector2(-6, -6); actionText.fontSize = FsBody + 8; }
+            if (shownVerb == verb) return;
+            shownVerb = verb; actionText.text = verb;
+            var s = Kit(ActionIcon(verb)); actionIcon.sprite = s; actionIcon.enabled = s;
+            spotIcon.sprite = s ? s : Kit("quest_mark"); spotIcon.enabled = spotIcon.sprite;
+            actionText.Pad(12, s ? 16 : 8, 12, s ? 97 : 8);
         }
-
+        void UpdateBarLabels()
+        {
+            var p = session.S.player;
+            hpBar.value.transform.parent.gameObject.SetActive(Time.unscaledTime < peekUntil || p.hp < p.hpMax * .25f);
+            hungerBar.value.transform.parent.gameObject.SetActive(Time.unscaledTime < peekUntil || p.hunger < p.hungerMax * .25f);
+        }
         void RefreshHud()
         {
-            var s = session.S;
-            RefreshClock();
-            SetBar(hpBar, s.player.hp / (float)s.player.hpMax, $"{s.player.hp}/{s.player.hpMax}");
-            SetBar(hungerBar, s.player.hunger / (float)s.player.hungerMax, $"{s.player.hunger}/{s.player.hungerMax}");
+            var s = session.S; RefreshClock();
+            SetBar(hpBar, s.player.hp / (float)Mathf.Max(1, s.player.hpMax), $"{s.player.hp}/{s.player.hpMax}");
+            SetBar(hungerBar, s.player.hunger / (float)Mathf.Max(1, s.player.hungerMax), $"{s.player.hunger}/{s.player.hungerMax}");
             cloverText.text = s.clover.ToString();
-            if (lastClover >= 0 && s.clover > lastClover) wiggleUntil = Time.unscaledTime + 0.35f;
-            lastClover = s.clover;
-            UpdateBarLabels();
-            partyDot.SetActive(s.pets.Any(p => Attention(s, p)));
-            RefreshGoal();
+            if (lastClover >= 0 && s.clover > lastClover) wiggleUntil = Time.unscaledTime + .35f;
+            lastClover = s.clover; UpdateBarLabels();
+            partyDot.SetActive(s.pets.Any(p => Attention(s, p))); RefreshGoal();
             if (openPanel != null && openPanel != "report" && openPanel != "battle") Fill(openPanel);
         }
 
         void ShowToast(string text)
         {
+            if (string.IsNullOrWhiteSpace(text)) return;
+            while (toasts.Count >= 1) RemoveToast(0);
+            text = text.Replace('\r', ' ').Replace('\n', ' ').Trim();
             toastRoot.SetAsLastSibling();
-            var bg = SubPanel(toastRoot, "toast", Color.white, false, true);
-            var t = Label(bg.transform, text, FsSub, Ink); t.rectTransform.Fill(); t.margin = new Vector4(26, 10, 26, 10);
-            var fit = bg.gameObject.AddComponent<LayoutElement>();
-            t.ForceMeshUpdate();
-            float w = Mathf.Min(620, t.preferredWidth + 60);
-            bg.rectTransform.sizeDelta = new Vector2(w, 0);
-            fit.preferredHeight = Mathf.Max(60, t.GetPreferredValues(text, w - 52, 0).y + 22); fit.preferredWidth = w;
-            var g = bg.gameObject.AddComponent<CanvasGroup>();
-            toasts.Add((bg.rectTransform, g, Time.unscaledTime + 3.2f));
-            while (toasts.Count > 4) { Destroy(toasts[0].r.gameObject); toasts.RemoveAt(0); }
+            var r = Panel(toastRoot, "toast", Hex("2a241e", .84f), Capsule, false).rectTransform;
+            var t = Single(Label(r, text, 26, Milk)); t.richText = false; t.alignment = TextAlignmentOptions.Left;
+            t.Pad(40, 0, 20, 0);
+            float w = Mathf.Clamp(t.GetPreferredValues(text).x + 64, 100, Mathf.Max(100, Mathf.Min(650, safe.rect.width - 40)));
+            r.Dock(.5f, 1, .5f, 1, 0, -toasts.Count * 56 - 6, w, 48);
+            Panel(r, "dot", Yellow, FlatCircle, false).Dock(0, .5f, .5f, .5f, 22, 0, 9, 9);
+            var g = r.gameObject.AddComponent<CanvasGroup>(); g.alpha = 0; g.interactable = g.blocksRaycasts = false;
+            toasts.Add((r, g, Time.unscaledTime + ToastLife));
         }
-
-        // ---------- panels ----------
-        RectTransform box;
+        void RemoveToast(int i)
+        {
+            var r = toasts[i].r; toasts.RemoveAt(i);
+            if (r) { r.gameObject.SetActive(false); Destroy(r.gameObject); }
+        }
+        void TickToasts()
+        {
+            for (int i = toasts.Count - 1; i >= 0; i--)
+                if (Time.unscaledTime >= toasts[i].until) RemoveToast(i);
+            for (int i = 0; i < toasts.Count; i++)
+            {
+                var (r, g, until) = toasts[i];
+                float left = until - Time.unscaledTime, enter = Mathf.Clamp01((ToastLife - left) / .17f), exit = Mathf.Clamp01(left / .30f);
+                g.alpha = Mathf.SmoothStep(0, 1, Mathf.Min(enter, exit));
+                float y = -56 * i - (1 - enter) * 6 + (1 - exit) * 10;
+                r.anchoredPosition = Vector2.Lerp(r.anchoredPosition, new Vector2(0, y), 1 - Mathf.Exp(-20 * Time.unscaledDeltaTime));
+            }
+        }
 
         public void Open(string panel)
         {
-            if ((openPanel == "report" || openPanel == "battle") && panel != openPanel) return;
-            if (openPanel == null) GameAudio.Play("open", 0.7f);
+            if ((openPanel == "report" || openPanel == "battle") && openPanel != panel) return;
+            if (openPanel == null) GameAudio.Play("open", .7f);
             moreTray.gameObject.SetActive(false);
             if (panel != openPanel)
             {
                 itemTab = "all"; qty = 1; selectedShop = selectedShip = null; scrollAt.Clear();
                 if (panel == "bag") selectedItem = session.S.inventory.FirstOrDefault()?.id;
             }
-            openPanel = panel;
-            modal.gameObject.SetActive(true);
-            session.PauseFor("menu");
+            openPanel = panel; modal.gameObject.SetActive(true); session.PauseFor("menu");
             if (mover) mover.enabled = false;
             PlayerMover.Stick = Vector2.zero;
             Fill(panel);
         }
-
         public void Close()
         {
             if (openPanel == "battle") return;
             if (session.Area is HouseArea ha) ha.HighlightPlaced(-1);
-            OrbitCamera.Close = false;
-            SetTalkBlur(false);
-            poppedFor = null;
-            SetHud(true);
-            if (openPanel == "report") { openPanel = null; modal.gameObject.SetActive(false); session.StartNewDay(); if (mover) mover.enabled = true; return; }
-            openPanel = null;
-            modal.gameObject.SetActive(false);
-            session.ResumeFor("menu");
+            OrbitCamera.Close = false; SetTalkBlur(false); poppedFor = null; SetHud(true);
+            bool report = openPanel == "report"; openPanel = null; modal.gameObject.SetActive(false);
+            if (report) session.StartNewDay(); else session.ResumeFor("menu");
             if (mover) mover.enabled = true;
-            GameAudio.Play("close", 0.6f);
+            if (!report) GameAudio.Play("close", .6f);
         }
-
-        Image hurt;
         void HurtFlash()
         {
-            if (!hurt)
-            {
-                const int n = 64; var t = new Texture2D(n, n, TextureFormat.RGBA32, false) { wrapMode = TextureWrapMode.Clamp };
-                var px = new Color32[n * n];
-                for (int y = 0; y < n; y++) for (int x = 0; x < n; x++)
-                {
-                    float dx = (x + 0.5f) / n * 2 - 1, dy = (y + 0.5f) / n * 2 - 1, d = Mathf.Clamp01((Mathf.Max(Mathf.Abs(dx), Mathf.Abs(dy)) - 0.55f) / 0.45f);
-                    px[y * n + x] = new Color32(255, 255, 255, (byte)(d * d * 255));
-                }
-                t.SetPixels32(px); t.Apply();
-                hurt = Rect("hurt", canvas.transform).Fill().gameObject.AddComponent<Image>();
-                hurt.sprite = Sprite.Create(t, new UnityEngine.Rect(0, 0, n, n), new Vector2(0.5f, 0.5f)); hurt.raycastTarget = false;
-            }
-            hurt.transform.SetAsLastSibling();
+            if (!hurt) hurt = Panel(canvas.transform, "hurt", Color.clear, Vignette, false);
+            hurt.rectTransform.Fill(); hurt.transform.SetAsLastSibling();
             StopCoroutine(nameof(HurtFade)); StartCoroutine(nameof(HurtFade));
         }
-
-        System.Collections.IEnumerator HurtFade()
+        IEnumerator HurtFade()
         {
-            for (float t = 0; t < 0.5f; t += Time.unscaledDeltaTime) { hurt.color = new Color(0.9f, 0.18f, 0.12f, 0.55f * (1 - t / 0.5f)); yield return null; }
+            for (float t = 0; t < .5f; t += Time.unscaledDeltaTime)
+            { hurt.color = new Color(.9f, .18f, .12f, .52f * (1 - t / .5f)); yield return null; }
             hurt.color = Color.clear;
         }
 
+        void RetireBox()
+        {
+            if (box) { box.gameObject.SetActive(false); Destroy(box.gameObject); }
+            box = null;
+        }
         RectTransform NewBox(string title, Vector2 size)
         {
-            if (box) Destroy(box.gameObject);
-            dim.color = new Color(0.16f, 0.11f, 0.07f, 0.26f);
-            box = Framed(modal, "panel").rectTransform.Place(new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0, -10), size);
-            Decorate(box);
+            RetireBox(); dim.color = new Color(.14f, .12f, .10f, .23f);
+            box = Framed(modal, "panel").Middle(0, -6, size.x, size.y);
+            KitHeading(box, title, size.x);
+            if (openPanel != "report") CloseButton(box, Close, 84).TopR(14, 4, 84, 84);
             if (poppedFor != openPanel) { UiMotion.PopIn(box); poppedFor = openPanel; }
-            RectTransform head;
-            if (HeaderRibbon is Sprite rib)
-            {
-                var hi = Rect("title", box).Place(new Vector2(0.5f, 1), new Vector2(0.5f, 0.5f), new Vector2(0, 2), new Vector2(Mathf.Clamp(size.x * 0.38f, 420, 580), 86)).gameObject.AddComponent<Image>();
-                hi.sprite = rib; hi.type = Image.Type.Sliced; hi.pixelsPerUnitMultiplier = 1.6f; hi.color = Color.white; hi.raycastTarget = false;
-                var sh = hi.gameObject.AddComponent<Shadow>(); sh.effectColor = new Color(0.25f, 0.17f, 0.1f, 0.18f); sh.effectDistance = new Vector2(0, -5);
-                head = hi.rectTransform;
-            }
-            else head = Panel(box, "title", Yellow, null, false, true).rectTransform.Place(new Vector2(0.5f, 1), new Vector2(0.5f, 0.5f), new Vector2(0, -6), new Vector2(Mathf.Min(520, size.x - 160), 76));
-            var t = Label(head, title, FsTitle, WoodDark, true); t.rectTransform.Fill(); t.rectTransform.offsetMin = new Vector2(36, 4); t.rectTransform.offsetMax = new Vector2(-36, -4);
-            if (openPanel != "report") ((RectTransform)CloseButton(box, Close).transform).Place(new Vector2(1, 1), new Vector2(0.5f, 0.5f), new Vector2(-16, -16), new Vector2(104, 104));
             return box;
         }
-
-        public static void Decorate(RectTransform panel)
-        {
-            void Orn(string art, Vector2 anchor, Vector2 pivot, Vector2 pos, Vector2 size)
-            {
-                var sp = FrameArt(art); if (!sp) return;
-                var im = Rect(art, panel).Place(anchor, pivot, pos, size).gameObject.AddComponent<Image>(); im.sprite = sp; im.preserveAspect = true; im.raycastTarget = false;
-            }
-            Orn("orn_vine", new Vector2(0, 1), new Vector2(0, 1), new Vector2(-18, 18), new Vector2(170, 180));
-            Orn("orn_flowers", new Vector2(1, 0), new Vector2(1, 0), new Vector2(18, -16), new Vector2(150, 135));
-        }
-
+        public static void Decorate(RectTransform panel) { }
         void SetHud(bool on)
         {
             if (hudRoot) hudRoot.gameObject.SetActive(on);
             if (!on && ring) ring.gameObject.SetActive(false);
         }
-
         void Fill(string panel)
         {
-            scrollPending.Clear();
-            SetHud(false);
+            scrollPending.Clear(); SetHud(false);
             if (!panel.StartsWith("npc:")) SetTalkBlur(false);
             switch (panel)
             {
@@ -544,30 +515,30 @@ namespace Lingmu.UI
             }
             ApplyScrolls();
         }
-
         RectTransform List(RectTransform b, float top = 100)
         {
-            var view = Rect("list", b); view.Fill(); view.offsetMin = new Vector2(40, 36); view.offsetMax = new Vector2(-40, -top);
-            view.gameObject.AddComponent<RectMask2D>();
-            var content = Rect("content", view); content.anchorMin = new Vector2(0, 1); content.anchorMax = new Vector2(1, 1); content.pivot = new Vector2(0.5f, 1); content.offsetMin = content.offsetMax = Vector2.zero;
-            var vl = content.gameObject.AddComponent<VerticalLayoutGroup>(); vl.spacing = 12; vl.childControlHeight = false; vl.childControlWidth = true; vl.childForceExpandHeight = false;
+            var view = Rect("list", b).Pad(40, 36, 40, top);
+            view.gameObject.AddComponent<RectMask2D>(); view.gameObject.AddComponent<Image>().color = Color.clear;
+            var content = Rect("content", view);
+            content.anchorMin = new Vector2(0, 1); content.anchorMax = Vector2.one; content.pivot = new Vector2(.5f, 1);
+            content.offsetMin = content.offsetMax = Vector2.zero;
+            var vl = content.gameObject.AddComponent<VerticalLayoutGroup>();
+            vl.spacing = 12; vl.childControlHeight = false; vl.childControlWidth = true; vl.childForceExpandHeight = false;
             content.gameObject.AddComponent<ContentSizeFitter>().verticalFit = ContentSizeFitter.FitMode.PreferredSize;
-            var sr = view.gameObject.AddComponent<ScrollRect>(); sr.content = content; sr.horizontal = false; sr.movementType = ScrollRect.MovementType.Clamped; sr.scrollSensitivity = 40;
-            view.gameObject.AddComponent<Image>().color = new Color(0, 0, 0, 0);
+            var sr = view.gameObject.AddComponent<ScrollRect>();
+            sr.viewport = view; sr.content = content; sr.horizontal = false; sr.movementType = ScrollRect.MovementType.Clamped; sr.scrollSensitivity = 40;
             return content;
         }
-
         void Row(RectTransform list, string icon, string name, string detail, string button, bool enabled, Action onClick)
         {
-            var row = SubPanel(list, "row", Color.white, false).rectTransform; row.sizeDelta = new Vector2(0, 120);
-            var img = Rect("icon", row).Place(new Vector2(0, 0.5f), new Vector2(0, 0.5f), new Vector2(18, 0), new Vector2(92, 92)).gameObject.AddComponent<Image>(); img.sprite = Icon(icon); img.preserveAspect = true; img.raycastTarget = false; img.enabled = img.sprite;
-            var n = Label(row, name, FsBody, WoodDark, true, TextAlignmentOptions.Left); n.rectTransform.Fill(); n.rectTransform.offsetMin = new Vector2(130, 58); n.rectTransform.offsetMax = new Vector2(-250, -6);
-            var d = Label(row, detail, FsMin, Ink, false, TextAlignmentOptions.Left); d.rectTransform.Fill(); d.rectTransform.offsetMin = new Vector2(130, 6); d.rectTransform.offsetMax = new Vector2(-250, -60);
+            var r = SubPanel(list, "row").rectTransform; r.sizeDelta = new Vector2(0, 120);
+            KitGlyph(r, "icon", Icon(icon)).TopL(18, 14, 92, 92);
+            Label(r, name, FsBody, WoodDark, true, TextAlignmentOptions.Left).Pad(128, 56, button == null ? 20 : 250, 8);
+            Label(r, detail, FsMin, Ink, false, TextAlignmentOptions.Left).Pad(128, 8, button == null ? 20 : 250, 62);
             if (button == null) return;
-            var b = Button(row, button, enabled ? Yellow : CreamDark, WoodDark, FsSub, onClick); b.interactable = enabled;
-            ((RectTransform)b.transform).Place(new Vector2(1, 0.5f), new Vector2(1, 0.5f), new Vector2(-16, 0), new Vector2(216, TouchMin));
+            var bt = Button(r, button, enabled ? Yellow : CreamDark, WoodDark, FsSub, onClick);
+            bt.Dock(1, .5f, 1, .5f, -16, 0, 216, TouchMin); bt.interactable = enabled;
         }
-
         static string Name(string id) => GameData.Item(id)?.name ?? id;
     }
 }

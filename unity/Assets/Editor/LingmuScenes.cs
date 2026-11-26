@@ -1,7 +1,3 @@
-// Builds the scenes of the game from code: the title page, the home island, the expedition island, 风铃小镇 and the
-// cozy 3D cottage room (hand-painted wood-plank floor, pastel-sage striped wainscoting walls, sunlit arched windows
-// with golden light shafts, woven rug, 3D carved bed & framed corkboard, plus 3D rope bridges & cedar fences).
-//   Unity.exe -batchmode -force-d3d11 -projectPath unity -executeMethod LingmuScenes.BuildAll -quit
 using System.IO;
 using Lingmu.Game;
 using Lingmu.UI;
@@ -14,356 +10,497 @@ using static SceneKit;
 
 public static class LingmuScenes
 {
+    const string HouseDir = "Assets/Generated/House";
+    const string PaintVersion = "Lingmu-pigments-4";
+    static readonly Quaternion I = Quaternion.identity;
+    static float E(float a, float b, float x)
+    {
+        float t = Mathf.InverseLerp(a, b, x); return t * t * (3 - 2 * t);
+    }
+
     [MenuItem("Lingmu/Build All Scenes")]
     public static void BuildAll()
     {
-        AssetDatabase.Refresh();
-        EnsureSharedMaterials();
-        LingmuModelImport.FixClips();
-        UpdateLibrary();
-        BuildTitle();
-        HomeIslandBuilder.Build();
-        BuildExpedition();
-        BuildTown();
-        BuildHouse();
-        UpdateGrading();
-        Debug.Log("[Lingmu] all scenes built");
+        AssetDatabase.Refresh(); EnsureSharedMaterials(); LingmuModelImport.FixClips(); UpdateLibrary();
+        BuildTitle(); HomeIslandBuilder.Build(); BuildExpedition(); BuildTown(); BuildHouse(); UpdateGrading();
+        AssetDatabase.SaveAssets(); Debug.Log("[Lingmu] all scenes built");
     }
-
-    static UnityEngine.SceneManagement.Scene NewScene() => EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+    static UnityEngine.SceneManagement.Scene NewScene() =>
+        EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
 
     [MenuItem("Lingmu/Build Title")]
     public static void BuildTitle()
     {
-        var scene = NewScene();
-        var L = HomeIslandLayout.Generate();
-        var gen = Folder("Title");
+        var scene = NewScene(); var L = HomeIslandLayout.Generate(); var gen = Folder("Title");
         HomeIslandBuilder.BuildWorld(L, gen);
-        var camGo = new GameObject("Main Camera") { tag = "MainCamera" };
-        var cam = camGo.AddComponent<Camera>(); cam.fieldOfView = 42; cam.nearClipPlane = 0.2f; cam.farClipPlane = 600;
-        var data = camGo.AddComponent<UnityEngine.Rendering.Universal.UniversalAdditionalCameraData>(); data.renderPostProcessing = true;
-        var c = L.CottageRect;
-        var stage = new GameObject("Stage").AddComponent<TitleStage>();
-        stage.focus = HomeIslandLayout.TileToWorld(c.x + c.w / 2f - 0.5f, c.y + c.h / 2f + 0.5f);
-        stage.heroAt = HomeIslandLayout.TileToWorld(c.x + c.w / 2f - 0.2f, c.y + c.h + 2.2f);
-        Grading(gen);
-        new GameObject("Title").AddComponent<TitleUI>();
-        SaveScene(scene, "Title");
+        var go = new GameObject("Main Camera") { tag = "MainCamera" };
+        var cam = go.AddComponent<Camera>(); cam.fieldOfView = 42; cam.nearClipPlane = .2f; cam.farClipPlane = 600;
+        go.AddComponent<UnityEngine.Rendering.Universal.UniversalAdditionalCameraData>().renderPostProcessing = true;
+        var c = L.CottageRect; var stage = new GameObject("Stage").AddComponent<TitleStage>();
+        stage.focus = HomeIslandLayout.TileToWorld(c.x + c.w / 2f - .5f, c.y + c.h / 2f + .5f);
+        stage.heroAt = HomeIslandLayout.TileToWorld(c.x + c.w / 2f + 1.35f, c.y + c.h + 2.0f);
+        Grading(gen); new GameObject("Title").AddComponent<TitleUI>(); SaveScene(scene, "Title");
     }
 
     [MenuItem("Lingmu/Build Expedition")]
     public static void BuildExpedition()
     {
-        var scene = NewScene();
-        var gen = Folder("Expedition");
-        var sun = SkyAndSun(gen);
+        var scene = NewScene(); var gen = Folder("Expedition"); var sun = SkyAndSun(gen);
         CloudSea(gen, new Vector3(20, 0, -15));
         var (player, mover) = MakePlayer(new Vector3(20, 0, -20), null);
-        MakeCamera(player, mover);
-        Grading(gen);
-        new GameObject("Expedition").AddComponent<ExpeditionArea>();
-        AddGame(player, sun);
-        SaveScene(scene, "Expedition");
+        MakeCamera(player, mover); Grading(gen);
+        new GameObject("Expedition").AddComponent<ExpeditionArea>(); AddGame(player, sun); SaveScene(scene, "Expedition");
     }
 
     [MenuItem("Lingmu/Build Town")]
     public static void BuildTown()
     {
-        var scene = NewScene();
-        var gen = Folder("Town");
-        var sun = SkyAndSun(gen);
+        var scene = NewScene(); var gen = Folder("Town"); var sun = SkyAndSun(gen);
         int W = TownArea.W, H = TownArea.H;
-        var (east, north) = TownArea.Bridges();
-        var plaza = new Vector2(W / 2f, H / 2f);
+        var (east, north) = TownArea.Bridges(); var plaza = new Vector2(W / 2f, H / 2f);
         var ground = new GameObject("Island"); ground.SetActive(false);
         ground.AddComponent<IslandTerrain>().preset = "town";
-        ground.SetActive(true);
-        var walk = ground.AddComponent<IslandWalkMap>();
-        walk.Init(W, H, TownArea.Land);
+        var walk = ground.AddComponent<IslandWalkMap>(); walk.Init(W, H, TownArea.Land);
         ground.AddComponent<GrassField>().seed = 777;
-        CloudSea(gen, new Vector3(W / 2f, 0, -H / 2f));
+        CloudSea(gen, new Vector3(plaza.x, 0, -plaza.y));
         var props = new GameObject("Props").transform;
         foreach (var h in TownArea.Houses)
         {
-            Place(props, Props + (h.npc == "granny" ? "C02_bld_shop_granny" : h.npc == "ali" ? "C03_bld_workshop" : "C04_bld_lab"), h.x + h.w / 2f - 0.5f, h.y + h.h / 2f - 0.5f, 4.6f, Fit.Width, h.yaw);
-            for (int y = h.y; y < h.y + h.h; y++) for (int x = h.x; x < h.x + h.w; x++) walk.Block(x, y);
-            var who = h.npc == "granny" ? "B01_npc_granny" : h.npc == "ali" ? "B02_npc_ali" : "B03_npc_lumi";
+            Place(props, Props + (h.npc == "granny" ? "C02_bld_shop_granny" : h.npc == "ali" ? "C03_bld_workshop" : "C04_bld_lab"),
+                h.x + h.w / 2f - .5f, h.y + h.h / 2f - .5f, 4.6f, Fit.Width, h.yaw);
+            for (int y = h.y; y < h.y + h.h; ++y) for (int x = h.x; x < h.x + h.w; ++x) walk.Block(x, y);
+            string who = h.npc == "granny" ? "B01_npc_granny" : h.npc == "ali" ? "B02_npc_ali" : "B03_npc_lumi";
             var npc = Place(props, Chars + who, h.sx, h.sy, 1.3f, Fit.Height, h.y < H / 2 ? 180 : 0);
-            var npcAnim = npc.GetComponentInChildren<Animator>() ?? npc.AddComponent<Animator>();
-            npcAnim.runtimeAnimatorController = Locomotion(Chars + who); npcAnim.applyRootMotion = false;
-            npc.AddComponent<NpcIdle>();
-            walk.Block(h.sx, h.sy);
+            var anim = npc.GetComponentInChildren<Animator>() ?? npc.AddComponent<Animator>();
+            anim.runtimeAnimatorController = Locomotion(Chars + who); anim.applyRootMotion = false;
+            npc.AddComponent<NpcIdle>(); walk.Block(h.sx, h.sy);
         }
-        var fountain = Place(props, Props + "C06_fountain", plaza.x - 0.5f, plaza.y - 0.5f, 2.2f, Fit.Width, 0);
+        var fountain = Place(props, Props + "C06_fountain", plaza.x - .5f, plaza.y - .5f, 2.2f, Fit.Width, 0);
         var fb = Bounds(fountain);
         var spray = new GameObject("fountain water").AddComponent<FxEmitter>(); spray.transform.SetParent(fountain.transform, true);
-        spray.transform.position = new Vector3(fb.center.x, fb.min.y + 0.29f * fb.size.y, fb.center.z);
-        spray.kind = "fountain"; spray.size = 0.42f * Mathf.Max(fb.size.x, fb.size.z); spray.spout = 0.6f * fb.size.y;
-        var pool = new GameObject("fountain pool").AddComponent<Lingmu.World.WaterDisc>(); pool.transform.SetParent(fountain.transform, true);
-        pool.transform.position = new Vector3(fb.center.x, fb.min.y + 0.3f * fb.size.y, fb.center.z);
-        pool.radius = 0.43f * Mathf.Max(fb.size.x, fb.size.z); pool.enabled = false; pool.enabled = true;
-        foreach (var (fx, fy) in new[] { (-1, -1), (0, -1), (-1, 0), (0, 0) }) walk.Block((int)plaza.x + fx, (int)plaza.y + fy);
+        spray.transform.position = new Vector3(fb.center.x, fb.min.y + .29f * fb.size.y, fb.center.z);
+        spray.kind = "fountain"; spray.size = .42f * Mathf.Max(fb.size.x, fb.size.z); spray.spout = .6f * fb.size.y;
+        var pool = new GameObject("fountain pool").AddComponent<WaterDisc>(); pool.transform.SetParent(fountain.transform, true);
+        pool.transform.position = new Vector3(fb.center.x, fb.min.y + .3f * fb.size.y, fb.center.z);
+        pool.radius = .43f * Mathf.Max(fb.size.x, fb.size.z); pool.enabled = false; pool.enabled = true;
+        foreach (var (x, y) in new[] { (-1, -1), (0, -1), (-1, 0), (0, 0) }) walk.Block((int)plaza.x + x, (int)plaza.y + y);
         foreach (var (dx, dy) in new[] { (-5.5f, -3f), (5.5f, -3f), (-5.5f, 3f), (5.5f, 3f) })
         {
-            float lx = plaza.x + dx - 0.5f, ly = plaza.y + dy - 0.5f;
-            var lamp = Place(props, Props + "C14_lamp", lx, ly, 1.8f, Fit.Height, 0);
+            float x = plaza.x + dx - .5f, y = plaza.y + dy - .5f;
+            var lamp = Place(props, Props + "C14_lamp", x, y, 1.8f, Fit.Height, 0);
             var l = new GameObject("lamp light").AddComponent<Light>(); l.transform.SetParent(lamp.transform, false);
-            l.transform.position = HomeIslandLayout.TileToWorld(lx, ly) + Vector3.up * 1.6f; l.type = LightType.Point; l.color = new Color(1f, 0.8f, 0.5f); l.range = 5; l.intensity = 1.2f; l.shadows = LightShadows.None;
-            walk.Block(Mathf.FloorToInt(lx + 0.5f), Mathf.FloorToInt(ly + 0.5f));
+            l.transform.position = HomeIslandLayout.TileToWorld(x, y) + Vector3.up * 1.6f; l.type = LightType.Point;
+            l.color = new Color(1, .8f, .5f); l.range = 5; l.intensity = 1.2f; l.shadows = LightShadows.None;
+            walk.Block(Mathf.FloorToInt(x + .5f), Mathf.FloorToInt(y + .5f));
         }
-        RopeBridge(props, east.x + 0.5f, east.y, 1);
-        RopeBridge(props, north.x, north.y - 0.5f, 0, broken: true);
+        RopeBridge(props, east.x + .5f, east.y, 1); RopeBridge(props, north.x, north.y - .5f, 0, broken: true);
+        ground.SetActive(true);
         var (player, mover) = MakePlayer(HomeIslandLayout.TileToWorld(east.x - 1, east.y), walk);
-        MakeCamera(player, mover);
-        Grading(gen);
+        MakeCamera(player, mover); Grading(gen);
         var area = new GameObject("Town").AddComponent<TownArea>(); area.walk = walk;
-        AddGame(player, sun);
-        SaveScene(scene, "Town");
+        AddGame(player, sun); AssetDatabase.SaveAssets(); SaveScene(scene, "Town");
+    }
+
+    static bool Current(string path)
+    {
+        var ti = AssetImporter.GetAtPath(path) as TextureImporter;
+        return ti && ti.userData == PaintVersion && File.Exists(path);
+    }
+
+    static void WritePNG(string path, int w, int h, Color32[] pixels, bool normal, bool repeat, bool hasAlpha)
+    {
+        var temp = new Texture2D(w, h, hasAlpha ? TextureFormat.RGBA32 : TextureFormat.RGB24, false, normal);
+        try { temp.SetPixels32(pixels); temp.Apply(); File.WriteAllBytes(path, temp.EncodeToPNG()); }
+        finally { Object.DestroyImmediate(temp); }
+        AssetDatabase.ImportAsset(path, ImportAssetOptions.ForceSynchronousImport | ImportAssetOptions.ForceUpdate);
+        var ti = (TextureImporter)AssetImporter.GetAtPath(path);
+        ti.textureType = normal ? TextureImporterType.NormalMap : TextureImporterType.Default;
+        ti.convertToNormalmap = false; ti.sRGBTexture = !normal; ti.alphaIsTransparency = hasAlpha && !normal;
+        ti.wrapMode = repeat ? TextureWrapMode.Repeat : TextureWrapMode.Clamp;
+        ti.filterMode = FilterMode.Trilinear; ti.anisoLevel = repeat ? 8 : 2;
+        ti.mipmapEnabled = true; ti.maxTextureSize = Mathf.Max(128, Mathf.NextPowerOfTwo(Mathf.Max(w, h)));
+        ti.textureCompression = TextureImporterCompression.Uncompressed;
+        ti.userData = PaintVersion; ti.SaveAndReimport();
+    }
+
+    static Texture2D Illustration(string dir, string name, int w, int h, bool alpha, System.Func<float, float, Color> paint)
+    {
+        LingmuDressKit.Dir(dir); string path = dir + "/" + name + ".png";
+        if (!Current(path))
+        {
+            var pixels = new Color32[w * h];
+            for (int y = 0; y < h; ++y) for (int x = 0; x < w; ++x)
+                pixels[y * w + x] = paint((x + .5f) / w, (y + .5f) / h);
+            WritePNG(path, w, h, pixels, false, false, alpha);
+        }
+        return AssetDatabase.LoadAssetAtPath<Texture2D>(path);
+    }
+
+    struct Board { public float tone, phase, knotX, knotY, grain; }
+    static (Texture2D colour, Texture2D normal) Oak()
+    {
+        LingmuDressKit.Dir(HouseDir);
+        string albedo = HouseDir + "/house_floor.png", bump = HouseDir + "/house_floor_n.png";
+        if (!Current(albedo) || !Current(bump))
+        {
+            const int n = 2048, rows = 12, cols = 3;
+            var rnd = new System.Random(75021);
+            float R() => (float)rnd.NextDouble();
+            var shift = new float[rows]; var boards = new Board[rows * cols];
+            for (int j = 0; j < rows; ++j)
+            {
+                shift[j] = (j % 2) * .5f + .06f + R() * .16f;
+                for (int i = 0; i < cols; ++i)
+                    boards[j * cols + i] = new Board { tone = .12f + .76f * R(), phase = R() * 6.283f,
+                        knotX = .20f + .60f * R(), knotY = .22f + .56f * R(), grain = 6 + 4 * R() };
+            }
+            var honey = LingmuDressKit.Ink(0xe3ba82); var amber = LingmuDressKit.Ink(0xcf9f64);
+            var pixels = new Color32[n * n]; var height = new float[pixels.Length];
+            for (int y = 0; y < n; ++y)
+            {
+                float row = (y + .5f) * rows / n; int j = (int)row; float v = row - j;
+                for (int x = 0; x < n; ++x)
+                {
+                    float plank = (x + .5f) * cols / n + shift[j]; int i = (int)plank;
+                    var b = boards[j * cols + i % cols]; float u = plank - i;
+                    float dx = (u - b.knotX) * 5, dy = (v - b.knotY) * 3;
+                    float knot = Mathf.Exp(-2.3f * dx * dx - 2 * dy * dy);
+                    float sweep = .048f * Mathf.Sin(u * 5 + b.phase) + .019f * Mathf.Sin(u * 10 - b.phase) + .10f * knot;
+                    float fibre = Mathf.Sin((v + sweep) * b.grain * 6.283f + .55f * Mathf.Sin(8 * u + b.phase));
+                    float pore = Mathf.PerlinNoise(u * 14 + b.phase * 8, v * 43 + b.phase);
+                    float figure = Mathf.Sin(24 * Mathf.Sqrt(dx * dx + dy * dy + .0001f) + b.phase) * knot;
+                    float edgePx = Mathf.Min(Mathf.Min(u, 1 - u) * n / cols, Mathf.Min(v, 1 - v) * n / rows);
+                    float bevel = E(.2f, 3.1f, edgePx);
+                    var c = Color.Lerp(amber, honey, b.tone + .105f * fibre + .13f * (pore - .5f) + .12f * figure);
+                    c *= .963f + .037f * bevel + .014f * (pore - .5f);
+                    c.a = 1; int k = y * n + x; pixels[k] = c;
+                    height[k] = .32f * bevel + .043f * fibre + .064f * pore + .055f * figure;
+                }
+            }
+            WritePNG(albedo, n, n, pixels, false, true, false);
+            // Wrapped differences of exactly the same carving: even the two image boundaries share a bevel.
+            for (int y = 0; y < n; ++y) for (int x = 0; x < n; ++x)
+            {
+                float dx = height[y * n + ((x + 1) % n)] - height[y * n + ((x + n - 1) % n)];
+                float dy = height[((y + 1) % n) * n + x] - height[((y + n - 1) % n) * n + x];
+                var v = new Vector3(-dx * .85f, -dy * .85f, 1).normalized;
+                pixels[y * n + x] = new Color(.5f + .5f * v.x, .5f + .5f * v.y, .5f + .5f * v.z, 1);
+            }
+            WritePNG(bump, n, n, pixels, true, true, false);
+        }
+        return (AssetDatabase.LoadAssetAtPath<Texture2D>(albedo), AssetDatabase.LoadAssetAtPath<Texture2D>(bump));
     }
 
     [MenuItem("Lingmu/Build House")]
     public static void BuildHouse()
     {
-        var scene = NewScene();
-        var gen = Folder("House");
-        var sun = SkyAndSun(gen, indoor: true);
-        // warm golden-morning room backdrop instead of cold grey skybox void outside the cutaway walls
+        var scene = NewScene(); var gen = Folder("House"); var sun = SkyAndSun(gen, indoor: true);
         int cols = HouseArea.Cols, rows = HouseArea.Rows, rw = Lingmu.Rules.House.RoomW, rh = Lingmu.Rules.House.RoomH;
-        var room = new GameObject("Room").transform;
-        var walk = room.gameObject.AddComponent<IslandWalkMap>();
+        var room = new GameObject("Room").transform; var walk = room.gameObject.AddComponent<IslandWalkMap>();
         walk.Init(cols, rows, (x, y) => x >= HouseArea.OX && x < HouseArea.OX + rw && y >= HouseArea.OY && y < HouseArea.OY + rh);
-
-        var lit = Shader.Find("Universal Render Pipeline/Lit");
-        var unlit = Shader.Find("Universal Render Pipeline/Unlit");
-        Texture2D Htex(string fn) => AssetDatabase.LoadAssetAtPath<Texture2D>("Assets/Art/House/" + fn);
-        Material M(string n, Color c, float smooth = 0.12f) { var m = SaveMat(new Material(lit), gen, n); m.SetColor("_BaseColor", c); m.SetFloat("_Smoothness", smooth); return m; }
-        Material CutoutCard(string n, Texture2D t)
-        {
-            var m = SaveMat(new Material(lit), gen, n);
-            m.SetColor("_BaseColor", Color.white); m.SetFloat("_Smoothness", 0.08f);
-            if (t) m.SetTexture("_BaseMap", t);
-            m.SetFloat("_AlphaClip", 1); m.SetFloat("_Cutoff", 0.4f); m.EnableKeyword("_ALPHATEST_ON");
-            m.SetOverrideTag("RenderType", "TransparentCutout"); m.renderQueue = 2450;
-            return m;
-        }
-        Material SoftBeam(string n, Color c)
-        {
-            var m = SaveMat(new Material(unlit), gen, n);
-            m.SetFloat("_Surface", 1); m.SetFloat("_Blend", 0); m.SetFloat("_ZWrite", 0);
-            m.SetFloat("_SrcBlend", (float)BlendMode.SrcAlpha); m.SetFloat("_DstBlend", (float)BlendMode.OneMinusSrcAlpha);
-            m.EnableKeyword("_SURFACE_TYPE_TRANSPARENT"); m.SetOverrideTag("RenderType", "Transparent"); m.renderQueue = 3000;
-            m.SetColor("_BaseColor", c);
-            return m;
-        }
-
-        var floorTex = Htex("house_floor.png"); var floorN = Htex("house_floor_n.png");
-        var wallTex = Htex("house_wall.png");
-        var winTex = Htex("house_window.png"); var boardTex = Htex("house_board.png"); var rugTex = Htex("house_rug.png");
-        var sunPatchTex = Htex("house_sunpatch.png");
-
-        var floorM = M("Floor", Color.white, 0.18f);
-        if (floorTex) { floorM.SetTexture("_BaseMap", floorTex); floorM.SetTextureScale("_BaseMap", new Vector2(rw / 3f, rh / 2.5f)); }
-        else floorM.SetColor("_BaseColor", new Color(0.82f, 0.63f, 0.42f));
-        if (floorN) { floorM.SetTexture("_BumpMap", floorN); floorM.SetFloat("_BumpScale", 0.85f); floorM.EnableKeyword("_NORMALMAP"); }
-
-        // Unity's Cube -Z face (facing South toward camera) flips V: scale Y = -1 puts wainscoting at the bottom!
-        var wallN = M("WallNorth", Color.white, 0.06f);
-        if (wallTex) { wallN.SetTexture("_BaseMap", wallTex); wallN.SetTextureScale("_BaseMap", new Vector2(rw / 3f, -1f)); wallN.SetTextureOffset("_BaseMap", new Vector2(0, 1f)); }
-        else wallN.SetColor("_BaseColor", new Color(0.96f, 0.92f, 0.84f));
-
-        var wallSide = M("WallSide", Color.white, 0.06f);
-        if (wallTex) { wallSide.SetTexture("_BaseMap", wallTex); wallSide.SetTextureScale("_BaseMap", new Vector2(rh / 3f, 1f)); }
-        else wallSide.SetColor("_BaseColor", new Color(0.96f, 0.92f, 0.84f));
-
-        var trimM = M("Trim", new Color(0.56f, 0.37f, 0.23f), 0.16f);
-        var surroundM = M("Surround", new Color(0.28f, 0.22f, 0.17f), 0.02f);   // warm dark cocoa framing outside the cutaway room
-
-        GameObject Box(string n, Material m, Vector3 centre, Vector3 size)
-        {
-            var g = GameObject.CreatePrimitive(PrimitiveType.Cube); g.name = n; g.transform.SetParent(room, false);
-            g.transform.position = centre; g.transform.localScale = size; g.GetComponent<Renderer>().sharedMaterial = m;
-            Object.DestroyImmediate(g.GetComponent<Collider>());
-            return g;
-        }
-        GameObject Quad(string n, Material m, Vector3 pos, Quaternion rot, Vector3 scale)
-        {
-            var q = GameObject.CreatePrimitive(PrimitiveType.Quad); q.name = n; q.transform.SetParent(room, false);
-            q.transform.SetPositionAndRotation(pos, rot); q.transform.localScale = scale;
-            var r = q.GetComponent<Renderer>(); r.sharedMaterial = m; r.shadowCastingMode = ShadowCastingMode.Off;
-            Object.DestroyImmediate(q.GetComponent<Collider>());
-            return q;
-        }
-
         Vector3 C(float x, float y) => HouseArea.Cell(x, y);
         var mid = (C(0, 0) + C(rw - 1, rh - 1)) / 2;
-
-        // warm backdrop plane below the room so the cutaway perimeter looks clean instead of blue-grey skybox
-        Box("backdrop floor", surroundM, mid + Vector3.down * 0.22f, new Vector3(44f, 0.1f, 36f));
-
-        var floor = Box("floor", floorM, mid + Vector3.down * 0.05f, new Vector3(rw, 0.1f, rh));
-        floor.AddComponent<BoxCollider>();
-        // wooden floor border molding
-        float northZ = C(0, -0.5f).z, southZ = C(0, rh - 0.5f).z, westX = C(-0.5f, 0).x, eastX = C(rw - 0.5f, 0).x;
-
-        // striped wainscoting walls + sturdy corner timber posts & top beams (owner ref 06_家园布置.jpg)
-        // Note: northZ = -1.0, southZ = -9.0 (room interior is northZ .. southZ, i.e. z <= northZ)
-        Box("wall north", wallN, new Vector3(mid.x, 1.55f, northZ + 0.1f), new Vector3(rw + 0.4f, 3.1f, 0.2f));
-        Box("wall west", wallSide, new Vector3(westX - 0.1f, 1.55f, mid.z), new Vector3(0.2f, 3.1f, rh + 0.4f));
-        Box("wall east", wallSide, new Vector3(eastX + 0.1f, 1.55f, mid.z), new Vector3(0.2f, 3.1f, rh + 0.4f));
-        Box("skirting north", trimM, new Vector3(mid.x, 0.08f, northZ - 0.02f), new Vector3(rw, 0.16f, 0.06f));
-        Box("skirting west", trimM, new Vector3(westX + 0.02f, 0.08f, mid.z), new Vector3(0.06f, 0.16f, rh));
-        Box("skirting east", trimM, new Vector3(eastX - 0.02f, 0.08f, mid.z), new Vector3(0.06f, 0.16f, rh));
-        foreach (var (px, pz) in new[] { (westX, northZ), (eastX, northZ), (westX, southZ), (eastX, southZ) })
-            Box("corner pillar", trimM, new Vector3(px, 1.55f, pz), new Vector3(0.24f, 3.15f, 0.24f));
-        Box("beam north", trimM, new Vector3(mid.x, 3.05f, northZ - 0.02f), new Vector3(rw + 0.4f, 0.18f, 0.24f));
-
-        // cutaway front wall with warm wood cap & doorway welcome mat
-        float fz = southZ - 0.1f;
-        Box("wall south left", trimM, new Vector3(C(2f, 0).x, 0.22f, fz), new Vector3(5f, 0.44f, 0.22f));
-        Box("wall south right", trimM, new Vector3(C(9f, 0).x, 0.22f, fz), new Vector3(5f, 0.44f, 0.22f));
-        Box("door mat", M("DoorMat", new Color(0.76f, 0.56f, 0.36f), 0.05f), new Vector3(C(5.5f, 0).x, 0.012f, C(0, rh - 0.42f).z), new Vector3(1.7f, 0.024f, 0.72f));
-
-        // sunlit arched cottage windows + feathered 4-pane golden floor sun patches
-        if (winTex)
+        float northZ = C(0, -.5f).z, southZ = C(0, rh - .5f).z, westX = C(-.5f, 0).x, eastX = C(rw - .5f, 0).x;
+        Material M(string label, int rgb, float smooth = .14f) => LingmuDressKit.Mat(HouseDir, label, LingmuDressKit.Ink(rgb), smooth);
+        GameObject Box(string label, Material m, Vector3 p, Vector3 size) => LingmuDressKit.Form(room, label, PrimitiveType.Cube, p, I, size, m);
+        GameObject Quad(string label, Material m, Vector3 p, Quaternion rot, Vector3 size) =>
+            LingmuDressKit.Form(room, label, PrimitiveType.Quad, p, rot, size, m);
+        Texture2D Art(string file) => AssetDatabase.LoadAssetAtPath<Texture2D>("Assets/Art/House/" + file);
+        Material Cutout(string label, Texture t)
         {
-            var winM = CutoutCard("WindowMat", winTex);
-            var sunPatchM = SoftBeam("SunPatch", new Color(1f, 0.94f, 0.74f, 0.36f));
-            if (sunPatchTex) sunPatchM.SetTexture("_BaseMap", sunPatchTex);
-            foreach (float wx in new[] { 3.8f, 10.1f })
+            var m = M(label, 0xffffff); m.SetTexture("_BaseMap", t); m.SetFloat("_AlphaClip", 1); m.SetFloat("_Cutoff", .38f);
+            m.EnableKeyword("_ALPHATEST_ON"); m.SetOverrideTag("RenderType", "TransparentCutout"); m.renderQueue = 2450; return m;
+        }
+
+        var oak = Oak(); var floorM = M("Floor", 0xf7f1e8, .20f);
+        floorM.SetTexture("_BaseMap", oak.colour); floorM.SetTextureScale("_BaseMap", new Vector2(rw / 3.6f, rh / 3.6f));
+        floorM.SetTexture("_BumpMap", oak.normal); floorM.SetFloat("_BumpScale", .48f); floorM.EnableKeyword("_NORMALMAP");
+        var plaster = M("Sage plaster", 0xb9ca9f);
+        var panel = M("Sage boards", 0xb7c7a9); var panelB = M("Pearl sage boards", 0xc3ceaf);
+        var cream = M("Cream joinery", 0xe9d6b4); var milk = M("Milk paint highlights", 0xf2e2c6);
+        var trim = M("Trim", 0xaf8057, .23f); var sill = M("Waxed oak", 0xcd9e6c, .28f);
+        var reveal = M("Window reveal", 0xc9bda3); var brass = M("Brushed brass", 0xceaa60, .42f);
+        brass.SetFloat("_Metallic", .58f);
+        var threshold = M("Threshold limestone", 0xd8c7a8);
+        Box("backdrop floor", M("Surround", 0x705646), mid + Vector3.down * .25f, new Vector3(44, .1f, 36));
+        Box("floor", floorM, mid + Vector3.down * .05f, new Vector3(rw, .1f, rh)).AddComponent<BoxCollider>();
+
+        var skyTex = Illustration(HouseDir, "morning_beyond_glass", 256, 256, false, (u, v) =>
+        {
+            var c = Color.Lerp(LingmuDressKit.Ink(0xffe6b7), LingmuDressKit.Ink(0x90cae5), E(.05f, .93f, v));
+            float cloud = Mathf.PerlinNoise(6 * u + 11, 13 * v + 8);
+            c = Color.Lerp(c, new Color(1, .974f, .88f), E(.46f, .75f, cloud) * .65f);
+            float tree = .105f + .12f * Mathf.PerlinNoise(u * 7 + 5, .3f) + .018f * Mathf.Sin(31 * u);
+            return Color.Lerp(LingmuDressKit.Ink(0xb8cea4), c, E(tree - .014f, tree + .015f, v));
+        });
+        var skyM = M("Morning glass", 0xf5f3e5, .09f);
+        skyM.SetTexture("_BaseMap", skyTex); skyM.SetTexture("_EmissionMap", skyTex);
+        skyM.SetColor("_EmissionColor", new Color(.67f, .65f, .55f)); skyM.EnableKeyword("_EMISSION");
+        var rayTex = Illustration(HouseDir, "dust_light", 192, 256, true, (u, v) =>
+        {
+            float side = E(0, .23f, u) * (1 - E(.72f, 1, u));
+            float haze = E(0, .18f, v) * (1 - E(.83f, 1, v));
+            float ribbon = .55f + .45f * Mathf.PerlinNoise(u * 8 + v * .68f, 3.6f);
+            return new Color(1, .95f, .81f, side * haze * ribbon);
+        });
+        var patchTex = Illustration(HouseDir, "four_pane_caustic", 256, 256, true, (u, v) =>
+        {
+            float x = u + .095f * (v - .5f);
+            float edge = E(.04f, .15f, x) * (1 - E(.85f, .96f, x)) * E(.04f, .13f, v) * (1 - E(.86f, .96f, v));
+            float panes = E(.009f, .039f, Mathf.Abs(x - .5f)) * E(.009f, .037f, Mathf.Abs(v - .5f));
+            return new Color(1, .94f, .74f, edge * (.10f + panes * .90f));
+        });
+        var rayM = LingmuDressKit.Transparent(HouseDir, "Window dust light", rayTex, new Color(1, .95f, .79f, .125f));
+        var patchM = LingmuDressKit.Transparent(HouseDir, "SunPatch", patchTex, new Color(1, .94f, .72f, .42f));
+        patchM.renderQueue = 2997;
+
+        // A wall coordinate frame: +x along the wall, +z OUTSIDE. The glazing is behind the plaster line.
+        // The opening is missing geometry, not a decal or a transparent rectangle on a solid box.
+        void Wall(string name, Vector3 origin, float yaw, float length, float[] windows)
+        {
+            var rot = Quaternion.Euler(0, yaw, 0);
+            Vector3 P(float x, float y, float z) => origin + rot * new Vector3(x, y, z);
+            GameObject B(string label, Material mat, float x, float y, float z, float w, float h, float d) =>
+                LingmuDressKit.Form(room, label, PrimitiveType.Cube, P(x, y, z), rot, new Vector3(w, h, d), mat);
+            const float lo = 1.02f, hi = 2.62f, height = 3.12f, thick = .36f, half = .79f;
+            B("wall " + name, plaster, length / 2, lo / 2, thick / 2, length, lo, thick);
+            float cursor = 0;
+            for (int j = 0; j <= windows.Length; ++j)
             {
-                var wp = new Vector3(C(wx, 0).x, 1.78f, northZ - 0.02f);
-                // Unity Quad front face points -Z (South into the room): Quaternion.identity faces the camera!
-                Quad("window north", winM, wp, Quaternion.identity, new Vector3(1.75f, 1.85f, 1f));
-                Quad("sun patch", sunPatchM, new Vector3(wp.x + 0.2f, 0.008f, northZ - 1.55f), Quaternion.Euler(90, -8, 0), new Vector3(1.65f, 1.95f, 1f));
+                float end = j == windows.Length ? length : windows[j] - half;
+                if (end > cursor) B("plaster pier", plaster, (cursor + end) / 2, (lo + hi) / 2, thick / 2, end - cursor, hi - lo, thick);
+                if (j < windows.Length) cursor = windows[j] + half;
             }
-            var wWest = new Vector3(westX + 0.02f, 1.78f, C(0, 4.2f).z);
-            Quad("window west", winM, wWest, Quaternion.Euler(0, -90, 0), new Vector3(1.65f, 1.75f, 1f));
-            Quad("sun patch west", sunPatchM, new Vector3(westX + 1.45f, 0.008f, wWest.z - 0.15f), Quaternion.Euler(90, 82, 0), new Vector3(1.55f, 1.85f, 1f));
-        }
+            B("plaster header", plaster, length / 2, (hi + height) / 2, thick / 2, length, height - hi, thick);
+            int boards = Mathf.Max(1, Mathf.RoundToInt(length / .32f)); float pitch = length / boards;
+            for (int j = 0; j < boards; ++j)
+                B("tongue and groove", j % 5 == 1 || j % 5 == 3 ? panelB : panel,
+                    (j + .5f) * pitch, .46f, -.018f, pitch - .009f, .83f, .04f);
+            B("skirting " + name, trim, length / 2, .077f, -.045f, length, .154f, .105f);
+            B("skirting bead", sill, length / 2, .155f, -.052f, length, .042f, .09f);
+            B("dado rail", cream, length / 2, .878f, -.043f, length, .095f, .12f);
+            B("dado bead", milk, length / 2, .93f, -.061f, length, .035f, .135f);
+            B("beam " + name, trim, length / 2, 3.072f, -.014f, length + .14f, .144f, .22f);
+            B("crown fascia", cream, length / 2, 2.973f, -.043f, length + .08f, .095f, .153f);
+            B("crown fillet", milk, length / 2, 2.91f, -.044f, length, .042f, .104f);
 
-        // woven braided pom-pom center rug
-        if (rugTex)
-        {
-            var rugM = CutoutCard("WelcomeRug", rugTex);
-            Quad("cottage rug", rugM, new Vector3(C(5.5f, 0).x, 0.006f, C(0, 4.2f).z), Quaternion.Euler(90, 0, 0), new Vector3(2.6f, 2.6f, 1f));
-        }
+            foreach (float x in windows)
+            {
+                float yc = (lo + hi) / 2, wh = hi - lo, ww = 2 * half;
+                var glass = Quad("window " + name, skyM, P(x, yc, .328f), rot, new Vector3(ww + .018f, wh + .018f, 1));
+                glass.GetComponent<Renderer>().receiveShadows = false;
+                foreach (int s in new[] { -1, 1 })
+                {
+                    B("oak reveal", reveal, x + s * (half - .038f), yc, .155f, .076f, wh, .33f);
+                    B("window casing", cream, x + s * (half + .026f), yc, -.049f, .15f, wh + .18f, .108f);
+                    B("casing bead", milk, x + s * (half - .037f), yc, -.098f, .033f, wh + .06f, .046f);
+                    B("inset sash stile", sill, x + s * (half - .104f), yc, .213f, .089f, wh - .07f, .085f);
+                    B("sill bracket", trim, x + s * .61f, lo - .145f, -.084f, .104f, .18f, .214f);
+                }
+                B("window soffit", reveal, x, hi - .03f, .154f, ww, .062f, .34f);
+                B("window head", cream, x, hi + .012f, -.052f, ww + .25f, .148f, .134f);
+                B("window hood", milk, x, hi + .102f, -.077f, ww + .35f, .054f, .193f);
+                B("sash top rail", sill, x, hi - .102f, .21f, ww - .13f, .095f, .083f);
+                B("sash bottom rail", sill, x, lo + .085f, .21f, ww - .13f, .11f, .083f);
+                B("cross muntin upright", cream, x, yc, .175f, .066f, wh - .14f, .089f);
+                B("cross muntin rail", cream, x, yc + .016f, .17f, ww - .15f, .072f, .096f);
+                B("sash latch", brass, x, yc - .054f, .107f, .084f, .038f, .042f);
+                B("window sill", sill, x, lo - .017f, .010f, ww + .33f, .115f, .555f);
+                B("sill nosing", cream, x, lo - .025f, -.256f, ww + .35f, .065f, .065f);
 
-        // 3D carved wooden bed (C20_bed) top-left: yaw=180 places headboard flush against north wall, footboard facing south
-        if (Asset(Props + "C20_bed"))
+                var from = new Vector3(x, yc + .19f, -.085f);
+                var to = new Vector3(x + .43f, .038f, -2.22f);
+                var up = (from - to).normalized;
+                var sheetRot = rot * Quaternion.LookRotation(Vector3.Cross(Vector3.right, up).normalized, up);
+                var shaft = Quad("window sunbeam", rayM, origin + rot * ((from + to) / 2), sheetRot,
+                    new Vector3(ww * 1.10f, Vector3.Distance(from, to), 1));
+                shaft.GetComponent<Renderer>().receiveShadows = false;
+                Quad(name == "west" ? "sun patch west" : "sun patch", patchM, P(x + .40f, .009f, -1.92f),
+                    rot * Quaternion.Euler(90, -9, 0), new Vector3(ww * 1.28f, 2.12f, 1));
+            }
+        }
+        Wall("north", new Vector3(westX, 0, northZ), 0, rw, new[] { C(3.8f, 0).x - westX, C(10.1f, 0).x - westX });
+        Wall("west", new Vector3(westX, 0, southZ), -90, rh, new[] { C(0, 4.2f).z - southZ });
+        Wall("east", new Vector3(eastX, 0, northZ), 90, rh, new float[0]);
+
+        void Pilaster(string label, float x, float z)
         {
-            Place(room, Props + "C20_bed", 0.7f, 0.85f, 2.35f, Fit.Width, 180f);
+            Box(label, cream, new Vector3(x, 1.53f, z), new Vector3(.223f, 3.06f, .235f));
+            Box("pilaster plinth", sill, new Vector3(x, .103f, z), new Vector3(.355f, .206f, .348f));
+            Box("plinth die", cream, new Vector3(x, .31f, z), new Vector3(.29f, .24f, .29f));
+            Box("plinth collar", milk, new Vector3(x, .447f, z), new Vector3(.312f, .052f, .314f));
+            Box("capital neck", milk, new Vector3(x, 2.78f, z), new Vector3(.269f, .062f, .278f));
+            Box("pilaster capital", cream, new Vector3(x, 2.895f, z), new Vector3(.325f, .17f, .32f));
+            Box("capital abacus", sill, new Vector3(x, 3.012f, z), new Vector3(.398f, .076f, .38f));
+        }
+        foreach (float x in new[] { westX, eastX }) foreach (float z in new[] { northZ, southZ }) Pilaster("corner pillar", x, z);
+        Pilaster("north pilaster", C(2.02f, 0).x, northZ - .04f);
+        Pilaster("north pilaster", C(8.50f, 0).x, northZ - .04f);
+        Pilaster("east pilaster", eastX - .035f, mid.z);
+
+        // Cutaway South entrance: keep all front doorway trim low so the hero and doorway stay 100% unobstructed from the South camera.
+        float doorX = C(5.5f, 0).x, fz = southZ - .10f, left = doorX - 1, right = doorX + 1;
+        void Dado(string label, float a, float b)
+        {
+            Box(label, panel, new Vector3((a + b) / 2, .20f, fz), new Vector3(b - a, .40f, .222f));
+            Box("cutaway coping", sill, new Vector3((a + b) / 2, .418f, fz), new Vector3(b - a + .035f, .062f, .26f));
+        }
+        Dado("wall south left", westX, left); Dado("wall south right", right, eastX);
+        foreach (float x in new[] { left, right })
+        {
+            Box("door shoe", threshold, new Vector3(x, .105f, fz), new Vector3(.26f, .21f, .31f));
+            Box("cutaway jamb stub", cream, new Vector3(x, .32f, fz), new Vector3(.20f, .24f, .25f));
+            Box("cutaway jamb cap", sill, new Vector3(x, .455f, fz), new Vector3(.27f, .055f, .29f));
+        }
+        Box("threshold stone", threshold, new Vector3(doorX, .016f, fz), new Vector3(2.04f, .064f, .45f));
+        Box("welcome step", sill, new Vector3(doorX, -.047f, fz - .345f), new Vector3(2.13f, .095f, .41f));
+        Box("door mat", M("DoorMat", 0xc59b6b), new Vector3(doorX, .036f, C(0, rh - .42f).z), new Vector3(1.66f, .019f, .72f));
+
+        var rug = Art("house_rug.png");
+        if (rug) Quad("cottage rug", Cutout("WelcomeRug", rug), new Vector3(doorX, .013f, C(0, 4.2f).z),
+            Quaternion.Euler(90, 0, 0), new Vector3(2.6f, 2.6f, 1));
+        else LingmuDressKit.Pebble(room, "cottage rug", new Vector3(doorX, .007f, C(0, 4.2f).z), new Vector3(2.5f, .019f, 2.42f), 0, M("Woven flax", 0xdec599));
+
+        if (Asset(Props + "C20_bed")) Place(room, Props + "C20_bed", .95f, .95f, 2.25f, Fit.Width, 90f);
+        else
+        {
+            var p = (C(0, 0) + C(1, 1)) / 2;
+            Box("bed frame", trim, p + Vector3.up * .2f, new Vector3(1.8f, .4f, 1.9f));
+            Box("bed sheet", M("Bed", 0xe69f8a), p + new Vector3(0,.45f,-.15f), new Vector3(1.7f,.12f,1.4f));
+            Box("pillow", M("Sheet", 0xf5ead5), (C(0, 0) + C(1, 0)) / 2 + new Vector3(0,.5f,.1f), new Vector3(1.2f,.16f,.45f));
+        }
+        float boardX = C(7, 0).x;
+        Box("decorate board backing", trim, new Vector3(boardX, 1.72f, northZ - .056f), new Vector3(1.65f, 1.35f, .092f));
+        var board = Art("house_board.png");
+        if (board) Quad("decorate board", Cutout("BoardMat", board), new Vector3(boardX, 1.74f, northZ - .108f), I, new Vector3(1.68f, 1.40f, 1));
+        else Box("decorate board", M("Cork", 0xc49d6f), new Vector3(boardX, 1.72f, northZ - .114f), new Vector3(1.47f, 1.17f, .034f));
+
+        var lamp = new GameObject("room light").AddComponent<Light>(); lamp.type = LightType.Point;
+        lamp.transform.position = mid + Vector3.up * 2.8f;
+        lamp.range = 14; lamp.intensity = 1.45f; lamp.color = new Color(1, .91f, .76f); lamp.shadows = LightShadows.Soft;
+        var (player, mover) = MakePlayer(C(5.5f, rh - 1.2f), walk);
+        var cam = MakeCamera(player, mover, 5.4f, .58f);
+        cam.clearFlags = CameraClearFlags.SolidColor; cam.backgroundColor = new Color(.24f, .18f, .14f);
+        Grading(gen); var area = new GameObject("House").AddComponent<HouseArea>(); area.walk = walk;
+        AddGame(player, sun, indoor: true); AssetDatabase.SaveAssets(); SaveScene(scene, "House");
+    }
+
+    public static void RopeBridge(Transform parent, float tx, float ty, int dir, bool broken = false)
+    {
+        var prefab = Asset(Props + (broken && Asset(Props + "C30_bridge_broken") ? "C30_bridge_broken" : "C30_bridge"));
+        var start = HomeIslandLayout.TileToWorld(tx, ty);
+        var along = dir == 1 ? Vector3.right : Vector3.forward;
+        var side = Vector3.Cross(Vector3.up, along); var rot = Quaternion.LookRotation(along);
+        var wood = LingmuDressKit.SharedMat("Bridge cedar", 0xb38a61); var rope = LingmuDressKit.SharedMat("Hemp", 0xd7bc8a);
+        const float full = 4.325f;
+        string label = broken ? "broken bridge" : "rope bridge";
+        if (prefab)
+        {
+            var g = (GameObject)PrefabUtility.InstantiatePrefab(prefab, parent); g.name = label;
+            g.transform.rotation = Quaternion.Euler(0, dir == 1 ? 0 : -90, 0) * g.transform.rotation;
+            var b = Bounds(g); float target = broken ? 1.85f : 4.35f;
+            g.transform.localScale *= target / Mathf.Max(.0001f, dir == 1 ? b.size.x : b.size.z);
+            b = Bounds(g); var mid = start + along * (broken ? .85f : 2.15f);
+            g.transform.position += new Vector3(mid.x - b.center.x, -.26f - b.min.y, mid.z - b.center.z);
         }
         else
         {
-            var bedM = M("Bed", new Color(0.92f, 0.5f, 0.45f)); var sheetM = M("Sheet", new Color(0.98f, 0.96f, 0.9f));
-            Box("bed frame", trimM, (C(0, 0) + C(1, 1)) / 2 + Vector3.up * 0.2f, new Vector3(1.8f, 0.4f, 1.9f));
-            Box("bed sheet", bedM, (C(0, 0) + C(1, 1)) / 2 + new Vector3(0, 0.45f, -0.15f), new Vector3(1.7f, 0.12f, 1.4f));
-            Box("pillow", sheetM, (C(0, 0) + C(1, 0)) / 2 + new Vector3(0, 0.5f, 0.1f), new Vector3(1.2f, 0.16f, 0.45f));
-        }
-
-        // framed walnut corkboard ("decorate board") on the room-facing -Z side of the north wall
-        Box("decorate board backing", trimM, new Vector3(C(7.0f, 0).x, 1.72f, northZ - 0.025f), new Vector3(1.58f, 1.30f, 0.04f));
-        if (boardTex)
-        {
-            var boardM = CutoutCard("BoardMat", boardTex);
-            Quad("decorate board", boardM, new Vector3(C(7.0f, 0).x, 1.74f, northZ - 0.052f), Quaternion.identity, new Vector3(1.68f, 1.40f, 1f));
-        }
-
-        var lamp = new GameObject("room light").AddComponent<Light>();
-        lamp.type = LightType.Point; lamp.transform.position = mid + Vector3.up * 2.8f;
-        lamp.range = 14; lamp.intensity = 1.45f; lamp.color = new Color(1f, 0.91f, 0.76f); lamp.shadows = LightShadows.Soft;
-
-        var (player, mover) = MakePlayer(C(5.5f, rh - 1.2f), walk);
-        var cam = MakeCamera(player, mover, 5.4f, 0.58f);
-        cam.clearFlags = CameraClearFlags.SolidColor; cam.backgroundColor = new Color(0.24f, 0.18f, 0.14f);
-        Grading(gen);
-        var area = new GameObject("House").AddComponent<HouseArea>(); area.walk = walk;
-        AddGame(player, sun, indoor: true);
-        SaveScene(scene, "House");
-    }
-
-    // ---------- 3D rope suspension bridge & modular cedar farm fence ----------
-    public static void RopeBridge(Transform parent, float tx, float ty, int dir, bool broken = false)
-    {
-        var folder = Props + (broken && Asset(Props + "C30_bridge_broken") ? "C30_bridge_broken" : "C30_bridge");
-        if (Asset(folder))
-        {
-            var start = HomeIslandLayout.TileToWorld(tx, ty);
-            var along = dir == 1 ? Vector3.right : Vector3.forward;
-            var g = (GameObject)PrefabUtility.InstantiatePrefab(Asset(folder), parent);
-            g.name = broken ? "broken bridge" : "rope bridge";
-            float yaw = dir == 1 ? 0f : -90f;   // +X -> East (0°), or +Z North (-90°)
-            g.transform.rotation = Quaternion.Euler(0, yaw, 0) * g.transform.rotation;
-            var b = Bounds(g);
-            float targetSpan = broken ? 1.85f : 4.35f;
-            float span = dir == 1 ? b.size.x : b.size.z;
-            g.transform.localScale *= targetSpan / Mathf.Max(span, 1e-4f);
-            b = Bounds(g);
-            var mid = start + along * (broken ? 0.85f : 2.15f);
-            g.transform.position += new Vector3(mid.x - b.center.x, -0.26f - b.min.y, mid.z - b.center.z);
-            return;
-        }
-        var plank = new Material(Shader.Find("Universal Render Pipeline/Lit")); plank.SetColor("_BaseColor", new Color(0.62f, 0.43f, 0.27f));
-        var rope = new Material(Shader.Find("Universal Render Pipeline/Lit")); rope.SetColor("_BaseColor", new Color(0.85f, 0.75f, 0.55f));
-        var root = new GameObject(broken ? "broken bridge" : "rope bridge").transform; root.SetParent(parent, false);
-        var st = HomeIslandLayout.TileToWorld(tx, ty);
-        var al = dir == 1 ? Vector3.right : Vector3.forward; var side = dir == 1 ? Vector3.forward : Vector3.right;
-        for (int i = 0; i < 9; i++)
-        {
-            if (broken && (i == 4 || i == 5)) continue;
-            var p = GameObject.CreatePrimitive(PrimitiveType.Cube); Object.DestroyImmediate(p.GetComponent<Collider>());
-            p.transform.SetParent(root, false);
-            float sag = Mathf.Sin(i / 8f * Mathf.PI) * 0.25f;
-            p.transform.position = st + al * (0.3f + i * 0.45f) + Vector3.down * (0.05f + sag);
-            p.transform.localScale = dir == 1 ? new Vector3(0.36f, 0.06f, 1.1f) : new Vector3(1.1f, 0.06f, 0.36f);
-            p.GetComponent<Renderer>().sharedMaterial = plank;
-        }
-        foreach (var s in new[] { -0.55f, 0.55f })
-            for (int i = 0; i < 2; i++)
+            var root = new GameObject(label).transform; root.SetParent(parent, false);
+            float Deck(float t) => -.022f - .24f * Mathf.Sin(t * Mathf.PI);
+            for (int i = 0; i <= 10; ++i)
             {
-                var post = GameObject.CreatePrimitive(PrimitiveType.Cylinder); Object.DestroyImmediate(post.GetComponent<Collider>());
-                post.transform.SetParent(root, false); post.transform.position = st + side * s + al * (i * 4.1f) + Vector3.up * 0.35f; post.transform.localScale = new Vector3(0.1f, 0.4f, 0.1f);
-                post.GetComponent<Renderer>().sharedMaterial = rope;
+                if (broken && i >= 5) break;
+                float t = i / 10f;
+                LingmuDressKit.Form(root, "bridge plank", PrimitiveType.Cube, start + along * (full * t) + Vector3.up * Deck(t),
+                    rot, new Vector3(1.14f, .077f, .395f), wood);
             }
+            foreach (float s in new[] { -.57f, .57f })
+            {
+                var prev = start + side * s + Vector3.up * .75f;
+                for (int i = 0; i <= (broken ? 4 : 10); ++i)
+                {
+                    float t = i / 10f; var foot = start + along * (full * t) + side * s + Vector3.up * Deck(t);
+                    var hand = foot + Vector3.up * .77f;
+                    if (i == 0 || i == 10) LingmuDressKit.Log(root, "bridge post", foot - Vector3.up * .14f, hand + Vector3.up * .09f, .115f, wood);
+                    if (i > 0) LingmuDressKit.Log(root, "hand rope", prev, hand, .042f, rope);
+                    if (i % 2 == 0) LingmuDressKit.Log(root, "suspender", foot, hand, .026f, rope);
+                    prev = hand;
+                }
+            }
+        }
+
+        // Sibling of the imported model: the prefab's fit scale must not scale the far abutment.
+        var landing = new GameObject("cloud bridge abutment").transform; landing.SetParent(parent, false);
+        var end = start + along * full;
+        var rock = LingmuDressKit.SharedMat("Cloud granite", 0xa9a69b);
+        var cap = LingmuDressKit.SharedMat("Dressed sandstone", 0xd6c4a4);
+        var turf = LingmuDressKit.SharedMat("Islet moss", 0x97b86e);
+        Vector3 At(float a, float y, float s) => end + along * a + Vector3.up * y + side * s;
+        float yaw = dir == 1 ? 90 : 0;
+        LingmuDressKit.Pebble(landing, "islet keel", At(1.30f,-1.38f,.08f), new Vector3(2.45f,2.64f,2.62f), yaw+9, rock);
+        LingmuDressKit.Pebble(landing, "bridgehead ledge", At(1.15f,-.48f,0), new Vector3(3.24f,.93f,2.99f), yaw, rock);
+        LingmuDressKit.Pebble(landing, "bridgehead moss", At(1.43f,-.135f,.05f), new Vector3(3.07f,.34f,2.63f), yaw-7, turf);
+        for (int j = -1; j <= 1; ++j)
+            LingmuDressKit.Form(landing, "bridge bearing stone", PrimitiveType.Cube, At(.26f,-.123f,j*.53f), rot,
+                new Vector3(.513f,.24f,.83f), cap);
+        for (int i = 0; i < 3; ++i)
+            LingmuDressKit.Form(landing, "landing timber", PrimitiveType.Cube, At(.19f + i*.25f,.006f,0), rot, new Vector3(1.25f,.083f,.231f), wood);
+        foreach (float s in new[] { -.72f, .72f })
+        {
+            LingmuDressKit.Log(landing, "tie post", At(.28f,-.14f,s), At(.28f,.63f,s), .128f, wood);
+            LingmuDressKit.Log(landing, "rope binding", At(.28f,.45f,s), At(.28f,.525f,s), .148f, rope);
+        }
+        if (broken)
+        {
+            // A matching remnant on the other side: intentional missing span, no new walkable tiles.
+            foreach (float s in new[] { -.42f, .42f })
+                LingmuDressKit.Log(landing, "broken stringer", At(-1.34f,-.17f,s), At(.30f,-.09f,s), .10f, wood);
+            for (int i = 1; i <= 4; ++i)
+                LingmuDressKit.Form(landing, "far broken plank", PrimitiveType.Cube, At(-i*.29f,-.052f-i*.012f,0),
+                    rot * Quaternion.Euler(0, i == 4 ? 8 : 0, 0), new Vector3(1.12f,.083f,.26f), wood);
+        }
+        var fogTex = Illustration(LingmuDressKit.Shared, "bridge_vapour", 192, 128, true, (u, v) =>
+        {
+            float x = (u - .5f) * 2, y = (v - .5f) * 2;
+            float n = Mathf.PerlinNoise(4 + u * 7, v * 6);
+            float a = 1 - E(.29f, .92f, x*x + y*y + .31f * (n - .5f));
+            return new Color(.94f + .06f*n, .95f + .045f*n, 1, a * (.50f + .5f*n));
+        });
+        var fog = LingmuDressKit.Transparent(LingmuDressKit.Shared, "Bridge vapour", fogTex, new Color(1,.985f,.954f,.54f));
+        for (int i = 0; i < 5; ++i)
+        {
+            float s = (i % 2 == 0 ? 1 : -1) * (.79f + i*.13f);
+            LingmuDressKit.Form(landing, "bridgehead mist", PrimitiveType.Quad, At(.65f + .31f*i, -.85f + .16f*i, s),
+                rot * Quaternion.Euler(0, i*57-38, -6+i*3), new Vector3(3.04f + .18f*i,1.35f+.12f*i,1), fog);
+        }
     }
 
     public static void Fence(Transform parent, int x, int y, int w, int h)
     {
         var root = new GameObject("expansion fence").transform; root.SetParent(parent, false);
-        var a = HomeIslandLayout.TileToWorld(x - 0.5f, y - 0.5f);
-        var b = HomeIslandLayout.TileToWorld(x + w - 0.5f, y + h - 0.5f);
-        var segAsset = Asset(Props + "C29_fence");
-        var postAsset = Asset(Props + "C29_fence_post");
-        if (segAsset)
+        var a = HomeIslandLayout.TileToWorld(x - .5f, y - .5f); var b = HomeIslandLayout.TileToWorld(x + w - .5f, y + h - .5f);
+        var corners = new[] { a, new Vector3(b.x, 0, a.z), b, new Vector3(a.x, 0, b.z) };
+        var seg = Asset(Props + "C29_fence"); var wood = seg ? null : LingmuDressKit.SharedMat("Fence cedar", 0x946b4b);
+        for (int i = 0; i < 4; ++i)
         {
-            var corners = new[] { a, new Vector3(b.x, 0, a.z), b, new Vector3(a.x, 0, b.z) };
-            for (int side = 0; side < 4; side++)
+            var p = corners[i]; var q = corners[(i + 1) % 4];
+            int n = Mathf.Max(1, Mathf.RoundToInt(Vector3.Distance(p, q))); var step = (q - p) / n;
+            float yaw = Mathf.Atan2(-step.z, step.x) * Mathf.Rad2Deg;
+            if (!seg) LingmuDressKit.Form(root, "rail", PrimitiveType.Cube, (p+q)/2 + Vector3.up*.42f, Quaternion.Euler(0,yaw,0),
+                new Vector3(Vector3.Distance(p,q)+.08f,.08f,.08f), wood);
+            for (int j = 0; j < n; ++j)
             {
-                var p0 = corners[side]; var p1 = corners[(side + 1) % 4];
-                float len = Vector3.Distance(p0, p1);
-                int n = Mathf.Max(1, Mathf.RoundToInt(len));
-                var dir = (p1 - p0) / n;
-                float yaw = Mathf.Atan2(-dir.z, dir.x) * Mathf.Rad2Deg;   // +X aligned along dir
-                for (int k = 0; k < n; k++)
+                var pos = p + step * j;
+                if (seg)
                 {
-                    var g = (GameObject)PrefabUtility.InstantiatePrefab(segAsset, root);
-                    g.transform.rotation = Quaternion.Euler(0, yaw, 0) * g.transform.rotation;
-                    var bb = Bounds(g);
-                    float scale = dir.magnitude / Mathf.Max(bb.size.x, bb.size.z, 0.9f);
-                    // C29_fence is authored at exact 1:1 metre scale (post at origin, rails spanning +X 1.0 m)
-                    g.transform.localScale *= Mathf.Clamp(dir.magnitude, 0.85f, 1.15f);
-                    bb = Bounds(g);
-                    var pos = p0 + dir * k;
-                    g.transform.position = new Vector3(pos.x, -bb.min.y, pos.z);
-                    ContactShadow.AddStatic(g, 0.75f);
+                    var g = (GameObject)PrefabUtility.InstantiatePrefab(seg, root);
+                    g.transform.rotation = Quaternion.Euler(0,yaw,0) * g.transform.rotation;
+                    g.transform.localScale *= Mathf.Clamp(step.magnitude,.85f,1.15f);
+                    var bb = Bounds(g); g.transform.position = new Vector3(pos.x, g.transform.position.y - bb.min.y, pos.z);
+                    ContactShadow.AddStatic(g,.75f);
                 }
+                else LingmuDressKit.Form(root, "post", PrimitiveType.Cube, pos + Vector3.up*.3f, I, new Vector3(.12f,.6f,.12f), wood);
             }
-            return;
         }
-        var wood = new Material(Shader.Find("Universal Render Pipeline/Lit")); wood.SetColor("_BaseColor", new Color(0.55f, 0.36f, 0.22f));
-        void Post(Vector3 p) { var g = GameObject.CreatePrimitive(PrimitiveType.Cube); Object.DestroyImmediate(g.GetComponent<Collider>()); g.transform.SetParent(root, false); g.transform.position = p + Vector3.up * 0.3f; g.transform.localScale = new Vector3(0.12f, 0.6f, 0.12f); g.GetComponent<Renderer>().sharedMaterial = wood; }
-        void Rail(Vector3 p, Vector3 q) { var g = GameObject.CreatePrimitive(PrimitiveType.Cube); Object.DestroyImmediate(g.GetComponent<Collider>()); g.transform.SetParent(root, false); g.transform.position = (p + q) / 2 + Vector3.up * 0.42f; g.transform.localScale = new Vector3(Mathf.Abs(q.x - p.x) + 0.08f, 0.08f, Mathf.Abs(q.z - p.z) + 0.08f); g.GetComponent<Renderer>().sharedMaterial = wood; }
-        var c = new[] { a, new Vector3(b.x, 0, a.z), b, new Vector3(a.x, 0, b.z) };
-        for (int i = 0; i < 4; i++) { Rail(c[i], c[(i + 1) % 4]); int n = Mathf.RoundToInt(Vector3.Distance(c[i], c[(i + 1) % 4])); for (int k = 0; k < n; k++) Post(Vector3.Lerp(c[i], c[(i + 1) % 4], k / (float)n)); }
     }
 }

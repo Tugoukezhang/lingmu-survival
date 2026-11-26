@@ -51,7 +51,8 @@ namespace Lingmu.Player
             float pt = Mathf.Lerp(pitch, Mathf.Max(minPitch, pitch - 0.1f), near), dist = distance * Mathf.Lerp(1, 0.6f, near);
             float cp = Mathf.Cos(pt), sp = Mathf.Sin(pt);
             var back = new Vector3(Mathf.Sin(yaw) * cp, sp, -Mathf.Cos(yaw) * cp);   // from the player toward the camera
-            var eye = focus + Vector3.up * lookHeight * Mathf.Lerp(1, 0.85f, near) + (target ? target.forward * 0.6f * near : Vector3.zero);
+            var side = target ? Vector3.Cross(Vector3.up, target.forward).normalized * (0.58f * near) : Vector3.zero;
+            var eye = focus + Vector3.up * lookHeight * Mathf.Lerp(1, 0.85f, near) + (target ? target.forward * 0.55f * near : Vector3.zero) + side;
             float want = dist;
             if (Physics.SphereCast(eye, 0.25f, back, out var hit, dist, groundMask, QueryTriggerInteraction.Ignore)) want = Mathf.Max(dist * 0.28f, hit.distance - 0.2f);
             k = Mathf.Lerp(k, want / dist, 1 - Mathf.Exp(-Time.deltaTime * (want / dist < k ? 12 : 3)));

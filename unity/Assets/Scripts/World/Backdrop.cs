@@ -1,262 +1,332 @@
-// What is around and below an island (the reference worlds float over a sea of clouds):
-//  - a drifting cloud sea far below, with a thinner layer of separate puffs above it moving the other way (depth)
-//  - a ring of mist hugging the island's own outline, a little below the edge, slowly drifting and breathing, so the
-//    cliffs fade into cloud (cards near the camera fade out, so swinging the camera over the edge never fills the
-//    screen with a blurry card)
-//  - low cloud cards further out; big painted cumulus clouds around the horizon and drifting across the sky, and a few
-//    far floating islands with waterfalls (GPT sheets in Resources/Sky, no fog, a little haze) — owner 11-21: clouds and
-//    sky like the Ghibli / fan-made reference videos
-// Everything is tinted by the time of day (the clouds are unlit). The sky is the skybox (Resources/Materials/SkyDay,
-// the gradient shader Lingmu/Sky).
 using System.Collections.Generic;
 using Lingmu.Rules;
 using UnityEngine;
+using UnityEngine.Rendering;
 
 namespace Lingmu.World
 {
     public class Backdrop : MonoBehaviour
     {
         public Vector3 centre;
-        public float seaHeight = -9f;
-        public float islandRadius = 22f;
+        public float seaHeight = -9f, islandRadius = 22f;
         public int seed = 3;
-        public IslandWalkMap outline;          // the island's land tiles (found in the scene when not set; expedition islands appear later)
+        public IslandWalkMap outline;
 
-        class Cloud { public Transform t; public MeshRenderer r; public float angle, radius, y, speed, phase, alpha, size, bob; public bool mist, sky; }
+        class Cloud
+        {
+            public Transform t;
+            public MeshRenderer r;
+            public Color ink;
+            public float angle, radius, y, speed, phase, width, opacity, bob, haze;
+            public bool shore, sky, hasHaze;
+        }
+
         readonly List<Cloud> clouds = new List<Cloud>();
-        readonly List<(Transform t, MeshRenderer r, float phase)> sunbeams = new List<(Transform, MeshRenderer, float)>();
-        Material seaMat, layerMat, cardMat, mistMat, sky, cumulusMat, islandMat, beamMat;
-        static Texture2D beamTex;
-        Color seaBase, layerBase, cardBase, mistBase;
-        Mesh[] quads;                          // the card textures are 2×2 sheets: one quad per picture
-        MaterialPropertyBlock mpb;
+        readonly List<(Transform t, MeshRenderer r, float phase)> beams = new List<(Transform, MeshRenderer, float)>();
+        readonly List<Object> owned = new List<Object>();
+        static readonly int Base = Shader.PropertyToID("_BaseColor"), Map = Shader.PropertyToID("_BaseMap"), Haze = Shader.PropertyToID("_Haze");
+        Material sea, layer, card, mist, ridge, sky, oldSky;
+        Color seaInk, layerInk;
+        float initialTurn;
+        Transform root;
+        Mesh[] quads;
+        MaterialPropertyBlock block;
         bool mistBuilt;
         Vector3 mistCentre;
-        float skyTurn;
-        static readonly int BaseColor = Shader.PropertyToID("_BaseColor"), BaseMap = Shader.PropertyToID("_BaseMap");
+
+        static float E(float lo, float hi, float x)
+        {
+            float t = Mathf.InverseLerp(lo, hi, x); return t * t * (3 - 2 * t);
+        }
+        T Own<T>(T o) where T : Object { o.hideFlags = HideFlags.DontSave; owned.Add(o); return o; }
+        Material Template(string key)
+        {
+            var m = Resources.Load<Material>("Materials/" + key);
+            return m ? Own(new Material(m)) : null;
+        }
+        Material Soft(Texture tex)
+        {
+            var m = Own(new Material(Shader.Find("Universal Render Pipeline/Unlit")));
+            m.SetTexture(Map, tex); m.SetColor(Base, Color.white);
+            m.SetFloat("_Surface", 1); m.SetFloat("_Blend", 0); m.SetFloat("_ZWrite", 0);
+            m.SetFloat("_SrcBlend", (float)BlendMode.SrcAlpha); m.SetFloat("_DstBlend", (float)BlendMode.OneMinusSrcAlpha);
+            m.SetFloat("_Cull", (float)CullMode.Off); m.EnableKeyword("_SURFACE_TYPE_TRANSPARENT");
+            m.SetOverrideTag("RenderType", "Transparent"); m.renderQueue = 3000;
+            return m;
+        }
+        static void Unshadow(Renderer r) { r.receiveShadows = false; r.shadowCastingMode = ShadowCastingMode.Off; }
+
+        Texture2D Picture(string label, int w, int h, System.Func<float, float, Color> paint, bool repeat = false)
+        {
+            var pix = new Color32[w * h];
+            for (int y = 0; y < h; ++y) for (int x = 0; x < w; ++x)
+                pix[y * w + x] = paint((x + .5f) / w, (y + .5f) / h);
+            var tex = Own(new Texture2D(w, h, TextureFormat.RGBA32, true));
+            tex.name = label; tex.wrapModeU = repeat ? TextureWrapMode.Repeat : TextureWrapMode.Clamp;
+            tex.wrapModeV = TextureWrapMode.Clamp; tex.SetPixels32(pix); tex.Apply(true, true); return tex;
+        }
 
         void Start()
         {
-            mpb = new MaterialPropertyBlock();
-            quads = new Mesh[4]; for (int k = 0; k < 4; k++) quads[k] = Quad(k);
-            var seaTpl = Resources.Load<Material>("Materials/CloudSea");
-            var layerTpl = Resources.Load<Material>("Materials/CloudLayer");
-            var cardTpl = Resources.Load<Material>("Materials/CloudCard");
-            var mistTpl = Resources.Load<Material>("Materials/MistCard");
-            if (mistTpl) { mistMat = new Material(mistTpl); mistBase = mistMat.GetColor(BaseColor); }
-            if (seaTpl) { seaMat = new Material(seaTpl); seaBase = seaMat.GetColor(BaseColor); Plane("cloud sea", seaHeight, seaMat); }
-            if (layerTpl) { layerMat = new Material(layerTpl); layerBase = layerMat.GetColor(BaseColor); Plane("cloud layer", seaHeight + 2.4f, layerMat); }
-            if (cardTpl)
+            root = new GameObject("cloud banks").transform; root.SetParent(transform, false);
+            block = new MaterialPropertyBlock();
+            quads = new Mesh[5];
+            for (int k = 0; k < quads.Length; ++k) quads[k] = MakeQuad(k);
+            sea = Template("CloudSea"); layer = Template("CloudLayer");
+            card = Template("CloudCard"); mist = Template("MistCard");
+            if (!card)
             {
-                cardMat = new Material(cardTpl); cardBase = cardMat.GetColor(BaseColor);
-                var rnd = new System.Random(seed);
-                float R() => (float)rnd.NextDouble();
-                for (int i = 0; i < 26; i++) Add(R() * 360, islandRadius + 10 + R() * 90, seaHeight + 1 + R() * 5, 14 + R() * 22, 0.25f + R() * 0.5f, R(), 1, false);   // low, further out
+                var atlas = Picture("pearl cloud atlas", 256, 256, (u, v) =>
+                {
+                    float x = Mathf.Repeat(u * 2, 1) * 2 - 1, y = Mathf.Repeat(v * 2, 1) * 2 - 1;
+                    float n = Mathf.PerlinNoise(u * 21, v * 21);
+                    float d = x * x + (y + .12f * Mathf.Cos(7 * x)) * (y + .12f * Mathf.Cos(7 * x)) * 1.7f;
+                    var c = Color.Lerp(new Color(.78f, .83f, .91f), new Color(1, .97f, .87f), E(-.6f, .5f, y + n * .35f));
+                    c.a = 1 - E(.40f, .91f, d + .21f * (n - .5f)); return c;
+                });
+                card = Soft(atlas);
             }
-            var skyTpl = Resources.Load<Material>("Materials/SkyCard");
-            var cumulus = Resources.Load<Texture2D>("Sky/cumulus_sheet");
-            var isles = Resources.Load<Texture2D>("Sky/islands_sheet");
-            if (skyTpl && cumulus)
+            if (!mist) mist = card;
+            if (sea) { seaInk = sea.GetColor(Base); Plane("cloud sea", seaHeight, sea); }
+            if (layer) { layerInk = layer.GetColor(Base); Plane("cloud layer", seaHeight + 2.4f, layer); }
+
+            var cumTex = Resources.Load<Texture2D>("Sky/cumulus_sheet");
+            var isleTex = Resources.Load<Texture2D>("Sky/islands_sheet");
+            Material Sheet(Texture2D tex)
             {
-                cumulusMat = new Material(skyTpl); cumulusMat.SetTexture(BaseMap, cumulus);
-                var rnd = new System.Random(seed * 13 + 1);
-                float R() => (float)rnd.NextDouble();
-                for (int i = 0; i < 9; i++) AddSky(cumulusMat, i * 40 + R() * 25, 120 + R() * 60, 14 + R() * 22, 46 + R() * 30, 0.35f + R() * 0.4f, 0.12f);   // drifting across the sky
-                for (int i = 0; i < 12; i++) AddSky(cumulusMat, i * 30 + R() * 20, 240 + R() * 90, -4 + R() * 30, 95 + R() * 70, 0.08f + R() * 0.1f, 0.3f);    // big ones framing the horizon
+                if (!tex) return null;
+                var m = Template("SkyCard"); if (!m) return Soft(tex);
+                m.SetTexture(Map, tex); return m;
             }
-            if (skyTpl && isles)
+            var cumulus = Sheet(cumTex); var isles = Sheet(isleTex);
+            var rnd = new System.Random(seed ^ 27011);
+            float R() => (float)rnd.NextDouble();
+
+            BuildRidge();
+            // A continuous underlying swell, then three interleaved banks in front of it.
+            // Equal angular spacing and a common drift per course preserve coverage as time advances.
+            for (int tier = 0; tier < 3; ++tier)
             {
-                islandMat = new Material(skyTpl); islandMat.SetTexture(BaseMap, isles); islandMat.SetFloat("_Haze", 0.32f);
-                var rnd = new System.Random(seed * 29 + 5);
-                float R() => (float)rnd.NextDouble();
-                for (int i = 0; i < 5; i++) { var c = AddSky(islandMat, 30 + i * 72 + R() * 30, 125 + R() * 70, -8 + R() * 16, 26 + R() * 16, 0.04f + R() * 0.05f, 0); c.bob = 0.6f; }
+                int count = tier == 0 ? 18 : tier == 1 ? 22 : 24;
+                for (int i = 0; i < count; ++i)
+                {
+                    float angle = (i + tier * .39f + .36f * R()) * 360 / count;
+                    float r = tier == 0 ? 55 + R() * 34 : tier == 1 ? 94 + R() * 43 : 143 + R() * 32;
+                    float y = tier == 0 ? -13 + 4 * R() : tier == 1 ? -9 + 4.7f * R() : -5.7f + 3.7f * R();
+                    float width = r * 2 * Mathf.PI / count * (1.63f + .33f * R());
+                    bool painted = tier == 2 && cumulus && i % 3 != 1;
+                    Add("rolling cloud bank", painted ? cumulus : card, angle, r, y, width, width * (.38f + .13f * R()),
+                        .08f + tier * .035f, R(), painted ? 1 : .92f, .7f + R(), false, painted, .16f);
+                }
             }
-            var mc = Camera.main;
-            if (mc && mc.farClipPlane < 600f) mc.farClipPlane = 600f;     // sky clouds sit out to ~350 m: never slice them with a 300 m far plane
-            sky = RenderSettings.skybox;
-            if (sky && sky.HasProperty("_Rotation")) skyTurn = sky.GetFloat("_Rotation");
+            for (int i = 0; i < 17; ++i)
+                Add("cloud", card, (i + R() * .7f) * 360 / 17, islandRadius + 9 + R() * 30,
+                    seaHeight + .5f + R() * 4, 18 + R() * 15, 8 + R() * 7, .24f, R(), .85f, .44f, false, false, 0);
+            for (int i = 0; i < 21; ++i)
+            {
+                bool far = i >= 9;
+                float w = far ? 96 + R() * 63 : 41 + R() * 26;
+                Add("sky card", cumulus ? cumulus : card, far ? (i - 9 + .42f * R()) * 30 : (i + .48f * R()) * 40,
+                    far ? 234 + 89 * R() : 128 + 52 * R(), far ? 1 + R() * 27 : 20 + R() * 24,
+                    w, w * (far ? .82f : .91f), far ? .083f : .32f, R(), 1, .45f, false, true, far ? .34f : .14f);
+            }
+            if (isles)
+            {
+                for (int tier = 0; tier < 3; ++tier)
+                {
+                    int n = 4 + tier;
+                    for (int i = 0; i < n; ++i)
+                    {
+                        float w = 19 + tier * 7 + R() * 11;
+                        Add("distant floating island", isles, (i + R() * .32f) * 360 / n + tier * 39,
+                            100 + tier * 66 + R() * 39, -4 + tier * 6 + R() * (11 + 3 * tier),
+                            w, w, .034f + tier * .009f, R(), 1, .46f + R() * .42f, false, true, .18f + tier * .14f);
+                    }
+                }
+            }
+            var cam = Camera.main; if (cam) cam.farClipPlane = Mathf.Max(600, cam.farClipPlane);
+            oldSky = RenderSettings.skybox;
+            if (oldSky && oldSky.HasProperty("_Rotation"))
+            {
+                sky = Own(new Material(oldSky)); initialTurn = sky.GetFloat("_Rotation"); RenderSettings.skybox = sky;
+            }
             BuildSunbeams();
+        }
+
+        void Plane(string label, float y, Material mat)
+        {
+            var go = GameObject.CreatePrimitive(PrimitiveType.Plane); go.name = label;
+            Destroy(go.GetComponent<Collider>()); go.transform.SetParent(root, false);
+            go.transform.position = new Vector3(centre.x, y, centre.z); go.transform.localScale = new Vector3(135, 1, 135);
+            var r = go.GetComponent<Renderer>(); r.sharedMaterial = mat; Unshadow(r);
+        }
+
+        // A radial mesh, not a vertical cylinder. From above one sees its sloping sunward shoulder;
+        // at player height its irregular crest closes the slit between the plane and the cumulus cards.
+        void BuildRidge()
+        {
+            var tex = Picture("cloud shelf wash", 192, 96, (u, v) =>
+            {
+                float a = 2 * Mathf.PI * u;
+                float noise = Mathf.PerlinNoise(12 + 2.4f * Mathf.Cos(a), 8 + 2.4f * Mathf.Sin(a) + v * 4);
+                var c = Color.Lerp(new Color(.76f, .81f, .89f), new Color(.997f, .955f, .856f),
+                    E(.12f, .88f, .47f * noise + .58f * Mathf.Sin(Mathf.PI * v)));
+                c.a = .93f * E(0, .18f, v) * (1 - E(.79f, 1, v)); return c;
+            }, true);
+            ridge = Soft(tex); ridge.renderQueue = 2998;
+            float[] radius = { 55, 74, 97, 121, 146, 175 };
+            float[] level = { -12.9f, -10.5f, -7.2f, -3.5f, -5.9f, -11.4f };
+            const int n = 112;
+            var verts = new List<Vector3>(); var uv = new List<Vector2>(); var tri = new List<int>();
+            for (int j = 0; j < radius.Length; ++j) for (int i = 0; i <= n; ++i)
+            {
+                float a = i * 2 * Mathf.PI / n;
+                float swell = .68f * Mathf.Sin(7 * a + seed % 19 + j * .42f) + .32f * Mathf.Sin(13 * a - j * .51f);
+                float r = radius[j] + 2.4f * swell;
+                verts.Add(new Vector3(Mathf.Cos(a) * r, Mathf.Clamp(level[j] + 1.45f * swell, -13, -2), Mathf.Sin(a) * r));
+                uv.Add(new Vector2(7f * i / n, j / (radius.Length - 1f)));
+                if (j == 0 || i == 0) continue;
+                int d = verts.Count - 1, c = d - 1, b = d - n - 1, p = b - 1;
+                tri.Add(p); tri.Add(b); tri.Add(c); tri.Add(b); tri.Add(d); tri.Add(c);
+            }
+            var mesh = Own(new Mesh { name = "rolling cloud shelf" });
+            mesh.SetVertices(verts); mesh.SetUVs(0, uv); mesh.SetTriangles(tri, 0); mesh.RecalculateBounds();
+            var go = new GameObject("cloud shelf"); go.transform.SetParent(root, false); go.transform.position = centre;
+            go.AddComponent<MeshFilter>().sharedMesh = mesh;
+            var mr = go.AddComponent<MeshRenderer>(); mr.sharedMaterial = ridge; Unshadow(mr);
+        }
+
+        Mesh MakeQuad(int k)
+        {
+            var m = Own(new Mesh { name = "cloud card " + k });
+            float s = k == 4 ? 1 : .5f, u = k == 4 ? 0 : k % 2 * .5f, v = k < 2 ? .5f : 0;
+            const float pad = .001f;
+            m.vertices = new[] { new Vector3(-.5f,-.5f,0), new Vector3(.5f,-.5f,0), new Vector3(.5f,.5f,0), new Vector3(-.5f,.5f,0) };
+            m.uv = new[] { new Vector2(u+pad,v+pad), new Vector2(u+s-pad,v+pad), new Vector2(u+s-pad,v+s-pad), new Vector2(u+pad,v+s-pad) };
+            m.triangles = new[] { 0, 2, 1, 0, 3, 2 }; m.RecalculateBounds(); return m;
+        }
+
+        void Add(string label, Material mat, float angle, float radius, float y, float width, float height,
+            float speed, float phase, float opacity, float bob, bool shore, bool skyCard, float haze)
+        {
+            var go = new GameObject(label); go.transform.SetParent(root, false);
+            go.AddComponent<MeshFilter>().sharedMesh = quads[clouds.Count % 4];
+            var r = go.AddComponent<MeshRenderer>(); r.sharedMaterial = mat; Unshadow(r);
+            go.transform.localScale = new Vector3(width, height, 1);
+            clouds.Add(new Cloud { t = go.transform, r = r, angle = angle, radius = radius, y = y, width = width,
+                speed = speed, phase = phase * 6.28318f, opacity = opacity, bob = bob, shore = shore, sky = skyCard,
+                haze = haze, hasHaze = mat.HasProperty(Haze), ink = mat.HasProperty(Base) ? mat.GetColor(Base) : Color.white });
+        }
+
+        void BuildMist()
+        {
+            if (!outline) outline = FindAnyObjectByType<IslandWalkMap>();
+            if (!outline || outline.Cols == 0) return;
+            var edge = new List<Vector3>();
+            for (int y = 0; y < outline.Rows; ++y) for (int x = 0; x < outline.Cols; ++x)
+                if (outline.IsLand(x, y) && (!outline.IsLand(x - 1, y) || !outline.IsLand(x + 1, y) ||
+                    !outline.IsLand(x, y - 1) || !outline.IsLand(x, y + 1))) edge.Add(HomeIslandLayout.TileToWorld(x, y));
+            if (edge.Count == 0) return;
+            mistBuilt = true; mistCentre = Vector3.zero;
+            foreach (var e in edge) mistCentre += e;
+            mistCentre /= edge.Count; mistCentre.y = 0;
+            float Angle(Vector3 p) => Mathf.Atan2(p.z - mistCentre.z, p.x - mistCentre.x);
+            edge.Sort((a, b) => Angle(a).CompareTo(Angle(b)));
+            var rnd = new System.Random(seed * 7 + edge.Count);
+            float R() => (float)rnd.NextDouble();
+            int count = Mathf.Clamp(edge.Count * 2 / 3 + 14, 40, 100);
+            for (int i = 0; i < count; ++i)
+            {
+                var e = edge[Mathf.Min(edge.Count - 1, (int)((i + R()) * edge.Count / count))];
+                bool high = i % 3 == 0;
+                float width = high ? 5.5f + 5 * R() : 9 + 7 * R();
+                Add("mist", mist, Angle(e) * Mathf.Rad2Deg, (e - mistCentre).magnitude + (high ? 2 : 3.7f) + R() * 2,
+                    high ? -1.65f + R() : -4.6f + 2.1f * R(), width, width * (high ? .43f : .59f),
+                    .25f + .2f * R(), R(), high ? .58f : .84f, .28f + R() * .23f, true, false, 0);
+            }
         }
 
         void BuildSunbeams()
         {
-            var addTpl = Resources.Load<Material>("Materials/FxAdd");
-            if (!addTpl) return;
-            if (!beamTex)
-            {
-                const int w = 64, h = 128;
-                beamTex = new Texture2D(w, h, TextureFormat.RGBA32, false) { wrapMode = TextureWrapMode.Clamp, name = "sunbeam" };
-                var px = new Color32[w * h];
-                for (int y = 0; y < h; y++)
-                    for (int x = 0; x < w; x++)
-                    {
-                        float ux = (x + 0.5f) / w * 2 - 1;
-                        float uy = (y + 0.5f) / h;
-                        float ax = Mathf.Exp(-ux * ux * 3.8f);
-                        float ay = Mathf.SmoothStep(0f, 0.28f, uy) * Mathf.SmoothStep(1f, 0.35f, uy);
-                        px[y * w + x] = new Color(1f, 0.94f, 0.78f, ax * ay);
-                    }
-                beamTex.SetPixels32(px); beamTex.Apply();
-            }
-            beamMat = new Material(addTpl); beamMat.SetTexture(BaseMap, beamTex);
-            var q = GameObject.CreatePrimitive(PrimitiveType.Quad); var qMesh = q.GetComponent<MeshFilter>().sharedMesh; Destroy(q);
+            var mat = Template("FxAdd"); if (!mat) return;
+            mat.SetTexture(Map, Picture("sunbeam", 64, 128, (u, v) =>
+                new Color(1, .94f, .79f, Mathf.Exp(-20 * (u - .5f) * (u - .5f)) * E(0, .3f, v) * (1 - E(.43f, 1, v)))));
             var rnd = new System.Random(seed * 41 + 3);
-            for (int i = 0; i < 5; i++)
-            {
-                var go = new GameObject("sunbeam"); go.transform.SetParent(transform, false);
-                go.AddComponent<MeshFilter>().sharedMesh = qMesh;
-                var r = go.AddComponent<MeshRenderer>(); r.sharedMaterial = beamMat; r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off; r.receiveShadows = false;
-                float ang = (-40f + i * 24f + (float)rnd.NextDouble() * 10f) * Mathf.Deg2Rad;
-                float rad = islandRadius * (0.45f + (float)rnd.NextDouble() * 0.65f);
-                go.transform.position = centre + new Vector3(Mathf.Sin(ang) * rad, 8.5f + (float)rnd.NextDouble() * 3f, Mathf.Cos(ang) * rad);
-                go.transform.localScale = new Vector3(4.5f + (float)rnd.NextDouble() * 3.5f, 22f + (float)rnd.NextDouble() * 6f, 1f);
-                sunbeams.Add((go.transform, r, (float)rnd.NextDouble() * 6.28f));
-            }
-        }
-
-        void Plane(string name, float y, Material m)
-        {
-            var g = GameObject.CreatePrimitive(PrimitiveType.Plane); g.name = name; Destroy(g.GetComponent<Collider>());
-            g.transform.SetParent(transform, false);
-            g.transform.position = new Vector3(centre.x, y, centre.z); g.transform.localScale = new Vector3(135, 1, 135);   // 1350 m across
-            var r = g.GetComponent<Renderer>(); r.sharedMaterial = m; r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off; r.receiveShadows = false;
-        }
-
-        Cloud Add(float angleDeg, float radius, float y, float size, float speed, float phase, float alpha, bool mist)
-        {
-            var go = new GameObject(mist ? "mist" : "cloud"); go.transform.SetParent(transform, false);
-            go.AddComponent<MeshFilter>().sharedMesh = quads[clouds.Count % 4];
-            var r = go.AddComponent<MeshRenderer>(); r.sharedMaterial = mist && mistMat ? mistMat : cardMat; r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off; r.receiveShadows = false;
-            go.transform.localScale = new Vector3(size, size / 1.5f, 1);     // the pictures are 3:2
-            var c = new Cloud { t = go.transform, r = r, angle = angleDeg, radius = radius, y = y, speed = speed, phase = phase * 6.28f, alpha = alpha, size = size, mist = mist };
-            clouds.Add(c);
-            return c;
-        }
-
-        // a big picture card in the sky (square pictures of a 2×2 sheet), no fog
-        Cloud AddSky(Material m, float angleDeg, float radius, float y, float size, float speed, float haze)
-        {
-            var go = new GameObject("sky card"); go.transform.SetParent(transform, false);
-            go.AddComponent<MeshFilter>().sharedMesh = quads[clouds.Count % 4];
-            var r = go.AddComponent<MeshRenderer>(); r.sharedMaterial = m; r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off; r.receiveShadows = false;
-            go.transform.localScale = new Vector3(size, size, 1);
-            var c = new Cloud { t = go.transform, r = r, angle = angleDeg, radius = radius, y = y, speed = speed, phase = (angleDeg % 7) * 0.9f, alpha = 1, size = size, sky = true };
-            clouds.Add(c);
-            return c;
-        }
-
-        // the mist ring: cards just outside the island's outline, a little below its edge
-        void BuildMist()
-        {
-            if (!outline) outline = FindAnyObjectByType<IslandWalkMap>();
-            if (!outline || outline.Cols == 0 || !cardMat) return;
-            mistBuilt = true;
-            var edge = new List<Vector3>();
-            for (int y = 0; y < outline.Rows; y++)
-                for (int x = 0; x < outline.Cols; x++)
-                    if (outline.IsLand(x, y) && (!outline.IsLand(x + 1, y) || !outline.IsLand(x - 1, y) || !outline.IsLand(x, y + 1) || !outline.IsLand(x, y - 1)))
-                        edge.Add(HomeIslandLayout.TileToWorld(x, y));
-            if (edge.Count == 0) return;
-            var c0 = Vector3.zero; foreach (var e in edge) c0 += e; c0 /= edge.Count;
-            mistCentre = new Vector3(c0.x, 0, c0.z);
-            var rnd = new System.Random(seed * 7 + edge.Count);
             float R() => (float)rnd.NextDouble();
-            int n = Mathf.Clamp(edge.Count * 2 / 3, 30, 95);
-            for (int i = 0; i < n; i++)
+            for (int i = 0; i < 5; ++i)
             {
-                var d = edge[rnd.Next(edge.Count)] - mistCentre; d.y = 0;
-                bool high = i % 3 == 0;                 // a third of them rise to the edge itself, the rest hide the cliffs' feet
-                Add(Mathf.Atan2(d.z, d.x) * Mathf.Rad2Deg, d.magnitude + (high ? 1.5f : 2.5f) + R() * 4f, high ? -1.2f + R() * 1.4f : -3f + R() * 2f,
-                    high ? 6 + R() * 6 : 8 + R() * 8, 0.6f + R() * 0.9f, R(), high ? 0.55f + R() * 0.25f : 0.7f + R() * 0.25f, true);
+                var go = new GameObject("sunbeam"); go.transform.SetParent(root, false);
+                go.AddComponent<MeshFilter>().sharedMesh = quads[4];
+                var r = go.AddComponent<MeshRenderer>(); r.sharedMaterial = mat; Unshadow(r);
+                float a = (-40 + i * 24 + R() * 10) * Mathf.Deg2Rad, rad = islandRadius * (.45f + R() * .65f);
+                go.transform.position = centre + new Vector3(Mathf.Sin(a) * rad, 9 + R() * 3, Mathf.Cos(a) * rad);
+                go.transform.localScale = new Vector3(4.5f + R() * 3.5f, 22 + R() * 6, 1);
+                beams.Add((go.transform, r, R() * 6.28f));
             }
-        }
-
-        static Mesh Quad(int k)
-        {
-            var m = new Mesh { name = "cloud card " + k };
-            float u0 = (k % 2) * 0.5f, v0 = (k < 2 ? 0.5f : 0), u1 = u0 + 0.5f, v1 = v0 + 0.5f;    // picture k of the 2×2 sheet (row by row from the top)
-            m.SetVertices(new List<Vector3> { new Vector3(-0.5f, -0.5f, 0), new Vector3(0.5f, -0.5f, 0), new Vector3(0.5f, 0.5f, 0), new Vector3(-0.5f, 0.5f, 0) });
-            m.SetUVs(0, new List<Vector2> { new Vector2(u0, v0), new Vector2(u1, v0), new Vector2(u1, v1), new Vector2(u0, v1) });
-            m.SetTriangles(new[] { 0, 2, 1, 0, 3, 2 }, 0); m.RecalculateBounds();
-            return m;
         }
 
         void LateUpdate()
         {
+            if (!root) return;
             if (!mistBuilt) BuildMist();
             float t = Time.time;
-            if (seaMat) seaMat.SetTextureOffset(BaseMap, new Vector2(t * 0.0016f, t * 0.0009f));
-            if (layerMat) layerMat.SetTextureOffset(BaseMap, new Vector2(-t * 0.0026f, t * 0.0011f));
-            if (sky && sky.HasProperty("_Rotation")) sky.SetFloat("_Rotation", skyTurn + t * 0.25f);   // the whole sky drifts: a full turn in 24 minutes
-
-            // time-of-day tint (dusk warm, night deep blue)
-            var tint = Color.white;
-            var s = Game.GameSession.I;
-            if (s != null && s.S != null)
+            if (sea) sea.SetTextureOffset(Map, new Vector2(t * .0016f, t * .0009f));
+            if (layer) layer.SetTextureOffset(Map, new Vector2(-t * .0026f, t * .0011f));
+            if (sky) sky.SetFloat("_Rotation", initialTurn + t * .25f);
+            var tint = Color.white; float strength = .085f;
+            var beamInk = new Color(1, .93f, .75f);
+            var session = Game.GameSession.I;
+            if (session != null && session.S != null)
             {
-                var (rgb, dark) = GameTime.TintAt(s.S.clock);
+                var (rgb, dark) = GameTime.TintAt(session.S.clock);
                 var c = new Color(((rgb >> 16) & 255) / 255f, ((rgb >> 8) & 255) / 255f, (rgb & 255) / 255f);
-                float k = Mathf.Clamp01((float)dark * 1.35f);
-                tint = Color.Lerp(Color.white, c, 0.8f) * Mathf.Lerp(1, 0.45f, k);
+                tint = Color.Lerp(Color.white, c, .8f) * Mathf.Lerp(1, .45f, Mathf.Clamp01((float)dark * 1.35f));
+                float hr = session.S.clock / 60f;
+                float morn = E(5.8f, 6.8f, hr) * (1 - E(8.2f, 10.2f, hr));
+                float dusk = E(16, 17.4f, hr) * (1 - E(18.8f, 19.6f, hr));
+                strength = Mathf.Max(morn * .11f, dusk * .14f);
+                if (dusk > morn) beamInk = new Color(1, .79f, .56f);
             }
-            if (seaMat) seaMat.SetColor(BaseColor, seaBase * tint);
-            if (layerMat) { var c2 = layerBase * tint; c2.a = layerBase.a; layerMat.SetColor(BaseColor, c2); }
-
-            var cam = Camera.main;
-            var cp = cam ? cam.transform.position : Vector3.zero;
+            tint.a = 1;
+            if (sea) sea.SetColor(Base, seaInk * tint);
+            if (layer) layer.SetColor(Base, layerInk * tint);
+            if (ridge) ridge.SetColor(Base, tint);
+            var cam = Camera.main; var cp = cam ? cam.transform.position : centre;
             foreach (var c in clouds)
             {
-                // drift round the island (mist slowly, sky clouds a bit faster); mist rises and sinks a little and breathes
-                c.angle += c.speed * Time.deltaTime * (c.mist ? 0.6f : 1f);
-                var mid = c.mist ? mistCentre : centre;
-                float a = c.angle * Mathf.Deg2Rad;
-                float bob = c.mist ? Mathf.Sin(t * 0.35f + c.phase) * 0.35f : c.bob > 0 ? Mathf.Sin(t * 0.2f + c.phase) * c.bob : 0;
-                c.t.position = mid + new Vector3(Mathf.Cos(a) * c.radius, c.y + bob, Mathf.Sin(a) * c.radius);
-                if (cam) { var d = c.t.position - cp; d.y = 0; if (d.sqrMagnitude > 0.01f) c.t.rotation = Quaternion.LookRotation(d); }
-                float breathe = c.mist ? 0.85f + 0.15f * Mathf.Sin(t * 0.5f + c.phase * 1.7f) : 1;
-                if (c.sky)
-                {
-                    var sc = Color.Lerp(Color.white, tint, 0.85f); sc.a = 1;
-                    mpb.SetColor(BaseColor, sc); c.r.SetPropertyBlock(mpb);
-                    continue;
-                }
-                float near = cam ? Mathf.SmoothStep(0, 1, (Vector3.Distance(c.t.position, cp) - c.size * 0.35f) / (c.size * 0.6f)) : 1;
-                var bas = c.mist && mistMat ? mistBase : cardBase;
-                var col = bas * tint; col.a = bas.a * c.alpha * breathe * near;
-                mpb.SetColor(BaseColor, col);
-                c.r.SetPropertyBlock(mpb);
-                c.r.enabled = col.a > 0.01f;
+                // Shore wisps oscillate at their assigned edge; they never orbit off a peninsula and into a house.
+                float a = (c.angle + (c.shore ? 1.35f * Mathf.Sin(t * c.speed + c.phase) : t * c.speed)) * Mathf.Deg2Rad;
+                var p = (c.shore ? mistCentre : centre) + new Vector3(Mathf.Cos(a) * c.radius,
+                    c.y + c.bob * Mathf.Sin(t * (c.shore ? .31f : .16f) + c.phase), Mathf.Sin(a) * c.radius);
+                c.t.position = p;
+                var delta = p - cp; float range = delta.magnitude; delta.y = 0;
+                if (cam && delta.sqrMagnitude > .001f) c.t.rotation = Quaternion.LookRotation(delta);
+                var ink = c.ink * (c.sky ? Color.Lerp(Color.white, tint, .87f) : tint);
+                ink.a *= c.opacity * (c.shore ? .89f + .11f * Mathf.Sin(t * .42f + c.phase) : 1);
+                if (!c.sky && cam) ink.a *= E(c.width * .33f, c.width * .94f, range);
+                c.r.enabled = ink.a > .009f;
+                if (!c.r.enabled) continue;
+                block.Clear(); block.SetColor(Base, ink); if (c.hasHaze) block.SetFloat(Haze, c.haze);
+                c.r.SetPropertyBlock(block);
             }
-
-            // golden morning & warm dusk sunbeams slanting across the island
-            if (sunbeams.Count > 0)
+            foreach (var (bt, br, ph) in beams)
             {
-                float beamStr = 0.09f;   // gentle morning glow on the title island
-                Color beamCol = new Color(1f, 0.93f, 0.74f, 1f);
-                if (s != null && s.S != null)
-                {
-                    float hr = s.S.clock / 60f;
-                    float morn = Mathf.SmoothStep(5.8f, 6.8f, hr) * (1f - Mathf.SmoothStep(8.2f, 10.2f, hr));
-                    float dusk = Mathf.SmoothStep(16.0f, 17.4f, hr) * (1f - Mathf.SmoothStep(18.8f, 19.6f, hr));
-                    beamStr = Mathf.Max(morn * 0.11f, dusk * 0.14f);
-                    if (dusk > morn) beamCol = new Color(1f, 0.78f, 0.52f, 1f);
-                }
-                foreach (var (bt, br, ph) in sunbeams)
-                {
-                    if (beamStr < 0.004f) { br.enabled = false; continue; }
-                    if (cam)
-                    {
-                        var d = bt.position - cp; d.y = 0;
-                        if (d.sqrMagnitude > 0.01f) bt.rotation = Quaternion.LookRotation(d) * Quaternion.Euler(0, 0, -24f);
-                    }
-                    float near = cam ? Mathf.SmoothStep(6f, 18f, Vector3.Distance(bt.position, cp)) : 1f;
-                    float pulse = 0.8f + 0.2f * Mathf.Sin(t * 0.45f + ph);
-                    var bc = beamCol; bc.a = beamStr * pulse * near;
-                    mpb.SetColor(BaseColor, bc);
-                    br.SetPropertyBlock(mpb);
-                    br.enabled = bc.a > 0.004f;
-                }
+                var d = bt.position - cp; float near = E(6, 18, d.magnitude); d.y = 0;
+                if (cam && d.sqrMagnitude > .001f) bt.rotation = Quaternion.LookRotation(d) * Quaternion.Euler(0, 0, -24);
+                beamInk.a = strength * near * (.84f + .16f * Mathf.Sin(t * .45f + ph));
+                br.enabled = beamInk.a > .004f;
+                if (br.enabled) { block.Clear(); block.SetColor(Base, beamInk); br.SetPropertyBlock(block); }
             }
+        }
+
+        void OnDisable() { if (root) root.gameObject.SetActive(false); }
+        void OnEnable() { if (root) root.gameObject.SetActive(true); }
+        void OnDestroy()
+        {
+            if (sky && RenderSettings.skybox == sky) RenderSettings.skybox = oldSky;
+            void Drop(Object o) { if (!o) return; if (Application.isPlaying) Destroy(o); else DestroyImmediate(o); }
+            if (root) Drop(root.gameObject);
+            foreach (var o in owned) Drop(o);
         }
     }
 }

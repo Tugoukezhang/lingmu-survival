@@ -50,7 +50,7 @@ namespace Lingmu.Game
         void Awake()
         {
             (bridgeTile, northTile) = Bridges();
-            spots.Add(new Spot { kind = "home", verb = "回家", label = "吊桥 · 回家园（10 分钟）", pos = HomeIslandLayout.TileToWorld(bridgeTile.x, bridgeTile.y) });
+            spots.Add(new Spot { kind = "home", verb = "回家", label = "吊桥 · 过桥回家", pos = HomeIslandLayout.TileToWorld(bridgeTile.x + 0.25f, bridgeTile.y) });
             foreach (var h in Houses)
             {
                 var n = GameData.Npcs[h.npc];

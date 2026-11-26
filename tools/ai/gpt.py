@@ -40,12 +40,27 @@ def data_url(p): return f'data:{mimetypes.guess_type(p)[0] or "image/png"};base6
 
 def review(prompt, images):
     content = [{'type': 'input_text', 'text': prompt}] + [{'type': 'input_image', 'image_url': data_url(p)} for p in images]
-    r = post_json('/v1/responses', {'model': CHAT_MODEL, 'input': [{'role': 'user', 'content': content}]})
-    out = []
-    for item in r.get('output', []):
-        for c in item.get('content', []) or []:
-            if c.get('type') in ('output_text', 'text'): out.append(c.get('text', ''))
-    return '\n'.join(out), r.get('usage', {})
+    req = urllib.request.Request('https://api.openai.com/v1/responses',
+        data=json.dumps({'model': CHAT_MODEL, 'reasoning': {'effort': 'max'}, 'stream': True, 'input': [{'role': 'user', 'content': content}]}).encode(),
+        method='POST', headers={'Authorization': 'Bearer ' + key(), 'Content-Type': 'application/json', 'Accept': 'text/event-stream'})
+    out, usage = [], {}
+    try:
+        with urllib.request.urlopen(req, timeout=240) as resp:
+            for raw in resp:
+                line = raw.decode('utf-8', 'replace').strip()
+                if not line.startswith('data:'): continue
+                s = line[5:].strip()
+                if not s or s == '[DONE]': continue
+                ev = json.loads(s)
+                if ev.get('type') == 'response.output_text.delta': out.append(ev.get('delta', ''))
+                elif ev.get('type') == 'response.completed':
+                    usage = ev.get('response', {}).get('usage', {})
+                    if not out:
+                        for item in ev.get('response', {}).get('output', []):
+                            for c in item.get('content', []) or []:
+                                if c.get('type') in ('output_text', 'text'): out.append(c.get('text', ''))
+    except urllib.error.HTTPError as e: sys.exit(f'HTTP {e.code}: {e.read().decode()[:600]}')
+    return ''.join(out), usage
 
 def save_image(r, out):
     d = r['data'][0]

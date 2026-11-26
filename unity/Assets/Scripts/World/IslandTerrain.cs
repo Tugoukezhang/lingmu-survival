@@ -1,60 +1,82 @@
-// The ground of the home island, generated from its layout every time it is enabled (in the editor too), like the web
-// version's 3D terrain (game/src/view3d/kit/terrain.js): the island outline from rounded blobs around the land tiles,
-// a painted top (grass with light and dark patches, dirt paths, the tilled field, the pets' meadow) and a ring of cliff
-// that narrows down into the clouds. Nothing is stored as an asset: the same seed always gives the same ground.
 using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.Rendering;
 
 namespace Lingmu.World
 {
-    // what the terrain needs to know about an island: its tile grid, where the land is, paths and special ground
+    // Coordinates in this file are metres: x east, y south. World z = -y.
     public class IslandShape
     {
         public int cols, rows, seed;
-        public System.Func<int, int, bool> land;
-        public List<(Vector2 a, Vector2 b, float bend, float w)> curves = new List<(Vector2, Vector2, float, float)>();   // w < 0: straight band of width -w
-        public RectInt? field;                      // tilled soil (home farm)
-        public Vector2? meadow;                     // lighter grass patch
-        public System.Func<int, int, bool> water;   // shallow ponds (expedition islands)
+        public System.Func<int, int, bool> land, water;
+        public List<(Vector2 a, Vector2 b, float bend, float w)> curves =
+            new List<(Vector2, Vector2, float, float)>();
+        public RectInt? field;
+        public Vector2? meadow;
+        // Geometry reservations, not navigation obstacles.
+        public List<RectInt> levelGround = new List<RectInt>();
 
         public static IslandShape Home(HomeIslandLayout L)
         {
-            var s = new IslandShape { cols = HomeIslandLayout.Cols, rows = HomeIslandLayout.Rows, seed = L.Seed, land = (x, y) => L.IsLand(x, y),
-                field = new RectInt(L.FarmRect.x, L.FarmRect.y, L.FarmRect.w, L.FarmRect.h), meadow = new Vector2(L.Meadow.x, L.Meadow.y) };
-            var sp = new Vector2(L.Spawn.x + 0.5f, L.Spawn.y + 0.5f);
-            s.curves.Add((sp + new Vector2(-1.4f, -0.9f), sp + new Vector2(1.4f, -0.9f), 0, -1.6f));   // trampled ground around the camp
-            s.curves.Add((sp, new Vector2(L.DockTile.x + 0.5f, L.DockTile.y + 1.3f), 0.06f, 0.8f));                                       // to the dock
-            s.curves.Add((sp, new Vector2(L.BridgeTile.x, L.BridgeTile.y + 0.5f), -0.07f, 0.8f));                                         // to the rope bridge
-            s.curves.Add((sp + new Vector2(-0.6f, -1.4f), new Vector2(L.CottageRect.x + L.CottageRect.w / 2f, L.CottageRect.y + L.CottageRect.h + 0.7f), 0.12f, 0.8f));   // to the cottage door
-            s.curves.Add((sp + new Vector2(0.8f, 0), new Vector2(L.FarmRect.x - 0.2f, L.FarmRect.y + 1.5f), -0.12f, 0.7f));              // to the field
+            var f = L.FarmRect;
+            var c = L.CottageRect;
+            var e = L.ExpandRect;
+            var s = new IslandShape
+            {
+                cols = HomeIslandLayout.Cols, rows = HomeIslandLayout.Rows, seed = L.Seed,
+                land = (x, y) => L.IsLand(x, y), field = new RectInt(f.x, f.y, f.w, f.h),
+                meadow = new Vector2(L.Meadow.x, L.Meadow.y)
+            };
+            s.levelGround.Add(new RectInt(c.x, c.y, c.w, c.h));
+            s.levelGround.Add(new RectInt(e.x, e.y, e.w, e.h));
+            void Reserve(int x, int y) => s.levelGround.Add(new RectInt(x, y, 1, 1));
+            Reserve(L.Tent.x, L.Tent.y); Reserve(L.Storage.x, L.Storage.y);
+            Reserve(L.Campfire.x, L.Campfire.y); Reserve(L.ShipBox.x, L.ShipBox.y);
+            Reserve(L.SeedStand.x, L.SeedStand.y); Reserve(L.DockTile.x, L.DockTile.y);
+            foreach (var t in L.Trees) Reserve(t.x, t.y);
+            foreach (var r in L.Rocks) Reserve(r.x, r.y);
+
+            var sp = new Vector2(L.Spawn.x + .5f, L.Spawn.y + .5f);
+            s.curves.Add((sp + new Vector2(-1.4f, -.9f), sp + new Vector2(1.4f, -.9f), 0, -1.6f));
+            s.curves.Add((sp, new Vector2(L.DockTile.x + .5f, L.DockTile.y + 1.3f), .06f, .8f));
+            s.curves.Add((sp, new Vector2(L.BridgeTile.x, L.BridgeTile.y + .5f), -.07f, .8f));
+            s.curves.Add((sp + new Vector2(-.6f, -1.4f), new Vector2(c.x + c.w / 2f, c.y + c.h + .7f), .12f, .8f));
+            s.curves.Add((sp + new Vector2(.8f, 0), new Vector2(f.x - .2f, f.y + 1.5f), -.12f, .7f));
             return s;
         }
 
-        // the paths as short straight pieces (tile units, x east, y south): curves are bent by `bend` sideways
-        public List<(Vector2 a, Vector2 b, float w)> PathSegments()
+        internal static Vector2 OnCurve(Vector2 a, Vector2 b, float bend, float t)
         {
-            var segs = new List<(Vector2, Vector2, float)>();
-            foreach (var (a, b, bend, w) in curves)
-            {
-                if (w < 0) { segs.Add((a, b, -w)); continue; }
-                var m = (a + b) / 2 + new Vector2(-(b.y - a.y), b.x - a.x) * bend;
-                Vector2 prev = a;
-                for (int i = 1; i <= 14; i++) { float t = i / 14f, u = 1 - t; var p = u * u * a + 2 * u * t * m + t * t * b; segs.Add((prev, p, w)); prev = p; }
-            }
-            return segs;
+            var d = b - a;
+            return a + d * t + new Vector2(-d.y, d.x) * (2 * bend * t * (1 - t));
         }
 
-        // how far a point is from the edge of the nearest path (negative = on the path); used to keep trees off paths
+        public List<(Vector2 a, Vector2 b, float w)> PathSegments()
+        {
+            var result = new List<(Vector2, Vector2, float)>();
+            foreach (var (a, b, bend, w) in curves)
+            {
+                int n = w < 0 ? 1 : 14;
+                var prev = a;
+                for (int i = 1; i <= n; ++i)
+                {
+                    var p = OnCurve(a, b, w < 0 ? 0 : bend, i / (float)n);
+                    result.Add((prev, p, Mathf.Abs(w))); prev = p;
+                }
+            }
+            return result;
+        }
+
         public float PathClearance(Vector2 p)
         {
-            float d = float.MaxValue;
+            float best = float.MaxValue;
             foreach (var (a, b, w) in PathSegments())
             {
-                var ab = b - a; float t = Mathf.Clamp01(Vector2.Dot(p - a, ab) / Mathf.Max(ab.sqrMagnitude, 1e-6f));
-                d = Mathf.Min(d, Vector2.Distance(p, a + ab * t) - w * 0.5f);
+                var d = b - a;
+                float t = Mathf.Clamp01(Vector2.Dot(p - a, d) / Mathf.Max(1e-7f, d.sqrMagnitude));
+                best = Mathf.Min(best, (p - a - t * d).magnitude - w * .5f);
             }
-            return d;
+            return best;
         }
     }
 
@@ -62,385 +84,641 @@ namespace Lingmu.World
     public class IslandTerrain : MonoBehaviour
     {
         public int seed = HomeIslandLayout.DefaultSeed;
-        public IslandShape shape;          // set before enabling for an island made while playing (expeditions)
-        public string preset = "home";     // saved scenes: "home" (the home island from `seed`) or "town" — `shape` itself can't be saved
+        [System.NonSerialized] public IslandShape shape;
+        public string preset = "home";
         IslandShape S;
-        const int MaskPerTile = 8;        // outline mask: 8 samples per tile
-        const int PixPerTile = 32;        // ground painting: 32 pixels per tile
-        const float Step = 0.25f;         // top mesh grid spacing (m)
-        const float DetailPerTile = 1.4f; // the grass detail texture repeats 1.4 times per metre
+
+        const int MaskPerTile = 8, PixPerTile = 32, Sub = 4;
+        const float Step = 1f / Sub, Tau = 2 * Mathf.PI;
+        float[] mask, depths, heights;
+        int mw, mh, dw, dh, nx, ny, gw, gh;
+        byte[] grassMap, vergeMap;
+        bool[] pathFlat;
+        float ox, oy;
 
         Texture2D ground, cliffTex, detailMask;
-        float[] grassMap; int gw, gh;           // 1 = grass (for the scattered 3D grass), 0 = path, soil, water
         Mesh top, cliff, water;
         Material topMat, cliffMat, waterMat;
-        float[] mask; int mw, mh;
+
+        public int Cols => S?.cols ?? 0;
+        public int Rows => S?.rows ?? 0;
+        public Vector2? Meadow => S?.meadow;
+        public Texture2D Ground => ground;
+
+        static Color Ink(int rgb) => new Color(((rgb >> 16) & 255) / 255f, ((rgb >> 8) & 255) / 255f, (rgb & 255) / 255f);
+        static float Fade(float a, float b, float x)
+        {
+            float t = Mathf.InverseLerp(a, b, x);
+            return t * t * (3 - 2 * t);
+        }
+        static float Hash(int x, int y, int salt)
+        {
+            unchecked
+            {
+                uint h = (uint)x * 0x8da6b343u ^ (uint)y * 0xd8163841u ^ (uint)salt * 0xcb1ab31fu;
+                h ^= h >> 16; h *= 0x7feb352du; h ^= h >> 15; h *= 0x846ca68bu;
+                return ((h ^ (h >> 16)) & 0xffffffu) / 16777216f;
+            }
+        }
+        static void Drop(Object o)
+        {
+            if (!o) return;
+            if (Application.isPlaying) Destroy(o); else DestroyImmediate(o);
+        }
 
         void OnEnable() => Build();
         void OnDisable() => Release();
 
         void Release()
         {
-            foreach (Object o in new Object[] { ground, cliffTex, detailMask, top, cliff, topMat, cliffMat, water, waterMat }) if (o) DestroyImmediate(o);
-            water = null; waterMat = null;
+            Drop(ground); Drop(detailMask); Drop(cliffTex);
+            Drop(top); Drop(cliff); Drop(water); Drop(topMat); Drop(cliffMat); Drop(waterMat);
+            ground = detailMask = cliffTex = null; top = cliff = water = null;
+            topMat = cliffMat = waterMat = null;
+            grassMap = vergeMap = null; depths = mask = heights = null; pathFlat = null;
         }
 
         public void Build()
         {
             Release();
             S = shape ?? (preset == "town" ? Lingmu.Game.TownArea.Shape() : IslandShape.Home(HomeIslandLayout.Generate(seed)));
-            BuildMask();
+            ox = (S.seed & 1023) * .337f; oy = ((S.seed >> 5) & 1023) * .231f;
+            BuildMask(); BuildDepths();
             ground = PaintGround();
-            top = TopMesh();
-            cliffTex = CliffTexture();
-            cliff = CliffMesh();
-            // materials come from templates in Resources (so their shader variants are in every build: alpha clip,
-            // the tiling grass detail and its normal map); without them (first import) plain Lit materials are made
-            var lit = Shader.Find("Universal Render Pipeline/Lit");
-            var topTpl = Resources.Load<Material>("Materials/IslandTop"); var cliffTpl = Resources.Load<Material>("Materials/IslandCliff");
-            topMat = topTpl ? new Material(topTpl) : new Material(lit);
-            topMat.name = "IslandTop"; topMat.hideFlags = HideFlags.DontSave;
-            topMat.SetTexture("_BaseMap", ground);
-            topMat.SetFloat("_Smoothness", 0.08f);
-            topMat.SetFloat("_AlphaClip", 1); topMat.SetFloat("_Cutoff", 0.5f); topMat.EnableKeyword("_ALPHATEST_ON");
-            if (topTpl)
+            BakeHeights(GetComponent<IslandWalkMap>());
+            top = TopMesh(); cliffTex = CliffTexture(); cliff = CliffMesh();
+
+            Material Clone(string key)
             {
-                topMat.SetTexture("_DetailMask", detailMask);
-                var tiling = new Vector2(S.cols * DetailPerTile, S.rows * DetailPerTile);
-                topMat.SetTextureScale("_DetailAlbedoMap", tiling);
+                var tpl = Resources.Load<Material>("Materials/" + key);
+                var m = tpl ? new Material(tpl) : new Material(Shader.Find("Universal Render Pipeline/Lit"));
+                m.name = key; m.hideFlags = HideFlags.DontSave; return m;
             }
-            cliffMat = cliffTpl ? new Material(cliffTpl) : new Material(lit);
-            cliffMat.name = "IslandCliff"; cliffMat.hideFlags = HideFlags.DontSave;
-            cliffMat.SetTexture("_BaseMap", cliffTex);
-            cliffMat.SetFloat("_Smoothness", 0.05f);
-            cliffMat.SetFloat("_Cull", (float)CullMode.Off);
-            Show("Top", top, topMat);
-            Show("Cliff", cliff, cliffMat);
-            // pond water: a rippling see-through surface just above the painted pond bed (Lingmu/Water)
-            var waterTpl = Resources.Load<Material>("Materials/Water");
-            var old = transform.Find("Water");
-            if (S.water != null && waterTpl)
+            topMat = Clone("IslandTop");
+            topMat.SetColor("_BaseColor", Color.white); topMat.SetTexture("_BaseMap", ground);
+            topMat.SetFloat("_Smoothness", .09f); topMat.SetFloat("_AlphaClip", 1);
+            topMat.SetFloat("_Cutoff", .5f); topMat.EnableKeyword("_ALPHATEST_ON");
+            topMat.SetOverrideTag("RenderType", "TransparentCutout"); topMat.renderQueue = 2450;
+            topMat.SetTexture("_DetailMask", detailMask);
+            topMat.SetTextureScale("_DetailAlbedoMap", new Vector2(S.cols * 1.4f, S.rows * 1.4f));
+            if (topMat.HasProperty("_DetailAlbedoMapScale")) topMat.SetFloat("_DetailAlbedoMapScale", .42f);
+            cliffMat = Clone("IslandCliff"); cliffMat.SetTexture("_BaseMap", cliffTex);
+            cliffMat.SetFloat("_Smoothness", .08f); cliffMat.SetFloat("_Cull", (float)CullMode.Off);
+            Show("Top", top, topMat); Show("Cliff", cliff, cliffMat);
+            var wt = Resources.Load<Material>("Materials/Water");
+            if (S.water != null && wt)
             {
-                water = WaterMesh();
-                waterMat = new Material(waterTpl) { name = "Water", hideFlags = HideFlags.DontSave };
-                Show("Water", water, waterMat);
+                waterMat = new Material(wt) { name = "Water", hideFlags = HideFlags.DontSave };
+                water = WaterMesh(); Show("Water", water, waterMat);
             }
-            else if (old) DestroyImmediate(old.gameObject);
+            else
+            {
+                var old = transform.Find("Water");
+                if (old) { old.name = "retired water"; old.gameObject.SetActive(false); Drop(old.gameObject); }
+            }
         }
 
-        void Show(string name, Mesh m, Material mat)
+        void Show(string label, Mesh mesh, Material mat)
         {
-            var t = transform.Find(name);
-            if (!t) { t = new GameObject(name).transform; t.SetParent(transform, false); }
+            var t = transform.Find(label);
+            if (!t) { t = new GameObject(label).transform; t.SetParent(transform, false); }
             t.gameObject.hideFlags = HideFlags.DontSave | HideFlags.NotEditable;
             var mf = t.GetComponent<MeshFilter>(); if (!mf) mf = t.gameObject.AddComponent<MeshFilter>();
             var mr = t.GetComponent<MeshRenderer>(); if (!mr) mr = t.gameObject.AddComponent<MeshRenderer>();
-            mf.sharedMesh = m; mr.sharedMaterial = mat;
-            mr.shadowCastingMode = name == "Water" ? ShadowCastingMode.Off : ShadowCastingMode.On; mr.receiveShadows = true;
-            if (name == "Top") { var mc = t.GetComponent<MeshCollider>(); if (!mc) mc = t.gameObject.AddComponent<MeshCollider>(); mc.sharedMesh = m; }   // the camera keeps clear of the ground
+            mf.sharedMesh = mesh; mr.sharedMaterial = mat;
+            mr.shadowCastingMode = label == "Water" ? ShadowCastingMode.Off : ShadowCastingMode.On;
+            mr.receiveShadows = true;
+            if (label == "Top")
+            {
+                var mc = t.GetComponent<MeshCollider>(); if (!mc) mc = t.gameObject.AddComponent<MeshCollider>();
+                mc.sharedMesh = mesh;
+            }
         }
 
-        // ---------- outline ----------
+        static float Sample(float[] a, int w, int h, float x, float y)
+        {
+            x = Mathf.Clamp(x, 0, w - 1); y = Mathf.Clamp(y, 0, h - 1);
+            int i = (int)x, j = (int)y, ii = Mathf.Min(i + 1, w - 1), jj = Mathf.Min(j + 1, h - 1);
+            return Mathf.Lerp(Mathf.Lerp(a[j * w + i], a[j * w + ii], x - i),
+                Mathf.Lerp(a[jj * w + i], a[jj * w + ii], x - i), y - j);
+        }
+
         void BuildMask()
         {
             mw = S.cols * MaskPerTile; mh = S.rows * MaskPerTile;
-            var hard = new float[mw * mh];
-            float r = 0.74f * MaskPerTile;
-            for (int ty = 0; ty < S.rows; ty++)
-                for (int tx = 0; tx < S.cols; tx++)
+            var hard = new byte[mw * mh];
+            float radius = .74f * MaskPerTile;
+            for (int y = 0; y < S.rows; ++y) for (int x = 0; x < S.cols; ++x)
+            {
+                if (!S.land(x, y)) continue;
+                float cx = (x + .5f) * MaskPerTile, cy = (y + .5f) * MaskPerTile;
+                for (int j = Mathf.Max(0, (int)(cy - radius - 1)); j <= Mathf.Min(mh - 1, (int)(cy + radius)); ++j)
+                    for (int i = Mathf.Max(0, (int)(cx - radius - 1)); i <= Mathf.Min(mw - 1, (int)(cx + radius)); ++i)
+                    {
+                        float dx = i + .5f - cx, dy = j + .5f - cy;
+                        if (dx * dx + dy * dy <= radius * radius) hard[j * mw + i] = 1;
+                    }
+            }
+            mask = new float[hard.Length];
+            for (int y = 0; y < mh; ++y) for (int x = 0; x < mw; ++x)
+            {
+                int v = 0;
+                for (int j = -1; j <= 1; ++j) for (int i = -1; i <= 1; ++i)
+                    v += hard[Mathf.Clamp(y + j, 0, mh - 1) * mw + Mathf.Clamp(x + i, 0, mw - 1)];
+                mask[y * mw + x] = v / 9f;
+            }
+        }
+        float MaskAt(float x, float y) =>
+            x < 0 || y < 0 || x > S.cols || y > S.rows ? 0 : Sample(mask, mw, mh, x * MaskPerTile - .5f, y * MaskPerTile - .5f);
+
+        // Cache the pond kernel once. Painting millions of texels must not call a layout delegate 16 times per texel.
+        void BuildDepths()
+        {
+            if (S.water == null) return;
+            var wet = new bool[S.cols * S.rows];
+            for (int y = 0; y < S.rows; ++y) for (int x = 0; x < S.cols; ++x) wet[y * S.cols + x] = S.water(x, y);
+            dw = S.cols * MaskPerTile + 1; dh = S.rows * MaskPerTile + 1;
+            depths = new float[dw * dh];
+            for (int j = 0; j < dh; ++j) for (int i = 0; i < dw; ++i)
+            {
+                float x = i / (float)MaskPerTile, y = j / (float)MaskPerTile;
+                int ix = Mathf.FloorToInt(x - .5f), iy = Mathf.FloorToInt(y - .5f);
+                float sum = 0, count = 0;
+                for (int b = iy - 1; b <= iy + 2; ++b) for (int a = ix - 1; a <= ix + 2; ++a)
                 {
-                    if (!S.land(tx, ty)) continue;
-                    float cx = (tx + 0.5f) * MaskPerTile, cy = (ty + 0.5f) * MaskPerTile;
-                    int x0 = Mathf.Max(0, (int)(cx - r - 1)), x1 = Mathf.Min(mw - 1, (int)(cx + r + 1));
-                    int y0 = Mathf.Max(0, (int)(cy - r - 1)), y1 = Mathf.Min(mh - 1, (int)(cy + r + 1));
-                    for (int y = y0; y <= y1; y++) for (int x = x0; x <= x1; x++)
-                        if ((x + 0.5f - cx) * (x + 0.5f - cx) + (y + 0.5f - cy) * (y + 0.5f - cy) <= r * r) hard[y * mw + x] = 1;
+                    float dx = x - a - .5f, dy = y - b - .5f;
+                    float k = Mathf.Max(0, 1.6f - Mathf.Sqrt(dx * dx + dy * dy));
+                    count += k;
+                    if (a >= 0 && b >= 0 && a < S.cols && b < S.rows && wet[b * S.cols + a]) sum += k;
                 }
-            mask = Blur(hard, mw, mh, 1);
+                depths[j * dw + i] = sum / Mathf.Max(count, .001f);
+            }
+        }
+        public float WaterDepthAt(float tx, float ty) => depths == null ? 0 : Sample(depths, dw, dh, tx * MaskPerTile, ty * MaskPerTile);
+
+        struct Segment
+        {
+            public Vector2 a, d; public float invLen2, half;
+            public float Distance(Vector2 p)
+            {
+                var v = p - a;
+                return (v - d * Mathf.Clamp01(Vector2.Dot(v, d) * invLen2)).magnitude - half;
+            }
+        }
+        struct Slab
+        {
+            public Vector2 p, axis; public float length, width, skew, tone;
         }
 
-        static float[] Blur(float[] src, int w, int h, int rad)
+        void Bin<T>(List<T>[] bins, T item, Vector2 lo, Vector2 hi)
         {
-            var tmp = new float[w * h]; var dst = new float[w * h];
-            for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) { float s = 0; int n = 0; for (int k = -rad; k <= rad; k++) { int xx = Mathf.Clamp(x + k, 0, w - 1); s += src[y * w + xx]; n++; } tmp[y * w + x] = s / n; }
-            for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) { float s = 0; int n = 0; for (int k = -rad; k <= rad; k++) { int yy = Mathf.Clamp(y + k, 0, h - 1); s += tmp[yy * w + x]; n++; } dst[y * w + x] = s / n; }
-            return dst;
+            for (int y = Mathf.Max(0, Mathf.FloorToInt(lo.y)); y <= Mathf.Min(S.rows - 1, Mathf.FloorToInt(hi.y)); ++y)
+                for (int x = Mathf.Max(0, Mathf.FloorToInt(lo.x)); x <= Mathf.Min(S.cols - 1, Mathf.FloorToInt(hi.x)); ++x)
+                {
+                    int k = y * S.cols + x;
+                    if (bins[k] == null) bins[k] = new List<T>();
+                    bins[k].Add(item);
+                }
         }
 
-        // mask value at a point in tile units (tx east, ty south)
-        float MaskAt(float tx, float ty)
+        void PreparePaths(List<Segment>[] roads, List<Slab>[] stones)
         {
-            float fx = tx * MaskPerTile - 0.5f, fy = ty * MaskPerTile - 0.5f;
-            int x0 = Mathf.Clamp(Mathf.FloorToInt(fx), 0, mw - 2), y0 = Mathf.Clamp(Mathf.FloorToInt(fy), 0, mh - 2);
-            float u = Mathf.Clamp01(fx - x0), v = Mathf.Clamp01(fy - y0);
-            float a = Mathf.Lerp(mask[y0 * mw + x0], mask[y0 * mw + x0 + 1], u), b = Mathf.Lerp(mask[(y0 + 1) * mw + x0], mask[(y0 + 1) * mw + x0 + 1], u);
-            return Mathf.Lerp(a, b, v);
+            pathFlat = new bool[roads.Length];
+            var rnd = new System.Random(S.seed ^ 16457);
+            float R() => (float)rnd.NextDouble();
+            var placed = new List<Vector2>();
+            foreach (var (a, b, bend, w) in S.curves)
+            {
+                int n = w < 0 ? 1 : 14;
+                float width = Mathf.Abs(w), arc = 0, next = .25f + R() * .48f;
+                var prev = a;
+                for (int i = 1; i <= n; ++i)
+                {
+                    var p = IslandShape.OnCurve(a, b, w < 0 ? 0 : bend, i / (float)n);
+                    var d = p - prev;
+                    float len = d.magnitude;
+                    if (len < .0001f) continue;
+                    var seg = new Segment { a = prev, d = d, invLen2 = 1 / d.sqrMagnitude, half = width / 2 };
+                    var pad = Vector2.one * (seg.half + .85f);
+                    Bin(roads, seg, Vector2.Min(p, prev) - pad, Vector2.Max(p, prev) + pad);
+                    var forward = d / len; var side = new Vector2(-forward.y, forward.x);
+                    while (next <= arc + len)
+                    {
+                        var cp = prev + forward * (next - arc) + side * ((R() - .5f) * Mathf.Min(.28f, width * .32f));
+                        bool clear = width < 2.5f;
+                        for (int k = 0; clear && k < placed.Count; ++k) clear = (placed[k] - cp).sqrMagnitude > .32f;
+                        if (clear)
+                        {
+                            var stone = new Slab
+                            {
+                                p = cp, axis = (forward + side * ((R() - .5f) * 1.15f)).normalized,
+                                length = .14f + .11f * R(), width = Mathf.Clamp(width * (.20f + R() * .13f), .13f, .31f),
+                                tone = R(), skew = (R() - .5f) * .52f
+                            };
+                            Bin(stones, stone, cp - Vector2.one * .48f, cp + Vector2.one * .48f);
+                            placed.Add(cp);
+                        }
+                        next += .68f + R() * .46f + (R() < .18f ? .34f : 0);
+                    }
+                    arc += len; prev = p;
+                }
+            }
+            for (int i = 0; i < roads.Length; ++i)
+            {
+                if (roads[i] == null) continue;
+                var p = new Vector2(i % S.cols + .5f, i / S.cols + .5f);
+                foreach (var seg in roads[i]) if (seg.Distance(p) < .8f) { pathFlat[i] = true; break; }
+            }
         }
 
-        // ---------- ground painting ----------
-        struct Seg { public Vector2 a, b; public float w; }
+        static readonly Color Sage = Ink(0x3e733a), Grass = Ink(0x5e9b40), Sun = Ink(0x8ec449),
+            Pollen = Ink(0xc0d95d), Fresh = Ink(0x81be68), Loam = Ink(0xb39b60), Path = Ink(0xe5bc86),
+            Joint = Ink(0xa39887), Slate = Ink(0xaaaFA4), CreamStone = Ink(0xead7b8), Glint = Ink(0xffedcd);
 
-        List<Seg> Paths() => S.PathSegments().ConvertAll(s => new Seg { a = s.a, b = s.b, w = s.w });
-
-        static float DistToSeg(Vector2 p, Seg s)
+        static Color StoneInk(Color under, Slab s, Vector2 p, float fine, out float coverage)
         {
-            var ab = s.b - s.a; float t = Mathf.Clamp01(Vector2.Dot(p - s.a, ab) / Mathf.Max(ab.sqrMagnitude, 1e-6f));
-            return Vector2.Distance(p, s.a + ab * t);
+            var d = p - s.p;
+            float u = Vector2.Dot(d, s.axis) / s.length;
+            float v = (d.y * s.axis.x - d.x * s.axis.y) / s.width;
+            u += s.skew * v * v;
+            float ang = Mathf.Atan2(v, u);
+            float facet = .055f * Mathf.Cos(ang * 3 + s.tone * 6.2f) + .035f * Mathf.Sin(ang * 5 - s.skew * 9f);
+            float radius = Mathf.Sqrt(u * u + v * v * (.86f + .14f * u * u)) + facet + .075f * (fine - .5f);
+            coverage = 1 - Fade(.94f, 1.07f, radius);
+            if (coverage <= 0) return under;
+            var face = Color.Lerp(Ink(0xa69d8e), Ink(0xe2ceb0), .18f + .76f * s.tone) * (.94f + .10f * fine);
+            float lightSide = Mathf.Clamp01(.46f - (d.x + d.y) / (s.width + s.length));
+            var bevel = Color.Lerp(Joint, Glint, Fade(.32f, .78f, lightSide));
+            face = Color.Lerp(face, bevel, Fade(.76f, .92f, radius) * .28f);
+            return Color.Lerp(under, Color.Lerp(face, Ink(0x8e7960), .48f * Fade(.90f, 1.02f, radius)), coverage * .92f);
+        }
+
+        Color Plaza(Vector2 q, float r, float noise)
+        {
+            // Reserve the last course for a narrow dressed kerb. Joints have a width in metres, not in UV.
+            float rr = r + (noise - .5f) * .017f;
+            if (rr < .62f) return Color.Lerp(CreamStone, Ink(0xd9b78c), noise);
+            int ring = Mathf.Clamp(Mathf.FloorToInt((rr - .62f) / .46f), 0, 6);
+            float inner = .62f + ring * .46f, outer = ring == 6 ? 3.60f : inner + .46f;
+            int n = Mathf.RoundToInt(Tau * (inner + outer) * .5f / (ring == 6 ? .48f : .67f));
+            float sector = Mathf.Repeat(Mathf.Atan2(q.y, q.x) / Tau + Hash(ring, 31, S.seed), 1) * n;
+            int id = Mathf.Min(n - 1, (int)sector);
+            float f = sector - id, arc = Tau * rr / n;
+            float joint = Mathf.Min(Mathf.Min(rr - inner, outer - rr), Mathf.Min(f, 1 - f) * arc);
+            float tint = Hash(id, ring, S.seed);
+            var face = Color.Lerp(Ink(0xc5b6a2), Ink(0xead5b2), tint);
+            if (ring == 6 || ring == 1) face = Color.Lerp(face, Ink(0xdab488), .32f);
+            if (tint < .21f) face = Color.Lerp(face, Ink(0xc7b4a9), .48f);
+            face *= .956f + noise * .089f;
+            face = Color.Lerp(face, Glint, .38f * (1 - Fade(.028f, .064f, joint)) * (.45f + .55f * f));
+            return Color.Lerp(Ink(0xb3a28c), face, Fade(.002f, .032f, joint));
+        }
+
+        static float RectDistance(Vector2 p, RectInt r)
+        {
+            var q = new Vector2(Mathf.Abs(p.x - r.x - r.width * .5f) - r.width * .5f,
+                Mathf.Abs(p.y - r.y - r.height * .5f) - r.height * .5f);
+            return Vector2.Max(q, Vector2.zero).magnitude + Mathf.Min(Mathf.Max(q.x, q.y), 0);
         }
 
         Texture2D PaintGround()
         {
-            int W = S.cols * PixPerTile, H = S.rows * PixPerTile;
-            var px = new Color32[W * H];
-            var detail = new byte[W * H];
-            gw = W; gh = H; grassMap = new float[W * H];
-            var paths = Paths();
-            var waterC = new Color(0.36f, 0.68f, 0.82f); var waterDeep = new Color(0.22f, 0.5f, 0.7f); var sand = new Color(0.86f, 0.78f, 0.55f);
-            var grass = new Color(0.47f, 0.73f, 0.29f); var grassDark = new Color(0.27f, 0.55f, 0.26f); var grassLight = new Color(0.70f, 0.86f, 0.38f);
-            var dirt = new Color(0.82f, 0.64f, 0.42f); var dirtRim = new Color(0.58f, 0.55f, 0.32f); var soil = new Color(0.45f, 0.30f, 0.19f);
-            float ox = Mathf.Abs(S.seed) % 97 * 3.1f, oy = Mathf.Abs(S.seed) % 89 * 2.3f;
-            for (int py = 0; py < H; py++)
+            gw = S.cols * PixPerTile; gh = S.rows * PixPerTile;
+            var px = new Color32[gw * gh]; var detail = new byte[px.Length];
+            grassMap = new byte[px.Length]; vergeMap = new byte[px.Length];
+            var roads = new List<Segment>[S.cols * S.rows]; var stones = new List<Slab>[roads.Length];
+            PreparePaths(roads, stones);
+            var centre = new Vector2(S.cols * .5f, S.rows * .5f);
+            bool town = preset == "town";
+            var drySoil = Ink(0xb58052); var moistSoil = Ink(0x93613f);
+            var sand = Ink(0xe5d29c); var aqua = Ink(0x81cbd0); var deep = Ink(0x509ab8);
+            for (int j = 0; j < gh; ++j)
             {
-                float ty = (H - 1 - py + 0.5f) / PixPerTile;          // texture rows go up, tile y goes south
-                for (int pxl = 0; pxl < W; pxl++)
+                float y = (gh - j - .5f) / PixPerTile;
+                for (int i = 0; i < gw; ++i)
                 {
-                    float tx = (pxl + 0.5f) / PixPerTile;
-                    float big = Mathf.PerlinNoise(ox + tx * 0.11f, oy + ty * 0.11f), mid = Mathf.PerlinNoise(ox + tx * 0.45f + 40, oy + ty * 0.45f), fine = Mathf.PerlinNoise(tx * 3.1f, ty * 3.1f);
-                    float stroke = Mathf.PerlinNoise(ox + tx * 1.35f + 19, oy + ty * 0.85f + 23);     // soft painterly brush patches across the turf
-                    Color c = Color.Lerp(grassDark, grass, Mathf.SmoothStep(0.2f, 0.62f, big));
-                    float det = 1, grassy = 1;      // grain strength; how much 3D grass may grow here
-                    c = Color.Lerp(c, grassLight, Mathf.SmoothStep(0.62f, 0.9f, mid) * 0.55f);
-                    c = Color.Lerp(c, new Color(0.39f, 0.65f, 0.31f), Mathf.SmoothStep(0.55f, 0.88f, stroke) * 0.22f);
-                    c *= 0.94f + 0.12f * fine;
-                    // the pets' meadow: lighter
+                    float x = (i + .5f) / PixPerTile, alpha = MaskAt(x, y);
+                    int k = j * gw + i;
+                    if (alpha < .001f) { var empty = Sun; empty.a = 0; px[k] = empty; continue; }
+                    var p = new Vector2(x, y);
+                    float big = Mathf.PerlinNoise(ox + .133f * x, oy + .133f * y);
+                    float mid = Mathf.PerlinNoise(ox + 17 + .49f * x, oy + .37f * y);
+                    float stroke = Mathf.PerlinNoise(x * 1.65f + .42f * y + ox, y * .91f + 37);
+                    float fine = Mathf.PerlinNoise(31 + x * 5.1f, 17 + y * 4.5f);
+                    float sun = Fade(.26f, .72f, big * .66f + mid * .34f);
+                    var c = Color.Lerp(Sage, Grass, .50f + .50f * Fade(.25f, .6f, mid));
+                    c = Color.Lerp(c, Sun, .20f + sun * .78f);
+                    c = Color.Lerp(c, Fresh, .22f * Fade(.55f, .77f, stroke) * (1 - sun));
+                    float gold = .50f * Fade(.55f, .78f, mid * .76f + stroke * .24f);
                     if (S.meadow is Vector2 m)
                     {
-                        float md = Mathf.Pow((tx - m.x - 0.5f) / 3.6f, 2) + Mathf.Pow((ty - m.y - 0.5f) / 2.4f, 2);
-                        if (md < 1) c = Color.Lerp(c, grassLight, (1 - md) * 0.45f);
+                        float mx = (x - m.x - .5f) / 3.8f, my = (y - m.y - .5f) / 2.6f;
+                        gold += .42f * (1 - Fade(.05f, 1, mx * mx + my * my));
                     }
-                    // dirt paths, worn in rather than cut out (docs/22: the paths looked like stickers): the edge wanders and frays
-                    // (two noise layers), a wider olive rim, little tufts of grass poking through, and scattered warm/cool earth pebbles
-                    var turf = c;
-                    float fray = 0.2f * Mathf.PerlinNoise(tx * 1.7f, ty * 1.7f) + 0.12f * Mathf.PerlinNoise(tx * 4.6f + 13, ty * 4.6f + 7);
-                    float d = 99; foreach (var s in paths) d = Mathf.Min(d, DistToSeg(new Vector2(tx, ty), s) - s.w * 0.5f + fray);
-                    if (d < 0.26f) c = Color.Lerp(c, dirtRim, Mathf.InverseLerp(0.26f, 0.04f, d) * 0.55f);
-                    if (d < 0.06f)
+                    c = Color.Lerp(c, Pollen, gold) * (.972f + fine * .055f);
+                    float g = 1, det = .8f, verge = 0;
+                    int bin = (int)y * S.cols + (int)x;
+                    float d = 99;
+                    if (roads[bin] != null)
                     {
-                        float pathPatch = Mathf.PerlinNoise(tx * 1.9f + 53, ty * 1.9f + 41);
-                        var pathCol = dirt * (0.91f + 0.14f * fine + 0.06f * (pathPatch - 0.5f));
-                        float peb = Mathf.PerlinNoise(tx * 11.5f + 7, ty * 11.5f + 29);
-                        if (peb > 0.77f) pathCol = Color.Lerp(pathCol, new Color(0.68f, 0.58f, 0.45f), (peb - 0.77f) * 2.2f);
-                        c = Color.Lerp(c, pathCol, Mathf.InverseLerp(0.06f, -0.1f, d));
+                        foreach (var seg in roads[bin]) d = Mathf.Min(d, seg.Distance(p));
+                        d += (stroke - .5f) * .18f + (fine - .5f) * .08f;
+                        c = Color.Lerp(c, Loam, .7f * (1 - Fade(-.06f, .20f, d)));
+                        c = Color.Lerp(c, Path * (.94f + fine * .10f + (mid - .5f) * .07f), 1 - Fade(-.13f, .055f, d));
+                        g = Fade(.005f, .24f, d);
+                        det = Mathf.Lerp(.18f, det, g);
+                        verge = Fade(.01f, .18f, d) * (1 - Fade(.30f, .64f, d));
                     }
-                    float poke = d < -0.04f ? Mathf.Clamp01((Mathf.PerlinNoise(tx * 6.3f + 31, ty * 6.3f + 17) - 0.68f) * 5f) : 0;   // grass through the dirt
-                    if (poke > 0) c = Color.Lerp(c, Color.Lerp(turf, dirtRim, 0.35f), poke * 0.7f);
-                    det = Mathf.Lerp(0.45f, 1, Mathf.InverseLerp(-0.05f, 0.12f, d));
-                    grassy = Mathf.Max(Mathf.InverseLerp(-0.02f, 0.32f, d), poke * 0.45f);
-                    // the field: tilled soil in rows
-                    if (S.field is RectInt f && tx >= f.x + 0.06f && tx <= f.x + f.width - 0.06f && ty >= f.y + 0.06f && ty <= f.y + f.height - 0.06f)
-                    { c = soil * (0.85f + 0.25f * Mathf.Abs(Mathf.Sin(ty * Mathf.PI * 2)) + 0.08f * fine); det = 0.4f; grassy = 0; }
-                    // shallow ponds: sandy rim, damp waterline, then water getting deeper towards the middle
-                    if (S.water != null)
-                    {
-                        float wd = WaterDepth(tx, ty);
-                        if (wd > 0)
+                    if (stones[bin] != null)
+                        foreach (var s in stones[bin])
                         {
-                            var bank = Color.Lerp(sand, new Color(0.66f, 0.60f, 0.44f), Mathf.SmoothStep(0.18f, 0.32f, wd));
-                            c = Color.Lerp(c, bank, Mathf.Clamp01(wd * 3f));
-                            det = Mathf.Lerp(det, 0.28f, Mathf.Clamp01(wd * 3f));
-                            grassy *= Mathf.Clamp01(1 - wd * 6f);
+                            c = StoneInk(c, s, p, fine, out float coverage);
+                            g *= 1 - coverage; det *= 1 - coverage * .92f;
                         }
-                        if (wd > 0.3f) { c = Color.Lerp(waterC, waterDeep, Mathf.Clamp01((wd - 0.3f) * 1.4f)) * (0.95f + 0.1f * mid); det = 0; }
+                    if (town)
+                    {
+                        var q = p - centre; float r = q.magnitude;
+                        if (r < 3.96f)
+                        {
+                            float a = 1 - Fade(3.57f, 3.63f, r);
+                            if (a > 0) c = Color.Lerp(c, Plaza(q, r, fine), a);
+                            det *= 1 - a * .96f; g *= 1 - a;
+                            verge = Mathf.Max(verge, Fade(3.60f, 3.70f, r) * (1 - Fade(3.77f, 3.96f, r)));
+                        }
                     }
-                    c.a = MaskAt(tx, ty);
-                    px[py * W + pxl] = c;
-                    detail[py * W + pxl] = (byte)(det * 255);
-                    grassMap[py * W + pxl] = grassy * Mathf.InverseLerp(0.82f, 0.97f, c.a);   // not on the crumbling edge
+                    if (S.field is RectInt field)
+                    {
+                        float fd = RectDistance(p, field);
+                        if (fd < .28f)
+                        {
+                            float mix = 1 - Fade(-.06f, .28f, fd + (fine - .5f) * .038f);
+                            float ridge = .5f + .5f * Mathf.Cos(Tau * (y + .037f * (stroke - .5f)));
+                            var soil = Color.Lerp(moistSoil, drySoil, .15f + .70f * ridge) * (.94f + .12f * fine);
+                            c = Color.Lerp(c, soil, mix);
+                            if (fd > -.065f)
+                            {
+                                float u = x * 5.5f, v = y * 5.5f;
+                                int a = (int)u, b = (int)v;
+                                float h = Hash(a, b, S.seed);
+                                float dx = (u - a - .34f - .32f * h) / (.17f + .12f * h);
+                                float dy = (v - b - .34f - .32f * Hash(b, a, 19)) / (.12f + .10f * h);
+                                float peb = (1 - Fade(.55f, 1, dx * dx + dy * dy)) * (1 - Fade(.19f, .28f, fd));
+                                c = Color.Lerp(c, Color.Lerp(Slate, CreamStone, h), peb * .86f);
+                            }
+                            g *= Fade(.11f, .28f, fd); det = Mathf.Lerp(det, .19f, mix);
+                        }
+                    }
+                    if (depths != null)
+                    {
+                        float wd = WaterDepthAt(x, y);
+                        if (wd > .01f)
+                        {
+                            c = Color.Lerp(c, sand * (.96f + .07f * fine), Fade(.015f, .30f, wd));
+                            c = Color.Lerp(c, Color.Lerp(aqua, deep, Fade(.43f, .98f, wd)), Fade(.30f, .5f, wd));
+                            // The water plane intersects the bowl near depth .45. Keep the lace on the visible side.
+                            float line = wd + (stroke - .5f) * .044f;
+                            float lace = 1 - Fade(.005f, .024f, Mathf.Abs(line - .416f));
+                            float fleck = 1 - Fade(.003f, .016f, Mathf.Abs(line - .364f));
+                            c = Color.Lerp(c, Ink(0xf4f5d7), lace * (.47f + .41f * mid) + fleck * .34f * Fade(.42f, .7f, fine));
+                            g *= 1 - Fade(.03f, .22f, wd); det *= 1 - Fade(.08f, .36f, wd);
+                        }
+                    }
+                    c.a = alpha; px[k] = c;
+                    detail[k] = (byte)(255 * Mathf.Clamp01(det));
+                    grassMap[k] = (byte)(255 * Mathf.Clamp01(g) * Fade(.80f, .98f, alpha));
+                    vergeMap[k] = (byte)(255 * Mathf.Clamp01(verge));
                 }
             }
-            var t = new Texture2D(W, H, TextureFormat.RGBA32, true) { name = "IslandGround", wrapMode = TextureWrapMode.Clamp, anisoLevel = 4, hideFlags = HideFlags.DontSave };
-            t.SetPixels32(px); t.Apply(true);
-            detailMask = new Texture2D(W, H, TextureFormat.Alpha8, true) { name = "IslandDetailMask", wrapMode = TextureWrapMode.Clamp, hideFlags = HideFlags.DontSave };
-            detailMask.SetPixelData(detail, 0); detailMask.Apply(true);
-            return t;
-        }
-
-        // how much grass grows at a point (tile units, x east, y south): 1 on meadow, 0 on paths, soil, water, edges
-        public float GrassAt(float tx, float ty)
-        {
-            if (grassMap == null) return 0;
-            int x = Mathf.FloorToInt(tx * PixPerTile), y = gh - 1 - Mathf.FloorToInt(ty * PixPerTile);
-            if (x < 0 || y < 0 || x >= gw || y >= gh) return 0;
-            return grassMap[y * gw + x];
-        }
-        public int Cols => S?.cols ?? 0;
-        public float WaterDepthAt(float tx, float ty) => S?.water != null ? WaterDepth(tx, ty) : 0;   // 0 dry … 1 deep (GrassField: reeds on the shore)
-        public Texture2D Ground => ground;   // the painted ground (GrassField tints the grass with it)
-        public int Rows => S?.rows ?? 0;
-        public Vector2? Meadow => S?.meadow;
-
-        // 0 = dry … 1 = deep inside a pond (smooth, from the water tiles around the point)
-        float WaterDepth(float tx, float ty)
-        {
-            float sum = 0, wsum = 0;
-            int x0 = Mathf.FloorToInt(tx - 1.5f), y0 = Mathf.FloorToInt(ty - 1.5f);
-            for (int y = y0; y <= y0 + 3; y++) for (int x = x0; x <= x0 + 3; x++)
-            {
-                float d = Vector2.Distance(new Vector2(tx, ty), new Vector2(x + 0.5f, y + 0.5f));
-                float w = Mathf.Max(0, 1.6f - d);
-                sum += w * (S.water(x, y) ? 1 : 0); wsum += w;
-            }
-            return wsum > 0 ? sum / wsum : 0;
-        }
-
-        // ---------- top surface ----------
-        Mesh TopMesh()
-        {
-            int nx = Mathf.RoundToInt(S.cols / Step), ny = Mathf.RoundToInt(S.rows / Step);
-            var verts = new List<Vector3>(); var uvs = new List<Vector2>(); var tris = new List<int>();
-            var index = new int[(nx + 1) * (ny + 1)];
-            for (int j = 0; j <= ny; j++) for (int i = 0; i <= nx; i++)
-            {
-                float tx = i * Step, ty = j * Step;
-                index[j * (nx + 1) + i] = verts.Count;
-                // ponds sit in a shallow bowl (owner 11-23: "the pond looks like a sticker"): the ground dips only where it is
-                // well under water, so the shore stays level for walking and the water's edge is where the ground drops below it
-                float bowl = S.water != null ? -0.32f * Mathf.SmoothStep(0, 1, Mathf.InverseLerp(0.3f, 1f, WaterDepth(tx, ty))) : 0;
-                verts.Add(new Vector3(tx, bowl, -ty));
-                uvs.Add(new Vector2(tx / S.cols, 1 - ty / S.rows));
-            }
-            for (int j = 0; j < ny; j++) for (int i = 0; i < nx; i++)
-            {
-                if (MaskAt((i + 0.5f) * Step, (j + 0.5f) * Step) < 0.15f) continue;     // far outside the outline: skip
-                int a = index[j * (nx + 1) + i], b = a + 1, c = index[(j + 1) * (nx + 1) + i], d = c + 1;
-                tris.AddRange(new[] { a, b, c, b, d, c });
-            }
-            var mesh = new Mesh { name = "IslandTop", indexFormat = IndexFormat.UInt32, hideFlags = HideFlags.DontSave };
-            mesh.SetVertices(verts); mesh.SetUVs(0, uvs); mesh.SetTriangles(tris, 0);
-            mesh.RecalculateNormals(); mesh.RecalculateTangents(); mesh.RecalculateBounds();
-            return mesh;
-        }
-
-        // ---------- pond water ----------
-        // a grid over the ponds, 3.5 cm above the ground; vertex colour red = how deep inside the pond (for the shader)
-        Mesh WaterMesh()
-        {
-            int nx = Mathf.RoundToInt(S.cols / Step), ny = Mathf.RoundToInt(S.rows / Step);
-            var depth = new float[(nx + 1) * (ny + 1)];
-            for (int j = 0; j <= ny; j++) for (int i = 0; i <= nx; i++) depth[j * (nx + 1) + i] = WaterDepth(i * Step, j * Step);
-            var verts = new List<Vector3>(); var cols = new List<Color32>(); var tris = new List<int>();
-            var index = new Dictionary<int, int>();
-            int V(int i, int j)
-            {
-                int k = j * (nx + 1) + i;
-                if (index.TryGetValue(k, out int v)) return v;
-                index[k] = verts.Count;
-                verts.Add(new Vector3(i * Step, -0.04f, -j * Step));   // a little below the bank
-                cols.Add(new Color32((byte)(Mathf.Clamp01(depth[k]) * 255), 0, 0, 255));
-                return verts.Count - 1;
-            }
-            for (int j = 0; j < ny; j++) for (int i = 0; i < nx; i++)
-            {
-                float m = Mathf.Max(Mathf.Max(depth[j * (nx + 1) + i], depth[j * (nx + 1) + i + 1]), Mathf.Max(depth[(j + 1) * (nx + 1) + i], depth[(j + 1) * (nx + 1) + i + 1]));
-                if (m < 0.2f) continue;
-                int a = V(i, j), b = V(i + 1, j), c = V(i, j + 1), d = V(i + 1, j + 1);
-                tris.AddRange(new[] { a, b, c, b, d, c });
-            }
-            var mesh = new Mesh { name = "PondWater", indexFormat = IndexFormat.UInt32, hideFlags = HideFlags.DontSave };
-            mesh.SetVertices(verts); mesh.SetColors(cols); mesh.SetTriangles(tris, 0);
-            mesh.RecalculateNormals(); mesh.RecalculateBounds();
-            return mesh;
-        }
-
-        // ---------- cliff ----------
-        static readonly Vector2[] Rings = { new Vector2(0.02f, -0.06f), new Vector2(-0.5f, -0.18f), new Vector2(-1.4f, 0.12f), new Vector2(-2.9f, 0.7f), new Vector2(-4.8f, 1.8f), new Vector2(-6.9f, 3.5f) };
-
-        Texture2D CliffTexture()
-        {
-            const int W = 128, H = 256;
-            var px = new Color[W * H];
-            var soil = new Color(0.46f, 0.32f, 0.2f);
-            var bands = new[] { new Color(0.80f, 0.64f, 0.45f), new Color(0.70f, 0.52f, 0.35f), new Color(0.86f, 0.73f, 0.55f), new Color(0.74f, 0.58f, 0.40f), new Color(0.64f, 0.47f, 0.32f) };
-            var deep = new Color(0.50f, 0.50f, 0.58f);
-            for (int y = 0; y < H; y++) for (int x = 0; x < W; x++)
-            {
-                float t = 1 - y / (H - 1f);                       // 0 at the top edge … 1 at the bottom tip
-                float wob = (Mathf.PerlinNoise(x * 0.05f, 3.1f) - 0.5f) * 0.05f + (Mathf.PerlinNoise(x * 0.17f, 7.7f) - 0.5f) * 0.015f;
-                float layer = (t + wob) * 9f;                    // strata, slightly wavy
-                int li = Mathf.Abs(Mathf.FloorToInt(layer)) % bands.Length;
-                float edge = Mathf.Abs(layer - Mathf.Round(layer));
-                var c = Color.Lerp(bands[li], bands[(li + 1) % bands.Length], Mathf.SmoothStep(0.35f, 0.5f, layer - Mathf.Floor(layer)));
-                c *= edge < 0.06f ? 0.78f : 1f;                  // a dark line between layers
-                c *= 0.9f + 0.18f * Mathf.PerlinNoise(x * 0.3f, y * 0.06f);                 // grain
-                c *= 1 - 0.14f * Mathf.Clamp01(Mathf.PerlinNoise(x * 0.11f + 5, y * 0.012f) * 2 - 1);   // vertical streaks
-                if (t < 0.1f) c = Color.Lerp(soil, c, Mathf.SmoothStep(0.05f, 0.1f, t));   // soil under the grass
-                c = Color.Lerp(c, deep, Mathf.Clamp01((t - 0.45f) * 1.3f));               // cooler and darker in the cloud shade below
-                float lip = 0.035f + 0.02f * Mathf.PerlinNoise(x * 0.4f, 1.3f);           // grass hanging over the top
-                if (t < lip) c = Color.Lerp(new Color(0.36f, 0.6f, 0.24f), new Color(0.5f, 0.74f, 0.3f), t / lip);
-                c.a = 1; px[y * W + x] = c;
-            }
-            var tex = new Texture2D(W, H, TextureFormat.RGBA32, true) { name = "IslandCliff", wrapModeU = TextureWrapMode.Repeat, wrapModeV = TextureWrapMode.Clamp, hideFlags = HideFlags.DontSave };
-            tex.SetPixels(px); tex.Apply(true);
+            var tex = new Texture2D(gw, gh, TextureFormat.RGBA32, true)
+            { name = "IslandGround", wrapMode = TextureWrapMode.Clamp, anisoLevel = 4, hideFlags = HideFlags.DontSave };
+            tex.SetPixels32(px); tex.Apply(true);
+            detailMask = new Texture2D(gw, gh, TextureFormat.Alpha8, true, true)
+            { name = "IslandDetailMask", wrapMode = TextureWrapMode.Clamp, hideFlags = HideFlags.DontSave };
+            detailMask.SetPixelData(detail, 0); detailMask.Apply(true, true);
             return tex;
         }
 
+        float MapAt(byte[] a, float x, float y)
+        {
+            if (a == null || x < 0 || y < 0 || x >= S.cols || y >= S.rows) return 0;
+            return a[(gh - 1 - (int)(y * PixPerTile)) * gw + (int)(x * PixPerTile)] / 255f;
+        }
+        public float GrassAt(float tx, float ty) => MapAt(grassMap, tx, ty);
+        public float VergeAt(float tx, float ty) => MapAt(vergeMap, tx, ty);
+
+        void BakeHeights(IslandWalkMap walk)
+        {
+            int w = S.cols, h = S.rows;
+            bool useWalk = walk && walk.Cols == w && walk.Rows == h;
+            var dist = new float[w * h];
+            for (int y = 0; y < h; ++y) for (int x = 0; x < w; ++x)
+            {
+                var p = new Vector2(x + .5f, y + .5f);
+                bool flat = !S.land(x, y) || pathFlat[y * w + x] || WaterDepthAt(p.x, p.y) > .006f ||
+                    (S.field is RectInt f && RectDistance(p, f) < .8f) ||
+                    (preset == "town" && (p - new Vector2(w * .5f, h * .5f)).sqrMagnitude < 19.4f) ||
+                    (useWalk && !walk.IsFree(x, y));
+                dist[y * w + x] = flat ? 0 : 999;
+            }
+            void Reserve(int x0, int y0, int ww, int hh)
+            {
+                for (int y = Mathf.Max(0, y0); y < Mathf.Min(h, y0 + hh); ++y)
+                    for (int x = Mathf.Max(0, x0); x < Mathf.Min(w, x0 + ww); ++x) dist[y * w + x] = 0;
+            }
+            foreach (var r in S.levelGround) Reserve(r.x, r.y, r.width, r.height);
+            if (preset == "town")
+                foreach (var b in Lingmu.Game.TownArea.Houses) { Reserve(b.x, b.y, b.w, b.h); Reserve(b.sx, b.sy, 1, 1); }
+
+            // Two-pass chamfer distance. Flat footprints have a smooth apron, not a step at a tile boundary.
+            for (int pass = 0; pass < 2; ++pass)
+            {
+                int s = pass == 0 ? 1 : -1;
+                for (int j = 0; j < h; ++j) for (int i = 0; i < w; ++i)
+                {
+                    int x = pass == 0 ? i : w - 1 - i, y = pass == 0 ? j : h - 1 - j, k = y * w + x;
+                    if (i > 0) dist[k] = Mathf.Min(dist[k], dist[k - s] + 1);
+                    if (j == 0) continue;
+                    dist[k] = Mathf.Min(dist[k], dist[k - s * w] + 1);
+                    if (i > 0) dist[k] = Mathf.Min(dist[k], dist[k - s * w - s] + 1.4142f);
+                    if (i + 1 < w) dist[k] = Mathf.Min(dist[k], dist[k - s * w + s] + 1.4142f);
+                }
+            }
+            nx = w * Sub; ny = h * Sub;
+            heights = new float[(nx + 1) * (ny + 1)];
+            for (int j = 0; j <= ny; ++j) for (int i = 0; i <= nx; ++i)
+            {
+                float x = i * Step, y = j * Step;
+                float clear = Fade(.85f, 2.45f, Sample(dist, w, h, x - .5f, y - .5f)) * Fade(.90f, 1, MaskAt(x, y));
+                float amp = .03f + .05f * Mathf.PerlinNoise(ox + x * .19f, oy + y * .19f);
+                float roll = 2 * Fade(.23f, .77f, Mathf.PerlinNoise(oy + x * .33f + 11, ox + y * .33f)) - 1;
+                heights[j * (nx + 1) + i] = clear * amp * roll - .32f * Fade(.3f, 1, WaterDepthAt(x, y));
+            }
+        }
+
+        // Some expedition props are assigned *after* enabling terrain. Refit the same mesh, never the walk grid.
+        public void ConformToWalk(IslandWalkMap walk)
+        {
+            if (!top || !walk || walk.Cols != Cols || walk.Rows != Rows) return;
+            BakeHeights(walk);
+            var v = top.vertices;
+            for (int i = 0; i < v.Length; ++i) v[i].y = heights[i];
+            top.vertices = v; top.RecalculateNormals(); top.RecalculateTangents(); top.RecalculateBounds();
+            var t = transform.Find("Top");
+            if (t && t.TryGetComponent<MeshCollider>(out var mc)) { mc.sharedMesh = null; mc.sharedMesh = top; }
+        }
+
+        // Exact triangle interpolation (including the pond bowl), for grass roots and other surface dressings.
+        public float SurfaceHeightAt(float x, float y)
+        {
+            if (heights == null) return 0;
+            x = Mathf.Clamp(x * Sub, 0, nx); y = Mathf.Clamp(y * Sub, 0, ny);
+            int i = Mathf.Min((int)x, nx - 1), j = Mathf.Min((int)y, ny - 1), k = j * (nx + 1) + i;
+            float u = x - i, v = y - j, a = heights[k], b = heights[k + 1], c = heights[k + nx + 1], d = heights[k + nx + 2];
+            return u + v <= 1 ? a + u * (b - a) + v * (c - a) : d + (1 - u) * (c - d) + (1 - v) * (b - d);
+        }
+
+        static Mesh NewMesh(string label) => new Mesh { name = label, hideFlags = HideFlags.DontSave, indexFormat = IndexFormat.UInt32 };
+        static void Tri(List<int> tri, int a, int b, int c) { tri.Add(a); tri.Add(b); tri.Add(c); }
+
+        Mesh TopMesh()
+        {
+            var v = new Vector3[heights.Length]; var uv = new Vector2[v.Length]; var tri = new List<int>();
+            for (int j = 0; j <= ny; ++j) for (int i = 0; i <= nx; ++i)
+            {
+                int k = j * (nx + 1) + i;
+                v[k] = new Vector3(i * Step, heights[k], -j * Step); uv[k] = new Vector2(i / (float)nx, 1 - j / (float)ny);
+                if (i == nx || j == ny || MaskAt((i + .5f) * Step, (j + .5f) * Step) < .15f) continue;
+                Tri(tri, k, k + 1, k + nx + 1); Tri(tri, k + 1, k + nx + 2, k + nx + 1);
+            }
+            var m = NewMesh("IslandTop"); m.vertices = v; m.uv = uv; m.SetTriangles(tri, 0);
+            m.RecalculateNormals(); m.RecalculateTangents(); m.RecalculateBounds(); return m;
+        }
+
+        Mesh WaterMesh()
+        {
+            var v = new List<Vector3>(); var col = new List<Color32>(); var tri = new List<int>();
+            var ids = new Dictionary<int, int>();
+            int V(int i, int j)
+            {
+                int k = j * (nx + 1) + i;
+                if (ids.TryGetValue(k, out int index)) return index;
+                ids[k] = index = v.Count;
+                v.Add(new Vector3(i * Step, -.04f, -j * Step));
+                col.Add(new Color32((byte)(255 * WaterDepthAt(i * Step, j * Step)), 0, 0, 255)); return index;
+            }
+            for (int j = 0; j < ny; ++j) for (int i = 0; i < nx; ++i)
+            {
+                if (WaterDepthAt((i + .5f) * Step, (j + .5f) * Step) < .14f) continue;
+                int a = V(i, j), b = V(i + 1, j), c = V(i, j + 1), d = V(i + 1, j + 1);
+                Tri(tri, a, b, c); Tri(tri, b, d, c);
+            }
+            var m = NewMesh("PondWater"); m.SetVertices(v); m.SetColors(col); m.SetTriangles(tri, 0);
+            m.RecalculateNormals(); m.RecalculateBounds(); return m;
+        }
+
+        // Value noise with an integer horizontal period: no vertical seam where the cliff texture wraps.
+        float RockNoise(float u, float y, int cycles, int salt)
+        {
+            float x = Mathf.Repeat(u, 1) * cycles; int i = (int)x, j = Mathf.FloorToInt(y);
+            float a = Fade(0, 1, x - i), b = Fade(0, 1, y - j); int next = (i + 1) % cycles;
+            int s = S.seed ^ salt;
+            return Mathf.Lerp(Mathf.Lerp(Hash(i, j, s), Hash(next, j, s), a),
+                Mathf.Lerp(Hash(i, j + 1, s), Hash(next, j + 1, s), a), b);
+        }
+
+        Texture2D CliffTexture()
+        {
+            const int w = 384, h = 256;
+            var px = new Color32[w * h];
+            var ochre = Ink(0xca9d72); var shale = Ink(0x93a4a1); var shade = Ink(0x818696);
+            for (int j = 0; j < h; ++j) for (int i = 0; i < w; ++i)
+            {
+                float u = (i + .5f) / w, t = 1 - (j + .5f) / h;
+                float warp = .030f * (RockNoise(u, 2.7f, 3, 14) - .5f) + .013f * (RockNoise(u, 8.1f, 9, 7) - .5f);
+                float layer = (t + warp) * 10;
+                int row = Mathf.FloorToInt(layer); float f = layer - row;
+                float broad = RockNoise(u + .13f * row, row + .41f, 4, 16);
+                var c = Color.Lerp(ochre, shale, Fade(.17f, .83f, .7f * broad + .3f * Hash(row, 8, S.seed)));
+                float lamina = RockNoise(u, (t + warp) * 126, 5, 71);
+                float grain = RockNoise(u, t * 213, 56, 8);
+                c *= .90f + lamina * .12f + grain * .046f + .05f * Fade(.04f, .21f, f);
+                c = Color.Lerp(c, Ink(0x82786e), .46f * (1 - Fade(.008f, .077f, Mathf.Min(f, 1 - f))));
+                c = Color.Lerp(c, shade, .73f * Fade(.48f, 1, t));
+                c = Color.Lerp(Ink(0x9d7854), c, Fade(.09f, .18f, t));
+                float moss = .037f + .075f * RockNoise(u, 2.4f, 8, 44) + .025f * RockNoise(u, 6, 25, 91);
+                var green = Color.Lerp(Sage, Sun, .28f + .56f * RockNoise(u, t * 18, 14, 93));
+                c = Color.Lerp(green, c, Fade(moss - .008f, moss + .009f, t)); c.a = 1;
+                px[j * w + i] = c;
+            }
+            var tex = new Texture2D(w, h, TextureFormat.RGBA32, true)
+            { name = "IslandCliff", wrapModeU = TextureWrapMode.Repeat, wrapModeV = TextureWrapMode.Clamp, anisoLevel = 4, hideFlags = HideFlags.DontSave };
+            tex.SetPixels32(px); tex.Apply(true, true); return tex;
+        }
+
+        static readonly Vector2[] Rings =
+        {
+            new Vector2(-.006f,.045f), new Vector2(-.23f,-.11f), new Vector2(-.72f,-.06f),
+            new Vector2(-1.55f,.16f), new Vector2(-2.95f,.72f), new Vector2(-4.85f,1.8f), new Vector2(-6.9f,3.5f)
+        };
+
         Mesh CliffMesh()
         {
-            // marching squares on the outline mask (every 2nd sample) → segments of the island edge, in tile units
-            const int S = 2; const float Iso = 0.5f;
-            int gw = mw / S + 2, gh = mh / S + 2;
-            float Val(int gx, int gy) { int x = (gx - 1) * S, y = (gy - 1) * S; return x < 0 || y < 0 || x >= mw || y >= mh ? 0 : mask[y * mw + x]; }
-            float Wx(int gx) => ((gx - 1) * S + 0.5f) / MaskPerTile;
-            float Wy(int gy) => ((gy - 1) * S + 0.5f) / MaskPerTile;
-            Vector2 Lerp(float ax, float ay, float av, float bx, float by, float bv) { float t = (Iso - av) / ((bv - av) == 0 ? 1 : (bv - av)); return new Vector2(ax + (bx - ax) * t, ay + (by - ay) * t); }
-            var segs = new List<(Vector2, Vector2)>();
-            for (int gy = 0; gy < gh - 1; gy++) for (int gx = 0; gx < gw - 1; gx++)
+            const int stride = 2;
+            int w = mw / stride + 2, h = mh / stride + 2;
+            float Val(int i, int j)
             {
-                float a = Val(gx, gy), b = Val(gx + 1, gy), c = Val(gx + 1, gy + 1), d = Val(gx, gy + 1);
-                int idx = (a > Iso ? 8 : 0) | (b > Iso ? 4 : 0) | (c > Iso ? 2 : 0) | (d > Iso ? 1 : 0);
-                if (idx == 0 || idx == 15) continue;
-                float x0 = Wx(gx), x1 = Wx(gx + 1), y0 = Wy(gy), y1 = Wy(gy + 1);
-                Vector2 T() => Lerp(x0, y0, a, x1, y0, b);
-                Vector2 R() => Lerp(x1, y0, b, x1, y1, c);
-                Vector2 B() => Lerp(x0, y1, d, x1, y1, c);
-                Vector2 Lf() => Lerp(x0, y0, a, x0, y1, d);
-                switch (idx)
-                {
-                    case 1: case 14: segs.Add((Lf(), B())); break;
-                    case 2: case 13: segs.Add((B(), R())); break;
-                    case 3: case 12: segs.Add((Lf(), R())); break;
-                    case 4: case 11: segs.Add((T(), R())); break;
-                    case 6: case 9: segs.Add((T(), B())); break;
-                    case 7: case 8: segs.Add((Lf(), T())); break;
-                    case 5: segs.Add((Lf(), T())); segs.Add((B(), R())); break;
-                    case 10: segs.Add((Lf(), B())); segs.Add((T(), R())); break;
-                }
+                int x = (i - 1) * stride, y = (j - 1) * stride;
+                return x < 0 || y < 0 || x >= mw || y >= mh ? 0 : mask[y * mw + x];
             }
-            var centre = new Vector2(this.S.cols / 2f, this.S.rows / 2f);
-            Vector3 WallPoint(Vector2 p, int ring)
+            Vector2 P(int i, int j) => new Vector2(((i - 1) * stride + .5f) / MaskPerTile, ((j - 1) * stride + .5f) / MaskPerTile);
+            Vector2 Cut(Vector2 a, Vector2 b, float va, float vb) => Vector2.Lerp(a, b, Mathf.InverseLerp(va, vb, .5f));
+            var centre = new Vector2(S.cols * .5f, S.rows * .5f);
+            var verts = new List<Vector3>(); var uv = new List<Vector2>(); var tri = new List<int>();
+            int repeats = Mathf.Max(2, Mathf.RoundToInt(Mathf.PI * (S.cols + S.rows) / 9f));
+            Vector3 Wall(Vector2 p, int ring)
             {
-                var dir = centre - p; float len = Mathf.Max(dir.magnitude, 1e-3f);
-                float wob = ring > 0 ? Mathf.Sin(p.x * 1.5f + ring * 1.7f) * 0.15f + Mathf.Sin(p.y * 2.2f + ring) * 0.12f : 0;
-                var q = p + dir / len * (Rings[ring].y + wob);
+                var inward = (centre - p).normalized;
+                float wob = ring < 2 ? 0 : .14f * Mathf.Sin(p.x * 1.3f + ring) + .09f * Mathf.Sin(p.y * 1.7f - ring);
+                var q = p + inward * (Rings[ring].y + wob);
                 return new Vector3(q.x, Rings[ring].x, -q.y);
             }
-            var verts = new List<Vector3>(); var uvs = new List<Vector2>(); var tris = new List<int>();
-            foreach (var (p, q) in segs)
+            float Angle(Vector2 p) => Mathf.Atan2(p.y - centre.y, p.x - centre.x) * Mathf.Rad2Deg;
+            void Edge(Vector2 p, Vector2 q)
             {
-                float u0 = (p.x + p.y) * 0.5f, u1 = (q.x + q.y) * 0.5f;
-                for (int k = 0; k < Rings.Length - 1; k++)
+                var d = q - p; if (d.sqrMagnitude < 1e-9f) return;
+                var n = new Vector2(-d.y, d.x).normalized * .09f; var m = (p + q) * .5f;
+                if (MaskAt(m.x + n.x, m.y + n.y) < MaskAt(m.x - n.x, m.y - n.y)) { var swap = p; p = q; q = swap; }
+                float a = Angle(p), u = a * repeats / 360f, v = u + Mathf.DeltaAngle(a, Angle(q)) * repeats / 360f;
+                int first = verts.Count;
+                for (int k = 0; k < Rings.Length; ++k)
                 {
-                    int i0 = verts.Count;
-                    verts.Add(WallPoint(p, k)); verts.Add(WallPoint(q, k)); verts.Add(WallPoint(q, k + 1)); verts.Add(WallPoint(p, k + 1));
-                    float v0 = 1 - k / (Rings.Length - 1f), v1 = 1 - (k + 1) / (Rings.Length - 1f);
-                    uvs.Add(new Vector2(u0, v0)); uvs.Add(new Vector2(u1, v0)); uvs.Add(new Vector2(u1, v1)); uvs.Add(new Vector2(u0, v1));
-                    tris.AddRange(new[] { i0, i0 + 3, i0 + 1, i0 + 1, i0 + 3, i0 + 2 });
+                    verts.Add(Wall(p, k)); verts.Add(Wall(q, k));
+                    float t = 1 - k / (Rings.Length - 1f); uv.Add(new Vector2(u, t)); uv.Add(new Vector2(v, t));
+                    if (k == 0) continue;
+                    int b = first + 2 * (k - 1); Tri(tri, b, b + 2, b + 1); Tri(tri, b + 1, b + 2, b + 3);
                 }
             }
-            var mesh = new Mesh { name = "IslandCliff", indexFormat = IndexFormat.UInt32, hideFlags = HideFlags.DontSave };
-            mesh.SetVertices(verts); mesh.SetUVs(0, uvs); mesh.SetTriangles(tris, 0);
-            mesh.RecalculateNormals(); mesh.RecalculateBounds();
-            return mesh;
+            for (int j = 0; j < h - 1; ++j) for (int i = 0; i < w - 1; ++i)
+            {
+                float a = Val(i, j), b = Val(i + 1, j), c = Val(i + 1, j + 1), d = Val(i, j + 1);
+                int code = (a > .5f ? 8 : 0) | (b > .5f ? 4 : 0) | (c > .5f ? 2 : 0) | (d > .5f ? 1 : 0);
+                if (code == 0 || code == 15) continue;
+                var nw = P(i, j); var ne = P(i + 1, j); var se = P(i + 1, j + 1); var sw = P(i, j + 1);
+                var t = Cut(nw, ne, a, b); var r = Cut(ne, se, b, c); var bot = Cut(sw, se, d, c); var l = Cut(nw, sw, a, d);
+                switch (code)
+                {
+                    case 1: case 14: Edge(l, bot); break;
+                    case 2: case 13: Edge(bot, r); break;
+                    case 3: case 12: Edge(l, r); break;
+                    case 4: case 11: Edge(t, r); break;
+                    case 6: case 9: Edge(t, bot); break;
+                    case 7: case 8: Edge(l, t); break;
+                    case 5: Edge(l, t); Edge(bot, r); break;
+                    case 10: Edge(l, bot); Edge(t, r); break;
+                }
+            }
+            var mesh = NewMesh("IslandCliff"); mesh.SetVertices(verts); mesh.SetUVs(0, uv); mesh.SetTriangles(tri, 0);
+            mesh.RecalculateNormals(); mesh.RecalculateBounds(); return mesh;
         }
     }
 }

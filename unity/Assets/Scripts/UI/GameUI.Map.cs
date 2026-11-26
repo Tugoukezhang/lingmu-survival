@@ -1,7 +1,3 @@
-// Full-screen hand-painted island map (owner ref 07_世界地图.jpg) and cottage decorating UI (owner ref 06_家园布置.jpg):
-//   地图 — full-screen painted sea-of-clouds backdrop, large watercolour island map, wood-cap place sign tags, teardrop
-//          player pin, and a tilted Polaroid journal card taped in the bottom-left corner.
-//   布置 — compact furniture drawer on the right + floating vertical tool strip on the left when an item is placed.
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -19,283 +15,245 @@ namespace Lingmu.UI
     {
         static readonly Dictionary<string, (string icon, string label, bool sign)> MapKinds = new Dictionary<string, (string, string, bool)>
         {
-            { "airship", ("act_airship", "飞艇", true) }, { "dock", ("act_airship", "飞艇码头", true) }, { "fire", ("act_fire", "营火", false) }, { "campfire", ("act_fire", "营火", true) },
-            { "tent", ("act_sleep", "帐篷", true) }, { "lostbag", ("act_chest", "失物包", true) }, { "chest", ("act_chest", "宝箱", false) }, { "thorn", ("act_build", "荆棘", false) },
-            { "npc", ("act_talk", "居民", false) }, { "door", ("act_door", "门", true) }, { "bridge", ("act_build", "吊桥", true) }, { "home", ("act_door", "回家园", true) },
-            { "north", ("lock", "断桥", true) }, { "bed", ("act_sleep", "床", true) }, { "storage", ("act_chest", "仓库", true) }, { "ship", ("act_ship", "出货箱", true) },
-            { "seeds", ("act_seed", "种子摊", true) }, { "expand", ("act_build", "扩建用地", true) }, { "decorate", ("act_build", "布置板", true) },
+            {"airship",("act_airship","飞艇",true)}, {"dock",("act_airship","飞艇码头",true)}, {"fire",("act_fire","营火",false)},
+            {"campfire",("act_fire","营火",true)}, {"tent",("act_sleep","帐篷",true)}, {"lostbag",("act_chest","失物包",true)},
+            {"chest",("act_chest","宝箱",false)}, {"thorn",("act_build","荆棘",false)}, {"npc",("act_talk","居民",false)},
+            {"door",("act_door","门",true)}, {"bridge",("act_build","吊桥",true)}, {"home",("act_door","回家园",true)},
+            {"north",("lock","断桥",true)}, {"bed",("act_sleep","床",true)}, {"storage",("act_chest","仓库",true)},
+            {"ship",("act_ship","出货箱",true)}, {"seeds",("act_seed","种子摊",true)}, {"expand",("act_build","扩建用地",true)},
+            {"decorate",("act_build","布置板",true)}
         };
         RenderTexture mapPhoto, mapPainted;
+
+        static void SizePhoto(ref RenderTexture texture, int w, int h, int depth, string name)
+        {
+            if (texture && (texture.width != w || texture.height != h)) ReleasePhoto(ref texture);
+            if (!texture) texture = new RenderTexture(w, h, depth, RenderTextureFormat.ARGB32)
+                { name = name, wrapMode = TextureWrapMode.Clamp, filterMode = FilterMode.Bilinear };
+        }
 
         void FillMap()
         {
             var id = session.Area?.Id;
             var (title, about) = id switch
             {
-                "home" => ("家园岛", "你的云上小家。种地、出货、照顾伙伴，从码头坐飞艇去远征。"),
+                "home" => ("家园岛", "你的云上小家。种地、出货、照顾伙伴，坐飞艇去远征。"),
                 "town" => ("风铃小镇", "居民们住在这里。聊天、送礼、接委托，杂货铺每天上新技能书。"),
                 "house" => ("我的小屋", "摆上亲手做的家具，把小屋布置成喜欢的样子。"),
-                _ => ("雾林浮岛", "采集、开宝箱、抓野生宠物。20 点起雾，记得天黑前回飞艇。"),
+                _ => ("雾林浮岛", "采集、开宝箱、抓野生宠物。20 点起雾，记得天黑前回飞艇。")
             };
-            var scr = NewScreen();
-            dim.color = new Color(0.14f, 0.19f, 0.24f, 0.28f);
-
-            // full-screen painted sky-sea canvas behind the island map
-            var seaBg = Panel(scr, "map sea", Hex("cbe5f0"), FlatSmall, true).rectTransform.Fill();
-            foreach (var (cn, ax, ay, sz) in new[] { ("title_cloud_1", 0.14f, 0.88f, 420f), ("title_cloud_2", 0.88f, 0.84f, 460f), ("title_cloud_3", 0.90f, 0.14f, 440f), ("title_cloud_4", 0.28f, 0.10f, 380f) })
-            {
-                var cs = Resources.Load<Sprite>("UI/Title/" + cn);
-                if (!cs) continue;
-                var ci = Rect(cn, seaBg).Place(new Vector2(ax, ay), new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(sz, sz * 0.62f)).gameObject.AddComponent<Image>();
-                ci.sprite = cs; ci.preserveAspect = true; ci.color = new Color(1, 1, 1, 0.65f); ci.raycastTarget = false;
-            }
-
+            var scr = NewScreen(); Color sea = Hex("92cdd2"); dim.color = sea;
+            Canvas.ForceUpdateCanvases();
+            var bg = Rect("map sea", scr).Fill().gameObject.AddComponent<Image>(); bg.color = sea;
             var walk = mover ? mover.map : null;
-            if (!walk || walk.Cols == 0)
+            if (!walk || walk.Cols == 0 || walk.Rows == 0 || session.Area == null)
             {
-                var t0 = Label(scr, "这里没有地图", 36, WoodDark, true); t0.rectTransform.Fill();
-                ((RectTransform)CloseButton(scr, Close, 108).transform).Place(new Vector2(1, 1), new Vector2(1, 1), new Vector2(-32, -24), new Vector2(108, 108));
-                return;
+                Label(scr, "这里没有地图", FsBody, Ink, true).rectTransform.Fill();
+                CloseButton(scr, Close).TopR(20, 14, 96, 96); return;
             }
 
-            int cols = walk.Cols, rows = walk.Rows;
-            float T = HomeIslandLayout.TileSize;
-            float cell = Mathf.Floor(Mathf.Min(1380f / cols, 860f / rows));
-            int pw = Mathf.RoundToInt(cols * cell), ph = Mathf.RoundToInt(rows * cell);
-
-            if (mapPhoto && (mapPhoto.width != pw || mapPhoto.height != ph)) { mapPhoto.Release(); mapPhoto = null; }
-            if (!mapPhoto) mapPhoto = new RenderTexture(pw, ph, 24) { name = "map photo" };
+            // Reference 16:9 canvas coordinates for overlap solver, anchored by normalized viewport UV so aspect changes never shift pins!
+            const float RefW = 1920f, RefH = 1080f;
+            float w = scr.rect.width > 64 ? scr.rect.width : RefW, h = scr.rect.height > 64 ? scr.rect.height : RefH;
+            float aspect = w / h;
+            float tile = HomeIslandLayout.TileSize;
+            float worldW = walk.Cols * tile, worldH = walk.Rows * tile;
+            float unit = Mathf.Max(worldW / (w * .75f), worldH / (h * .83f));
+            float cx = worldW * .5f - w * unit * .062f, cz = -worldH * .5f;
+            int pw = 1600, ph = Mathf.Clamp(Mathf.RoundToInt(1600 / aspect), 800, 1200);
+            SizePhoto(ref mapPhoto, pw, ph, 24, "map photo");
+            if (mapPaint) SizePhoto(ref mapPainted, pw, ph, 0, "map painted");
             var cam = new GameObject("map camera").AddComponent<Camera>();
-            cam.enabled = false; cam.orthographic = true; cam.orthographicSize = rows * T / 2f; cam.aspect = cols / (float)rows;
-            cam.transform.SetPositionAndRotation(new Vector3(cols * T / 2f, 80, -rows * T / 2f), Quaternion.Euler(90, 0, 0));
-            cam.nearClipPlane = 1; cam.farClipPlane = 300; cam.clearFlags = CameraClearFlags.SolidColor; cam.backgroundColor = Hex("bfe0ee");
+            cam.enabled = false; cam.orthographic = true; cam.orthographicSize = h * unit / 2; cam.aspect = aspect;
+            cam.transform.SetPositionAndRotation(new Vector3(cx, 80, cz), Quaternion.Euler(90, 0, 0));
+            cam.nearClipPlane = 1; cam.farClipPlane = 300; cam.clearFlags = CameraClearFlags.SolidColor; cam.backgroundColor = sea;
             cam.cullingMask = ~(1 << 5) & ~(1 << PetStage.Layer);
-            bool fog = RenderSettings.fog; RenderSettings.fog = false;
-            cam.targetTexture = mapPhoto; cam.Render(); cam.targetTexture = null;
-            RenderSettings.fog = fog;
-            Destroy(cam.gameObject);
-
-            var paint = Resources.Load<Material>("Materials/MapPaint");
-            if (paint)
+            Vector2 Uv(Vector3 p)
             {
-                if (mapPainted && (mapPainted.width != pw || mapPainted.height != ph)) { mapPainted.Release(); mapPainted = null; }
-                if (!mapPainted) mapPainted = new RenderTexture(pw, ph, 0) { name = "map painted" };
-                Graphics.Blit(mapPhoto, mapPainted, paint);
+                float u = .5f + (p.x - cx) / (h * unit * aspect);
+                float v = .5f + (p.z - cz) / (h * unit);
+                return new Vector2(u, v);
             }
-
-            // map sheet shifted slightly right so the bottom-left Polaroid card sits cleanly over open water/margin
-            var frame = Framed(scr, "frame", false).rectTransform.Place(new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(110, -14), new Vector2(pw + 52, ph + 52));
-            Decorate(frame);
-            if (poppedFor != openPanel) { UiMotion.PopIn(frame); poppedFor = openPanel; }
-            var mask = Panel(frame, "mask", Color.white, FlatRound, false).rectTransform.Place(new Vector2(0, 1), new Vector2(0, 1), new Vector2(26, -26), new Vector2(pw, ph));
-            mask.gameObject.AddComponent<Mask>().showMaskGraphic = false;
-            var photo = Rect("photo", mask).Fill().gameObject.AddComponent<RawImage>(); photo.texture = paint ? mapPainted : mapPhoto; photo.raycastTarget = false;
-            var marks = Rect("marks", frame).Place(new Vector2(0, 1), new Vector2(0, 1), new Vector2(26, -26), new Vector2(pw, ph));
-            Vector2 At(Vector3 p) => new Vector2(p.x / T * cell, p.z / T * cell);
-
-            var legend = new List<(string icon, string label)>();
-            var signed = new HashSet<string>();
-            var taken = new List<Rect>();
-            var pins = new List<(Vector2 at, string icon)>();
-            Vector2 me = session.player ? At(session.player.position) : new Vector2(-999, -999);
-            if (session.player) taken.Add(new Rect(me.x - 80, me.y - 24, 160, 124));
-            foreach (var sp in session.Area.MapSpots())
+            var meUv = session.player ? Uv(session.player.position) : new Vector2(.5f, .5f);
+            var spotsProjected = new List<(Spot sp, Vector2 uv)>();
+            foreach (var sp in session.Area.MapSpots()) spotsProjected.Add((sp, Uv(sp.pos)));
+            try { CaptureMapCamera(cam, mapPhoto, mapPainted); } finally { Destroy(cam.gameObject); }
+            Texture picture = mapPaint && mapPainted ? mapPainted : mapPhoto;
+            var photo = Rect("photo", scr).Fill().gameObject.AddComponent<RawImage>(); photo.texture = picture; photo.raycastTarget = false;
+            for (int i = 0; i < 4; i++)
             {
-                if (!MapKinds.TryGetValue(sp.kind, out var k)) continue;
-                if (!legend.Any(l => l.label == k.label)) legend.Add((k.icon, k.label));
-                var at = At(sp.pos);
-                if (k.sign && signed.Add(k.label)) Sign(marks, at, k.icon, k.label, taken);
-                else if (!pins.Any(q => q.icon == k.icon && Vector2.Distance(q.at, at) < 44)) { pins.Add((at, k.icon)); Pin(marks, at, k.icon); }
+                var cl = KitGlyph(scr, "cloud", Resources.Load<Sprite>("UI/Title/title_cloud_" + (i + 1)));
+                cl.Dock(i % 2, i / 2, .5f, .5f, i % 2 == 0 ? 74 : -60, i / 2 == 0 ? 80 : -82, 436, 248);
+                cl.color = new Color(1, 1, 1, .36f);
+            }
+            var leaves = Resources.Load<Sprite>("UI/Title/title_leaves");
+            if (leaves)
+            {
+                var lf = KitGlyph(scr, "leaves", leaves); lf.preserveAspect = false; lf.rectTransform.Fill();
+                lf.color = new Color(1, 1, 1, .42f);
+            }
+            else Panel(scr, "sea vignette", Hex("375e63", .26f), Vignette, false).rectTransform.Fill();
+
+            var marks = Rect("marks", scr).Fill();
+            var legend = new List<(string icon, string label)>();
+            var signed = new HashSet<string>(); var taken = new List<UnityEngine.Rect>(); var pins = new List<(Vector2 uv, string icon)>();
+            if (session.player) taken.Add(new UnityEngine.Rect(meUv.x * RefW - 74, meUv.y * RefH - 8, 148, 96));
+            taken.Add(new UnityEngine.Rect(16, 16, 438, 430));
+            foreach (var (sp, uv) in spotsProjected)
+            {
+                if (!MapKinds.TryGetValue(sp.kind, out var kind)) continue;
+                if (!legend.Any(l => l.label == kind.label)) legend.Add((kind.icon, kind.label));
+                if (kind.sign && signed.Add(kind.label)) Sign(marks, uv, kind.icon, kind.label, taken, RefW, RefH);
+                else if (!pins.Any(p => p.icon == kind.icon && ((p.uv.x - uv.x) * RefW) * ((p.uv.x - uv.x) * RefW) + ((p.uv.y - uv.y) * RefH) * ((p.uv.y - uv.y) * RefH) < 42 * 42))
+                { pins.Add((uv, kind.icon)); Pin(marks, uv, kind.icon); }
             }
             if (session.player)
             {
-                var pin = Rect("you", marks).Place(new Vector2(0, 1), new Vector2(0.5f, 0), me + new Vector2(0, -4), new Vector2(58, 58));
-                var pi = pin.gameObject.AddComponent<Image>(); pi.sprite = Pointer; pi.color = Red; pi.raycastTarget = false;
-                pin.localEulerAngles = new Vector3(0, 0, -90);   // teardrop tip pointing down onto the hero's tile
-                var inner = KitImage(pin, "hud_pets", 28); inner.rectTransform.Place(new Vector2(0.42f, 0.5f), new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(28, 28));
-                inner.rectTransform.localEulerAngles = new Vector3(0, 0, 90);
-                UiMotion.Bob(pin, 5, 1.1f);
-                Chip(marks, "你在这里", Picked, 128, 38).Place(new Vector2(0, 1), new Vector2(0.5f, 0), me + new Vector2(0, 56), new Vector2(128, 38));
+                var you = Panel(marks, "you", Yellow, UiKit.Pointer, false).Dock(meUv.x, meUv.y, .5f, .5f, 0, 18, 46, 46);
+                you.localEulerAngles = new Vector3(0, 0, -90);
+                var here = Panel(marks, "chip here", Hex("fff3d6"), Capsule, false, true).Dock(meUv.x, meUv.y, .5f, 0, 0, 42, 134, 40);
+                Single(Label(here, "你在这里", FsMin, WoodDark, true)).Pad(8, 0, 8, 0);
             }
 
-            // top header ribbon + back button top-left & close button top-right
-            if (HeaderRibbon is Sprite rib)
+            // White border belongs to the small print, never to the island.
+            var card = Panel(scr, "card", Hex("fffcf5"), FlatSmall, false, true).LowL(42, 34, 396, 392);
+            card.localEulerAngles = new Vector3(0, 0, 2);
+            var snap = Rect("print", card).TopL(12, 12, 372, 104).gameObject.AddComponent<RawImage>();
+            snap.texture = mapPhoto ? mapPhoto : picture; snap.raycastTarget = false;
+            float uvW = .44f, uvH = uvW * (w / h) / (372f / 104);
+            snap.uvRect = new UnityEngine.Rect(.56f - uvW / 2, .52f - uvH / 2, uvW, uvH);
+            var body = Rect("card text", card).Pad(0, 0, 0, 0);
+            body.localEulerAngles = new Vector3(0, 0, -2);
+            Label(body, title, FsTitle, WoodDark, true, TextAlignmentOptions.Left).TopL(22, 122, 352, 56);
+            var ab = Label(body, about, FsMin, Ink, false, TextAlignmentOptions.TopLeft); ab.TopL(22, 180, 352, 104); ab.lineSpacing = -2;
+            DashedLine(body, -292, 352);
+            bool hint = id == "expedition" && Explore.TreasureSense(session.S) == 0;
+            int count = Mathf.Min(hint ? 2 : 4, legend.Count);
+            for (int i = 0; i < count; i++)
             {
-                var hb = Rect("map title", scr).Place(new Vector2(0.5f, 1), new Vector2(0.5f, 1), new Vector2(110, -18), new Vector2(440, 82)).gameObject.AddComponent<Image>();
-                hb.sprite = rib; hb.type = Image.Type.Sliced; hb.pixelsPerUnitMultiplier = 1.6f; hb.raycastTarget = false;
-                Label(hb.rectTransform, "地图 · " + title, FsTitle - 2, WoodDark, true).rectTransform.Fill();
+                float x = 22 + i % 2 * 178, y = 300 + i / 2 * 38;
+                KitImage(body, legend[i].icon, 30).TopL(x, y + 4, 30, 30);
+                Single(Label(body, legend[i].label, FsMin, Ink, false, TextAlignmentOptions.Left)).TopL(x + 38, y, 133, 38);
             }
-            ((RectTransform)BackButton(scr, Close, 104).transform).Place(new Vector2(0, 1), new Vector2(0, 1), new Vector2(32, -22), new Vector2(104, 104));
-            ((RectTransform)CloseButton(scr, Close, 104).transform).Place(new Vector2(1, 1), new Vector2(1, 1), new Vector2(-32, -22), new Vector2(104, 104));
-
-            // bottom-left tilted Polaroid journal card taped over the map corner (owner ref 07_世界地图.jpg)
-            RectTransform card;
-            var polaSp = FrameArt("polaroid_card");
-            if (polaSp)
-            {
-                var pi = Rect("card", scr).Place(new Vector2(0, 0), new Vector2(0, 0), new Vector2(34, 28), new Vector2(436, 512)).gameObject.AddComponent<Image>();
-                pi.sprite = polaSp; pi.type = Image.Type.Simple; pi.raycastTarget = false;
-                var sh = pi.gameObject.AddComponent<Shadow>(); sh.effectColor = new Color(0.20f, 0.14f, 0.08f, 0.24f); sh.effectDistance = new Vector2(4, -8);
-                card = pi.rectTransform;
-            }
-            else card = Framed(scr, "card", false).rectTransform.Place(new Vector2(0, 0), new Vector2(0, 0), new Vector2(34, 28), new Vector2(436, 500));
-            card.localRotation = Quaternion.Euler(0, 0, 2.8f);
-
-            var nm = Label(card, title, FsTitle, WoodDark, true, TextAlignmentOptions.Left); nm.rectTransform.Place(new Vector2(0, 1), new Vector2(0, 1), new Vector2(38, -72), new Vector2(360, 54));
-            var ab = Label(card, about, FsMin, Ink, false, TextAlignmentOptions.TopLeft); ab.rectTransform.Place(new Vector2(0, 1), new Vector2(0, 1), new Vector2(38, -126), new Vector2(360, 102));
-            ab.lineSpacing = -4;
-            DashedLine(card, -234, 356);
-            var shownLegend = legend.Take(8).ToList();
-            for (int i = 0; i < shownLegend.Count; i++)
-            {
-                var (icon, label) = shownLegend[i];
-                float lx = 38 + (i % 2) * 182, ly = -250 - (i / 2) * 50;
-                KitImage(card, icon, 36).rectTransform.Place(new Vector2(0, 1), new Vector2(0, 1), new Vector2(lx, ly - 4), new Vector2(36, 36));
-                var lt = Label(card, label, FsMin, WoodDark, true, TextAlignmentOptions.Left);
-                lt.rectTransform.Place(new Vector2(0, 1), new Vector2(0, 1), new Vector2(lx + 42, ly), new Vector2(136, 42));
-                lt.textWrappingMode = TextWrappingModes.NoWrap; lt.overflowMode = TextOverflowModes.Ellipsis;
-            }
-            if (id == "expedition" && Explore.TreasureSense(session.S) == 0)
-            {
-                KitImage(card, "sparkle", 28).rectTransform.Place(new Vector2(0, 0), new Vector2(0, 0), new Vector2(34, 38), new Vector2(28, 28));
-                var hint = Label(card, "带上会寻宝的伙伴可标出宝箱", FsMin, Note, false, TextAlignmentOptions.Left);
-                hint.rectTransform.Place(new Vector2(0, 0), new Vector2(0, 0), new Vector2(66, 32), new Vector2(336, 40));
-            }
+            if (hint) Single(Label(body, "带上寻宝伙伴可标出宝箱", FsMin, Muted)).LowL(14, 10, 364, 40);
+            var topPill = Panel(scr, "map heading", Color.white, DarkGlass, false).TopL(32, 24, 290, 54);
+            Single(Label(topPill, "地图 · " + title, FsBody, Milk, true)).Pad(16, 0, 16, 0);
+            CloseButton(scr, Close, 92).TopR(20, 12, 92, 92);
+            poppedFor = openPanel;
         }
 
-        // hand-drawn wood-capped place sign tag on a wooden post
-        void Sign(RectTransform parent, Vector2 at, string icon, string label, List<Rect> taken)
+        void Sign(RectTransform parent, Vector2 uv, string icon, string label, List<UnityEngine.Rect> taken, float w, float h)
         {
-            var dummy = Label(parent, label, FsMin, WoodDark, true); dummy.textWrappingMode = TextWrappingModes.NoWrap;
-            float w = Mathf.Max(136, dummy.GetPreferredValues(label).x + 76);
-            Destroy(dummy.gameObject);
-
-            float lift = 22;
-            foreach (var tryLift in new[] { 22f, 78f, -96f, 134f, -152f, 190f })
+            var chip = Panel(parent, "sign " + label, Color.white, SignTag, false).rectTransform;
+            var t = Single(Label(chip, label, FsMin, Milk, true, TextAlignmentOptions.Left)); t.Pad(28, 0, 10, 0);
+            float width = Mathf.Max(92, t.GetPreferredValues(label).x + 46);
+            var at = new Vector2(uv.x * w, uv.y * h);
+            UnityEngine.Rect best = default; float score = float.MaxValue;
+            foreach (float lift in new[] { 12f, 54f, -48f, 96f, -92f, 138f, -134f })
             {
-                var r = new Rect(at.x - w / 2, at.y + tryLift, w, 52);
-                if (!taken.Any(o => o.Overlaps(r))) { lift = tryLift; break; }
+                float x = Mathf.Clamp(at.x - width / 2, 16, w - width - 16);
+                float y = Mathf.Clamp(at.y + lift, 16, h - 72);
+                var r = new UnityEngine.Rect(x, y, width, 42);
+                float cost = taken.Count(o => o.Overlaps(r)) * 1000 + Mathf.Abs(lift);
+                if (cost < score) { best = r; score = cost; }
+                if (cost < 1000) break;
             }
-            taken.Add(new Rect(at.x - w / 2, at.y + lift, w, 52));
-            float postLen = lift >= 0 ? lift + 4 : -lift - 50;
-            var post = Panel(parent, "post", WoodDark, FlatSmall, false).rectTransform.Place(new Vector2(0, 1), new Vector2(0.5f, lift >= 0 ? 0 : 1), at, new Vector2(5, Mathf.Max(8, postLen)));
-            post.SetAsFirstSibling();
-            Panel(parent, "foot", Cream, Circle, false).rectTransform.Place(new Vector2(0, 1), new Vector2(0.5f, 0.5f), at, new Vector2(14, 14)).SetAsFirstSibling();
-
-            RectTransform chip;
-            if (SignTag is Sprite st)
+            taken.Add(best);
+            var delta = best.position + new Vector2(width * .5f, 21f) - at;
+            chip.Dock(uv.x, uv.y, .5f, .5f, delta.x, delta.y, width, 42);
+            Panel(chip, "dot", Yellow, Circle, false).Dock(0, .5f, .5f, .5f, 15, 0, 9, 9);
+            var end = new Vector2(best.center.x, best.center.y > at.y ? best.yMin : best.yMax);
+            var d = end - at;
+            if (d.magnitude > 24)
             {
-                var ci = Rect("sign " + label, parent).Place(new Vector2(0, 1), new Vector2(0.5f, 0), at + new Vector2(0, lift), new Vector2(w, 52)).gameObject.AddComponent<Image>();
-                ci.sprite = st; ci.type = Image.Type.Sliced; ci.pixelsPerUnitMultiplier = 2.0f; ci.raycastTarget = false;
-                var sh = ci.gameObject.AddComponent<Shadow>(); sh.effectColor = new Color(0.22f, 0.15f, 0.09f, 0.22f); sh.effectDistance = new Vector2(0, -4);
-                chip = ci.rectTransform;
+                var leader = Panel(parent, "leader", Hex("544440", .52f), FlatSmall, false).Dock(uv.x, uv.y, 0, .5f, 0, 0, d.magnitude, 2);
+                leader.localEulerAngles = new Vector3(0, 0, Mathf.Atan2(d.y, d.x) * Mathf.Rad2Deg); leader.SetAsFirstSibling();
             }
-            else chip = Panel(parent, "sign " + label, Cream, RoundSmall, false, true).rectTransform.Place(new Vector2(0, 1), new Vector2(0.5f, 0), at + new Vector2(0, lift), new Vector2(w, 52));
-
-            KitImage(chip, icon, 26).rectTransform.Place(new Vector2(0, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(16, 0), new Vector2(26, 26));
-            var t = Label(chip, label, FsMin, WoodDark, true, TextAlignmentOptions.Left); t.textWrappingMode = TextWrappingModes.NoWrap;
-            t.rectTransform.Fill(); t.rectTransform.offsetMin = new Vector2(38, 2); t.rectTransform.offsetMax = new Vector2(-12, -2);
         }
-
-        void Pin(RectTransform parent, Vector2 at, string icon)
+        void Pin(RectTransform parent, Vector2 uv, string icon)
         {
-            var p = Panel(parent, "pin", Cream, Circle, false, true).rectTransform.Place(new Vector2(0, 1), new Vector2(0.5f, 0.5f), at, new Vector2(46, 46));
-            KitImage(p, icon, 30).rectTransform.Place(new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(30, 30));
+            var p = Panel(parent, "pin", Hex("fffcf4", .86f), FlatCircle, false).Dock(uv.x, uv.y, .5f, .5f, 0, 0, 36, 36);
+            KitImage(p, icon, 26).Middle(0, 0, 26, 26);
         }
 
-        // ---------- arranging the room ----------
-        string decoTab = "bag"; string selectedFurn; int selectedPlaced = -1;
-
+        string decoTab = "bag", selectedFurn;
+        int selectedPlaced = -1;
         RectTransform NewDrawer(string title, float width)
         {
-            if (box) Destroy(box.gameObject);
-            dim.color = new Color(0.08f, 0.05f, 0.03f, 0.14f);
-            var scr = Rect("decorate screen", modal).Fill();
-            box = scr;
-            var drawer = Framed(scr, "drawer", true).rectTransform.Place(new Vector2(1, 0.5f), new Vector2(1, 0.5f), new Vector2(-24, -10), new Vector2(width, 940));
-            Decorate(drawer);
-            if (poppedFor != openPanel) { UiMotion.PopIn(drawer); poppedFor = openPanel; }
-            if (HeaderRibbon is Sprite rib)
-            {
-                var hi = Rect("title", drawer).Place(new Vector2(0.5f, 1), new Vector2(0.5f, 0.5f), new Vector2(0, 2), new Vector2(Mathf.Min(400, width - 150), 82)).gameObject.AddComponent<Image>();
-                hi.sprite = rib; hi.type = Image.Type.Sliced; hi.pixelsPerUnitMultiplier = 1.6f; hi.raycastTarget = false;
-                Label(hi.rectTransform, title, FsTitle - 2, WoodDark, true).rectTransform.Fill();
-            }
-            else
-            {
-                var head = Panel(drawer, "title", Yellow, null, false, true).rectTransform.Place(new Vector2(0.5f, 1), new Vector2(0.5f, 0.5f), new Vector2(0, -6), new Vector2(Mathf.Min(400, width - 150), 76));
-                Label(head, title, FsTitle - 2, WoodDark, true).rectTransform.Fill();
-            }
-            ((RectTransform)CloseButton(drawer, Close).transform).Place(new Vector2(1, 1), new Vector2(0.5f, 0.5f), new Vector2(-16, -16), new Vector2(104, 104));
-            return drawer;
+            RetireBox(); dim.color = new Color(.1f, .08f, .06f, .11f);
+            box = Rect("decorate screen", modal).Fill();
+            var d = Framed(box, "drawer").Dock(1, .5f, 1, .5f, -24, 0, width, 884);
+            KitHeading(d, title, width); CloseButton(d, Close, 84).TopR(14, 6, 84, 84);
+            if (poppedFor != openPanel) { UiMotion.PopIn(d); poppedFor = openPanel; }
+            return d;
         }
-
         void FillDecorate()
         {
-            var s = session.S;
-            var room = session.Area as HouseArea;
-            var b = NewDrawer("布置小屋", 680);
-            var scr = (RectTransform)b.parent;
-            var bag = s.inventory.Where(x => House.IsFurniture(x.id)).ToList();
+            var s = session.S; var room = session.Area as HouseArea;
+            var b = NewDrawer("布置小屋", 550); var scr = (RectTransform)b.parent;
+            var bag = s.inventory.Where(st => House.IsFurniture(st.id)).ToList();
             var placed = House.Of(s).items;
             if (selectedPlaced >= placed.Count) selectedPlaced = -1;
-
-            void Tab(string key, string label, int i)
+            void Tab(string key, string label, string icon, int i)
             {
-                var tb = Button(b, label, decoTab == key ? Picked : Cream, WoodDark, FsSub, () => { decoTab = key; selectedFurn = null; selectedPlaced = -1; Fill("decorate"); });
-                ((RectTransform)tb.transform).Place(new Vector2(0, 1), new Vector2(0, 1), new Vector2(32 + i * 312, -88), new Vector2(304, TouchMin));
+                var hit = Panel(b, "button " + label, Color.clear, FlatSmall); hit.TopL(34 + i * 88, 87, 88, 88);
+                KitClick(hit, () => { decoTab = key; selectedFurn = null; selectedPlaced = -1; Fill("decorate"); });
+                var face = Panel(hit.transform, "face", decoTab == key ? Yellow : Hex("e5dcc9"), FlatSmall, false).Middle(0, 0, 68, 68);
+                KitImage(face, icon, 44).Middle(0, 0, 44, 44);
             }
-            Tab("bag", $"背包里  {bag.Sum(x => x.count)}", 0); Tab("placed", $"已摆好  {placed.Count}", 1);
-            var grid = SlotGrid(b, "deco " + decoTab, new Vector2(32, -194), new Vector2(616, 480), new Vector2(114, 114), 10, 5);
+            Tab("bag", $"背包里  {bag.Sum(x => x.count)}", "hud_bag", 0);
+            Tab("placed", $"已摆好  {placed.Count}", "act_build", 1);
+            Label(b, decoTab == "bag" ? $"背包里 · {bag.Sum(x => x.count)}" : $"已摆好 · {placed.Count}", FsMin, Muted,
+                false, TextAlignmentOptions.Right).TopR(36, 105, 225, 50);
+            var grid = SlotGrid(b, "deco " + decoTab, new Vector2(38, -185), new Vector2(474, 438), Vector2.one * 110, 10, 4);
             if (decoTab == "bag")
             {
-                if (selectedFurn == null || !bag.Any(x => x.id == selectedFurn)) selectedFurn = bag.FirstOrDefault()?.id;
-                foreach (var st in bag) { var fid = st.id; Slot(grid, fid, st.count, fid == selectedFurn, () => { selectedFurn = fid; Fill("decorate"); }); }
+                if (!bag.Any(st => st.id == selectedFurn)) selectedFurn = bag.FirstOrDefault()?.id;
+                foreach (var st in bag)
+                {
+                    var id = st.id; Slot(grid, id, st.count, id == selectedFurn, () => { selectedFurn = id; Fill("decorate"); });
+                }
             }
             else
             {
                 if (selectedPlaced < 0 && placed.Count > 0) selectedPlaced = 0;
-                for (int i = 0; i < placed.Count; i++) { int idx = i; Slot(grid, placed[i].id, 1, idx == selectedPlaced, () => { selectedPlaced = idx; Fill("decorate"); }); }
+                for (int i = 0; i < placed.Count; i++)
+                { int idx = i; Slot(grid, placed[i].id, 1, idx == selectedPlaced, () => { selectedPlaced = idx; Fill("decorate"); }); }
             }
+            for (int i = grid.childCount; i < 16; i++) Slot(grid, null, 0, false, null);
             if (room != null) room.HighlightPlaced(decoTab == "placed" ? selectedPlaced : -1);
-
-            var info = SubPanel(b, "info", Hex("f8f1e2"), false).rectTransform.Place(new Vector2(0.5f, 0), new Vector2(0.5f, 0), new Vector2(0, 28), new Vector2(616, 224));
+            var info = SubPanel(b, "info").LowL(32, 32, 486, 214);
             string pick = decoTab == "bag" ? selectedFurn : selectedPlaced >= 0 ? placed[selectedPlaced].id : null;
             if (pick == null)
             {
-                Hint(info, decoTab == "bag" ? "还没有家具：在家园的工作台做，或者去小镇杂货铺买" : "还没有摆家具", new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(560, 90));
-                return;
+                Hint(info, decoTab == "bag" ? "还没有家具：在工作台制作，或去小镇杂货铺买" : "还没有摆家具",
+                    Vector2.one * .5f, Vector2.zero, new Vector2(428, 112)); return;
             }
-            var art = Rect("art", info).Place(new Vector2(0, 1), new Vector2(0, 1), new Vector2(18, -18), new Vector2(96, 96)).gameObject.AddComponent<Image>(); art.sprite = Icon(pick); art.preserveAspect = true; art.raycastTarget = false;
-            Label(info, Name(pick), FsTitle - 2, WoodDark, true, TextAlignmentOptions.Left).rectTransform.Place(new Vector2(0, 1), new Vector2(0, 1), new Vector2(128, -18), new Vector2(468, 52));
+            KitGlyph(info, "art", Icon(pick)).TopL(14, 17, 84, 84);
+            Single(Label(info, Name(pick), FsBody, Ink, true, TextAlignmentOptions.Left)).TopL(111, 16, 356, 50);
             if (decoTab == "bag")
             {
-                Label(info, "会放在你面前的格子上；放不下时换个位置再试", FsMin, Note, false, TextAlignmentOptions.Left).rectTransform.Place(new Vector2(0, 1), new Vector2(0, 1), new Vector2(128, -72), new Vector2(468, 54));
+                Label(info, room != null ? "放在面前的格子上；放不下时换个位置再试。" : "进小屋后才能摆放",
+                    FsMin, Muted, false, TextAlignmentOptions.Left).TopL(111, 66, 356, 70);
                 var put = Button(info, "放在面前", Yellow, WoodDark, FsBody, () => room?.PlaceInFront(pick));
-                ((RectTransform)put.transform).Place(new Vector2(1, 0), new Vector2(1, 0), new Vector2(-18, 16), new Vector2(250, 90));
-                put.interactable = room != null;
-                if (room == null) Label(info, "进小屋后才能摆放", FsMin, Red, true, TextAlignmentOptions.Left).rectTransform.Place(new Vector2(0, 0), new Vector2(0, 0), new Vector2(20, 32), new Vector2(320, 46));
+                put.SetLabel("放置"); put.LowR(16, 12, 208, 67); put.interactable = room != null; return;
             }
-            else
+            int index = selectedPlaced; var it = placed[index];
+            Label(info, $"第 {it.x + 1} 列 · 第 {it.y + 1} 行\n用左侧工具调整位置", FsMin, Muted, false, TextAlignmentOptions.Left).TopL(111, 72, 356, 95);
+            var strip = Panel(scr, "tool strip", Hex("fffcf4"), FlatRound, true, true).Dock(0, .5f, 0, .5f, 30, 0, 138, 352);
+            var tools = new (string label, string icon, Action act)[]
             {
-                var it = placed[selectedPlaced]; int idx = selectedPlaced;
-                Label(info, $"第 {it.x + 1} 列 · 第 {it.y + 1} 行　（左侧工具栏可快捷调整）", FsMin, Note, false, TextAlignmentOptions.Left).rectTransform.Place(new Vector2(0, 1), new Vector2(0, 1), new Vector2(128, -74), new Vector2(468, 52));
-
-                // floating vertical left tool strip over the room view (owner ref 06_家园布置.jpg)
-                var strip = Framed(scr, "tool strip", true).rectTransform.Place(new Vector2(0, 0.5f), new Vector2(0, 0.5f), new Vector2(34, 0), new Vector2(148, 430));
-                var tools = new (string label, string icon, Color bg, Action act)[]
-                {
-                    ("移到面前", "act_build", Yellow, () => room?.MoveInFront(idx)),
-                    ("旋转", "sparkle", Cream, () => room?.Rotate(idx)),
-                    ("收回", "act_chest", CreamDark, () => { room?.PickUp(idx); selectedPlaced = -1; }),
-                };
-                for (int i = 0; i < tools.Length; i++)
-                {
-                    var (label, icon, bg, act) = tools[i];
-                    var tb = IconButton(strip, icon, label, act, 88, bg);
-                    ((RectTransform)tb.transform).Place(new Vector2(0.5f, 1), new Vector2(0.5f, 1), new Vector2(0, -24 - i * 132), new Vector2(88, 88));
-                    tb.interactable = room != null;
-                }
+                ("移到面前","act_build",() => room?.MoveInFront(index)), ("旋转","sparkle",() => room?.Rotate(index)),
+                ("收回","act_chest",() => { selectedPlaced = -1; room?.PickUp(index); })
+            };
+            for (int i = 0; i < tools.Length; i++)
+            {
+                var (label, icon, act) = tools[i];
+                var hit = Panel(strip, "button " + label, Color.clear, FlatSmall); hit.TopL(5, 9 + i * 112, 128, 110);
+                var bt = KitClick(hit, act); bt.interactable = room != null;
+                KitImage(hit.transform, icon, 46).TopL(41, 9, 46, 46);
+                Single(Label(hit.transform, label, FsMin, WoodDark)).LowL(2, 10, 124, 40);
+                if (i < 2) Panel(strip, "rule", Rule, FlatSmall, false).TopL(20, 120 + i * 112, 98, 1.5f);
             }
         }
     }

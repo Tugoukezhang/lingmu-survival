@@ -48,6 +48,7 @@ namespace Lingmu.World
             if (!template) return;
             foreach (var r in root.GetComponentsInChildren<MeshRenderer>())
             {
+                if (r.name == "contact shadow") continue;
                 var mats = r.sharedMaterials;
                 bool changed = false;
                 for (int i = 0; i < mats.Length; i++)

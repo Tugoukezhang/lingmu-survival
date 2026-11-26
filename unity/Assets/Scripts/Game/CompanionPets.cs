@@ -1,0 +1,520 @@
+using System.Collections.Generic;
+using Lingmu.Rules;
+using Lingmu.World;
+using UnityEngine;
+
+namespace Lingmu.Game
+{
+    // Feet, pose pivot and imported rig are separate. Procedural posing never accumulates on the clip or moves the feet.
+    public class CompanionActor : MonoBehaviour
+    {
+        public string Uid { get; private set; }
+        public PetInstance Pet { get; private set; }
+        public float Speed { get; private set; }
+        GameSession session;
+        Transform pose, head, earL, earR;
+        GameObject skin;
+        WorldTag bubble;
+        Animator anim;
+        Blink eyes;
+        bool speedParam, asleep, bonesOffset, evolved, human;
+        Quaternion headRot, leftRot, rightRot;
+        string species, gesture;
+        float height, phase, gestureAge, gestureTime, interest, roll, pitch, hop, breathing, bubbleUntil;
+        Vector3 velocity, damp;
+        Player.PlayerMover mover;
+
+        public static CompanionActor Make(GameSession s, Transform owner, PetInstance pet, Vector3 p)
+        {
+            var t = new GameObject("companion " + pet.uid).transform;
+            t.SetParent(owner, true); t.position = p;
+            var a = t.gameObject.AddComponent<CompanionActor>();
+            a.session = s; a.mover = s.player ? s.player.GetComponent<Player.PlayerMover>() : null;
+            a.pose = PropFx.Child(t, "pose", Vector3.zero);
+            a.phase = Random.Range(0, 6.28f); a.Bind(pet);
+            return a;
+        }
+
+        // Some content packs only ship the base mesh. Never substitute an unrelated species.
+        static string SkinKey(string sp, bool evo, bool person)
+        {
+            string k = "pet_" + sp;
+            var lib = ModelLibrary.Get;
+            if (lib)
+            {
+                bool Has(string id) { var e = lib.Find(id); return e != null && e.model; }
+                if (person && Has(k + "_human")) return k + "_human";
+                if (person && Has(sp + "_human")) return sp + "_human";
+                if (evo && Has(k + "_evolved")) return k + "_evolved";
+                if (evo && Has(k + "_evo")) return k + "_evo";
+                if (evo && Has(k + "2")) return k + "2";
+            }
+            return k;
+        }
+
+        // Optional appearance fields in older save/rig versions. Daily care below does NOT infer flags from field names.
+        static readonly System.Type PetType = typeof(PetInstance);
+        static readonly System.Reflection.FieldInfo Evo = PetType.GetField("evolved"), Stage = PetType.GetField("stage"), Form = PetType.GetField("form");
+        static readonly System.Reflection.PropertyInfo EvoProp = PetType.GetProperty("evolved"), StageProp = PetType.GetProperty("stage"), FormProp = PetType.GetProperty("form");
+        public void Bind(PetInstance p)
+        {
+            object ev = Evo?.GetValue(p) ?? EvoProp?.GetValue(p);
+            object stage = Stage?.GetValue(p) ?? StageProp?.GetValue(p);
+            bool e = ev is true || (stage is int n && n >= 2) || stage as string == "evolved";
+            bool h = (Form?.GetValue(p) ?? FormProp?.GetValue(p)) as string == "human";
+            Pet = p;
+            if (skin && Uid == p.uid && species == p.species && evolved == e && human == h) return;
+            RestoreBones();
+            if (skin) { skin.SetActive(false); Destroy(skin); }
+            Uid = p.uid; species = p.species; evolved = e; human = h;
+            height = h ? 1.04f : (species is "starbear" or "shark" ? .71f : .59f) * (e ? 1.22f : 1);
+            pose.localPosition = Vector3.zero; pose.localRotation = Quaternion.identity; pose.localScale = Vector3.one;
+            skin = ModelLibrary.Place(SkinKey(species, e, h), pose, transform.position, height, true, 0);
+            foreach (var c in skin.GetComponentsInChildren<Collider>()) c.enabled = false;
+            // Companions steer around the player; unlike wild encounters they must never displace the player from a spot.
+            foreach (var solid in skin.GetComponentsInChildren<SolidBody>()) solid.enabled = false;
+            anim = skin.GetComponentInChildren<Animator>();
+            speedParam = false;
+            if (anim)
+            {
+                anim.applyRootMotion = false;
+                if (anim.runtimeAnimatorController) foreach (var par in anim.parameters)
+                    if (par.name == "Speed" && par.type == AnimatorControllerParameterType.Float) speedParam = true;
+            }
+            eyes = skin.GetComponentInChildren<Blink>();
+            head = earL = earR = null;
+            if (anim && anim.isHuman) head = anim.GetBoneTransform(HumanBodyBones.Head);
+            foreach (var t in skin.GetComponentsInChildren<Transform>())
+            {
+                var name = t.name.ToLowerInvariant();
+                if (!head && (name == "head" || name.EndsWith(":head"))) head = t;
+                if (!name.StartsWith("ear") && !name.Contains("_ear")) continue;
+                if (!earL && (name.Contains("left") || name.EndsWith("l"))) earL = t;
+                if (!earR && (name.Contains("right") || name.EndsWith("r"))) earR = t;
+            }
+            if (!bubble) bubble = WorldTag.Bubble(transform, height + .22f);
+            bubble.transform.localPosition = Vector3.up * (height + .22f);
+            asleep = false; gesture = null; interest = hop = pitch = roll = breathing = 0;
+        }
+
+        public bool Fits(Vector3 p) => (!mover || !mover.map || mover.map.FootFits(p)) && session.Area.CanStand(p);
+        public Vector3 SafeNear(Vector3 p, Vector3 otherwise)
+        {
+            if (Fits(p)) return p;
+            for (int ring = 1; ring <= 4; ring++)
+                for (int i = 0; i < 8; i++)
+                {
+                    float a = i * Mathf.PI / 4;
+                    var q = p + new Vector3(Mathf.Cos(a), 0, Mathf.Sin(a)) * (.33f * ring);
+                    if (Fits(q)) return q;
+                }
+            return otherwise;
+        }
+
+        public void Face(Vector3 at, float dt, float rate = 8)
+        {
+            var f = at - transform.position; f.y = 0;
+            if (f.sqrMagnitude > .0004f)
+                transform.rotation = Quaternion.Slerp(transform.rotation, Quaternion.LookRotation(f), 1 - Mathf.Exp(-rate * dt));
+        }
+
+        public void Warp(Vector3 p)
+        {
+            transform.position = p; Speed = 0; velocity = damp = Vector3.zero;
+        }
+
+        public void Walk(Vector3 goal, float top, float dt)
+        {
+            var here = transform.position;
+            var to = goal - here; to.y = 0;
+            float dist = to.magnitude;
+            var desired = dist <= .035f ? Vector3.zero : to.normalized * Mathf.Min(top, dist * 4.5f);
+            velocity = Vector3.SmoothDamp(velocity, desired, ref damp, .13f, 32, dt);
+            var step = Vector3.ClampMagnitude(velocity * dt, dist);
+            if (step.sqrMagnitude > .00000001f && !Fits(here + step))
+            {
+                bool found = false;
+                for (int i = 1; i <= 4 && !found; i++)
+                    for (int sign = -1; sign <= 1 && !found; sign += 2)
+                    {
+                        var side = Quaternion.Euler(0, sign * i * 22.5f, 0) * step;
+                        if (Fits(here + side)) { step = side; found = true; }
+                    }
+                if (!found) step = Vector3.zero;
+            }
+            transform.position = here + step;
+            Speed = Mathf.Lerp(Speed, step.magnitude / Mathf.Max(.001f, dt), 1 - Mathf.Exp(-14 * dt));
+            if (step.sqrMagnitude > .000003f) Face(here + step.normalized, dt, 12);
+            if (step.sqrMagnitude > .00001f && asleep) Sleep(false);
+        }
+
+        public void Stop(float dt) => Walk(transform.position, 0, dt);
+
+        public void Sleep(bool on)
+        {
+            if (asleep == on) return;
+            asleep = on;
+            if (eyes) eyes.Hold = on;
+            gesture = null;
+            if (on) { PetClips.Play(anim, "sleep", .32f); Mark("zZ", new Color(.83f, .88f, 1), 10000); }
+            else { MoveClip(); Mark(null, Color.white, 0); }
+        }
+        void MoveClip()
+        {
+            if (anim && anim.runtimeAnimatorController && anim.HasState(0, Animator.StringToHash("Move")))
+                anim.CrossFadeInFixedTime("Move", .20f, 0);
+        }
+        public void Mark(string s, Color c, float seconds)
+        {
+            bubble.SetMood(s, c); bubbleUntil = Time.time + seconds;
+        }
+        public void Look(Vector3 target, float dt)
+        {
+            Interest(); Face(target, dt, 5);
+        }
+        public void Interest() => interest = 1;
+
+        public void Gesture(string act, float seconds = 1.1f)
+        {
+            if (gesture == "love" && gestureAge < gestureTime && act != "love") return;
+            Sleep(false); gesture = act; gestureAge = 0; gestureTime = seconds;
+            if (act is "sniff" or "work") PetClips.Play(anim, "eat", .18f);
+            else if (act is "hop" or "love") PetClips.Play(anim, "happy", .15f);
+        }
+        public void Love()
+        {
+            Gesture("love", 1.12f); Mark("♪", new Color(1, .62f, .71f), 1.25f);
+            PropFx.Bits(transform.position + Vector3.up * height, "heart", new Color(1, .38f, .52f),
+                new Color(1, .72f, .77f), 10, .61f, -.025f, .13f, 1.06f, .10f);
+        }
+
+        void RestoreBones()
+        {
+            if (!bonesOffset) return;
+            if (head) head.localRotation = headRot;
+            if (earL) earL.localRotation = leftRot;
+            if (earR) earR.localRotation = rightRot;
+            bonesOffset = false;
+        }
+        void Update() => RestoreBones();
+        void LateUpdate()
+        {
+            float dt = Mathf.Min(Time.deltaTime, .05f);
+            if (!session || session.Battle != null) return;
+            if (bubbleUntil > 0 && Time.time >= bubbleUntil) { bubble.SetMood(null, Color.white); bubbleUntil = 0; }
+            phase += dt * (asleep ? 2.2f : Speed > .12f ? 7 + Speed * 2 : 2.8f);
+            interest = Mathf.MoveTowards(interest, 0, dt * 1.4f);
+            float k = 1 - Mathf.Exp(-11 * dt);
+            float lean = 0, tilt = 0, lift = 0;
+            if (gesture != null)
+            {
+                gestureAge += dt;
+                float u = Mathf.Clamp01(gestureAge / gestureTime), bell = Mathf.Sin(Mathf.PI * u);
+                if (gesture is "sniff" or "work") lean = bell * (10 + 3 * Mathf.Sin(u * 13));
+                else if (gesture == "tilt") tilt = bell * 11;
+                else lift = .15f * Mathf.Sin(Mathf.PI * Mathf.Clamp01((u - .08f) / .52f));
+                if (u >= 1) { gesture = null; MoveClip(); }
+            }
+            if (speedParam) anim.SetFloat("Speed", Mathf.Clamp(Speed * 1.27f, 0, 2), .12f, dt);
+            breathing = Mathf.Lerp(breathing, asleep ? 1 : 0, k * .65f);
+            pitch = Mathf.Lerp(pitch, lean - interest * 5 + breathing * 9, k);
+            roll = Mathf.Lerp(roll, tilt + breathing * 6, k);
+            hop = Mathf.Lerp(hop, lift, k);
+            float breath = Mathf.Sin(phase) * (.006f + .012f * breathing);
+            pose.localPosition = Vector3.up * (hop + (anim ? 0 : .035f * Mathf.Abs(Mathf.Sin(phase)) * Mathf.Min(1, Speed)));
+            pose.localScale = new Vector3(1 - breath * .4f, 1 + breath - breathing * .15f, 1 - breath * .4f);
+            pose.localRotation = Quaternion.Euler(pitch * (head ? .6f : 1), 0, roll);
+            if (head) { headRot = head.localRotation; head.localRotation *= Quaternion.Euler(pitch * .46f, 0, roll * .35f); }
+            if (earL) { leftRot = earL.localRotation; earL.localRotation *= Quaternion.Euler(-interest * 12, 0, -interest * 6); }
+            if (earR) { rightRot = earR.localRotation; earR.localRotation *= Quaternion.Euler(-interest * 12, 0, interest * 6); }
+            bonesOffset = true;
+        }
+    }
+
+    [DefaultExecutionOrder(40)]
+    public class LeadPetFollower : MonoBehaviour
+    {
+        public CompanionActor Actor { get; private set; }
+        GameSession session;
+        Player.PlayerMover mover;
+        Vector3 lastHero, interestAt;
+        float nextBind, idleAt, nextScan, stuck, lookUntil, signalAt, heroSpeed;
+        bool dirty = true;
+        string signal;
+        public void Init(GameSession g)
+        {
+            session = g; mover = g.player.GetComponent<Player.PlayerMover>(); lastHero = g.player.position;
+            session.Changed += Dirty;
+            Sync();
+        }
+        void Dirty() => dirty = true;
+        void Sync()
+        {
+            var s = session.S;
+            var p = s.party.Count > 0 ? s.Pet(s.party[0]) : null;
+            dirty = false; nextBind = Time.time + .55f;
+            if (p == null)
+            {
+                if (Actor) Destroy(Actor.gameObject);
+                Actor = null; return;
+            }
+            if (!Actor)
+            {
+                // Deliberately not a child of the hero's hand/model or its animated scale.
+                Actor = CompanionActor.Make(session, session.Area.transform, p, session.player.position);
+                Actor.Warp(Actor.SafeNear(Slot(), session.player.position));
+                idleAt = Time.time + 2.4f;
+            }
+            else Actor.Bind(p);
+        }
+        Vector3 Slot()
+        {
+            var f = mover ? mover.Facing : session.player.forward;
+            return session.player.position - 1.26f * f + .88f * Vector3.Cross(Vector3.up, f);
+        }
+        void Update()
+        {
+            if (!session || !session.player) return;
+            var party = session.S.party;
+            if (dirty || Time.time >= nextBind || (party.Count > 0 && (!Actor || Actor.Uid != party[0])) ||
+                (Actor && party.Count == 0)) Sync();
+            if (!Actor) return;
+            var hero = session.player.position;
+            float dt = Mathf.Min(.06f, Time.deltaTime);
+            if (session.Clock.Paused || session.Battle != null || dt <= 0) { lastHero = hero; Actor.Stop(dt); return; }
+            float displacement = Vector3.Distance(hero, lastHero);
+            heroSpeed = Mathf.Lerp(heroSpeed, Mathf.Min(5, displacement / dt), 1 - Mathf.Exp(-12 * dt));
+            var goal = Actor.SafeNear(Slot(), hero);
+            float gap = Vector3.Distance(Actor.transform.position, goal);
+            if (gap > 8 || displacement > 5 || stuck > 1.9f) { Actor.Warp(goal); stuck = 0; }
+            else
+            {
+                Actor.Walk(goal, Mathf.Clamp(.48f + heroSpeed * 1.13f + gap * .92f, .6f, 4.4f), dt);
+                stuck = gap > 1.45f && Actor.Speed < .24f ? stuck + dt : 0;
+            }
+            lastHero = hero;
+            if (session.Area is ExpeditionArea ex && Time.time >= nextScan)
+            {
+                nextScan = Time.time + .23f;
+                var mark = ex.CompanionInterest(hero, 4.5f, out interestAt);
+                if (mark != null && (mark != signal || Time.time >= signalAt))
+                {
+                    Actor.Mark(mark, mark == "!" ? PropFx.Gold : PropFx.Cream, 1.3f);
+                    signalAt = Time.time + 4.2f;
+                }
+                if (mark != null) lookUntil = Time.time + .28f;
+                signal = mark;
+            }
+            if (lookUntil > Time.time && signal != null)
+            {
+                if (Actor.Speed < .8f) Actor.Look(interestAt, dt); else Actor.Interest();
+            }
+            else if (Actor.Speed < .19f && Time.time > idleAt)
+            {
+                int i = Random.Range(0, 3);
+                Actor.Gesture(i == 0 ? "tilt" : i == 1 ? "sniff" : "hop");
+                if (i == 0) { signal = "♪"; interestAt = hero; lookUntil = Time.time + 1.15f; }
+                idleAt = Time.time + Random.Range(3.2f, 6.1f);
+            }
+        }
+        void OnDestroy()
+        {
+            if (session) session.Changed -= Dirty;
+            if (Actor) Destroy(Actor.gameObject);
+        }
+    }
+
+    public class HomePetRoamer : MonoBehaviour
+    {
+        sealed class Resident
+        {
+            public CompanionActor actor;
+            public Vector3 den, seat, work, field, goal;
+            public float choose, greetAt, nextFx;
+            public int mode = -1;
+        }
+
+        // Use precisely the same daily/favourite-food rules as the panel without ever probing the live save.
+        // Encode lazily only when someone is in reach; at most one decode per candidate per Changed revision.
+        sealed class MemoryStorage : ISaveStorage
+        {
+            readonly Dictionary<string, string> data = new Dictionary<string, string>();
+            public string Get(string k) => data.TryGetValue(k, out var s) ? s : null;
+            public void Set(string k, string v) => data[k] = v;
+            public void Remove(string k) => data.Remove(k);
+        }
+        static HomePetRoamer active;
+        readonly Dictionary<string, Resident> residents = new Dictionary<string, Resident>();
+        readonly Dictionary<string, (string verb, string food)> care = new Dictionary<string, (string, string)>();
+        readonly List<string> remove = new List<string>();
+        readonly SaveStore probe = new SaveStore(new MemoryStorage());
+        GameSession session;
+        HomeArea home;
+        LeadPetFollower lead;
+        bool dirty, encoded;
+        int day;
+        float syncAt;
+
+        public void Init(HomeArea area, GameSession g)
+        {
+            active = this; home = area; session = g; lead = g.GetComponent<LeadPetFollower>();
+            session.Changed += Invalidate; Invalidate(); Sync();
+        }
+        void Invalidate() { dirty = true; encoded = false; care.Clear(); }
+        void OnDestroy()
+        {
+            if (active == this) active = null;
+            if (session) session.Changed -= Invalidate;
+        }
+        static Vector3 W(float x, float y) => HomeIslandLayout.TileToWorld(x, y);
+        Resident Spawn(PetInstance pet, int index)
+        {
+            float a = index * 2.39996f + .6f;
+            var layout = home.Layout; var field = layout.FarmRect;
+            var fire = W(layout.Campfire.x, layout.Campfire.y);
+            var dir = new Vector3(Mathf.Cos(a), 0, Mathf.Sin(a));
+            var work = W(field.x + index % Mathf.Max(1, field.w), field.y + field.h);
+            var start = session.player.position;
+            var actor = CompanionActor.Make(session, home.transform, pet, start);
+            var r = new Resident { actor = actor };
+            r.den = actor.SafeNear(fire + dir * (2.9f + index % 3 * .48f), start);
+            r.seat = actor.SafeNear(fire + dir * (1.23f + index / 8 * .54f), r.den);
+            r.work = actor.SafeNear(work, r.den);
+            r.field = W(field.x + index % Mathf.Max(1, field.w), field.y + field.h - 1);
+            int clock = session.S.clock % 1440;
+            actor.Warp(clock >= 1140 || clock < 330 ? r.seat : pet.job == true ? r.work : r.den);
+            return r;
+        }
+        void Sync()
+        {
+            dirty = false; day = session.S.day; syncAt = Time.time + .6f;
+            remove.Clear();
+            foreach (var kv in residents)
+                if (session.S.Pet(kv.Key) == null || session.S.party.Contains(kv.Key)) remove.Add(kv.Key);
+            foreach (var id in remove)
+            {
+                residents[id].actor.gameObject.SetActive(false); Destroy(residents[id].actor.gameObject); residents.Remove(id);
+            }
+            int i = 0;
+            foreach (var p in session.S.pets)
+            {
+                if (!session.S.party.Contains(p.uid))
+                {
+                    if (!residents.TryGetValue(p.uid, out var r)) residents[p.uid] = Spawn(p, i);
+                    else r.actor.Bind(p);
+                }
+                i++;
+            }
+        }
+        void Update()
+        {
+            if (!session || !session.player) return;
+            if (day != session.S.day) Invalidate();
+            if (dirty || Time.time >= syncAt) Sync();
+            if (session.Battle != null || session.Clock.Paused) return;
+            float dt = Mathf.Min(.06f, Time.deltaTime);
+            var hero = session.player.position; int clock = session.S.clock % 1440;
+            bool night = clock >= 19 * 60 || clock < 330;
+            foreach (var r in residents.Values)
+            {
+                var a = r.actor;
+                float dist = Vector3.Distance(hero, a.transform.position);
+                int mode = night ? 2 : a.Pet.job == true ? 1 : 0;
+                if (mode != r.mode)
+                {
+                    a.Sleep(false); r.choose = r.nextFx = 0; r.mode = mode;
+                    r.goal = mode == 2 ? r.seat : mode == 1 ? r.work : r.den;
+                }
+                if (mode == 0)
+                {
+                    if (a.Pet.affection >= 40 && dist < 3.6f && Time.time >= r.greetAt)
+                    {
+                        var away = Vector3.ProjectOnPlane(a.transform.position - hero, Vector3.up).normalized;
+                        r.goal = a.SafeNear(hero + away * .81f, r.den);
+                        r.choose = Time.time + 2.4f;
+                        if (dist < 1.32f) { a.Gesture("hop"); a.Mark("♪", PropFx.Cream, 1.2f); r.greetAt = Time.time + 13; }
+                    }
+                    else if (Time.time >= r.choose)
+                    {
+                        var d = Random.insideUnitCircle * 2.55f;
+                        r.goal = a.SafeNear(r.den + new Vector3(d.x, 0, d.y), r.den);
+                        r.choose = Time.time + Random.Range(3.0f, 6.2f);
+                    }
+                    a.Walk(r.goal, a.Pet.affection >= 40 && dist < 3.6f ? 1.6f : .68f, dt);
+                    if (a.Speed < .16f && dist < 1.6f) a.Face(hero, dt);
+                }
+                else
+                {
+                    a.Walk(r.goal, .84f, dt);
+                    if ((r.goal - a.transform.position).sqrMagnitude > .16f) continue;
+                    if (mode == 2) { a.Face(W(home.Layout.Campfire.x, home.Layout.Campfire.y), dt, 3); if (Time.time > r.nextFx) a.Sleep(true); }
+                    else
+                    {
+                        a.Face(r.field, dt, 5);
+                        if (Time.time < r.nextFx) continue;
+                        a.Gesture(Random.value < .72f ? "work" : "hop", 1.35f);
+                        bool wet = Random.value < .5f;
+                        PropFx.Bits(a.transform.position + a.transform.forward * .31f + Vector3.up * .24f,
+                            wet ? "drop" : "leaf", wet ? PropFx.Blue : PropFx.Green, PropFx.Cream, 6, .57f, .32f, .06f, .72f);
+                        r.nextFx = Time.time + Random.Range(3.2f, 5.5f);
+                    }
+                }
+            }
+        }
+
+        (string verb, string food) Offer(string uid)
+        {
+            if (day != session.S.day) { Invalidate(); day = session.S.day; }
+            if (care.TryGetValue(uid, out var v)) return v;
+            v = default;
+            if (!encoded) encoded = probe.Save(session.S);
+            var copy = encoded ? probe.Load(() => null).state : null;
+            if (copy != null && copy.Pet(uid) != null)
+            {
+                if (PetCare.PetPet(copy, uid).ok) v = ("摸摸", null);
+                else
+                {
+                    // Iterate the LIVE bag read-only: the dry run can remove a stack from the COPY.
+                    foreach (var stack in session.S.inventory)
+                        if (stack.count > 0 && GameData.Item(stack.id)?.food != null && PetCare.Feed(copy, uid, stack.id).ok)
+                        { v = ("喂食", stack.id); break; }
+                }
+            }
+            care[uid] = v; return v;
+        }
+
+        public static Spot NearestInteractable(Vector3 heroPos, float range)
+        {
+            var r = active;
+            if (!r || GameSession.I != r.session || r.session.Area != r.home || r.session.Battle != null) return null;
+            CompanionActor best = null; float bd = range * range; string verb = null, food = null;
+            void Test(CompanionActor a)
+            {
+                if (!a || r.session.S.Pet(a.Uid) == null) return;
+                var d = a.transform.position - heroPos; float ds = d.x * d.x + d.z * d.z;
+                if (ds > bd) return;
+                var offer = r.Offer(a.Uid); if (offer.verb == null) return;
+                best = a; bd = ds; verb = offer.verb; food = offer.food;
+            }
+            foreach (var kv in r.residents) if (!r.session.S.party.Contains(kv.Key)) Test(kv.Value.actor);
+            if (r.lead && r.lead.Actor && r.session.S.party.Count > 0 && r.lead.Actor.Uid == r.session.S.party[0]) Test(r.lead.Actor);
+            return best ? new Spot { kind = "companion", key = best.Uid, verb = verb,
+                label = PetMath.DisplayName(best.Pet) + " · " + verb, pos = best.transform.position, data = food } : null;
+        }
+
+        public static void Interact(Spot s)
+        {
+            var r = active; if (!r || !r.session.player) return;
+            var now = NearestInteractable(r.session.player.position, 1.52f);
+            if (now == null || now.key != s.key || now.verb != s.verb) return;
+            if (now.verb == "摸摸") r.session.PetPet(now.key);
+            else r.session.Feed(now.key, (string)now.data);
+        }
+        public static void Celebrate(string uid)
+        {
+            var r = active; if (!r || r.session != GameSession.I) return;
+            if (r.residents.TryGetValue(uid, out var a)) { a.actor.Love(); a.nextFx = Time.time + 1.5f; }
+            else if (r.lead && r.lead.Actor && r.lead.Actor.Uid == uid) r.lead.Actor.Love();
+        }
+    }
+}
