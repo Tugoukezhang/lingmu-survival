@@ -88,7 +88,12 @@ namespace Lingmu.World
             }
             if (!mist) mist = card;
             if (sea) { seaInk = sea.GetColor(Base); Plane("cloud sea", seaHeight, sea); }
-            if (layer) { layerInk = layer.GetColor(Base); Plane("cloud layer", seaHeight + 2.4f, layer); }
+            if (layer)
+            {
+                // 11-28 review: draw below the sky cards (2950) so the grazing plane's tiled alpha cannot stripe the painted clouds.
+                layer.renderQueue = 2949;
+                layerInk = layer.GetColor(Base); Plane("cloud layer", seaHeight + 2.4f, layer);
+            }
 
             var cumTex = Resources.Load<Texture2D>("Sky/cumulus_sheet");
             var isleTex = Resources.Load<Texture2D>("Sky/islands_sheet");

@@ -388,6 +388,15 @@ public class HomeIslandPlayTests
         var granny = TownArea.Houses[0];
         Stand(HomeIslandLayout.TileToWorld(granny.sx, granny.sy + 2.5f)); yield return new WaitForSeconds(1.2f);   // she turns to look at the player
         Shot("town_granny");
+        // 11-28: Ali's and Lumi's rigs broke unseen because no test looked at them - a front shot of each resident
+        foreach (var h in new[] { TownArea.Houses[1], TownArea.Houses[2] })
+        {
+            var at = HomeIslandLayout.TileToWorld(h.sx, h.sy);
+            // Ali from the front (south); Lumi from the east - straight in front of her stands the plaza fountain
+            cam.position = at + (h.npc == "lumi" ? new Vector3(2.6f, 1.3f, .9f) : new Vector3(.8f, 1.5f, -3.2f)); cam.LookAt(at + Vector3.up * .7f);
+            Shot("town_" + h.npc);
+        }
+        cam.SetPositionAndRotation(camPos, camRot);
         Stand(HomeIslandLayout.TileToWorld(granny.sx, granny.sy + 1)); yield return null;
         Assert.AreEqual("npc", s.CurrentSpot()?.kind, "站在铃奶奶面前：聊天");
         ui.OpenNpc("granny"); yield return null;

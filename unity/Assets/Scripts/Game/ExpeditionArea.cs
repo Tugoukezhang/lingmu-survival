@@ -16,6 +16,7 @@ namespace Lingmu.Game
         public Transform Player => Session.player;
         public IslandWalkMap walk;
         IslandTerrain terrain;
+        GroundMist mist;
         Transform props;
         IslandThing[] chestPlacements;
         readonly Dictionary<string, GameObject> things = new Dictionary<string, GameObject>();
@@ -42,6 +43,9 @@ namespace Lingmu.Game
             var ground = new GameObject("Island"); ground.SetActive(false);
             terrain = ground.AddComponent<IslandTerrain>(); terrain.shape = shape; ground.SetActive(true);
             walk = ground.AddComponent<IslandWalkMap>(); walk.Init(isl.cols, isl.rows, (x, y) => isl.walk[y][x]);
+            var bounds = new Bounds(W(-.5f, -.5f), Vector3.zero);
+            bounds.Encapsulate(W(walk.Cols - .5f, walk.Rows - .5f));
+            mist = GroundMist.Create(ground.transform, bounds);
             props = new GameObject("Props").transform;
             BuildProps(); RefreshBlocking();
             var grass = ground.AddComponent<GrassField>(); grass.seed = isl.seed; grass.flowersPerTile = .12f;
@@ -450,6 +454,7 @@ namespace Lingmu.Game
         void UpdateNight()
         {
             var g = Session; bool foggy = Night.IsFoggy(S.clock);
+            if (mist) mist.amount = Mathf.MoveTowards(mist.amount, foggy ? 1 : 0, Time.deltaTime * .5f);
             RenderSettings.fogEndDistance = Mathf.Lerp(RenderSettings.fogEndDistance, foggy ? 26 : 170, Time.deltaTime);
             RenderSettings.fogStartDistance = Mathf.Lerp(RenderSettings.fogStartDistance, foggy ? 6 : 45, Time.deltaTime);
             if (!foggy)

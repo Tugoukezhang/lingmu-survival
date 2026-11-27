@@ -311,7 +311,7 @@ namespace Lingmu.World
                     while (next <= arc + len)
                     {
                         var cp = prev + forward * (next - arc) + side * ((R() - .5f) * Mathf.Min(.28f, width * .32f));
-                        bool clear = width < 2.5f;
+                        bool clear = width < 2.5f && !(preset == "town" && (cp - new Vector2(S.cols * .5f, S.rows * .5f)).magnitude < 4.3f);   // no slabs on the paved plaza
                         for (int k = 0; clear && k < placed.Count; ++k) clear = (placed[k] - cp).sqrMagnitude > .32f;
                         if (clear)
                         {
