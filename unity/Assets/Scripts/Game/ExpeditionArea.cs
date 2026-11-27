@@ -190,7 +190,7 @@ namespace Lingmu.Game
         public override Spot CurrentSpot(Vector3 p)
         {
             foreach (var (_, go) in monsters) if (go && D(go.transform.position, p) < 2)
-                return new Spot { kind = "dispel", verb = "驱散", label = "雾怪 · 挥一下把它打散", pos = go.transform.position, data = go };
+                return new Spot { kind = "dispel", verb = "驱散", label = "雾怪 · 挥几下打散它", pos = go.transform.position, data = go };
             Spot best = null; float bd = InteractRange;
             void Consider(Spot s, float bias = 0)
             {
@@ -314,7 +314,7 @@ namespace Lingmu.Game
             if (S.expedition.changes.chests.Contains(c.id)) { g.Say("已经打开过了"); return; }
             // The economy transaction runs in Act's call stack, not an animation event or an Update callback.
             var r = Camp.OpenChest(S, c.id, c.bonus);
-            if (!r.ok) { g.Say(r.reason == "full" ? "背包满了，先腾出位置再开" : "已经打开过了"); return; }
+            if (!r.ok) { g.Say(r.reason == "full" ? "背包满了，先腾个空位再开" : "已经打开过了"); return; }
             var changes = S.expedition.changes;
             if (!changes.chests.Contains(c.id)) changes.chests.Add(c.id);
             Island = IslandGen.ApplyChanges(Island, changes);
@@ -348,7 +348,7 @@ namespace Lingmu.Game
             if (r.caught)
             {
                 var c = r.summary.caught;
-                g.Say($"抓到了{name}！" + (c.joined ? "它加入了队伍" : "它去家园等你了") + (c.duplicate ? "（重复的可以在伙伴面板里转成结晶）" : ""));
+                g.Say($"抓到了{name}！" + (c.joined ? "它加入了队伍" : "它去家园等你了") + (c.duplicate ? "（重复的可在伙伴页转结晶）" : ""));
                 wild.Remove(w); Destroy(w.gameObject); Island = IslandGen.ApplyChanges(Island, S.expedition.changes); RefreshBlocking(); g.Save();
             }
             else { g.Say($"{name}挣脱了网！（成功率 {Mathf.RoundToInt((float)r.rate * 100)}%）"); w.Noticed(); }
@@ -368,7 +368,7 @@ namespace Lingmu.Game
                 if (!walk.IsFree(x, y) || (Mathf.Abs(p.x - c.x) < .75f && Mathf.Abs(p.z - c.z) < .67f)) continue;
                 var r = Camp.PlaceCampfire(S, x, y);
                 if (!r.ok) { g.Say("这里放不下营火"); return; }
-                AddFireView(r.fire); g.Save(); g.Say("营火点起来了：能烧 2 小时，靠近按「互动」可以添柴"); return;
+                AddFireView(r.fire); g.Save(); g.Say("营火生好啦！能烧 2 小时，靠近按「互动」添柴"); return;
             }
             g.Say("附近没有空地放营火");
         }

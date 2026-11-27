@@ -178,3 +178,43 @@ MonoBehaviour:
     animator: {fileID: 0}
     yaw: 0
     eyesClosed: {fileID: 0}
+  - key: furn_chair
+    model: {fileID: 919132149155446097, guid: d7c58c05256407c4a988865a0343097c, type: 3}
+    animator: {fileID: 0}
+    yaw: 0
+    eyesClosed: {fileID: 0}
+  - key: furn_table
+    model: {fileID: 919132149155446097, guid: 004f53adf04c5b1458bb2d358839877e, type: 3}
+    animator: {fileID: 0}
+    yaw: 0
+    eyesClosed: {fileID: 0}
+  - key: furn_plant
+    model: {fileID: 919132149155446097, guid: 1897f725b1dc6414ba9bc14c49901cca, type: 3}
+    animator: {fileID: 0}
+    yaw: 0
+    eyesClosed: {fileID: 0}
+  - key: furn_shelf
+    model: {fileID: 919132149155446097, guid: 5b0f21a3c4790f64a9c44d2bcbf6c952, type: 3}
+    animator: {fileID: 0}
+    yaw: 0
+    eyesClosed: {fileID: 0}
+  - key: furn_lamp
+    model: {fileID: 919132149155446097, guid: e1d9ad488c53eea49917758b519c6221, type: 3}
+    animator: {fileID: 0}
+    yaw: 0
+    eyesClosed: {fileID: 0}
+  - key: furn_chime
+    model: {fileID: 919132149155446097, guid: 5abdf384c8274594e90b3314c647d87b, type: 3}
+    animator: {fileID: 0}
+    yaw: 0
+    eyesClosed: {fileID: 0}
+  - key: furn_horse
+    model: {fileID: 919132149155446097, guid: 626df38f6cf917945b2d6e10149d2a7f, type: 3}
+    animator: {fileID: 0}
+    yaw: 0
+    eyesClosed: {fileID: 0}
+  - key: furn_petbed
+    model: {fileID: 919132149155446097, guid: 07e900ecb0e2c0949a22f6308e733a1c, type: 3}
+    animator: {fileID: 0}
+    yaw: 0
+    eyesClosed: {fileID: 0}

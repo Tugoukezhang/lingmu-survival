@@ -29,6 +29,7 @@ Material:
         m_Offset: {x: 0, y: 0}
     m_Ints: []
     m_Floats:
+    - _Indoor: 0
     - _Radius: 1.7
     m_Colors:
     - _Paper: {r: 0.96, g: 0.91, b: 0.8, a: 1}

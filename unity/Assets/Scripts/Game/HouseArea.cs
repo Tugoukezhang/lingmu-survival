@@ -33,7 +33,10 @@ namespace Lingmu.Game
 
         void Start() => Refresh();
 
-        public override bool CanStand(Vector3 p) => !walk || walk.FootFits(p);
+        public override bool CanStand(Vector3 p) =>
+            (!walk || walk.FootFits(p)) &&
+            p.x >= OX + 0.46f && p.x <= OX + House.RoomW - 0.46f &&
+            p.z <= -(OY + 0.46f) && p.z >= -(OY + House.RoomH - 0.58f);
         public override Vector3 ArrivePoint(GameState s) => Cell(5.5f, House.RoomH - 1.2f);
 
         public override IEnumerable<Spot> MapSpots() => spots;
@@ -123,16 +126,9 @@ namespace Lingmu.Game
                 var (w, h) = House.Footprint(it.id, it.rot);
                 var def = House.Furniture[it.id];
                 var centre = Cell(it.x + w / 2f - 0.5f, it.y + h / 2f - 0.5f);
-                var sprite = UI.UiKit.Icon(it.id);
-                var go = new GameObject(it.id); go.transform.SetParent(furn, false);
-                var sr = go.AddComponent<SpriteRenderer>(); sr.sprite = sprite;
-                float size = Mathf.Max(w, h) * 0.95f;
-                float scale = sprite ? size / (sprite.bounds.size.x) : 1;
-                go.transform.localScale = Vector3.one * scale;
-                if (def.floor) { go.transform.position = centre + Vector3.up * 0.02f; go.transform.rotation = Quaternion.Euler(90, 0, 0); sr.sortingOrder = -1; }
-                else { go.transform.position = centre; go.AddComponent<Billboard>().lift = sprite ? sprite.bounds.size.y * scale * 0.5f : 0.5f; }
+                var go = FurnitureKit.Build(furn, it.id, centre, it.rot);
                 if (!def.floor && walk) foreach (var c in Cells(it, w, h)) walk.Block(OX + c.x, OY + c.y);
-                if (def.light) { var l = new GameObject("lamp light").AddComponent<Light>(); l.transform.SetParent(go.transform, false); l.transform.position = centre + Vector3.up * 1.2f; l.type = LightType.Point; l.color = new Color(1f, 0.82f, 0.55f); l.range = 4; l.intensity = 1.5f; l.shadows = LightShadows.None; }
+                if (def.light) { var l = new GameObject("lamp light").AddComponent<Light>(); l.transform.SetParent(go.transform, false); l.transform.position = centre + Vector3.up * 1.25f; l.type = LightType.Point; l.color = new Color(1f, 0.86f, 0.62f); l.range = 5.2f; l.intensity = 1.65f; l.shadows = LightShadows.None; }
             }
         }
 

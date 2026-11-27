@@ -22,7 +22,7 @@ namespace Lingmu.UI
         GameSession session;
         PlayerMover mover;
         public Canvas canvas;
-        RectTransform safe, hudRoot, miniRoot, miniMe, miniGoal;
+        RectTransform safe, hudRoot, miniRoot, miniMe, miniGoal, statusRt;
         RenderTexture miniRt, miniPaintRt;
         Camera miniCam;
         Material mapPaint;
@@ -114,6 +114,7 @@ namespace Lingmu.UI
             var nl = Label(north, "N", FsMin, Cream, true); nl.enableAutoSizing = true; nl.fontSizeMin = 16; nl.fontSizeMax = 20; nl.rectTransform.Fill();
 
             var status = Panel(hudRoot, "status", Color.white, DarkGlass, true).TopL(204, 24, 344, 90);
+            statusRt = status;
             status.gameObject.AddComponent<Button>().onClick.AddListener(() => { peekUntil = Time.unscaledTime + 3; UpdateBarLabels(); });
             phaseIcon = KitImage(status, "sun", 30); phaseIcon.TopL(14, 11, 30, 30);
             clockText = Label(status, "", 30, Milk, true, TextAlignmentOptions.Left); clockText.TopL(50, 2, 96, 48);
@@ -135,6 +136,9 @@ namespace Lingmu.UI
             KitImage(goalCard, "quest_mark", 40).TopL(10, 12, 40, 40);
             goalText = Label(goalCard, "", FsSub, Milk, true, TextAlignmentOptions.Left);
             goalText.Pad(60, 2, 14, 2); goalText.lineSpacing = -8; goalText.overflowMode = TextOverflowModes.Ellipsis;
+            // a guide line must never end in "…" (11-27 review): shrink a little and wrap to a second line first
+            goalText.textWrappingMode = TextWrappingModes.Normal; goalText.enableAutoSizing = true;
+            goalText.fontSizeMax = FsSub; goalText.fontSizeMin = 22;
             FineEdge(goalText);
 
             var tray = Rect("menu", hudRoot).TopR(22, 20, 564, 108);
@@ -297,29 +301,47 @@ namespace Lingmu.UI
 
         void RenderMinimap()
         {
-            if (!session.player || !miniRt) return;
+            // indoors a map of one room says nothing (Animal Crossing hides it too): drop it and slide the clock left
+            bool indoor = session.Area?.Id == "house";
+            if (miniRoot && miniRoot.gameObject.activeSelf == indoor)
+            {
+                miniRoot.gameObject.SetActive(!indoor);
+                if (statusRt) statusRt.anchoredPosition = new Vector2(indoor ? 28 : 204, statusRt.anchoredPosition.y);
+            }
+            if (indoor || !session.player || !miniRt) return;
             if (!miniCam)
             {
                 miniCam = new GameObject("minimap camera").AddComponent<Camera>();
-                miniCam.enabled = false; miniCam.orthographic = true; miniCam.orthographicSize = 11; miniCam.aspect = 1;
-                miniCam.nearClipPlane = 1; miniCam.farClipPlane = 180;
-                miniCam.clearFlags = CameraClearFlags.SolidColor; miniCam.backgroundColor = Hex("aed6d9");
+                miniCam.enabled = false; miniCam.orthographic = true; miniCam.orthographicSize = 10.5f; miniCam.aspect = 1;
+                miniCam.nearClipPlane = 1; miniCam.farClipPlane = 220;
+                miniCam.clearFlags = CameraClearFlags.SolidColor; miniCam.backgroundColor = new Color(.24f, .64f, .78f, 0f);
                 miniCam.cullingMask = ~(1 << 5) & ~(1 << PetStage.Layer);
             }
             var p = session.player.position;
             miniCam.transform.SetPositionAndRotation(new Vector3(p.x, 60, p.z), Quaternion.Euler(90, 0, 0));
-            CaptureMapCamera(miniCam, miniRt, miniPaintRt);
+            CaptureMapCamera(miniCam, miniRt, miniPaintRt, session.Area?.Id == "house");
         }
 
-        void CaptureMapCamera(Camera cam, RenderTexture photo, RenderTexture painted)
+        void CaptureMapCamera(Camera cam, RenderTexture photo, RenderTexture painted, bool indoor = false)
         {
             bool fog = RenderSettings.fog; var active = RenderTexture.active; var target = cam.targetTexture;
+            var backdrop = FindAnyObjectByType<Lingmu.World.Backdrop>();
+            bool hadBackdrop = backdrop && backdrop.gameObject.activeSelf;
+            if (hadBackdrop) backdrop.gameObject.SetActive(false);
             try
             {
                 RenderSettings.fog = false; cam.targetTexture = photo; cam.Render();
-                if (painted && mapPaint) Graphics.Blit(photo, painted, mapPaint);
+                if (painted && mapPaint)
+                {
+                    mapPaint.SetFloat("_Indoor", indoor ? 1f : 0f);
+                    Graphics.Blit(photo, painted, mapPaint);
+                }
             }
-            finally { cam.targetTexture = target; RenderTexture.active = active; RenderSettings.fog = fog; }
+            finally
+            {
+                if (hadBackdrop && backdrop) backdrop.gameObject.SetActive(true);
+                cam.targetTexture = target; RenderTexture.active = active; RenderSettings.fog = fog;
+            }
         }
 
         void UpdateMinimapPins()
@@ -380,7 +402,7 @@ namespace Lingmu.UI
             int sep = label.IndexOf(" · 点互动", StringComparison.Ordinal);
             if (sep >= 0) label = label.Substring(0, sep);
             spotText.text = label;
-            spotChip.sizeDelta = new Vector2(Mathf.Clamp(spotText.GetPreferredValues(label).x + 68, 108, 316), 46);
+            spotChip.sizeDelta = new Vector2(Mathf.Clamp(spotText.GetPreferredValues(label).x + 68, 108, 620), 46);   // wide enough for the longest label (no "…")
         }
         void ShowVerb(string verb)
         {

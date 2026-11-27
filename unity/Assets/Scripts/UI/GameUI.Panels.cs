@@ -73,7 +73,7 @@ namespace Lingmu.UI
             string need = $"四叶草 {s.clover}/{cost.clover}　" + string.Join("　", cost.items.Select(kv => $"{GameData.Item(kv.Key).name} {Inventory.CountOf(s.inventory, kv.Key)}/{kv.Value}"));
             var t = Label(b, done ? "已经完成了！" : $"{about}\n\n需要：{need}", FsBody, Ink); t.rectTransform.Fill(); t.rectTransform.offsetMin = new Vector2(50, 160); t.rectTransform.offsetMax = new Vector2(-50, -110);
             if (done) return;
-            var go = Button(b, "开工", Yellow, WoodDark, 34, () => { var r = act(); session.Say(r.ok ? "完成了！" : r.reason == "ali" ? "要先完成阿栗的「工坊的木料」，他才信任你" : r.reason == "away" ? "要在家园才能扩建" : "材料还不够"); session.AfterAction(); });
+            var go = Button(b, "开工", Yellow, WoodDark, 34, () => { var r = act(); session.Say(r.ok ? "完成了！" : r.reason == "ali" ? "要先完成阿栗的「工坊的木料」，他才肯帮忙" : r.reason == "away" ? "要在家园才能扩建" : "材料还不够"); session.AfterAction(); });
             ((RectTransform)go.transform).Place(new Vector2(0.5f, 0), new Vector2(0.5f, 0), new Vector2(0, 40), new Vector2(320, 96));
             go.interactable = miss.Count == 0;
         }

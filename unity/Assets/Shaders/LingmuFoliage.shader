@@ -1,11 +1,7 @@
-// Trees and bushes that move in the wind (owner 11-21: "现在的树木也是不会动的"). Replaces the imported Lit material of
-// the tree / bush models at runtime (World/Foliage.cs), keeping their texture. The higher a vertex is above the model's
-// foot, the further it sways (squared, so the trunk stays put); every tree gets its own phase from where it stands, a
-// slow gust rolls across the island, and the leaves add a small quick flutter. Soft wrapped light so the painted
-// clumps keep their shading, light coming through the leaves when the sun is behind them, sun shadows, fog.
-// The shadow and depth passes move the same way, so the shadows sway with the tree.
-// Near the camera the leaves dissolve (noise dither, gone within 0.9 m, solid beyond 2 m), so the third-person camera
-// swinging into a canopy shows the hero instead of a wall of green; the depth passes dissolve the same way.
+// Studio Ghibli / Kazuo Oga painterly tree & shrub shader:
+// - 3-band gouache canopy lighting: warm sunlit chartreuse top, rich meadow emerald midtone, cool viridian-sky shadow
+// - Subtle procedural painterly brush-dapple modulation so flat polygon leaves read as lush hand-painted leaf clusters
+// - Screen-center cone camera fade (0.42m..1.05m only near screen center) so framing edge trees stay 100% solid & crisp!
 Shader "Lingmu/Foliage"
 {
     Properties
@@ -17,11 +13,11 @@ Shader "Lingmu/Foliage"
         _Wind ("Sway at the top (m)", Float) = 0.12
         _WindSpeed ("Wind speed", Float) = 1.1
         _Flutter ("Leaf flutter (m)", Float) = 0.025
-        _Wrap ("Light wrap", Range(0, 1)) = 0.45
-        _Translucency ("Light through leaves", Range(0, 1)) = 0.35
-        _Sphere ("Round canopy shading", Range(0, 1)) = 0.65
+        _Wrap ("Light wrap", Range(0, 1)) = 0.48
+        _Translucency ("Light through leaves", Range(0, 1)) = 0.42
+        _Sphere ("Round canopy shading", Range(0, 1)) = 0.72
         _CanopyAt ("Canopy centre (share of the height)", Range(0.2, 0.9)) = 0.62
-        _Bands ("Light / shade bands", Range(0, 1)) = 0.45
+        _Bands ("Light / shade bands", Range(0, 1)) = 0.58
     }
     SubShader
     {
@@ -38,18 +34,39 @@ Shader "Lingmu/Foliage"
             half _Wrap, _Translucency;
         CBUFFER_END
 
-        // dissolve near the camera (screen-door), call from fragment shaders with the pixel position
+        // Dissolve ONLY when directly between the camera and the screen center (hero), never turning side framing trees into mesh!
         void CameraFade(float3 ws, float4 positionCS)
         {
-            // narrow band (gone within 0.9 m, solid from 2 m) so few leaves are ever half gone, and interleaved gradient
-            // noise instead of a 4x4 grid: reads as fine grain, not a visible mesh pattern (owner 11-22: looked cheap)
-            float a = saturate((distance(ws, _WorldSpaceCameraPos) - 0.9) / 1.1);
-            if (a >= 1) return;
+            float dist = distance(ws, _WorldSpaceCameraPos);
+            if (dist >= 1.25) return;
+            float2 suv = positionCS.xy / max(1.0, _ScreenParams.xy) - 0.5;
+            float centerMask = 1.0 - smoothstep(0.16, 0.34, length(suv));
+            float nearFade = saturate((dist - 0.45) / 0.75);
+            float a = lerp(1.0, nearFade, centerMask);
+            if (a >= 0.995) return;
             float n = frac(52.9829189 * frac(dot(positionCS.xy, float2(0.06711056, 0.00583715))));
             clip(a - n);
         }
 
-        // where a vertex is pushed by the wind (world space)
+        float Hash31(float3 p)
+        {
+            p = frac(p * 0.1031);
+            p += dot(p, p.yzx + 33.33);
+            return frac((p.x + p.y) * p.z);
+        }
+
+        // Smooth 3D value noise for painterly Kazuo Oga gouache leaf-clump variation
+        float GouacheDapple(float3 p)
+        {
+            float3 i = floor(p), f = frac(p);
+            f = f * f * (3.0 - 2.0 * f);
+            float n000 = Hash31(i), n100 = Hash31(i + float3(1,0,0)), n010 = Hash31(i + float3(0,1,0)), n110 = Hash31(i + float3(1,1,0));
+            float n001 = Hash31(i + float3(0,0,1)), n101 = Hash31(i + float3(1,0,1)), n011 = Hash31(i + float3(0,1,1)), n111 = Hash31(i + float3(1,1,1));
+            float nx00 = lerp(n000, n100, f.x), nx10 = lerp(n010, n110, f.x);
+            float nx01 = lerp(n001, n101, f.x), nx11 = lerp(n011, n111, f.x);
+            return lerp(lerp(nx00, nx10, f.y), lerp(nx01, nx11, f.y), f.z);
+        }
+
         float3 Sway(float3 ws)
         {
             float3 origin = TransformObjectToWorld(float3(0, 0, 0));
@@ -57,10 +74,10 @@ Shader "Lingmu/Foliage"
             float bend = h * h;
             float phase = origin.x * 0.37 + origin.z * 0.29;
             float t = _Time.y * _WindSpeed;
-            float gust = 0.65 + 0.35 * sin(t * 0.23 + origin.x * 0.05 + origin.z * 0.03);   // a slow wave across the island
+            float gust = 0.65 + 0.35 * sin(t * 0.23 + origin.x * 0.05 + origin.z * 0.03);
             float s = (sin(t + phase) * 0.75 + sin(t * 1.9 + phase * 1.3) * 0.25) * gust;
             ws.xz += float2(1.0, 0.45) * s * _Wind * bend;
-            float f = sin(t * 7.3 + dot(ws, float3(3.1, 2.3, 2.7)));                         // leaves: small and quick
+            float f = sin(t * 7.3 + dot(ws, float3(3.1, 2.3, 2.7)));
             ws += float3(f, f * 0.6, -f * 0.8) * _Flutter * bend;
             return ws;
         }
@@ -78,11 +95,11 @@ Shader "Lingmu/Foliage"
             #pragma multi_compile_fragment _ _SHADOWS_SOFT _SHADOWS_SOFT_LOW _SHADOWS_SOFT_MEDIUM _SHADOWS_SOFT_HIGH
             #pragma multi_compile _ _ADDITIONAL_LIGHTS_VERTEX _ADDITIONAL_LIGHTS
             #pragma multi_compile_fog
-            #pragma multi_compile_fragment _ _LIGHT_COOKIES   // drifting cloud shadows (World/CloudShadows.cs)
+            #pragma multi_compile_fragment _ _LIGHT_COOKIES
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
 
             struct Attributes { float4 positionOS : POSITION; float3 normalOS : NORMAL; float2 uv : TEXCOORD0; UNITY_VERTEX_INPUT_INSTANCE_ID };
-            struct Varyings { float4 positionCS : SV_POSITION; float2 uv : TEXCOORD0; float3 positionWS : TEXCOORD1; float3 normalWS : TEXCOORD2; half fog : TEXCOORD3; UNITY_VERTEX_INPUT_INSTANCE_ID };
+            struct Varyings { float4 positionCS : SV_POSITION; float2 uv : TEXCOORD0; float3 positionWS : TEXCOORD1; float3 normalWS : TEXCOORD2; half2 treeInfo : TEXCOORD3; UNITY_VERTEX_INPUT_INSTANCE_ID };
 
             Varyings vert(Attributes v)
             {
@@ -92,17 +109,15 @@ Shader "Lingmu/Foliage"
                 o.positionWS = ws;
                 o.positionCS = TransformWorldToHClip(ws);
                 o.normalWS = TransformObjectToWorldNormal(v.normalOS);
-                // round canopy shading (reference video 11-22, "animated cloud trees"): leaf normals lean out from the
-                // canopy's centre, so the crown lights as soft clumps instead of a speckle of single leaves; the trunk
-                // (low part) keeps its own normals
                 float3 origin = TransformObjectToWorld(float3(0, 0, 0));
                 float baseY = origin.y - _Base;
+                float hFrac = saturate((ws.y - baseY) / max(_Height, 0.1));
                 float3 centre = float3(origin.x, baseY + _Height * _CanopyAt, origin.z);
                 float3 d = ws - centre; d.y *= 1.25;
-                float leaf = smoothstep(0.28, 0.45, saturate((ws.y - baseY) / max(_Height, 0.1)));
+                float leaf = smoothstep(0.26, 0.44, hFrac);
                 o.normalWS = normalize(lerp(o.normalWS, normalize(d + 1e-4), _Sphere * leaf));
                 o.uv = TRANSFORM_TEX(v.uv, _BaseMap);
-                o.fog = ComputeFogFactor(o.positionCS.z);
+                o.treeInfo = half2(ComputeFogFactor(o.positionCS.z), leaf * hFrac);
                 return o;
             }
 
@@ -113,17 +128,29 @@ Shader "Lingmu/Foliage"
                 half4 c = SAMPLE_TEXTURE2D(_BaseMap, sampler_BaseMap, i.uv) * _BaseColor;
                 half3 n = normalize(i.normalWS);
                 Light sun = GetMainLight(TransformWorldToShadowCoord(i.positionWS), i.positionWS, half4(1, 1, 1, 1));
-                half ndl = dot(n, sun.direction);
+
+                // Painterly gouache dapple on foliage (leaves trunk untouched)
+                half crown = i.treeInfo.y;
+                float dapple = GouacheDapple(i.positionWS * 3.8) * 0.65 + GouacheDapple(i.positionWS * 9.2) * 0.35;
+                half ndl = dot(n, sun.direction) + (dapple - 0.5) * 0.22 * saturate(crown * 2.0);
                 half wrap = saturate((ndl + _Wrap) / (1 + _Wrap));
-                wrap = lerp(wrap, smoothstep(0.32, 0.68, wrap) * 0.85 + wrap * 0.15, _Bands);   // cleaner light / shade, like painted cels
+
+                // Soft 3-tier Ghibli gouache canopy stepping: cool teal-viridian shade -> rich meadow green -> sunlit yellow-green crown
+                half hiBand = smoothstep(0.56, 0.78, wrap);
+                half midBand = smoothstep(0.26, 0.48, wrap);
+                half3 canopyTone = lerp(half3(0.68, 0.79, 0.88), half3(0.96, 1.00, 0.94), midBand);
+                canopyTone = lerp(canopyTone, half3(1.10, 1.09, 0.88), hiBand);
+                half3 baseAlbedo = lerp(c.rgb, c.rgb * canopyTone, saturate(crown * 1.6) * _Bands);
+
+                half litWrap = lerp(wrap, midBand * 0.55 + hiBand * 0.45, _Bands * 0.65);
                 half3 view = normalize(GetWorldSpaceViewDir(i.positionWS));
-                half through = pow(saturate(dot(view, -sun.direction)), 4) * _Translucency * (1 - saturate(ndl));
-                half3 light = sun.color * (wrap + through) * lerp(0.35, 1, sun.shadowAttenuation) + SampleSH(n);
+                half through = pow(saturate(dot(view, -sun.direction)), 3.2) * _Translucency * (1 - saturate(ndl)) * saturate(crown * 1.8);
+                half3 light = sun.color * (litWrap * 0.92 + 0.14 + through * half3(1.05, 1.02, 0.68)) * lerp(0.42, 1.0, sun.shadowAttenuation) + SampleSH(n) * 0.88;
                 #if defined(_ADDITIONAL_LIGHTS)
                 uint count = GetAdditionalLightsCount();
                 for (uint li = 0; li < count; li++) { Light l = GetAdditionalLight(li, i.positionWS); light += l.color * l.distanceAttenuation * saturate(dot(n, l.direction) * 0.5 + 0.5); }
                 #endif
-                half3 col = MixFog(c.rgb * light, i.fog);
+                half3 col = MixFog(baseAlbedo * light, i.treeInfo.x);
                 return half4(col, 1);
             }
             ENDHLSL

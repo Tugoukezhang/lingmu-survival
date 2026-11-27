@@ -20,7 +20,7 @@
    "name": "营火",
    "tag": "装置",
    "icon": "item_campfire",
-   "desc": "在远征岛上「使用」放到身边，\n照亮 4 格，雾怪不敢靠近。\n能烧 2 小时，每添 1 木材 +2 小时。",
+   "desc": "在远征岛使用可生火，\n照亮 4 格，雾怪不敢靠近。\n能烧 2 小时，每添 1 木材 +2 小时。",
    "quip": "夜晚的安心小角落。"
   },
   "item_wood": {
@@ -118,35 +118,35 @@
    "tag": "进化石",
    "icon": "item_evo_forest",
    "desc": "森属性宠物的进化石。\n等级 12、好感 30 时可以进化。",
-   "quip": "里面有光在转。"
+   "quip": "绿莹莹的，带着青草香。"
   },
   "item_evo_water": {
    "name": "水之石",
    "tag": "进化石",
    "icon": "item_evo_water",
    "desc": "水属性宠物的进化石。\n等级 12、好感 30 时可以进化。",
-   "quip": "里面有光在转。"
+   "quip": "水蓝蓝的，冰凉又透亮。"
   },
   "item_evo_fire": {
    "name": "火之石",
    "tag": "进化石",
    "icon": "item_evo_fire",
    "desc": "火属性宠物的进化石。\n等级 12、好感 30 时可以进化。",
-   "quip": "里面有光在转。"
+   "quip": "拿在手里像个小暖炉～"
   },
   "item_evo_light": {
    "name": "光之石",
    "tag": "进化石",
    "icon": "item_evo_light",
    "desc": "光属性宠物的进化石。\n等级 12、好感 30 时可以进化。",
-   "quip": "里面有光在转。"
+   "quip": "金灿灿的，像装了阳光！"
   },
   "item_evo_dark": {
    "name": "暗之石",
    "tag": "进化石",
    "icon": "item_evo_dark",
    "desc": "暗属性宠物的进化石。\n等级 12、好感 30 时可以进化。",
-   "quip": "里面有光在转。"
+   "quip": "像揣了一小片夜空……"
   },
   "item_book_bubble": {
    "name": "技能书·泡泡弹",
@@ -154,7 +154,7 @@
    "icon": "item_book_bubble",
    "book": "bubble",
    "desc": "学会「泡泡弹」（水）。\n本属性或状态技能才能学；\n不能替换进化技能。",
-   "quip": "翻开就会了。"
+   "quip": "读着读着，差点吐出泡泡。"
   },
   "item_book_ember": {
    "name": "技能书·小火苗",
@@ -162,7 +162,7 @@
    "icon": "item_book_ember",
    "book": "ember",
    "desc": "学会「小火苗」（火）。\n本属性或状态技能才能学；\n不能替换进化技能。",
-   "quip": "翻开就会了。"
+   "quip": "翻太快会冒出小火星哦！"
   },
   "item_book_leafy": {
    "name": "技能书·叶片旋风",
@@ -170,7 +170,7 @@
    "icon": "item_book_leafy",
    "book": "leafy",
    "desc": "学会「叶片旋风」（森）。\n本属性或状态技能才能学；\n不能替换进化技能。",
-   "quip": "翻开就会了。"
+   "quip": "风一吹，书页哗啦啦直转！"
   },
   "item_book_twinkle": {
    "name": "技能书·闪闪光",
@@ -178,7 +178,7 @@
    "icon": "item_book_twinkle",
    "book": "twinkle",
    "desc": "学会「闪闪光」（光）。\n本属性或状态技能才能学；\n不能替换进化技能。",
-   "quip": "翻开就会了。"
+   "quip": "亮晶晶的，字都在发光！"
   },
   "item_book_shadow": {
    "name": "技能书·暗影弹",
@@ -186,7 +186,7 @@
    "icon": "item_book_shadow",
    "book": "shadow",
    "desc": "学会「暗影弹」（暗）。\n本属性或状态技能才能学；\n不能替换进化技能。",
-   "quip": "翻开就会了。"
+   "quip": "看久了，影子好像会动……"
   },
   "item_book_heal": {
    "name": "技能书·治愈之歌",
@@ -194,7 +194,7 @@
    "icon": "item_book_heal",
    "book": "heal",
    "desc": "学会「治愈之歌」（状态）。\n本属性或状态技能才能学；\n不能替换进化技能。",
-   "quip": "翻开就会了。"
+   "quip": "温柔的调子，听完不疼啦！"
   },
   "item_book_shell": {
    "name": "技能书·刺球",
@@ -202,7 +202,7 @@
    "icon": "item_book_shell",
    "book": "shell",
    "desc": "学会「刺球」（状态）。\n本属性或状态技能才能学；\n不能替换进化技能。",
-   "quip": "翻开就会了。"
+   "quip": "第一课就是先缩成一团！"
   },
   "item_book_puff": {
    "name": "技能书·毛茸茸",
@@ -210,7 +210,7 @@
    "icon": "item_book_puff",
    "book": "puff",
    "desc": "学会「毛茸茸」（状态）。\n本属性或状态技能才能学；\n不能替换进化技能。",
-   "quip": "翻开就会了。"
+   "quip": "毛茸茸一团，谁忍心打呀！"
   },
   "item_foxwick": {
    "name": "狐火灯芯",
@@ -223,15 +223,15 @@
    "name": "化形铃",
    "tag": "道具",
    "icon": "item_fox_bell",
-   "desc": "让进化后、好感 100 的焰尾狐\n学会化形。在照顾面板使用。",
-   "quip": "叮铃——"
+   "desc": "让进化后、好感 100 的焰尾狐\n学会化形。在伙伴的「养成」页使用。",
+   "quip": "摇响时，像有心愿成真了。"
   },
   "item_furn_chime": {
    "name": "小镇风铃",
    "tag": "家具",
    "icon": "item_furn_chime",
    "desc": "铃奶奶送的风铃（1×1）。\n好感 5 颗心的礼物，在「布置家具」里摆放。",
-   "quip": "叮铃——"
+   "quip": "风一吹，就想起铃奶奶啦～"
   },
   "item_furn_horse": {
    "name": "小木马",
@@ -252,42 +252,42 @@
    "tag": "家具",
    "icon": "item_furn_chair",
    "desc": "一把小木椅（1×1）。\n在小屋的「布置家具」里摆放。",
-   "quip": "家里更温馨了。"
+   "quip": "坐上去刚刚好，稳稳当当！"
   },
   "item_furn_table": {
    "name": "木桌",
    "tag": "家具",
    "icon": "item_furn_table",
    "desc": "长木桌（2×1，可以旋转）。\n在小屋的「布置家具」里摆放。",
-   "quip": "家里更温馨了。"
+   "quip": "桌面宽宽的，看着就踏实。"
   },
   "item_furn_plant": {
    "name": "盆栽",
    "tag": "家具",
    "icon": "item_furn_plant",
    "desc": "绿油油的盆栽（1×1）。\n在小屋的「布置家具」里摆放。",
-   "quip": "家里更温馨了。"
+   "quip": "不用操心浇水也绿油油～"
   },
   "item_furn_rug": {
    "name": "小地毯",
    "tag": "家具",
    "icon": "item_furn_rug",
-   "desc": "软软的地毯（2×2），可以踩，\n家具可以放在上面。\n在小屋的「布置家具」里摆放。",
-   "quip": "家里更温馨了。"
+   "desc": "软软的地毯（2×2），\n上面还能再放家具。\n在小屋「布置」里摆放。",
+   "quip": "光脚踩上去，像踩在云上～"
   },
   "item_furn_shelf": {
    "name": "书架",
    "tag": "家具",
    "icon": "item_furn_shelf",
    "desc": "书架（2×1，可以旋转）。\n在小屋的「布置家具」里摆放。",
-   "quip": "家里更温馨了。"
+   "quip": "摆上后，屋里多了书香气～"
   },
   "item_furn_lamp": {
    "name": "台灯",
    "tag": "家具",
    "icon": "item_furn_lamp",
    "desc": "台灯（1×1），晚上会亮。\n在小屋的「布置家具」里摆放。",
-   "quip": "家里更温馨了。"
+   "quip": "入夜就亮，一直等你回家。"
   },
   "item_strawberry": {
    "name": "草莓",
@@ -403,7 +403,7 @@
    "food": 40,
    "heal": 20,
    "desc": "萝卜和南瓜熬的浓汤。\n饱食 +40　生命 +20",
-   "quip": "一碗下去，元气满满。"
+   "quip": "一碗下肚，浑身暖烘烘！"
   }
  }
 }

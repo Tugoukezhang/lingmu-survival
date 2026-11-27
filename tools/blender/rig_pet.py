@@ -378,21 +378,33 @@ def biped_idle(t):
         rots[f'Thigh.{S}'] = [roll(-3 * w), pitch(-4 * easy)]
         rots[f'Shin.{S}'] = [pitch(10 * easy)]
         rots[f'Foot.{S}'] = [pitch(-6 * easy)]
-        rots[f'UpperArm.{S}'] = [pitch(1.5 * br), roll(sg * (5 + 1.2 * br))]
-        rots[f'LowerArm.{S}'] = [pitch(-9 - 2 * br)]
+        rots[f'UpperArm.{S}'] = [pitch(1.8 * br), roll(sg * (1.2 + 1.1 * br))]
+        rots[f'LowerArm.{S}'] = [pitch(-8 - 2.2 * br)]
     chains(rots, t, 0, 0)
     return rots, 0.0, 0.0, 0.012 * w
 
 def biped_happy(t):
-    ph = 2 * math.pi * t; h = max(0.0, math.sin(2 * ph)); sq = max(0.0, -math.sin(2 * ph))
-    rots = {'Hips': [pitch(4 * sq)], 'Spine': [pitch(-4 * h)], 'Head': [pitch(-8 * h), roll(6 * math.sin(ph))]}
-    for S, sg in SIDES:
-        rots[f'UpperArm.{S}'] = [pitch(-120 * h - 20), roll(sg * (12 + 22 * h))]           # cheer: both arms up
-        rots[f'LowerArm.{S}'] = [pitch(-25 * h - 10)]
-        rots[f'Thigh.{S}'] = [pitch(-18 * h + 8 * sq)]
-        rots[f'Shin.{S}'] = [pitch(30 * h + 10 * sq)]
-    chains(rots, t, 6, 12, 2)
-    return rots, 0.08 * h, 0.08 * sq - 0.03 * h
+    """Warm Studio Ghibli villager greeting: gentle welcoming nod + cheerful right-hand wave!"""
+    env = math.sin(math.pi * t) ** 0.85
+    nod = math.sin(2 * math.pi * t) * env
+    wave_osc = math.sin(6 * math.pi * t) * env
+    bounce = max(0.0, math.sin(4 * math.pi * t)) * env
+    rots = {
+        'Hips': [turn(-5 * env), roll(2.5 * env)],
+        'Spine': [pitch(5 * env + 2 * nod), turn(4 * env)],
+        'Chest': [pitch(4 * env + 2.5 * nod), roll(-2 * env)],
+        'Head': [pitch(6 * max(0.0, nod) - 3 * env), roll(6 * env + 3 * wave_osc), turn(5 * env)],
+        'UpperArm.R': [pitch(-78 * env), roll(-26 * env + 14 * wave_osc)],
+        'LowerArm.R': [pitch(-52 * env), roll(22 * wave_osc)],
+        'UpperArm.L': [pitch(6 * env), roll(3 + 3 * env)],
+        'LowerArm.L': [pitch(-14 - 8 * env)],
+    }
+    for S, _ in SIDES:
+        rots[f'Thigh.{S}'] = [pitch(-6 * bounce)]
+        rots[f'Shin.{S}'] = [pitch(12 * bounce)]
+        rots[f'Foot.{S}'] = [pitch(-6 * bounce)]
+    chains(rots, t, 4, 8, 2)
+    return rots, 0.0, 0.025 * bounce
 
 def make(name, frames, fn):
     act = bpy.data.actions.new(name); act.use_fake_user = True

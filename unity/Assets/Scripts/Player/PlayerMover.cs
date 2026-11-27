@@ -18,7 +18,8 @@ namespace Lingmu.Player
         public string HeldTool => held ? heldKey : null;
 
         FootDust dust;
-        float walk, bob, yaw, bank, spring, springV, previousPush;
+        float walk, bob, yaw, bank, spring, springV, previousPush, idleFor, nextFidget = 6.5f;
+        bool fidgeting;
         Animator animator;
         float actionUntil = -1, nextFrom, nextHold, turnTo = float.NaN, frozenUntil;
         string nextAction;
@@ -203,8 +204,26 @@ namespace Lingmu.Player
             model.localScale = Vector3.Scale(bindScale, new Vector3(1 + squash * .5f, 1 - squash, 1 + squash * .5f));
             model.localPosition = bindPos + Vector3.up * (animator ? 0 : Mathf.Abs(Mathf.Sin(bob)) * .07f * walk);
             model.localRotation = Quaternion.Euler(0, yaw, 0) * Quaternion.Euler(spring * 15 + (animator ? 0 : 6 * walk), 0, bank) * baseRotation;
-            if (!animator || actionUntil >= 0) return;
+            if (!animator || actionUntil >= 0) { idleFor = 0; fidgeting = false; return; }
             float v = walk * speed;
+            if (push > .06f || v > .08f)
+            {
+                idleFor = 0;
+                if (fidgeting) { fidgeting = false; animator.CrossFadeInFixedTime("Move", .12f); }
+            }
+            else
+            {
+                idleFor += dt;
+                if (!fidgeting && idleFor >= nextFidget && animator.HasState(0, Animator.StringToHash("look_around")))
+                {
+                    fidgeting = true; animator.speed = 1; animator.CrossFadeInFixedTime("look_around", .32f);
+                    nextFidget = idleFor + Random.Range(8.5f, 13f);
+                }
+                else if (fidgeting && idleFor >= nextFidget - 5.2f)
+                {
+                    fidgeting = false; animator.CrossFadeInFixedTime("Move", .35f);
+                }
+            }
             float param = v < 1 ? v : 1 + Mathf.Clamp01((v - 1) / 1.2f);
             animator.SetFloat("Speed", param, .08f, dt);
             float refSpeed = param <= 1 ? walkRef : Mathf.Lerp(walkRef, runRef, param - 1);

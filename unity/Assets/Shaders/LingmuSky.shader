@@ -1,16 +1,15 @@
-// The sky (owner 11-21: clouds and sky like the Ghibli / fan-made reference videos): a clean painted gradient instead of
-// the old panorama, deep blue overhead, pale and warm at the horizon, a soft glow around the sun, and below the horizon
-// the colour of the cloud sea. _Tint (0.5 = neutral) and _Exposure are driven by GameSession.ApplyLight for the time of
-// day, like the panorama shader they replace. The big clouds and the far islands are separate cards (World/Backdrop).
+// Studio Ghibli (*Castle in the Sky* / *Kiki's Delivery Service*) luminous summer sky shader:
+// Deep cobalt-cerulean overhead, vivid turquoise-azure mid-sky, warm creamy-apricot horizon glow, and soft cloud-sea melt below.
 Shader "Lingmu/Sky"
 {
     Properties
     {
-        _Zenith ("Overhead", Color) = (0.24, 0.49, 0.82, 1)
-        _Horizon ("Horizon", Color) = (0.74, 0.86, 0.95, 1)
-        _Below ("Below the horizon", Color) = (0.86, 0.91, 0.97, 1)
-        _Warm ("Warm band at the horizon", Color) = (1.0, 0.93, 0.82, 1)
-        _SunGlow ("Sun glow", Range(0, 2)) = 0.6
+        _Zenith ("Overhead", Color) = (0.12, 0.44, 0.86, 1)
+        _MidSky ("Mid sky azure", Color) = (0.34, 0.70, 0.94, 1)
+        _Horizon ("Horizon", Color) = (0.80, 0.92, 0.98, 1)
+        _Below ("Below the horizon", Color) = (0.88, 0.93, 0.98, 1)
+        _Warm ("Warm band at the horizon", Color) = (1.0, 0.94, 0.82, 1)
+        _SunGlow ("Sun glow", Range(0, 2)) = 0.65
         _Tint ("Tint (0.5 = none)", Color) = (0.5, 0.5, 0.5, 0.5)
         _Exposure ("Exposure", Range(0, 8)) = 1
         [HideInInspector] _Rotation ("Rotation", Float) = 0
@@ -28,7 +27,7 @@ Shader "Lingmu/Sky"
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/RealtimeLights.hlsl"
             CBUFFER_START(UnityPerMaterial)
-                half4 _Zenith, _Horizon, _Below, _Warm, _Tint;
+                half4 _Zenith, _MidSky, _Horizon, _Below, _Warm, _Tint;
                 half _SunGlow, _Exposure;
                 float _Rotation;
             CBUFFER_END
@@ -39,14 +38,16 @@ Shader "Lingmu/Sky"
             {
                 float3 d = normalize(i.dir);
                 float y = d.y;
-                half3 col = lerp(_Horizon.rgb, _Zenith.rgb, pow(saturate(y), 0.55));        // up: horizon → deep blue
-                col = lerp(col, _Warm.rgb, exp(-abs(y) * 18) * 0.3);                     // a warm haze right at the horizon
-                col = lerp(col, _Below.rgb, smoothstep(0.012, -0.045, y));               // below: melts smoothly into the fogged cloud sea
+                float u = saturate(y);
+                half3 sky = lerp(_Horizon.rgb, _MidSky.rgb, smoothstep(0.0, 0.26, u));
+                sky = lerp(sky, _Zenith.rgb, pow(saturate((u - 0.14) / 0.86), 0.72));
+                sky = lerp(sky, _Warm.rgb, exp(-abs(y) * 16.0) * 0.34);
+                sky = lerp(sky, _Below.rgb, smoothstep(0.015, -0.055, y));
                 Light sun = GetMainLight();
                 float s = saturate(dot(d, sun.direction));
-                col += sun.color * (pow(s, 600) * 2.5 + pow(s, 40) * 0.35 + pow(s, 6) * 0.12) * _SunGlow;
-                col *= _Tint.rgb * 2 * _Exposure;
-                return half4(col, 1);
+                sky += sun.color * (pow(s, 520) * 2.2 + pow(s, 36) * 0.38 + pow(s, 5) * 0.14) * _SunGlow;
+                sky *= _Tint.rgb * 2.0 * _Exposure;
+                return half4(sky, 1);
             }
             ENDHLSL
         }

@@ -21,13 +21,13 @@ namespace Lingmu.Game
             void Add(string kind, string verb, string label, float x, float y) =>
                 spots.Add(new Spot { kind = kind, verb = verb, label = label, pos = HomeIslandLayout.TileToWorld(x, y) });
             Add("tent", "睡觉", "帐篷 · 点互动睡觉", L.Tent.x, L.Tent.y);
-            Add("ship", "出货", "出货箱 · 放进去的东西明早换成四叶草", L.ShipBox.x, L.ShipBox.y);
+            Add("ship", "出货", "出货箱 · 放进去明早换四叶草", L.ShipBox.x, L.ShipBox.y);
             Add("seeds", "买种子", "种子摊 · 买种子", L.SeedStand.x, L.SeedStand.y);
             Add("storage", "仓库", "仓库 · 点互动打开", L.Storage.x, L.Storage.y);
             Add("dock", "出发", "飞艇码头 · 坐飞艇去远征岛", L.DockTile.x, L.DockTile.y + .5f);
             Add("door", "进屋", "小屋 · 进屋", L.CottageRect.x + L.CottageRect.w / 2f - .5f, L.CottageRect.y + L.CottageRect.h);
             Add("bridge", "过桥", "吊桥 · 去风铃小镇（10 分钟）", L.BridgeTile.x, L.BridgeTile.y + .5f);
-            Add("campfire", "制作", "营火 · 家园的营火一直烧着，可以在这儿制作", L.Campfire.x, L.Campfire.y);
+            Add("campfire", "制作", "营火 · 在这儿制作工具和食物", L.Campfire.x, L.Campfire.y);
             Add("expand", "扩建", "扩建用地 · 买下变成第二块农田", L.ExpandRect.x + L.ExpandRect.w / 2f - .5f, L.ExpandRect.y + L.ExpandRect.h);
         }
         void Start()
@@ -90,9 +90,9 @@ namespace Lingmu.Game
                 string crop = plot.crop != null ? GameData.Crops[plot.crop].name : null;
                 var (verb, label) = Farm.PlotAction(S, key) switch
                 {
-                    "till" => ("开垦", "农田 · 用锄头开垦"), "plant" => ("播种", "农田 · 播种（用背包里的种子）"),
-                    "water" => ("浇水", $"{crop} · 第 {plot.days}/{GameData.Crops[plot.crop].days} 天，今天还没浇水"),
-                    "harvest" => ("收获", $"{crop} · 成熟了！"), _ => ("等待", $"{crop} · 今天浇过水了，明天再长")
+                    "till" => ("开垦", "农田 · 用锄头开垦"), "plant" => ("播种", "农田 · 播下背包里的种子"),
+                    "water" => ("浇水", $"{crop} · {plot.days}/{GameData.Crops[plot.crop].days} 天，还没浇水"),
+                    "harvest" => ("收获", $"{crop} · 成熟了！"), _ => ("等待", $"{crop} · 浇过水啦，明天再长")
                 };
                 return new Spot { kind = "plot", verb = verb, label = label, key = key, pos = HomeIslandLayout.TileToWorld(tx, ty) };
             }
@@ -134,7 +134,7 @@ namespace Lingmu.Game
                 case "plant":
                 {
                     var seed = S.inventory.Select(x => x.id).FirstOrDefault(id => GameData.CropBySeed(id) != null);
-                    if (seed == null) { g.Say("背包里没有种子：去种子摊买"); break; }
+                    if (seed == null) { g.Say("背包里没种子，去种子摊买吧"); break; }
                     var r = Farm.Plant(S, key, seed);
                     if (r.ok) g.Say($"种下了{GameData.Crops[r.crop].name}，记得每天浇水");
                     break;

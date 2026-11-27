@@ -130,12 +130,28 @@ public class LingmuModelImport : AssetPostprocessor
             g.SetPlatformTextureSettings(ga);
             return;
         }
+        if (assetPath.StartsWith("Assets/Resources/Terrain/"))
+        {
+            // the painted cliff strip wraps round the island (u) and runs top to bottom once (v)
+            var tr = (TextureImporter)assetImporter;
+            tr.wrapModeU = TextureWrapMode.Repeat; tr.wrapModeV = TextureWrapMode.Clamp; tr.mipmapEnabled = true; tr.anisoLevel = 4;
+            tr.maxTextureSize = 2048; tr.textureCompression = TextureImporterCompression.CompressedHQ;
+            var ta = tr.GetPlatformTextureSettings("Android"); ta.overridden = true; ta.maxTextureSize = 1024; ta.format = TextureImporterFormat.ASTC_6x6; tr.SetPlatformTextureSettings(ta);
+            return;
+        }
+        if (assetPath.StartsWith("Assets/Furniture/") || assetPath.StartsWith("Assets/Resources/Furniture/"))
+        {
+            var fr = (TextureImporter)assetImporter;
+            fr.alphaIsTransparency = true; fr.wrapMode = TextureWrapMode.Clamp; fr.mipmapEnabled = true; fr.maxTextureSize = 1024;
+            fr.textureCompression = TextureImporterCompression.CompressedHQ;
+            return;
+        }
         if (assetPath.StartsWith("Assets/Art/Stone/"))
         {
             var st = (TextureImporter)assetImporter;
             bool normal = assetPath.EndsWith("_n.png");
             st.textureType = normal ? TextureImporterType.NormalMap : TextureImporterType.Default; st.sRGBTexture = !normal;
-            st.wrapModeU = TextureWrapMode.Repeat; st.wrapModeV = TextureWrapMode.Clamp; st.mipmapEnabled = true; st.anisoLevel = 4; st.maxTextureSize = 512;
+            st.wrapModeU = TextureWrapMode.Repeat; st.wrapModeV = TextureWrapMode.Clamp; st.mipmapEnabled = true; st.anisoLevel = 8; st.maxTextureSize = 1024;
             st.textureCompression = TextureImporterCompression.CompressedHQ;
             return;
         }
@@ -181,7 +197,8 @@ public class LingmuModelImport : AssetPostprocessor
         // a small negative mip bias and 8x anisotropic filtering. Phones keep 2048 (memory); they look sharp at that size.
         ti.maxTextureSize = 4096;
         ti.textureCompression = TextureImporterCompression.CompressedHQ;
-        ti.mipmapEnabled = true; ti.mipmapFilter = TextureImporterMipFilter.KaiserFilter; ti.mipMapBias = -0.4f;
+        ti.mipmapEnabled = true; ti.mipmapFilter = TextureImporterMipFilter.BoxFilter; ti.mipMapBias = -0.10f;
+        ti.filterMode = FilterMode.Trilinear;
         ti.anisoLevel = 8;
         ti.sRGBTexture = true;
         var android = ti.GetPlatformTextureSettings("Android");

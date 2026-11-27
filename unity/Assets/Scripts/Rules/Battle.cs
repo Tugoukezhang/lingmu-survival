@@ -443,7 +443,7 @@ namespace Lingmu.Rules
         public const double FrontAngle = Math.PI / 3, BackAngle = Math.PI * 2 / 3;
         public const double ThrowRange = 120, CoverRange = 34, SneakPush = 0.6;
         public static readonly Dictionary<string, double> StealthMult = new Dictionary<string, double> { { "seen", 1 }, { "unaware", 1.5 }, { "back", 2.5 } };
-        public static readonly Dictionary<string, string> StealthNames = new Dictionary<string, string> { { "seen", "发现你了" }, { "unaware", "没发现你" }, { "back", "背后" } };
+        public static readonly Dictionary<string, string> StealthNames = new Dictionary<string, string> { { "seen", "发现你了" }, { "unaware", "没发现你" }, { "back", "背对着你" } };
 
         // angle (0..π) between where the pet faces and the direction from the pet to the player
         public static double AngleFromFacing(double fx, double fy, double dx, double dy)

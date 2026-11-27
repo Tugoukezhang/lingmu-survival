@@ -122,13 +122,13 @@ namespace Lingmu.World
             for (int i = 0; i < 17; ++i)
                 Add("cloud", card, (i + R() * .7f) * 360 / 17, islandRadius + 9 + R() * 30,
                     seaHeight + .5f + R() * 4, 18 + R() * 15, 8 + R() * 7, .24f, R(), .85f, .44f, false, false, 0);
-            for (int i = 0; i < 21; ++i)
+            for (int i = 0; i < 24; ++i)
             {
-                bool far = i >= 9;
-                float w = far ? 96 + R() * 63 : 41 + R() * 26;
-                Add("sky card", cumulus ? cumulus : card, far ? (i - 9 + .42f * R()) * 30 : (i + .48f * R()) * 40,
-                    far ? 234 + 89 * R() : 128 + 52 * R(), far ? 1 + R() * 27 : 20 + R() * 24,
-                    w, w * (far ? .82f : .91f), far ? .083f : .32f, R(), 1, .45f, false, true, far ? .34f : .14f);
+                bool far = i >= 10;
+                float w = far ? 98 + R() * 64 : 44 + R() * 28;
+                Add("sky card", cumulus ? cumulus : card, far ? (i - 10 + .42f * R()) * 25.7f : (i + .48f * R()) * 36f,
+                    far ? 210 + 85 * R() : 112 + 46 * R(), far ? -4 + R() * 19 : 2 + R() * 16,
+                    w, w * (far ? .82f : .88f), far ? .083f : .26f, R(), 1, .42f, false, true, far ? .26f : .10f);
             }
             if (isles)
             {
@@ -137,10 +137,10 @@ namespace Lingmu.World
                     int n = 4 + tier;
                     for (int i = 0; i < n; ++i)
                     {
-                        float w = 19 + tier * 7 + R() * 11;
+                        float w = 22 + tier * 8 + R() * 12;
                         Add("distant floating island", isles, (i + R() * .32f) * 360 / n + tier * 39,
-                            100 + tier * 66 + R() * 39, -4 + tier * 6 + R() * (11 + 3 * tier),
-                            w, w, .034f + tier * .009f, R(), 1, .46f + R() * .42f, false, true, .18f + tier * .14f);
+                            92 + tier * 58 + R() * 34, -6 + tier * 4 + R() * (7 + 2 * tier),
+                            w, w, .034f + tier * .009f, R(), 1, .46f + R() * .42f, false, true, .14f + tier * .12f);
                     }
                 }
             }

@@ -24,17 +24,19 @@ namespace Lingmu.UI
             {"decorate",("act_build","布置板",true)}
         };
         RenderTexture mapPhoto, mapPainted;
+        float mapZoom = 1f;
 
         static void SizePhoto(ref RenderTexture texture, int w, int h, int depth, string name)
         {
             if (texture && (texture.width != w || texture.height != h)) ReleasePhoto(ref texture);
             if (!texture) texture = new RenderTexture(w, h, depth, RenderTextureFormat.ARGB32)
-                { name = name, wrapMode = TextureWrapMode.Clamp, filterMode = FilterMode.Bilinear };
+                { name = name, wrapMode = TextureWrapMode.Clamp, filterMode = FilterMode.Bilinear, antiAliasing = depth > 0 ? 4 : 1 };
         }
 
         void FillMap()
         {
             var id = session.Area?.Id;
+            bool isHouse = id == "house";
             var (title, about) = id switch
             {
                 "home" => ("家园岛", "你的云上小家。种地、出货、照顾伙伴，坐飞艇去远征。"),
@@ -42,7 +44,7 @@ namespace Lingmu.UI
                 "house" => ("我的小屋", "摆上亲手做的家具，把小屋布置成喜欢的样子。"),
                 _ => ("雾林浮岛", "采集、开宝箱、抓野生宠物。20 点起雾，记得天黑前回飞艇。")
             };
-            var scr = NewScreen(); Color sea = Hex("92cdd2"); dim.color = sea;
+            var scr = NewScreen(); Color sea = isHouse ? Hex("ede0cb") : Hex("4ca8c4"); dim.color = sea;
             Canvas.ForceUpdateCanvases();
             var bg = Rect("map sea", scr).Fill().gameObject.AddComponent<Image>(); bg.color = sea;
             var walk = mover ? mover.map : null;
@@ -52,62 +54,75 @@ namespace Lingmu.UI
                 CloseButton(scr, Close).TopR(20, 14, 96, 96); return;
             }
 
-            // Reference 16:9 canvas coordinates for overlap solver, anchored by normalized viewport UV so aspect changes never shift pins!
+            // 3/4 Studio Ghibli bird's-eye diorama framing (54° pitch reveals golden cliffs, cottage facades & fluffy canopies, matching 07_世界地图.jpg!)
             const float RefW = 1920f, RefH = 1080f;
             float w = scr.rect.width > 64 ? scr.rect.width : RefW, h = scr.rect.height > 64 ? scr.rect.height : RefH;
             float aspect = w / h;
             float tile = HomeIslandLayout.TileSize;
             float worldW = walk.Cols * tile, worldH = walk.Rows * tile;
-            float unit = Mathf.Max(worldW / (w * .75f), worldH / (h * .83f));
-            float cx = worldW * .5f - w * unit * .062f, cz = -worldH * .5f;
-            int pw = 1600, ph = Mathf.Clamp(Mathf.RoundToInt(1600 / aspect), 800, 1200);
+            float pitch = isHouse ? 62f : 54f;
+            float sinP = Mathf.Sin(pitch * Mathf.Deg2Rad);
+            float baseUnit = Mathf.Max((worldW + 6f) / (w * .78f), (worldH * sinP + 6.5f) / (h * .84f));
+            float zoom = Mathf.Clamp(mapZoom, 0.85f, 1.65f);
+            float unit = baseUnit / zoom;
+            var islandMid = new Vector3(worldW * .5f - w * baseUnit * .045f, isHouse ? .4f : -.55f, -worldH * .5f - (isHouse ? 0f : 1.1f));
+            var focus = session.player && zoom > 1.05f
+                ? Vector3.Lerp(islandMid, new Vector3(session.player.position.x, islandMid.y, session.player.position.z), Mathf.Clamp01((zoom - 1f) * .75f))
+                : islandMid;
+            int pw = 1920, ph = Mathf.Clamp(Mathf.RoundToInt(1920 / aspect), 960, 1440);
             SizePhoto(ref mapPhoto, pw, ph, 24, "map photo");
             if (mapPaint) SizePhoto(ref mapPainted, pw, ph, 0, "map painted");
             var cam = new GameObject("map camera").AddComponent<Camera>();
-            cam.enabled = false; cam.orthographic = true; cam.orthographicSize = h * unit / 2; cam.aspect = aspect;
-            cam.transform.SetPositionAndRotation(new Vector3(cx, 80, cz), Quaternion.Euler(90, 0, 0));
-            cam.nearClipPlane = 1; cam.farClipPlane = 300; cam.clearFlags = CameraClearFlags.SolidColor; cam.backgroundColor = sea;
+            var camRot = Quaternion.Euler(pitch, 0, 0);
+            cam.enabled = false; cam.orthographic = true; cam.orthographicSize = h * unit * .5f; cam.aspect = aspect;
+            cam.transform.SetPositionAndRotation(focus - (camRot * Vector3.forward) * 120f, camRot);
+            cam.nearClipPlane = 5f; cam.farClipPlane = 320f;
+            cam.clearFlags = CameraClearFlags.SolidColor;
+            cam.backgroundColor = new Color(.24f, .64f, .78f, 0f);
             cam.cullingMask = ~(1 << 5) & ~(1 << PetStage.Layer);
             Vector2 Uv(Vector3 p)
             {
-                float u = .5f + (p.x - cx) / (h * unit * aspect);
-                float v = .5f + (p.z - cz) / (h * unit);
-                return new Vector2(u, v);
+                var vp = cam.WorldToViewportPoint(p);
+                return new Vector2(vp.x, vp.y);
             }
-            var meUv = session.player ? Uv(session.player.position) : new Vector2(.5f, .5f);
+            var meUv = session.player ? Uv(session.player.position + Vector3.up * .35f) : new Vector2(.5f, .5f);
             var spotsProjected = new List<(Spot sp, Vector2 uv)>();
-            foreach (var sp in session.Area.MapSpots()) spotsProjected.Add((sp, Uv(sp.pos)));
-            try { CaptureMapCamera(cam, mapPhoto, mapPainted); } finally { Destroy(cam.gameObject); }
+            foreach (var sp in session.Area.MapSpots()) spotsProjected.Add((sp, Uv(sp.pos + Vector3.up * .25f)));
+            try { CaptureMapCamera(cam, mapPhoto, mapPainted, isHouse); } finally { Destroy(cam.gameObject); }
             Texture picture = mapPaint && mapPainted ? mapPainted : mapPhoto;
             var photo = Rect("photo", scr).Fill().gameObject.AddComponent<RawImage>(); photo.texture = picture; photo.raycastTarget = false;
-            for (int i = 0; i < 4; i++)
+            if (!isHouse)
             {
-                var cl = KitGlyph(scr, "cloud", Resources.Load<Sprite>("UI/Title/title_cloud_" + (i + 1)));
-                cl.Dock(i % 2, i / 2, .5f, .5f, i % 2 == 0 ? 74 : -60, i / 2 == 0 ? 80 : -82, 436, 248);
-                cl.color = new Color(1, 1, 1, .36f);
+                for (int i = 0; i < 4; i++)
+                {
+                    var cl = KitGlyph(scr, "cloud", Resources.Load<Sprite>("UI/Title/title_cloud_" + (i + 1)));
+                    cl.Dock(i % 2, i / 2, .5f, .5f, i % 2 == 0 ? 64 : -54, i / 2 == 0 ? 68 : -72, 390, 220);
+                    cl.color = new Color(1, 1, 1, .28f);
+                }
             }
             var leaves = Resources.Load<Sprite>("UI/Title/title_leaves");
             if (leaves)
             {
                 var lf = KitGlyph(scr, "leaves", leaves); lf.preserveAspect = false; lf.rectTransform.Fill();
-                lf.color = new Color(1, 1, 1, .42f);
+                lf.color = new Color(1, 1, 1, .52f);
             }
-            else Panel(scr, "sea vignette", Hex("375e63", .26f), Vignette, false).rectTransform.Fill();
 
             var marks = Rect("marks", scr).Fill();
             var legend = new List<(string icon, string label)>();
             var signed = new HashSet<string>(); var taken = new List<UnityEngine.Rect>(); var pins = new List<(Vector2 uv, string icon)>();
             if (session.player) taken.Add(new UnityEngine.Rect(meUv.x * RefW - 74, meUv.y * RefH - 8, 148, 96));
             taken.Add(new UnityEngine.Rect(16, 16, 438, 430));
+            taken.Add(new UnityEngine.Rect(RefW - 120, 260, 110, 480));
             foreach (var (sp, uv) in spotsProjected)
             {
+                if (uv.x < .03f || uv.x > .97f || uv.y < .04f || uv.y > .95f) continue;
                 if (!MapKinds.TryGetValue(sp.kind, out var kind)) continue;
                 if (!legend.Any(l => l.label == kind.label)) legend.Add((kind.icon, kind.label));
                 if (kind.sign && signed.Add(kind.label)) Sign(marks, uv, kind.icon, kind.label, taken, RefW, RefH);
                 else if (!pins.Any(p => p.icon == kind.icon && ((p.uv.x - uv.x) * RefW) * ((p.uv.x - uv.x) * RefW) + ((p.uv.y - uv.y) * RefH) * ((p.uv.y - uv.y) * RefH) < 42 * 42))
                 { pins.Add((uv, kind.icon)); Pin(marks, uv, kind.icon); }
             }
-            if (session.player)
+            if (session.player && meUv.x > .02f && meUv.x < .98f && meUv.y > .02f && meUv.y < .96f)
             {
                 var you = Panel(marks, "you", Yellow, UiKit.Pointer, false).Dock(meUv.x, meUv.y, .5f, .5f, 0, 18, 46, 46);
                 you.localEulerAngles = new Vector3(0, 0, -90);
@@ -115,13 +130,13 @@ namespace Lingmu.UI
                 Single(Label(here, "你在这里", FsMin, WoodDark, true)).Pad(8, 0, 8, 0);
             }
 
-            // White border belongs to the small print, never to the island.
+            // Postcard Polaroid legend card (bottom-left, matching 07_世界地图.jpg!)
             var card = Panel(scr, "card", Hex("fffcf5"), FlatSmall, false, true).LowL(42, 34, 396, 392);
             card.localEulerAngles = new Vector3(0, 0, 2);
             var snap = Rect("print", card).TopL(12, 12, 372, 104).gameObject.AddComponent<RawImage>();
-            snap.texture = mapPhoto ? mapPhoto : picture; snap.raycastTarget = false;
+            snap.texture = picture; snap.raycastTarget = false;
             float uvW = .44f, uvH = uvW * (w / h) / (372f / 104);
-            snap.uvRect = new UnityEngine.Rect(.56f - uvW / 2, .52f - uvH / 2, uvW, uvH);
+            snap.uvRect = new UnityEngine.Rect(.53f - uvW / 2, .50f - uvH / 2, uvW, uvH);
             var body = Rect("card text", card).Pad(0, 0, 0, 0);
             body.localEulerAngles = new Vector3(0, 0, -2);
             Label(body, title, FsTitle, WoodDark, true, TextAlignmentOptions.Left).TopL(22, 122, 352, 56);
@@ -136,6 +151,23 @@ namespace Lingmu.UI
                 Single(Label(body, legend[i].label, FsMin, Ink, false, TextAlignmentOptions.Left)).TopL(x + 38, y, 133, 38);
             }
             if (hint) Single(Label(body, "带上寻宝伙伴可标出宝箱", FsMin, Muted)).LowL(14, 10, 364, 40);
+
+            // Interactive right-side Ghibli zoom slider (+ / track / -, matching 07_世界地图.jpg!)
+            var zoomBar = Rect("zoom bar", scr).Dock(1, .5f, 1, .5f, -28, -24, 58, 336);
+            Panel(zoomBar, "track", Hex("d8be94"), Capsule, false, true).Middle(0, 0, 18, 256);
+            Panel(zoomBar, "track groove", Hex("8d6b48", .55f), Capsule, false).Middle(0, 0, 6, 224);
+            float kt = Mathf.InverseLerp(0.85f, 1.65f, zoom);
+            var knob = Panel(zoomBar, "knob", Hex("fff9ec"), FlatCircle, false, true).Middle(0, Mathf.Lerp(-96f, 96f, kt), 28, 28);
+            Panel(knob, "knob core", Yellow, Circle, false).Middle(0, 0, 12, 12);
+            var plusBtn = Panel(zoomBar, "zoom in", Hex("fff8e8"), FlatCircle, true, true);
+            plusBtn.Dock(.5f, 1, .5f, 1, 0, 0, 52, 52);
+            Single(Label(plusBtn.transform, "+", FsSub, WoodDark, true)).rectTransform.Fill();
+            KitClick(plusBtn, () => { mapZoom = Mathf.Clamp(mapZoom + .20f, .85f, 1.65f); Fill("map"); });
+            var minusBtn = Panel(zoomBar, "zoom out", Hex("fff8e8"), FlatCircle, true, true);
+            minusBtn.Dock(.5f, 0, .5f, 0, 0, 0, 52, 52);
+            Single(Label(minusBtn.transform, "−", FsSub, WoodDark, true)).rectTransform.Fill();
+            KitClick(minusBtn, () => { mapZoom = Mathf.Clamp(mapZoom - .20f, .85f, 1.65f); Fill("map"); });
+
             var topPill = Panel(scr, "map heading", Color.white, DarkGlass, false).TopL(32, 24, 290, 54);
             Single(Label(topPill, "地图 · " + title, FsBody, Milk, true)).Pad(16, 0, 16, 0);
             CloseButton(scr, Close, 92).TopR(20, 12, 92, 92);

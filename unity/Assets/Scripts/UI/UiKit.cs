@@ -205,6 +205,12 @@ namespace Lingmu.UI
         });
         internal static Sprite Vignette => Field("vignette", (x, y) =>
             new Color(1, 1, 1, Mathf.SmoothStep(0, 1, Mathf.InverseLerp(.48f, 1.23f, Mathf.Sqrt(x * x + y * y)))));
+        // a feathered blob for shadows and light pools under characters on 2D backdrops (no hard disc edge)
+        public static Sprite SoftBlob => Field("soft blob", (x, y) =>
+        {
+            float r = Mathf.Sqrt(x * x + y * y);
+            float a = Mathf.Clamp01(1 - r); return new Color(1, 1, 1, a * a * (3 - 2 * a));
+        });
         public static Sprite GroundRing => Field("ground ring", (x, y) =>
         {
             float r = Mathf.Sqrt(x * x + y * y);

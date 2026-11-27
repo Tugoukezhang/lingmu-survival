@@ -82,7 +82,7 @@ namespace Lingmu.Game
             {
                 case "home": Session.GoTo("home"); return null;
                 case "npc": return "talk:" + s.key;
-                case "north": if (S.world?.bridge ?? false) { Session.Say("桥那头的星光岛还在建设中，以后开放"); return null; } return "repair";
+                case "north": if (S.world?.bridge ?? false) { Session.Say("桥那头的星光岛还在修整，以后再来吧！"); return null; } return "repair";
             }
             return null;
         }

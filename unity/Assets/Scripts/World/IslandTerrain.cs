@@ -131,8 +131,9 @@ namespace Lingmu.World
 
         void Release()
         {
-            Drop(ground); Drop(detailMask); Drop(cliffTex);
+            Drop(ground); Drop(detailMask); if (!cliffShared) Drop(cliffTex);
             Drop(top); Drop(cliff); Drop(water); Drop(topMat); Drop(cliffMat); Drop(waterMat);
+            Drop(stoneMesh); Drop(stoneMat); stoneMesh = null; stoneMat = null;
             ground = detailMask = cliffTex = null; top = cliff = water = null;
             topMat = cliffMat = waterMat = null;
             grassMap = vergeMap = null; depths = mask = heights = null; pathFlat = null;
@@ -147,6 +148,7 @@ namespace Lingmu.World
             ground = PaintGround();
             BakeHeights(GetComponent<IslandWalkMap>());
             top = TopMesh(); cliffTex = CliffTexture(); cliff = CliffMesh();
+            BuildStones();
 
             Material Clone(string key)
             {
@@ -268,7 +270,10 @@ namespace Lingmu.World
         struct Slab
         {
             public Vector2 p, axis; public float length, width, skew, tone;
+            // outline in (u, v) slab space, the same shape the ground seat is painted from
+            public float Radius(float ang) => 1 + .055f * Mathf.Cos(ang * 3 + tone * 6.2f) + .035f * Mathf.Sin(ang * 5 - skew * 9f);
         }
+        readonly List<Slab> slabs = new List<Slab>();
 
         void Bin<T>(List<T>[] bins, T item, Vector2 lo, Vector2 hi)
         {
@@ -284,6 +289,7 @@ namespace Lingmu.World
         void PreparePaths(List<Segment>[] roads, List<Slab>[] stones)
         {
             pathFlat = new bool[roads.Length];
+            slabs.Clear();
             var rnd = new System.Random(S.seed ^ 16457);
             float R() => (float)rnd.NextDouble();
             var placed = new List<Vector2>();
@@ -316,7 +322,7 @@ namespace Lingmu.World
                                 tone = R(), skew = (R() - .5f) * .52f
                             };
                             Bin(stones, stone, cp - Vector2.one * .48f, cp + Vector2.one * .48f);
-                            placed.Add(cp);
+                            placed.Add(cp); slabs.Add(stone);
                         }
                         next += .68f + R() * .46f + (R() < .18f ? .34f : 0);
                     }
@@ -333,24 +339,107 @@ namespace Lingmu.World
 
         static readonly Color Sage = Ink(0x3e733a), Grass = Ink(0x5e9b40), Sun = Ink(0x8ec449),
             Pollen = Ink(0xc0d95d), Fresh = Ink(0x81be68), Loam = Ink(0xb39b60), Path = Ink(0xe5bc86),
-            Joint = Ink(0xa39887), Slate = Ink(0xaaaFA4), CreamStone = Ink(0xead7b8), Glint = Ink(0xffedcd);
+            Slate = Ink(0xaaaFA4), CreamStone = Ink(0xead7b8), Glint = Ink(0xffedcd),
+            PathDeep = Ink(0xcd9c68), PathRim = Ink(0xa57b52);
 
-        static Color StoneInk(Color under, Slab s, Vector2 p, float fine, out float coverage)
+        // The stepping stones themselves are real low slabs (BuildStones); the ground only gets the seat they sit in:
+        // a darker, damp-looking ring of packed soil hugging the outline, so each stone reads as bedded in the path.
+        static Color StoneSeat(Color under, Slab s, Vector2 p, out float coverage)
         {
             var d = p - s.p;
             float u = Vector2.Dot(d, s.axis) / s.length;
             float v = (d.y * s.axis.x - d.x * s.axis.y) / s.width;
             u += s.skew * v * v;
-            float ang = Mathf.Atan2(v, u);
-            float facet = .055f * Mathf.Cos(ang * 3 + s.tone * 6.2f) + .035f * Mathf.Sin(ang * 5 - s.skew * 9f);
-            float radius = Mathf.Sqrt(u * u + v * v * (.86f + .14f * u * u)) + facet + .075f * (fine - .5f);
-            coverage = 1 - Fade(.94f, 1.07f, radius);
-            if (coverage <= 0) return under;
-            var face = Color.Lerp(Ink(0xa69d8e), Ink(0xe2ceb0), .18f + .76f * s.tone) * (.94f + .10f * fine);
-            float lightSide = Mathf.Clamp01(.46f - (d.x + d.y) / (s.width + s.length));
-            var bevel = Color.Lerp(Joint, Glint, Fade(.32f, .78f, lightSide));
-            face = Color.Lerp(face, bevel, Fade(.76f, .92f, radius) * .28f);
-            return Color.Lerp(under, Color.Lerp(face, Ink(0x8e7960), .48f * Fade(.90f, 1.02f, radius)), coverage * .92f);
+            float r = Mathf.Sqrt(u * u + v * v) / s.Radius(Mathf.Atan2(v, u));
+            coverage = 1 - Fade(.98f, 1.04f, r);
+            float seat = 1 - Fade(.96f, 1.12f, r);
+            if (seat <= 0) return under;
+            return Color.Lerp(under, Ink(0xa27e58), seat * .38f);
+        }
+
+        Mesh stoneMesh; Material stoneMat; static Texture2D speckle;
+
+        // pale, slightly cool flagstone with soft mottling and a few darker flecks - reads clearly on the warm path
+        static Texture2D StoneSpeckle()
+        {
+            if (speckle) return speckle;
+            const int n = 128; var px = new Color32[n * n];
+            var light = Ink(0xe9e4da); var mid = Ink(0xcfc8bb); var dark = Ink(0x9d958a);
+            for (int j = 0; j < n; ++j) for (int i = 0; i < n; ++i)
+            {
+                float u = i / (float)n, v = j / (float)n;
+                float blot = Mathf.PerlinNoise(u * 4 + 3.1f, v * 4 + 7.7f), fine = Mathf.PerlinNoise(u * 19 + 1, v * 19 + 5);
+                var c = Color.Lerp(mid, light, Fade(.3f, .75f, blot)) * (.95f + .08f * fine);
+                if (Hash(i, j, 71) > .985f) c = Color.Lerp(c, dark, .6f);
+                c.a = 1; px[j * n + i] = c;
+            }
+            speckle = new Texture2D(n, n, TextureFormat.RGBA32, true) { name = "StoneSpeckle", wrapMode = TextureWrapMode.Repeat, hideFlags = HideFlags.DontSave };
+            speckle.SetPixels32(px); speckle.Apply(true); return speckle;
+        }
+
+        // One mesh for every stepping stone on the island: a slightly domed top with a rounded bevel and a skirt that
+        // sinks into the ground. UVs sit in the bare-stone half of Art/Stone/stone.png (the moss half is for boulders).
+        void BuildStones()
+        {
+            Drop(stoneMesh); stoneMesh = null;
+            var old = transform.Find("Stepping stones");
+            if (slabs.Count == 0 || heights == null) { if (old) old.gameObject.SetActive(false); return; }
+            var v = new List<Vector3>(); var uv = new List<Vector2>(); var col = new List<Color>(); var tri = new List<int>();
+            const int N = 16;
+            foreach (var s in slabs)
+            {
+                var perp = new Vector2(-s.axis.y, s.axis.x);
+                float baseY = SurfaceHeightAt(s.p.x, s.p.y);
+                float lift = .040f + .016f * s.tone;
+                Vector3 At(float ang, float scale, float y)
+                {
+                    float rr = s.Radius(ang) * scale, cu = Mathf.Cos(ang) * rr, cv = Mathf.Sin(ang) * rr;
+                    cu -= s.skew * cv * cv;
+                    var q = s.p + s.axis * (cu * s.length) + perp * (cv * s.width);
+                    return new Vector3(q.x, baseY + y, -q.y);
+                }
+                Vector2 Uv(Vector3 w) => new Vector2(w.x * 1.3f + s.tone * 3.1f, w.z * 1.3f + s.skew * 2.3f);
+                var tint = Color.Lerp(new Color(.80f, .79f, .77f), new Color(.98f, .95f, .90f), s.tone);
+                int centre = v.Count;
+                var c0 = At(0, 0, lift + .007f); v.Add(c0); uv.Add(Uv(c0)); col.Add(tint);
+                // rings: top (0.78), bevel shoulder (0.94), edge (1.0), sunk skirt (1.05)
+                float[] scale = { .78f, .94f, 1f, 1.05f }, height = { lift + .004f, lift - .004f, lift - .016f, -.03f };
+                int first = v.Count;
+                for (int ring = 0; ring < scale.Length; ++ring)
+                    for (int i = 0; i < N; ++i)
+                    {
+                        var w = At(i * Tau / N, scale[ring], height[ring]);
+                        v.Add(w); uv.Add(Uv(w)); col.Add(ring == 3 ? tint * .8f : tint);
+                    }
+                // the tile -> world flip (z = -y) mirrors the outline, so the fan runs the other way round to face up
+                for (int i = 0; i < N; ++i) Tri(tri, centre, first + i, first + (i + 1) % N);
+                for (int ring = 0; ring < scale.Length - 1; ++ring)
+                    for (int i = 0; i < N; ++i)
+                    {
+                        int a = first + ring * N + i, b = first + ring * N + (i + 1) % N;
+                        Tri(tri, a, b + N, b); Tri(tri, a, a + N, b + N);
+                    }
+            }
+            stoneMesh = NewMesh("Stepping stones");
+            stoneMesh.SetVertices(v); stoneMesh.SetUVs(0, uv); stoneMesh.SetColors(col); stoneMesh.SetTriangles(tri, 0);
+            stoneMesh.RecalculateNormals(); stoneMesh.RecalculateBounds();
+            if (!stoneMat)
+            {
+                var tpl = Resources.Load<Material>("Materials/Stone");
+                stoneMat = tpl ? new Material(tpl) : new Material(Shader.Find("Universal Render Pipeline/Lit"));
+                stoneMat.name = "Stepping stone"; stoneMat.hideFlags = HideFlags.DontSave;
+                stoneMat.SetTexture("_BaseMap", StoneSpeckle());
+                stoneMat.SetColor("_BaseColor", Color.white);
+                if (stoneMat.HasProperty("_Smoothness")) stoneMat.SetFloat("_Smoothness", .12f);
+            }
+            var t = old ? old : new GameObject("Stepping stones").transform;
+            if (!old) t.SetParent(transform, false);
+            t.gameObject.SetActive(true);
+            t.gameObject.hideFlags = HideFlags.DontSave | HideFlags.NotEditable;
+            var mf = t.GetComponent<MeshFilter>(); if (!mf) mf = t.gameObject.AddComponent<MeshFilter>();
+            var mr = t.GetComponent<MeshRenderer>(); if (!mr) mr = t.gameObject.AddComponent<MeshRenderer>();
+            mf.sharedMesh = stoneMesh; mr.sharedMaterial = stoneMat;
+            mr.shadowCastingMode = ShadowCastingMode.Off; mr.receiveShadows = true;
         }
 
         Color Plaza(Vector2 q, float r, float noise)
@@ -422,17 +511,42 @@ namespace Lingmu.World
                     if (roads[bin] != null)
                     {
                         foreach (var seg in roads[bin]) d = Mathf.Min(d, seg.Distance(p));
-                        d += (stroke - .5f) * .18f + (fine - .5f) * .08f;
-                        c = Color.Lerp(c, Loam, .7f * (1 - Fade(-.06f, .20f, d)));
-                        c = Color.Lerp(c, Path * (.94f + fine * .10f + (mid - .5f) * .07f), 1 - Fade(-.13f, .055f, d));
-                        g = Fade(.005f, .24f, d);
+                        // ~10 cm crumbs on top of the broad wander, so the edge is ragged but crisp (owner: the old
+                        // 20 cm olive blend read as a pale glow round every path)
+                        float crumb = Mathf.PerlinNoise(x * 9.3f + 5, y * 9.1f + 11);
+                        d += (stroke - .5f) * .16f + (fine - .5f) * .07f + (crumb - .5f) * .06f;
+                        // trampled verge: the grass right outside the dirt is a touch darker and drier, not lighter
+                        c = Color.Lerp(c, Color.Lerp(c, Loam, .45f) * .92f, .5f * (1 - Fade(0f, .15f, d)));
+                        // packed dirt, mottled, with a darker compacted rim just inside the edge
+                        float mott = Mathf.PerlinNoise(x * 2.3f + 41, y * 2.1f + 7);
+                        var dirt = Color.Lerp(Path, PathDeep, .5f * Fade(.38f, .78f, mott)) * (.95f + fine * .08f + (crumb - .5f) * .07f);
+                        float inside = 1 - Fade(-.05f, .02f, d);
+                        c = Color.Lerp(c, dirt, inside);
+                        c = Color.Lerp(c, PathRim, .34f * (1 - Fade(0f, .075f, Mathf.Abs(d + .05f))) * inside);
+                        if (inside > .5f)
+                        {
+                            // grit: a few small pebbles per square metre, each with a darker lower lip
+                            float gu = x * 6.5f, gv = y * 6.5f; int ga = Mathf.FloorToInt(gu), gb = Mathf.FloorToInt(gv);
+                            float gh0 = Hash(ga, gb, S.seed + 7);
+                            if (gh0 > .58f)
+                            {
+                                float px0 = ga + .25f + .5f * Hash(gb, ga, 3), py0 = gb + .25f + .5f * Hash(ga + 9, gb, 5);
+                                float rr = Mathf.Sqrt((gu - px0) * (gu - px0) + (gv - py0) * (gv - py0)) / (.16f + .12f * gh0);
+                                if (rr < 1.3f)
+                                {
+                                    c = Color.Lerp(c, PathRim, (1 - Fade(.85f, 1.3f, rr)) * .45f * Mathf.Clamp01((py0 - gv) * 8 + .5f));
+                                    c = Color.Lerp(c, Color.Lerp(Slate, CreamStone, Hash(ga, gb, 11)), 1 - Fade(.7f, 1f, rr));
+                                }
+                            }
+                        }
+                        g = Fade(.015f, .17f, d);
                         det = Mathf.Lerp(.18f, det, g);
                         verge = Fade(.01f, .18f, d) * (1 - Fade(.30f, .64f, d));
                     }
                     if (stones[bin] != null)
                         foreach (var s in stones[bin])
                         {
-                            c = StoneInk(c, s, p, fine, out float coverage);
+                            c = StoneSeat(c, s, p, out float coverage);
                             g *= 1 - coverage; det *= 1 - coverage * .92f;
                         }
                     if (town)
@@ -563,6 +677,7 @@ namespace Lingmu.World
             var v = top.vertices;
             for (int i = 0; i < v.Length; ++i) v[i].y = heights[i];
             top.vertices = v; top.RecalculateNormals(); top.RecalculateTangents(); top.RecalculateBounds();
+            BuildStones();
             var t = transform.Find("Top");
             if (t && t.TryGetComponent<MeshCollider>(out var mc)) { mc.sharedMesh = null; mc.sharedMesh = top; }
         }
@@ -626,11 +741,17 @@ namespace Lingmu.World
                 Mathf.Lerp(Hash(i, j + 1, s), Hash(next, j + 1, s), a), b);
         }
 
+        bool cliffShared;   // the painted strip is a project asset: never destroy it on Release
+
         Texture2D CliffTexture()
         {
-            const int w = 384, h = 256;
+            // 11-27: a hand-painted, horizontally seamless strip (Codex) - moss lip, golden strata, cool misty base
+            var painted = Resources.Load<Texture2D>("Terrain/cliff_strip");
+            cliffShared = painted;
+            if (painted) return painted;
+            const int w = 512, h = 256;
             var px = new Color32[w * h];
-            var ochre = Ink(0xca9d72); var shale = Ink(0x93a4a1); var shade = Ink(0x818696);
+            var ochre = Ink(0xd8a872); var buff = Ink(0xe8c796); var shale = Ink(0xa89b8d); var shade = Ink(0x767f98);
             for (int j = 0; j < h; ++j) for (int i = 0; i < w; ++i)
             {
                 float u = (i + .5f) / w, t = 1 - (j + .5f) / h;
@@ -638,16 +759,17 @@ namespace Lingmu.World
                 float layer = (t + warp) * 10;
                 int row = Mathf.FloorToInt(layer); float f = layer - row;
                 float broad = RockNoise(u + .13f * row, row + .41f, 4, 16);
-                var c = Color.Lerp(ochre, shale, Fade(.17f, .83f, .7f * broad + .3f * Hash(row, 8, S.seed)));
-                float lamina = RockNoise(u, (t + warp) * 126, 5, 71);
-                float grain = RockNoise(u, t * 213, 56, 8);
-                c *= .90f + lamina * .12f + grain * .046f + .05f * Fade(.04f, .21f, f);
-                c = Color.Lerp(c, Ink(0x82786e), .46f * (1 - Fade(.008f, .077f, Mathf.Min(f, 1 - f))));
-                c = Color.Lerp(c, shade, .73f * Fade(.48f, 1, t));
-                c = Color.Lerp(Ink(0x9d7854), c, Fade(.09f, .18f, t));
-                float moss = .037f + .075f * RockNoise(u, 2.4f, 8, 44) + .025f * RockNoise(u, 6, 25, 91);
-                var green = Color.Lerp(Sage, Sun, .28f + .56f * RockNoise(u, t * 18, 14, 93));
-                c = Color.Lerp(green, c, Fade(moss - .008f, moss + .009f, t)); c.a = 1;
+                var c = Color.Lerp(ochre, buff, Fade(.18f, .76f, broad));
+                c = Color.Lerp(c, shale, .36f * Fade(.42f, .88f, Hash(row, 8, S.seed)));
+                float lamina = RockNoise(u, (t + warp) * 112, 5, 71);
+                float grain = RockNoise(u, t * 196, 56, 8);
+                c *= .92f + lamina * .11f + grain * .042f + .05f * Fade(.04f, .21f, f);
+                c = Color.Lerp(c, Ink(0x7c6858), .42f * (1 - Fade(.008f, .075f, Mathf.Min(f, 1 - f))));
+                c = Color.Lerp(c, shade, .68f * Fade(.52f, 1, t));
+                c = Color.Lerp(Ink(0x9e7952), c, Fade(.08f, .17f, t));
+                float moss = .045f + .082f * RockNoise(u, 2.4f, 8, 44) + .028f * RockNoise(u, 6, 25, 91);
+                var green = Color.Lerp(Sage, Sun, .34f + .56f * RockNoise(u, t * 18, 14, 93));
+                c = Color.Lerp(green, c, Fade(moss - .009f, moss + .010f, t)); c.a = 1;
                 px[j * w + i] = c;
             }
             var tex = new Texture2D(w, h, TextureFormat.RGBA32, true)

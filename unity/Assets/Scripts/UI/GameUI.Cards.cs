@@ -53,7 +53,7 @@ namespace Lingmu.UI
         {
             int lost = Travel.LostBagCount(session.S);
             askTitle = "现在回家？"; askOk = "回家"; askBack = null;
-            askText = $"岛上还有你的失物包（{lost} 件）。\n下次在码头选「回到上次的岛」还能捡回来。";
+            askText = $"岛上还有你的失物包（{lost} 件）。\n下次在码头选「上次的岛」还能捡回来。";
             askAct = () => session.GoTo("home");
             FillConfirm();
         }
@@ -93,7 +93,7 @@ namespace Lingmu.UI
                 Route(296, "上次的岛", lost > 0 ? $"失物包还在岛上（{lost} 件）\n回去就能捡回来" : "接着探索上次的岛\n采过的地方还没长回来", lost > 0, "回去", Grass, Color.white, () => session.GoTo("expedition", "last"));
             }
             else Route(0, "新的浮岛", "随机的雾林浮岛\n资源、宝箱、野生宠物都是新的", false, "出发", Yellow, WoodDark, newAct);
-            var tip = Label(b, "天黑前回来，或者带够木材和帐篷在岛上过夜", FsSub, Note); tip.rectTransform.Place(new Vector2(0.5f, 0), new Vector2(0.5f, 0), new Vector2(0, 40), new Vector2(1000, 50));
+            var tip = Label(b, "天黑前记得回来，或带够木材和帐篷过夜", FsSub, Note); tip.rectTransform.Place(new Vector2(0.5f, 0), new Vector2(0.5f, 0), new Vector2(0, 40), new Vector2(1000, 50));
         }
 
         // ---------- campfire on an expedition island ----------

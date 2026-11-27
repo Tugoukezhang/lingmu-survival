@@ -42,7 +42,9 @@ namespace Lingmu.World
             var picked = new List<Transform>();
             foreach (var t in all)
             {
-                if (!t.name.StartsWith("bone_") || IsBody(t) || LeadsToLeg(t)) continue;
+                bool secondary = (t.name.StartsWith("bone_") && !IsBody(t) && !LeadsToLeg(t)) ||
+                                 t.name.StartsWith("Tail") || t.name.StartsWith("Ear") || t.name.StartsWith("Cap");
+                if (!secondary) continue;
                 if (t.GetComponentInParent<SkinnedMeshRenderer>() == null && t.parent == null) continue;
                 picked.Add(t);
             }
@@ -96,7 +98,14 @@ namespace Lingmu.World
                     if (d.sqrMagnitude > 1e-10f) n.p = b.position + d.normalized * n.length;
                 }
                 var from = animTip - b.position; var to = n.p - b.position;
-                if (from.sqrMagnitude > 1e-10f && to.sqrMagnitude > 1e-10f) b.rotation = Quaternion.FromToRotation(from, to) * b.rotation;
+                if (from.sqrMagnitude > 1e-10f && to.sqrMagnitude > 1e-10f)
+                {
+                    var delta = Quaternion.FromToRotation(from, to);
+                    delta.ToAngleAxis(out float ang, out var ax);
+                    if (ang > 180f) ang -= 360f;
+                    if (Mathf.Abs(ang) > 24f) delta = Quaternion.AngleAxis(Mathf.Sign(ang) * 24f, ax);
+                    b.rotation = delta * b.rotation;
+                }
             }
         }
     }

@@ -31,6 +31,56 @@ bpy.ops.import_scene.fbx(filepath=SRC)
 arm = next(o for o in bpy.data.objects if o.type == 'ARMATURE')
 meshes = [o for o in bpy.data.objects if o.type == 'MESH']
 
+# Clean any tiny stray disconnected Tripo mesh chips (< 0.12% of vertices, e.g. P02_pup's floating speck near ear)
+# without touching UV coordinates or vertex weights of the character body!
+import bmesh
+for m in meshes:
+    if len(m.data.vertices) < 500:
+        continue
+    bm = bmesh.new()
+    bm.from_mesh(m.data)
+    bm.verts.ensure_lookup_table()
+    visited = set()
+    comps = []
+    for v in bm.verts:
+        if v.index in visited:
+            continue
+        comp = []
+        stack = [v]
+        visited.add(v.index)
+        while stack:
+            cur = stack.pop()
+            comp.append(cur)
+            for e in cur.link_edges:
+                nb = e.other_vert(cur)
+                if nb.index not in visited:
+                    visited.add(nb.index)
+                    stack.append(nb)
+        comps.append(comp)
+    if len(comps) > 1:
+        main_comp = max(comps, key=len)
+        mzs = [v.co.z for v in main_comp]
+        char_h = max(max(mzs) - min(mzs), 1e-4)
+        from mathutils.kdtree import KDTree
+        kd = KDTree(len(main_comp))
+        for idx_v, mv in enumerate(main_comp):
+            kd.insert(mv.co, idx_v)
+        kd.balance()
+        drop = []
+        for c in comps:
+            if c is main_comp:
+                continue
+            if len(c) < max(30, int(0.004 * len(bm.verts))):
+                min_gap = min(kd.find(v.co)[2] for v in c)
+                if min_gap > 0.012 * char_h:
+                    drop.extend(c)
+        if drop:
+            print(f'Removed {len(drop)} stray floating mesh vertices from {m.name}')
+            bmesh.ops.delete(bm, geom=drop, context='VERTS')
+            bm.to_mesh(m.data)
+            m.data.update()
+    bm.free()
+
 # ---------- face +Y ----------
 # where the head is tells which way the model faces; turn the armature (meshes follow as children) to face +Y
 def world_head(b): return arm.matrix_world @ b.head_local
@@ -182,128 +232,216 @@ def swing_legs(p, deg_front, deg_back, alt=True):
         if len(li['chain']) > 2: p.add(li['chain'][1], SIDE, -abs(d) * 0.6)   # knee flex
     return p
 
-def wag(p, deg, curl=0.6):
-    for i, b in enumerate(tail_chain): p.add(b, UP, deg * (curl ** i) if i == 0 else deg * 0.6)
+def wag_wave(p, t_norm, speed, yaw_deg, pitch_deg=0.0, base_lift=0.0):
+    """Phase-delayed traveling S-wave along the tail chain so it flows like soft fur/flame rather than a rigid rod."""
+    for i, b in enumerate(tail_chain):
+        ph = TAU * t_norm * speed - i * 0.72
+        amp = yaw_deg * (0.85 if i == 0 else 0.72 + 0.14 * i)
+        p.add(b, UP, amp * S(ph))
+        p.add(b, SIDE, (base_lift if i == 0 else base_lift * 0.35) + pitch_deg * S(ph - 0.55))
     return p
 
 def frames(seconds, n):
     return [round(i * seconds * FPS / n) + 1 for i in range(n + 1)]
 
-S = math.sin; TAU = 2 * math.pi
+S = math.sin; C = math.cos; TAU = 2 * math.pi
+def pulse(t, center, width):
+    d = (t - center + 0.5) % 1.0 - 0.5
+    return math.exp(-(d / width) ** 2)
 
-# ---------- motions ----------
+# Capture Tripo's native 'walk' action first, before creating new actions
+orig_walk = next((a for a in bpy.data.actions if 'walk' in a.name.lower()), None)
+for a in list(bpy.data.actions):
+    if a is not orig_walk:
+        bpy.data.actions.remove(a)
+
+# ---------- Studio Ghibli Quadruped Motions ----------
 acts = []
-# idle: breathing, a slow head tilt, ears twitch, tail sways
-fs = frames(4.0, 16)
+
+# 1. idle (4.8s, 36 steps): gentle ribcage breathing, front-paw weight shift, curious asymmetric head tilt,
+#    independent left/right ear flicks, and lush phase-delayed traveling S-wave tail!
+fs = frames(4.8, 36)
 seq = []
 for i, f in enumerate(fs):
-    t = i / 16
-    p = Pose(); p.loc = Vector((0, 0, 0.006 * H * S(TAU * t * 2)))
-    for b in spine[:1]: p.add(b, SIDE, 1.5 * S(TAU * t * 2))
-    p.add(head, FWD, 6 * S(TAU * t)).add(head, SIDE, 3 * S(TAU * t * 2 + 1))
-    for e in ears: p.add(e, FWD, 10 * max(0, S(TAU * t * 3 + 2)) ** 6)
-    wag(p, 14 * S(TAU * t * 2))
+    t = i / 36.0
+    br = S(TAU * t * 2.0)                  # 2 calm breaths per cycle
+    shift = S(TAU * t)                     # subtle weight sway
+    curious = pulse(t, 0.34, 0.11) - 0.65 * pulse(t, 0.76, 0.10)
+    p = Pose()
+    p.loc = Vector((0.008 * H * shift, 0, 0.007 * H * br))
+    for b in spine[:1]:
+        p.add(b, SIDE, 1.8 * br).add(b, UP, 2.0 * shift)
+    for b in neck:
+        p.add(b, SIDE, 2.2 * br + 3.0 * curious).add(b, UP, 3.5 * curious)
+    p.add(head, FWD, 8.5 * curious + 2.5 * S(TAU * t + 0.7))
+    p.add(head, SIDE, 3.2 * S(TAU * t * 2 + 1.1) + 4.0 * abs(curious))
+    p.add(head, UP, 6.0 * curious)
+    for idx, e in enumerate(ears):
+        # Asymmetric ear twitches: left ear flicks at t=0.26, right ear double-flicks at t=0.68
+        flick = pulse(t, 0.26 if idx % 2 == 0 else 0.68, 0.028) + (0.65 * pulse(t, 0.74, 0.024) if idx % 2 == 1 else 0.0)
+        sg = 1 if idx % 2 == 0 else -1
+        p.add(e, FWD, sg * (3.5 * S(TAU * t * 2 - 0.6) + 14.0 * flick))
+        p.add(e, SIDE, -8.0 * flick + 2.5 * br)
+    wag_wave(p, t, 2.0, 13.5, pitch_deg=3.8, base_lift=6.0)
     seq.append((f, p))
 acts.append(key(seq, 'idle', True))
 
-# run: a bounding gallop, front pair and back pair opposite, body flexes, head steadies
-fs = frames(0.5, 8)
+# 2. run (0.54s, 16 steps): expressive Ghibli bound/gallop with suspension & spine flexion/extension, streaming ears & whipping tail
+fs = frames(0.54, 16)
 seq = []
 for i, f in enumerate(fs):
-    t = i / 8; s = S(TAU * t)
-    p = Pose(); p.loc = Vector((0, 0, 0.05 * H * abs(S(TAU * t))))
-    swing_legs(p, 32 * s, -32 * s, alt=False)
-    for b in spine[:1]: p.add(b, SIDE, 6 * s)
-    p.add(head, SIDE, -5 * s)
-    wag(p, 8 * S(TAU * t * 2));
-    for b in tail_chain[:1]: p.add(b, SIDE, 15)
+    t = i / 16.0
+    s = S(TAU * t); c = C(TAU * t)
+    air = max(0.0, s)
+    p = Pose()
+    p.loc = Vector((0, 0, (0.065 * air - 0.018 * max(0.0, -s)) * H))
+    swing_legs(p, 34 * s, -34 * C(TAU * (t - 0.08)), alt=False)
+    for b in spine[:1]: p.add(b, SIDE, 8.5 * c)
+    for b in neck: p.add(b, SIDE, -5.0 * c + 4.0)
+    p.add(head, SIDE, -6.5 * c + 4.0)
+    for idx, e in enumerate(ears):
+        p.add(e, SIDE, 14.0 + 10.0 * S(TAU * (t - 0.18)))
+    wag_wave(p, t, 1.0, 9.0, pitch_deg=11.0, base_lift=14.0)
     seq.append((f, p))
 acts.append(key(seq, 'run', True))
 
-# attack: crouch, pounce forward and bite, spring back
-def attack_pose(crouch, lunge, bite):
-    p = Pose(); p.loc = Vector((0, lunge * 0.35 * H, -crouch * 0.12 * H + max(0, lunge) * 0.08 * H))
-    swing_legs(p, -20 * crouch + 25 * lunge, 20 * crouch - 30 * lunge, alt=False)
-    for b in spine[:1]: p.add(b, SIDE, -8 * crouch + 6 * lunge)
-    p.add(head, SIDE, -10 * crouch - 15 * bite)
-    for b in neck: p.add(b, SIDE, -8 * crouch - 10 * bite)
-    for e in ears: p.add(e, SIDE, 25 * crouch)
-    for b in tail_chain[:1]: p.add(b, SIDE, 20 * crouch - 10 * lunge)
+# 3. attack: anticipation crouch with pinned ears -> springy pounce arc & snap -> cushioned landing recovery
+def attack_pose(crouch, lunge, bite, tail_whip=0.0):
+    p = Pose()
+    p.loc = Vector((0, lunge * 0.36 * H, (-crouch * 0.13 + max(0, lunge) * 0.10) * H))
+    swing_legs(p, -22 * crouch + 28 * lunge, 22 * crouch - 32 * lunge, alt=False)
+    for b in spine[:1]: p.add(b, SIDE, -10 * crouch + 8 * lunge)
+    for b in neck: p.add(b, SIDE, -8 * crouch - 12 * bite)
+    p.add(head, SIDE, -10 * crouch - 16 * bite).add(head, FWD, 5 * bite)
+    for e in ears: p.add(e, SIDE, 26 * crouch - 8 * lunge)
+    for idx, b in enumerate(tail_chain):
+        p.add(b, SIDE, (22 * crouch - 12 * lunge) * (0.85 ** idx))
+        p.add(b, UP, tail_whip * (1.1 ** idx))
     return p
-seq = [(1, attack_pose(0, 0, 0)), (10, attack_pose(1, 0, 0)), (14, attack_pose(0.6, 0.7, 0.3)), (17, attack_pose(0.2, 1, 1)),
-       (21, attack_pose(0.1, 0.8, 0.2)), (30, attack_pose(0.3, 0.1, 0)), (38, attack_pose(0, 0, 0))]
+seq = [
+    (1, attack_pose(0, 0, 0)),
+    (8, attack_pose(1.0, -0.06, 0, -14)),
+    (11, attack_pose(0.85, 0.05, 0, -10)),
+    (15, attack_pose(0.25, 0.85, 0.4, 16)),
+    (18, attack_pose(0.10, 1.05, 1.0, 22)),
+    (22, attack_pose(0.20, 0.70, 0.2, 8)),
+    (29, attack_pose(0.35, 0.08, 0, -6)),
+    (38, attack_pose(0, 0, 0)),
+]
 acts.append(key(seq, 'attack', False))
 
-# hit: knocked back, head jerks, recovers
-def hit_pose(k):
-    p = Pose(); p.loc = Vector((0, -0.12 * H * k, 0.02 * H * k))
-    for b in spine[:1]: p.add(b, SIDE, 10 * k)
-    p.add(head, SIDE, 20 * k).add(head, FWD, 8 * k)
-    swing_legs(p, -15 * k, 10 * k, alt=False)
-    for e in ears: p.add(e, SIDE, 30 * k)
+# 4. hit: crisp knockback jolt + shake-off recovery
+def hit_pose(k, shake=0.0):
+    p = Pose(); p.loc = Vector((0, -0.13 * H * k, 0.025 * H * max(0, k)))
+    for b in spine[:1]: p.add(b, SIDE, 11 * k)
+    p.add(head, SIDE, 22 * k).add(head, FWD, 9 * k + 12 * shake)
+    swing_legs(p, -16 * k, 12 * k, alt=False)
+    for e in ears: p.add(e, SIDE, 30 * k).add(e, FWD, 10 * shake)
+    for b in tail_chain[:2]: p.add(b, SIDE, -18 * k)
     return p
-seq = [(1, hit_pose(0)), (4, hit_pose(1)), (8, hit_pose(0.8)), (14, hit_pose(0.3)), (20, hit_pose(0))]
+seq = [(1, hit_pose(0)), (4, hit_pose(1.0)), (8, hit_pose(0.75, 0.6)), (13, hit_pose(0.35, -0.7)), (17, hit_pose(0.1, 0.3)), (22, hit_pose(0))]
 acts.append(key(seq, 'hit', False))
 
-# faint: wobble, roll onto the side, lie still
+# 5. faint: dizzy wobble -> gentle collapse onto side
 def faint_pose(k, roll):
-    p = Pose(); p.loc = Vector((0.18 * H * roll, 0, -0.12 * H * roll))
-    if root: p.add(root, FWD, -80 * roll)
-    p.add(head, SIDE, 15 * k - 25 * roll)
+    p = Pose(); p.loc = Vector((0.18 * H * roll, 0, -0.13 * H * roll))
+    if root: p.add(root, FWD, -82 * roll)
+    p.add(head, SIDE, 14 * k - 24 * roll).add(head, UP, 10 * k * (1 - roll))
     swing_legs(p, 20 * roll, -20 * roll, alt=False)
-    for b in tail_chain[:1]: p.add(b, UP, 30 * roll)
-    for e in ears: p.add(e, SIDE, 35 * k)
+    for b in tail_chain[:2]: p.add(b, UP, 26 * roll)
+    for e in ears: p.add(e, SIDE, 34 * k)
     return p
-seq = [(1, faint_pose(0, 0)), (8, faint_pose(1, 0)), (14, faint_pose(1, 0.1)), (26, faint_pose(1, 0.95)), (30, faint_pose(1, 1)), (40, faint_pose(1, 1))]
+seq = [(1, faint_pose(0, 0)), (8, faint_pose(1, 0)), (14, faint_pose(1, 0.12)), (26, faint_pose(1, 0.96)), (31, faint_pose(1, 1)), (40, faint_pose(1, 1))]
 acts.append(key(seq, 'faint', False))
 
-# happy: two hops, head up, tail wags fast
-fs = frames(1.0, 12)
+# 6. happy (1.2s, 24 steps): anticipation play-bow crouch -> two joyful hops with head tilt & fast S-wave tail wag!
+fs = frames(1.2, 24)
 seq = []
 for i, f in enumerate(fs):
-    t = i / 12; hop = max(0, S(TAU * t * 2))
-    p = Pose(); p.loc = Vector((0, 0, 0.16 * H * hop))
-    swing_legs(p, 18 * hop, -18 * hop, alt=False)
-    p.add(head, SIDE, 8 + 6 * hop)
-    for e in ears: p.add(e, SIDE, -12 * hop)
-    wag(p, 28 * S(TAU * t * 4))
+    t = i / 24.0
+    hop_raw = S(TAU * t * 2.0)
+    hop = max(0.0, hop_raw)
+    crouch = max(0.0, -hop_raw) * (1.0 if t < 0.85 else 0.4)
+    p = Pose()
+    p.loc = Vector((0, 0, (0.155 * hop - 0.035 * crouch) * H))
+    swing_legs(p, 20 * hop - 12 * crouch, -20 * hop + 10 * crouch, alt=False)
+    for b in spine[:1]: p.add(b, SIDE, 6 * hop - 6 * crouch)
+    p.add(head, SIDE, 10 + 8 * hop - 5 * crouch).add(head, FWD, 9 * S(TAU * t * 2.0))
+    for idx, e in enumerate(ears):
+        sg = 1 if idx % 2 == 0 else -1
+        p.add(e, SIDE, -14 * hop + 8 * crouch).add(e, FWD, sg * 8 * hop)
+    wag_wave(p, t, 4.0, 24.0, pitch_deg=7.0, base_lift=12.0)
     seq.append((f, p))
 acts.append(key(seq, 'happy', False))
 
-# sleep: lying down, legs tucked, head on the front paws, slow breathing, tail curled round
-fs = frames(3.0, 12)
+# 7. sleep (3.6s, 24 steps): cozy curled nap, slow deep ribcage breathing, soft dream ear-twitch
+fs = frames(3.6, 24)
 seq = []
 for i, f in enumerate(fs):
-    t = i / 12; br = S(TAU * t)
-    p = Pose(); p.loc = Vector((0, 0, -0.2 * H + 0.006 * H * br))
+    t = i / 24.0
+    br = S(TAU * t)
+    dream = pulse(t, 0.58, 0.035)
+    p = Pose(); p.loc = Vector((0, 0, (-0.20 + 0.007 * br) * H))
     for li in leg_info:
         p.add(li['chain'][0], SIDE, 70 if li['front'] else -70)
         if len(li['chain']) > 1: p.add(li['chain'][1], SIDE, -40 if li['front'] else 40)
-    for b in spine[:1]: p.add(b, SIDE, 2 * br)
-    p.add(head, SIDE, -30)
+    for b in spine[:1]: p.add(b, SIDE, 2.4 * br)
+    p.add(head, SIDE, -30 + 1.8 * br).add(head, FWD, 5.0)
     for b in neck: p.add(b, SIDE, -18)
-    for e in ears: p.add(e, SIDE, 20)
-    wag(p, 55, curl=1.0)
+    for idx, e in enumerate(ears):
+        p.add(e, SIDE, 20 - (10 * dream if idx == 0 else 0))
+    for idx, b in enumerate(tail_chain):
+        p.add(b, UP, 52 + 3.0 * S(TAU * t - idx * 0.5))
     seq.append((f, p))
 acts.append(key(seq, 'sleep', True))
 
-# eat: head down to the ground, nibbling, tail swishes slowly
-fs = frames(2.0, 16)
+# 8. eat (2.2s, 22 steps): happy rhythmic nibbling with contented S-wave tail swish & ear bob
+fs = frames(2.2, 22)
 seq = []
 for i, f in enumerate(fs):
-    t = i / 16
-    p = Pose(); p.loc = Vector((0, 0, -0.02 * H))
-    swing_legs(p, -6, 4, alt=False)
-    for b in neck: p.add(b, SIDE, -30)
-    p.add(head, SIDE, -25 - 8 * max(0, S(TAU * t * 4)))
-    wag(p, 10 * S(TAU * t))
+    t = i / 22.0
+    nibble = max(0.0, S(TAU * t * 4.0))
+    p = Pose(); p.loc = Vector((0, 0, (-0.025 - 0.008 * nibble) * H))
+    swing_legs(p, -7, 5, alt=False)
+    for b in neck: p.add(b, SIDE, -28 - 4 * nibble)
+    p.add(head, SIDE, -24 - 10 * nibble).add(head, FWD, 3 * S(TAU * t * 2.0))
+    for e in ears: p.add(e, SIDE, 6 + 6 * nibble)
+    wag_wave(p, t, 2.0, 14.0, pitch_deg=3.0, base_lift=8.0)
     seq.append((f, p))
 acts.append(key(seq, 'eat', True))
 
-# keep Tripo's walk (renamed)
-for a in bpy.data.actions:
-    if 'walk' in a.name and a not in acts:
-        a.name = 'walk'; a.use_fake_user = True
+# 9. Upgrade Tripo's foot-planted 'walk' with lively Ghibli S-wave tail, ear bounce, and curious head counter-bob!
+if orig_walk is not None:
+    orig_walk.name = 'walk'
+    orig_walk.use_fake_user = True
+    arm.animation_data.action = orig_walk
+    f0, f1 = int(round(orig_walk.frame_range[0])), int(round(orig_walk.frame_range[1]))
+    span = max(1, f1 - f0)
+    # Sample existing pose across frames, then layer expressive tail/ear/head secondary motion on non-leg bones
+    sampled = []
+    for f in range(f0, f1 + 1):
+        bpy.context.scene.frame_set(f)
+        rots = {pb.name: pb.rotation_quaternion.copy() for pb in pose.bones}
+        rloc = pose.bones[root.name].location.copy()
+        sampled.append((f, rots, rloc))
+    sec_bones = set([b.name for b in tail_chain] + [e.name for e in ears] + [head.name]) - leg_bones
+    for f, rots, rloc in sampled:
+        t = ((f - f0) % span) / float(span)
+        extra = Pose()
+        extra.add(head, SIDE, 3.5 * S(TAU * t * 2.0)).add(head, FWD, 3.0 * S(TAU * t))
+        for idx, e in enumerate(ears):
+            sg = 1 if idx % 2 == 0 else -1
+            extra.add(e, SIDE, 6.5 * S(TAU * t * 2.0 - 0.4)).add(e, FWD, sg * 4.0 * S(TAU * t))
+        wag_wave(extra, t, 1.0, 16.0, pitch_deg=5.5, base_lift=9.0)
+        for pb in pose.bones:
+            q = rots[pb.name]
+            if pb.name in sec_bones and pb.name in extra.rot:
+                q = extra.rot[pb.name] @ q
+            pb.rotation_quaternion = q
+            pb.keyframe_insert('rotation_quaternion', frame=f, group=pb.name)
+        pose.bones[root.name].location = rloc
+        pose.bones[root.name].keyframe_insert('location', frame=f, group=root.name)
+    acts.append(orig_walk)
 
 # ---------- preview: a few frames of each motion as small Workbench renders ----------
 if PREVIEW:
@@ -334,7 +472,7 @@ bpy.ops.object.select_all(action='DESELECT')
 for o in [arm] + meshes: o.select_set(True)
 bpy.context.view_layer.objects.active = arm
 bpy.ops.export_scene.fbx(filepath=OUT, use_selection=True, add_leaf_bones=False, bake_anim=True, bake_anim_use_all_actions=True,
-                         bake_anim_use_nla_strips=False, bake_anim_force_startend_keying=True, path_mode='COPY', embed_textures=False,
+                         bake_anim_use_nla_strips=False, bake_anim_force_startend_keying=True, path_mode='RELATIVE', embed_textures=False,
                          mesh_smooth_type='FACE', armature_nodetype='NULL')
 print('ACTIONS', [a.name for a in bpy.data.actions if a.use_fake_user])
 print('exported', OUT)

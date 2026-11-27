@@ -248,7 +248,7 @@ namespace Lingmu.UI
             if (def.tag == "进化石") return ("去进化", () => OpenParty("growth"), null);
             if (id == "item_torch") return ("点亮", () => session.Use(id), null);
             if (id == "item_campfire")
-                return session.Area is ExpeditionArea ? ("放下营火", () => { Close(); session.Use(id); }, null) : (null, null, "在远征岛上放下：取暖、烤东西，雾怪不敢靠近");
+                return session.Area is ExpeditionArea ? ("放下营火", () => { Close(); session.Use(id); }, null) : (null, null, "在远征岛放下：照明过夜，雾怪不敢靠近");
             if (id == "item_tent") return (null, null, "在点着的营火旁按「互动」，就能睡一晚");
             if (House.IsFurniture(id)) return session.Area is HouseArea ? ("去布置", () => Open("decorate"), null) : (null, null, "进小屋后，在「布置」里摆放");
             return def.tag switch

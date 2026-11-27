@@ -59,6 +59,16 @@ namespace Lingmu.World
             var root = new GameObject("crystal"); root.transform.SetParent(parent, false); root.transform.position = at;
             root.transform.rotation = Quaternion.Euler(0, (seed * 61) % 360, 0);
             Piece(root.transform, ShardMesh(seed % 6), rare ? crystalRare : crystal, Vector3.zero, 1f);
+            // a few bedding stones round the foot so the cluster grows out of the ground (11-27 review: it stood on the
+            // grass like a cut-out)
+            if (!stone) stone = Tpl("Stone");
+            var rnd = new System.Random(seed * 7 + 3);
+            int n = 3 + seed % 2;
+            for (int i = 0; i < n; i++)
+            {
+                float a = i * Mathf.PI * 2 / n + (float)rnd.NextDouble() * .9f, d = .2f + (float)rnd.NextDouble() * .12f;
+                Piece(root.transform, RockMesh((seed + i * 5) % 12), stone, new Vector3(Mathf.Cos(a) * d, -.02f, Mathf.Sin(a) * d), .16f + (float)rnd.NextDouble() * .1f);
+            }
             return root;
         }
 

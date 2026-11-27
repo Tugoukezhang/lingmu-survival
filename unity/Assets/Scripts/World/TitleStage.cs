@@ -25,8 +25,10 @@ namespace Lingmu.World
             Foliage.ApplyScene();
             if (ModelLibrary.Get)
             {
-                ModelLibrary.Place("hero", transform, heroAt, 1.35f, true, 20);   // 20 + the library's 180 turn = the old 200
-                ModelLibrary.Place("pet_fox", transform, heroAt + new Vector3(0.95f, 0, -0.25f), 0.65f, true, 170);
+                // 11-27: a step up the path and to the right of the door, so the start button no longer hides them
+                var at = heroAt + new Vector3(1.25f, 0, 1.05f);
+                ModelLibrary.Place("hero", transform, at, 1.35f, true, 20);   // 20 + the library's 180 turn = the old 200
+                ModelLibrary.Place("pet_fox", transform, at + new Vector3(0.95f, 0, -0.25f), 0.65f, true, 170);
             }
             // gentle distant bokeh so the foreground cottage, hero and fox stand crisp against soft background trees & sky
             var vol = FindAnyObjectByType<Volume>();

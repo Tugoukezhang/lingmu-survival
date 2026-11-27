@@ -18,7 +18,7 @@ namespace Lingmu.Rules
         {
             new Step { id = "rest", name = "休息", run = (s, slept) =>
             {
-                if (!slept) return new List<string> { "没睡觉，天亮了…生命没有恢复" };
+                if (!slept) return new List<string> { "熬了一整夜……生命没有恢复" };
                 s.player.hp = s.player.hpMax;
                 s.player.hunger = Math.Max(0, s.player.hunger - 20);
                 foreach (var p in s.pets) p.hp = null;   // pets rest too

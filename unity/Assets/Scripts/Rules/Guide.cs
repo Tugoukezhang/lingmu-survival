@@ -25,8 +25,8 @@ namespace Lingmu.Rules
         public static readonly Goal[] Goals =
         {
             new Goal { id = "depart", text = "去飞艇码头，坐飞艇出发", check = s => s.player.area == "expedition" || Stat(s, "trips") > 0, area = "home", place = "dock" },
-            new Goal { id = "catch", text = "从背后悄悄靠近野生宠物，按「扔网」抓一只（第一网一定成功）", stat = "catches", n = 1, area = "expedition", place = "wild" },
-            new Goal { id = "gather", text = "采集 3 次：走到树、石头、草丛旁按「采集」", stat = "gather", n = 3, area = "expedition", place = "gather" },
+            new Goal { id = "catch", text = "从背后靠近野生宠物，按「扔网」抓一只（首网必中）", stat = "catches", n = 1, area = "expedition", place = "wild" },
+            new Goal { id = "gather", text = "采集 3 次：靠近树、石头或草丛按互动", stat = "gather", n = 3, area = "expedition", place = "gather" },
             new Goal { id = "axe", text = "点右上「制作」，做一把石斧（砍树一次得 3 木材）", check = s => Inventory.CountOf(s.inventory, "item_axe") > 0 },
             new Goal { id = "return", text = "20 点会起雾，天黑前坐飞艇回家", stat = "returns", n = 1, altStat = "campSleeps", altN = 1, area = "expedition", place = "airship" },
             new Goal { id = "sleep", text = "回帐篷睡觉。明早去风铃小镇看看", stat = "sleeps", n = 1, area = "home", place = "tent" },
@@ -61,9 +61,9 @@ namespace Lingmu.Rules
         public class Tip { public string id, text; public Func<GameState, bool> when; }
         public static readonly Tip[] Tips =
         {
-            new Tip { id = "night", when = s => s.player.area == "expedition" && (s.clock >= 20 * 60 || s.clock < 6 * 60), text = "起雾了！雾怪会在你脚下画红圈——看到就走开。站在营火或火把的光里最安全。" },
+            new Tip { id = "night", when = s => s.player.area == "expedition" && (s.clock >= 20 * 60 || s.clock < 6 * 60), text = "起雾了！脚下出现红圈快走开，站在火光里最安全" },
             new Tip { id = "hungry", when = s => s.player.hunger <= 30, text = "肚子饿了：打开背包，点食物再点「使用」就能吃。" },
-            new Tip { id = "lowhp", when = s => s.player.area == "expedition" && s.player.hp <= 40, text = "生命不多了：吃烤鱼、蔬菜汤能回血；倒下会把背包里的东西掉在岛上。" },
+            new Tip { id = "lowhp", when = s => s.player.area == "expedition" && s.player.hp <= 40, text = "生命不多了：吃烤鱼、蔬菜汤回血，倒下会掉背包物品" },
         };
 
         // the tip text the first time its condition is true, otherwise null

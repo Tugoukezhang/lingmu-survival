@@ -81,6 +81,7 @@ namespace Lingmu.UI
             var home = s.pets.Where(p => !s.party.Contains(p.uid)).ToList();
             Header($"队伍 {party.Count}/{SaveRules.PartyMax}");
             foreach (var p in party) PetRow(list, s, p);
+            for (int i = party.Count; i < SaveRules.PartyMax; i++) EmptyPartyRow(list, home.Count > 0);
             if (home.Count > 0) { Header($"在家 {home.Count}"); foreach (var p in home) PetRow(list, s, p); }
 
             var pet = s.Pet(selectedPet);
@@ -134,6 +135,19 @@ namespace Lingmu.UI
                 case "growth": PartyGrowth(area, s, pet); break;
                 default: PartyCare(area, s, pet); break;
             }
+        }
+
+        // an open team slot: a soft dashed-looking card so the list reads as 3 places, not a lonely row (owner 11-23 #11)
+        void EmptyPartyRow(RectTransform list, bool anyoneHome)
+        {
+            var row = Panel(list, "empty slot", Hex("efe6d6", .8f), FlatSmall, false).rectTransform;
+            row.sizeDelta = new Vector2(0, 128);
+            var ring = Panel(row, "paw well", Hex("e2d6c0"), FlatCircle, false).rectTransform;
+            ring.Place(new Vector2(0, 0.5f), new Vector2(0, 0.5f), new Vector2(28, 0), new Vector2(76, 76));
+            var paw = KitImage(ring, "hud_pets", 40); paw.color = new Color(1, 1, 1, .45f); paw.rectTransform.Place(new Vector2(.5f, .5f), new Vector2(.5f, .5f), Vector2.zero, new Vector2(40, 40));
+            Label(row, "空位", FsBody, Muted, true, TextAlignmentOptions.Left).rectTransform.Place(new Vector2(0, 1), new Vector2(0, 1), new Vector2(132, -14), new Vector2(330, 48));
+            Single(Label(row, anyoneHome ? "选一只在家的伙伴，点「加入队伍」" : "去远征岛结识更多伙伴吧", FsMin, Muted, false, TextAlignmentOptions.Left))
+                .rectTransform.Place(new Vector2(0, 0), new Vector2(0, 0), new Vector2(132, 18), new Vector2(380, 40));
         }
 
         void PetRow(RectTransform list, GameState s, PetInstance p)
@@ -195,7 +209,7 @@ namespace Lingmu.UI
             var (fed, petted) = PetCare.CaredToday(s, pet);
             bool inP = s.party.Contains(pet.uid), home = s.player.area == "home";
             var uid = pet.uid;
-            var tip = Label(area, (petted ? "" : "摸摸：好感 +2。") + (fed ? "喂食、打工都会给一点经验" : "每天喂一次：好感上升，还有一点经验"), FsMin, Muted, false, TextAlignmentOptions.Left);
+            var tip = Label(area, (petted ? "" : "摸摸：好感 +2。") + (fed ? "喂食、打工都会给一点经验" : "每天喂一次涨好感，还能加经验"), FsMin, Muted, false, TextAlignmentOptions.Left);
             tip.rectTransform.Place(new Vector2(0, 0), new Vector2(0, 0), new Vector2(8, 100), new Vector2(980, 40));
             int k = 0;
             void B(string label, Sprite icon, bool on, Action a, Color bg)
@@ -323,7 +337,7 @@ namespace Lingmu.UI
             else Act(star, pet.stars >= 5 ? "已满星" : "升星", pet.stars < 5 && crystals >= need, () => { Growth.StarUp(s, uid); session.AfterAction(); Celebrate(PetSprite(pet), $"升到 {pet.stars} 星！", $"{PetMath.DisplayName(pet)}成长得更快了"); }, Yellow);
 
             var form = Column(2, "化形");
-            if (string.IsNullOrEmpty(sp.humanForm)) { Note(form, "这只宠物不会化形。\n目前只有焰尾狐能化成人形。", -66); return; }
+            if (string.IsNullOrEmpty(sp.humanForm)) { Note(form, "这只伙伴不会化形哦。\n只有焰尾狐才有化形的本领。", -66); return; }
             var fc = Growth.FormCheck(s, uid);
             if (fc.unlocked)
             {

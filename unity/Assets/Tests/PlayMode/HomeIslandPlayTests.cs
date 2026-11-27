@@ -74,7 +74,7 @@ public class HomeIslandPlayTests
 
     static Color32[] Grab(Camera cam, int w, int h)
     {
-        var rt = new RenderTexture(w, h, 24);
+        var rt = new RenderTexture(w, h, 24) { antiAliasing = 4 };
         cam.targetTexture = rt;
         Canvas.ForceUpdateCanvases();
         for (int i = 0; i < 4; i++) cam.Render();   // first frames on this PC can come out with the wrong textures

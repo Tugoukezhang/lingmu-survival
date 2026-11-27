@@ -101,7 +101,7 @@ namespace Lingmu.Game
         public Vector3 SafeNear(Vector3 p, Vector3 otherwise)
         {
             if (Fits(p)) return p;
-            for (int ring = 1; ring <= 4; ring++)
+            for (int ring = 1; ring <= 6; ring++)
                 for (int i = 0; i < 8; i++)
                 {
                     float a = i * Mathf.PI / 4;

@@ -11,7 +11,7 @@ using static SceneKit;
 public static class LingmuScenes
 {
     const string HouseDir = "Assets/Generated/House";
-    const string PaintVersion = "Lingmu-pigments-4";
+    const string PaintVersion = "Lingmu-pigments-5";
     static readonly Quaternion I = Quaternion.identity;
     static float E(float a, float b, float x)
     {
@@ -23,7 +23,29 @@ public static class LingmuScenes
     {
         AssetDatabase.Refresh(); EnsureSharedMaterials(); LingmuModelImport.FixClips(); UpdateLibrary();
         BuildTitle(); HomeIslandBuilder.Build(); BuildExpedition(); BuildTown(); BuildHouse(); UpdateGrading();
+        AuditBuiltScenes();
         AssetDatabase.SaveAssets(); Debug.Log("[Lingmu] all scenes built");
+    }
+
+    static void AuditBuiltScenes()
+    {
+        foreach (var sName in new[] { "HomeIsland", "Town", "House" })
+        {
+            EditorSceneManager.OpenScene($"Assets/Scenes/{sName}.unity", OpenSceneMode.Single);
+            int floating = 0, sunken = 0;
+            foreach (var r in Object.FindObjectsByType<Renderer>(FindObjectsSortMode.None))
+            {
+                if (!r.enabled || r.name.Contains("shadow") || r.name.Contains("water") || r.name.Contains("sun") ||
+                    r.name.Contains("window") || r.name.Contains("beam") || r.name.Contains("crown") || r.name.Contains("plaster") ||
+                    r.name.Contains("airship") || r.name.Contains("mist") || r.name.Contains("cloud") || r.name.Contains("lamp light")) continue;
+                if (r.transform.parent && (r.transform.parent.name.Contains("Wall") || r.transform.parent.name.Contains("Room") || r.transform.parent.name.Contains("abutment"))) continue;
+                var b = r.bounds;
+                if (b.size.sqrMagnitude < 0.001f) continue;
+                if (b.min.y > 2.2f) { floating++; Debug.LogWarning($"[Audit:{sName}] high object '{r.name}' min.y={b.min.y:F2} at {b.center}"); }
+                if (b.max.y < -2.5f && !r.name.Contains("Cliff") && !r.name.Contains("keel")) { sunken++; Debug.LogWarning($"[Audit:{sName}] sunken object '{r.name}' max.y={b.max.y:F2}"); }
+            }
+            Debug.Log($"[Audit:{sName}] clean check finished (floating={floating}, sunken={sunken})");
+        }
     }
     static UnityEngine.SceneManagement.Scene NewScene() =>
         EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
@@ -70,7 +92,8 @@ public static class LingmuScenes
                 h.x + h.w / 2f - .5f, h.y + h.h / 2f - .5f, 4.6f, Fit.Width, h.yaw);
             for (int y = h.y; y < h.y + h.h; ++y) for (int x = h.x; x < h.x + h.w; ++x) walk.Block(x, y);
             string who = h.npc == "granny" ? "B01_npc_granny" : h.npc == "ali" ? "B02_npc_ali" : "B03_npc_lumi";
-            var npc = Place(props, Chars + who, h.sx, h.sy, 1.3f, Fit.Height, h.y < H / 2 ? 180 : 0);
+            float npcSy = h.sy + (h.y < H / 2 ? .28f : -.28f); // keep skirt/feet clear of shop porch fruit crates & planks
+            var npc = Place(props, Chars + who, h.sx, npcSy, 1.3f, Fit.Height, h.y < H / 2 ? 180 : 0);
             var anim = npc.GetComponentInChildren<Animator>() ?? npc.AddComponent<Animator>();
             anim.runtimeAnimatorController = Locomotion(Chars + who); anim.applyRootMotion = false;
             npc.AddComponent<NpcIdle>(); walk.Block(h.sx, h.sy);
@@ -215,7 +238,46 @@ public static class LingmuScenes
         var oak = Oak(); var floorM = M("Floor", 0xf7f1e8, .20f);
         floorM.SetTexture("_BaseMap", oak.colour); floorM.SetTextureScale("_BaseMap", new Vector2(rw / 3.6f, rh / 3.6f));
         floorM.SetTexture("_BumpMap", oak.normal); floorM.SetFloat("_BumpScale", .48f); floorM.EnableKeyword("_NORMALMAP");
-        var plaster = M("Sage plaster", 0xb9ca9f);
+        // Hand-painted Studio Ghibli botanical striped cottage wallpaper (matching 06_家园布置.jpg!)
+        string wpPath = HouseDir + "/house_wallpaper.png";
+        if (!Current(wpPath))
+        {
+            const int wn = 1024;
+            var wpx = new Color32[wn * wn];
+            var sageA = LingmuDressKit.Ink(0x9ec089); var sageB = LingmuDressKit.Ink(0xb4cf9e);
+            var pinstripe = LingmuDressKit.Ink(0xdbe8c5); var leafDot = LingmuDressKit.Ink(0x7ca66c);
+            for (int y = 0; y < wn; ++y)
+            {
+                float v = (y + .5f) / wn;
+                for (int x = 0; x < wn; ++x)
+                {
+                    float u = (x + .5f) / wn;
+                    float brush = Mathf.PerlinNoise(u * 19f + 3.1f, v * 31f + 7.4f);
+                    float linen = Mathf.PerlinNoise(u * 140f, v * 140f);
+                    float s = Mathf.Repeat(u * 12f + (brush - .5f) * .035f, 1f);
+                    float band = E(.02f, .08f, s) * (1f - E(.50f, .56f, s));
+                    float pin = 1f - E(.006f, .026f, Mathf.Min(Mathf.Abs(s - .03f), Mathf.Abs(s - .53f)));
+                    var c = Color.Lerp(sageA, sageB, band);
+                    c = Color.Lerp(c, pinstripe, pin * .46f);
+                    // Delicate repeating botanical sprig motif along alternate stripes
+                    int colIdx = Mathf.FloorToInt(u * 12f);
+                    if (colIdx % 2 == 0)
+                    {
+                        float cy = Mathf.Repeat(v * 6f + (colIdx % 4) * .25f, 1f) - .5f;
+                        float cx = (s - .28f) * 3.2f;
+                        float petal = 1f - E(.05f, .14f, cx * cx + cy * cy * 1.8f);
+                        c = Color.Lerp(c, leafDot, petal * .22f);
+                    }
+                    c *= .965f + .045f * brush + .025f * (linen - .5f);
+                    c = Color.Lerp(c, LingmuDressKit.Ink(0xe8dfc8), .14f * E(.84f, 1f, v));
+                    c.a = 1; wpx[y * wn + x] = c;
+                }
+            }
+            WritePNG(wpPath, wn, wn, wpx, false, true, false);
+        }
+        var wpTex = AssetDatabase.LoadAssetAtPath<Texture2D>(wpPath);
+        var plaster = M("Sage plaster", 0xf7f5ee, .08f);
+        if (wpTex) { plaster.SetTexture("_BaseMap", wpTex); plaster.SetTextureScale("_BaseMap", new Vector2(2.6f, 1.2f)); }
         var panel = M("Sage boards", 0xb7c7a9); var panelB = M("Pearl sage boards", 0xc3ceaf);
         var cream = M("Cream joinery", 0xe9d6b4); var milk = M("Milk paint highlights", 0xf2e2c6);
         var trim = M("Trim", 0xaf8057, .23f); var sill = M("Waxed oak", 0xcd9e6c, .28f);

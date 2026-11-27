@@ -164,12 +164,13 @@ public static class SceneKit
         if (skyShader)
             sky = Make("SkyDay", skyShader, m =>
             {
-                m.SetColor("_Zenith", new Color(0.11f, 0.37f, 0.9f, 1f));
-                m.SetColor("_Horizon", new Color(0.62f, 0.8f, 0.96f, 1f));
-                m.SetColor("_Below", new Color(0.8f, 0.88f, 0.95f, 1f));
-                m.SetColor("_Warm", new Color(1f, 0.93f, 0.82f, 1f));
-                m.SetFloat("_SunGlow", 0.45f);
-                m.SetFloat("_Exposure", 1f);
+                m.SetColor("_Zenith", new Color(0.10f, 0.42f, 0.88f, 1f));
+                if (m.HasProperty("_MidSky")) m.SetColor("_MidSky", new Color(0.30f, 0.69f, 0.95f, 1f));
+                m.SetColor("_Horizon", new Color(0.82f, 0.93f, 0.99f, 1f));
+                m.SetColor("_Below", new Color(0.88f, 0.94f, 0.99f, 1f));
+                m.SetColor("_Warm", new Color(1f, 0.95f, 0.83f, 1f));
+                m.SetFloat("_SunGlow", 0.62f);
+                m.SetFloat("_Exposure", 1.04f);
                 m.SetColor("_Tint", new Color(0.5f, 0.5f, 0.5f, 0.5f));
             });
         AssetDatabase.SaveAssets();
@@ -382,6 +383,10 @@ public static class SceneKit
         // hand tools (Tripo website, 11-22; tools/blender/tool_prep.py: grip at the origin): held during actions (PlayerMover.Hold)
         ("tool_axe", Props + "T01_axe", false), ("tool_pickaxe", Props + "T02_pickaxe", false), ("tool_hoe", Props + "T03_hoe", false),
         ("tool_can", Props + "T04_can", false), ("tool_net", Props + "T05_net", false),
+        // cottage furniture (11-27: Codex four-view sheets -> Tripo smart mesh, decimated; World/FurnitureKit places them)
+        ("furn_chair", Props + "C21_furn_chair", false), ("furn_table", Props + "C22_furn_table", false), ("furn_plant", Props + "C23_furn_plant", false),
+        ("furn_shelf", Props + "C24_furn_shelf", false), ("furn_lamp", Props + "C25_furn_lamp", false), ("furn_chime", Props + "C26_furn_chime", false),
+        ("furn_horse", Props + "C27_furn_horse", false), ("furn_petbed", Props + "C28_furn_petbed", false),
     };
 
     // the closed-eye copy of a model's texture, if tools/eyes/make_blink.py made one (World/Blink.cs)

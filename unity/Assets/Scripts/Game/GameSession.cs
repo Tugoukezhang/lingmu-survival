@@ -219,7 +219,7 @@ namespace Lingmu.Game
                 (GetComponent<LeadPetFollower>() ?? gameObject.AddComponent<LeadPetFollower>()).Init(this);
                 if (Area.Id is "home" or "town" or "house") StartCoroutine(InstallDoors());
             }
-            if (LoadProblem != null) Say("存档读取有问题，已用备份或新存档继续");
+            if (LoadProblem != null) Say("存档出了点小问题，已用备份或新存档继续");
             if (PendingToast != null) { Say(PendingToast); PendingToast = null; }
             ApplyLight(); World.Foliage.ApplyScene();
             if (player && !indoor)
@@ -277,7 +277,7 @@ namespace Lingmu.Game
         {
             ApplyLight(); bool away = S.player.area == "expedition";
             Say(to switch {
-                "dusk" => away ? "天黑了：20 点起雾。在岛上过夜大约要 8 份木材（营火 4 + 添柴 4），或者坐飞艇回家" : "天色暗下来了",
+                "dusk" => away ? "天快黑了，20 点起雾！回飞艇，或备好约 8 份木材过夜" : "天色暗下来了",
                 "night" => away ? "入夜了，小心雾怪" : "夜深了，早点去睡吧", "day" => "天亮了", _ => null
             });
         }
@@ -285,7 +285,7 @@ namespace Lingmu.Game
         {
             foreach (var ev in Survival.Tick(S.player, S.player.area))
             {
-                Say(ev switch { "hungry" => "肚子有点饿了，记得吃东西", "empty" => "饿坏了！生命会慢慢减少，快吃点东西",
+                Say(ev switch { "hungry" => "肚子有点饿了，记得吃东西", "empty" => "饿坏了！再不吃东西就要掉生命啦",
                     "floor" => "快去吃点东西！再饿下去就走不动了", _ => null });
                 if (ev == "faint") { Faint(); return; }
             }
@@ -429,7 +429,7 @@ namespace Lingmu.Game
             var r = Travel.Faint(S, player ? player.position.x * PxPerMeter : 0, player ? -player.position.z * PxPerMeter : 0);
             PendingReport = r.report;
             PendingToast = r.isProtected ? "你晕倒了……新手保护期，东西都还在身上" : r.dropped.Count > 0 ?
-                $"你晕倒了……背包里的 {r.dropped.Count} 样东西掉在了岛上，回去还能捡回来" : "你晕倒了……";
+                $"你晕倒了……{r.dropped.Count} 样东西掉在岛上，回去还能捡" : "你晕倒了……";
             Store.Unblock("battle"); Store.Save(S); LoadArea("home");
         }
         public void LoadArea(string area)
@@ -507,7 +507,7 @@ namespace Lingmu.Game
                 case "item_tent": Say("在点着的营火旁按「互动」，就能用帐篷睡觉"); break;
                 default:
                     if (def.netMult != null) Say("靠近野生宠物按「扔网」，或者在对战中使用");
-                    else if (def.book != null) Say("在伙伴面板的「技能」页给宠物学");
+                    else if (def.book != null) Say("去伙伴的「技能」页就能学啦");
                     else if (House.IsFurniture(itemId)) Say("进小屋后可以摆放家具"); else Say("这个不能直接使用");
                     break;
             }

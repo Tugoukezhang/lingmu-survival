@@ -82,6 +82,8 @@ namespace Lingmu.UI
             if (first || typedFor != line) { typedFor = line; StartCoroutine(TypeOut(text)); }
             var skip = note.gameObject.AddComponent<Button>(); skip.transition = Selectable.Transition.None;
             skip.onClick.AddListener(() => text.maxVisibleCharacters = int.MaxValue);
+            // the little "there's more / your turn" sparkle every cosy talk box has, bobbing in the corner
+            var more = KitImage(note, "sparkle", 30); more.LowR(34, 26, 30, 30); more.raycastTarget = false; UiMotion.Bob(more, 4, .55f);
 
             bool ready = Town.Offers(s, npc).Any() || Town.ActiveOf(s, npc).Any(q => Town.Missing(s, q.id).Count == 0);
             var acts = new List<(string key, string label)>
@@ -98,7 +100,10 @@ namespace Lingmu.UI
                     if (key == "shop") { Open("shop"); return; }
                     npcTab = npcTab == key ? "talk" : key; selectedGift = null; Fill(openPanel);
                 });
-                bt.LowR(40, 294 + (acts.Count - 1 - i) * 88, 250, 74);
+                bt.LowR(36, 294 + (acts.Count - 1 - i) * 88, 292, 74);
+                var ico = KitImage(bt.transform, key switch { "gift" => "heart", "quest" => "hud_quest", "shop" => "hud_shop", _ => "act_door" }, 34);
+                ico.Dock(0, .5f, 0, .5f, 24, 0, 34, 34); ico.raycastTarget = false;
+                bt.GetComponentInChildren<TextMeshProUGUI>().Pad(60, 2, 12, 2);
                 if (key == "quest" && ready) Panel(bt.transform, "dot", Red, Circle, false).TopR(13, 7, 14, 14);
             }
             if (npcTab == "gift") GiftBox(scr, s, npc, n);

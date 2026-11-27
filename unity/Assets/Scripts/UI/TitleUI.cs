@@ -100,14 +100,18 @@ namespace Lingmu.UI
                 var t = Label(page, GameName, 146, Milk, true); t.characterSpacing = 20; FineEdge(t); t.Dock(.5f, .75f, .5f, .5f, 0, 0, 700, 210);
                 var en = Label(page, EnglishName, FsBody, Milk); en.characterSpacing = 8; FineEdge(en); en.Dock(.5f, .64f, .5f, .5f, 0, 0, 500, 50);
             }
-            var subBg = Panel(page, "sub pill", Color.white, DarkGlass, false).Dock(.5f, .535f, .5f, .5f, 0, 0, 426, 48);
-            var sub = Single(Label(subBg, Subtitle, FsSub, Milk, true)); sub.characterSpacing = 8; FineEdge(sub);
+            // a light cream ribbon instead of the grey glass bar (11-27 review: the dark bar sat on the roof like a sticker)
+            var subBg = Panel(page, "sub pill", Hex("fffaf0", .9f), Capsule, false).Dock(.5f, .535f, .5f, .5f, 0, 0, 426, 48);
+            var sub = Single(Label(subBg, Subtitle, FsSub, WoodDark, true)); sub.characterSpacing = 8;
             sub.Pad(16, 0, 16, 0);
             var start = saved != null ? Soft("继续游戏", 350, 86, 36, Continue) : Soft("开始游戏", 350, 86, 36, () => Show("choose"));
             start.Dock(.5f, 0, .5f, 0, 0, 144, 350, 86);
+            // honey button with a flat cocoa edge: the one thing on the page that must pop (it melted into the path before)
+            start.GetComponent<Image>().color = Yellow;
+            var edge = start.gameObject.AddComponent<Outline>(); edge.effectColor = Hex("6b4e3d", .9f); edge.effectDistance = new Vector2(2.5f, -2.5f);
             var holder = Wrap(start.transform); UiMotion.Pulse(holder, .012f, .55f);
-            var left = Label(holder, "»", 50, Milk, true); left.Dock(0, .5f, 1, .5f, -16, 0, 54, 76); FineEdge(left);
-            var right = Label(holder, "«", 50, Milk, true); right.Dock(1, .5f, 0, .5f, 16, 0, 54, 76); FineEdge(right);
+            var left = Label(holder, "»", 50, Yellow, true); left.Dock(0, .5f, 1, .5f, -12, 0, 54, 76); FineEdge(left);
+            var right = Label(holder, "«", 50, Yellow, true); right.Dock(1, .5f, 0, .5f, 12, 0, 54, 76); FineEdge(right);
 
             void SideBadge(string icon, string label, float y, Action act)
             {
@@ -150,10 +154,10 @@ namespace Lingmu.UI
             Button(c, "取消", Yellow, WoodDark, 36, () => Show("title")).LowL(176, 44, 264, 88);
             Button(c, "重新开始", CreamDark, WoodDark, 36, () => Show("choose")).LowR(176, 44, 264, 88);
         }
-        static void StarterArt(RectTransform well, string id, float size, bool happy)
+        static void StarterArt(RectTransform well, string id, float size, bool happy, float aspect = 1f)
         {
             Panel(well, "ground", Hex("778669", .20f), FlatCircle, false).Dock(.5f, 0, .5f, 0, 0, 18, size * .70f, size * .12f);
-            var stage = PetStage.Create(well, "pet3d"); stage.Dock(.5f, 0, .5f, 0, 0, 22, size, size);
+            var stage = PetStage.Create(well, "pet3d"); stage.Dock(.5f, 0, .5f, 0, 0, aspect > 1 ? 4 : 22, size * aspect, aspect > 1 ? size * 1.04f : size);   // wide stage: wide pets fit by height, so they fill the card
             if (stage.Show("pet_" + id, happy ? -14 : 12)) { if (happy) stage.Act("happy"); }
             else
             {
@@ -173,7 +177,7 @@ namespace Lingmu.UI
                 var c = img.Middle((i - (starters.Count - 1) * .5f) * 516, on ? 24 : 12, 482, 622);
                 KitClick(img, () => { picked = id; Show("choose"); });
                 var well = SubPanel(c, "stage well", Color.Lerp(ElementColor(sp.element), Color.white, .76f)).TopL(30, 32, 422, 254);
-                StarterArt(well, id, 242, on);
+                StarterArt(well, id, 242, on, 1.62f);
                 KitImage(well, ElementBadge(sp.element), 42).TopL(12, 12, 42, 42);
                 Chip(well, sp.element + "属性", Color.Lerp(ElementColor(sp.element), Color.white, .45f), 108, 38).TopL(60, 14, 108, 38);
                 if (on) KitImage(well, "tick", 48).TopR(12, 12, 48, 48);

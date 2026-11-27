@@ -17,7 +17,13 @@ pts = [m.matrix_world @ v.co for m in meshes for v in m.data.vertices]
 lo = Vector((min(p.x for p in pts), min(p.y for p in pts), min(p.z for p in pts)))
 hi = Vector((max(p.x for p in pts), max(p.y for p in pts), max(p.z for p in pts)))
 c = (lo + hi) / 2; size = max(hi.x - lo.x, hi.z - lo.z) * 1.05
-# flat colours: emission from the base texture
+# flat colours: emission from the base texture (load from sibling Textures/ if FBX node path is stale)
+tex_dir = os.path.join(os.path.dirname(os.path.abspath(src)), 'Textures')
+ext_img = None
+if os.path.isdir(tex_dir):
+    cands = [os.path.join(tex_dir, f) for f in sorted(os.listdir(tex_dir)) if f.lower().endswith('.jpg') and '_eyes_closed' not in f.lower()]
+    if cands:
+        ext_img = bpy.data.images.load(cands[0])
 for m in meshes:
     for slot in m.material_slots:
         mat = slot.material
@@ -25,7 +31,11 @@ for m in meshes:
         nt = mat.node_tree
         tex = next((n for n in nt.nodes if n.type == 'TEX_IMAGE'), None)
         outn = next((n for n in nt.nodes if n.type == 'OUTPUT_MATERIAL'), None)
-        if not tex or not outn: continue
+        if not outn: continue
+        if tex is None:
+            tex = nt.nodes.new('ShaderNodeTexImage')
+        if ext_img is not None:
+            tex.image = ext_img
         em = nt.nodes.new('ShaderNodeEmission'); nt.links.new(tex.outputs['Color'], em.inputs['Color'])
         nt.links.new(em.outputs['Emission'], outn.inputs['Surface'])
 sc = bpy.context.scene

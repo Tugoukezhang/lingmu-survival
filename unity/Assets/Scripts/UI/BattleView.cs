@@ -84,7 +84,7 @@ namespace Lingmu.UI
                 return bt;
             }
             snackBtn = Small("零食", Icon("item_berry"), CreamDark, 0, () => OpenSub("snack"));
-            netBtn = Small("扔网", Kit("act_net"), CreamDark, 1, () => OpenSub("net"));
+            netBtn = Small("扔网", Kit("act_net"), Hex("cfe3b4"), 1, () => OpenSub("net"));   // catching is the point of a wild battle: the net stands out
             switchBtn = Small("换伙伴", Kit("hud_pets"), CreamDark, 2, () => OpenSub("switch"));
             autoBtn = Small("自动", Kit("sparkle"), Picked, 3, () => Do(Rules.Battle.AutoAction(b)));
             fleeBtn = Small("溜走", null, CreamDark, 4, () => Do(BattleAction.Flee()));
@@ -94,9 +94,10 @@ namespace Lingmu.UI
         {
             var s = new Side { foe = isFoe };
             s.root = Rect(isFoe ? "foe" : "me", root).Place(anchor, Vector2.one * .5f, Vector2.zero, Vector2.one * size);
-            s.turf = Panel(s.root, "turf", Hex("a4be86", .85f), FlatCircle, false);
+            // 11-27 review: the hard olive discs read as placeholders on the painted meadow; soft light + soft shadow instead
+            s.turf = Panel(s.root, "turf", Hex("f3e9c2", .42f), SoftBlob, false);
             s.turf.Dock(.5f, 0, .5f, .5f, 0, 20, size * .86f, size * .22f);
-            s.shadow = Panel(s.root, "shadow", Hex("4a5940", .22f), FlatCircle, false);
+            s.shadow = Panel(s.root, "shadow", Hex("3b4630", .5f), SoftBlob, false);
             s.shadow.Dock(.5f, 0, .5f, .5f, 0, 20, size * .57f, size * .13f);
             s.portrait = Rect("portrait", s.root).Fill();
             s.art = s.portrait.gameObject.AddComponent<Image>(); s.art.preserveAspect = true; s.art.raycastTarget = false;
@@ -127,10 +128,10 @@ namespace Lingmu.UI
             int clock = g.S.clock;
             var tint = clock >= 19 * 60 || clock < 6 * 60 ? Hex("abb9d8") : clock >= 17 * 60 ? Hex("ffe4ca") : Color.white;
             if (backdrop) backdrop.color = tint;
-            me.turf.color = foe.turf.color = Hex("a4be86", .85f) * tint;
+            me.turf.color = foe.turf.color = Hex("f3e9c2", .42f) * tint;
             me.portrait.localScale = Vector3.one; foe.portrait.localScale = new Vector3(-1, 1, 1);
             var f = Rules.Battle.Active(b, "foe");
-            log.text = b.ambush ? $"你悄悄靠近了野生的{f.name}！它这回合来不及行动，点一个技能出招" : $"野生的{f.name}（Lv.{f.level}）出现了！点一个技能出招";
+            log.text = b.ambush ? $"你悄悄靠近了野生{f.name}！趁它没防备，先出一招吧" : $"野生的{f.name}（Lv.{f.level}）蹦出来了！选个技能吧";
             Refresh(); StartCoroutine(Enter(me, -520)); StartCoroutine(Enter(foe, 520)); UiMotion.PopIn(actions);
         }
         void Refresh()
@@ -140,7 +141,14 @@ namespace Lingmu.UI
             bool can = !playing && b.over == null;
             for (int i = 0; i < skillButtons.Count; i++)
             {
-                var bt = skillButtons[i]; bt.gameObject.SetActive(i < m.skills.Count); if (i >= m.skills.Count) continue;
+                var bt = skillButtons[i]; bt.gameObject.SetActive(true);
+                if (i >= m.skills.Count)
+                {
+                    // an empty slot keeps the 2x2 grid whole (no hole in the panel) and says how slots fill up
+                    bt.SetLabel("<color=#a99c88>空技能格</color>\n<size=24><color=#b9ad9a>升级或在伙伴页学新技能</color></size>");
+                    bt.GetComponent<Image>().color = Hex("f1eadc", .75f); skillBadges[i].enabled = false; bt.interactable = false;
+                    continue;
+                }
                 var s = GameData.Skill(m.skills[i]); int uses = m.uses[m.skills[i]];
                 string use = uses == int.MaxValue ? "" : $"  <size=26>{uses}/{s.uses}</size>";
                 double mult = s.power > 0 ? Elements.Multiplier(s.element, target.element) : 1;
@@ -161,7 +169,7 @@ namespace Lingmu.UI
         {
             s.art.sprite = PetArt(m); s.three = s.stage.Show(PetStage.KeyFor(m.species, m.src != null && m.src.evolved, m.form), -38);
             if (s.three && m.hp <= 0) s.stage.Down();
-            s.art.enabled = !s.three && s.art.sprite; s.shadow.enabled = !s.three;
+            s.art.enabled = !s.three && s.art.sprite; s.shadow.enabled = true;   // the 3D stage has no shadow of its own
             s.name.text = $"{m.name}  <size=26>Lv.{m.level}</size>";
             s.badge.sprite = Kit(ElementBadge(m.element)); s.badge.enabled = s.badge.sprite; SetHp(s, m.hp, m.maxHp);
         }
@@ -364,7 +372,7 @@ namespace Lingmu.UI
                 var row = Rect("row", content).TopL(8, y, 808, h - 6); y += h; return row;
             }
             if (summary.firstWin)
-                Chip(Row(66), "今天第一场胜利：经验 ×2！", Picked, 426, 44).TopL(10, 5, 426, 44);
+                Chip(Row(66), "今日首胜：经验 ×2！", Picked, 426, 44).TopL(10, 5, 426, 44);
             int index = 0;
             foreach (var (name, amount) in summary.exp)
             {
