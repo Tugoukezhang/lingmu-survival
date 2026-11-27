@@ -29,6 +29,35 @@ namespace Lingmu.Game
             spots.Add(new Spot { kind = "door", verb = "出门", label = "门 · 回到家园", pos = Cell(5.5f, House.RoomH - 0.6f) });
             spots.Add(new Spot { kind = "decorate", verb = "布置", label = "布置板 · 摆放家具", pos = Cell(7.5f, 0.2f) });
             furn = new GameObject("Furniture").transform;
+            WallShade();
+        }
+
+        // soft darkening where the floor meets the west, north and east walls (11-27 review: the floor ran flat right into
+        // the skirting, the room looked unlit); the south wall is the low cutaway the camera looks over
+        void WallShade()
+        {
+            const int n = 64;
+            var tex = new Texture2D(4, n, TextureFormat.RGBA32, false) { wrapMode = TextureWrapMode.Clamp, name = "wall shade", hideFlags = HideFlags.DontSave };
+            var px = new Color32[4 * n];
+            for (int y = 0; y < n; y++) { float t = (y + .5f) / n; byte a = (byte)(255 * t * t * t); for (int x = 0; x < 4; x++) px[y * 4 + x] = new Color32(255, 255, 255, a); }
+            tex.SetPixels32(px); tex.Apply();
+            var tpl = Resources.Load<Material>("Materials/TransparentUnlit");
+            var mat = tpl ? new Material(tpl) : new Material(Shader.Find("Universal Render Pipeline/Unlit"));
+            mat.name = "Wall shade"; mat.hideFlags = HideFlags.DontSave;
+            mat.SetTexture("_BaseMap", tex); mat.SetColor("_BaseColor", new Color(.24f, .16f, .09f, .34f));
+            float T = HomeIslandLayout.TileSize, depth = .7f, x0 = OX * T, x1 = (OX + House.RoomW) * T, z0 = -OY * T, z1 = -(OY + House.RoomH) * T;
+            void Strip(string label, Vector3 centre, float length, float yaw)
+            {
+                var q = GameObject.CreatePrimitive(PrimitiveType.Quad); q.name = label;
+                var col = q.GetComponent<Collider>(); if (col) Destroy(col);
+                q.transform.SetParent(transform, false);
+                q.transform.SetPositionAndRotation(centre, Quaternion.Euler(0, yaw, 0) * Quaternion.Euler(90, 0, 0));
+                q.transform.localScale = new Vector3(length, depth, 1);
+                var r = q.GetComponent<MeshRenderer>(); r.sharedMaterial = mat; r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            }
+            Strip("wall shade north", new Vector3((x0 + x1) / 2, .008f, z0 - depth / 2), x1 - x0, 0);
+            Strip("wall shade west", new Vector3(x0 + depth / 2, .008f, (z0 + z1) / 2), z0 - z1, -90);
+            Strip("wall shade east", new Vector3(x1 - depth / 2, .008f, (z0 + z1) / 2), z0 - z1, 90);
         }
 
         void Start() => Refresh();

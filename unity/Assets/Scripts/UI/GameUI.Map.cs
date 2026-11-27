@@ -30,7 +30,7 @@ namespace Lingmu.UI
         {
             if (texture && (texture.width != w || texture.height != h)) ReleasePhoto(ref texture);
             if (!texture) texture = new RenderTexture(w, h, depth, RenderTextureFormat.ARGB32)
-                { name = name, wrapMode = TextureWrapMode.Clamp, filterMode = FilterMode.Bilinear, antiAliasing = depth > 0 ? 4 : 1 };
+                { name = name, wrapMode = TextureWrapMode.Clamp, filterMode = FilterMode.Bilinear, antiAliasing = 1 };   // supersampled instead of MSAA (a 4x MSAA 1.5x shot is ~75 MB on a phone)
         }
 
         void FillMap()
@@ -70,7 +70,8 @@ namespace Lingmu.UI
                 ? Vector3.Lerp(islandMid, new Vector3(session.player.position.x, islandMid.y, session.player.position.z), Mathf.Clamp01((zoom - 1f) * .75f))
                 : islandMid;
             int pw = 1920, ph = Mathf.Clamp(Mathf.RoundToInt(1920 / aspect), 960, 1440);
-            SizePhoto(ref mapPhoto, pw, ph, 24, "map photo");
+            // shot at 1.5x and painted down to 1x: the cut-out island rim no longer stair-steps (11-27 review)
+            SizePhoto(ref mapPhoto, pw * 3 / 2, ph * 3 / 2, 24, "map photo");
             if (mapPaint) SizePhoto(ref mapPainted, pw, ph, 0, "map painted");
             var cam = new GameObject("map camera").AddComponent<Camera>();
             var camRot = Quaternion.Euler(pitch, 0, 0);

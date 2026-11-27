@@ -226,7 +226,12 @@ namespace Lingmu.Game
         {
             var t = PropFx.Child(parent, "tag", Vector3.up * height).gameObject.AddComponent<WorldTag>();
             t.text = MakeText(t.transform, label, 2.2f, Color.white, Vector3.zero);
-            t.text.fontStyle = FontStyles.Bold; t.text.outlineWidth = .25f; t.text.outlineColor = bg;
+            t.text.fontStyle = FontStyles.Bold; t.text.outlineWidth = .12f; t.text.outlineColor = bg;
+            // a small element-tinted pill behind the level, so it reads on dark leaves and at night (11-27 review)
+            var pill = new GameObject("pill").AddComponent<SpriteRenderer>(); pill.transform.SetParent(t.text.transform, false);
+            pill.sprite = UI.UiKit.Capsule; pill.drawMode = SpriteDrawMode.Sliced; pill.size = new Vector2(.64f, .3f);
+            var pc = Color.Lerp(bg, new Color(.25f, .17f, .12f), .45f); pc.a = .88f; pill.color = pc;
+            pill.transform.localPosition = new Vector3(0, -.01f, .006f); pill.sortingOrder = -1;
             t.MakeMark(.43f, 3.1f);
             if (!flat) flat = new Material(Shader.Find("Universal Render Pipeline/Unlit") ?? Shader.Find("Sprites/Default"));
             Transform Quad(string name, Color c)

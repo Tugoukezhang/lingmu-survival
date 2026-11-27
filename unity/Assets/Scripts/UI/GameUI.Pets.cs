@@ -260,6 +260,14 @@ namespace Lingmu.UI
             var all = PetMath.BattleSkills(pet);
             float w = 236;
             for (int i = 0; i < all.Count; i++) SkillCard(area, all[i], new Vector2(i * (w + 14), 0), w, pet.evolved && i == all.Count - 1 ? "进化技能" : null);
+            // the same four places the battle panel shows: open ones say how they fill (no ragged half-empty row)
+            for (int i = all.Count; i < 4; i++)
+            {
+                var slot = Panel(area, "empty skill", Hex("efe6d6", .8f), FlatSmall, false).rectTransform;
+                slot.Place(new Vector2(0, 1), new Vector2(0, 1), new Vector2(i * (w + 14), 0), new Vector2(w, 150));
+                Label(slot, "空技能格", FsBody, Muted, true, TextAlignmentOptions.Left).rectTransform.Place(new Vector2(0, 1), new Vector2(0, 1), new Vector2(22, -12), new Vector2(w - 30, 48));
+                Label(slot, "升级，或用技能书\n学会新招", FsMin, Muted, false, TextAlignmentOptions.TopLeft).rectTransform.Place(new Vector2(0, 1), new Vector2(0, 1), new Vector2(22, -62), new Vector2(w - 30, 80));
+            }
             var books = s.inventory.Where(x => GameData.Item(x.id)?.book != null).ToList();
             if (books.Count == 0)
             {

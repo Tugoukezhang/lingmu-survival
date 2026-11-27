@@ -403,8 +403,8 @@ namespace Lingmu.UI
             hit.rectTransform.sizeDelta = Vector2.one * size;
             var b = KitClick(hit, a);
             float d = Mathf.Clamp(size * .65f, 40, 62);
-            var plaque = Panel(hit.transform, "wood", WoodMid, FlatSmall, false, true).Middle(0, 0, d, d * .92f);
-            plaque.localEulerAngles = new Vector3(0, 0, back ? 4 : -4);
+            var plaque = Panel(hit.transform, "wood", WoodMid, FlatCircle, false, true).Middle(0, 0, d, d);   // a round flat badge (review: the tilted square looked stray)
+            plaque.localEulerAngles = Vector3.zero;
             for (int i = 0; i < 2; i++)
             {
                 var bar = Panel(plaque, "stroke", Milk, Capsule, false).Middle(0, back ? (i == 0 ? 1 : -1) * d * .082f : 0,

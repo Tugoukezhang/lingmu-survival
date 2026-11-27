@@ -442,6 +442,7 @@ namespace Lingmu.Game
             float pr = (float)Night.PlayerLightTiles(S); bool dark = GameTime.TintAt(S.clock).dark > .05;
             playerLight.enabled = pr > 0 && dark; playerLight.transform.position = Player.position + Vector3.up * 1.2f;
             playerLight.range = pr * 1.7f; playerLight.intensity = 1.6f;
+            StoneKit.NightGlow((float)GameTime.TintAt(S.clock).dark);
             foreach (var f in Camp.Fires(S)) if (fireViews.TryGetValue(f.id, out var v)) v.light.enabled = Camp.FireLeft(S, f) > 0;
             if (Explore.CanWade(S) != wading) RefreshBlocking();
             UpdateNight();

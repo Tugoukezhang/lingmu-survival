@@ -130,6 +130,8 @@ namespace Lingmu.UI
                 var rule = h.Find("rule") as RectTransform;
                 if (rule) rule.sizeDelta = new Vector2(906, 1.5f);
             }
+            // the close badge sits on the detail card's corner instead of floating in the gap above it
+            if (b.Find("close") is RectTransform cl) cl.TopR(-30, DetailAt.y * -1 - 42, 84, 84);
         }
         static void DashedLine(RectTransform parent, float y, float width)
         {
@@ -137,7 +139,8 @@ namespace Lingmu.UI
             int n = Mathf.Max(1, Mathf.RoundToInt(width / 18));
             for (int i = 0; i < n; i++) Panel(row, "dash", Rule, FlatSmall, false).LowL(i * width / n, 0, width / n * .48f, 1.5f);
         }
-        RectTransform ItemDetailSurface(RectTransform p) => Panel(p, "detail", Color.white, SpeechCard, false).rectTransform
+        // same framed paper as the sheet beside it (11-27 review: one card had a border, the other not)
+        RectTransform ItemDetailSurface(RectTransform p) => Framed(p, "detail", false).rectTransform
             .Place(Vector2.one, Vector2.one, DetailAt, DetailSize);
 
         RectTransform DetailCard(RectTransform parent, string id, string extra, bool compact = false)
@@ -217,7 +220,7 @@ namespace Lingmu.UI
             ItemTabsRow(b, new Vector2(40, -89), s.inventory.Select(st => st.id));
             var shown = s.inventory.Where(st => itemTab == "all" || TabOf(st.id) == itemTab).ToList();
             if (!shown.Any(st => st.id == selectedItem)) selectedItem = shown.FirstOrDefault()?.id;
-            var grid = SlotGrid(b, "bag", new Vector2(54, -196), new Vector2(880, 660), Vector2.one * 154, 16, 5);
+            var grid = SlotGrid(b, "bag", new Vector2(54, -196), new Vector2(880, 660), Vector2.one * 148, 14, 5);   // 4 rows fit inside the sheet with a margin (were clipped by 4 px)
             foreach (var st in shown)
             {
                 var id = st.id;

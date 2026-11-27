@@ -77,7 +77,6 @@ public static class HomeIslandBuilder
         var root = new GameObject("farm edging").transform; root.SetParent(props, false);
         var bark = LingmuDressKit.SharedMat("Cedar bark", 0xa77348);
         var bark2 = LingmuDressKit.SharedMat("Honey bark", 0xb88958);
-        var cut = LingmuDressKit.SharedMat("Cedar end grain", 0xd6ad76);
         var grey = LingmuDressKit.SharedMat("River slate", 0xb0b5a7);
         var ivory = LingmuDressKit.SharedMat("Warm river stone", 0xd6c6ab);
         var f = L.FarmRect;
@@ -93,11 +92,11 @@ public static class HomeIslandBuilder
             int n = Mathf.Max(1, Mathf.RoundToInt(length / .94f));
             for (int i = 0; i < n; ++i)
             {
-                var p = a + axis * (length * i / n + .021f);
-                var q = a + axis * (length * (i + 1) / n - .021f);
+                // logs overlap a little; the 8 mm "end grain" discs and any gap rendered as black slivers in game (11-27 review)
+                var p = a + axis * (length * i / n - (i > 0 ? .02f : 0f));   // overlap: a hair-line gap reads black under ambient occlusion
+                var q = a + axis * (length * (i + 1) / n);
                 float dia = .105f + .032f * R(); var lift = Vector3.up * .045f;
                 LingmuDressKit.Log(root, "raised bed log", p + lift, q + lift, dia, i % 3 == 0 ? bark2 : bark);
-                LingmuDressKit.Log(root, "end grain", q + lift, q + lift + axis * .008f, dia * .94f, cut);
             }
             LingmuDressKit.Pebble(root, "corner cobble", a + Vector3.up * .047f, new Vector3(.34f,.18f,.29f), R()*360, grey);
             var outwards = (a - (nw + se) * .5f).normalized;

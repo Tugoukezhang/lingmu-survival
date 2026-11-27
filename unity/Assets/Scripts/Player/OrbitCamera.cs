@@ -50,7 +50,21 @@ namespace Lingmu.Player
             near = Mathf.Lerp(near, Close ? 1 : 0, 1 - Mathf.Exp(-Time.deltaTime * 3.5f));
             float pt = Mathf.Lerp(pitch, Mathf.Max(minPitch, pitch - 0.1f), near), dist = distance * Mathf.Lerp(1, 0.6f, near);
             float cp = Mathf.Cos(pt), sp = Mathf.Sin(pt);
-            var back = new Vector3(Mathf.Sin(yaw) * cp, sp, -Mathf.Cos(yaw) * cp);   // from the player toward the camera
+            // talking: swing ~50 degrees off the hero's line of sight so the resident stands beside the hero (on the
+            // right, away from the portrait on the left) instead of hidden behind him (11-27 review); eases back after
+            float useYaw = yaw;
+            if (near > .001f && target)
+            {
+                var f = target.forward; f.y = 0;
+                if (f.sqrMagnitude > .01f)
+                {
+                    f.Normalize();
+                    float face = Mathf.Atan2(-f.x, f.z), a = face + .9f, b = face - .9f;
+                    float talkYaw = Mathf.Cos(a) * f.x + Mathf.Sin(a) * f.z > 0 ? a : b;   // camera right = (cos y, 0, sin y)
+                    useYaw = Mathf.LerpAngle(yaw * Mathf.Rad2Deg, talkYaw * Mathf.Rad2Deg, near) * Mathf.Deg2Rad;
+                }
+            }
+            var back = new Vector3(Mathf.Sin(useYaw) * cp, sp, -Mathf.Cos(useYaw) * cp);   // from the player toward the camera
             var side = target ? Vector3.Cross(Vector3.up, target.forward).normalized * (0.58f * near) : Vector3.zero;
             var eye = focus + Vector3.up * lookHeight * Mathf.Lerp(1, 0.85f, near) + (target ? target.forward * 0.55f * near : Vector3.zero) + side;
             float want = dist;

@@ -64,10 +64,11 @@ namespace Lingmu.UI
             var s = session.S;
             int lost = Travel.LostBagCount(s);
             bool hasLast = s.expedition != null;
-            var b = NewBox("飞艇码头", new Vector2(1400, 840));
+            // one route -> a narrow ticket, two routes -> side by side (11-27 review: one card floated in a 1400-wide box)
+            var b = NewBox("飞艇码头", new Vector2(hasLast ? 1400 : 860, 840));
             var strip = Rect("info", b).Place(new Vector2(0.5f, 1), new Vector2(0.5f, 1), new Vector2(0, -92), new Vector2(1000, 60));
             var hl = strip.gameObject.AddComponent<HorizontalLayoutGroup>(); hl.spacing = 16; hl.childAlignment = TextAnchor.MiddleCenter; hl.childControlWidth = false; hl.childControlHeight = false; hl.childForceExpandWidth = false;
-            IconChip(strip, Kit("act_airship"), $"{GameTime.Format(s.clock)} 出发 → {GameTime.Format(Mathf.Min(s.clock + 60, 24 * 60 - 1))} 抵达", 380);
+            IconChip(strip, Kit("act_airship"), $"{GameTime.Format(s.clock)} 出发 → {GameTime.Format(Mathf.Min(s.clock + 60, 24 * 60 - 1))} 抵达", 430);   // one line
             IconChip(strip, Kit("fog"), "20:00 起雾", 240);
 
             var island = Resources.Load<Sprite>("UI/Title/title_island");
@@ -93,7 +94,7 @@ namespace Lingmu.UI
                 Route(296, "上次的岛", lost > 0 ? $"失物包还在岛上（{lost} 件）\n回去就能捡回来" : "接着探索上次的岛\n采过的地方还没长回来", lost > 0, "回去", Grass, Color.white, () => session.GoTo("expedition", "last"));
             }
             else Route(0, "新的浮岛", "随机的雾林浮岛\n资源、宝箱、野生宠物都是新的", false, "出发", Yellow, WoodDark, newAct);
-            var tip = Label(b, "天黑前记得回来，或带够木材和帐篷过夜", FsSub, Note); tip.rectTransform.Place(new Vector2(0.5f, 0), new Vector2(0.5f, 0), new Vector2(0, 40), new Vector2(1000, 50));
+            var tip = Label(b, "天黑前记得回来，或带够木材和帐篷过夜", FsSub, Note); tip.rectTransform.Place(new Vector2(0.5f, 0), new Vector2(0.5f, 0), new Vector2(0, 40), new Vector2(hasLast ? 1000 : 780, 50));
         }
 
         // ---------- campfire on an expedition island ----------

@@ -12,6 +12,15 @@ namespace Lingmu.World
     {
         static readonly Dictionary<int, Mesh> rocks = new Dictionary<int, Mesh>(), shards = new Dictionary<int, Mesh>();
         static Material stone, crystal, crystalRare;
+        static Color glowBase, glowRareBase;
+
+        // crystals brighten as night falls (11-27 review: at night they were the dullest thing on the island);
+        // the run works on copies of the two crystal materials, so the project assets never change
+        public static void NightGlow(float dark)
+        {
+            if (crystal) crystal.SetColor("_EmissionColor", glowBase * (1 + 3.2f * dark));
+            if (crystalRare) crystalRare.SetColor("_EmissionColor", glowRareBase * (1 + 3.2f * dark));
+        }
         static Material Tpl(string n) => Resources.Load<Material>("Materials/" + n);
 
         public static GameObject Rock(Transform parent, Vector3 at, int seed, float size = 0.9f)
@@ -55,7 +64,12 @@ namespace Lingmu.World
 
         public static GameObject Crystal(Transform parent, Vector3 at, int seed, bool rare)
         {
-            if (!crystal) { crystal = Tpl("Crystal"); crystalRare = Tpl("CrystalRare"); }
+            if (!crystal)
+            {
+                crystal = new Material(Tpl("Crystal")); crystalRare = new Material(Tpl("CrystalRare"));
+                glowBase = crystal.GetColor("_EmissionColor"); glowRareBase = crystalRare.GetColor("_EmissionColor");
+                crystal.EnableKeyword("_EMISSION"); crystalRare.EnableKeyword("_EMISSION");
+            }
             var root = new GameObject("crystal"); root.transform.SetParent(parent, false); root.transform.position = at;
             root.transform.rotation = Quaternion.Euler(0, (seed * 61) % 360, 0);
             Piece(root.transform, ShardMesh(seed % 6), rare ? crystalRare : crystal, Vector3.zero, 1f);
