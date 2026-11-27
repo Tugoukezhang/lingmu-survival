@@ -17,7 +17,7 @@ namespace Lingmu.UI
         {
             {"airship",("act_airship","飞艇",true)}, {"dock",("act_airship","飞艇码头",true)}, {"fire",("act_fire","营火",false)},
             {"campfire",("act_fire","营火",true)}, {"tent",("act_sleep","帐篷",true)}, {"lostbag",("act_chest","失物包",true)},
-            {"chest",("act_chest","宝箱",false)}, {"thorn",("act_build","荆棘",false)}, {"npc",("act_talk","居民",false)},
+            {"chest",("act_chest","宝箱",false)}, {"thorn",("act_thorn","荆棘",false)}, {"npc",("act_talk","居民",false)},
             {"door",("act_door","门",true)}, {"bridge",("act_build","吊桥",true)}, {"home",("act_door","回家园",true)},
             {"north",("lock","断桥",true)}, {"bed",("act_sleep","床",true)}, {"storage",("act_chest","仓库",true)},
             {"ship",("act_ship","出货箱",true)}, {"seeds",("act_seed","种子摊",true)}, {"expand",("act_build","扩建用地",true)},
@@ -177,8 +177,9 @@ namespace Lingmu.UI
 
         void Sign(RectTransform parent, Vector2 uv, string icon, string label, List<UnityEngine.Rect> taken, float w, float h)
         {
-            var chip = Panel(parent, "sign " + label, Color.white, SignTag, false).rectTransform;
-            var t = Single(Label(chip, label, FsMin, Milk, true, TextAlignmentOptions.Left)); t.Pad(28, 0, 10, 0);
+            // 11-28 review: match the player marker's cream capsule and cocoa lettering across map signs.
+            var chip = Panel(parent, "sign " + label, Hex("fff3d6"), Capsule, false, true).rectTransform;
+            var t = Single(Label(chip, label, FsMin, WoodDark, true, TextAlignmentOptions.Left)); t.Pad(28, 0, 10, 0);
             float width = Mathf.Max(92, t.GetPreferredValues(label).x + 46);
             var at = new Vector2(uv.x * w, uv.y * h);
             UnityEngine.Rect best = default; float score = float.MaxValue;
@@ -238,7 +239,7 @@ namespace Lingmu.UI
             Tab("placed", $"已摆好  {placed.Count}", "act_build", 1);
             Label(b, decoTab == "bag" ? $"背包里 · {bag.Sum(x => x.count)}" : $"已摆好 · {placed.Count}", FsMin, Muted,
                 false, TextAlignmentOptions.Right).TopR(36, 105, 225, 50);
-            var grid = SlotGrid(b, "deco " + decoTab, new Vector2(38, -185), new Vector2(474, 438), Vector2.one * 110, 10, 4);
+            var grid = SlotGrid(b, "deco " + decoTab, new Vector2(38, -185), new Vector2(474, 438), Vector2.one * 102, 9, 4);   // four rows fit (were clipped by the hint card)
             if (decoTab == "bag")
             {
                 if (!bag.Any(st => st.id == selectedFurn)) selectedFurn = bag.FirstOrDefault()?.id;

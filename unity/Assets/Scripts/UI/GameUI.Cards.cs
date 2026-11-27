@@ -107,7 +107,7 @@ namespace Lingmu.UI
             var b = NewBox("营火", new Vector2(1160, 700));
             int left = Camp.FireLeft(s, f), wood = Camp.WoodToDawn(s, f), have = Inventory.CountOf(s.inventory, "item_wood");
             bool tent = Inventory.CountOf(s.inventory, "item_tent") > 0;
-            var fire = KitImage(b, "act_fire", 230); fire.rectTransform.Place(new Vector2(0, 1), new Vector2(0, 1), new Vector2(60, -110), new Vector2(230, 230));
+            var fire = Art(b, Icon("item_campfire"), new Vector2(0, 1), new Vector2(0, 1), new Vector2(60, -110), new Vector2(230, 230));   // the painted campfire, not the dark action glyph
             if (left > 0) UiMotion.Pulse(fire, 0.04f, 1.3f); else fire.color = new Color(1, 1, 1, 0.45f);
             var head = Label(b, left > 0 ? $"还能烧 {left / 60} 小时 {left % 60} 分" : "营火已经熄灭了", FsTitle, WoodDark, true, TextAlignmentOptions.Left);
             head.rectTransform.Place(new Vector2(0, 1), new Vector2(0, 1), new Vector2(330, -110), new Vector2(780, 60));
@@ -206,9 +206,12 @@ namespace Lingmu.UI
             var mood = Label(b, "辛苦啦，今天也过得很充实！", FsSub, Note); mood.rectTransform.Place(new Vector2(0, 1), new Vector2(0.5f, 1), new Vector2(320, -356), new Vector2(520, 50));
             // the party, asleep in a row
             var party = s.party.Select(s.Pet).Where(p => p != null).ToList();
+            var turf = FrameArt("pet_turf_pad") ?? Resources.Load<Sprite>("UI/Frame/pet_turf_pad");   // 11-28 review: the painted pad is a resource outside the frame lookup.
             for (int i = 0; i < party.Count; i++)
             {
-                var a = Rect("pet", b).Place(new Vector2(0, 1), new Vector2(0.5f, 1), new Vector2(320 + (i - (party.Count - 1) / 2f) * 130, -420), new Vector2(120, 120)).gameObject.AddComponent<Image>();
+                float x = 320 + (i - (party.Count - 1) / 2f) * 130;
+                if (turf) KitGlyph(b, "turf", turf).Dock(0, 1, .5f, 1, x, -466, 168, 92);   // ends above the "四叶草余额" caption   // 11-28 review: ground each bobbing portrait on its own stationary pad.
+                var a = Rect("pet", b).Place(new Vector2(0, 1), new Vector2(0.5f, 1), new Vector2(x, -420), new Vector2(120, 120)).gameObject.AddComponent<Image>();
                 a.sprite = PetSprite(party[i]); a.preserveAspect = true; a.raycastTarget = false;
                 UiMotion.Bob(a, 3, 0.4f, i * 0.3f);
             }

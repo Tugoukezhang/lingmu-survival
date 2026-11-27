@@ -75,6 +75,7 @@ namespace Lingmu.UI
             var sr = view.gameObject.AddComponent<ScrollRect>(); sr.viewport = view; sr.content = content;
             sr.horizontal = horizontal; sr.vertical = !horizontal; sr.movementType = ScrollRect.MovementType.Clamped; sr.scrollSensitivity = 40;
             scrollPending.Add((sr, openPanel + "/" + key, horizontal));
+            if (!horizontal) ScrollFade.Add(sr, Hex("fbf6ea"));
             return content;
         }
         void ApplyScrolls()
@@ -191,7 +192,7 @@ namespace Lingmu.UI
         }
         void CloverChip(RectTransform box)
         {
-            var c = Panel(box, "clover chip", Cream, Capsule, false).TopR(100, 16, 186, 50);
+            var c = Panel(box.Find("title") ?? box, "clover chip", Cream, Capsule, false).TopR(0, 5, 186, 50);   // 11-28 review: keep the balance in the sheet heading, clear of the detail close badge.
             Clover(c, 35).TopL(11, 8, 35, 35);
             Single(Label(c, session.S.clover.ToString(), FsSub, Ink, true, TextAlignmentOptions.Right)).Pad(48, 0, 16, 0);
         }
@@ -346,7 +347,11 @@ namespace Lingmu.UI
                 if (!can) icon.color = new Color(1, 1, 1, .6f);
                 Single(Label(c, ShortName(r.@out) + (r.n > 1 ? $" ×{r.n}" : ""), FsMin, Ink, true)).LowL(6, 50, 156, 40);
                 Label(c, !here ? "回家做" : can ? "能做" : "缺材料", FsMin, here && can ? GrassDark : Muted).LowL(6, 10, 156, 38);
-                if (r.station == "workbench") KitImage(c, "act_build", 30).TopR(7, 7, 30, 30);
+                if (r.station == "workbench")
+                {
+                    // 11-28 review: a cocoa tint and a little more inset make the hammer easier to recognize.
+                    var badge = KitImage(c, "act_build", 30); badge.color = new Color(1, 1, 1, .6f); badge.TopR(9, 9, 30, 30);   // (a tint would only darken the cocoa glyph; softening it with alpha lightens it)
+                }
             }
             var sel = selectedRecipe == null ? null : GameData.Recipe(selectedRecipe);
             if (sel == null) return;

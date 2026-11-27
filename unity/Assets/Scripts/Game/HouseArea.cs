@@ -146,6 +146,26 @@ namespace Lingmu.Game
             sr.sortingOrder = 2;
         }
 
+        // 11-28 review: share the soft radial wash across lamps and furniture refreshes.
+        static Material lampPool;
+        static void AddLampPool(Transform lamp)
+        {
+            if (!lampPool)
+            {
+                var tpl = Resources.Load<Material>("Materials/TransparentUnlit");
+                if (!tpl) return;
+                lampPool = new Material(tpl) { name = "Lamp pool", hideFlags = HideFlags.DontSave };
+                lampPool.SetTexture("_BaseMap", UI.UiKit.SoftBlob.texture);
+                lampPool.SetColor("_BaseColor", new Color(1f, .84f, .52f, .22f));
+            }
+            var q = GameObject.CreatePrimitive(PrimitiveType.Quad); q.name = "lamp pool";
+            var col = q.GetComponent<Collider>(); col.enabled = false; Destroy(col);
+            q.transform.SetParent(lamp, false); q.transform.localPosition = Vector3.up * .01f;
+            q.transform.localRotation = Quaternion.Euler(90, 0, 0); q.transform.localScale = new Vector3(2.2f, 2.2f, 1);
+            var r = q.GetComponent<MeshRenderer>(); r.sharedMaterial = lampPool;
+            r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off; r.receiveShadows = false;
+        }
+
         public void Refresh()
         {
             foreach (Transform c in furn) Destroy(c.gameObject);
@@ -157,7 +177,12 @@ namespace Lingmu.Game
                 var centre = Cell(it.x + w / 2f - 0.5f, it.y + h / 2f - 0.5f);
                 var go = FurnitureKit.Build(furn, it.id, centre, it.rot);
                 if (!def.floor && walk) foreach (var c in Cells(it, w, h)) walk.Block(OX + c.x, OY + c.y);
-                if (def.light) { var l = new GameObject("lamp light").AddComponent<Light>(); l.transform.SetParent(go.transform, false); l.transform.position = centre + Vector3.up * 1.25f; l.type = LightType.Point; l.color = new Color(1f, 0.86f, 0.62f); l.range = 5.2f; l.intensity = 1.65f; l.shadows = LightShadows.None; }
+                if (def.light)
+                {
+                    var l = new GameObject("lamp light").AddComponent<Light>(); l.transform.SetParent(go.transform, false); l.transform.position = centre + Vector3.up * 1.25f; l.type = LightType.Point; l.color = new Color(1f, 0.86f, 0.62f); l.range = 5.2f; l.intensity = 1.65f; l.shadows = LightShadows.None;
+                    // 11-28 review: attach the floor glow to the lamp so it follows placement and pickup.
+                    AddLampPool(go.transform);
+                }
             }
         }
 

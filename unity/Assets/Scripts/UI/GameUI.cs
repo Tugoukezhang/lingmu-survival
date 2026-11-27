@@ -56,6 +56,8 @@ namespace Lingmu.UI
             mover = session.player ? session.player.GetComponent<PlayerMover>() : null;
             Build();
             BuildGuide();
+            // 11-28 review: a translucent cream tint keeps the interaction cue quiet against the ground.
+            ring.color = Hex("fff3d6", .52f);
             session.Changed += RefreshHud; session.Toast += ShowToast; session.Hurt += HurtFlash;
             session.DayEnded += ShowReport; session.BattleStarted += ShowBattle;
             OrbitCamera.OverUi = OverUi;
@@ -137,6 +139,8 @@ namespace Lingmu.UI
             goalText = Label(goalCard, "", FsSub, Milk, true, TextAlignmentOptions.Left);
             goalText.Pad(60, 2, 14, 2); goalText.lineSpacing = -8; goalText.overflowMode = TextOverflowModes.Ellipsis;
             // a guide line must never end in "…" (11-27 review): shrink a little and wrap to a second line first
+            // (TMP's auto-size counts an ellipsis as "fits", so the overflow mode must be Overflow for it to shrink at all)
+            goalText.overflowMode = TextOverflowModes.Overflow;
             goalText.textWrappingMode = TextWrappingModes.Normal; goalText.enableAutoSizing = true;
             goalText.fontSizeMax = FsSub; goalText.fontSizeMin = 22;
             FineEdge(goalText);

@@ -86,7 +86,7 @@ namespace Lingmu.UI
             snackBtn = Small("零食", Icon("item_berry"), CreamDark, 0, () => OpenSub("snack"));
             netBtn = Small("扔网", Kit("act_net"), Hex("cfe3b4"), 1, () => OpenSub("net"));   // catching is the point of a wild battle: the net stands out
             switchBtn = Small("换伙伴", Kit("hud_pets"), CreamDark, 2, () => OpenSub("switch"));
-            autoBtn = Small("自动", Kit("sparkle"), Picked, 3, () => Do(Rules.Battle.AutoAction(b)));
+            autoBtn = Small("自动", Kit("sparkle"), CreamDark, 3, () => Do(Rules.Battle.AutoAction(b)));   // a quiet helper, not the loudest button
             fleeBtn = Small("溜走", null, CreamDark, 4, () => Do(BattleAction.Flee()));
             quickBtn = Button(root, "一键结算", Grass, Color.white, FsSub, QuickResolve); quickBtn.LowR(28, 396, 218, 76);
         }
@@ -129,6 +129,7 @@ namespace Lingmu.UI
             var tint = clock >= 19 * 60 || clock < 6 * 60 ? Hex("abb9d8") : clock >= 17 * 60 ? Hex("ffe4ca") : Color.white;
             if (backdrop) backdrop.color = tint;
             me.turf.color = foe.turf.color = Hex("f3e9c2", .42f) * tint;
+            me.card.gameObject.SetActive(true); foe.card.gameObject.SetActive(true);
             me.portrait.localScale = Vector3.one; foe.portrait.localScale = new Vector3(-1, 1, 1);
             var f = Rules.Battle.Active(b, "foe");
             log.text = b.ambush ? $"你悄悄靠近了野生{f.name}！趁它没防备，先出一招吧" : $"野生的{f.name}（Lv.{f.level}）蹦出来了！选个技能吧";
@@ -357,6 +358,7 @@ namespace Lingmu.UI
         void ShowResult()
         {
             actions.gameObject.SetActive(false); quickBtn.gameObject.SetActive(false); log.transform.parent.gameObject.SetActive(false);
+            me.card.gameObject.SetActive(false); foe.card.gameObject.SetActive(false);   // the result card stands alone (HP plates peeked out behind it)
             string over = b.over; var summary = session.FinishBattle(); var s = session.S;
             GameAudio.Play(over == "win" || over == "caught" ? "win" : over == "lose" ? "lose" : "flee");
             if (summary.levelUps.Count > 0) GameAudio.Play("levelup", .8f);

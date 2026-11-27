@@ -46,6 +46,7 @@ namespace Lingmu.UI
             content.gameObject.AddComponent<ContentSizeFitter>().verticalFit = ContentSizeFitter.FitMode.PreferredSize;
             var sr = view.gameObject.AddComponent<ScrollRect>(); sr.content = content; sr.horizontal = false; sr.movementType = ScrollRect.MovementType.Clamped; sr.scrollSensitivity = 40;
             view.gameObject.AddComponent<Image>().color = new Color(0, 0, 0, 0);
+            ScrollFade.Add(sr, Hex("fbf6ea"));
             return content;
         }
 
@@ -69,7 +70,7 @@ namespace Lingmu.UI
             var b = NewBox("伙伴", new Vector2(1660, 920));
             if (selectedPet == null || s.Pet(selectedPet) == null) { selectedPet = s.party.FirstOrDefault() ?? s.pets.FirstOrDefault()?.uid; pendingBook = null; }
             var dex = IconPill(b, $"图鉴 {Growth.DexCount(s)}/{GameData.Pets.Count}", Kit("hud_dex"), Cream, true, () => Open("dex"), 240);
-            ((RectTransform)dex.transform).Place(new Vector2(0, 1), new Vector2(0, 1), new Vector2(36, -12), new Vector2(240, TouchMin));
+            dex.TopL(48, 22, 240, TouchMin);   // 11-28 review: clear the rounded frame corner.
 
             var list = ScrollList(b, new Vector2(36, -112), new Vector2(540, 774));
             void Header(string text)
@@ -217,7 +218,7 @@ namespace Lingmu.UI
                 var x = IconPill(area, label, icon, bg, on, a, 236); x.interactable = on;
                 ((RectTransform)x.transform).Place(new Vector2(0, 0), new Vector2(0, 0), new Vector2(k++ * 248, 0), new Vector2(236, TouchMin));
             }
-            B(petted ? "今天摸过了" : "摸摸", Kit("heart"), !petted, () => session.PetPet(uid), Yellow);
+            B(petted ? "今天摸过了" : "摸摸", Kit("heart"), !petted, () => session.PetPet(uid), Hex("f6c9cf"));   // 11-28 review: distinguish petting from the yellow feed action.
             var food = PetCare.FoodsInBag(s).OrderByDescending(x => x.id == sp.food).FirstOrDefault();
             B(fed ? "今天喂过了" : food == null ? "没有食物" : $"喂{GameData.Item(food.id).name}", food != null ? Icon(food.id) : Icon(sp.food), !fed && food != null, () => session.Feed(uid, food.id), Yellow);
             if (inP) { if (s.party[0] != pet.uid) B("设为领队", Kit("star"), true, () => session.SetLead(uid), Grass); }
@@ -266,7 +267,7 @@ namespace Lingmu.UI
                 var slot = Panel(area, "empty skill", Hex("efe6d6", .8f), FlatSmall, false).rectTransform;
                 slot.Place(new Vector2(0, 1), new Vector2(0, 1), new Vector2(i * (w + 14), 0), new Vector2(w, 150));
                 Label(slot, "空技能格", FsBody, Muted, true, TextAlignmentOptions.Left).rectTransform.Place(new Vector2(0, 1), new Vector2(0, 1), new Vector2(22, -12), new Vector2(w - 30, 48));
-                Label(slot, "升级，或用技能书\n学会新招", FsMin, Muted, false, TextAlignmentOptions.TopLeft).rectTransform.Place(new Vector2(0, 1), new Vector2(0, 1), new Vector2(22, -62), new Vector2(w - 30, 80));
+                Label(slot, "升级或用技能书\n学会新招", FsMin, Muted, false, TextAlignmentOptions.TopLeft).rectTransform.Place(new Vector2(0, 1), new Vector2(0, 1), new Vector2(18, -60), new Vector2(w - 22, 84));
             }
             var books = s.inventory.Where(x => GameData.Item(x.id)?.book != null).ToList();
             if (books.Count == 0)

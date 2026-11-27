@@ -214,7 +214,8 @@ namespace Lingmu.UI
         public static Sprite GroundRing => Field("ground ring", (x, y) =>
         {
             float r = Mathf.Sqrt(x * x + y * y);
-            return new Color(1, 1, 1, Mathf.Max(Mathf.Clamp01(1 - Mathf.Abs(r - .87f) / .045f), r < .87f ? .09f : 0));
+            // 11-28 review: feather both sides of a wider band so the spot reads softly on the ground.
+            return new Color(1, 1, 1, Mathf.SmoothStep(1, 0, Mathf.Abs(r - .87f) / .09f));
         }, N);
         public static Sprite Pointer => Field("pointer", (x, y) =>
         {
@@ -468,7 +469,8 @@ namespace Lingmu.UI
                 : Has("收获", "割") ? "act_sickle" : Has("开垦") ? "act_hoe" : Has("摘", "捡") ? "act_pick" : Has("聊") ? "act_talk"
                 : Has("睡") ? "act_sleep" : Has("网") ? "act_net" : Has("营地", "制作") ? "act_fire" : Has("进屋", "出门") ? "act_door"
                 : Has("出发", "回家") ? "act_airship" : Has("打开", "仓库") ? "act_chest" : Has("出货") ? "act_ship"
-                : Has("修", "扩建", "开路", "布置", "过桥") ? "act_build" : null;
+                : Has("开路") ? (Kit("act_thorn") ? "act_thorn" : "act_build")   // 11-28: a bramble, not a hammer, for clearing thorns
+                : Has("修", "扩建", "布置", "过桥") ? "act_build" : null;
         }
 
         public class Bar { public Image fill; public TextMeshProUGUI value; public RectTransform root; }

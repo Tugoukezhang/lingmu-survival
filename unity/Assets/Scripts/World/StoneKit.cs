@@ -18,8 +18,9 @@ namespace Lingmu.World
         // the run works on copies of the two crystal materials, so the project assets never change
         public static void NightGlow(float dark)
         {
-            if (crystal) crystal.SetColor("_EmissionColor", glowBase * (1 + 3.2f * dark));
-            if (crystalRare) crystalRare.SetColor("_EmissionColor", glowRareBase * (1 + 3.2f * dark));
+            // 1.4x more at full dark keeps the facets readable (3.2x washed them out to flat white cut-outs)
+            if (crystal) crystal.SetColor("_EmissionColor", glowBase * (1 + 1.4f * dark));
+            if (crystalRare) crystalRare.SetColor("_EmissionColor", glowRareBase * (1 + 1.4f * dark));
         }
         static Material Tpl(string n) => Resources.Load<Material>("Materials/" + n);
 

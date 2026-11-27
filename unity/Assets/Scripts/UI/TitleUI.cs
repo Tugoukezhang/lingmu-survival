@@ -71,7 +71,7 @@ namespace Lingmu.UI
             Label(page, "健康游戏忠告", 44, WoodDark, true).Middle(0, 148, 1180, 70);
             var t = Label(page, "抵制不良游戏，拒绝盗版游戏。注意自我保护，谨防受骗上当。\n适度游戏益脑，沉迷游戏伤身。合理安排时间，享受健康生活。", 34, Ink);
             t.Middle(0, 12, 1380, 158); t.lineSpacing = 20;
-            Label(page, "适龄提示：本游戏适合 12 岁以上玩家", FsMin, Muted).Middle(0, -118, 1000, 46);
+            Label(page, "适龄提示：本游戏适合 12 岁及以上玩家", FsMin, Muted).Middle(0, -118, 1000, 46);
             var skip = page.gameObject.AddComponent<Button>(); skip.transition = Selectable.Transition.None;
             skip.onClick.AddListener(() => Show("title"));
             var shown = page; StartCoroutine(After(2.5f, () => { if (page == shown) Show("title"); }));
@@ -110,8 +110,14 @@ namespace Lingmu.UI
             start.GetComponent<Image>().color = Yellow;
             var edge = start.gameObject.AddComponent<Outline>(); edge.effectColor = Hex("6b4e3d", .9f); edge.effectDistance = new Vector2(2.5f, -2.5f);
             var holder = Wrap(start.transform); UiMotion.Pulse(holder, .012f, .55f);
-            var left = Label(holder, "»", 50, Yellow, true); left.Dock(0, .5f, 1, .5f, -12, 0, 54, 76); FineEdge(left);
-            var right = Label(holder, "«", 50, Yellow, true); right.Dock(1, .5f, 0, .5f, 12, 0, 54, 76); FineEdge(right);
+            // 11-28 review: larger chevrons with cocoa outlines stay readable over bright grass.
+            var left = Label(holder, "»", 56, Yellow, true); left.Dock(0, .5f, 1, .5f, -12, 0, 54, 76); FineEdge(left);
+            var right = Label(holder, "«", 56, Yellow, true); right.Dock(1, .5f, 0, .5f, 12, 0, 54, 76); FineEdge(right);
+            foreach (var chevron in new[] { left, right })
+            {
+                var outline = chevron.gameObject.AddComponent<Outline>();
+                outline.effectColor = Hex("6b4e3d"); outline.effectDistance = new Vector2(2, -2);
+            }
 
             void SideBadge(string icon, string label, float y, Action act)
             {
@@ -130,8 +136,8 @@ namespace Lingmu.UI
             var al = Label(page, "适龄提示", FsMin, Milk, true); al.LowL(14, 14, 116, 36); FineEdge(al);
             if (saved != null) Soft("新的开始", 186, 62, FsMin, () => Show("confirm"), "secondary").TopR(30, 24, 186, 62);
         }
-        void ShowNotice() => Note("公告", "暖云 · 测试版\n\n· 树木、房子、居民和旅店老板换了新模样\n· 靠近夜里的雾灵，挥三下就能驱散它\n· 水边长出了芦苇，云影会从岛上飘过\n\n谢谢你来岛上玩！");
-        void ShowAge() => Note("适龄提示", "本游戏适合 12 岁以上的玩家。\n\n游戏里有轻度的卡通冒险和宠物对战，没有血腥画面。请合理安排游戏时间，注意休息。");
+        void ShowNotice() => Note("公告", "暖云 · 测试版\n\n· 小屋里的家具都换上了新模样，地板也暖起来了\n· 小路铺上了踏脚石，小镇的店铺挂上了招牌\n· 夜里的水晶会发光，雾灵走近挥三下就能赶走它\n\n欢迎来岛上玩，祝你在云朵上住得开心！");
+        void ShowAge() => Note("适龄提示", "本游戏适合 12 岁及以上的玩家。\n\n游戏里有轻松的卡通冒险和宠物对战，画风温和，没有血腥画面。记得合理安排时间、适度游玩防沉迷，玩累了就歇一歇。");
         void Note(string title, string body)
         {
             var dim = Rect("note dim", page).Fill(); dim.gameObject.AddComponent<Image>().color = new Color(.12f, .1f, .08f, .28f);
@@ -180,7 +186,12 @@ namespace Lingmu.UI
                 StarterArt(well, id, 242, on, 1.62f);
                 KitImage(well, ElementBadge(sp.element), 42).TopL(12, 12, 42, 42);
                 Chip(well, sp.element + "属性", Color.Lerp(ElementColor(sp.element), Color.white, .45f), 108, 38).TopL(60, 14, 108, 38);
-                if (on) KitImage(well, "tick", 48).TopR(12, 12, 48, 48);
+                if (on)
+                {
+                    // 11-28 review: outline the picked card so the whole frame signals selection.
+                    var edge = img.gameObject.AddComponent<Outline>(); edge.effectColor = Hex("e2a832"); edge.effectDistance = new Vector2(3, -3);
+                    KitImage(well, "tick", 48).TopR(12, 12, 48, 48);
+                }
                 Label(c, sp.name, FsTitle, WoodDark, true).TopL(32, 295, 418, 60);
                 Label(c, Traits.GetValueOrDefault(id, ""), FsSub, Ink).TopL(32, 356, 418, 45);
                 var strong = GameData.Elements.Where(e => Elements.Multiplier(sp.element, e) > 1);
