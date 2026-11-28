@@ -146,7 +146,7 @@ public class LingmuModelImport : AssetPostprocessor
             var ui = (TextureImporter)assetImporter;
             ui.textureType = TextureImporterType.Sprite; ui.spriteImportMode = SpriteImportMode.Single;
             // Full-screen art (UI/Title: background, island, logo; UI/Battle: the battle backdrop; UI/Frame & UI/Portraits: crisp UI frames & HD NPC portraits) keeps up to 2048 px and skips mipmaps.
-            bool title = assetPath.StartsWith("Assets/Resources/UI/Title/") || assetPath.StartsWith("Assets/Resources/UI/Battle/") || assetPath.StartsWith("Assets/Resources/UI/Frame/") || assetPath.StartsWith("Assets/Resources/UI/Portraits/");
+            bool title = assetPath.StartsWith("Assets/Resources/UI/Title/") || assetPath.StartsWith("Assets/Resources/UI/Battle/") || assetPath.StartsWith("Assets/Resources/UI/Frame/") || assetPath.StartsWith("Assets/Resources/UI/Portraits/") || assetPath.StartsWith("Assets/Resources/UI/Kit4/");   // Kit4: 2x paper parts, a 512 cap blurred their line
             ui.mipmapEnabled = assetPath.StartsWith("Assets/Resources/UI/") && !title; ui.alphaIsTransparency = true; ui.maxTextureSize = title ? 2048 : 512;
             var a = ui.GetPlatformTextureSettings("Android");
             a.overridden = true; a.maxTextureSize = title ? 2048 : 512; a.format = title ? TextureImporterFormat.ASTC_6x6 : TextureImporterFormat.ASTC_4x4;

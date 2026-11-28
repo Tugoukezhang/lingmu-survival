@@ -44,11 +44,12 @@ namespace Lingmu.World
         public static void Apply(GameObject root, string kind)
         {
             if (!root || kind == null || !Kinds.TryGetValue(kind, out var k)) return;
+            TreeCanopy.Upgrade(root, kind);   // Ghibli crowns on the round trees and bushes (11-28)
             if (!template) template = Resources.Load<Material>("Materials/Foliage");
             if (!template) return;
             foreach (var r in root.GetComponentsInChildren<MeshRenderer>())
             {
-                if (r.name == "contact shadow") continue;
+                if (r.name == "contact shadow" || r.name == "crown") continue;
                 var mats = r.sharedMaterials;
                 bool changed = false;
                 for (int i = 0; i < mats.Length; i++)

@@ -33,6 +33,11 @@ MonoBehaviour:
     animator: {fileID: 0}
     yaw: 0
     eyesClosed: {fileID: 0}
+  - key: tree_trunk
+    model: {fileID: 919132149155446097, guid: 3601543542788504888046d8aef6860e, type: 3}
+    animator: {fileID: 0}
+    yaw: 0
+    eyesClosed: {fileID: 0}
   - key: thorn
     model: {fileID: 919132149155446097, guid: 9ce68cb2071743b47b8e8ce9387734fa, type: 3}
     animator: {fileID: 0}
