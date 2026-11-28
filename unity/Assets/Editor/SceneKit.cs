@@ -376,6 +376,7 @@ public static class SceneKit
     {
         ("tree", Props + "C38-C40_tree_round", false), ("pine", Props + "C39_tree_b", false), ("bush", Props + "C41_bush", false), ("shrub", Props + "C40_shrub_leafy", false),
         ("tree_trunk", Props + "T01_tree_trunk", false),   // 11-28: the round tree without its leaves (tools/blender/split_tree.py); World/TreeCanopy grows the crown
+        ("pine_trunk", Props + "T02_pine_trunk", false),   // 11-28: a continuous pine trunk with short branches (tools/blender/pine_trunk.py, Codex)
         ("thorn", Props + "C42_thorn", false), ("fog_spirit", Props + "C43_fog_spirit", false), ("chest", Props + "C08_chest", false), ("chest_open", Props + "C09_chest_open", false), ("airship", Props + "C05_airship", false),
         ("campfire", Props + "C15_campfire_lit", false), ("tent", Props + "C07_tent", false), ("lamp", Props + "C14_lamp", false), ("fountain", Props + "C06_fountain", false),
         ("bld_shop_granny", Props + "C02_bld_shop_granny", false), ("bld_workshop", Props + "C03_bld_workshop", false), ("bld_lab", Props + "C04_bld_lab", false),
