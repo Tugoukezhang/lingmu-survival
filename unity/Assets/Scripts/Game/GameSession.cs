@@ -205,11 +205,25 @@ namespace Lingmu.Game
             m.walkRef = .48f; m.runRef = 1.36f; m.speed = 2.4f; m.maxPlayback = 1.35f; Destroy(old.gameObject);
         }
 
+        // Never put the hero where its feet can't stand (11-28: an arrival point over the void froze the hero for good):
+        // the nearest standable spot, searched outward in rings up to 4 m.
+        Vector3 Standable(Vector3 at)
+        {
+            if (Area == null || Area.CanStand(at)) return at;
+            for (float r = .25f; r <= 4f; r += .25f)
+                for (int i = 0, n = Mathf.CeilToInt(r * 16); i < n; i++)
+                {
+                    float a = i * Mathf.PI * 2 / n; var p = at + new Vector3(Mathf.Cos(a) * r, 0, Mathf.Sin(a) * r);
+                    if (Area.CanStand(p)) return p;
+                }
+            return at;
+        }
+
         void Start()
         {
             if (player && Area != null)
             {
-                var at = Area.ArrivePoint(S);
+                var at = Standable(Area.ArrivePoint(S));
                 if (S.player.x != null && S.player.y != null)
                 {
                     var saved = new Vector3((float)S.player.x.Value / PxPerMeter, at.y, -(float)S.player.y.Value / PxPerMeter);
@@ -420,7 +434,7 @@ namespace Lingmu.Game
         }
         public void StartNewDay()
         {
-            if (player && Area != null) { var at = Area.ArrivePoint(S); player.position = new Vector3(at.x, player.position.y, at.z); }
+            if (player && Area != null) { var at = Standable(Area.ArrivePoint(S)); player.position = new Vector3(at.x, player.position.y, at.z); }
             Clock.Restart(); Clock.Resume("report"); ApplyLight(); Changed?.Invoke();
         }
         public void Faint()

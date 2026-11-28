@@ -53,7 +53,9 @@ namespace Lingmu.Game
             return s.flags.arriveAt switch
             {
                 "dock" => HomeIslandLayout.TileToWorld(L.DockTile.x, L.DockTile.y - .6f),
-                "bridge" => HomeIslandLayout.TileToWorld(L.BridgeTile.x - .8f, L.BridgeTile.y + .2f),
+                // 11-28 owner: coming home over the bridge the hero was stuck. BridgeTile is the island's last land tile on the
+                // west edge, so "x - .8" put the hero's feet over the void; step onto the island side instead.
+                "bridge" => HomeIslandLayout.TileToWorld(L.BridgeTile.x + .7f, L.BridgeTile.y + .2f),
                 "house" => HomeIslandLayout.TileToWorld(L.CottageRect.x + L.CottageRect.w / 2f - .5f, L.CottageRect.y + L.CottageRect.h + .6f),
                 _ => HomeIslandLayout.TileToWorld(L.Tent.x, L.Tent.y + 1.2f)
             };

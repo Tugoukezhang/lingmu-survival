@@ -191,6 +191,7 @@ namespace Lingmu.UI
             dim = modal.gameObject.AddComponent<Image>(); modal.gameObject.SetActive(false);
             battleView = BattleView.Create(transform);
             battleView.Closed = () => { openPanel = null; SetHud(true); RefreshHud(); };
+            galeView = GaleView.Create(transform);
             toastRoot = Rect("toasts", transform).Dock(.5f, 1, .5f, 1, 0, -22, 660, 112);
             ApplySafeArea();
         }

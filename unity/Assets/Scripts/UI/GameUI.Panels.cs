@@ -16,6 +16,7 @@ namespace Lingmu.UI
     public partial class GameUI
     {
         BattleView battleView;
+        GaleView galeView;
         string selectedPet;
 
         void ShowBattle(BattleState b)
@@ -24,6 +25,7 @@ namespace Lingmu.UI
             openPanel = "battle";
             SetHud(false);
             PlayerMover.Stick = Vector2.zero;
+            if (Prefs.GaleBattle && galeView) { galeView.transform.SetAsLastSibling(); galeView.Show(session, b, battleView); return; }
             battleView.transform.SetAsLastSibling();
             battleView.Show(session, b);
         }

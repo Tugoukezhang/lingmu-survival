@@ -146,7 +146,33 @@ namespace Lingmu.World
                 lit.type = LightType.Point; lit.color = new Color(1f, 0.62f, 0.3f); lit.range = 7f * s; lit.intensity = 1.6f; lit.shadows = LightShadows.None;
             }
             if (lit) baseIntensity = lit.intensity;
+            AnimateProp(1, 1.1f);
         }
+
+        // 11-28 owner: "喷泉和火焰现在看起来都是不动的". The Tripo fountain and campfire carry their water jet and flames as
+        // static painted geometry that the particles can't hide. Give the prop (this emitter's parent: SceneKit.AddFire,
+        // LingmuScenes fountain, ExpeditionArea campfires) a second pass that moves exactly those texels
+        // (Shaders/LingmuFlowOverlay: water streaks run down, flames lick up and flicker).
+        Material overlay;
+        void AnimateProp(float mode, float strength)
+        {
+            var src = Mat("FlowOverlay"); var prop = transform.parent;
+            if (!src || !prop) return;
+            foreach (var r in prop.GetComponentsInChildren<Renderer>())
+            {
+                if (r is ParticleSystemRenderer || r.transform.IsChildOf(transform) || r.name.Contains("pool") || r.name.Contains("flame card")) continue;
+                var mats = r.sharedMaterials;
+                if (mats.Length == 0 || !mats[0] || System.Array.Exists(mats, m => m && m.shader == src.shader)) continue;
+                var tex = mats[0].HasProperty("_BaseMap") ? mats[0].GetTexture("_BaseMap") : mats[0].mainTexture;
+                if (!tex) continue;
+                var m = new Material(src) { name = "flow overlay" };
+                m.SetTexture("_BaseMap", tex); m.SetFloat("_Mode", mode); m.SetFloat("_Strength", strength);
+                if (mats[0].HasProperty("_BaseMap")) m.SetTextureScale("_BaseMap", mats[0].GetTextureScale("_BaseMap"));
+                var list = new System.Collections.Generic.List<Material>(mats) { m };
+                r.sharedMaterials = list.ToArray(); overlay = m;
+            }
+        }
+        void OnDestroy() { if (overlay) Destroy(overlay); }
 
         void Update()
         {
@@ -173,7 +199,7 @@ namespace Lingmu.World
             var m = water.main;
             float v = Mathf.Sqrt(2 * 9.81f * 0.35f * Mathf.Max(H, 0.3f));        // rises a third of the spout height above it
             m.startLifetime = new ParticleSystem.MinMaxCurve(0.9f, 1.25f); m.startSpeed = new ParticleSystem.MinMaxCurve(v * 0.8f, v);
-            m.startSize = new ParticleSystem.MinMaxCurve(0.045f, 0.1f); m.gravityModifier = 1f; m.maxParticles = 400;
+            m.startSize = new ParticleSystem.MinMaxCurve(0.06f, 0.14f); m.gravityModifier = 1f; m.maxParticles = 400;
             m.startColor = new Color(0.86f, 0.95f, 1f, 0.8f);
             var em = water.emission; em.rateOverTime = 110;
             var sh = water.shape; sh.shapeType = ParticleSystemShapeType.Cone; sh.angle = 32; sh.radius = 0.06f; sh.rotation = new Vector3(-90, 0, 0);
@@ -200,6 +226,7 @@ namespace Lingmu.World
             col.color = Fade((0, new Color(1, 1, 1, 0)), (0.15f, new Color(1, 1, 1, 0.7f)), (1, new Color(1, 1, 1, 0)));
 
             water.Play(); splash.Play(); ripples.Play();
+            AnimateProp(0, 1f);
         }
     }
 }

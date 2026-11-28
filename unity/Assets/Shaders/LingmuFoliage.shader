@@ -67,6 +67,8 @@ Shader "Lingmu/Foliage"
             return lerp(lerp(nx00, nx10, f.y), lerp(nx01, nx11, f.y), f.z);
         }
 
+        float4 _LingmuWind;   // global wind override (World/WindField.cs); zero = the island's usual wind
+
         float3 Sway(float3 ws)
         {
             float3 origin = TransformObjectToWorld(float3(0, 0, 0));
@@ -81,6 +83,7 @@ Shader "Lingmu/Foliage"
             // reach the trees: a passing gust leans the crown along the wind and sets the leaves fluttering harder, so grass
             // and trees move together as one wind instead of each swaying on its own
             float2 windDir = float2(0.912, 0.41);
+            if (dot(_LingmuWind.xy, _LingmuWind.xy) > 0.01) windDir = normalize(_LingmuWind.xy);   // World/WindField.cs
             float wave = sin(dot(origin.xz, windDir) * 0.42 - _Time.y * 1.25) * 0.5 + 0.5;
             float wave2 = sin(dot(origin.xz, float2(-0.37, 0.93)) * 0.23 - _Time.y * 0.55) * 0.5 + 0.5;
             float field = wave * wave * wave * (0.55 + 0.45 * wave2);

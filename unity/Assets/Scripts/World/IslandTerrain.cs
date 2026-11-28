@@ -271,7 +271,15 @@ namespace Lingmu.World
         {
             public Vector2 p, axis; public float length, width, skew, tone;
             // outline in (u, v) slab space, the same shape the ground seat is painted from
-            public float Radius(float ang) => 1 + .055f * Mathf.Cos(ang * 3 + tone * 6.2f) + .035f * Mathf.Sin(ang * 5 - skew * 9f);
+            // 11-28 owner: the path stones looked "像痘一样" (pale round bumps). Now a flagstone: a rounded polygon of 5-7
+            // corners (70 % polygon, 30 % circle), laid flush with the ground.
+            public float Radius(float ang)
+            {
+                int n = 5 + (int)(tone * 2.99f); float seg = Mathf.PI * 2 / n;
+                float a = Mathf.Repeat(ang + skew * 4f, seg) - seg * .5f;
+                float poly = Mathf.Cos(seg * .5f) / Mathf.Cos(a);
+                return Mathf.Lerp(1, poly, .7f) * (1 + .03f * Mathf.Sin(ang * 3 + tone * 6.2f));
+            }
         }
         readonly List<Slab> slabs = new List<Slab>();
 
@@ -310,21 +318,22 @@ namespace Lingmu.World
                     var forward = d / len; var side = new Vector2(-forward.y, forward.x);
                     while (next <= arc + len)
                     {
-                        var cp = prev + forward * (next - arc) + side * ((R() - .5f) * Mathf.Min(.28f, width * .32f));
+                        float lane = width >= .75f ? ((placed.Count & 1) == 0 ? -.22f : .22f) * width : 0;
+                        var cp = prev + forward * (next - arc) + side * (lane + (R() - .5f) * Mathf.Min(.12f, width * .14f));
                         bool clear = width < 2.5f && !(preset == "town" && (cp - new Vector2(S.cols * .5f, S.rows * .5f)).magnitude < 4.3f);   // no slabs on the paved plaza
-                        for (int k = 0; clear && k < placed.Count; ++k) clear = (placed[k] - cp).sqrMagnitude > .32f;
+                        for (int k = 0; clear && k < placed.Count; ++k) clear = (placed[k] - cp).sqrMagnitude > .16f;
                         if (clear)
                         {
                             var stone = new Slab
                             {
                                 p = cp, axis = (forward + side * ((R() - .5f) * 1.15f)).normalized,
-                                length = .14f + .11f * R(), width = Mathf.Clamp(width * (.20f + R() * .13f), .13f, .31f),
+                                length = .2f + .07f * R(), width = Mathf.Clamp(width * (width >= .75f ? .2f : .3f) + R() * .05f, .16f, .26f),
                                 tone = R(), skew = (R() - .5f) * .52f
                             };
                             Bin(stones, stone, cp - Vector2.one * .48f, cp + Vector2.one * .48f);
                             placed.Add(cp); slabs.Add(stone);
                         }
-                        next += .68f + R() * .46f + (R() < .18f ? .34f : 0);
+                        next += (width >= .75f ? .3f : .52f) + R() * .14f + (R() < .1f ? .3f : 0);
                     }
                     arc += len; prev = p;
                 }
@@ -364,12 +373,14 @@ namespace Lingmu.World
         {
             if (speckle) return speckle;
             const int n = 128; var px = new Color32[n * n];
-            var light = Ink(0xe9e4da); var mid = Ink(0xcfc8bb); var dark = Ink(0x9d958a);
+            // 11-28: warm grey-beige close to the path's dirt so the slabs read as paving, not white pebbles (the stone
+            // material ignores vertex colours, so the colour lives here)
+            var light = Ink(0xcdbfa9); var mid = Ink(0xa99b86); var dark = Ink(0x7d705f);
             for (int j = 0; j < n; ++j) for (int i = 0; i < n; ++i)
             {
                 float u = i / (float)n, v = j / (float)n;
                 float blot = Mathf.PerlinNoise(u * 4 + 3.1f, v * 4 + 7.7f), fine = Mathf.PerlinNoise(u * 19 + 1, v * 19 + 5);
-                var c = Color.Lerp(mid, light, Fade(.3f, .75f, blot)) * (.95f + .08f * fine);
+                var c = Color.Lerp(mid, light, Fade(.25f, .8f, blot)) * (.92f + .12f * fine);
                 if (Hash(i, j, 71) > .985f) c = Color.Lerp(c, dark, .6f);
                 c.a = 1; px[j * n + i] = c;
             }
@@ -390,7 +401,7 @@ namespace Lingmu.World
             {
                 var perp = new Vector2(-s.axis.y, s.axis.x);
                 float baseY = SurfaceHeightAt(s.p.x, s.p.y);
-                float lift = .040f + .016f * s.tone;
+                float lift = .010f + .006f * s.tone;
                 Vector3 At(float ang, float scale, float y)
                 {
                     float rr = s.Radius(ang) * scale, cu = Mathf.Cos(ang) * rr, cv = Mathf.Sin(ang) * rr;
@@ -399,17 +410,17 @@ namespace Lingmu.World
                     return new Vector3(q.x, baseY + y, -q.y);
                 }
                 Vector2 Uv(Vector3 w) => new Vector2(w.x * 1.3f + s.tone * 3.1f, w.z * 1.3f + s.skew * 2.3f);
-                var tint = Color.Lerp(new Color(.80f, .79f, .77f), new Color(.98f, .95f, .90f), s.tone);
+                var tint = Color.Lerp(new Color(.70f, .66f, .60f), new Color(.86f, .81f, .73f), s.tone);
                 int centre = v.Count;
                 var c0 = At(0, 0, lift + .007f); v.Add(c0); uv.Add(Uv(c0)); col.Add(tint);
                 // rings: top (0.78), bevel shoulder (0.94), edge (1.0), sunk skirt (1.05)
-                float[] scale = { .78f, .94f, 1f, 1.05f }, height = { lift + .004f, lift - .004f, lift - .016f, -.03f };
+                float[] scale = { .86f, .97f, 1f, 1.03f }, height = { lift + .002f, lift - .002f, lift - .007f, -.02f };
                 int first = v.Count;
                 for (int ring = 0; ring < scale.Length; ++ring)
                     for (int i = 0; i < N; ++i)
                     {
                         var w = At(i * Tau / N, scale[ring], height[ring]);
-                        v.Add(w); uv.Add(Uv(w)); col.Add(ring == 3 ? tint * .8f : tint);
+                        v.Add(w); uv.Add(Uv(w)); col.Add(ring >= 2 ? tint * .82f : tint);
                     }
                 // the tile -> world flip (z = -y) mirrors the outline, so the fan runs the other way round to face up
                 for (int i = 0; i < N; ++i) Tri(tri, centre, first + i, first + (i + 1) % N);

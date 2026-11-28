@@ -19,7 +19,7 @@ namespace Lingmu.UI
         void FillSettings()
         {
             var s = session.S;
-            var b = NewBox("设置", new Vector2(1180, 900));
+            var b = NewBox("设置", new Vector2(1180, 1016));
             var when = s.savedAt > 0 ? System.DateTimeOffset.FromUnixTimeMilliseconds(s.savedAt).ToLocalTime().ToString("HH:mm") : "--:--";
             var saved = Label(b, $"进度会自动保存（上次 {when}）", FsSub, Hex("75604d"));
             saved.rectTransform.Place(new Vector2(0.5f, 1), new Vector2(0.5f, 1), new Vector2(0, -96), new Vector2(1000, 44));
@@ -54,6 +54,7 @@ namespace Lingmu.UI
             Choice(Row("帧率"), new[] { "省电 30", "流畅 60" }, Prefs.Fps60 ? 1 : 0, k => Prefs.Fps60 = k == 1);
             Volume(Row("音乐"), Prefs.Music, v => { Prefs.Music = v; GameAudio.Refresh(); });
             Volume(Row("音效"), Prefs.Sfx, v => { Prefs.Sfx = v; GameAudio.Refresh(); });
+            Choice(Row("对战玩法"), new[] { "回合菜单", "乘风弹射" }, Prefs.GaleBattle ? 1 : 0, k => Prefs.GaleBattle = k == 1);   // docs/23: the old battle stays as the control
 
             bool guideLeft = !Guide.Done(s);
             if (guideLeft)

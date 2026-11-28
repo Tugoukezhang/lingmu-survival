@@ -25,7 +25,8 @@ namespace Lingmu.UI
         GameSession session;
         BattleState b;
         Side me, foe;
-        Image backdrop;
+        Image backdrop, sky;
+        Action outcomeAfter;   // ShowOutcome: what the 「乘风」 battle does when its summary closes
         TextMeshProUGUI log;
         RectTransform actions, sub, result;
         readonly List<Button> skillButtons = new List<Button>();
@@ -47,7 +48,7 @@ namespace Lingmu.UI
         void Build(RectTransform root)
         {
             var bg = Resources.Load<Sprite>("UI/Battle/battle_bg");
-            var sky = root.gameObject.AddComponent<Image>(); sky.color = Hex("cfe6ec");
+            sky = root.gameObject.AddComponent<Image>(); sky.color = Hex("cfe6ec");
             if (bg)
             {
                 backdrop = KitGlyph(root, "backdrop", bg); backdrop.preserveAspect = false; backdrop.rectTransform.Fill();
@@ -123,7 +124,7 @@ namespace Lingmu.UI
         }
         public void Show(GameSession g, BattleState battle)
         {
-            session = g; b = battle; playing = false; gameObject.SetActive(true); StopAllCoroutines();
+            session = g; b = battle; playing = false; gameObject.SetActive(true); StopAllCoroutines(); Scenery(true); outcomeAfter = null;
             Remove(ref result); Remove(ref sub); actions.gameObject.SetActive(true); log.transform.parent.gameObject.SetActive(true);
             int clock = g.S.clock;
             var tint = clock >= 19 * 60 || clock < 6 * 60 ? Hex("abb9d8") : clock >= 17 * 60 ? Hex("ffe4ca") : Color.white;
@@ -134,6 +135,18 @@ namespace Lingmu.UI
             var f = Rules.Battle.Active(b, "foe");
             log.text = b.ambush ? $"你悄悄靠近了野生{f.name}！趁它没防备，先出一招吧" : $"野生的{f.name}（Lv.{f.level}）蹦出来了！选个技能吧";
             Refresh(); StartCoroutine(Enter(me, -520)); StartCoroutine(Enter(foe, 520)); UiMotion.PopIn(actions);
+        }
+        // the 「乘风」 battle (GaleView) ends with the same summary card, over its own arena instead of the painted meadow
+        public void ShowOutcome(GameSession g, BattleState battle, Action after)
+        {
+            session = g; b = battle; playing = false; gameObject.SetActive(true); StopAllCoroutines();
+            Remove(ref result); Remove(ref sub); Scenery(false); outcomeAfter = after;
+            transform.SetAsLastSibling(); ShowResult();
+        }
+        void Scenery(bool on)
+        {
+            sky.enabled = on; if (backdrop) backdrop.enabled = on;
+            me.root.gameObject.SetActive(on); foe.root.gameObject.SetActive(on);
         }
         void Refresh()
         {
@@ -412,7 +425,10 @@ namespace Lingmu.UI
                     $"{summary.caught.name} 去家园等你了", FsSub, Ink, true, TextAlignmentOptions.Left).Pad(98, 0, 8, 0);
             }
             if (over == "lose") Label(Row(70), "野生宠物跑开了。回家让伙伴们休息一下吧", FsSub, Ink).rectTransform.Fill();
-            Button(result, "继续", Yellow, WoodDark, FsBody, () => { gameObject.SetActive(false); Closed?.Invoke(); })
+            Button(result, "继续", Yellow, WoodDark, FsBody, () =>
+            {
+                gameObject.SetActive(false); var after = outcomeAfter; outcomeAfter = null; after?.Invoke(); Closed?.Invoke();
+            })
                 .Dock(.5f, 0, .5f, 0, 0, 30, 288, 82);
         }
     }

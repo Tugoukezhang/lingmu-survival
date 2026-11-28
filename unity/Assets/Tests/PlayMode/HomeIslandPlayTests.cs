@@ -22,18 +22,21 @@ public class HomeIslandPlayTests
 {
     const string ShotDir = @"D:\ClaudeTools\unity";
     string saveDir;
+    bool galeWas;   // the battle choice lives in PlayerPrefs, shared with the play copy's editor: put it back after each test
 
     [SetUp] public void UseTempSave()
     {
         saveDir = Path.Combine(Path.GetTempPath(), "lingmu-playtest-" + System.Guid.NewGuid().ToString("N"));
         GameSession.SaveDirOverride = saveDir;
         GameSession.ForgetState();
+        galeWas = Prefs.GaleBattle;
     }
 
     [TearDown] public void Clean()
     {
         GameSession.SaveDirOverride = null;
         GameSession.ForgetState();
+        Prefs.GaleBattle = galeWas;
         try { Directory.Delete(saveDir, true); } catch { }
     }
 
@@ -307,6 +310,7 @@ public class HomeIslandPlayTests
 
     [UnityTest] public IEnumerator 远征岛_采集_对战_夜晚_回家()
     {
+        Prefs.GaleBattle = false;   // the turn-based battle, kept as the control (docs/23); 远征岛_乘风对战 plays the new one
         var st = SaveRules.NewGameState(starter: "fox");
         st.day = 5;   // no new-player protection; groups of 2
         Travel.Depart(st, "new");
@@ -383,6 +387,56 @@ public class HomeIslandPlayTests
         Assert.AreEqual("home", GameSession.I.S.player.area, "坐飞艇回到家园");
     }
 
+    // 「乘风」 (docs/23 phase 1): the arena over the cloud sea, the aiming line, shots that calm the wild pet, the circle that
+    // takes it home, the same summary card, and the camera and the island back as they were
+    [UnityTest] public IEnumerator 远征岛_乘风对战()
+    {
+        Prefs.GaleBattle = true;
+        var st = SaveRules.NewGameState(starter: "fox");
+        st.day = 5;
+        Travel.Depart(st, "new");
+        GameSession.UseState(st);
+        yield return Load("Expedition");
+        var s = GameSession.I; var ex = (ExpeditionArea)s.Area;
+        foreach (var w in Object.FindObjectsByType<WildPet>(FindObjectsSortMode.None)) w.cooldown = Time.time + 999;
+        var wild = Object.FindObjectsByType<WildPet>(FindObjectsSortMode.None).First();
+        var camAt = Camera.main.transform.position;
+        int pets = s.S.pets.Count;
+        Assert.IsTrue(ex.Encounter(wild, false), "碰到野生宠物：开始对战");
+        yield return new WaitForSeconds(0.6f);
+        var gale = Object.FindAnyObjectByType<GaleView>();
+        Assert.IsNotNull(gale, "乘风对战界面");
+        Assert.AreEqual("aim", gale.Phase, "轮到我瞄准");
+        Assert.IsNotNull(GameObject.Find("gale arena"), "云海上的小擂台");
+        Assert.IsTrue(s.Clock.Paused, "对战中时间暂停");
+        var g = gale.State;
+        gale.Aim((g.Foe.body.p - g.me.p).Rotate(0.3f), 0.8f); yield return null;
+        Assert.IsTrue(Object.FindObjectsByType<Renderer>(FindObjectsSortMode.None).Count(r => r.name == "dot" && r.gameObject.activeInHierarchy) > 5, "瞄准虚线");
+        Shot("gale_aim");
+        int shots = 0; bool shotHit = false;
+        for (int i = 0; i < 200 && gale.Phase != "circle" && s.Battle != null && shots < 14; i++)
+        {
+            if (gale.Phase == "aim")
+            {
+                gale.Fire(g.Foe.body.p - g.me.p, 1); shots++;
+                if (!shotHit) { shotHit = true; yield return new WaitForSeconds(0.32f); Shot("gale_hit"); }
+            }
+            yield return new WaitForSeconds(0.25f);
+        }
+        Assert.AreEqual("circle", gale.Phase, $"弹了 {shots} 下：安心满了（{g.Foe.calm}），结果 {g.b.over}");
+        yield return new WaitForSeconds(0.5f);
+        Shot("gale_calm");
+        Assert.IsTrue(gale.TryCircle(gale.CircleAroundFoe()), "画圈带回家");
+        yield return new WaitForSeconds(2.2f);
+        Shot("gale_result");
+        Assert.IsNull(s.Battle, "对战结束");
+        Assert.AreEqual(pets + 1, s.S.pets.Count, "多了一只伙伴");
+        Click("继续"); yield return null; yield return null;
+        Assert.IsNull(GameObject.Find("gale arena"), "擂台收起来了");
+        Assert.IsFalse(s.Clock.Paused, "对战结束后时间继续");
+        Assert.Less((Camera.main.transform.position - camAt).magnitude, 3f, "镜头回到主角身边");
+    }
+
     [UnityTest] public IEnumerator 小镇与小屋()
     {
         var st = SaveRules.NewGameState(starter: "fox");
@@ -427,6 +481,14 @@ public class HomeIslandPlayTests
         ui.Close();
         ui.Open("shop"); yield return null; Shot("shop"); ui.Close();
         s.GoTo("home"); yield return WaitArea("home");
+        {
+            // 11-28 owner: "从吊桥返回家的时候会卡死没办法往前走" - the hero must stand on free ground and be able to step away
+            var hs = GameSession.I; var mover = hs.player.GetComponent<Lingmu.Player.PlayerMover>();
+            var at = hs.player.position;
+            Assert.IsTrue(mover.map.FootFits(at), $"过桥回家：落脚点 {at} 在能走的地方");
+            int free = new[] { Vector3.right, Vector3.left, Vector3.forward, Vector3.back }.Count(d => mover.map.FootFits(at + d * .3f));
+            Assert.GreaterOrEqual(free, 2, $"过桥回家：落脚点 {at} 至少两个方向能走");
+        }
         GameSession.I.GoTo("house"); yield return WaitArea("house");
         s = GameSession.I;
         var room = (HouseArea)s.Area;

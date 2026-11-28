@@ -68,6 +68,9 @@ Shader "Lingmu/Grass"
                 float _Billboard, _Strip, _Gust, _Bury;
                 half _GustSheen;
             CBUFFER_END
+            // global wind (World/WindField.cs): xy = direction across the ground (world x, z), z = a steady lean along it (m),
+            // w = gust strength multiplier. Unset (zero) = the island's usual wind.
+            float4 _LingmuWind;
 
             struct Attributes
             {
@@ -112,12 +115,14 @@ Shader "Lingmu/Grass"
                 float sway = sin(t + phase) * 0.7 + sin(t * 2.31 + phase * 1.7) * 0.3;
                 ws.xz += float2(sway, sway * 0.45) * _Wind * h * h;
                 // broad gusts rolling across the island along the wind
-                float2 windDir = float2(0.912, 0.41);
+                float2 windDir = float2(0.912, 0.41); float lean = 0, boost = 1;
+                if (dot(_LingmuWind.xy, _LingmuWind.xy) > 0.01) { windDir = normalize(_LingmuWind.xy); lean = _LingmuWind.z; boost = max(_LingmuWind.w, 0); }
                 float wave = sin(dot(origin.xz, windDir) * 0.42 - _Time.y * 1.25) * 0.5 + 0.5;
                 float wave2 = sin(dot(origin.xz, float2(-0.37, 0.93)) * 0.23 - _Time.y * 0.55) * 0.5 + 0.5;
                 float gust = wave * wave * wave * (0.55 + 0.45 * wave2);
-                ws.xz += windDir * (_Gust * gust * h * h);
-                ws.y -= _Gust * gust * h * h * 0.3;
+                float bendBy = _Gust * boost * gust + lean;
+                ws.xz += windDir * (bendBy * h * h);
+                ws.y -= bendBy * h * h * 0.3;
                 o.positionWS = ws;
                 o.positionCS = TransformWorldToHClip(ws);
                 float2 uv = TRANSFORM_TEX(v.uv, _BaseMap);

@@ -41,7 +41,10 @@ namespace Lingmu.World
             ["starbear"] = (.704f, 2.361f),
             ["human"] = (.49f, 1.33f),     // the human forms use the same kind of clips as the hero (PlayerMover walkRef / runRef)
         };
-        public const float MaxPlayback = 2.2f;
+        // 11-28 owner: pets "步频过快，像开了 2 倍速". Following the hero (2.4 m/s) the short-stride runs played at up to 2.2x;
+        // cap them like the hero (GameSession.SwapHero: 1.35x) and accept a little foot slide until the long-stride runs
+        // (Antigravity, ground >= 4.5 H/s) are in.
+        public const float MaxPlayback = 1.35f;
 
         // Speed parameter (Move blend tree: idle 0, walk 1, run 2) and playback rate for a pet h metres tall moving at v m/s.
         public static (float param, float rate) Stride(string rig, float v, float h)

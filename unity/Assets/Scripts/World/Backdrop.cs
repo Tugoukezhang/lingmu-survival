@@ -11,6 +11,9 @@ namespace Lingmu.World
         public float seaHeight = -9f, islandRadius = 22f;
         public int seed = 3;
         public IslandWalkMap outline;
+        // 「乘风」 battle (UI/GaleView): no cloud or painted card inside this sphere (xyz centre, w radius), so none cuts
+        // through the arena floating out over the cloud sea. Null = everything shows.
+        public static Vector4? KeepClear;
 
         class Cloud
         {
@@ -335,6 +338,7 @@ namespace Lingmu.World
                 var ink = c.ink * (c.sky ? Color.Lerp(Color.white, tint, .87f) : tint);
                 ink.a *= c.opacity * (c.shore ? .89f + .11f * Mathf.Sin(t * .42f + c.phase) : 1);
                 if (!c.sky && cam) ink.a *= E(c.width * .33f, c.width * .94f, range);
+                if (KeepClear is Vector4 kc && (p - (Vector3)kc).sqrMagnitude < kc.w * kc.w) ink.a = 0;
                 c.r.enabled = ink.a > .009f;
                 if (!c.r.enabled) continue;
                 block.Clear(); block.SetColor(Base, ink); if (c.hasHaze) block.SetFloat(Haze, c.haze);
