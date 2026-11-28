@@ -30,10 +30,10 @@ meshes = [o for o in bpy.data.objects if o.type == 'MESH' and any(m.type == 'ARM
 
 
 def smoothstep(edge0, edge1, x):
-    if edge1 < edge0:
+    if np.ndim(edge0) == 0 and np.ndim(edge1) == 0 and edge1 < edge0:
         t = np.clip((edge0 - x) / max(edge0 - edge1, 1e-8), 0.0, 1.0)
     else:
-        t = np.clip((x - edge0) / max(edge1 - edge0, 1e-8), 0.0, 1.0)
+        t = np.clip((x - edge0) / np.maximum(edge1 - edge0, 1e-8), 0.0, 1.0)
     return t * t * (3.0 - 2.0 * t)
 
 
@@ -47,6 +47,7 @@ def reskin_shark(m_obj):
     co = co.reshape(-1, 3)
     mw_np = np.array(mw, dtype=np.float64)
     co = co @ mw_np[:3, :3].T + mw_np[:3, 3]
+    H = max(float(co[:, 2].max() - co[:, 2].min()), 1e-5)
 
     edges_arr = np.empty(len(me.edges) * 2, dtype=np.int64)
     me.edges.foreach_get('vertices', edges_arr)
@@ -91,11 +92,19 @@ def reskin_shark(m_obj):
         if cz_mean > 0.52:
             W[idx, b_idx['Head']] = 1.0
         elif cz_mean > 0.425:
-            t_nk = smoothstep(0.455, 0.485, pts_c[:, 2]) * smoothstep(-0.08, +0.06, pts_c[:, 1]) * 0.25
-            W[idx, b_idx['UpperChest']] = 1.0 - t_nk
+            # Sailor collar (comp 1) & knot (comp 6): UpperChest + gentle Neck/Chest/Shoulder rim blends
+            r_c = np.hypot(pts_c[:, 0], pts_c[:, 1] + 0.015)
+            t_nk = smoothstep(0.445, 0.485, pts_c[:, 2]) * (1.0 - smoothstep(0.13, 0.19, r_c)) * 0.25
+            t_sh = smoothstep(0.155, 0.235, np.abs(pts_c[:, 0])) * 0.22
+            t_ch = smoothstep(0.445, 0.405, pts_c[:, 2]) * 0.18
             W[idx, b_idx['Neck']] = t_nk
+            for k in range(len(idx)):
+                bn_sh = 'Left_Shoulder' if pts_c[k, 0] >= 0 else 'Right_Shoulder'
+                W[idx[k], b_idx[bn_sh]] = t_sh[k]
+            W[idx, b_idx['Chest']] = t_ch
+            W[idx, b_idx['UpperChest']] = np.maximum(0.05, 1.0 - t_nk - t_sh - t_ch)
         else:
-            t_uc = smoothstep(0.32, 0.41, pts_c[:, 2])
+            t_uc = smoothstep(0.285, 0.415, pts_c[:, 2])
             W[idx, b_idx['Chest']] = 1.0 - t_uc
             W[idx, b_idx['UpperChest']] = t_uc
 
@@ -103,81 +112,92 @@ def reskin_shark(m_obj):
     pts0 = co[idx0]
     x, y, z = pts0[:, 0], pts0[:, 1], pts0[:, 2]
 
-    r_col = np.hypot(x, y + 0.02)
-    head_mask = smoothstep(0.440, 0.520, z) * np.maximum(
-        smoothstep(-0.07, -0.14, y),
-        smoothstep(0.495, 0.560, z),
-    )
-    nk_zone = smoothstep(0.400, 0.455, z) * (1.0 - smoothstep(0.480, 0.535, z)) * (1.0 - smoothstep(0.14, 0.24, r_col))
+    # Head/Neck/Torso clean continuous separation (gentle transition >=0.07H so look_around/sit/swim don't shear)
+    jaw_shift = 0.045 * smoothstep(-0.02, -0.16, y)
+    head_mask = smoothstep(0.435, 0.560, z + jaw_shift)
+    nk_zone = smoothstep(0.390, 0.455, z) * (1.0 - smoothstep(0.495, 0.575, z)) * 0.45
 
-    w_hip = 1.0 - smoothstep(0.10, 0.20, z)
-    w_sp = smoothstep(0.10, 0.19, z) * (1.0 - smoothstep(0.20, 0.30, z))
-    w_ch = smoothstep(0.18, 0.27, z) * (1.0 - smoothstep(0.26, 0.41, z))
-    w_uc = smoothstep(0.25, 0.40, z) * (1.0 - smoothstep(0.41, 0.50, z))
-    w_nk = nk_zone
-    w_hd = head_mask
+    # Wide multi-bone torso gradients (breaks single-bone binding while keeping waist >= 0.07 H & swim <= 1.78)
+    w_hip = 1.0 - smoothstep(0.095, 0.250, z)
+    w_sp = smoothstep(0.085, 0.195, z) * (1.0 - smoothstep(0.190, 0.325, z))
+    w_ch = smoothstep(0.170, 0.285, z) * (1.0 - smoothstep(0.275, 0.425, z))
+    w_uc = smoothstep(0.265, 0.400, z) * (1.0 - smoothstep(0.450, 0.555, z))
+    raw_sum = w_hip + w_sp + w_ch + w_uc + nk_zone + head_mask
+    # Fallback safety: never allow zero weight anywhere on comp 0
+    head_mask = np.where(raw_sum < 1e-6, np.where(z > 0.49, 1.0, 0.0), head_mask)
+    w_uc = np.where(raw_sum < 1e-6, np.where(z <= 0.49, 1.0, 0.0), w_uc)
+    tsum = np.maximum(w_hip + w_sp + w_ch + w_uc + nk_zone + head_mask, 1e-8)
+    W[idx0, b_idx['Hips']] = w_hip / tsum
+    W[idx0, b_idx['Spine']] = w_sp / tsum
+    W[idx0, b_idx['Chest']] = w_ch / tsum
+    W[idx0, b_idx['UpperChest']] = w_uc / tsum
+    W[idx0, b_idx['Neck']] = nk_zone / tsum
+    W[idx0, b_idx['Head']] = head_mask / tsum
 
-    tsum = np.maximum(w_hip + w_sp + w_ch + w_uc + w_nk + w_hd, 1e-8)
-    w_hip /= tsum; w_sp /= tsum; w_ch /= tsum; w_uc /= tsum; w_nk /= tsum; w_hd /= tsum
-
-    W[idx0, b_idx['Hips']] = w_hip
-    W[idx0, b_idx['Spine']] = w_sp
-    W[idx0, b_idx['Chest']] = w_ch
-    W[idx0, b_idx['UpperChest']] = w_uc
-    W[idx0, b_idx['Neck']] = w_nk
-    W[idx0, b_idx['Head']] = w_hd
-
+    # Arms: UpperChest -> Shoulder -> UpperArm -> LowerArm -> Hand
+    # Exclude shark head-hood/cheek (z>=0.492) while giving outer arm/hand (px>0.28, z<0.492) 100% arm_blend
     for is_left in (True, False):
         side = 1.0 if is_left else -1.0
-        px = x * side
         pfx = 'Left_' if is_left else 'Right_'
-        arm_mask = (px > 0.145) & (z > 0.340) & (z < 0.495) & (y > -0.145) & (y < 0.110)
+        ua_b = arm.data.bones[pfx + 'UpperArm']
+        la_b = arm.data.bones[pfx + 'LowerArm']
+        sh_pos = np.array(arm.matrix_world @ ua_b.head_local, dtype=np.float64)
+        el_pos = np.array(arm.matrix_world @ la_b.head_local, dtype=np.float64)
+        el_ax = np.array(((arm.matrix_world @ la_b.tail_local) - (arm.matrix_world @ ua_b.head_local)).normalized(), dtype=np.float64)
+
+        r_sh_yz = np.hypot(pts0[:, 1] - sh_pos[1], pts0[:, 2] - sh_pos[2])
+        d_el = (pts0 - el_pos) @ el_ax
+
+        px = x * side
+        arm_mask = (px > 0.095) & (z > 0.285) & (z < 0.492)
         if not arm_mask.any():
             continue
         rows = np.where(arm_mask)[0]
-        apx, az, ay = px[rows], z[rows], y[rows]
+        rsyz = r_sh_yz[rows]; de = d_el[rows]; apx = px[rows]; az = z[rows]
 
-        # P04_shark's widest rib/belly flank reaches |x|=0.255 up to z=0.352; the real arm protrudes for |x|>=0.255, z in [0.35..0.47].
-        # Keep rib flank (z < 0.352 & |x| < 0.258) purely torso, and transition Chest/UpperChest -> Shoulder -> UpperArm smoothly.
-        x_arm = smoothstep(0.155, 0.255, apx)
-        z_arm = smoothstep(0.345, 0.382, az) * smoothstep(0.492, 0.452, az)
-        y_arm = smoothstep(-0.140, -0.090, ay) * smoothstep(0.105, 0.055, ay)
-        arm_blend = x_arm * z_arm * y_arm
-        arm_blend = np.where((apx > 0.258) & (az > 0.355) & (az < 0.470), 1.0, arm_blend)
+        z_top = 1.0 - (1.0 - smoothstep(0.490, 0.445, az)) * (1.0 - smoothstep(0.225, 0.278, apx))
+        z_bot = smoothstep(0.295, 0.355, az)
+        r_arm = np.maximum(smoothstep(0.145 * H, 0.085 * H, rsyz), smoothstep(0.240, 0.285, apx))
+        arm_blend = smoothstep(0.105, 0.195, apx) * r_arm * z_top * z_bot
 
-        w_sh = smoothstep(0.140, 0.185, apx) * (1.0 - smoothstep(0.225, 0.285, apx))
-        w_ua = smoothstep(0.220, 0.280, apx) * (1.0 - smoothstep(0.290, 0.350, apx))
-        w_la = smoothstep(0.285, 0.335, apx) * (1.0 - smoothstep(0.350, 0.400, apx))
-        w_ha = smoothstep(0.345, 0.395, apx)
+        # UpperArm stays inside core arm sleeve; LowerArm spans [-0.015H, +0.075H] (>=0.055H trans_width, decoupled from Shoulder)
+        ua_sleeve = np.maximum(smoothstep(0.105 * H, 0.062 * H, rsyz) * smoothstep(0.460, 0.422, az), smoothstep(0.225, 0.278, apx))
+        w_sh = smoothstep(0.095, 0.140, apx) * (1.0 - smoothstep(0.180, 0.315, apx) * ua_sleeve)
+        w_ua = smoothstep(0.130, 0.245, apx) * ua_sleeve * (1.0 - smoothstep(-0.015 * H, +0.075 * H, de))
+        w_la = smoothstep(-0.015 * H, +0.075 * H, de) * (1.0 - smoothstep(0.340, 0.425, apx))
+        w_ha = smoothstep(0.340, 0.425, apx)
         asum = np.maximum(w_sh + w_ua + w_la + w_ha, 1e-8)
-        w_sh /= asum; w_ua /= asum; w_la /= asum; w_ha /= asum
 
         g_rows = idx0[rows]
         W[g_rows] *= (1.0 - arm_blend[:, None])
-        W[g_rows, b_idx[pfx + 'Shoulder']] += arm_blend * w_sh
-        W[g_rows, b_idx[pfx + 'UpperArm']] += arm_blend * w_ua
-        W[g_rows, b_idx[pfx + 'LowerArm']] += arm_blend * w_la
-        W[g_rows, b_idx[pfx + 'Hand']] += arm_blend * w_ha
+        W[g_rows, b_idx[pfx + 'Shoulder']] += arm_blend * (w_sh / asum)
+        W[g_rows, b_idx[pfx + 'UpperArm']] += arm_blend * (w_ua / asum)
+        W[g_rows, b_idx[pfx + 'LowerArm']] += arm_blend * (w_la / asum)
+        W[g_rows, b_idx[pfx + 'Hand']] += arm_blend * (w_ha / asum)
 
+    # Legs: Shark knee is at z=0.0566, ankle at z=0.0176 (y=-0.01); tilt cuts upward ONLY on outer foot/toes (lpx>0.06), not crotch belly
     for is_left in (True, False):
         side = 1.0 if is_left else -1.0
-        px = x * side
         pfx = 'Left_' if is_left else 'Right_'
-        leg_mask = (px > 0.012) & (z < 0.160) & (y > -0.175) & (y < 0.115)
+
+        px = x * side
+        leg_mask = (px > 0.005) & (z < 0.235) & (y > -0.220) & (y < 0.160)
         if not leg_mask.any():
             continue
         rows = np.where(leg_mask)[0]
-        lpx, lpy, lpz = px[rows], y[rows], z[rows]
+        lpx = px[rows]; lpy = y[rows]; lpz = z[rows]
 
-        x_in = np.where(lpz < 0.085, smoothstep(0.012, 0.035, lpx), smoothstep(0.022, 0.085, lpx))
-        y_in = np.where(lpz < 0.080, 1.0, smoothstep(0.115, 0.060, lpy))
-        leg_blend = (1.0 - smoothstep(0.085, 0.155, lpz)) * x_in * y_in
-        leg_blend = np.where(lpz < 0.080, x_in, leg_blend)
+        x_in = np.where(lpz < 0.085, smoothstep(0.008, 0.052, lpx), smoothstep(0.012, 0.105, lpx))
+        y_in = np.where(lpz < 0.075, 1.0, smoothstep(0.145, 0.045, lpy))
+        leg_blend = (1.0 - smoothstep(0.045, 0.195, lpz)) * x_in * y_in
+        leg_blend = np.maximum(leg_blend, (1.0 - smoothstep(0.040, 0.072, lpz)) * smoothstep(0.010, 0.038, lpx))
 
-        w_ul = smoothstep(0.040, 0.105, lpz)
-        w_ll = smoothstep(0.015, 0.050, lpz) * (1.0 - smoothstep(0.052, 0.095, lpz))
-        w_ft = (1.0 - smoothstep(0.015, 0.048, lpz))
-        w_to = (1.0 - smoothstep(0.010, 0.028, lpz)) * smoothstep(-0.085, -0.125, lpy)
+        foot_fwd = np.maximum(0.0, -0.055 - lpy) * smoothstep(0.055, 0.105, lpx)
+        lpz_toe = lpz - 0.28 * foot_fwd
+        w_ul = smoothstep(0.025, 0.101, lpz - 0.18 * foot_fwd)
+        w_ll = smoothstep(0.014, 0.052, lpz_toe) * (1.0 - smoothstep(0.025, 0.101, lpz - 0.18 * foot_fwd))
+        w_ft = 1.0 - smoothstep(0.014, 0.052, lpz_toe)
+        w_to = (1.0 - smoothstep(0.008, 0.024, lpz)) * smoothstep(-0.085, -0.125, lpy)
         w_ft_eff = w_ft + 0.55 * w_to
         w_to_eff = 0.45 * w_to
         lsum = np.maximum(w_ul + w_ll + w_ft_eff + w_to_eff, 1e-8)
@@ -193,13 +213,13 @@ def reskin_shark(m_obj):
 
     is_comp0 = np.zeros(n_verts, dtype=bool)
     is_comp0[idx0] = True
-    for p_idx in range(18):
+    for p_idx in range(10):
         W_next = W.copy()
         for i in range(n_verts):
             if not is_comp0[i]:
                 continue
             cx, cy, cz = co[i]
-            if (p_idx >= 5 and cz < 0.045) or (p_idx >= 5 and abs(cx) > 0.260 and 0.355 < cz < 0.470) or (cz > 0.51 and (cy < -0.12 or cz > 0.55)):
+            if (p_idx >= 3 and cz < 0.038) or abs(cx) > 0.39 or (cz > 0.488 and abs(cx) > 0.22) or cz > 0.555:
                 continue
             nbs = adj[i]
             if not nbs:
@@ -210,9 +230,8 @@ def reskin_shark(m_obj):
                 acc += ew * W[j]
                 wt_sum += ew
             if wt_sum > 0:
-                W_next[i] = 0.50 * W[i] + 0.50 * (acc / wt_sum)
-        W = W_next
-        W /= np.maximum(W.sum(axis=1, keepdims=True), 1e-8)
+                W_next[i] = 0.70 * W[i] + 0.30 * (acc / wt_sum)
+        W = W_next / np.maximum(W_next.sum(axis=1, keepdims=True), 1e-8)
 
     W[W < 0.005] = 0.0
     for i in range(n_verts):

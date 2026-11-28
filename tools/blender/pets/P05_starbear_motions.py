@@ -30,10 +30,10 @@ meshes = [o for o in bpy.data.objects if o.type == 'MESH' and any(m.type == 'ARM
 
 
 def smoothstep(edge0, edge1, x):
-    if edge1 < edge0:
+    if np.ndim(edge0) == 0 and np.ndim(edge1) == 0 and edge1 < edge0:
         t = np.clip((edge0 - x) / max(edge0 - edge1, 1e-8), 0.0, 1.0)
     else:
-        t = np.clip((x - edge0) / max(edge1 - edge0, 1e-8), 0.0, 1.0)
+        t = np.clip((x - edge0) / np.maximum(edge1 - edge0, 1e-8), 0.0, 1.0)
     return t * t * (3.0 - 2.0 * t)
 
 
@@ -47,6 +47,7 @@ def reskin_starbear(m_obj):
     co = co.reshape(-1, 3)
     mw_np = np.array(mw, dtype=np.float64)
     co = co @ mw_np[:3, :3].T + mw_np[:3, 3]
+    H = max(float(co[:, 2].max() - co[:, 2].min()), 1e-5)
 
     edges_arr = np.empty(len(me.edges) * 2, dtype=np.int64)
     me.edges.foreach_get('vertices', edges_arr)
@@ -84,21 +85,85 @@ def reskin_starbear(m_obj):
 
     W = np.zeros((n_verts, n_bones), dtype=np.float64)
 
-    def assign_torso_weights(rows, pts_sub):
-        pz = pts_sub[:, 2]
-        wh = 1.0 - smoothstep(0.20, 0.29, pz)
-        ws = smoothstep(0.20, 0.28, pz) * (1.0 - smoothstep(0.27, 0.39, pz))
-        wc = smoothstep(0.27, 0.39, pz) * (1.0 - smoothstep(0.38, 0.47, pz))
-        wu = smoothstep(0.38, 0.46, pz)
+    def torso_weights_for_z(pz):
+        wh = 1.0 - smoothstep(0.185, 0.295, pz)
+        ws = smoothstep(0.185, 0.285, pz) * (1.0 - smoothstep(0.265, 0.395, pz))
+        wc = smoothstep(0.265, 0.395, pz) * (1.0 - smoothstep(0.370, 0.475, pz))
+        wu = smoothstep(0.370, 0.465, pz)
         s = np.maximum(wh + ws + wc + wu, 1e-8)
-        W[rows, b_idx['Hips']] = wh / s
-        W[rows, b_idx['Spine']] = ws / s
-        W[rows, b_idx['Chest']] = wc / s
-        W[rows, b_idx['UpperChest']] = wu / s
+        return wh / s, ws / s, wc / s, wu / s
 
     smooth_mask = np.zeros(n_verts, dtype=bool)
+    # comp 0 is Head shell (3369 verts); comp 1 is Torso+Legs (2152 verts)
+    idx_torso = np.array(comps[1], dtype=np.int64)
+    pts_torso = co[idx_torso]
+    wh, ws, wc, wu = torso_weights_for_z(pts_torso[:, 2])
+    W[idx_torso, b_idx['Hips']] = wh
+    W[idx_torso, b_idx['Spine']] = ws
+    W[idx_torso, b_idx['Chest']] = wc
+    W[idx_torso, b_idx['UpperChest']] = wu
+    W_torso_only = W[idx_torso].copy()
 
-    for ci in comps:
+    x, y, z = pts_torso[:, 0], pts_torso[:, 1], pts_torso[:, 2]
+    for is_left in (True, False):
+        side = 1.0 if is_left else -1.0
+        pfx = 'Left_' if is_left else 'Right_'
+        ul_b = arm.data.bones[pfx + 'UpperLeg']
+        ll_b = arm.data.bones[pfx + 'LowerLeg']
+        kn_pos = arm.matrix_world @ ll_b.head_local
+        kn_ax = np.array(((arm.matrix_world @ ll_b.tail_local) - (arm.matrix_world @ ul_b.head_local)).normalized(), dtype=np.float64)
+        d_kn = (pts_torso - np.array(kn_pos, dtype=np.float64)) @ kn_ax
+
+        px = x * side
+        leg_mask = (px > 0.005) & (z < 0.255)
+        if not leg_mask.any():
+            continue
+        rows = np.where(leg_mask)[0]
+        dk = d_kn[rows]; lpx = px[rows]; lpy = y[rows]; lpz = z[rows]
+
+        x_in = np.where(lpz < 0.105, smoothstep(0.002, 0.016, lpx),
+                        np.where(lpz < 0.155, smoothstep(0.010, 0.036, lpx), smoothstep(0.018, 0.085, lpx)))
+        leg_blend = (1.0 - smoothstep(0.122, 0.235, lpz)) * x_in
+        leg_blend = np.maximum(leg_blend, (1.0 - smoothstep(0.110, 0.145, lpz)) * smoothstep(0.003, 0.020, lpx))
+
+        w_ul = smoothstep(0.078, 0.164, lpz)
+        w_ll = smoothstep(0.045, 0.102, lpz) * (1.0 - smoothstep(0.078, 0.164, lpz))
+        w_ft = (1.0 - smoothstep(0.045, 0.100, lpz)) * smoothstep(-0.085, -0.035, lpy)
+        w_to = (1.0 - smoothstep(0.025, 0.055, lpz)) * smoothstep(-0.035, -0.085, lpy)
+        w_ft_eff = w_ft + 0.65 * w_to
+        w_to_eff = 0.35 * w_to
+        ls = np.maximum(w_ul + w_ll + w_ft_eff + w_to_eff, 1e-8)
+
+        g_rows = idx_torso[rows]
+        W[g_rows] *= (1.0 - leg_blend[:, None])
+        W[g_rows, b_idx[pfx + 'UpperLeg']] += leg_blend * (w_ul / ls)
+        W[g_rows, b_idx[pfx + 'LowerLeg']] += leg_blend * (w_ll / ls)
+        W[g_rows, b_idx[pfx + 'Foot']] += leg_blend * (w_ft_eff / ls)
+        W[g_rows, b_idx[pfx + 'Toes']] += leg_blend * (w_to_eff / ls)
+    smooth_mask[idx_torso] = True
+
+    W_tmp = W.copy()
+    for p_idx in range(10):
+        W_next = W_tmp.copy()
+        for i in idx_torso:
+            if p_idx >= 4 and co[i, 2] < 0.045:
+                continue
+            nbs = adj[i]
+            if not nbs:
+                continue
+            acc = np.zeros(n_bones, dtype=np.float64)
+            ws_ = 0.0
+            for j, ew in nbs:
+                acc += ew * W_tmp[j]
+                ws_ += ew
+            if ws_ > 0:
+                W_next[i] = 0.65 * W_tmp[i] + 0.35 * (acc / ws_)
+        W_tmp = W_next / np.maximum(W_next.sum(axis=1, keepdims=True), 1e-8)
+    W[idx_torso] = W_tmp[idx_torso]
+
+    for ci_idx, ci in enumerate(comps):
+        if ci_idx == 1:
+            continue
         idx = np.array(ci, dtype=np.int64)
         pts_c = co[idx]
         n_c = len(ci)
@@ -106,23 +171,31 @@ def reskin_starbear(m_obj):
         cz_m = float(pts_c[:, 2].mean())
         cz_min, cz_max = float(pts_c[:, 2].min()), float(pts_c[:, 2].max())
 
-        if n_c == 9 or cz_min > 0.535:
-            if n_c > 1000:
-                t_nk = (1.0 - smoothstep(0.49, 0.555, pts_c[:, 2])) * (1.0 - smoothstep(0.08, 0.15, np.hypot(pts_c[:, 0], pts_c[:, 1])))
-                W[idx, b_idx['Head']] = 1.0 - t_nk
-                W[idx, b_idx['Neck']] = t_nk
-                smooth_mask[idx] = True
-            else:
-                W[idx, b_idx['Head']] = 1.0
+        if ci_idx == 0:
+            # Head shell (comp 0): fix UpperChest leak -> Head + smooth Neck transition at neck socket
+            r_c = np.hypot(pts_c[:, 0], pts_c[:, 1] - 0.015)
+            t_nk = (1.0 - smoothstep(0.505, 0.640, pts_c[:, 2])) * (1.0 - smoothstep(0.11, 0.23, r_c)) * 0.42
+            W[idx, b_idx['Neck']] = t_nk
+            W[idx, b_idx['Head']] = 1.0 - t_nk
+            smooth_mask[idx] = True
+        elif n_c == 9 or cz_min > 0.535:
+            # Hat, ears, hair, eyes, hat/eye stars
+            W[idx, b_idx['Head']] = 1.0
         elif 400 <= n_c <= 550 and abs(cx_m) > 0.16 and 0.38 < cz_m < 0.50:
             is_left = cx_m > 0
             side = 1.0 if is_left else -1.0
             pfx = 'Left_' if is_left else 'Right_'
+            ua_b = arm.data.bones[pfx + 'UpperArm']
+            la_b = arm.data.bones[pfx + 'LowerArm']
+            el_pos = arm.matrix_world @ la_b.head_local
+            el_ax = np.array(((arm.matrix_world @ la_b.tail_local) - (arm.matrix_world @ ua_b.head_local)).normalized(), dtype=np.float64)
+            de = (pts_c - np.array(el_pos, dtype=np.float64)) @ el_ax
             apx = pts_c[:, 0] * side
-            w_sh = smoothstep(0.060, 0.100, apx) * (1.0 - smoothstep(0.110, 0.205, apx))
-            w_ua = smoothstep(0.105, 0.195, apx) * (1.0 - smoothstep(0.195, 0.275, apx))
-            w_la = smoothstep(0.190, 0.265, apx) * (1.0 - smoothstep(0.255, 0.335, apx))
-            w_ha = smoothstep(0.255, 0.335, apx)
+
+            w_sh = smoothstep(0.056, 0.095, apx) * (1.0 - smoothstep(0.105, 0.215, apx))
+            w_ua = smoothstep(0.100, 0.215, apx) * (1.0 - smoothstep(-0.006 * H, +0.078 * H, de))
+            w_la = smoothstep(-0.006 * H, +0.078 * H, de) * (1.0 - smoothstep(0.268, 0.350, apx))
+            w_ha = smoothstep(0.268, 0.350, apx)
             s = np.maximum(w_sh + w_ua + w_la + w_ha, 1e-8)
             W[idx, b_idx[pfx + 'Shoulder']] = w_sh / s
             W[idx, b_idx[pfx + 'UpperArm']] = w_ua / s
@@ -130,74 +203,55 @@ def reskin_starbear(m_obj):
             W[idx, b_idx[pfx + 'Hand']] = w_ha / s
             smooth_mask[idx] = True
         elif cz_max < 0.11:
+            # 6 paw pads follow Foot + Toes
             pfx = 'Left_' if cx_m > 0 else 'Right_'
-            W[idx, b_idx[pfx + 'Foot']] = 0.90
-            W[idx, b_idx[pfx + 'Toes']] = 0.10
+            W[idx, b_idx[pfx + 'Foot']] = 0.85
+            W[idx, b_idx[pfx + 'Toes']] = 0.15
         elif cz_min > 0.42 and cz_max < 0.535 and abs(cx_m) < 0.08:
-            t_nk = smoothstep(0.455, 0.515, pts_c[:, 2]) * 0.45
-            W[idx, b_idx['UpperChest']] = 1.0 - t_nk
+            # Scarf collar ring (comp 5)
+            t_nk = smoothstep(0.425, 0.520, pts_c[:, 2]) * 0.78
+            t_ch = smoothstep(0.465, 0.434, pts_c[:, 2]) * 0.20
             W[idx, b_idx['Neck']] = t_nk
-        elif n_c < 1500:
-            if cz_m >= 0.40:
-                W[idx, b_idx['UpperChest']] = 1.0
-            elif cz_m >= 0.34:
-                W[idx, b_idx['Chest']] = 1.0
-            else:
-                W[idx, b_idx['Spine']] = 1.0
+            W[idx, b_idx['Chest']] = t_ch
+            W[idx, b_idx['UpperChest']] = np.maximum(0.02, 1.0 - t_nk - t_ch)
+        elif n_c <= 115 and cz_max < 0.46:
+            # 7 waist/chest fur tufts + chest scarf tails: smoothly inherit torso weights from nearest torso vertices
+            for vi in idx:
+                dists = np.linalg.norm(pts_torso - co[vi], axis=1)
+                nn = np.argsort(dists)[:4]
+                invd = 1.0 / np.maximum(dists[nn], 1e-4)
+                invd /= invd.sum()
+                W[vi] = (invd[:, None] * W_torso_only[nn]).sum(axis=0)
         else:
-            assign_torso_weights(idx, pts_c)
-            x, y, z = pts_c[:, 0], pts_c[:, 1], pts_c[:, 2]
-            for is_left in (True, False):
-                side = 1.0 if is_left else -1.0
-                px = x * side
-                pfx = 'Left_' if is_left else 'Right_'
-                leg_mask = (px > 0.015) & (z < 0.235)
-                if not leg_mask.any():
-                    continue
-                rows = np.where(leg_mask)[0]
-                lpx, lpy, lpz = px[rows], y[rows], z[rows]
-                x_in = np.where(lpz < 0.150, smoothstep(0.010, 0.036, lpx), smoothstep(0.018, 0.085, lpx))
-                leg_blend = (1.0 - smoothstep(0.140, 0.230, lpz)) * x_in
-                leg_blend = np.where(lpz < 0.135, x_in, leg_blend)
-
-                w_ul = smoothstep(0.095, 0.175, lpz)
-                w_ll = smoothstep(0.045, 0.105, lpz) * (1.0 - smoothstep(0.100, 0.155, lpz))
-                w_ft = (1.0 - smoothstep(0.045, 0.100, lpz)) * smoothstep(-0.085, -0.035, lpy)
-                w_to = (1.0 - smoothstep(0.025, 0.055, lpz)) * smoothstep(-0.035, -0.085, lpy)
-                w_ft_eff = w_ft + 0.65 * w_to
-                w_to_eff = 0.35 * w_to
-                ls = np.maximum(w_ul + w_ll + w_ft_eff + w_to_eff, 1e-8)
-
-                g_rows = idx[rows]
-                W[g_rows] *= (1.0 - leg_blend[:, None])
-                W[g_rows, b_idx[pfx + 'UpperLeg']] += leg_blend * (w_ul / ls)
-                W[g_rows, b_idx[pfx + 'LowerLeg']] += leg_blend * (w_ll / ls)
-                W[g_rows, b_idx[pfx + 'Foot']] += leg_blend * (w_ft_eff / ls)
-                W[g_rows, b_idx[pfx + 'Toes']] += leg_blend * (w_to_eff / ls)
-            smooth_mask[idx] = True
+            # Scarf bows/knots with tiny decorative edges: uniform smooth torso blend at centroid
+            wh_c, ws_c, wc_c, wu_c = torso_weights_for_z(np.array([cz_m]))
+            W[idx, b_idx['Hips']] = wh_c[0]
+            W[idx, b_idx['Spine']] = ws_c[0]
+            W[idx, b_idx['Chest']] = wc_c[0]
+            W[idx, b_idx['UpperChest']] = wu_c[0]
 
     W /= np.maximum(W.sum(axis=1, keepdims=True), 1e-8)
 
-    for p_idx in range(16):
+    torso_set = set(comps[1])
+    for p_idx in range(10):
         W_next = W.copy()
         for i in range(n_verts):
-            if not smooth_mask[i]:
+            if not smooth_mask[i] or i in torso_set:
                 continue
             cx, cy, cz = co[i]
-            if (p_idx >= 5 and cz < 0.045) or (p_idx >= 5 and abs(cx) > 0.32) or cz > 0.56:
+            if abs(cx) > 0.30 or cz > 0.64:
                 continue
             nbs = adj[i]
             if not nbs:
                 continue
             acc = np.zeros(n_bones, dtype=np.float64)
-            wt_sum = 0.0
+            ws_ = 0.0
             for j, ew in nbs:
                 acc += ew * W[j]
-                wt_sum += ew
-            if wt_sum > 0:
-                W_next[i] = 0.50 * W[i] + 0.50 * (acc / wt_sum)
-        W = W_next
-        W /= np.maximum(W.sum(axis=1, keepdims=True), 1e-8)
+                ws_ += ew
+            if ws_ > 0:
+                W_next[i] = 0.65 * W[i] + 0.35 * (acc / ws_)
+        W = W_next / np.maximum(W_next.sum(axis=1, keepdims=True), 1e-8)
 
     W[W < 0.005] = 0.0
     for i in range(n_verts):
