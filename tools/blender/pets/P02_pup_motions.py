@@ -269,8 +269,9 @@ def reskin_pup(arm_obj, mesh_obj):
             # Rear-right tassel -> bone_34 only
             W[idx, b_idx['bone_34']] = 1.0
         elif my > 0.28 and mz < 0.52:
-            # Front flower knot, twin tassels & collar beads -> bone_17 (child of Head_1)
-            W[idx, b_idx['bone_17']] = 1.0
+            # Collar & flower knot (mz>=0.33) -> Head_0; lower chest tassels (mz<0.33) -> Spine_2
+            # Keeps bone_17 hierarchy intact while eliminating bone_17 <-> Head_0 chest clipping
+            W[idx, b_idx['tripo::Head_0' if mz >= 0.33 else 'tripo::Spine_2']] = 1.0
         elif mz >= 0.52:
             # Left/right eye shells -> rigid Head_1 so eyes never squash or drift
             W[idx, b_idx['tripo::Head_1']] = 1.0
@@ -282,22 +283,23 @@ def reskin_pup(arm_obj, mesh_obj):
     pts0 = co[idx0]
     x, y, z = pts0[:, 0], pts0[:, 1], pts0[:, 2]
 
-    # Torso spine chain along Y: Spine_0 (-0.24..-0.10) -> Spine_1 (-0.12..+0.04) -> Spine_2 (0.00..+0.15) -> Head_0 (+0.10..+0.25)
-    # Keep chained so at most 2-3 adjacent bones overlap
+    # Torso spine chain along Y: Spine_0 (-0.24..-0.10) -> Spine_1 (-0.12..+0.04) -> Spine_2 (0.00..+0.25, full chest)
+    # Keep Head_0/Head_1 retracted out of chest (z < 0.42) and mid-back (y < 0.0)
     w_s0 = 1.0 - smoothstep(-0.18, -0.06, y)
-    w_h0_y = smoothstep(0.08, 0.20, y)
-    w_s2_y = smoothstep(-0.04, 0.08, y) * (1.0 - w_h0_y)
-    w_s1_y = np.clip(1.0 - w_s0 - w_s2_y - w_h0_y, 0.0, 1.0)
-    tsum = np.maximum(w_s0 + w_s1_y + w_s2_y + w_h0_y, 1e-8)
-    w_s0 /= tsum; w_s1_y /= tsum; w_s2_y /= tsum; w_h0_y /= tsum
+    w_s2_y = smoothstep(-0.04, 0.10, y)
+    w_s1_y = np.clip(1.0 - w_s0 - w_s2_y, 0.0, 1.0)
+    tsum = np.maximum(w_s0 + w_s1_y + w_s2_y, 1e-8)
+    w_s0 /= tsum; w_s1_y /= tsum; w_s2_y /= tsum
 
-    # Vertical neck/head chain: Head_0 (shoulders/neck base) -> Head_1 (head & ears) -> Head_2 (face/snout)
-    # Use a wide, gentle 16cm neck arc (z=0.42..0.60) so -36 deg downward pitch in eat/sleep stays well under 1.8x
-    in_head_y = smoothstep(-0.08, 0.10, y)
-    is_upper_head = smoothstep(0.44, 0.54, z)
-    in_snout = smoothstep(0.18, 0.28, y) * smoothstep(0.44, 0.52, z)
-    t_neck_base = np.maximum(np.maximum(smoothstep(0.35, 0.49, z) * in_head_y, is_upper_head), in_snout)
-    t_head1 = np.maximum(np.maximum(smoothstep(0.45, 0.57, z) * in_head_y, smoothstep(0.50, 0.60, z)), in_snout)
+    # Vertical neck/head chain: Head_0 (neck base z=0.42..0.58) -> Head_1 (head & ears) -> Head_2 (face/snout)
+    # Torso/back max Z is 0.54 (and y <= -0.18 behind skull), so in_skull_y = smoothstep(-0.21, -0.15, y) keeps rump on Spine_0
+    # while keeping 100% of back-of-skull (z>=0.54, y>=-0.16) cleanly on Head_0/Head_1 with a wide 0.14 H gradient.
+    in_head_y = smoothstep(-0.06, 0.08, y)
+    in_skull_y = smoothstep(-0.22, -0.15, y)
+    is_upper_head = smoothstep(0.46, 0.55, z) * in_skull_y
+    in_snout = smoothstep(0.20, 0.30, y) * smoothstep(0.45, 0.53, z)
+    t_neck_base = np.maximum(np.maximum(smoothstep(0.41, 0.52, z) * in_head_y, is_upper_head), in_snout)
+    t_head1 = np.maximum(np.maximum(smoothstep(0.43, 0.60, z) * in_head_y, smoothstep(0.49, 0.63, z) * in_skull_y), in_snout)
     t_neck_base = np.maximum(t_neck_base, t_head1)
     # Head_2 gently owns front snout (y > 0.25, z in 0.48..0.68) without pulling the back of head or eyes
     t_head2 = t_head1 * smoothstep(0.24, 0.36, y) * (1.0 - smoothstep(0.62, 0.72, z)) * 0.65
@@ -309,7 +311,7 @@ def reskin_pup(arm_obj, mesh_obj):
     W[idx0, b_idx['tripo::Spine_0']] += torso_scale * w_s0
     W[idx0, b_idx['tripo::Spine_1']] += torso_scale * w_s1_y
     W[idx0, b_idx['tripo::Spine_2']] += torso_scale * w_s2_y
-    W[idx0, b_idx['tripo::Head_0']] += torso_scale * w_h0_y + neck_base_scale
+    W[idx0, b_idx['tripo::Head_0']] += neck_base_scale
 
     # Within head: ears (bone_18 L, bone_21 R) only on ear tips; tufts (bone_19, bone_20) only high hair tips;
     # bone_15 only on very front tip of nose; Head_1/Head_2 handle skull & muzzle smoothly.

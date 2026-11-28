@@ -292,20 +292,24 @@ def reskin_fox(arm_obj, mesh_obj):
     tassel_mask = (y < -0.255) & (x > -0.160) & (x < 0.045) & (z < 0.450)
 
     # Torso / Neck / Head smooth weights on Comp 0 (strictly chained, max 2-3 bones overlapping):
-    # Root fades out before z=0.46; Spine_1 takes over from Spine_0 before z=0.47;
-    # Head_0 transitions from Spine_1 over z=0.40..0.52; Head_1 transitions from Head_0 over z=0.52..0.66.
-    w_root_y = (1.0 - smoothstep(-0.10, 0.02, y)) * (1.0 - smoothstep(0.36, 0.45, z))
-    w_sp1_y = np.maximum(smoothstep(-0.04, 0.12, y), smoothstep(0.40, 0.47, z) * smoothstep(-0.10, 0.02, y))
+    # Root -> Spine_0 transitions smoothly across y=-0.08..+0.06 (Spine_0 head is at y=-0.005);
+    # Spine_0 -> Spine_1 transitions smoothly across y=+0.05..+0.24 (centered on waist / Spine_1 head at y=+0.152);
+    # above z=0.43 in the upper neck base (y=-0.04..+0.06), Spine_1 bridges gently into Head_0 so Spine_0 never jumps straight to Head_0.
+    w_root_y = (1.0 - smoothstep(-0.08, 0.06, y)) * (1.0 - smoothstep(0.36, 0.45, z))
+    w_sp1_y = smoothstep(0.05, 0.24, y)
     w_sp0_y = np.clip(1.0 - w_root_y - w_sp1_y, 0.0, 1.0)
     torso_sum = np.maximum(w_root_y + w_sp0_y + w_sp1_y, 1e-8)
     w_root_y /= torso_sum
     w_sp0_y /= torso_sum
     w_sp1_y /= torso_sum
 
-    in_neck_y = smoothstep(-0.06, 0.04, y)
-    is_upper_head = smoothstep(0.47, 0.52, z) * smoothstep(-0.10, -0.01, y)
-    t_neck = np.maximum(smoothstep(0.40, 0.51, z) * in_neck_y, is_upper_head)
-    t_head = smoothstep(0.50, 0.68, z) * t_neck
+    in_neck_y = smoothstep(0.05, 0.19, y)
+    is_upper_head = np.maximum(
+        smoothstep(0.37, 0.59, z) * smoothstep(-0.05, 0.04, y),
+        smoothstep(0.50, 0.59, z) * smoothstep(-0.11, -0.03, y),
+    )
+    t_neck = np.maximum(smoothstep(0.41, 0.52, z) * in_neck_y, is_upper_head)
+    t_head = smoothstep(0.49, 0.69, z) * t_neck
 
     torso_scale = 1.0 - t_neck
     neck_scale = np.clip(t_neck - t_head, 0.0, 1.0)

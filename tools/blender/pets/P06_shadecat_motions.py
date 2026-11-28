@@ -202,8 +202,14 @@ def reskin_mesh(m_obj):
             W[idx, b_idx['tripo::Root']] = 1.0 - 0.65 * t_hang
             W[idx, b_idx['bone_42']] = 0.45 * t_hang
             W[idx, b_idx['bone_43']] = 0.20 * t_hang
+        elif cx < -0.12 and cy < -0.15 and cz < 0.34:
+            # Right-hip cape charms (comp 5,9,12): rigid per-island Root/bone_35 blend matching hip height so charm follows thigh smoothly without internal stretch
+            t_hip_c = float(smoothstep(0.305, 0.230, cz))
+            w_b35 = round(0.25 + 0.55 * t_hip_c, 3)
+            W[idx, b_idx['tripo::Root']] = 1.0 - w_b35
+            W[idx, b_idx['bone_35']] = w_b35
         else:
-            # Rear cape charms (comp 5,9,11,12) -> Root
+            # Remaining rear charm (comp 11) -> Root
             W[idx, b_idx['tripo::Root']] = 1.0
 
     # Main body + big tail + 4 legs (Comp 0)
@@ -260,31 +266,31 @@ def reskin_mesh(m_obj):
     # BL with [0_Left_Limb_0..3], BR with [bone_35, 0_Right_Limb_0..1].
     leg_specs = [
         # (ch_names, mask, in_fade, z_lo, z_hi, z_full, parent_name)
-        # Tighten FL/FR above z=0.14 to actual leg cylinder y in [+0.07..+0.23] so front chest-cape flap stays 100% Spine_1
+        # Smooth front shoulder transition across z=0.155..0.285 and x=0.005..0.085 to eliminate prone 2.26x stretch at z~0.155
         (
             [b.name for b in fl_chain],
-            ((x > +0.022) & (y > +0.07) & (y < +0.23) & (z < 0.25)) | ((x > 0.0) & (y > +0.03) & (y < +0.26) & (z < 0.14)),
-            smoothstep(+0.015, +0.055, x) * smoothstep(+0.070, +0.115, y) * smoothstep(+0.225, +0.185, y),
-            0.165, 0.240, 0.155, 'tripo::Spine_1',
+            ((x > +0.010) & (y > +0.06) & (y < +0.23) & (z < 0.262)) | ((x > 0.0) & (y > +0.03) & (y < +0.26) & (z < 0.145)),
+            smoothstep(+0.005, +0.085, x) * smoothstep(+0.060, +0.115, y) * smoothstep(+0.228, +0.185, y),
+            0.155, 0.252, 0.140, 'tripo::Spine_1',
         ),
         (
             [b.name for b in fr_chain],
-            ((x < -0.022) & (y > +0.07) & (y < +0.23) & (z < 0.25)) | ((x <= 0.0) & (y > +0.03) & (y < +0.26) & (z < 0.14)),
-            smoothstep(-0.015, -0.055, x) * smoothstep(+0.070, +0.115, y) * smoothstep(+0.225, +0.185, y),
-            0.165, 0.240, 0.155, 'tripo::Spine_1',
+            ((x < -0.010) & (y > +0.06) & (y < +0.23) & (z < 0.262)) | ((x <= 0.0) & (y > +0.03) & (y < +0.26) & (z < 0.145)),
+            smoothstep(-0.005, -0.085, x) * smoothstep(+0.060, +0.115, y) * smoothstep(+0.228, +0.185, y),
+            0.155, 0.252, 0.140, 'tripo::Spine_1',
         ),
-        # Lower BL/BR socket transition below z=0.285 so hip pelvis bevels at z=0.31..0.33 stay on Root/Head_0
+        # Keep BL/BR hip socket transition below z=0.295 so pelvis bevels stay clean while smoothing smoothly into Root
         (
             [b.name for b in bl_chain],
-            ((x > +0.035) & (y < -0.135) & (y > -0.305) & (z < 0.295)) | ((x >= 0.0) & (y < -0.135) & (y > -0.32) & (z < 0.14)),
+            ((x > +0.035) & (y < -0.135) & (y > -0.305) & (z < 0.305)) | ((x >= 0.0) & (y < -0.135) & (y > -0.32) & (z < 0.14)),
             smoothstep(+0.035, +0.095, x) * smoothstep(-0.140, -0.200, y) * smoothstep(-0.305, -0.245, y),
-            0.160, 0.285, 0.140, 'tripo::Root',
+            0.175, 0.295, 0.140, 'tripo::Root',
         ),
         (
             [b.name for b in br_chain],
-            ((x < -0.035) & (y < -0.135) & (y > -0.305) & (z < 0.295)) | ((x < 0.0) & (y < -0.135) & (y > -0.32) & (z < 0.14)),
+            ((x < -0.035) & (y < -0.135) & (y > -0.305) & (z < 0.305)) | ((x < 0.0) & (y < -0.135) & (y > -0.32) & (z < 0.14)),
             smoothstep(-0.035, -0.095, x) * smoothstep(-0.140, -0.200, y) * smoothstep(-0.305, -0.245, y),
-            0.160, 0.285, 0.140, 'tripo::Root',
+            0.175, 0.295, 0.140, 'tripo::Root',
         ),
     ]
 
@@ -298,8 +304,8 @@ def reskin_mesh(m_obj):
         for k in range(1, len(ch_names)):
             z_j = float(segs[ch_names[k]][0][2])
             if k == 1:
-                z_cut = z_j - 0.025 if parent_name == 'tripo::Spine_1' else z_j - 0.010
-                l_raw[:, k] *= smoothstep(z_cut + 0.010, z_cut - 0.065, l_pts[:, 2])
+                z_cut = z_j - 0.042 if parent_name == 'tripo::Spine_1' else z_j - 0.010
+                l_raw[:, k] *= smoothstep(z_cut + 0.010, z_cut - 0.060, l_pts[:, 2])
             else:
                 # Keep Limb_2/3 strictly below joint+0.006 so socket zone z>0.16 stays <=4 bones (prevents 4-bone prune cliff)
                 l_raw[:, k] *= smoothstep(z_j + 0.006, z_j - 0.050, l_pts[:, 2])
@@ -313,7 +319,7 @@ def reskin_mesh(m_obj):
         if is_hind:
             z_full_eff = np.where(l_pts[:, 1] > -0.155, 0.08, z_full)
         else:
-            z_full_eff = np.where((np.abs(l_pts[:, 0]) >= 0.022) & (l_pts[:, 1] >= 0.095) & (l_pts[:, 1] <= 0.205), z_full, 0.11)
+            z_full_eff = 0.11 + (z_full - 0.11) * smoothstep(0.012, 0.035, np.abs(l_pts[:, 0])) * smoothstep(0.080, 0.110, l_pts[:, 1]) * smoothstep(0.220, 0.190, l_pts[:, 1])
         leg_blend = np.where(l_pts[:, 2] < z_full_eff, 1.0, np.clip(z_fade * in_fade[l_rows] * (0.40 + 0.60 * dist_pref), 0.0, 1.0))
 
         g_rows = idx0[l_rows]
@@ -330,7 +336,7 @@ def reskin_mesh(m_obj):
         for i in range(n_verts):
             if not is_comp0[i]:
                 continue
-            if (p_idx >= 8 and co[i, 2] < 0.125) or (p_idx >= 3 and co[i, 1] > 0.03 and co[i, 2] < 0.160):
+            if (p_idx >= 8 and co[i, 2] < 0.125) or (p_idx >= 5 and co[i, 1] > 0.03 and co[i, 2] < 0.150):
                 continue
             nbs = adj[i]
             if not nbs:
