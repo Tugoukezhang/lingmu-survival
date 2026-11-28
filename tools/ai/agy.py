@@ -112,10 +112,10 @@ def wait(cid, since, limit, settle=2):
         time.sleep(4)
         rows = steps(cid)
         sig = [(r[0], r[2], len(r[3] or b"")) for r in rows]
-        # only this message's steps count, and 6 (a cancelled / failed step) is finished too: one old cancelled step in
+        # only this message's steps count, and 6 / 7 (cancelled, failed) are finished too: one old cancelled step in
         # a long conversation kept every later send waiting until its time limit (11-28)
         recent = [r for r in rows if r[0] >= since]
-        done = recent and rows[-1][1] == 15 and all(r[2] in (3, 6) for r in recent)
+        done = recent and rows[-1][1] == 15 and all(r[2] in (3, 6, 7) for r in recent)   # 7: a step that ended in error (11-28: three tool calls of the bipeds batch)
         quiet = quiet + 1 if sig == last else 0
         last = sig
         if done and quiet >= settle:
