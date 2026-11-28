@@ -43,7 +43,11 @@ namespace Lingmu.Player
             if (!hasFocus || (focus - target.position).sqrMagnitude > 25) { focus = target.position; hasFocus = true; }
             focus = Vector3.Lerp(focus, target.position, 1 - Mathf.Exp(-Time.deltaTime * 7));
             Place();
+            // tree crowns between the camera and the hero dissolve (Shaders/LingmuLeaves.shader)
+            Shader.SetGlobalFloat(FocusDist, Vector3.Distance(transform.position, target.position + Vector3.up * .6f));
         }
+        static readonly int FocusDist = Shader.PropertyToID("_LingmuFocusDist");
+        void OnDisable() => Shader.SetGlobalFloat(FocusDist, 0);
 
         void Place()
         {

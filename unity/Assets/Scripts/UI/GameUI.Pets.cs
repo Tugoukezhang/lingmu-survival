@@ -22,14 +22,14 @@ namespace Lingmu.UI
         // panels show the v4 portraits everywhere (list rows, dex cells, celebrations, HUD party cards) so one screen never mixes
         // two painting styles; the older icons are the fallback
         static Sprite PetSprite(PetInstance p) => Portrait(p.species, p.evolved, p.form)
-            ?? Resources.Load<Sprite>("Icons/Pets/pet_" + p.species + (p.evolved ? "_evo" : p.form == "human" ? "_human" : "")) ?? Resources.Load<Sprite>("Icons/Pets/pet_" + p.species);
+            ?? Resources.Load<Sprite>("Icons/Pets/pet_" + p.species + (p.form == "human" ? "_human" : p.evolved ? "_evo" : "")) ?? Resources.Load<Sprite>("Icons/Pets/pet_" + p.species);
         static Sprite SpeciesSprite(string sp, bool evolved = false) => Portrait(sp, evolved)
             ?? (evolved ? Resources.Load<Sprite>($"Icons/Pets/pet_{sp}_evo") : null) ?? Resources.Load<Sprite>("Icons/Pets/pet_" + sp);
         // 11-28 owner: the partner panel looked cheapest, the 3D model "在那个面板里非常突兀". Hand-painted portraits (Codex, in
         // the v4 UI style, checked against each pet's original art) stand large on the card instead; the 3D stage stays only
         // as a fallback for a pet without one.
         static Sprite Portrait(string sp, bool evolved = false, string form = null) =>
-            Resources.Load<Sprite>("UI/Portraits/portrait_" + sp + (evolved ? "_evo" : form == "human" ? "_human" : ""))
+            Resources.Load<Sprite>("UI/Portraits/portrait_" + sp + (form == "human" ? "_human" : evolved ? "_evo" : ""))   // the human form needs the evolution: check it first (audit #27)
             ?? Resources.Load<Sprite>("UI/Portraits/portrait_" + sp);
 
         // a portrait standing on a soft shadow, breathing a little, a touch out of the card's top-left corner

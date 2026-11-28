@@ -34,6 +34,7 @@ Shader "Lingmu/Leaves"
             float _Wind, _WindSpeed;
         CBUFFER_END
         float4 _LingmuWind;
+        float _LingmuFocusDist;   // camera → hero distance (Player/OrbitCamera), 0 when unknown
 
         struct Attributes
         {
@@ -101,6 +102,18 @@ Shader "Lingmu/Leaves"
             {
                 half4 tex = SAMPLE_TEXTURE2D(_BaseMap, sampler_BaseMap, i.uv);
                 clip(tex.a - _Cutoff * 0.5);
+                // 11-28: a crown between the camera and the hero hid him; leaves nearer than the hero, near the middle of
+                // the screen, dissolve (dithered) so he stays visible under a tree
+                if (_LingmuFocusDist > 0.1)
+                {
+                    float dist = distance(i.positionWS, _WorldSpaceCameraPos);
+                    float2 suv = i.positionCS.xy / max(1.0, _ScreenParams.xy) - 0.5;
+                    float centre = 1.0 - smoothstep(0.14, 0.3, length(suv * float2(_ScreenParams.x / _ScreenParams.y, 1)));
+                    float before = saturate((_LingmuFocusDist - 0.4 - dist) / 1.2);
+                    float fade = centre * before;
+                    float n = frac(52.9829189 * frac(dot(i.positionCS.xy, float2(0.06711056, 0.00583715))));
+                    clip(1 - fade * 0.92 - n);
+                }
                 half coverage = saturate((tex.a - _Cutoff) / max(fwidth(tex.a), 1e-4) + 0.5);   // sharp yet anti-aliased edge
                 Light sun = GetMainLight(TransformWorldToShadowCoord(i.positionWS));
                 float3 n = normalize(i.normalWS);
