@@ -161,16 +161,22 @@ namespace Lingmu.UI
         public static Sprite Round => FlatRound;
         public static Sprite RoundSmall => FlatSmall;
         public static Sprite Circle => FlatCircle;
-        public static Sprite PanelFrame => Surface("panel", 36, Cream, Finish.Frame);
+        // 11-28 owner: "UI、icon、控件、对话框、背景框… 每一个界面的 UI 拖了后腿". The 「暖云手绘」 v4 parts (Codex, reviewed by
+        // Claude; Resources/UI/Kit4, 2× art at 200 px per unit, 9-slice borders from its slices.json): hand-drawn paper with
+        // a warm cocoa line, a folded corner on the big panel, bookmark tabs, matte buttons. The drawn surfaces stay as the
+        // fallback when a part is missing.
+        static readonly Dictionary<string, Sprite> kit4 = new Dictionary<string, Sprite>();
+        internal static Sprite Kit4(string name) => Load(kit4, "UI/Kit4/", name);
+        public static Sprite PanelFrame => Kit4("panel_big") ?? Surface("panel", 36, Cream, Finish.Frame);
         public static Sprite Frame => PanelFrame;
-        public static Sprite SubCardSprite => Surface("paper", 22, paper);
+        public static Sprite SubCardSprite => Kit4("panel_card") ?? Surface("paper", 22, paper);
         public static Sprite SubCard => SubCardSprite;
-        public static Sprite SlotIdle => Surface("slot", 22, oat);
-        public static Sprite SlotActive => Surface("selected", 22, Hex("fffdf7"), Finish.Stroke, Hex("f2c54d"), 3.5f);
+        public static Sprite SlotIdle => Kit4("slot_empty") ?? Surface("slot", 22, oat);
+        public static Sprite SlotActive => Kit4("slot_selected") ?? Surface("selected", 22, Hex("fffdf7"), Finish.Stroke, Hex("f2c54d"), 3.5f);
         public static Sprite SlotEmpty => SlotIdle;
         public static Sprite SlotSelected => SlotActive;
-        public static Sprite TabOff => Surface("tab idle", 15, Hex("e5dcc9"));
-        public static Sprite TabOn => Surface("tab picked", 15, Hex("7ea964"));
+        public static Sprite TabOff => Kit4("tab_off_yellow") ?? Surface("tab idle", 15, Hex("e5dcc9"));
+        public static Sprite TabOn => Kit4("tab_on_green") ?? Surface("tab picked", 15, Hex("7ea964"));
         internal static Sprite Capsule => Surface("capsule", 63, Color.white, capsule: true);
         public static Sprite MattePill => MatteAt(88);
         internal static Sprite MatteAt(int h) => Surface("matte " + h, 63, Color.white, Finish.Button,
@@ -184,8 +190,8 @@ namespace Lingmu.UI
         public static Sprite DarkGlass => Surface("olive glass", 63, olive, Finish.Glass, line: 1.8f, capsule: true);
         public static Sprite SpeechCard => Surface("speech", 36, ivory, Finish.Speech, line: 1.5f);
         public static Sprite HeaderRibbon => SubCardSprite;
-        public static Sprite BarTrack => Surface("bar track", 63, Hex("e4dbc8"), capsule: true);
-        public static Sprite BarFill => Capsule;
+        public static Sprite BarTrack => Kit4("bar_track") ?? Surface("bar track", 63, Hex("e4dbc8"), capsule: true);
+        public static Sprite BarFill => Kit4("bar_fill_white") ?? Capsule;
         public static Sprite SignTag => Surface("map sign", 12, Hex("4e3f3b", .88f));
         internal static Sprite MiniRing => Surface("map bezel", 64, WoodMid, Finish.Bezel, whole: true);
         internal static Sprite GoalWash => Surface("goal wash", 22, Hex("293629", .65f), Finish.Fade);
@@ -376,9 +382,20 @@ namespace Lingmu.UI
             b.onClick.AddListener(() => { GameAudio.Play("click", .7f); click?.Invoke(); });
             return b;
         }
+        static Sprite KitButton(Color bg) =>
+            Same(bg, Yellow) || Same(bg, Grass) ? Kit4("btn_primary") : Same(bg, Cream) || Same(bg, CreamDark) ? Kit4("btn_secondary")
+            : Same(bg, Red) ? Kit4("btn_danger") : null;
         public static Button Button(Transform parent, string text, Color bg, Color fg, float size, Action onClick, Sprite sprite = null)
         {
             bool pill = !sprite || sprite == Round;
+            var drawn = pill && bg.a >= .9f ? KitButton(bg) : null;
+            if (drawn)
+            {
+                var ki = Panel(parent, "button " + text, Color.white, drawn, true, false);
+                var kb = KitClick(ki, onClick);
+                var kl = Label(ki.transform, text, size, Ink, true); kl.name = "label"; kl.Pad(10, 6, 10, 4);
+                return kb;
+            }
             var im = Panel(parent, "button " + text, bg, pill ? MattePill : sprite, true, pill && bg.a >= .9f);
             var b = KitClick(im, onClick);
             bool lightInk = (Same(bg, Grass) || Same(bg, Red)) && Same(fg, Color.white);
@@ -407,6 +424,11 @@ namespace Lingmu.UI
             hit.rectTransform.sizeDelta = Vector2.one * size;
             var b = KitClick(hit, a);
             float d = Mathf.Clamp(size * .65f, 40, 62);
+            if (!back && Kit4("btn_close"))
+            {
+                var key = KitGlyph(hit.transform, "paper close", Kit4("btn_close")); key.rectTransform.Middle(0, 0, d * 1.2f, d * 1.2f);
+                return b;
+            }
             var plaque = Panel(hit.transform, "wood", Hex("8f6d52"), FlatCircle, false, true).Middle(0, 0, d, d);   // 11-28: lighter wood, the dark disc read as a black blot   // a round flat badge (review: the tilted square looked stray)
             plaque.localEulerAngles = Vector3.zero;
             for (int i = 0; i < 2; i++)
@@ -481,7 +503,7 @@ namespace Lingmu.UI
         {
             var root = Panel(parent, name, Color.white, BarTrack, false).rectTransform;
             var f = Panel(root, "fill", fillColor, BarFill, false);
-            f.rectTransform.Fill(); f.rectTransform.pivot = new Vector2(0, .5f);
+            f.rectTransform.Fill(Kit4("bar_track") ? 2.5f : 0); f.rectTransform.pivot = new Vector2(0, .5f);
             var t = Label(root, "", FsMin, WoodDark, true); t.rectTransform.Fill();
             return new Bar { root = root, fill = f, value = t };
         }
