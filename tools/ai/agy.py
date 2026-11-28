@@ -1,6 +1,6 @@
 """Antigravity (Gemini) as a helper from the command line.
 
-    python tools/ai/agy.py ask  <prompt.txt|-> [--model M535] [--title T] [--out reply.md] [--wait 900]
+    python tools/ai/agy.py ask  <prompt.txt|-> [--model M535] [--title T] [--out reply.md] [--wait 900] [--settle 2]
     python tools/ai/agy.py send <conversation_id> <prompt.txt|-> [--out reply.md] [--wait 900]
     python tools/ai/agy.py read <conversation_id> [--out reply.md]
 
@@ -144,19 +144,20 @@ def main():
     ap.add_argument("--title", default="lingmu helper")
     ap.add_argument("--out")
     ap.add_argument("--wait", type=int, default=900)
+    ap.add_argument("--settle", type=int, default=2, help="polls (4 s) of silence before the reply counts as finished")
     o = ap.parse_args()
     if o.cmd == "ask":
         model = o.model if o.model.startswith("MODEL_") or o.model in ("flash", "flash_lite", "pro") else "MODEL_PLACEHOLDER_" + o.model
         r = agentapi(["new-conversation", f"--model={model}", f"--title={o.title}", load_prompt(o.a)])
         cid = r["response"]["newConversation"]["conversationId"]
         print(f"[agy] conversation {cid}", file=sys.stderr)
-        rows = wait(cid, 0, o.wait)
+        rows = wait(cid, 0, o.wait, o.settle)
         emit(reply_text(rows), o.out)
     elif o.cmd == "send":
         cid = o.a
         since = len(steps(cid))
         agentapi(["send-message", cid, load_prompt(o.b)])
-        rows = wait(cid, since, o.wait)
+        rows = wait(cid, since, o.wait, o.settle)
         emit(reply_text(rows, since), o.out)
     else:
         emit(reply_text(steps(o.a)), o.out)
