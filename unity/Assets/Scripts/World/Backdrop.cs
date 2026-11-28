@@ -25,7 +25,7 @@ namespace Lingmu.World
         readonly List<(Transform t, MeshRenderer r, float phase)> beams = new List<(Transform, MeshRenderer, float)>();
         readonly List<Object> owned = new List<Object>();
         static readonly int Base = Shader.PropertyToID("_BaseColor"), Map = Shader.PropertyToID("_BaseMap"), Haze = Shader.PropertyToID("_Haze");
-        Material sea, layer, card, mist, ridge, sky, oldSky;
+        Material sea, layer, card, mist, ridge, sky, oldSky, wisps;
         Color seaInk, layerInk;
         float initialTurn;
         Transform root;
@@ -104,6 +104,7 @@ namespace Lingmu.World
                 m.SetTexture(Map, tex); return m;
             }
             var cumulus = Sheet(cumTex); var isles = Sheet(isleTex);
+            if (cumulus) cumulus.SetFloat("_Billow", 1f);   // the painted clouds churn slowly; the islands keep still (Shaders/LingmuSkyCard)
             var rnd = new System.Random(seed ^ 27011);
             float R() => (float)rnd.NextDouble();
 
@@ -149,6 +150,7 @@ namespace Lingmu.World
                     }
                 }
             }
+            BuildWisps();
             var cam = Camera.main; if (cam) cam.farClipPlane = Mathf.Max(600, cam.farClipPlane);
             oldSky = RenderSettings.skybox;
             if (oldSky && oldSky.HasProperty("_Rotation"))
@@ -209,6 +211,29 @@ namespace Lingmu.World
             m.vertices = new[] { new Vector3(-.5f,-.5f,0), new Vector3(.5f,-.5f,0), new Vector3(.5f,.5f,0), new Vector3(-.5f,.5f,0) };
             m.uv = new[] { new Vector2(u+pad,v+pad), new Vector2(u+s-pad,v+pad), new Vector2(u+s-pad,v+s-pad), new Vector2(u+pad,v+s-pad) };
             m.triangles = new[] { 0, 2, 1, 0, 3, 2 }; m.RecalculateBounds(); return m;
+        }
+
+        // High thin streaks round the whole sky, behind every card (Shaders/LingmuSkyWisps): they tie the separate clouds
+        // together and show the wind. An open cylinder 330 m out, from just above the horizon to about 25 degrees up.
+        void BuildWisps()
+        {
+            wisps = Template("SkyWisps"); if (!wisps) return;
+            const int seg = 72; const float r = 330, y0 = 14, y1 = 160;
+            var v = new Vector3[(seg + 1) * 2]; var uv = new Vector2[v.Length]; var tri = new int[seg * 6];
+            for (int i = 0; i <= seg; i++)
+            {
+                float a = i * Mathf.PI * 2 / seg, x = Mathf.Cos(a) * r, z = Mathf.Sin(a) * r;
+                v[i * 2] = new Vector3(x, y0, z); v[i * 2 + 1] = new Vector3(x, y1, z);
+                uv[i * 2] = new Vector2((float)i / seg, 0); uv[i * 2 + 1] = new Vector2((float)i / seg, 1);
+                if (i == seg) continue;
+                int b = i * 2, k = i * 6;
+                tri[k] = b; tri[k + 1] = b + 1; tri[k + 2] = b + 2; tri[k + 3] = b + 2; tri[k + 4] = b + 1; tri[k + 5] = b + 3;
+            }
+            var mesh = Own(new Mesh { name = "sky wisps band", vertices = v, uv = uv, triangles = tri });
+            mesh.bounds = new Bounds(new Vector3(0, (y0 + y1) / 2, 0), new Vector3(r * 2, y1 - y0, r * 2));
+            var go = new GameObject("sky wisps"); go.transform.SetParent(root, false); go.transform.position = centre;
+            go.AddComponent<MeshFilter>().sharedMesh = mesh;
+            var mr = go.AddComponent<MeshRenderer>(); mr.sharedMaterial = wisps; Unshadow(mr);
         }
 
         void Add(string label, Material mat, float angle, float radius, float y, float width, float height,
@@ -296,6 +321,7 @@ namespace Lingmu.World
             if (sea) sea.SetColor(Base, seaInk * tint);
             if (layer) layer.SetColor(Base, layerInk * tint);
             if (ridge) ridge.SetColor(Base, tint);
+            if (wisps) wisps.SetColor(Base, Color.Lerp(Color.white, tint, .87f));
             var cam = Camera.main; var cp = cam ? cam.transform.position : centre;
             foreach (var c in clouds)
             {

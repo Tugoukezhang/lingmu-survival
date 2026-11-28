@@ -70,7 +70,7 @@ namespace Lingmu.UI
             var b = NewBox("伙伴", new Vector2(1660, 920));
             if (selectedPet == null || s.Pet(selectedPet) == null) { selectedPet = s.party.FirstOrDefault() ?? s.pets.FirstOrDefault()?.uid; pendingBook = null; }
             var dex = IconPill(b, $"图鉴 {Growth.DexCount(s)}/{GameData.Pets.Count}", Kit("hud_dex"), Cream, true, () => Open("dex"), 240);
-            dex.TopL(48, 22, 240, TouchMin);   // 11-28 review: clear the rounded frame corner.
+            dex.TopL(190, 20, 240, TouchMin);   // 11-28: right of the panel title "伙伴" (sitting on it, it left one stroke of 伙 sticking out like a stray mark)
 
             var list = ScrollList(b, new Vector2(36, -112), new Vector2(540, 774));
             void Header(string text)

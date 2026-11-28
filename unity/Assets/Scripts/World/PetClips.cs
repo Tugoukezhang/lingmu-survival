@@ -26,6 +26,28 @@ namespace Lingmu.World
             return null;
         }
 
+        // How fast each rig's walk / run clip carries the body over the ground at playback speed 1, in body heights per second
+        // (how fast a planted paw slides back in the in-place clip: tools/blender/pet_qa.py "ground"). Stride() plays the Move
+        // state faster or slower with it, so the feet keep pace with the ground instead of skating. Measure again whenever a
+        // pet's walk or run is remade; unmeasured rigs use the fallback.
+        static readonly System.Collections.Generic.Dictionary<string, (float walk, float run)> Ground = new()
+        {
+            ["fox"] = (.174f, .736f),
+            ["human"] = (.49f, 1.33f),     // the human forms use the same kind of clips as the hero (PlayerMover walkRef / runRef)
+        };
+        public const float MaxPlayback = 2.2f;
+
+        // Speed parameter (Move blend tree: idle 0, walk 1, run 2) and playback rate for a pet h metres tall moving at v m/s.
+        public static (float param, float rate) Stride(string rig, float v, float h)
+        {
+            var (gw, gr) = Ground.TryGetValue(rig ?? "", out var g) ? g : (.3f, .9f);
+            float walk = gw * h, run = Mathf.Max(gr, gw * 1.5f) * h;
+            float walkTop = Mathf.Min(walk * 1.6f, run * .8f), runFrom = run * 1.15f;
+            float param = v < walk ? v / walk : v <= walkTop ? 1 : 1 + Mathf.Clamp01((v - walkTop) / Mathf.Max(.01f, runFrom - walkTop));
+            float reference = param <= 1 ? walk : Mathf.Lerp(walk, run, param - 1);
+            return (param, v > .05f ? Mathf.Clamp(v / reference, .8f, MaxPlayback) : 1);
+        }
+
         public static bool Play(Animator an, string act, float fade = 0.08f)
         {
             var s = State(an, act);

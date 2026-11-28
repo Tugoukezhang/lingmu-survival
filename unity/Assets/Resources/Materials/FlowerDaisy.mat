@@ -33,10 +33,14 @@ Material:
         m_Offset: {x: 0, y: 0}
     m_Ints: []
     m_Floats:
+    - _Billboard: 0
     - _Cells: 1
     - _Cutoff: 0.5
     - _GroundMix: 0
+    - _Gust: 0
+    - _GustSheen: 0
     - _RootShade: 1
+    - _Strip: 0
     - _Vary: 0.3
     - _Wind: 0.03
     - _WindSpeed: 1.6

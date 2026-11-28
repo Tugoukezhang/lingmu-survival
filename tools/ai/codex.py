@@ -21,7 +21,8 @@ Rules:
   You MAY use Python/PIL afterwards only for mechanical steps the brief asks for (crop, resize, alpha cleanup, tiling
   check), never to invent the picture.
 - Save every result inside the current working directory using exactly the file names the brief gives.
-- Do not touch any file outside the current working directory. Do not run git. Do not edit game code.
+- Do not touch any file outside the current working directory (exception: image_gen's own cache under
+  C:/Users/1/.codex/generated_images is fine — that is how the tool works). Do not run git. Do not edit game code.
 - If a reference image is attached, match its style, palette and proportions closely.
 - End your reply with a section `SAVED:` listing each saved file path, one per line, and one sentence per file on
   what it shows. If something failed, say so plainly.

@@ -20,6 +20,8 @@ namespace Lingmu.Game
         string fidget;
         int minutesOffset;
         bool restingRoute, speedParam;
+        float modelHeight = .65f;
+        float MoveSpeed => (mode == "flee" ? 120 : mode == "charge" ? 95 : 36) / GameSession.PxPerMeter;
         float modeUntil, wanderAt, phase, forageAt, rouseUntil, seekUntil, tilt, curl;
 
         public void Init(ExpeditionArea a, string wildId, string sp, int lv, Vector3 at)
@@ -27,7 +29,7 @@ namespace Lingmu.Game
             area = a; id = wildId; species = sp; level = lv; temper = Stealth.TemperOf(sp);
             home = target = at; transform.position = at;
             float angle = Random.value * Mathf.PI * 2; face = new Vector2(Mathf.Cos(angle), Mathf.Sin(angle));
-            float h = sp is "starbear" or "shark" ? .75f : .65f;
+            float h = modelHeight = sp is "starbear" or "shark" ? .75f : .65f;
             model = ModelLibrary.Place("pet_" + sp, transform, at, h, true, 0).transform;
             basePos = model.localPosition; baseRot = model.localRotation; baseScale = model.localScale;
             anim = model.GetComponentInChildren<Animator>(); blink = model.GetComponentInChildren<Blink>();
@@ -161,7 +163,7 @@ namespace Lingmu.Game
                 }
                 else if (mode == "calm") CalmBehaviour(g.S.clock, suspicious);
                 var to = Vector3.ProjectOnPlane(target - transform.position, Vector3.up);
-                float speed = (mode == "flee" ? 120 : mode == "charge" ? 95 : 36) / GameSession.PxPerMeter;
+                float speed = MoveSpeed;
                 if (to.sqrMagnitude > .0039f && fidget == null)
                 {
                     var step = Vector3.ClampMagnitude(to, speed * dt); var n = transform.position + step;
@@ -189,7 +191,12 @@ namespace Lingmu.Game
             if (fw.sqrMagnitude > .01f) transform.rotation = Quaternion.Slerp(transform.rotation, Quaternion.LookRotation(fw), 1 - Mathf.Exp(-10 * dt));
             bool nap = fidget == "sleep";
             phase += dt * (moving ? 9 : nap ? 2.0f : 2.7f);
-            if (speedParam) anim.SetFloat("Speed", moving ? (mode == "calm" ? 1 : 2) : 0, .12f, dt);
+            if (speedParam)
+            {
+                var (param, rate) = PetClips.Stride(species, moving ? MoveSpeed : 0, modelHeight);
+                anim.SetFloat("Speed", param, .12f, dt);
+                anim.speed = fidget == null ? rate : 1;   // feet keep pace with the ground; fidget clips play at 1
+            }
             curl = Mathf.Lerp(curl, nap ? 1 : 0, 1 - Mathf.Exp(-5 * dt));
             tilt = Mathf.Lerp(tilt, suspicious ? 8 + 3 * Mathf.Sin(phase) : curl * 6, 1 - Mathf.Exp(-7 * dt));
             model.localScale = Vector3.Scale(baseScale, new Vector3(1, 1 + curl * (-.095f + .021f * Mathf.Sin(phase)), 1));

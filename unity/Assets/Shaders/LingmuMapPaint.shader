@@ -2,7 +2,7 @@
 // - Background clear alpha = 0 vs opaque island/cliff alpha = 1 gives a crisp, exact island silhouette.
 // - Sea pixels (< 0.5 alpha): multi-ring turquoise coral-reef halo, hand-painted cream coastal surf foam & secondary ripple,
 //   and luminous Ghibli cerulean watercolor ocean washes with subtle brush strokes.
-// - Land pixels (>= 0.5 alpha): edge-preserving Kuwahara gouache brushwork (clamped to land texels so sea never bleeds in),
+// - Land pixels (>= 0.5 alpha): edge-preserving eight-sector Kuwahara gouache brushwork (clamped to land texels so sea never bleeds in),
 //   vibrant sunlit meadow/roof gouache pigments, warm sepia-umber watercolor contours, and cold-pressed paper grain.
 Shader "Hidden/Lingmu/MapPaint"
 {
@@ -84,30 +84,37 @@ Shader "Hidden/Lingmu/MapPaint"
                 }
 
                 // 2. STUDIO GHIBLI GOUACHE ISLAND DIORAMA (alpha >= 0.5)
+                // Brush pass: eight pie-slice sectors round the pixel (two rays x three radii each); every sector's mean colour
+                // counts by how flat that sector is, so strokes follow edges without the square blocks of a four-quadrant
+                // Kuwahara (11-28: trees and cliffs read as mosaic squares on the map).
                 float2 t = px * _Radius;
-                float3 m0 = 0, m1 = 0, m2 = 0, m3 = 0, s0 = 0, s1 = 0, s2 = 0, s3 = 0;
-                [unroll] for (int x = 0; x <= 3; x++)
-                [unroll] for (int y = 0; y <= 3; y++)
+                float3 sum = 0; float wsum = 0;
+                [unroll] for (int k = 0; k < 8; k++)
                 {
-                    float4 p0 = tex2D(_MainTex, i.uv + float2(-x, -y) * t); float3 c0 = p0.a > 0.5 ? p0.rgb : center.rgb; m0 += c0; s0 += c0 * c0;
-                    float4 p1 = tex2D(_MainTex, i.uv + float2( x, -y) * t); float3 c1 = p1.a > 0.5 ? p1.rgb : center.rgb; m1 += c1; s1 += c1 * c1;
-                    float4 p2 = tex2D(_MainTex, i.uv + float2(-x,  y) * t); float3 c2 = p2.a > 0.5 ? p2.rgb : center.rgb; m2 += c2; s2 += c2 * c2;
-                    float4 p3 = tex2D(_MainTex, i.uv + float2( x,  y) * t); float3 c3 = p3.a > 0.5 ? p3.rgb : center.rgb; m3 += c3; s3 += c3 * c3;
+                    float3 m = 0, s2 = 0;
+                    [unroll] for (int j = 0; j < 2; j++)
+                    {
+                        float ang = (k + 0.25 + 0.5 * j) * 0.785398;
+                        float2 dir = float2(cos(ang), sin(ang));
+                        [unroll] for (int r = 1; r <= 3; r++)
+                        {
+                            float4 p = tex2D(_MainTex, i.uv + dir * t * r);
+                            float3 c = p.a > 0.5 ? p.rgb : center.rgb;
+                            m += c; s2 += c * c;
+                        }
+                    }
+                    m = (m + center.rgb) / 7.0; s2 = (s2 + center.rgb * center.rgb) / 7.0;
+                    float3 v = abs(s2 - m * m);
+                    float sd = sqrt(v.r + v.g + v.b) * 12.0;
+                    float w = 1.0 / (1.0 + sd * sd * sd * sd);
+                    sum += m * w; wsum += w;
                 }
-                const float n = 16.0;
-                m0 /= n; m1 /= n; m2 /= n; m3 /= n;
-                float3 v0 = abs(s0 / n - m0 * m0), v1 = abs(s1 / n - m1 * m1), v2 = abs(s2 / n - m2 * m2), v3 = abs(s3 / n - m3 * m3);
-                float a0 = v0.r + v0.g + v0.b, a1 = v1.r + v1.g + v1.b, a2 = v2.r + v2.g + v2.b, a3 = v3.r + v3.g + v3.b;
-                float3 col = m0; float best = a0;
-                if (a1 < best) { best = a1; col = m1; }
-                if (a2 < best) { best = a2; col = m2; }
-                if (a3 < best) { best = a3; col = m3; }
+                float3 col = sum / wsum;
 
                 // Brighten & enrich Ghibli gouache saturation (lush sunlit greens, golden roofs, warm cliffs)
                 float l = lum(col);
                 col = lerp(float3(l, l, l), col, 1.22);
                 col = pow(max(col, 0.0001), 0.93) * float3(1.03, 1.04, 0.98);
-                col = lerp(col, floor(col * 11.0 + 0.5) / 11.0, 0.22);
 
                 // Warm sepia watercolor contour ink (including crisp island coast outline)
                 float2 e = px * 1.8;

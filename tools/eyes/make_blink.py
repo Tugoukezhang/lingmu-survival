@@ -80,16 +80,43 @@ def dist_to_polyline(px, py, pts):
     return best
 
 
-def fill_hole(img, hole, iters=400):
-    """colour from the surroundings: nearest outside pixel, then smoothed (Jacobi) inside the hole"""
-    if not hole.any(): return img
-    _, (iy, ix) = ndi.distance_transform_edt(hole, return_indices=True)
-    out = img[iy, ix]
-    for _ in range(iters):
-        p = np.pad(out, ((1, 1), (1, 1), (0, 0)), mode='edge')
-        avg = (p[:-2, 1:-1] + p[2:, 1:-1] + p[1:-1, :-2] + p[1:-1, 2:]) / 4
-        out[hole] = avg[hole]
-    return out
+def fill_lid(img, hole, eyes, seed=7):
+    """the closed lid in the front view. Above the lid line the colour comes from the fur above the eye, below it from the
+    cheek under the eye (each hole pixel takes the nearby ring pixels on its own side, weighted by distance, so colour
+    changes across the face carry on). Thin dark marks in the ring (lashes, lid lines) are left out by comparing each pixel
+    with its local median, so broad dark fur still counts. A faint stroke texture as strong as the ring's own keeps the lid
+    from reading as a smooth blur on a brushy texture."""
+    view = img.copy()
+    lum = img @ np.array([0.3, 0.59, 0.11], np.float32)
+    res = img.shape[0]; rng = np.random.default_rng(seed)
+    for m, pts, thick, _ in eyes:
+        ys, xs = np.nonzero(m); h = ys.max() - ys.min() + 1
+        D = max(5.0, 0.35 * h); pad = int(D) + 8
+        y0, y1, x0, x1 = max(ys.min() - pad, 0), min(ys.max() + pad + 1, res), max(xs.min() - pad, 0), min(xs.max() + pad + 1, res)
+        dm = ndi.distance_transform_edt(~m[y0:y1, x0:x1])
+        lmed = ndi.median_filter(lum[y0:y1, x0:x1], size=9)
+        ring = (dm >= 1.5) & (dm <= D) & ~hole[y0:y1, x0:x1] & (lum[y0:y1, x0:x1] > lmed - 0.1)
+        ry, rx = np.nonzero(ring); ry, rx = ry + y0, rx + x0
+        lid = lambda x: np.interp(x + 0.5, pts[:, 0], pts[:, 1])
+        r_up = ry + 0.5 < lid(rx)
+        fills = []
+        for side in (r_up, ~r_up):
+            sy, sx = (ry[side], rx[side]) if side.any() else (ry, rx)
+            col = img[sy, sx]; out = np.empty((len(ys), 3), np.float32)
+            for a in range(0, len(ys), 2048):
+                d2 = (ys[a:a + 2048, None] - sy[None]) ** 2 + (xs[a:a + 2048, None] - sx[None]) ** 2
+                w = 1 / (d2 + 1.0) ** 2
+                out[a:a + 2048] = (w @ col) / w.sum(1, keepdims=True)
+            fills.append(out)
+        t = np.clip((lid(xs) - (ys + 0.5)) / max(thick, 2.0) * 0.5 + 0.5, 0, 1)[:, None]   # 1 above the lid line
+        fill = fills[1] + (fills[0] - fills[1]) * t
+        # stroke texture: noise stretched along x (the lid's direction), as strong as the ring's fine detail
+        hp = lum[y0:y1, x0:x1] - ndi.gaussian_filter(lum[y0:y1, x0:x1], 2.5)
+        amp = np.std(hp[ring]) if ring.any() else 0.02
+        nz = ndi.gaussian_filter(rng.standard_normal((y1 - y0, x1 - x0)).astype(np.float32), (0.9, 2.6))
+        nz *= min(amp, 0.05) * 0.8 / max(np.std(nz), 1e-6)
+        view[ys, xs] = np.clip(fill * (1 + nz[ys - y0, xs - x0, None]), 0, 1)
+    return view
 
 
 def make(name, spec):
@@ -141,10 +168,7 @@ def make(name, spec):
     # texture pixel by pixel. The lid line is measured per texture pixel so it stays crisp at texture resolution.
     hole_s = np.zeros((res, res), bool)
     for m, *_ in eyes: hole_s |= m
-    ys_, xs_ = np.nonzero(hole_s)
-    y0, y1, x0, x1 = max(ys_.min() - 24, 0), min(ys_.max() + 24, res), max(xs_.min() - 24, 0), min(xs_.max() + 24, res)
-    view = img.copy()
-    view[y0:y1, x0:x1] = fill_hole(img[y0:y1, x0:x1].copy(), hole_s[y0:y1, x0:x1], spec.get('iters', 900))
+    view = fill_lid(img, hole_s, eyes)
     soft = np.clip(ndi.gaussian_filter(hole_s.astype(np.float32), 0.8) * 1.3, 0, 1)
     cov_t = ndi.map_coordinates(soft, [SY - 0.5, SX - 0.5], order=1)
     near = cov_t > 0.01

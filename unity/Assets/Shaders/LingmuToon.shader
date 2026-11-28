@@ -21,6 +21,8 @@ Shader "Lingmu/Toon"
         _OutlineWidth ("Outline width", Range(0, 0.01)) = 0.00085
         _Blink ("Blink (0 open, 1 shut)", Range(0, 1)) = 0
         _Cavity ("Crevice darkening", Range(0, 1)) = 0.12
+        _Volume ("Light the overall mass (volume normals in the tangents)", Range(0, 1)) = 0
+        _Brush ("Painted light edge (follows the texture strokes)", Range(0, 1.5)) = 0
     }
     SubShader
     {
@@ -32,7 +34,7 @@ Shader "Lingmu/Toon"
             CBUFFER_START(UnityPerMaterial)
                 float4 _BaseMap_ST;
                 half4 _BaseColor, _ShadowTint, _DeepTint, _Subsurface, _RimColor, _OutlineColor;
-                half _Step, _Soft, _Ambient, _Rim, _OutlineWidth, _Blink, _Cavity;
+                half _Step, _Soft, _Ambient, _Rim, _OutlineWidth, _Blink, _Cavity, _Volume, _Brush;
             CBUFFER_END
         ENDHLSL
 
@@ -50,8 +52,9 @@ Shader "Lingmu/Toon"
             #pragma multi_compile_fragment _ _LIGHT_COOKIES
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
 
-            struct Attributes { float4 positionOS : POSITION; float3 normalOS : NORMAL; float2 uv : TEXCOORD0; };
-            struct Varyings { float4 positionCS : SV_POSITION; float2 uv : TEXCOORD0; float3 positionWS : TEXCOORD1; float3 normalWS : TEXCOORD2; half fog : TEXCOORD3; };
+            // tangentOS: the "volume normal" of the soft overall shape (Editor/LingmuModelImport.VolumeNormals), skinned with the bones
+            struct Attributes { float4 positionOS : POSITION; float3 normalOS : NORMAL; float4 tangentOS : TANGENT; float2 uv : TEXCOORD0; };
+            struct Varyings { float4 positionCS : SV_POSITION; float2 uv : TEXCOORD0; float3 positionWS : TEXCOORD1; float3 normalWS : TEXCOORD2; half fog : TEXCOORD3; float3 volWS : TEXCOORD4; };
 
             Varyings vert(Attributes v)
             {
@@ -59,6 +62,7 @@ Shader "Lingmu/Toon"
                 o.positionWS = TransformObjectToWorld(v.positionOS.xyz);
                 o.positionCS = TransformWorldToHClip(o.positionWS);
                 o.normalWS = TransformObjectToWorldNormal(v.normalOS);
+                o.volWS = TransformObjectToWorldNormal(v.tangentOS.xyz);
                 o.uv = TRANSFORM_TEX(v.uv, _BaseMap);
                 o.fog = ComputeFogFactor(o.positionCS.z);
                 return o;
@@ -69,8 +73,14 @@ Shader "Lingmu/Toon"
                 half4 base = SAMPLE_TEXTURE2D(_BaseMap, sampler_BaseMap, i.uv) * _BaseColor;
                 half3 n = normalize(i.normalWS);
                 half3 v = normalize(GetWorldSpaceViewDir(i.positionWS));
+                // 11-28 (owner: fur "很硬是一块", "油亮"): light the overall mass, as a painter would, not every fur clump on its
+                // own; the clumps are already painted in the texture. The light edge is nudged by the painted strokes
+                // (texture minus its blur), so the terminator breaks along the brushwork instead of a smooth CG gradient.
+                half3 nl = normalize(lerp(n, normalize(i.volWS + 1e-5), _Volume));
+                half3 near = SAMPLE_TEXTURE2D_BIAS(_BaseMap, sampler_BaseMap, i.uv, 1.5).rgb * _BaseColor.rgb;
+                half stroke = dot(base.rgb - near, half3(0.3, 0.59, 0.11));
                 Light sun = GetMainLight(TransformWorldToShadowCoord(i.positionWS), i.positionWS, half4(1, 1, 1, 1));
-                half ndl = dot(n, sun.direction) * 0.5 + 0.5;
+                half ndl = dot(nl, sun.direction) * 0.5 + 0.5 + stroke * _Brush;
                 half shade = smoothstep(_Step - _Soft, _Step + _Soft, ndl);
                 half shadow = smoothstep(0.28, 0.72, sun.shadowAttenuation);
                 half lit = shade * lerp(0.35, 1.0, shadow);
@@ -85,19 +95,19 @@ Shader "Lingmu/Toon"
                 half3 col = base.rgb * tone * sunCol;
 
                 // Soft sky ambient + gentle sunlit meadow ground bounce from below
-                half3 sh = SampleSH(n);
-                half meadow = saturate(-n.y * 0.6 + 0.2) * 0.07;
+                half3 sh = SampleSH(nl);
+                half meadow = saturate(-nl.y * 0.6 + 0.2) * 0.07;
                 col += base.rgb * (sh * _Ambient + half3(0.50, 0.66, 0.42) * meadow);
 
                 // Very gentle cavity accent so fur clumps read softly without darkening painted eyes or seams
-                half3 near = SAMPLE_TEXTURE2D_BIAS(_BaseMap, sampler_BaseMap, i.uv, 1.5).rgb * _BaseColor.rgb;
-                half dip = max(0, dot(near - base.rgb, half3(0.3, 0.59, 0.11)));
+                half dip = max(0, -stroke);
                 col *= 1 - saturate(dip * 1.6) * _Cavity * 0.25;
 
-                // Soft sunlit top-back rim
-                half fres = pow(saturate(1 - dot(n, v)), 3.6);
-                half rim = fres * _Rim * (0.25 + 0.75 * lit) * saturate(n.y * 0.5 + 0.65);
-                col += _RimColor.rgb * rim;
+                // Sky bounce on the shadow side only, in the surface's own colour: a bright additive rim on every edge
+                // read as a glossy, oily sheen (owner 11-28)
+                half fres = pow(saturate(1 - dot(nl, v)), 2.2);
+                half rim = fres * _Rim * (1 - lit) * saturate(nl.y * 0.5 + 0.7);
+                col += base.rgb * _RimColor.rgb * rim;
 
                 #if defined(_ADDITIONAL_LIGHTS)
                 uint count = GetAdditionalLightsCount();

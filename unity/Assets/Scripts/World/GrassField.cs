@@ -10,13 +10,18 @@ namespace Lingmu.World
         public IslandWalkMap walk;
         public int seed = 1;
         public float tuftsPerTile = 6.5f, flowersPerTile = .45f, meadowFlowers = 4f;
+        // 11-28 (owner: grass "一簇一簇的", fields in 原神 / 塞尔达 are continuous): a dense lawn of small camera-facing cards
+        // cut from one painted strip of blades (Art/Ground/grass_lawn.png) covers the grass; the old tufts stay as accents
+        public float lawnPerTile = 24f;   // cards are twice as wide since half of each is buried (LawnBury)
+        const float LawnBury = .5f;   // must match GrassLawn.mat _Bury
+        const float TuftShare = .6f;
 
         // Below the 511-matrix limit of instancing variants which also upload worldToObject.
         const int Batch = 480, Chunk = 12;
         struct Draw { public Mesh mesh; public Material mat; public Matrix4x4[] matrices; public Bounds bounds; public bool lawn; }
         readonly List<Draw> draws = new List<Draw>();
         readonly List<Material> owned = new List<Material>();
-        Mesh tuft, petal;
+        Mesh tuft, petal, quad;
         Texture2D builtFor;
         MaterialPropertyBlock groundProps;
         public int TuftCount { get; private set; }
@@ -32,8 +37,8 @@ namespace Lingmu.World
         void Clear()
         {
             foreach (var m in owned) Drop(m);
-            owned.Clear(); draws.Clear(); Drop(tuft); Drop(petal);
-            tuft = petal = null; builtFor = null; groundProps = null; TuftCount = 0;
+            owned.Clear(); draws.Clear(); Drop(tuft); Drop(petal); Drop(quad);
+            tuft = petal = quad = null; builtFor = null; groundProps = null; TuftCount = 0;
         }
         Material InstanceMaterial(string key)
         {
@@ -56,12 +61,15 @@ namespace Lingmu.World
             if (!terrain || !terrain.Ground) return;
             builtFor = terrain.Ground;
             var grass = InstanceMaterial("Grass"); if (!grass) return;
+            var lawnMat = InstanceMaterial("GrassLawn");
+            // the whole field leans with the same gusts (Shaders/LingmuGrass.shader _Gust / _GustSheen)
+            grass.SetFloat("_Gust", .06f); grass.SetFloat("_GustSheen", .16f);
             var flowers = new List<Material>();
             foreach (var key in new[] { "FlowerDaisy", "FlowerYellow", "FlowerBlue", "FlowerPink" })
-            { var m = InstanceMaterial(key); if (m) flowers.Add(m); }
+            { var m = InstanceMaterial(key); if (m) { m.SetFloat("_Gust", .035f); flowers.Add(m); } }
             bool mapped = walk && walk.Cols == terrain.Cols && walk.Rows == terrain.Rows;
             if (mapped) terrain.ConformToWalk(walk);
-            tuft = Cards(false); petal = Cards(true);
+            tuft = Cards(false); petal = Cards(true); quad = Quad();
             var tr = terrain.transform; var world = tr.localToWorldMatrix;
             float sx = tr.lossyScale.x * terrain.Cols, sz = tr.lossyScale.z * terrain.Rows;
             groundProps = new MaterialPropertyBlock();
@@ -79,6 +87,7 @@ namespace Lingmu.World
             for (int cy = 0; cy < terrain.Rows; cy += Chunk) for (int cx = 0; cx < terrain.Cols; cx += Chunk)
             {
                 var leaves = new List<Matrix4x4>();
+                var lawn = new List<Matrix4x4>();
                 var heads = new List<Matrix4x4>[flowers.Count];
                 for (int i = 0; i < heads.Length; ++i) heads[i] = new List<Matrix4x4>();
                 int xmax = Mathf.Min(cx + Chunk, terrain.Cols), ymax = Mathf.Min(cy + Chunk, terrain.Rows);
@@ -113,7 +122,25 @@ namespace Lingmu.World
                     if (!Free(tx + .5f, ty + .5f)) continue;
                     float patch = Mathf.PerlinNoise(tx * .20f + (seed & 63), ty * .20f + 7);
                     float tall = Mathf.InverseLerp(.59f, .79f, Mathf.PerlinNoise(tx * .125f + (seed & 31) + 11, ty * .125f + 5));
-                    int count = Count(rnd, tuftsPerTile * (.38f + 1.32f * patch + .53f * tall) / 3.4f);
+                    if (lawnMat)
+                    {
+                        // even cover, a little thinner and shorter on worn ground; taller sweeps where the "tall" noise is high
+                        int n = Count(rnd, lawnPerTile * (.72f + .4f * patch));
+                        for (int j = 0; j < n; ++j)
+                        {
+                            float x = tx + R(), y = ty + R(), g = terrain.GrassAt(x, y);
+                            if (g < .16f || R() > g * 1.25f || !Free(x, y)) continue;
+                            // mixed heights and widths, so neighbouring cards never line up into flat-topped blocks
+                            float r = R();
+                            float h = (.07f + .11f * r * r + .08f * tall) * Mathf.Lerp(.65f, 1f, Mathf.InverseLerp(.16f, .6f, g));
+                            // the card is twice as tall and half under the ground (LawnBury): the strip's solid lower half never
+                            // shows, only the blades of its upper half stand out of the ground
+                            var p = new Vector3(x, terrain.SurfaceHeightAt(x, y) - h * LawnBury / (1 - LawnBury), -y);
+                            float full = h / (1 - LawnBury);
+                            lawn.Add(world * Matrix4x4.TRS(p, Quaternion.identity, new Vector3(h * (.7f + .5f * R()) / (1 - LawnBury), full, 1)));
+                        }
+                    }
+                    int count = Count(rnd, TuftShare * tuftsPerTile * (.38f + 1.32f * patch + .53f * tall) / 3.4f);
                     for (int j = 0; j < count; ++j)
                     {
                         float x = tx + R(), y = ty + R(), g = terrain.GrassAt(x, y);
@@ -182,8 +209,9 @@ namespace Lingmu.World
                         draws.Add(new Draw { matrices = arr, mesh = mesh, mat = mat, bounds = bounds, lawn = lawn });
                     }
                 }
-                TuftCount += leaves.Count;
+                TuftCount += leaves.Count + lawn.Count;
                 Pack(leaves, tuft, grass, true);
+                if (lawnMat) Pack(lawn, quad, lawnMat, true);
                 for (int j = 0; j < heads.Length; ++j) Pack(heads[j], petal, flowers[j], false);
             }
         }
@@ -199,6 +227,16 @@ namespace Lingmu.World
                     shadowCastingMode = ShadowCastingMode.Off, matProps = d.lawn ? groundProps : null, layer = gameObject.layer };
                 Graphics.RenderMeshInstanced(rp, d.mesh, 0, d.matrices);
             }
+        }
+
+        // one upright card, root at the bottom edge; the shader turns it to face the camera
+        static Mesh Quad()
+        {
+            var m = new Mesh { name = "lawn card", hideFlags = HideFlags.DontSave };
+            m.SetVertices(new List<Vector3> { new Vector3(-.5f, 0, 0), new Vector3(.5f, 0, 0), new Vector3(-.5f, 1, 0), new Vector3(.5f, 1, 0) });
+            m.SetUVs(0, new List<Vector2> { new Vector2(0, 0), new Vector2(1, 0), new Vector2(0, 1), new Vector2(1, 1) });
+            m.SetTriangles(new[] { 0, 2, 1, 1, 2, 3 }, 0); m.RecalculateNormals(); m.bounds = new Bounds(new Vector3(0, .5f, 0), new Vector3(1.5f, 1.2f, 1.5f));
+            return m;
         }
 
         static Mesh Cards(bool flower)

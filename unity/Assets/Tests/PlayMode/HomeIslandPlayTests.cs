@@ -15,6 +15,9 @@ using UnityEngine.SceneManagement;
 using UnityEngine.TestTools;
 using UnityEngine.UI;
 
+// The dev PC is weak (8 GB, Intel HD 6000): with Blender busy beside it a test that takes ~90 s alone ran past the
+// framework's 180 s default and failed on time alone (11-28). The waits and shots are fixed work, so allow 7 minutes.
+[Timeout(420000)]
 public class HomeIslandPlayTests
 {
     const string ShotDir = @"D:\ClaudeTools\unity";
@@ -158,6 +161,19 @@ public class HomeIslandPlayTests
         cam.yaw = 0; cam.distance = 4.6f; cam.pitch = 0.12f; GameSession.I.player.position += new Vector3(0, 0, -6); cam.Snap();
         cam.transform.position = basePos + new Vector3(2.25f, 1.1f, -3.6f); cam.transform.LookAt(basePos + new Vector3(2.25f, 0.4f, 0));
         cam.enabled = false; yield return new WaitForSeconds(0.6f); Shot("pets_lineup");
+        // close-ups in the real scene light and grading, to judge the shading (11-28 owner: "油亮", fur "很硬是一块")
+        cam.transform.position = basePos + new Vector3(0.45f, 0.62f, -1.35f); cam.transform.LookAt(basePos + new Vector3(0.45f, 0.3f, 0));
+        yield return new WaitForSeconds(0.3f); Shot("pets_close");
+        cam.transform.position = basePos + new Vector3(3.6f, 0.75f, -1.5f); cam.transform.LookAt(basePos + new Vector3(3.6f, 0.36f, 0));
+        yield return new WaitForSeconds(0.3f); Shot("pets_close_b");
+        // the fox's own clips as the game's Animator plays them (11-28: in the editor its legs and neck looked frozen, so
+        // the clips are judged here, in play mode): from its left side, sleep / eat / walk
+        var foxAnim = lineup[0].GetComponentInChildren<Animator>();
+        cam.transform.position = basePos + new Vector3(-1.25f, 0.42f, 0.05f); cam.transform.LookAt(basePos + new Vector3(0, 0.28f, 0));
+        Assert.IsTrue(PetClips.Play(foxAnim, "sleep", 0f), "狐狸有睡觉动作"); yield return new WaitForSeconds(1.2f); Shot("pet_anim_sleep");
+        Assert.IsTrue(PetClips.Play(foxAnim, "eat", 0f), "狐狸有吃东西动作"); yield return new WaitForSeconds(0.55f); Shot("pet_anim_eat");
+        foxAnim.CrossFadeInFixedTime("Move", 0f); foxAnim.SetFloat("Speed", 1f);
+        yield return new WaitForSeconds(0.4f); Shot("pet_anim_walk_a"); yield return new WaitForSeconds(0.43f); Shot("pet_anim_walk_b");
         // blinking (tools/eyes/make_blink.py): every pet has its closed-eye texture; held shut for the picture
         foreach (var pg in lineup) { var bl = pg.GetComponent<Blink>(); Assert.IsNotNull(bl, "会眨眼 " + pg.name); bl.Hold = true; }
         yield return null; Shot("pets_blink"); cam.enabled = true;

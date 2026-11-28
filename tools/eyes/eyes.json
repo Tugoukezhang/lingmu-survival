@@ -1,5 +1,5 @@
 {
-  "_doc": "Per model: which front view (face_pos / face_neg from face_render.py) and each eye's rough centre + radius in that 768 px view. Optional: maxr (how far from the centre the eye may reach, x radius), iters (fill smoothing), thresh (colour difference that counts as eye), grow (px added round the eye), sag / drop (lid line curve and height, x eye height), width (lid line length, x eye width).",
+  "_doc": "Per model: which front view (face_pos / face_neg from face_render.py) and each eye's rough centre + radius in that 768 px view. Optional: maxr (how far from the centre the eye may reach, x radius), thresh (colour difference that counts as eye), grow (px added round the eye), sag / drop (lid line curve and height, x eye height), width (lid line length, x eye width).",
   "P00_fox": {
     "side": "pos",
     "eyes": [

@@ -88,7 +88,7 @@ namespace Lingmu.UI
             float kx = 64 - side - radius, ky = (128 - bottom - top) * .5f - radius;
             Color shade = new Color(.23f, .17f, .13f, 0);
             Color under = new Color(fill.r * .88f, fill.g * .88f, fill.b * .88f, fill.a);
-            Color lip = Hex("e8ddcb"), woodLight = Hex("987860");
+            Color lip = Hex("e8ddcb"), woodLight = Hex("987860"), frameLip = Hex("a88a6c");
             Color high = Color.Lerp(fill, Color.white, .22f / (.22f + fill.a * .78f));
             high.a = .22f + fill.a * .78f;
             float D(float x, float y)
@@ -119,8 +119,11 @@ namespace Lingmu.UI
                 switch (mode)
                 {
                     case Finish.Frame:
-                        e = Mathf.Min(e, Mathf.Min(Mathf.Abs(depth - 1.5f), Mathf.Abs(depth - 14)));
-                        return depth < 1.5f ? Edge : depth < 14 ? WoodMid : fill;
+                        // 11-28 owner: "UI面板和文本框，边缘都是黑线，参考图内的就很自然". The 1.5 px dark cocoa line round
+                        // the frame read as a black outline; the reference frames are a broad, soft warm-wood band. Now: a wider
+                        // band with no dark edge, and a lighter wood lip where it meets the cream page.
+                        e = Mathf.Min(e, Mathf.Min(Mathf.Abs(depth - 13), Mathf.Abs(depth - 16.5f)));
+                        return depth < 13 ? WoodMid : depth < 16.5f ? frameLip : fill;
                     case Finish.Stroke:
                     case Finish.Glass:
                         e = Mathf.Min(e, Mathf.Abs(depth - line));
@@ -404,7 +407,7 @@ namespace Lingmu.UI
             hit.rectTransform.sizeDelta = Vector2.one * size;
             var b = KitClick(hit, a);
             float d = Mathf.Clamp(size * .65f, 40, 62);
-            var plaque = Panel(hit.transform, "wood", WoodMid, FlatCircle, false, true).Middle(0, 0, d, d);   // a round flat badge (review: the tilted square looked stray)
+            var plaque = Panel(hit.transform, "wood", Hex("8f6d52"), FlatCircle, false, true).Middle(0, 0, d, d);   // 11-28: lighter wood, the dark disc read as a black blot   // a round flat badge (review: the tilted square looked stray)
             plaque.localEulerAngles = Vector3.zero;
             for (int i = 0; i < 2; i++)
             {

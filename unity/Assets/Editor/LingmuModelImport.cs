@@ -19,7 +19,8 @@ public class LingmuModelImport : AssetPostprocessor
     // 7: round-2 models from the Tripo website (Smart Mesh P2.0, Tripo auto-rig "Unity Humanoid Compatible"): H0* = Humanoid
     // 8: round-2 quadruped pets P0* (Tripo quadruped rig + tools/blender/pet_motions.py clips): Generic
     // 9: cottage interior textures (Art/House) + crisp HD NPC portraits (Resources/UI/Portraits)
-    public override uint GetVersion() => 9;
+    // 10: characters carry "volume normals" in their tangents for the soft painterly shading (OnPostprocessModel, 11-28)
+    public override uint GetVersion() => 10;
 
     static bool IsArt(string p) => p.StartsWith("Assets/Art/");
     // pets, the player and the town residents are rigged by tools/blender/rig_pet.py with their own skeleton: Generic;
@@ -54,6 +55,83 @@ public class LingmuModelImport : AssetPostprocessor
             mi.animationType = ModelImporterAnimationType.None;
             mi.importAnimation = false;
         }
+        // characters: the tangents hold the volume normals written below (the toon shader uses no normal map)
+        if (IsCharacter(assetPath)) mi.importTangents = ModelImporterTangents.None;
+    }
+
+    static bool IsCharacter(string p) => p.StartsWith("Assets/Art/Characters/");
+
+    // Volume normals (11-28, owner: "毛发看起来很硬是一块，整体宠物油亮"). The Tripo meshes model fur as many solid clumps,
+    // and lit by their own normals every clump gets its own light and dark side, so the fur reads as hard chunks. A painter
+    // lights the overall mass instead. Here the mesh is smoothed many times (Taubin, so thin ears and tails keep their size),
+    // seams welded so islands smooth together, and the normals of that soft shape go into the tangents: Unity skins tangents
+    // with the bones, so they bend with the animation. Shaders/LingmuToon.shader lights mostly with them (_Volume).
+    void OnPostprocessModel(GameObject g)
+    {
+        if (!IsCharacter(assetPath)) return;
+        foreach (var r in g.GetComponentsInChildren<Renderer>(true))
+        {
+            var mesh = r is SkinnedMeshRenderer sk ? sk.sharedMesh : r.GetComponent<MeshFilter>()?.sharedMesh;
+            if (mesh && mesh.vertexCount > 0) mesh.tangents = VolumeNormals(mesh, 28);
+        }
+    }
+
+    static Vector4[] VolumeNormals(Mesh mesh, int rounds)
+    {
+        var verts = mesh.vertices; int n = verts.Length;
+        var tris = mesh.triangles;
+        // weld by position: UV seams split vertices, and unwelded islands would smooth apart
+        var b = mesh.bounds; float q = Mathf.Max(b.size.x, Mathf.Max(b.size.y, b.size.z)) * 1e-4f;
+        var key = new System.Collections.Generic.Dictionary<Vector3Int, int>(n);
+        var weld = new int[n]; var pos = new System.Collections.Generic.List<Vector3>(n);
+        for (int i = 0; i < n; i++)
+        {
+            var k = new Vector3Int(Mathf.RoundToInt(verts[i].x / q), Mathf.RoundToInt(verts[i].y / q), Mathf.RoundToInt(verts[i].z / q));
+            if (!key.TryGetValue(k, out int w)) { w = pos.Count; key[k] = w; pos.Add(verts[i]); }
+            weld[i] = w;
+        }
+        int m = pos.Count;
+        var nb = new System.Collections.Generic.HashSet<int>[m];
+        for (int i = 0; i < m; i++) nb[i] = new System.Collections.Generic.HashSet<int>();
+        for (int t = 0; t < tris.Length; t += 3)
+        {
+            int a = weld[tris[t]], c = weld[tris[t + 1]], d = weld[tris[t + 2]];
+            nb[a].Add(c); nb[a].Add(d); nb[c].Add(a); nb[c].Add(d); nb[d].Add(a); nb[d].Add(c);
+        }
+        var adj = new int[m][];
+        for (int i = 0; i < m; i++) { adj[i] = new int[nb[i].Count]; nb[i].CopyTo(adj[i]); }
+        var p = pos.ToArray(); var tmp = new Vector3[m];
+        void Pass(float f)
+        {
+            for (int i = 0; i < m; i++)
+            {
+                var ring = adj[i]; if (ring.Length == 0) { tmp[i] = p[i]; continue; }
+                var avg = Vector3.zero; foreach (int j in ring) avg += p[j];
+                avg /= ring.Length;
+                tmp[i] = p[i] + (avg - p[i]) * f;
+            }
+            var sw = p; p = tmp; tmp = sw;
+        }
+        for (int it = 0; it < rounds; it++) { Pass(0.55f); Pass(-0.58f); }
+        // normals of the smoothed shape, area-weighted, per welded vertex
+        var acc = new Vector3[m];
+        for (int t = 0; t < tris.Length; t += 3)
+        {
+            int a = weld[tris[t]], c = weld[tris[t + 1]], d = weld[tris[t + 2]];
+            var fn = Vector3.Cross(p[c] - p[a], p[d] - p[a]);
+            acc[a] += fn; acc[c] += fn; acc[d] += fn;
+        }
+        var own = mesh.normals;
+        var res = new Vector4[n];
+        for (int i = 0; i < n; i++)
+        {
+            var v = acc[weld[i]];
+            // a collapsed sliver has no clear direction: keep the vertex's own normal there
+            var dir = v.sqrMagnitude > 1e-20f ? v.normalized : (own.Length == n ? own[i] : Vector3.up);
+            if (own.Length == n && Vector3.Dot(dir, own[i]) < -0.2f) dir = own[i];   // never light a face from behind
+            res[i] = new Vector4(dir.x, dir.y, dir.z, 1);
+        }
+        return res;
     }
 
     // Tripo delivers 4096 x 4096 textures. Phones (and the dev PC's 1 GB integrated GPU) want far less:
@@ -224,6 +302,10 @@ public class LingmuModelImport : AssetPostprocessor
             if (clips != defaults && (clips.Length != defaults.Length || clips.Any(c => !takes.Contains(c.takeName)))) { clips = defaults; changed = true; }
             foreach (var c in clips)
             {
+                // 11-28 review: a take re-exported longer keeps its old frame range in the .meta, so Unity cut it short and
+                // the loop popped (fox idle 0-120 of 144, sleep 0-90 of 108, eat 0-60 of 66). Always take the file's range.
+                var take = defaults.FirstOrDefault(d => d.takeName == c.takeName);
+                if (take != null && (c.firstFrame != take.firstFrame || c.lastFrame != take.lastFrame)) { c.firstFrame = take.firstFrame; c.lastFrame = take.lastFrame; changed = true; }
                 var shortName = c.takeName.Split('|').Last().Replace(".001", "").Replace("_Armature", "");
                 foreach (var (key, name) in PromptClips) if (shortName.Contains(key)) shortName = name;
                 bool loop = Looping.Any(k => shortName.ToLowerInvariant().Contains(k));

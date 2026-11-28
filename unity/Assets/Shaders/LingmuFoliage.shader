@@ -77,8 +77,16 @@ Shader "Lingmu/Foliage"
             float gust = 0.65 + 0.35 * sin(t * 0.23 + origin.x * 0.05 + origin.z * 0.03);
             float s = (sin(t + phase) * 0.75 + sin(t * 1.9 + phase * 1.3) * 0.25) * gust;
             ws.xz += float2(1.0, 0.45) * s * _Wind * bend;
+            // 11-28 (owner: "没有那种自然风吹感"): the same broad gusts that roll across the grass (Shaders/LingmuGrass.shader)
+            // reach the trees: a passing gust leans the crown along the wind and sets the leaves fluttering harder, so grass
+            // and trees move together as one wind instead of each swaying on its own
+            float2 windDir = float2(0.912, 0.41);
+            float wave = sin(dot(origin.xz, windDir) * 0.42 - _Time.y * 1.25) * 0.5 + 0.5;
+            float wave2 = sin(dot(origin.xz, float2(-0.37, 0.93)) * 0.23 - _Time.y * 0.55) * 0.5 + 0.5;
+            float field = wave * wave * wave * (0.55 + 0.45 * wave2);
+            ws.xz += windDir * (_Wind * 1.7 * field * bend);
             float f = sin(t * 7.3 + dot(ws, float3(3.1, 2.3, 2.7)));
-            ws += float3(f, f * 0.6, -f * 0.8) * _Flutter * bend;
+            ws += float3(f, f * 0.6, -f * 0.8) * _Flutter * bend * (1 + 2.2 * field);
             return ws;
         }
         ENDHLSL

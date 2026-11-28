@@ -104,16 +104,21 @@ def reply_text(rows, since=0):
     return "\n\n".join(out)
 
 
-def wait(cid, since, limit):
+def wait(cid, since, limit, settle=2):
+    """settle: polls (4 s each) the conversation must stay unchanged after the agent's last words. An agent that waits
+    on its own background command also looks finished for a moment; for long jobs pass e.g. 60 (four minutes)."""
     t0, last, quiet = time.time(), None, 0
     while time.time() - t0 < limit:
         time.sleep(4)
         rows = steps(cid)
         sig = [(r[0], r[2], len(r[3] or b"")) for r in rows]
-        done = rows and rows[-1][1] == 15 and all(r[2] == 3 for r in rows) and rows[-1][0] >= since
+        # only this message's steps count, and 6 (a cancelled / failed step) is finished too: one old cancelled step in
+        # a long conversation kept every later send waiting until its time limit (11-28)
+        recent = [r for r in rows if r[0] >= since]
+        done = recent and rows[-1][1] == 15 and all(r[2] in (3, 6) for r in recent)
         quiet = quiet + 1 if sig == last else 0
         last = sig
-        if done and quiet >= 2:
+        if done and quiet >= settle:
             return rows
     print(f"[agy] still running after {limit}s - read it later with: agy.py read {cid}", file=sys.stderr)
     return steps(cid)

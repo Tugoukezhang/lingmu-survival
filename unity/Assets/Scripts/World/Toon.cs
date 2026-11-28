@@ -29,8 +29,12 @@ namespace Lingmu.World
                     {
                         t = new Material(template) { name = "Toon " + key };
                         if (tex) t.SetTexture(BaseMap, tex);
-                        t.SetFloat("_Soft", pet ? 0.25f : 0.21f);
-                        t.SetFloat("_Rim", pet ? 0.32f : 0.24f);
+                        // 11-28 matte painterly pass (owner: "油亮而不是吉卜力那种手绘风"): light the overall mass (volume
+                        // normals), a narrower light edge broken by the painted strokes, and only a faint shadow-side bounce
+                        t.SetFloat("_Soft", pet ? 0.12f : 0.11f);
+                        t.SetFloat("_Rim", pet ? 0.35f : 0.3f);
+                        t.SetFloat("_Volume", pet ? 0.7f : 0.55f);
+                        t.SetFloat("_Brush", pet ? 0.9f : 0.7f);
                         t.SetFloat("_OutlineWidth", pet ? 0.00075f : 0.00085f);
                         made[(tex, key)] = t;
                     }

@@ -200,7 +200,7 @@ namespace Lingmu.Game
         void LateUpdate()
         {
             float dt = Mathf.Min(Time.deltaTime, .05f);
-            if (!session || session.Battle != null) return;
+            if (!session || session.Battle != null) { if (anim) anim.speed = 1; return; }
             if (bubbleUntil > 0 && Time.time >= bubbleUntil) { bubble.SetMood(null, Color.white); bubbleUntil = 0; }
             phase += dt * (asleep ? 2.2f : Speed > .12f ? 7 + Speed * 2 : 2.8f);
             interest = Mathf.MoveTowards(interest, 0, dt * 1.4f);
@@ -215,7 +215,12 @@ namespace Lingmu.Game
                 else lift = .15f * Mathf.Sin(Mathf.PI * Mathf.Clamp01((u - .08f) / .52f));
                 if (u >= 1) { gesture = null; MoveClip(); }
             }
-            if (speedParam) anim.SetFloat("Speed", Mathf.Clamp(Speed * 1.27f, 0, 2), .12f, dt);
+            if (speedParam)
+            {
+                var (param, rate) = PetClips.Stride(human ? "human" : species, Speed, height);
+                anim.SetFloat("Speed", param, .12f, dt);
+                if (gesture == null && !asleep) anim.speed = rate;   // feet keep pace with the ground (gestures play at 1)
+            }
             breathing = Mathf.Lerp(breathing, asleep ? 1 : 0, k * .65f);
             pitch = Mathf.Lerp(pitch, lean - interest * 5 + breathing * 9, k);
             roll = Mathf.Lerp(roll, tilt + breathing * 6, k);

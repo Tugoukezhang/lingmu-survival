@@ -6,6 +6,11 @@
 // _GroundMap / _GroundST / _GroundMix (set per island by GrassField): each clump takes the colour of the painted ground
 // under its root, strongly at the root and less toward the tip, so the grass grows out of the ground's brush strokes
 // instead of sitting on it as a separate green (reference video 《绿野晚霞》: grass colour picked from the ground map).
+// 11-28 (owner: "草是一簇一簇的，但是在原神、塞尔达里面草都是成片的……没有那种自然风吹感"): _Billboard turns a card to face the
+// camera round its upright axis (the dense lawn layer: no card is ever seen edge-on as a thin green line); _Strip shows a
+// random window of a wide painted strip of blades, fading out at the window's sides; _Gust sends broad waves of wind
+// across the whole field along one direction, bending the grass together, and _GustSheen lightens the tips under a
+// gust, the travelling light-and-dark bands of wind over a meadow.
 Shader "Lingmu/Grass"
 {
     Properties
@@ -21,6 +26,11 @@ Shader "Lingmu/Grass"
         _GroundMap ("Ground (per island)", 2D) = "white" {}
         _GroundST ("Ground mapping: u = x*X + Z, v = z*Y + W", Vector) = (0, 0, 0, 0)
         _GroundMix ("Take the ground colour", Range(0, 1)) = 0
+        _Billboard ("Face the camera (lawn cards)", Float) = 0
+        _Strip ("Window of a wide strip (0 = whole picture)", Range(0, 1)) = 0
+        _Gust ("Wind waves across the field (m)", Float) = 0
+        _GustSheen ("Tips lighten under a gust", Range(0, 1)) = 0
+        _Bury ("Lawn: share of the card below the ground", Range(0, 0.9)) = 0
     }
     SubShader
     {
@@ -55,6 +65,8 @@ Shader "Lingmu/Grass"
                 half _Vary;
                 float4 _GroundST;
                 half _GroundMix;
+                float _Billboard, _Strip, _Gust, _Bury;
+                half _GustSheen;
             CBUFFER_END
 
             struct Attributes
@@ -71,6 +83,7 @@ Shader "Lingmu/Grass"
                 half fog : TEXCOORD2;
                 half3 tint : TEXCOORD3;
                 half3 ground : TEXCOORD4;
+                half2 extra : TEXCOORD5;    // x: how far across the card (strip windows fade at the sides), y: gust strength
                 UNITY_VERTEX_INPUT_INSTANCE_ID
             };
 
@@ -81,18 +94,37 @@ Shader "Lingmu/Grass"
                 UNITY_TRANSFER_INSTANCE_ID(v, o);
                 float3 ws = TransformObjectToWorld(v.positionOS.xyz);
                 float3 origin = TransformObjectToWorld(float3(0, 0, 0));   // where this clump stands
+                if (_Billboard > 0.5)
+                {
+                    // the card's own width and height from the instance matrix, laid across the view
+                    float sx = length(float3(UNITY_MATRIX_M[0].x, UNITY_MATRIX_M[1].x, UNITY_MATRIX_M[2].x));
+                    float sy = length(float3(UNITY_MATRIX_M[0].y, UNITY_MATRIX_M[1].y, UNITY_MATRIX_M[2].y));
+                    float3 toCam = GetCameraPositionWS() - origin; toCam.y = 0;
+                    float3 right = normalize(cross(float3(0, 1, 0), normalize(toCam + float3(1e-4, 0, 0))));
+                    ws = origin + right * (v.positionOS.x * sx) + float3(0, v.positionOS.y * sy, 0);
+                }
                 float r1 = frac(sin(dot(origin.xz, float2(12.9898, 78.233))) * 43758.5453);
                 float r2 = frac(sin(dot(origin.xz, float2(39.346, 11.135))) * 24634.6345);
-                float h = v.uv.y;                                   // 0 at the root, 1 at the tip
+                // 0 at the root (lawn cards: at the ground line, _Bury of the card is under the ground), 1 at the tip
+                float h = saturate((v.uv.y - _Bury) / (1 - _Bury));
                 float phase = ws.x * 0.73 + ws.z * 0.51;
                 float t = _Time.y * _WindSpeed;
                 float sway = sin(t + phase) * 0.7 + sin(t * 2.31 + phase * 1.7) * 0.3;
                 ws.xz += float2(sway, sway * 0.45) * _Wind * h * h;
+                // broad gusts rolling across the island along the wind
+                float2 windDir = float2(0.912, 0.41);
+                float wave = sin(dot(origin.xz, windDir) * 0.42 - _Time.y * 1.25) * 0.5 + 0.5;
+                float wave2 = sin(dot(origin.xz, float2(-0.37, 0.93)) * 0.23 - _Time.y * 0.55) * 0.5 + 0.5;
+                float gust = wave * wave * wave * (0.55 + 0.45 * wave2);
+                ws.xz += windDir * (_Gust * gust * h * h);
+                ws.y -= _Gust * gust * h * h * 0.3;
                 o.positionWS = ws;
                 o.positionCS = TransformWorldToHClip(ws);
                 float2 uv = TRANSFORM_TEX(v.uv, _BaseMap);
                 if (_Cells > 1.5) uv = (uv + float2(floor(r1 * 2), floor(r2 * 2))) * 0.5;
+                if (_Strip > 0) uv.x = uv.x * _Strip + r1 * (1 - _Strip);
                 o.uv = uv;
+                o.extra = half2(v.uv.x, gust);
                 float patch = sin(origin.x * 0.21 + 1.3) * sin(origin.z * 0.17 + 0.4) * 0.5 + 0.5;   // big soft patches
                 float k = saturate(lerp(r2, patch, 0.6));
                 o.tint = lerp(half3(1, 1, 1), lerp(half3(0.72, 0.84, 0.8), half3(1.02, 1.0, 0.84), k), _Vary);
@@ -105,6 +137,7 @@ Shader "Lingmu/Grass"
             {
                 UNITY_SETUP_INSTANCE_ID(i);
                 half4 c = SAMPLE_TEXTURE2D(_BaseMap, sampler_BaseMap, i.uv) * _Color;
+                if (_Strip > 0) c.a *= smoothstep(0, 0.16, i.extra.x) * smoothstep(1, 0.84, i.extra.x);
                 clip(c.a - _Cutoff);
                 float4 shadowCoord = TransformWorldToShadowCoord(i.positionWS);
                 Light sun = GetMainLight(shadowCoord, i.positionWS, half4(1, 1, 1, 1));
@@ -112,8 +145,14 @@ Shader "Lingmu/Grass"
                 half ndl = saturate(dot(up, sun.direction)) * 0.75 + 0.25;
                 half3 light = sun.color * ndl * sun.shadowAttenuation + SampleSH(up);
                 float tipT = _Cells > 1.5 ? frac(i.uv.y * 2) : i.uv.y;  // height inside its own picture
-                half3 albedo = lerp(c.rgb * i.tint, i.ground * 1.06, _GroundMix * (1 - 0.55 * saturate(tipT)));
+                // lawn cards (11-28, low camera): the lower half of the blade strip is solid green, and above the ground it read
+                // as rows of flat-bottomed blocks. That half is buried (GrassField sinks each card by _Bury of its height), so
+                // only separate blades stand out of the ground; heights here count from the ground line.
+                tipT = saturate((tipT - _Bury) / (1 - _Bury));
+                half mixG = _GroundMix * (1 - 0.55 * saturate(tipT));
+                half3 albedo = lerp(c.rgb * i.tint, i.ground * 1.06, mixG);
                 half3 col = albedo * light * lerp(_RootShade, 1.05, saturate(tipT * 1.4));
+                col *= 1 + _GustSheen * i.extra.y * saturate(tipT * 1.3);
                 col = MixFog(col, i.fog);
                 return half4(col, 1);
             }
