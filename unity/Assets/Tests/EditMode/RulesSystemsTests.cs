@@ -35,6 +35,42 @@ public class RulesSystemsTests
 {
     static GameState New() => SaveRules.NewGameState(1);
 
+    [Test] public void 营火给登陆和登船留路()
+    {
+        var c = new Checks();
+        foreach (int seed in new[] { 20261108, 1, 42 })
+        {
+            var island = IslandGen.Generate(seed);
+            var path = IslandGen.LandingPath(island);
+            var blocked = IslandGen.BlockedGrid(island);
+            c.Ok($"种子{seed}：通道覆盖着陆、登船岸边和内陆营地", path.Contains(island.landing) &&
+                path.Contains((island.airship.tx, island.airship.ty - 1)) && island.camps.Any(k => path.Contains((k.tx, k.ty))));
+            var connected = IslandGen.Mainland((x, y) => path.Contains((x, y)) && island.walk[y][x] && !island.water[y][x] && !blocked[y][x]);
+            c.Eq($"种子{seed}：保护的旱地可连续走通", connected.Count, path.Count);
+        }
+        c.Done();
+    }
+
+    [Test] public void 旧营火围住的着陆格不能当作内陆()
+    {
+        var c = new Checks();
+        var island = IslandGen.Generate(20261108);
+        var blocked = IslandGen.BlockedGrid(island);
+        var (lx, ly) = island.landing;
+        bool Free(int x, int y) => island.walk[y][x] && !island.water[y][x] && !blocked[y][x];
+        c.Ok("正常着陆点能走入内陆", IslandGen.Mainland(Free).Contains((lx, ly)));
+        blocked[ly][lx + 1] = blocked[ly][lx - 1] = blocked[ly + 1][lx] = blocked[ly - 1][lx] = true;
+        var mainland = IslandGen.Mainland(Free);
+        c.Ok("中心仍可站立，但没有一步能走出", Free(lx, ly) && !mainland.Contains((lx, ly)));
+        c.Ok("可恢复的位置与内陆营地相连", mainland.Count > 1 && island.camps.Any(k => mainland.Contains((k.tx, k.ty))));
+        blocked[ly][lx + 1] = false;
+        blocked[ly][lx + 2] = blocked[ly - 1][lx + 1] = blocked[ly + 1][lx + 1] = true;
+        mainland = IslandGen.Mainland(Free);
+        c.Ok("两格死胡同里的偏心存档同样不可恢复", Free(lx + 1, ly) &&
+            !mainland.Contains((lx, ly)) && !mainland.Contains((lx + 1, ly)));
+        c.Done();
+    }
+
     [Test] public void 存档()
     {
         var c = new Checks();

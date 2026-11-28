@@ -366,6 +366,47 @@ public class RulesSystemsTests2
         c.Done();
     }
 
+    [Test] public void 随队宠物转结晶遵守离队规则()
+    {
+        var c = new Checks();
+        var s = Checks.OnIsland(New(), 4242);
+        void Duplicate(string uid) { var copy = s.Pet(uid).Clone(); copy.uid = "dup-" + uid; s.pets.Add(copy); }
+        Duplicate("pet-shark");
+        s.party = new List<string> { "pet-shark", "pet-acorn" };
+        string before = s.ToJson();
+        c.Ok("远征时不能转走随队鲨，涉水能力与存档原样保留", Growth.ConvertToCrystal(s, "pet-shark").reason == "away" && Explore.CanWade(s) && s.ToJson() == before);
+        c.Ok("远征时仍能转换没有随队的同种鲨", Growth.ConvertToCrystal(s, "dup-pet-shark").ok && Explore.CanWade(s));
+        s.player.area = "home";
+        Duplicate("pet-pup");
+        s.party = new List<string> { "pet-pup" };
+        s.inventory = Checks.Fill(22);
+        before = s.ToJson();
+        c.Ok("最后一只随队伙伴不能转结晶，物品也不移动", Growth.ConvertToCrystal(s, "pet-pup").reason == "last" && s.ToJson() == before);
+        s.party.Add("pet-acorn");
+        int stars = s.Pet("pet-pup").stars;
+        var r = Growth.ConvertToCrystal(s, "pet-pup");
+        c.Ok("在家转换驮运伙伴，结晶到账，多出的两格送回仓库", r.ok && Growth.CrystalsOf(s, "pup") == stars && s.Pet("pet-pup") == null &&
+            s.party.SequenceEqual(new[] { "pet-acorn" }) && s.inventory.Count == 20 && Checks.Count(s.storage, "f20") == 1 && Checks.Count(s.storage, "f21") == 1);
+        c.Done();
+    }
+
+    [Test] public void 实体家具占地避开主角脚印()
+    {
+        var c = new Checks();
+        var s = New();
+        s.inventory = Checks.Inv(("item_furn_table", 1), ("item_furn_rug", 1));
+        bool Underfoot((int x, int y) cell) => cell == (5, 4);
+        c.Ok("桌子第二格盖住脚印时不能摆放，桌子留在背包", House.Place(s, "item_furn_table", 4, 4, underfoot: Underfoot).reason == "underfoot" &&
+            Checks.Count(s.inventory, "item_furn_table") == 1 && House.Of(s).items.Count == 0);
+        c.Ok("地毯可以铺在脚下", House.Place(s, "item_furn_rug", 4, 4, underfoot: Underfoot).ok);
+        var placed = House.Place(s, "item_furn_table", 5, 3, underfoot: Underfoot);
+        c.Ok("脚印旁可以摆桌", placed.ok);
+        c.Ok("旋转后的第二格会压住脚印，桌子保持原方向", House.Rotate(s, placed.index, Underfoot).reason == "underfoot" && House.Of(s).items[placed.index].rot == 0);
+        c.Ok("移动后的第二格会压住脚印，桌子留在原处", House.Move(s, placed.index, 4, 4, Underfoot).reason == "underfoot" &&
+            House.Of(s).items[placed.index].x == 5 && House.Of(s).items[placed.index].y == 3);
+        c.Done();
+    }
+
     [Test] public void 宠物养成()
     {
         var c = new Checks();

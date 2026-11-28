@@ -143,10 +143,17 @@ namespace Lingmu.Player
             if ((at - transform.position).sqrMagnitude < .0025f || (map && !map.FootFits(at))) return;
             stepFrom = transform.position; stepTo = at; stepStart = Time.time; stepTime = Mathf.Max(.01f, seconds);
         }
-        public void FaceTowards(Vector3 at)
+        public void FaceTowards(Vector3 at, bool immediate = false)
         {
             var d = at - transform.position;
-            if (d.x * d.x + d.z * d.z > .01f) turnTo = Mathf.Atan2(d.x, d.z) * Mathf.Rad2Deg;
+            if (d.x * d.x + d.z * d.z <= .01f) return;
+            turnTo = Mathf.Atan2(d.x, d.z) * Mathf.Rad2Deg;
+            // Audit #17: the dialogue panel disables Update before it can interpolate the greeting turn.
+            if (immediate)
+            {
+                yaw = turnTo;
+                if (model) model.localRotation = Quaternion.Euler(0, yaw, 0) * baseRotation;
+            }
         }
         void EndAction()
         {

@@ -297,8 +297,13 @@ namespace Lingmu.Rules
             var pet = s.Pet(uid);
             if (pet == null) return new CheckResult { reason = "unknown" };
             if (!s.pets.Any(p => p.species == pet.species && p.uid != uid)) return new CheckResult { reason = "only-one" };
+            // Audit #04: losing a party pet can strand the player in water or shrink the bag.
+            if (Party.InParty(s, uid))
+            {
+                var leave = Party.Leave(s, uid);
+                if (!leave.ok) return new CheckResult { reason = leave.reason };
+            }
             s.pets = s.pets.Where(p => p.uid != uid).ToList();
-            s.party = s.party.Where(u => u != uid).ToList();
             s.crystals ??= new Dictionary<string, int>();
             s.crystals[pet.species] = CrystalsOf(s, pet.species) + pet.stars;
             return new CheckResult { ok = true, gained = pet.stars };

@@ -109,12 +109,14 @@ namespace Lingmu.Game
             return best ?? HomePetRoamer.NearestInteractable(p, InteractRange);
         }
 
-        public override string Act(Spot s)
+        public override string Act(Spot s) => Act(s, out _);
+        public override string Act(Spot s, out bool ok)
         {
+            ok = true;
             switch (s.kind)
             {
                 case "tent": Session.EndDay(true); break;
-                case "plot": FarmAt(s.key); break;
+                case "plot": ok = FarmAt(s.key); break;
                 case "ship": return "ship";
                 case "seeds": return "seeds";
                 case "storage": return "storage";
@@ -123,32 +125,32 @@ namespace Lingmu.Game
                 case "expand": return "expand";
                 case "door": Session.GoTo("house"); break;
                 case "bridge": Session.GoTo("town"); break;
-                case "companion": HomePetRoamer.Interact(s); break;
+                case "companion": ok = HomePetRoamer.Interact(s); break;
             }
             return null;
         }
-        void FarmAt(string key)
+        bool FarmAt(string key)
         {
             var g = Session;
             switch (Farm.PlotAction(S, key))
             {
-                case "till": { var r = Farm.Till(S, key); g.Say(r.ok ? "开垦好了，可以播种" : "要有锄头才能开垦"); break; }
+                case "till": { var r = Farm.Till(S, key); g.Say(r.ok ? "开垦好了，可以播种" : "要有锄头才能开垦"); return r.ok; }
                 case "plant":
                 {
                     var seed = S.inventory.Select(x => x.id).FirstOrDefault(id => GameData.CropBySeed(id) != null);
-                    if (seed == null) { g.Say("背包里没种子，去种子摊买吧"); break; }
+                    if (seed == null) { g.Say("背包里没种子，去种子摊买吧"); return false; }
                     var r = Farm.Plant(S, key, seed);
                     if (r.ok) g.Say($"种下了{GameData.Crops[r.crop].name}，记得每天浇水");
-                    break;
+                    return r.ok;
                 }
-                case "water": { var r = Farm.Water(S, key); g.Say(r.ok ? "浇好水了" : "要有水壶才能浇水"); break; }
+                case "water": { var r = Farm.Water(S, key); g.Say(r.ok ? "浇好水了" : "要有水壶才能浇水"); return r.ok; }
                 case "harvest":
                 {
                     var r = Farm.Harvest(S, key); g.Say(r.ok ? $"收获了{GameData.Item(r.item).name}！" : "背包满了");
                     if (r.ok) { var xy = key.Split(','); g.Gained(r.item, HomeIslandLayout.TileToWorld(int.Parse(xy[0]), int.Parse(xy[1]))); }
-                    break;
+                    return r.ok;
                 }
-                default: g.Say("今天浇过水了，睡一觉它就会长"); break;
+                default: g.Say("今天浇过水了，睡一觉它就会长"); return false;
             }
         }
     }

@@ -11,6 +11,7 @@ namespace Lingmu.Game
     {
         public override string Id => "expedition";
         const float InteractRange = 70f / GameSession.PxPerMeter;
+        const float DispelRange = 2f;
         static float Px(float m) => m * GameSession.PxPerMeter;
         public IslandMap Island { get; private set; }
         public Transform Player => Session.player;
@@ -19,6 +20,8 @@ namespace Lingmu.Game
         GroundMist mist;
         Transform props;
         IslandThing[] chestPlacements;
+        HashSet<(int, int)> landingPath;
+        HashSet<(int x, int y)> arrivalMainland;
         readonly Dictionary<string, GameObject> things = new Dictionary<string, GameObject>();
         readonly List<WildPet> wild = new List<WildPet>();
         readonly Dictionary<string, (GameObject go, Light light)> fireViews = new Dictionary<string, (GameObject, Light)>();
@@ -32,6 +35,7 @@ namespace Lingmu.Game
             var s = GameSession.I.S;
             var ex = s.expedition ?? (s.expedition = new ExpeditionState { seed = Travel.NewIslandSeed(s) });
             var original = IslandGen.Generate(ex.seed);
+            landingPath = IslandGen.LandingPath(original);
             chestPlacements = original.chests.ToArray(); // geometry only; never put a used chest back into Island.chests
             Island = IslandGen.ApplyChanges(original, ex.changes);
             var isl = Island;
@@ -129,7 +133,23 @@ namespace Lingmu.Game
         }
         public bool Walkable(Vector3 p) => walk.FootFits(p);
         public override bool CanStand(Vector3 p) => Walkable(p);
-        public override Vector3 ArrivePoint(GameState s) => W(Island.landing.tx, Island.landing.ty);
+        public override Vector3 ArrivePoint(GameState s)
+        {
+            var (lx, ly) = Island.landing;
+            var landing = W(lx, ly);
+            arrivalMainland = Camp.Fires(s).Count > 0 ? IslandGen.Mainland(walk.IsFree) : null;
+            if (arrivalMainland == null || arrivalMainland.Count == 0 || arrivalMainland.Contains((lx, ly))) return landing;
+            var nearest = arrivalMainland.OrderBy(t => (t.x - lx) * (t.x - lx) + (t.y - ly) * (t.y - ly))
+                .ThenBy(t => t.y).ThenBy(t => t.x).First();
+            return W(nearest.x, nearest.y);
+        }
+
+        public bool CanRestoreAt(Vector3 saved)
+        {
+            // audit #05: old fires can isolate either the landing or the saved position.
+            var tile = IslandWalkMap.TileAt(saved);
+            return Walkable(saved) && (arrivalMainland == null || arrivalMainland.Contains((tile.x, tile.y)));
+        }
 
         public bool PlayerCovered()
         {
@@ -193,7 +213,7 @@ namespace Lingmu.Game
 
         public override Spot CurrentSpot(Vector3 p)
         {
-            foreach (var (_, go) in monsters) if (go && D(go.transform.position, p) < 2)
+            foreach (var (_, go) in monsters) if (go && D(go.transform.position, p) < DispelRange)
                 return new Spot { kind = "dispel", verb = "驱散", label = "雾怪 · 挥几下打散它", pos = go.transform.position, data = go };
             Spot best = null; float bd = InteractRange;
             void Consider(Spot s, float bias = 0)
@@ -269,25 +289,29 @@ namespace Lingmu.Game
         }
 
         public string CampFireId { get; private set; }
-        public override string Act(Spot s)
+        public override string Act(Spot s) => Act(s, out _);
+        public override string Act(Spot s, out bool ok)
         {
             var g = Session;
+            ok = true;
             switch (s.kind)
             {
                 case "airship": if (Travel.LostBagCount(S) > 0) return "leave"; g.GoTo("home"); break;
-                case "gather": Gather((IslandThing)s.data); break;
+                case "gather": ok = Gather((IslandThing)s.data); break;
                 case "dispel": Dispel((GameObject)s.data); break;
                 case "chest":
                     var chest = s.data as IslandThing ?? Island.chests.FirstOrDefault(x => x.id == s.key);
-                    if (chest != null) OpenChest(chest);
+                    ok = chest != null && OpenChest(chest);
                     break;
                 case "thorn":
                     var r = Explore.ClearThorn(S, s.key);
-                    if (!r.ok) { g.Say(r.reason == "need-clear" ? "要橡果刺猬在队伍里才能开路" : "已经清掉了"); break; }
+                    ok = r.ok;
+                    if (!ok) { g.Say(r.reason == "need-clear" ? "要橡果刺猬在队伍里才能开路" : "已经清掉了"); break; }
                     Island = IslandGen.ApplyChanges(Island, S.expedition.changes); Remove(s.key); RefreshBlocking();
                     g.Say("橡果刺猬把荆棘清开了"); break;
                 case "lostbag":
                     var (took, left) = Travel.PickUpLostBag(S);
+                    ok = took.Count > 0;
                     g.Say(took.Count > 0 ? $"捡回了 {took.Sum(x => x.count)} 件东西" + (left.Count > 0 ? "，还有一些放不下" : "") : "背包满了");
                     RefreshLostBag(); g.Save(); break;
                 case "fire": CampFireId = s.key; return "camp";
@@ -302,23 +326,24 @@ namespace Lingmu.Game
             things.Remove(id);
         }
         public override GameObject ViewOf(Spot s) => s?.key != null && things.TryGetValue(s.key, out var g) ? g : null;
-        void Gather(IslandThing r)
+        bool Gather(IslandThing r)
         {
             var res = Crafting.GatherAt(S, r.id, r.type);
             var g = Session;
-            if (!res.ok) { g.Say(res.reason switch { "need-tool" => $"要{GameData.Item(res.tool).name}才行", "full" => "背包满了", _ => "已经没有了" }); return; }
+            if (!res.ok) { g.Say(res.reason switch { "need-tool" => $"要{GameData.Item(res.tool).name}才行", "full" => "背包满了", _ => "已经没有了" }); return false; }
             g.Say("得到 " + string.Join("、", res.gains.Select(kv => $"{GameData.Item(kv.Key).name} ×{kv.Value}")));
             foreach (var kv in res.gains) g.Gained(kv.Key, W(r.tx, r.ty));
             Island = IslandGen.ApplyChanges(Island, S.expedition.changes); Remove(r.id); RefreshBlocking();
+            return true;
         }
 
-        void OpenChest(IslandThing c)
+        bool OpenChest(IslandThing c)
         {
             var g = Session;
-            if (S.expedition.changes.chests.Contains(c.id)) { g.Say("已经打开过了"); return; }
+            if (S.expedition.changes.chests.Contains(c.id)) { g.Say("已经打开过了"); return false; }
             // The economy transaction runs in Act's call stack, not an animation event or an Update callback.
             var r = Camp.OpenChest(S, c.id, c.bonus);
-            if (!r.ok) { g.Say(r.reason == "full" ? "背包满了，先腾个空位再开" : "已经打开过了"); return; }
+            if (!r.ok) { g.Say(r.reason == "full" ? "背包满了，先腾个空位再开" : "已经打开过了"); return false; }
             var changes = S.expedition.changes;
             if (!changes.chests.Contains(c.id)) changes.chests.Add(c.id);
             Island = IslandGen.ApplyChanges(Island, changes);
@@ -327,6 +352,7 @@ namespace Lingmu.Game
                 (go.GetComponent<ChestProp>() ?? go.AddComponent<ChestProp>()).Open(Player ? Player.position : W(c.tx, c.ty));
             g.Say("宝箱里有：" + string.Join("、", r.loot.items.Select(kv => $"{GameData.Item(kv.Key).name} ×{kv.Value}")) + $"，四叶草 +{r.loot.clover}");
             foreach (var kv in r.loot.items) g.Gained(kv.Key, W(c.tx, c.ty));
+            return true;
         }
 
         List<PetInstance> WildGroup(WildPet w) => Rules.Battle.MakeWildGroup(w.species, w.level, Island.seed,
@@ -369,7 +395,7 @@ namespace Lingmu.Game
             {
                 if (dx == 0 && dy == 0) continue;
                 int x = px + dx, y = py + dy; var c = W(x, y);
-                if (!walk.IsFree(x, y) || (Mathf.Abs(p.x - c.x) < .75f && Mathf.Abs(p.z - c.z) < .67f)) continue;
+                if (landingPath.Contains((x, y)) || !walk.IsFree(x, y) || (Mathf.Abs(p.x - c.x) < .75f && Mathf.Abs(p.z - c.z) < .67f)) continue;
                 var r = Camp.PlaceCampfire(S, x, y);
                 if (!r.ok) { g.Say("这里放不下营火"); return; }
                 AddFireView(r.fire); g.Save(); g.Say("营火生好啦！能烧 2 小时，靠近按「互动」添柴"); return;
@@ -411,20 +437,30 @@ namespace Lingmu.Game
         readonly List<(Vector3 at, float landAt, GameObject go)> warnings = new List<(Vector3, float, GameObject)>();
         readonly List<GameObject> wicks = new List<GameObject>();
         int? lastSpawn; int wicksNight = -1;
+        bool dispelPending;
+        float nightMs;
 
         void Dispel(GameObject go)
         {
+            // audit #13: one wind-up owns one hit, even when the interaction button is tapped repeatedly.
+            if (dispelPending || !go || Session.Clock.Paused) return;
+            dispelPending = true;
+            Player.GetComponent<Player.PlayerMover>()?.FaceTowards(go.transform.position);
             Session.HeroAction("axe_chop", .3f, .85f); StartCoroutine(DispelHit(go));
         }
         System.Collections.IEnumerator DispelHit(GameObject go)
         {
             yield return new WaitForSeconds(.32f);
-            int i = monsters.FindIndex(x => x.go == go); if (i < 0 || !go) yield break;
+            dispelPending = false;
+            int i = monsters.FindIndex(x => x.go == go); if (i < 0 || !go || Session.Clock.Paused) yield break;
             var m = monsters[i].m; var p = Player.position; var at = go.transform.position;
+            var direction = new Vector3(at.x - p.x, 0, at.z - p.z);
+            var facing = Player.GetComponent<Player.PlayerMover>()?.Facing ?? Player.forward;
+            if (direction.sqrMagnitude >= DispelRange * DispelRange || Vector3.Dot(facing, direction) < 0) yield break;
             m.hp--;
             var away = new Vector2(at.x - p.x, p.z - at.z); away = away.sqrMagnitude > .0001f ? away.normalized : Vector2.right;
             m.x += away.x * Night.DispelKnockPx; m.y += away.y * Night.DispelKnockPx;
-            m.nextAttack = Time.time * 1000 + Night.AttackEveryMs; monsters[i] = (m, go);
+            m.nextAttack = nightMs + Night.AttackEveryMs; monsters[i] = (m, go);
             Impact.Puff(at, "crystal", .25f); Lingmu.Player.OrbitCamera.Kick(.03f); UI.GameAudio.Play("hit");
             if (m.hp <= 0)
             {
@@ -463,6 +499,8 @@ namespace Lingmu.Game
                 lastSpawn = null; return;
             }
             if (g.Clock.Paused) return;
+            // audit #19: warning duration and attack cooldown advance only during active exploration.
+            nightMs += Time.deltaTime * 1000;
             UpdateWicks(); var ls = Lights(); var p = Player.position;
             double px = Px(p.x), py = Px(-p.z);
             System.Func<double, double, bool> canStand = (x, y) => walk.IsLand((int)System.Math.Floor(x / 48), (int)System.Math.Floor(y / 48));
@@ -471,11 +509,11 @@ namespace Lingmu.Game
                 lastSpawn = S.clock; var at = Night.PickSpawn(() => Random.value, px, py, ls, canStand);
                 if (at != null)
                 {
-                    var m = new Night.Monster { x = at.Value.x, y = at.Value.y, nextAttack = Time.time * 1000 + 2000 };
+                    var m = new Night.Monster { x = at.Value.x, y = at.Value.y, nextAttack = nightMs + 2000 };
                     monsters.Add((m, Placeholder.FogMonster(transform))); if (monsters.Count == 1) g.Say("雾里有什么东西在靠近……");
                 }
             }
-            float dt = Mathf.Min(Time.deltaTime, .05f), now = Time.time * 1000;
+            float dt = Mathf.Min(Time.deltaTime, .05f), now = nightMs;
             for (int i = 0; i < monsters.Count; i++)
             {
                 var (m, go) = monsters[i]; var n = Night.MonsterStep(m, px, py, ls, dt, canStand); n.nextAttack = m.nextAttack;

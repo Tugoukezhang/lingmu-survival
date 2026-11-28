@@ -30,6 +30,8 @@ namespace Lingmu.Game
             spots.Add(new Spot { kind = "decorate", verb = "布置", label = "布置板 · 摆放家具", pos = Cell(7.5f, 0.2f) });
             furn = new GameObject("Furniture").transform;
             WallShade();
+            // Audit #03: restore the saved furniture blockers before GameSession.Start checks the hero's feet.
+            Refresh();
         }
 
         // soft darkening where the floor meets the west, north and east walls (11-27 review: the floor ran flat right into
@@ -59,8 +61,6 @@ namespace Lingmu.Game
             Strip("wall shade west", new Vector3(x0 + depth / 2, .008f, (z0 + z1) / 2), z0 - z1, -90);
             Strip("wall shade east", new Vector3(x1 - depth / 2, .008f, (z0 + z1) / 2), z0 - z1, 90);
         }
-
-        void Start() => Refresh();
 
         public override bool CanStand(Vector3 p) =>
             (!walk || walk.FootFits(p)) &&
@@ -103,12 +103,23 @@ namespace Lingmu.Game
 
         static readonly (int dx, int dy)[] Near = { (0, 0), (1, 0), (-1, 0), (0, -1), (0, 1), (1, -1), (-1, -1), (2, 0), (-2, 0) };
 
+        bool Underfoot((int x, int y) cell)
+        {
+            var pos = Session.player.position;
+            var foot = IslandWalkMap.Foot;
+            var corner = new Vector3(foot.x, 0, -foot.y);
+            var min = IslandWalkMap.TileAt(pos - corner);
+            var max = IslandWalkMap.TileAt(pos + corner);
+            int x = OX + cell.x, y = OY + cell.y;
+            return x >= min.x && x <= max.x && y >= min.y && y <= max.y;
+        }
+
         public void PlaceInFront(string id)
         {
             var (fx, fy) = FrontCell();
             foreach (var (dx, dy) in Near)
             {
-                var r = House.Place(S, id, fx + dx, fy + dy, 0);
+                var r = House.Place(S, id, fx + dx, fy + dy, underfoot: Underfoot);
                 if (r.ok) { Session.Say($"摆好了{GameData.Item(id).name}"); Refresh(); Session.Save(); Session.AfterAction(); return; }
             }
             Session.Say("面前放不下，换个空一点的地方再试");
@@ -118,11 +129,16 @@ namespace Lingmu.Game
         {
             var (fx, fy) = FrontCell();
             foreach (var (dx, dy) in Near)
-                if (House.Move(S, index, fx + dx, fy + dy).ok) { Refresh(); Session.Save(); Session.AfterAction(); return; }
+                if (House.Move(S, index, fx + dx, fy + dy, Underfoot).ok) { Refresh(); Session.Save(); Session.AfterAction(); return; }
             Session.Say("面前放不下");
         }
 
-        public void Rotate(int index) { var r = House.Rotate(S, index); if (!r.ok) Session.Say("转过来会碰到别的东西"); Refresh(); HighlightPlaced(index); Session.Save(); Session.AfterAction(); }
+        public void Rotate(int index)
+        {
+            var r = House.Rotate(S, index, Underfoot);
+            if (!r.ok) { Session.Say(r.reason == "underfoot" ? "请先站开，再转动家具" : "转过来会碰到别的东西"); return; }
+            Refresh(); HighlightPlaced(index); Session.Save(); Session.AfterAction();
+        }
         public void PickUp(int index) { var r = House.PickUp(S, index); if (!r.ok) Session.Say("背包满了"); Refresh(); HighlightPlaced(-1); Session.Save(); Session.AfterAction(); }
 
         public void HighlightPlaced(int index)

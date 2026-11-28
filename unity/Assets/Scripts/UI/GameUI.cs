@@ -62,6 +62,13 @@ namespace Lingmu.UI
             session.DayEnded += ShowReport; session.BattleStarted += ShowBattle;
             OrbitCamera.OverUi = OverUi;
             RefreshHud();
+            // audit #01: the home HUD must be ready before it consumes the diary from the previous scene.
+            if (GameSession.PendingReport != null)
+            {
+                session.PauseFor("report");
+                ShowReport(GameSession.PendingReport);
+                GameSession.PendingReport = null;
+            }
         }
 
         static void ReleasePhoto(ref RenderTexture t)

@@ -258,12 +258,14 @@ namespace Lingmu.Rules
         }
 
         // rugs only can't overlap other rugs; other pieces may stand on a rug. ignore = index of an item being moved
-        public static Res CanPlace(GameState s, string id, int x, int y, int rot = 0, int ignore = -1)
+        public static Res CanPlace(GameState s, string id, int x, int y, int rot = 0, int ignore = -1, Func<(int x, int y), bool> underfoot = null)
         {
             var mine = Cells(id, x, y, rot);
             if (mine.Any(c => c.x < 0 || c.y < 0 || c.x >= RoomW || c.y >= RoomH)) return Res.No("outside");
             if (mine.Any(c => Reserved.Contains(c))) return Res.No("reserved");
             bool floor = Furniture[id].floor;
+            // Audit #03: any solid cell of a moved or turned piece can trap the player.
+            if (!floor && underfoot != null && mine.Any(underfoot)) return Res.No("underfoot");
             var items = Of(s).items;
             for (int i = 0; i < items.Count; i++)
             {
@@ -276,11 +278,11 @@ namespace Lingmu.Rules
         }
 
         public class PlaceResult : Res { public int index; }
-        public static PlaceResult Place(GameState s, string id, int x, int y, int rot = 0)
+        public static PlaceResult Place(GameState s, string id, int x, int y, int rot = 0, Func<(int x, int y), bool> underfoot = null)
         {
             if (!IsFurniture(id)) return new PlaceResult { reason = "not-furniture" };
             if (Inventory.CountOf(s.inventory, id) < 1) return new PlaceResult { reason = "none" };
-            var chk = CanPlace(s, id, x, y, rot);
+            var chk = CanPlace(s, id, x, y, rot, underfoot: underfoot);
             if (!chk.ok) return new PlaceResult { reason = chk.reason };
             Inventory.RemoveItem(s.inventory, id, 1);
             Of(s).items.Add(new HouseItem { id = id, x = x, y = y, rot = rot });
@@ -290,22 +292,22 @@ namespace Lingmu.Rules
 
         static HouseItem At(GameState s, int index) => index >= 0 && index < Of(s).items.Count ? Of(s).items[index] : null;
 
-        public static Res Move(GameState s, int index, int x, int y)
+        public static Res Move(GameState s, int index, int x, int y, Func<(int x, int y), bool> underfoot = null)
         {
             var it = At(s, index);
             if (it == null) return Res.No("unknown");
-            var chk = CanPlace(s, it.id, x, y, it.rot, index);
+            var chk = CanPlace(s, it.id, x, y, it.rot, index, underfoot);
             if (!chk.ok) return chk;
             it.x = x; it.y = y;
             return Res.Ok();
         }
 
-        public static Res Rotate(GameState s, int index)
+        public static Res Rotate(GameState s, int index, Func<(int x, int y), bool> underfoot = null)
         {
             var it = At(s, index);
             if (it == null) return Res.No("unknown");
             int rot = it.rot != 0 ? 0 : 1;
-            var chk = CanPlace(s, it.id, it.x, it.y, rot, index);
+            var chk = CanPlace(s, it.id, it.x, it.y, rot, index, underfoot);
             if (!chk.ok) return chk;
             it.rot = rot;
             return Res.Ok();

@@ -31,6 +31,7 @@ namespace Lingmu.Game
         public virtual bool CanStand(Vector3 p) => true;
         public virtual Spot CurrentSpot(Vector3 p) => null;
         public virtual string Act(Spot s) => null;
+        public virtual string Act(Spot s, out bool ok) { ok = true; return Act(s); }
         public virtual GameObject ViewOf(Spot s) => null;
         public GameObject keepView;
         public virtual void OnTick() { }
@@ -152,6 +153,9 @@ namespace Lingmu.Game
         public string LoadProblem { get; private set; }
         public BattleState Battle { get; private set; }
         string battleWild;
+        SaveStore battleStore;
+        string BattleSaveLock => "battle:" + GetInstanceID();
+        bool resultOpen;
         Color sunColor, ambient, equator, groundAmb, fogColor;
         float sunIntensity, skyExposure; Vector3 sunEuler; Material sky;
         int ticksSinceSave, framesHere;
@@ -169,7 +173,13 @@ namespace Lingmu.Game
         public static bool HasSave => Store.Load(() => null).source != "new";
         public static void UseState(GameState s) { var _ = Store; shared = s; }
         public static void ForgetState() => shared = null;
-        void OnDestroy() { if (I == this) I = null; if (sky) Destroy(sky); }
+        void OnDestroy()
+        {
+            ReleaseBattleSaveLock();
+            CloseBattleResult();
+            if (I == this) I = null;
+            if (sky) Destroy(sky);
+        }
 
         void Awake()
         {
@@ -227,7 +237,7 @@ namespace Lingmu.Game
                 if (S.player.x != null && S.player.y != null)
                 {
                     var saved = new Vector3((float)S.player.x.Value / PxPerMeter, at.y, -(float)S.player.y.Value / PxPerMeter);
-                    if (Area.CanStand(saved)) at = saved;
+                    if (Area is ExpeditionArea ex ? ex.CanRestoreAt(saved) : Area.CanStand(saved)) at = saved;
                 }
                 player.position = new Vector3(at.x, player.position.y, at.z); S.flags.arriveAt = null;
                 (GetComponent<LeadPetFollower>() ?? gameObject.AddComponent<LeadPetFollower>()).Init(this);
@@ -241,7 +251,6 @@ namespace Lingmu.Game
                 var fx = new GameObject("motes").AddComponent<World.FxEmitter>(); fx.kind = "motes"; fx.transform.SetParent(player, false);
             }
             AfterAction();
-            if (PendingReport != null) { var r = PendingReport; PendingReport = null; Clock.Pause("report"); DayEnded?.Invoke(r); }
         }
 
         bool IsDoor(Spot s)
@@ -376,35 +385,43 @@ namespace Lingmu.Game
         public string Act(Spot s)
         {
             if (s == null || Area == null || leaving) return null;
+            var area = Area;
+            var view = area.ViewOf(s);
+            string kind = World.Impact.KindOf(s.verb);
+            area.keepView = kind != null ? view : null;
+            string panel;
+            bool ok;
+            actingSpot = s;
+            try { panel = area.Act(s, out ok); }
+            finally { area.keepView = null; actingSpot = null; }
+            // Audit #12: the rule owns the outcome. A failed action must not equip a tool or schedule a hit.
+            if (leaving) return panel;
+            if (!ok)
+            {
+                if (s.kind != "companion") AfterAction();
+                return panel;
+            }
+            if (area.Id == "town" && IsDoor(s)) DoorAt(s.pos).SwingOpen();
+
             var (clip, from, hold, tool, impact, reach) = ActionClip(s.verb);
-            var view = Area.ViewOf(s);
             var m = player ? player.GetComponent<Player.PlayerMover>() : null;
             bool acted = false;
             if (m && clip != null)
             {
                 if (s.pos != Vector3.zero)
                 {
-                    m.FaceTowards(s.pos);
+                    m.FaceTowards(s.pos, immediate: s.kind == "npc");
                     var away = Vector3.ProjectOnPlane(player.position - s.pos, Vector3.up);
+                    // Audit #11: the next farm prompt is selected by the hero's foot tile.
+                    if (s.kind == "plot") reach = Mathf.Min(reach, World.HomeIslandLayout.TileSize * .45f);
                     if (reach > 0 && away.sqrMagnitude > .01f) m.StepTo(s.pos + away.normalized * reach);
                 }
                 acted = m.PlayAction(clip, from, hold, tool: tool);
             }
-            bool harvest = s.kind == "plot" && s.verb == "收获" && Farm.PlotAction(S, s.key) == "harvest";
-            var sprig = harvest ? World.Impact.HarvestSprig(s.pos) : null;
-            string kind = World.Impact.KindOf(s.verb);
-            if (Area.Id == "town" && IsDoor(s)) DoorAt(s.pos).SwingOpen();
-            Area.keepView = kind != null ? view : null;
-            string panel;
-            actingSpot = s;
-            try { panel = Area.Act(s); }
-            finally { Area.keepView = null; actingSpot = null; }
-
-            bool gone = view && Area.ViewOf(s) != view;
-            if (sprig)
+            bool gone = view && area.ViewOf(s) != view;
+            if (s.kind == "plot" && s.verb == "收获")
             {
-                if (Farm.PlotAction(S, s.key) != "harvest") { view = sprig; gone = true; }
-                else { Destroy(sprig); kind = null; }
+                view = World.Impact.HarvestSprig(s.pos); gone = true;
             }
             // ChestProp owns its release-beat sound. Care rules own happy/eat/levelup.
             bool verbSound = s.kind != "chest" && s.kind != "companion";
@@ -417,12 +434,9 @@ namespace Lingmu.Game
                 if (kind == "water" && m && m.HeldTool == "tool_can" && m.TryWorkingTip(out var tip)) spout = tip;
                 World.Impact.Hit(view, s.pos, kind, gone, player ? player.position : s.pos, spout);
             }
-            if (!leaving)
-            {
-                if (acted && impact > 0 && (verbSound || kind != null)) StartCoroutine(After(impact, Land));
-                else Land();
-                if (s.kind != "companion") AfterAction();
-            }
+            if (acted && impact > 0 && (verbSound || kind != null)) StartCoroutine(After(impact, Land));
+            else Land();
+            if (s.kind != "companion") AfterAction();
             return panel;
         }
 
@@ -444,11 +458,18 @@ namespace Lingmu.Game
             PendingReport = r.report;
             PendingToast = r.isProtected ? "你晕倒了……新手保护期，东西都还在身上" : r.dropped.Count > 0 ?
                 $"你晕倒了……{r.dropped.Count} 样东西掉在岛上，回去还能捡" : "你晕倒了……";
-            Store.Unblock("battle"); Store.Save(S); LoadArea("home");
+            ReleaseBattleSaveLock(); Store.Save(S); LoadArea("home");
         }
-        public void LoadArea(string area)
+        public void ReturnToTitle()
         {
-            leaving = true; Clock.Pause("travel"); SceneManager.LoadScene(Scenes[area]);
+            if (leaving) return;
+            Save(); // audit #06: record the current position before marking this session as leaving.
+            LeaveScene("Title");
+        }
+        public void LoadArea(string area) => LeaveScene(Scenes[area]);
+        void LeaveScene(string scene)
+        {
+            leaving = true; Clock.Pause("travel"); SceneManager.LoadScene(scene);
         }
         public void GoTo(string where, string mode = "new")
         {
@@ -480,19 +501,35 @@ namespace Lingmu.Game
 
         public bool StartBattle(List<PetInstance> enemies, string wildId, bool ambush)
         {
-            if (Battle != null) return false;
+            if (leaving || Battle != null || resultOpen) return false;
             var party = S.party.Select(S.Pet).Where(p => p != null).ToList();
             if (!Rules.Battle.CanStart(party)) { Say("伙伴们累了，回家休息吧"); return false; }
             foreach (var e in enemies) Growth.DexSee(S, e.species);
             Battle = Rules.Battle.Create(party, enemies, S.inventory, null, ambush); battleWild = wildId;
-            Clock.Pause("battle"); Store.Block("battle"); PlayerMoverEnabled(false); BattleStarted?.Invoke(Battle); return true;
+            battleStore = Store; battleStore.Block(BattleSaveLock);
+            Clock.Pause("battle"); PlayerMoverEnabled(false); BattleStarted?.Invoke(Battle); return true;
+        }
+        void ReleaseBattleSaveLock()
+        {
+            // audit #06: an unloading session may only release its own lock.
+            battleStore?.Unblock(BattleSaveLock);
+            battleStore = null;
         }
         public BattleSummary FinishBattle()
         {
             if (Battle == null) return null;
-            var summary = Rules.Battle.Finish(S, Battle, battleWild); Battle = null; Store.Unblock("battle"); Clock.Resume("battle");
-            PlayerMoverEnabled(true); Area?.OnBattleEnded(battleWild, summary.result);
+            var summary = Rules.Battle.Finish(S, Battle, battleWild); Battle = null;
+            // audit #02: commit now, but keep the island paused until the result card closes.
+            resultOpen = true; Clock.Pause("battle-result");
+            ReleaseBattleSaveLock(); Clock.Resume("battle");
+            Area?.OnBattleEnded(battleWild, summary.result);
             Save(); AfterAction(); BattleFinished?.Invoke(summary); return summary;
+        }
+        public void CloseBattleResult()
+        {
+            if (!resultOpen) return;
+            resultOpen = false; Clock.Resume("battle-result");
+            if (I == this && !Clock.Paused) PlayerMoverEnabled(true);
         }
         void PlayerMoverEnabled(bool on)
         {
@@ -580,19 +617,19 @@ namespace Lingmu.Game
             Say(took > 0 ? $"取回 {took} 格" + (left > 0 ? $"，还有 {left} 格放不下" : "") : "仓库是空的，或者背包满了"); AfterAction();
         }
 
-        public void Feed(string uid, string food)
+        public bool Feed(string uid, string food)
         {
             var r = PetCare.Feed(S, uid, food);
             if (r.ok) { Sfx(r.ups > 0 ? "levelup" : "eat"); HomePetRoamer.Celebrate(uid); }
             Say(r.ok ? (r.favourite ? $"最爱吃的！好感 +{r.gain}" : $"好感 +{r.gain}") + $"，经验 +{r.exp}" + (r.ups > 0 ? $"，升到 Lv.{S.Pet(uid).level}！" : "") :
                 r.reason switch { "fed" => "今天已经喂过了", "not-food" => "这个不能喂", _ => "没有了" });
-            AfterAction();
+            AfterAction(); return r.ok;
         }
-        public void PetPet(string uid)
+        public bool PetPet(string uid)
         {
             var r = PetCare.PetPet(S, uid);
             if (r.ok) { Sfx("happy"); HomePetRoamer.Celebrate(uid); }
-            Say(r.ok ? $"摸摸～好感 +{r.gain}" : "今天已经摸过了"); AfterAction();
+            Say(r.ok ? $"摸摸～好感 +{r.gain}" : "今天已经摸过了"); AfterAction(); return r.ok;
         }
         public void JoinParty(string uid)
         {

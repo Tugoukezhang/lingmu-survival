@@ -507,13 +507,12 @@ namespace Lingmu.Game
                 label = PetMath.DisplayName(best.Pet) + " · " + verb, pos = best.transform.position, data = food } : null;
         }
 
-        public static void Interact(Spot s)
+        public static bool Interact(Spot s)
         {
-            var r = active; if (!r || !r.session.player) return;
+            var r = active; if (!r || !r.session.player) return false;
             var now = NearestInteractable(r.session.player.position, 1.52f);
-            if (now == null || now.key != s.key || now.verb != s.verb) return;
-            if (now.verb == "摸摸") r.session.PetPet(now.key);
-            else r.session.Feed(now.key, (string)now.data);
+            if (now == null || now.key != s.key || now.verb != s.verb) return false;
+            return now.verb == "摸摸" ? r.session.PetPet(now.key) : r.session.Feed(now.key, (string)now.data);
         }
         public static void Celebrate(string uid)
         {

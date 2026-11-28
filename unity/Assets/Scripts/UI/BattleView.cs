@@ -427,7 +427,8 @@ namespace Lingmu.UI
             if (over == "lose") Label(Row(70), "野生宠物跑开了。回家让伙伴们休息一下吧", FsSub, Ink).rectTransform.Fill();
             Button(result, "继续", Yellow, WoodDark, FsBody, () =>
             {
-                gameObject.SetActive(false); var after = outcomeAfter; outcomeAfter = null; after?.Invoke(); Closed?.Invoke();
+                gameObject.SetActive(false); var after = outcomeAfter; outcomeAfter = null;
+                after?.Invoke(); session.CloseBattleResult(); Closed?.Invoke();
             })
                 .Dock(.5f, 0, .5f, 0, 0, 30, 288, 82);
         }

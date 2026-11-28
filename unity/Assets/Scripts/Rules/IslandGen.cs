@@ -39,11 +39,11 @@ namespace Lingmu.Rules
         static double Sq(double v) => v * v;
         static int JsRound(double v) => (int)Math.Floor(v + 0.5);
 
-        static int[][] Bfs(Func<int, int, bool> passable, int sx, int sy)
+        static int[][] Bfs(Func<int, int, bool> passable, int sx, int sy, int[][] dist = null, List<(int, int)> cells = null)
         {
-            var dist = Grid(-1);
+            dist ??= Grid(-1);
             if (!passable(sx, sy)) return dist;
-            var q = new List<(int, int)> { (sx, sy) }; dist[sy][sx] = 0;
+            var q = cells ?? new List<(int, int)>(); q.Add((sx, sy)); dist[sy][sx] = 0;
             for (int i = 0; i < q.Count; i++)
             {
                 var (x, y) = q[i];
@@ -74,6 +74,42 @@ namespace Lingmu.Rules
             foreach (var c in island.chests) b[c.ty][c.tx] = true;
             foreach (var t in island.thorns ?? new List<IslandThing>()) b[t.ty][t.tx] = true;
             return b;
+        }
+
+        // audit #05: keep a dry path from the boarding shore, through the landing, to an inland clearing.
+        public static HashSet<(int, int)> LandingPath(IslandMap island)
+        {
+            var blocked = BlockedGrid(island);
+            var (lx, ly) = island.landing;
+            var dist = Bfs((x, y) => island.walk[y][x] && !island.water[y][x] && !blocked[y][x], lx, ly);
+            var path = new HashSet<(int, int)> { (island.airship.tx, island.airship.ty - 1), (lx, ly) };
+            // review: an unreachable camp has distance -1 and must not win "nearest"; an island without a reachable camp
+            // keeps only the landing and the boarding shore clear
+            var camp = island.camps?.Where(c => dist[c.ty][c.tx] >= 0).OrderBy(c => dist[c.ty][c.tx]).FirstOrDefault();
+            if (camp == null) return path;
+            int cx = camp.tx, cy = camp.ty;
+            path.Add((cx, cy));
+            while (dist[cy][cx] > 0)
+            {
+                var (dx, dy) = Dirs4.First(d => Inside(cx + d.dx, cy + d.dy) && dist[cy + d.dy][cx + d.dx] == dist[cy][cx] - 1);
+                cx += dx; cy += dy; path.Add((cx, cy));
+            }
+            return path;
+        }
+
+        // audit #05: old fires can leave small pockets, even around a tile where the hero's feet fit.
+        public static HashSet<(int x, int y)> Mainland(Func<int, int, bool> free)
+        {
+            var dist = Grid(-1);
+            var largest = new List<(int, int)>();
+            for (int y = 0; y < H; y++) for (int x = 0; x < W; x++)
+            {
+                if (dist[y][x] >= 0 || !free(x, y)) continue;
+                var cells = new List<(int, int)>();
+                Bfs(free, x, y, dist, cells);
+                if (cells.Count > largest.Count) largest = cells;
+            }
+            return new HashSet<(int, int)>(largest);
         }
 
         static (IslandMap island, string why) Attempt(int seed, bool plain)

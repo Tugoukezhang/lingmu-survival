@@ -369,7 +369,12 @@ namespace Lingmu.UI
             }
             Note(star, pet.stars >= 5 ? "已经满星了" : crystals >= need ? "结晶够了，可以升星！" : $"再得 {need - crystals} 颗结晶升到 {pet.stars + 1} 星\n重复抓到同种宠物能换结晶", -180);
             bool dup = s.pets.Count(x => x.species == pet.species) > 1;
-            if (dup && !(pet.stars < 5 && crystals >= need)) Act(star, $"把它转成结晶 +{pet.stars}", !inP || s.party.Count > 1, () => { Growth.ConvertToCrystal(s, uid); selectedPet = null; session.Say($"转成了 {pet.stars} 颗结晶"); session.AfterAction(); }, Orange);
+            if (dup && !(pet.stars < 5 && crystals >= need)) Act(star, $"把它转成结晶 +{pet.stars}", !inP || s.party.Count > 1, () =>
+            {
+                var r = Growth.ConvertToCrystal(s, uid);
+                if (!r.ok) { session.Say(r.reason switch { "away" => "请回家后再转换随队伙伴", "last" => "队伍里至少留 1 只", _ => "无法转成结晶" }); return; }
+                selectedPet = null; session.Say($"转成了 {r.gained} 颗结晶"); session.AfterAction();
+            }, Orange);
             else Act(star, pet.stars >= 5 ? "已满星" : "升星", pet.stars < 5 && crystals >= need, () => { Growth.StarUp(s, uid); session.AfterAction(); Celebrate(PetSprite(pet), $"升到 {pet.stars} 星！", $"{PetMath.DisplayName(pet)}成长得更快了"); }, Yellow);
 
             var form = Column(2, "化形");

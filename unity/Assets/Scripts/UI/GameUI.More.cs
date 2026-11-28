@@ -7,7 +7,6 @@ using Lingmu.Rules;
 using Lingmu.World;
 using TMPro;
 using UnityEngine;
-using UnityEngine.SceneManagement;
 using UnityEngine.UI;
 using static Lingmu.UI.UiKit;
 
@@ -63,7 +62,7 @@ namespace Lingmu.UI
                 var g = Button(b, off ? "打开新手目标" : "关闭新手目标", Grass, Color.white, FsBody, () => { Guide.SetOff(s, !off); session.Save(); RefreshHud(); Fill("settings"); });
                 ((RectTransform)g.transform).Place(new Vector2(0.5f, 0), new Vector2(1, 0), new Vector2(-14, 40), new Vector2(340, 96));
             }
-            var title = Button(b, "回到标题页", Yellow, WoodDark, FsBody, () => { session.Save(); Close(); SceneManager.LoadScene("Title"); });
+            var title = Button(b, "回到标题页", Yellow, WoodDark, FsBody, () => { session.ReturnToTitle(); Close(); });
             ((RectTransform)title.transform).Place(new Vector2(0.5f, 0), new Vector2(guideLeft ? 0 : 0.5f, 0), new Vector2(guideLeft ? 14 : 0, 40), new Vector2(340, 96));
         }
     }

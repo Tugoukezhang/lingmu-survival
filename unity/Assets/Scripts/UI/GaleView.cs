@@ -125,7 +125,8 @@ namespace Lingmu.UI
             session = s; outcome = result; StopAllCoroutines();
             g = Gale.Create(b, Gale.Seed(b.foe.mons[0].uid, s.S.day));
             usedWind = usedBank = false; dragging = false; stroke.Clear(); ClearStroke();
-            gameObject.SetActive(true); hud.gameObject.SetActive(true); letGoBtn.gameObject.SetActive(false); fleeBtn.gameObject.SetActive(true);
+            gameObject.SetActive(true); foreach (Transform part in hud) part.gameObject.SetActive(true);
+            letGoBtn.gameObject.SetActive(false); fleeBtn.gameObject.SetActive(true);
             // the stage floats over the cloud sea, out beyond the island and behind the camera's back, so the island stays out of view
             var bd = FindAnyObjectByType<Backdrop>();
             var origin = bd ? bd.centre + new Vector3(0, 1.5f, bd.islandRadius + 80) : (s.player ? s.player.position : Vector3.zero) + new Vector3(0, 1.5f, 140);
@@ -165,15 +166,18 @@ namespace Lingmu.UI
 
         void Teardown()
         {
+            if (g == null) return;
             StopAllCoroutines();
             if (arena) Destroy(arena.gameObject);
             arena = null; meView = foeView = null; WindField.Clear(); Backdrop.KeepClear = null;
             if (cam) cam.transform.SetPositionAndRotation(camPos, camRot);
             if (orbit) { orbit.enabled = orbitWas; orbit.Snap(); }
-            ClearStroke(); g = null; phase = null; gameObject.SetActive(false);
+            ClearStroke(); g = null; phase = null;
+            if (gameObject.activeInHierarchy) gameObject.SetActive(false);
         }
 
-        void OnDisable() { if (g != null && phase != "done" && arena) Teardown(); }
+        // audit #02: unloading with the result open must also clear the arena's camera and backdrop overrides.
+        void OnDisable() => Teardown();
 
         void End(float wait = .7f)
         {
@@ -188,7 +192,9 @@ namespace Lingmu.UI
             var over = g.b.over;
             if (over is "win" or "caught") { GaleArena.Act(meView, "happy"); }
             yield return new WaitForSeconds(wait);
-            hud.gameObject.SetActive(false);
+            // hide the HUD's parts, not this object: disabling it tears the arena down (OnDisable), and the summary card
+            // should sit over the arena until 继续
+            foreach (Transform part in hud) part.gameObject.SetActive(false);
             outcome.ShowOutcome(session, g.b, Teardown);   // its 继续 closes the battle for GameUI
         }
 
