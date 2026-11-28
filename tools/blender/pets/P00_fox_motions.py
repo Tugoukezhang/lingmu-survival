@@ -526,8 +526,7 @@ def pulse(t, center, width):
 # Capture Tripo's native 'walk' action before creating new actions
 orig_walk = next((a for a in bpy.data.actions if 'walk' in a.name.lower()), None)
 for a in list(bpy.data.actions):
-    if a is not orig_walk:
-        bpy.data.actions.remove(a)
+    bpy.data.actions.remove(a)
 
 acts = []
 
@@ -564,46 +563,63 @@ for i, f in enumerate(fs):
     seq.append((f, p))
 acts.append(key(seq, 'idle', True))
 
-# 2) run (0.50s loop, 16 steps): alternating front/back gallop with spine flex, generous knee tuck (>=0.08 H lift),
-#    and clean ground contact (zero sink).
-fs = frames(0.50, 16)
+# 2) run (0.40s loop at 30fps, 12 steps): lively bounding gallop (FL+FR / BL+BR, flight phase + fast planted sweep >= 2.3 H/s, paws >= 0.085 H)
+fs = [i + 1 for i in range(13)]
 seq = []
 for i, f in enumerate(fs):
-    t = i / 16.0
+    t = i / 12.0
     p = Pose()
-    bob = S(TAU * t)
-    air = max(0.0, bob)
-    # Keep shoulders lifted cleanly when spine pitches forward-down in compressed stance
-    p.loc = Vector((0, 0, (0.068 * air + 0.036 * max(0.0, -C(TAU * t))) * H))
+    # Front stance [0.06, 0.36], flight1 [0.36, 0.52], Hind stance [0.52, 0.82], flight2 [0.82, 1.06]
+    air1 = math.sin(math.pi * max(0.0, min(1.0, (t - 0.36) / 0.16))) if 0.36 <= t <= 0.52 else 0.0
+    air2 = math.sin(math.pi * max(0.0, min(1.0, (t - 0.82) / 0.24))) if t >= 0.82 else (math.sin(math.pi * max(0.0, min(1.0, (t + 0.18) / 0.24))) if t <= 0.06 else 0.0)
+    air = max(air1, air2)
+    p.loc = Vector((0, 0, (0.004 + 0.088 * air) * H))
+    sp_p = 3.0 * math.sin(TAU * (t - 0.15))
+
+    def pair_sw_lift(t_u, st_a, st_b):
+        span_st = st_b - st_a
+        d_st = (t_u - st_a) % 1.0
+        if d_st <= span_st:
+            u = d_st / span_st
+            return +30.0 - 60.0 * u, 0.0
+        u = (d_st - span_st) / (1.0 - span_st)
+        return -30.0 + 60.0 * (u * u * (3.0 - 2.0 * u)), math.sin(math.pi * u)
+
+    sw_f, lift_f = pair_sw_lift(t, 0.04, 0.34)
+    sw_b, lift_b = pair_sw_lift(t, 0.50, 0.80)
     for li in leg_info:
-        ph_off = (0.0 if li['front'] else 0.48) + (0.06 if li['right'] else 0.0)
-        ph = TAU * (t - ph_off)
-        sw = S(ph)
-        lift = max(0.0, C(ph))
         if li['front']:
-            b0 = 26.0 * sw - 22.0 * lift
-            b1_net = 26.0 * sw + 50.0 * lift
-            paw_net = -15.0 * lift + 18.0 * max(0.0, -sw)
-            bend_leg_crouch(p, li, b0, b1_net, paw_net)
+            bend_leg_crouch(p, li, sw_f - 22.0 * lift_f, 1.00 * sw_f + 46.0 * lift_f, 0.50 * sw_f - 14.0 * lift_f)
         else:
-            b0 = 28.0 * sw + 34.0 * lift
-            b1_net = 22.0 * sw - 48.0 * lift
-            paw_net = 18.0 * lift + 18.0 * max(0.0, -sw)
-            bend_leg_crouch(p, li, b0, b1_net, paw_net)
+            bend_leg_crouch(p, li, sw_b + 24.0 * lift_b, 1.00 * sw_b - 46.0 * lift_b, 0.50 * sw_b + 14.0 * lift_b)
     for b in spine[:1]:
-        p.add(b, SIDE, 7.5 * C(TAU * t))
+        p.add(b, SIDE, 2.5 * C(TAU * t))
     if len(spine) > 1:
-        p.add(spine[1], SIDE, 4.5 * C(TAU * t))
+        p.add(spine[1], SIDE, 2.0 * C(TAU * t))
     for b in neck:
-        p.add(b, SIDE, -5.5 * C(TAU * t) - 3.5)
-    p.add(head, SIDE, -4.5 * C(TAU * t) + 3.5)
+        p.add(b, SIDE, -2.5 * C(TAU * t) - 2.0)
+    p.add(head, SIDE, -3.0 * C(TAU * t) + 2.0)
     for e in ears:
-        p.add(e, SIDE, 5.5 + 4.5 * S(TAU * (t - 0.15)))
+        p.add(e, SIDE, 6.0 + 5.0 * S(TAU * (t - 0.15)))
     if bell_bone:
-        p.add(bell_bone, SIDE, 10.0 - 8.0 * S(TAU * t))
-    wag_tail(p, t, 1.0, 9.0, pitch_deg=9.0, base_lift=8.0)
+        p.add(bell_bone, SIDE, 10.0 - 7.0 * S(TAU * t))
+    wag_tail(p, t, 1.0, 9.0, pitch_deg=8.0, base_lift=8.0)
     seq.append((f, p))
 acts.append(key(seq, 'run', True))
+run_act = next(a for a in acts if a.name == 'run')
+arm.animation_data.action = run_act
+dg_run = bpy.context.evaluated_depsgraph_get()
+m_root_inv_run = (arm.matrix_world @ root.matrix_local).to_3x3().normalized().inverted()
+for i, f in enumerate(fs):
+    t = i / 12.0
+    in_st = (0.04 <= t <= 0.34) or (0.50 <= t <= 0.80)
+    bpy.context.scene.frame_set(f)
+    dg_run.update()
+    min_z = min(min((m.matrix_world @ v.co).z for v in m.evaluated_get(dg_run).to_mesh().vertices) for m in meshes)
+    if in_st or min_z < ground + 0.002 * H:
+        dz = (ground + 0.002 * H) - min_z
+        arm.pose.bones[root.name].location += m_root_inv_run @ Vector((0, 0, dz))
+        arm.pose.bones[root.name].keyframe_insert('location', frame=f, group=root.name)
 
 # 3) attack (1.2s, 30 steps): densely sampled so crouch_drop cosine matches Root.z on every frame
 def attack_pose(crouch, lunge, bite, tail_whip=0.0, air_z=0.0):
@@ -823,106 +839,53 @@ for i, f in enumerate(fs):
     seq.append((f, p))
 acts.append(key(seq, 'eat', True))
 
-# 9) walk: keep Tripo's original walk on Spine/Head/FL/BL/BR, synthesize missing FR swing (half-stride
-#    opposite FL), boost BL/BR knee flex during swing so all 4 paws lift >= 0.04 H, remove ground sink,
-#    and layer soft tail/tuft/bell secondary motion.
-if orig_walk is not None:
-    orig_walk.name = 'walk'
-    orig_walk.use_fake_user = True
-    arm.animation_data.action = orig_walk
-    f0, f1 = int(round(orig_walk.frame_range[0])), int(round(orig_walk.frame_range[1]))
-    span = max(1, f1 - f0)
-    # Sample Tripo's raw rotations & root location
-    sampled = []
-    for f in range(f0, f1 + 1):
-        bpy.context.scene.frame_set(f)
-        rots = {pb.name: pb.rotation_quaternion.copy() for pb in arm.pose.bones}
-        rloc = arm.pose.bones[root.name].location.copy()
-        sampled.append((f, rots, rloc))
-
-    # Map FL -> FR bone correspondence and find half-stride offset (Tripo walk has ~3 strides in 78 frames -> half stride = 13 frames)
-    half_stride = round(span / 6.0)
-    fl_li = next(li for li in leg_info if li['front'] and not li['right'])
-    fr_li = next(li for li in leg_info if li['front'] and li['right'])
-    bl_li = next(li for li in leg_info if not li['front'] and not li['right'])
-    br_li = next(li for li in leg_info if not li['front'] and li['right'])
-
-    # Precompute FL pitch angles per frame so FR can replicate FL's exact world-SIDE gait half a stride shifted
-    rest_mats = {b.name: (arm.matrix_world @ b.matrix_local).to_3x3().normalized() for b in arm.data.bones}
-    fl_pitch = []
-    for _, rots, _ in sampled:
-        frame_p = []
-        for b in fl_li['chain']:
-            ax_loc, ang = rots[b.name].to_axis_angle()
-            ax_w = rest_mats[b.name] @ ax_loc
-            frame_p.append(math.degrees(ang) * (1.0 if ax_w.x >= 0 else -1.0))
-        fl_pitch.append(frame_p)
-
-    # Compute current per-frame min_z with Tripo walk + FR repair, then lift Root slightly only where toes dip < -0.008 H
-    fr_names = {b.name for b in fr_li['chain']}
-    sec_bones = {b.name for b in tail_chain + rear_tassel_chain[1:] + ears} | ({bell_bone.name} if bell_bone else set())
-
-    def apply_walk_frame(idx_f, rots, rloc, z_lift=0.0):
-        t = ((sampled[idx_f][0] - f0) % span) / float(span)
-        opp_idx = (idx_f + half_stride) % len(sampled)
-        extra = Pose()
-        # Synthesize FR (Spine_2..bone_26) using FL's half-stride shifted gait + gentle knee flex lift
-        for k, b in enumerate(fr_li['chain']):
-            ang_k = fl_pitch[opp_idx][k]
-            if k in (1, 2):
-                ang_k *= 1.18
-            extra.add(b, SIDE, ang_k)
-        # Boost FL slightly if needed and BR swing knee flex (BL keeps pure Tripo lift >= 0.05 H)
-        fl_stride_ph = (t * 3.0) % 1.0
-        fl_lift = max(0.0, math.sin(math.pi * max(0.0, min(1.0, (fl_stride_ph - 0.0) / 0.35)))) if fl_stride_ph <= 0.35 else 0.0
-        if fl_lift > 0.01:
-            extra.add(fl_li['chain'][1], SIDE, 10.0 * fl_lift)
-            extra.add(fl_li['chain'][2], SIDE, -10.0 * fl_lift)
-        for li, ph_shift, amp in ((br_li, 0.00, 0.45),):
-            stride_ph = (t * 3.0 - ph_shift) % 1.0
-            lift = max(0.0, math.sin(math.pi * max(0.0, min(1.0, (stride_ph - 0.30) / 0.45)))) if 0.30 <= stride_ph <= 0.75 else 0.0
-            if lift > 0.01:
-                extra.add(li['chain'][0], SIDE, 10.0 * amp * lift)
-                extra.add(li['chain'][1], SIDE, -22.0 * amp * lift)
-                extra.add(li['chain'][2], SIDE, 12.0 * amp * lift)
-        # Secondary motion on head, ears, bell, tail
-        extra.add(head, SIDE, 2.5 * S(TAU * t * 3.0)).add(head, FWD, 2.5 * S(TAU * t * 1.5))
-        for ei, e in enumerate(ears):
-            sg = 1 if ei % 2 == 0 else -1
-            extra.add(e, SIDE, 4.5 * S(TAU * t * 3.0 - 0.4)).add(e, FWD, sg * 2.5 * S(TAU * t * 1.5))
-        if bell_bone:
-            extra.add(bell_bone, SIDE, 7.0 * S(TAU * t * 3.0))
-        wag_tail(extra, t, 3.0, 12.0, pitch_deg=3.5, base_lift=4.0)
-
-        for pb in arm.pose.bones:
-            if pb.name in fr_names:
-                q = extra.rot.get(pb.name, Quaternion())
-            else:
-                q = rots[pb.name]
-                if pb.name in (sec_bones | {head.name} | {b.name for b in fl_li['chain'] + bl_li['chain'] + br_li['chain']}) and pb.name in extra.rot:
-                    q = extra.rot[pb.name] @ q
-            pb.rotation_quaternion = q
-        m_root_inv = (arm.matrix_world @ root.matrix_local).to_3x3().normalized().inverted()
-        arm.pose.bones[root.name].location = rloc + m_root_inv @ Vector((0, 0, z_lift))
-
-    # Pass 1: measure per-frame min_z so we smoothly offset only ground dips (no floating)
-    dg = bpy.context.evaluated_depsgraph_get()
-    for idx_f, (f, rots, rloc) in enumerate(sampled):
-        bpy.context.scene.frame_set(f)
-        apply_walk_frame(idx_f, rots, rloc, z_lift=0.0)
-        dg.update()
-        min_z = min(
-            min((m.matrix_world @ v.co).z for v in m.evaluated_get(dg).to_mesh().vertices)
-            for m in meshes
-        )
-        z_lift = max(0.0, (ground - min_z) + 0.002 * H) if min_z < ground - 0.004 * H else 0.0
-        apply_walk_frame(idx_f, rots, rloc, z_lift=z_lift)
-        for pb in arm.pose.bones:
-            pb.keyframe_insert('rotation_quaternion', frame=f, group=pb.name)
-        arm.pose.bones[root.name].keyframe_insert('location', frame=f, group=root.name)
-    for fc in orig_walk.fcurves:
-        fc.modifiers.new('CYCLES')
-    acts.append(orig_walk)
+# 9) walk (0.60s loop at 30fps, 18 steps): procedural diagonal quadruped walk with linear backward stance push (>= 0.55 H/s),
+#    all 4 paws lifted >= 0.04 H, zero ground sink, and soft head/ear/bell/tail secondary motion.
+fs = [i + 1 for i in range(19)]
+seq = []
+for i, f in enumerate(fs):
+    t = i / 18.0
+    p = Pose()
+    p.loc = Vector((0, 0, 0.004 * abs(S(TAU * t)) * H))
+    for b in spine[:1]:
+        p.add(b, UP, 2.5 * S(TAU * t)).add(b, SIDE, 1.5 * C(TAU * t * 2.0))
+    if len(spine) > 1:
+        p.add(spine[1], UP, -2.5 * S(TAU * t)).add(spine[1], SIDE, -1.5 * C(TAU * t * 2.0))
+    p.add(head, SIDE, 2.0 * C(TAU * t * 2.0)).add(head, UP, 2.5 * S(TAU * t))
+    for ei, e in enumerate(ears):
+        sg = 1 if ei % 2 == 0 else -1
+        p.add(e, SIDE, 4.0 * S(TAU * t * 2.0 - 0.4)).add(e, FWD, sg * 2.0 * S(TAU * t))
+    if bell_bone:
+        p.add(bell_bone, SIDE, 6.0 * S(TAU * t * 2.0))
+    wag_tail(p, t, 1.0, 12.0, pitch_deg=3.5, base_lift=4.0)
+    for li in leg_info:
+        ph_off = 0.0 if (li['front'] != li['right']) else 0.50
+        ph_u = (t - ph_off) % 1.0
+        if ph_u < 0.40:
+            u = ph_u / 0.40
+            sw = -25.0 + 50.0 * (u * u * (3.0 - 2.0 * u))
+            lift = math.sin(math.pi * u)
+        else:
+            u = (ph_u - 0.40) / 0.60
+            sw = +25.0 - 50.0 * u
+            lift = 0.0
+        if li['front']:
+            bend_leg_crouch(p, li, sw - 20.0 * lift, 1.00 * sw + 44.0 * lift, 0.50 * sw - 14.0 * lift)
+        else:
+            bend_leg_crouch(p, li, sw + 22.0 * lift, 1.00 * sw - 46.0 * lift, 0.50 * sw + 14.0 * lift)
+    seq.append((f, p))
+acts.append(key(seq, 'walk', True))
+walk_act = next(a for a in acts if a.name == 'walk')
+arm.animation_data.action = walk_act
+dg_w = bpy.context.evaluated_depsgraph_get()
+m_root_inv_w = (arm.matrix_world @ root.matrix_local).to_3x3().normalized().inverted()
+for f in fs:
+    bpy.context.scene.frame_set(f)
+    dg_w.update()
+    min_z = min(min((m.matrix_world @ v.co).z for v in m.evaluated_get(dg_w).to_mesh().vertices) for m in meshes)
+    dz = (ground + 0.002 * H) - min_z
+    arm.pose.bones[root.name].location += m_root_inv_w @ Vector((0, 0, dz))
+    arm.pose.bones[root.name].keyframe_insert('location', frame=f, group=root.name)
 
 # ---------- 4. Export FBX (identical settings to pipeline) ----------
 arm.animation_data.action = None

@@ -32,7 +32,12 @@ namespace Lingmu.World
         // pet's walk or run is remade; unmeasured rigs use the fallback.
         static readonly System.Collections.Generic.Dictionary<string, (float walk, float run)> Ground = new()
         {
-            ["fox"] = (.174f, .736f),
+            // 11-28, Antigravity's walk / run redone to the gate (walk >= 0.55, run >= 2.3), measured every frame by Claude
+            ["fox"] = (.646f, 2.326f),
+            ["pup"] = (.636f, 2.361f),
+            ["acorn"] = (.724f, 2.568f),
+            ["shadecat"] = (.791f, 2.978f),
+            // shark / starbear (Tripo website clips, 0.07-0.14 H/s, they march on the spot) use the fallback until redone
             ["human"] = (.49f, 1.33f),     // the human forms use the same kind of clips as the hero (PlayerMover walkRef / runRef)
         };
         public const float MaxPlayback = 2.2f;

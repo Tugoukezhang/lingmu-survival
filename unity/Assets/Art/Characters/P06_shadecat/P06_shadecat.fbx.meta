@@ -36,7 +36,7 @@ ModelImporter:
       takeName: Armature|attack
       internalID: -251351218608039746
       firstFrame: 0
-      lastFrame: 37
+      lastFrame: 29
       wrapMode: 0
       orientationOffsetY: 0
       level: 0
@@ -65,7 +65,7 @@ ModelImporter:
       takeName: Armature|eat
       internalID: -8181449541876455364
       firstFrame: 0
-      lastFrame: 66
+      lastFrame: 53
       wrapMode: 0
       orientationOffsetY: 0
       level: 0
@@ -94,7 +94,7 @@ ModelImporter:
       takeName: Armature|faint
       internalID: 8599837202145605368
       firstFrame: 0
-      lastFrame: 39
+      lastFrame: 31
       wrapMode: 0
       orientationOffsetY: 0
       level: 0
@@ -123,7 +123,7 @@ ModelImporter:
       takeName: Armature|happy
       internalID: -3925841593856438915
       firstFrame: 0
-      lastFrame: 36
+      lastFrame: 29
       wrapMode: 0
       orientationOffsetY: 0
       level: 0
@@ -152,7 +152,7 @@ ModelImporter:
       takeName: Armature|hit
       internalID: -5742113246664979595
       firstFrame: 0
-      lastFrame: 21
+      lastFrame: 14
       wrapMode: 0
       orientationOffsetY: 0
       level: 0
@@ -181,7 +181,7 @@ ModelImporter:
       takeName: Armature|idle
       internalID: -1978303741906493279
       firstFrame: 0
-      lastFrame: 144
+      lastFrame: 96
       wrapMode: 0
       orientationOffsetY: 0
       level: 0
@@ -210,7 +210,7 @@ ModelImporter:
       takeName: Armature|run
       internalID: 1303299601406483602
       firstFrame: 0
-      lastFrame: 16
+      lastFrame: 8
       wrapMode: 0
       orientationOffsetY: 0
       level: 0
@@ -239,7 +239,7 @@ ModelImporter:
       takeName: Armature|sleep
       internalID: 9212447332445849242
       firstFrame: 0
-      lastFrame: 108
+      lastFrame: 86
       wrapMode: 0
       orientationOffsetY: 0
       level: 0
@@ -268,7 +268,7 @@ ModelImporter:
       takeName: Armature|walk
       internalID: -4799524434163024911
       firstFrame: 0
-      lastFrame: 77
+      lastFrame: 15
       wrapMode: 0
       orientationOffsetY: 0
       level: 0

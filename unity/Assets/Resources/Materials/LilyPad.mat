@@ -34,6 +34,7 @@ Material:
     m_Ints: []
     m_Floats:
     - _Billboard: 0
+    - _Bury: 0
     - _Cells: 1
     - _Cutoff: 0.42
     - _GroundMix: 0
