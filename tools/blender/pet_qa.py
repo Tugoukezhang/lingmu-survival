@@ -199,7 +199,7 @@ for act in sorted(bpy.data.actions, key=lambda a: a.name):
     if four_legged and name in ('walk', 'run') and paws and min(c['paw_lift_H'].values()) < 0.04: fails.append('paws barely lift')
     if name in ('idle', 'walk', 'eat', 'sleep') and flt > 0.03: fails.append('floats')
     if c.get('ground_Hps') is not None:
-        need = {'walk': 0.55, 'run': 2.3 if four_legged else 2.0}[name]
+        need = {'walk': 0.9, 'run': 4.5 if four_legged else 3.6}[name]
         if c['ground_Hps'] < need: fails.append(f'{name} too slow for the ground ({c["ground_Hps"]} < {need} H/s, feet skate)')
     c['fails'] = fails
     report['clips'][name] = c

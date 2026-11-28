@@ -441,39 +441,50 @@ for i, f in enumerate(fs):
     seq.append((f, p))
 acts.append(key(seq, 'idle', True))
 
-# 2) run (0.333s loop, 8 steps): round bouncy gallop (FL+FR / BL+BR with flight arc, ground >= 2.3 H/s, paws >= 0.085 H)
-fs = [i + 1 for i in range(9)]
+# 2) run (0.50s loop at 30fps, 15 steps): round bouncy gallop (FL+FR / BL+BR with flight arc, ground >= 4.5 H/s, paws >= 0.10 H)
+fs = [i + 1 for i in range(16)]
 seq = []
 for i, f in enumerate(fs):
-    t = i / 8.0
+    t = i / 15.0
     p = Pose()
-    air1 = math.sin(math.pi * max(0.0, min(1.0, (t - 0.34) / 0.16))) if 0.34 <= t <= 0.50 else 0.0
-    air2 = math.sin(math.pi * max(0.0, min(1.0, (t - 0.84) / 0.16))) if t >= 0.84 else 0.0
-    air = max(air1, air2)
-    p.loc = Vector((0, 0, (0.002 + 0.085 * air) * H))
-    sp_p = 2.0 * math.sin(TAU * (t - 0.15))
-    p.add(head0, WORLD_SIDE, sp_p * 0.5)
-    p.add(head1, WORLD_SIDE, -sp_p * 0.4)
-    p.add(spine0, WORLD_SIDE, sp_p * 0.4)
-    p.add(spine1, WORLD_UP, 10.0 * S(TAU * t))
+    # Front stance [0.00, 0.14] (frames 1,2,3), gather flight1 [0.14, 0.46], Hind stance [0.46, 0.60] (frames 8,9,10), extended flight2 [0.60, 1.00]
+    air1 = math.sin(math.pi * max(0.0, min(1.0, (t - 0.14) / 0.32))) if 0.14 <= t <= 0.46 else 0.0
+    air2 = math.sin(math.pi * max(0.0, min(1.0, (t - 0.60) / 0.40))) if t >= 0.60 else 0.0
+    air = max(0.82 * air1, air2)
+    compress = math.exp(-((t - 0.05) / 0.07) ** 2) + 0.8 * math.exp(-((t - 0.51) / 0.07) ** 2)
+    if 0.00 <= t <= 0.14:
+        surge = 0.048 * (1.0 - 2.0 * (t / 0.14))
+    elif 0.14 < t < 0.46:
+        surge = -0.048 + 0.096 * ((t - 0.14) / 0.32)
+    elif 0.46 <= t <= 0.60:
+        surge = 0.048 * (1.0 - 2.0 * ((t - 0.46) / 0.14))
+    else:
+        surge = -0.048 + 0.096 * ((t - 0.60) / 0.40)
+    p.loc = Vector((0, surge * H, (0.002 + 0.118 * air - 0.005 * compress) * H))
+    sp_ext = 2.0 * air2 - 1.5 * compress
+    p.add(head0, WORLD_SIDE, sp_ext * 0.6)
+    p.add(head1, WORLD_SIDE, -2.5 * C(TAU * (t - 0.18)))
+    p.add(spine0, WORLD_SIDE, sp_ext * 0.4)
+    p.add(spine1, WORLD_UP, 8.0 * S(TAU * t))
+    p.add(ear_l, WORLD_SIDE, 4.0 * S(TAU * (t - 0.15))).add(ear_r, WORLD_SIDE, 4.0 * S(TAU * (t - 0.15)))
 
     def pair_sw_lift(t_u, st_a, st_b):
         span_st = st_b - st_a
         d_st = (t_u - st_a) % 1.0
         if d_st <= span_st:
             u = d_st / span_st
-            return +36.0 - 72.0 * u, 0.0
+            return +37.0 - 74.0 * u, 0.0
         u = (d_st - span_st) / (1.0 - span_st)
-        return -36.0 + 72.0 * (u * u * (3.0 - 2.0 * u)), math.sin(math.pi * u)
+        return -37.0 + 74.0 * (u * u * (3.0 - 2.0 * u)), math.sin(math.pi * u)
 
-    sw_f, lift_f = pair_sw_lift(t, 0.00, 0.34)
-    sw_b, lift_b = pair_sw_lift(t, 0.50, 0.84)
+    sw_f, lift_f = pair_sw_lift(t, 0.00, 0.14)
+    sw_b, lift_b = pair_sw_lift(t, 0.46, 0.60)
     for ch in (fl_chain, fr_chain):
-        bend_chain(p, ch, +sw_f + 54.0 * lift_f, -0.25 * sw_f - 108.0 * lift_f, +28.0 * lift_f)
+        bend_chain(p, ch, +sw_f + 50.0 * lift_f, -0.15 * sw_f - 104.0 * lift_f, +26.0 * lift_f)
     for ch in (bl_chain, br_chain):
-        bend_chain(p, ch, +sw_b - 42.0 * lift_b, -0.20 * sw_b + 86.0 * lift_b, -22.0 * lift_b)
+        bend_chain(p, ch, +sw_b - 42.0 * lift_b, -0.15 * sw_b + 88.0 * lift_b, -22.0 * lift_b)
     if outr_chain[0]:
-        p.add(outr_chain[0], WORLD_SIDE, +0.55 * sw_b - 22.0 * lift_b)
+        p.add(outr_chain[0], WORLD_SIDE, +0.48 * sw_b - 18.0 * lift_b)
     seq.append((f, p))
 acts.append(key(seq, 'run', True))
 run_act = next(a for a in acts if a.name == 'run')
@@ -481,8 +492,8 @@ arm.animation_data.action = run_act
 dg_run = bpy.context.evaluated_depsgraph_get()
 m_root_inv_run = bone_m_inv[root.name]
 for i, f in enumerate(fs):
-    t = i / 8.0
-    in_st = (0.00 <= t <= 0.34) or (0.50 <= t <= 0.84)
+    t = i / 15.0
+    in_st = (0.00 <= t <= 0.14) or (0.46 <= t <= 0.60)
     bpy.context.scene.frame_set(f)
     dg_run.update()
     min_z = min(min((m.matrix_world @ v.co).z for v in m.evaluated_get(dg_run).to_mesh().vertices) for m in meshes)
@@ -637,47 +648,50 @@ for i, f in enumerate(fs):
     seq.append((f, p))
 acts.append(key(seq, 'eat', True))
 
-# 9) walk (0.50s loop at 24fps, 12 steps): crisp symmetric hedgehog pitter-patter walk (ground >= 0.60 H/s, all 4 paws >= 0.05 H)
-fs_w = [i + 1 for i in range(13)]
+# 9) walk (0.80s loop at 30fps, 24 steps): long-stride 4-beat hedgehog walk (ground >= 0.90 H/s, all 4 paws >= 0.05 H, gentle weight shift & head nod)
+fs_w = [i + 1 for i in range(25)]
 seq_w = []
 for i, f in enumerate(fs_w):
-    t = i / 12.0
+    t = i / 24.0
     p = Pose()
-    p.loc = Vector((0, 0, 0.004 * abs(S(TAU * t)) * H))
+    p.loc = Vector((0.010 * S(TAU * t) * H, 0, 0.004 * abs(S(TAU * t)) * H))
     p.add(head0, WORLD_SIDE, 1.5 * C(TAU * t * 2.0)).add(head0, WORLD_UP, 3.0 * S(TAU * t))
-    p.add(head1, WORLD_SIDE, -1.0 * C(TAU * t * 2.0)).add(head1, WORLD_UP, -2.0 * S(TAU * t))
-    p.add(spine0, WORLD_UP, 6.0 * S(TAU * t)).add(spine1, WORLD_UP, 8.0 * S(TAU * t - 0.4))
+    p.add(head1, WORLD_SIDE, 2.0 * C(TAU * (t - 0.10) * 2.0)).add(head1, WORLD_UP, -2.0 * S(TAU * t))
+    p.add(spine0, WORLD_UP, 5.0 * S(TAU * t)).add(spine1, WORLD_UP, 8.0 * S(TAU * t - 0.4))
     for is_f, is_l, ch in (
         (True, True, fl_chain),
         (True, False, fr_chain),
         (False, True, bl_chain),
         (False, False, br_chain),
     ):
-        ph_off = 0.0 if (is_f != is_l) else 0.50
+        if is_f:
+            ph_off = 0.00 if is_l else 0.50
+        else:
+            ph_off = 0.75 if is_l else 0.25
         ph_u = (t - ph_off) % 1.0
-        if ph_u < 0.40:
-            u = ph_u / 0.40
-            sw = -26.0 + 52.0 * (u * u * (3.0 - 2.0 * u))
+        if ph_u < 0.74:
+            u = ph_u / 0.74
+            sw = -38.5 + 77.0 * (u * u * (3.0 - 2.0 * u))
             lift = math.sin(math.pi * u)
         else:
-            u = (ph_u - 0.40) / 0.60
-            sw = +26.0 - 52.0 * u
+            u = (ph_u - 0.74) / 0.26
+            sw = +38.5 - 77.0 * u
             lift = 0.0
         if is_f:
-            bend_chain(p, ch, +sw + 54.0 * lift, -0.25 * sw - 108.0 * lift, +28.0 * lift)
+            bend_chain(p, ch, +sw + 64.0 * lift, -0.05 * sw - 124.0 * lift, +32.0 * lift)
         else:
-            bend_chain(p, ch, +sw - 46.0 * lift, -0.25 * sw + 92.0 * lift, -24.0 * lift)
-    ph_or = (t - 0.50) % 1.0
-    if ph_or < 0.40:
-        u_or = ph_or / 0.40
-        sw_or = -26.0 + 52.0 * (u_or * u_or * (3.0 - 2.0 * u_or))
+            bend_chain(p, ch, +sw - 52.0 * lift, -0.05 * sw + 104.0 * lift, -26.0 * lift)
+    ph_or = (t - 0.25) % 1.0
+    if ph_or < 0.74:
+        u_or = ph_or / 0.74
+        sw_or = -38.5 + 77.0 * (u_or * u_or * (3.0 - 2.0 * u_or))
         l_or = math.sin(math.pi * u_or)
     else:
-        u_or = (ph_or - 0.40) / 0.60
-        sw_or = +26.0 - 52.0 * u_or
+        u_or = (ph_or - 0.74) / 0.26
+        sw_or = +38.5 - 77.0 * u_or
         l_or = 0.0
     if outr_chain[0]:
-        p.add(outr_chain[0], WORLD_SIDE, +0.60 * sw_or - 14.0 * l_or)
+        p.add(outr_chain[0], WORLD_SIDE, +0.48 * sw_or - 18.0 * l_or)
     seq_w.append((f, p))
 acts.append(key(seq_w, 'walk', True))
 walk_act = next(a for a in acts if a.name == 'walk')

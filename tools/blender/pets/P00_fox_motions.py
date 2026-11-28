@@ -563,47 +563,50 @@ for i, f in enumerate(fs):
     seq.append((f, p))
 acts.append(key(seq, 'idle', True))
 
-# 2) run (0.40s loop at 30fps, 12 steps): lively bounding gallop (FL+FR / BL+BR, flight phase + fast planted sweep >= 2.3 H/s, paws >= 0.085 H)
-fs = [i + 1 for i in range(13)]
+# 2) run (0.50s loop at 30fps, 15 steps): bounding gallop (FL+FR / BL+BR, clear flight phase + fast planted sweep >= 4.5 H/s, paws >= 0.10 H)
+fs = [i + 1 for i in range(16)]
 seq = []
 for i, f in enumerate(fs):
-    t = i / 12.0
+    t = i / 15.0
     p = Pose()
-    # Front stance [0.06, 0.36], flight1 [0.36, 0.52], Hind stance [0.52, 0.82], flight2 [0.82, 1.06]
-    air1 = math.sin(math.pi * max(0.0, min(1.0, (t - 0.36) / 0.16))) if 0.36 <= t <= 0.52 else 0.0
-    air2 = math.sin(math.pi * max(0.0, min(1.0, (t - 0.82) / 0.24))) if t >= 0.82 else (math.sin(math.pi * max(0.0, min(1.0, (t + 0.18) / 0.24))) if t <= 0.06 else 0.0)
-    air = max(air1, air2)
-    p.loc = Vector((0, 0, (0.004 + 0.088 * air) * H))
-    sp_p = 3.0 * math.sin(TAU * (t - 0.15))
+    # Front stance [0.00, 0.10] (frames 1,2), gather flight1 [0.10, 0.46], Hind stance [0.46, 0.56] (frames 8,9), extended flight2 [0.56, 1.00]
+    air1 = math.sin(math.pi * max(0.0, min(1.0, (t - 0.10) / 0.36))) if 0.10 <= t <= 0.46 else 0.0
+    air2 = math.sin(math.pi * max(0.0, min(1.0, (t - 0.56) / 0.44))) if t >= 0.56 else 0.0
+    air = max(0.72 * air1, air2)
+    compress = math.exp(-((t - 0.03) / 0.07) ** 2) + 0.8 * math.exp(-((t - 0.49) / 0.07) ** 2)
+    p.loc = Vector((0, 0, (0.002 + 0.115 * air - 0.008 * compress) * H))
 
     def pair_sw_lift(t_u, st_a, st_b):
         span_st = st_b - st_a
         d_st = (t_u - st_a) % 1.0
         if d_st <= span_st:
             u = d_st / span_st
-            return +30.0 - 60.0 * u, 0.0
+            return +32.0 - 64.0 * u, 0.0
         u = (d_st - span_st) / (1.0 - span_st)
-        return -30.0 + 60.0 * (u * u * (3.0 - 2.0 * u)), math.sin(math.pi * u)
+        return -32.0 + 64.0 * (u * u * (3.0 - 2.0 * u)), math.sin(math.pi * u)
 
-    sw_f, lift_f = pair_sw_lift(t, 0.04, 0.34)
-    sw_b, lift_b = pair_sw_lift(t, 0.50, 0.80)
+    sw_f, lift_f = pair_sw_lift(t, 0.00, 0.10)
+    sw_b, lift_b = pair_sw_lift(t, 0.46, 0.56)
     for li in leg_info:
         if li['front']:
-            bend_leg_crouch(p, li, sw_f - 22.0 * lift_f, 1.00 * sw_f + 46.0 * lift_f, 0.50 * sw_f - 14.0 * lift_f)
+            bend_leg_crouch(p, li, sw_f - 18.0 * lift_f, 1.00 * sw_f + 42.0 * lift_f, 0.45 * sw_f - 14.0 * lift_f)
         else:
-            bend_leg_crouch(p, li, sw_b + 24.0 * lift_b, 1.00 * sw_b - 46.0 * lift_b, 0.50 * sw_b + 14.0 * lift_b)
+            bend_leg_crouch(p, li, sw_b + 20.0 * lift_b, 1.00 * sw_b - 42.0 * lift_b, 0.45 * sw_b + 14.0 * lift_b)
+    # Body stretches on extended leap (air2) and compresses slightly on touchdown; head follows with ~0.18 cycle lag
+    sp_ext = 4.5 * air2 - 3.5 * compress
     for b in spine[:1]:
-        p.add(b, SIDE, 2.5 * C(TAU * t))
+        p.add(b, SIDE, sp_ext * 0.6)
     if len(spine) > 1:
-        p.add(spine[1], SIDE, 2.0 * C(TAU * t))
+        p.add(spine[1], SIDE, sp_ext * 0.5)
+    hd_lag = C(TAU * (t - 0.18))
     for b in neck:
-        p.add(b, SIDE, -2.5 * C(TAU * t) - 2.0)
-    p.add(head, SIDE, -3.0 * C(TAU * t) + 2.0)
+        p.add(b, SIDE, -2.5 * hd_lag - 1.5)
+    p.add(head, SIDE, -3.5 * hd_lag + 1.5)
     for e in ears:
-        p.add(e, SIDE, 6.0 + 5.0 * S(TAU * (t - 0.15)))
+        p.add(e, SIDE, 5.0 + 4.5 * S(TAU * (t - 0.20)))
     if bell_bone:
-        p.add(bell_bone, SIDE, 10.0 - 7.0 * S(TAU * t))
-    wag_tail(p, t, 1.0, 9.0, pitch_deg=8.0, base_lift=8.0)
+        p.add(bell_bone, SIDE, 8.0 - 6.0 * S(TAU * (t - 0.12)))
+    wag_tail(p, t, 1.0, 6.0, pitch_deg=6.0, base_lift=6.0)
     seq.append((f, p))
 acts.append(key(seq, 'run', True))
 run_act = next(a for a in acts if a.name == 'run')
@@ -611,8 +614,8 @@ arm.animation_data.action = run_act
 dg_run = bpy.context.evaluated_depsgraph_get()
 m_root_inv_run = (arm.matrix_world @ root.matrix_local).to_3x3().normalized().inverted()
 for i, f in enumerate(fs):
-    t = i / 12.0
-    in_st = (0.04 <= t <= 0.34) or (0.50 <= t <= 0.80)
+    t = i / 15.0
+    in_st = (0.00 <= t <= 0.10) or (0.46 <= t <= 0.56)
     bpy.context.scene.frame_set(f)
     dg_run.update()
     min_z = min(min((m.matrix_world @ v.co).z for v in m.evaluated_get(dg_run).to_mesh().vertices) for m in meshes)
@@ -839,40 +842,42 @@ for i, f in enumerate(fs):
     seq.append((f, p))
 acts.append(key(seq, 'eat', True))
 
-# 9) walk (0.60s loop at 30fps, 18 steps): procedural diagonal quadruped walk with linear backward stance push (>= 0.55 H/s),
-#    all 4 paws lifted >= 0.04 H, zero ground sink, and soft head/ear/bell/tail secondary motion.
-fs = [i + 1 for i in range(19)]
+# 9) walk (0.80s loop at 30fps, 24 steps): long-stride diagonal quadruped walk (>= 0.9 H/s, paws >= 0.05 H, gentle lateral weight shift & head bob)
+fs = [i + 1 for i in range(25)]
 seq = []
 for i, f in enumerate(fs):
-    t = i / 18.0
+    t = i / 24.0
     p = Pose()
-    p.loc = Vector((0, 0, 0.004 * abs(S(TAU * t)) * H))
+    p.loc = Vector((0.012 * S(TAU * t) * H, 0, 0.005 * abs(S(TAU * t)) * H))
     for b in spine[:1]:
-        p.add(b, UP, 2.5 * S(TAU * t)).add(b, SIDE, 1.5 * C(TAU * t * 2.0))
+        p.add(b, UP, 4.5 * S(TAU * t)).add(b, SIDE, 1.5 * C(TAU * t * 2.0)).add(b, FWD, 2.0 * S(TAU * t))
     if len(spine) > 1:
-        p.add(spine[1], UP, -2.5 * S(TAU * t)).add(spine[1], SIDE, -1.5 * C(TAU * t * 2.0))
-    p.add(head, SIDE, 2.0 * C(TAU * t * 2.0)).add(head, UP, 2.5 * S(TAU * t))
+        p.add(spine[1], UP, -4.5 * S(TAU * t)).add(spine[1], SIDE, -1.5 * C(TAU * t * 2.0))
+    p.add(head, SIDE, 2.5 * C(TAU * (t - 0.10) * 2.0)).add(head, UP, 3.0 * S(TAU * t))
     for ei, e in enumerate(ears):
         sg = 1 if ei % 2 == 0 else -1
-        p.add(e, SIDE, 4.0 * S(TAU * t * 2.0 - 0.4)).add(e, FWD, sg * 2.0 * S(TAU * t))
+        p.add(e, SIDE, 3.0 * S(TAU * t * 2.0 - 0.4)).add(e, FWD, sg * 1.5 * S(TAU * t))
     if bell_bone:
-        p.add(bell_bone, SIDE, 6.0 * S(TAU * t * 2.0))
-    wag_tail(p, t, 1.0, 12.0, pitch_deg=3.5, base_lift=4.0)
+        p.add(bell_bone, SIDE, 5.0 * S(TAU * t * 2.0))
+    wag_tail(p, t, 1.0, 9.0, pitch_deg=3.0, base_lift=4.0)
     for li in leg_info:
-        ph_off = 0.0 if (li['front'] != li['right']) else 0.50
+        if li['front']:
+            ph_off = 0.0 if not li['right'] else 0.50
+        else:
+            ph_off = 0.15 if li['right'] else 0.65
         ph_u = (t - ph_off) % 1.0
-        if ph_u < 0.40:
-            u = ph_u / 0.40
-            sw = -25.0 + 50.0 * (u * u * (3.0 - 2.0 * u))
+        if ph_u < 0.56:
+            u = ph_u / 0.56
+            sw = -35.0 + 70.0 * (u * u * (3.0 - 2.0 * u))
             lift = math.sin(math.pi * u)
         else:
-            u = (ph_u - 0.40) / 0.60
-            sw = +25.0 - 50.0 * u
+            u = (ph_u - 0.56) / 0.44
+            sw = +35.0 - 70.0 * u
             lift = 0.0
         if li['front']:
-            bend_leg_crouch(p, li, sw - 20.0 * lift, 1.00 * sw + 44.0 * lift, 0.50 * sw - 14.0 * lift)
+            bend_leg_crouch(p, li, sw - 22.0 * lift, 1.00 * sw + 46.0 * lift, 0.50 * sw - 14.0 * lift)
         else:
-            bend_leg_crouch(p, li, sw + 22.0 * lift, 1.00 * sw - 46.0 * lift, 0.50 * sw + 14.0 * lift)
+            bend_leg_crouch(p, li, sw + 24.0 * lift, 1.00 * sw - 50.0 * lift, 0.50 * sw + 16.0 * lift)
     seq.append((f, p))
 acts.append(key(seq, 'walk', True))
 walk_act = next(a for a in acts if a.name == 'walk')

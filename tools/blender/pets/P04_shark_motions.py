@@ -20,10 +20,11 @@ from mathutils import Quaternion, Vector
 
 argv = sys.argv[sys.argv.index('--') + 1:]
 SRC, OUT = argv[0], argv[1]
-FPS = 24
+FPS = 30
 
 bpy.ops.wm.read_factory_settings(use_empty=True)
 bpy.ops.import_scene.fbx(filepath=SRC, use_anim=True)
+bpy.context.scene.render.fps = FPS
 arm = next(o for o in bpy.data.objects if o.type == 'ARMATURE')
 meshes = [o for o in bpy.data.objects if o.type == 'MESH' and any(m.type == 'ARMATURE' for m in o.modifiers)]
 
@@ -391,82 +392,141 @@ for i, f in enumerate(fs):
 act_idle = key(seq, 'idle', True)
 clamp_clip_ground(act_idle, fs, always_clamp_min_z=True, target_z=0.001)
 
-# 2) walk (0.50s loop at 24fps, 12 steps): crisp mascot waddle-walk, Hips yaw helps short shark legs sweep >= 0.55 H/s
-fs_w = [i + 1 for i in range(13)]
+# 2) walk (0.80s loop at 30fps, 24 steps): crisp mascot waddle-walk (ground >= 0.90 H/s, feet >= 0.05 H, gentle weight shift & head nod)
+fs_w = [i + 1 for i in range(25)]
 seq_w = []
 for i, f in enumerate(fs_w):
-    t = i / 12.0
+    t = i / 24.0
     p = Pose()
-    bob = abs(S(TAU * t))
     sway = S(TAU * t)
+    in_l = t <= 0.40
+    in_r = 0.50 <= t <= 0.90
+    u_l = (t / 0.40) if in_l else 0.0
+    u_r = ((t - 0.50) / 0.40) if in_r else 0.0
+    if in_l:
+        surge_w = -0.055 + 0.110 * u_l
+    elif t < 0.50:
+        r_t = (t - 0.40) / 0.10
+        eu_t = r_t * r_t * (3.0 - 2.0 * r_t)
+        surge_w = +0.055 - 0.110 * eu_t
+    elif in_r:
+        surge_w = -0.055 + 0.110 * u_r
+    else:
+        r_t = (t - 0.90) / 0.10
+        eu_t = r_t * r_t * (3.0 - 2.0 * r_t)
+        surge_w = +0.055 - 0.110 * eu_t
     stride_yaw = C(TAU * t)
-    p.loc = Vector((0.008 * sway * H, 0, 0.005 * bob * H))
-    p.add(hips, WORLD_Z, -15.0 * stride_yaw - 4.0 * sway).add(hips, WORLD_Y, 3.0 * sway)
-    p.add(spine, WORLD_X, 2.0).add(uchest, WORLD_X, 3.0).add(uchest, WORLD_Z, 12.0 * stride_yaw + 4.0 * sway)
-    p.add(head, WORLD_X, -2.0).add(head, WORLD_Z, 2.0 * stride_yaw)
+    trans = 0.0 if (in_l or in_r) else (math.sin(math.pi * ((t - 0.40) / 0.10)) if t < 0.50 else math.sin(math.pi * ((t - 0.90) / 0.10)))
+    bob = abs(S(TAU * t))
+    p.loc = Vector((0.012 * sway * H, surge_w * H, (0.001 + 0.015 * trans + 0.005 * bob) * H))
+    p.add(hips, WORLD_Z, -12.0 * stride_yaw - 3.5 * sway).add(hips, WORLD_Y, 3.0 * sway)
+    p.add(spine, WORLD_X, 2.0).add(spine, WORLD_Z, 3.0 * stride_yaw)
+    p.add(chest, WORLD_Z, 4.0 * stride_yaw)
+    p.add(uchest, WORLD_X, 3.0).add(uchest, WORLD_Z, 5.0 * stride_yaw + 3.5 * sway)
+    p.add(head, WORLD_X, -2.0 + 3.0 * C(TAU * (t - 0.12) * 2.0)).add(head, WORLD_Z, 2.0 * stride_yaw)
 
     def biped_walk_leg(t_u):
-        if t_u < 0.58:
-            u = t_u / 0.58
-            return 44.0 - 80.0 * u, 6.0 * math.sin(math.pi * u), -2.0 - 4.0 * u, 0.0
-        u = (t_u - 0.58) / 0.42
+        if t_u <= 0.40:
+            u = t_u / 0.40
+            ul = 42.0 - 80.0 * u
+            return ul, 5.0 * math.sin(math.pi * u), -2.0 + 4.0 * u
+        u = (t_u - 0.40) / 0.60
         eu = u * u * (3.0 - 2.0 * u)
-        lift = math.sin(math.pi * u)
-        return -36.0 + 80.0 * eu, 6.0 + 28.0 * lift, -6.0 + 4.0 * eu - 8.0 * lift, 0.0
+        swing_lift = math.sin(math.pi * u)
+        ul = -38.0 + 80.0 * eu
+        return ul, 5.0 + 42.0 * swing_lift, 2.0 - 4.0 * eu - 10.0 * swing_lift
 
-    l_f, l_b, l_ft_p, _ = biped_walk_leg(t)
-    r_f, r_b, r_ft_p, _ = biped_walk_leg((t + 0.50) % 1.0)
+    l_f, l_b, l_ft_p = biped_walk_leg(t)
+    r_f, r_b, r_ft_p = biped_walk_leg((t - 0.50) % 1.0)
     p.leg(True, l_f, l_b, l_ft_p).leg(False, r_f, r_b, r_ft_p)
     arm_sw = math.cos(TAU * t)
-    p.arm(True, 16.0, 34.0, 6.0, fwd_sh=-6.0 * arm_sw, fwd_ua=8.0 - 16.0 * arm_sw, fwd_la=14.0 - 8.0 * arm_sw)
-    p.arm(False, 16.0, 34.0, 6.0, fwd_sh=6.0 * arm_sw, fwd_ua=8.0 + 16.0 * arm_sw, fwd_la=14.0 + 8.0 * arm_sw)
+    p.arm(True, 16.0, 34.0, 6.0, fwd_sh=-6.0 * arm_sw, fwd_ua=8.0 - 18.0 * arm_sw, fwd_la=14.0 - 8.0 * arm_sw)
+    p.arm(False, 16.0, 34.0, 6.0, fwd_sh=6.0 * arm_sw, fwd_ua=8.0 + 18.0 * arm_sw, fwd_la=14.0 + 8.0 * arm_sw)
     seq_w.append((f, p))
 act_walk = key(seq_w, 'walk', True)
-clamp_clip_ground(act_walk, fs_w, always_clamp_min_z=True, target_z=0.001)
+arm.animation_data.action = act_walk
+m_inv_hw = bone_m_inv[hips.name]
+for i, f in enumerate(fs_w):
+    t = i / 24.0
+    in_st = (t <= 0.40) or (0.50 <= t <= 0.90)
+    bpy.context.scene.frame_set(f)
+    dg.update()
+    min_z = min(min((m.matrix_world @ v.co).z for v in m.evaluated_get(dg).to_mesh().vertices) for m in meshes)
+    if in_st:
+        dz = (ground + 0.001 * H) - min_z
+        arm.pose.bones[hips.name].location += m_inv_hw @ Vector((0, 0, dz))
+        arm.pose.bones[hips.name].keyframe_insert('location', frame=f, group=hips.name)
+    elif min_z < ground + 0.015 * H:
+        dz = (ground + 0.016 * H) - min_z
+        arm.pose.bones[hips.name].location += m_inv_hw @ Vector((0, 0, dz))
+        arm.pose.bones[hips.name].keyframe_insert('location', frame=f, group=hips.name)
+arm.animation_data.action = None
 
-# 3) run (0.333s loop at 24fps, 8 steps): symmetric f=1,2,3 (L stance) & f=5,6,7 (R stance), ground >= 2.0 H/s
-fs_r = [i + 1 for i in range(9)]
+# 3) run (0.50s loop at 30fps, 15 steps): bouncy bipedal dash with flight phase, ground >= 3.6 H/s, body bob & head lag
+fs_r = [i + 1 for i in range(16)]
 seq_r = []
 for i, f in enumerate(fs_r):
-    t = i / 8.0
+    t = i / 15.0
     p = Pose()
-    in_st = (t <= 0.28) or (0.50 <= t <= 0.78)
-    p.loc = Vector((0, 0, (0.0 if in_st else 0.052) * H))
+    # Left stance [0.00, 0.134] (frames 1,2,3), flight1 (0.134..0.466), Right stance [0.466, 0.601] (frames 8,9,10), flight2 (0.601..1.00)
+    in_l = t <= 0.134
+    in_r = 0.466 <= t <= 0.601
+    air1 = math.sin(math.pi * max(0.0, min(1.0, (t - 0.134) / 0.332))) if 0.134 < t < 0.466 else 0.0
+    air2 = math.sin(math.pi * max(0.0, min(1.0, (t - 0.601) / 0.399))) if t > 0.601 else 0.0
+    air = max(air1, air2)
+    compress = math.exp(-((t - 0.05) / 0.07) ** 2) + math.exp(-((t - 0.52) / 0.07) ** 2)
+    # Shark faces -Y, so backward ground sweep is +Y during planted stances
+    if in_l:
+        surge = -0.115 + 0.230 * (t / 0.134)
+    elif t < 0.466:
+        u_f = (t - 0.134) / 0.332
+        surge = +0.115 - 0.230 * (u_f * u_f * (3.0 - 2.0 * u_f))
+    elif in_r:
+        surge = -0.115 + 0.230 * ((t - 0.466) / 0.135)
+    else:
+        u_f = (t - 0.601) / 0.399
+        surge = +0.115 - 0.230 * (u_f * u_f * (3.0 - 2.0 * u_f))
+    p.loc = Vector((0, surge * H, (0.002 + 0.105 * air - 0.006 * compress) * H))
     sway = S(TAU * t)
-    stride_yaw = C(TAU * t)
-    p.add(hips, WORLD_Z, -18.0 * stride_yaw - 3.0 * sway)
-    p.add(spine, WORLD_X, 3.0).add(spine, WORLD_Z, 6.0 * stride_yaw)
-    p.add(chest, WORLD_Z, 6.0 * stride_yaw).add(uchest, WORLD_X, 4.0).add(uchest, WORLD_Z, 6.0 * stride_yaw + 3.0 * sway)
-    p.add(head, WORLD_X, -3.0)
+    stride_yaw = C(TAU * (t - 0.04))
+    p.add(hips, WORLD_Z, -16.0 * stride_yaw - 3.0 * sway)
+    p.add(spine, WORLD_X, 3.0 + 2.0 * compress - 2.0 * air).add(spine, WORLD_Z, 4.0 * stride_yaw)
+    p.add(chest, WORLD_Z, 5.0 * stride_yaw).add(uchest, WORLD_X, 4.0 + 2.0 * compress - 2.0 * air).add(uchest, WORLD_Z, 7.0 * stride_yaw + 3.0 * sway)
+    p.add(head, WORLD_X, -3.0 + 3.5 * C(TAU * (t - 0.18) * 2.0))
 
-    def biped_run_leg(t_u):
-        # 28.5% stance [0..0.285] -> f=1,2,3 (L) & f=5,6,7 (R) sweep +46 -> -38 (~2.15 H/s >= 2.0), swing lift clears cleanly
-        if t_u < 0.285:
-            u = t_u / 0.285
-            return 46.0 - 84.0 * u, 2.0 * math.sin(math.pi * u), -1.0 - 3.0 * u
-        u = (t_u - 0.285) / 0.715
+    def biped_run_leg(t_u, st_span):
+        if t_u <= st_span:
+            u = t_u / st_span
+            ul = 44.0 - 82.0 * u
+            return ul, 3.0 * math.sin(math.pi * u), -3.0 + 6.0 * u
+        u = (t_u - st_span) / (1.0 - st_span)
         eu = u * u * (3.0 - 2.0 * u)
         lift = math.sin(math.pi * u)
-        return -38.0 + 84.0 * eu + 30.0 * lift, 2.0 + 16.0 * lift, -4.0 + 3.0 * eu + 14.0 * lift
+        ul = -38.0 + 82.0 * eu + 24.0 * lift
+        return ul, 3.0 + 34.0 * lift, 3.0 - 6.0 * eu - 8.0 * lift
 
-    l_f, l_b, l_ft_p = biped_run_leg(t)
-    r_f, r_b, r_ft_p = biped_run_leg((t + 0.50) % 1.0)
+    l_f, l_b, l_ft_p = biped_run_leg(t, 0.134)
+    r_f, r_b, r_ft_p = biped_run_leg((t - 0.466) % 1.0, 0.135)
     p.leg(True, l_f, l_b, l_ft_p).leg(False, r_f, r_b, r_ft_p)
-    arm_sw = C(TAU * t)
-    p.arm(True, 14.0, 30.0, 4.0, fwd_sh=-6.0 * arm_sw, fwd_ua=14.0 - 18.0 * arm_sw, fwd_la=22.0 - 8.0 * arm_sw)
-    p.arm(False, 14.0, 30.0, 4.0, fwd_sh=6.0 * arm_sw, fwd_ua=14.0 + 18.0 * arm_sw, fwd_la=22.0 + 8.0 * arm_sw)
+    arm_sw = C(TAU * (t - 0.04))
+    p.arm(True, 14.0, 30.0, 4.0, fwd_sh=-6.0 * arm_sw, fwd_ua=14.0 - 20.0 * arm_sw, fwd_la=22.0 - 8.0 * arm_sw)
+    p.arm(False, 14.0, 30.0, 4.0, fwd_sh=6.0 * arm_sw, fwd_ua=14.0 + 20.0 * arm_sw, fwd_la=22.0 + 8.0 * arm_sw)
     seq_r.append((f, p))
 act_run = key(seq_r, 'run', True)
 arm.animation_data.action = act_run
 m_inv_h = bone_m_inv[hips.name]
 for i, f in enumerate(fs_r):
-    t = i / 8.0
-    in_st = (t <= 0.28) or (0.50 <= t <= 0.78)
+    t = i / 15.0
+    in_st = (t <= 0.134) or (0.466 <= t <= 0.601)
     bpy.context.scene.frame_set(f)
     dg.update()
     min_z = min(min((m.matrix_world @ v.co).z for v in m.evaluated_get(dg).to_mesh().vertices) for m in meshes)
-    if in_st or min_z < ground + 0.001 * H:
+    if in_st:
         dz = (ground + 0.001 * H) - min_z
+        arm.pose.bones[hips.name].location += m_inv_h @ Vector((0, 0, dz))
+        arm.pose.bones[hips.name].keyframe_insert('location', frame=f, group=hips.name)
+    elif min_z < ground + 0.035 * H:
+        dz = (ground + 0.035 * H) - min_z
         arm.pose.bones[hips.name].location += m_inv_h @ Vector((0, 0, dz))
         arm.pose.bones[hips.name].keyframe_insert('location', frame=f, group=hips.name)
 arm.animation_data.action = None

@@ -466,39 +466,55 @@ for i, f in enumerate(fs):
     seq.append((f, p))
 acts.append(key(seq, 'idle', True))
 
-# 2) run (0.333s loop at 24fps, 8 steps): agile feline bound/gallop (ground >= 2.3 H/s, paws >= 0.09 H, stretch <= 1.72, zero sink)
-fs = [i + 1 for i in range(9)]
+# 2) run (0.50s loop at 30fps, 15 steps): agile feline bound/gallop (ground >= 4.5 H/s, paws >= 0.10 H, stretch <= 1.8, body bob & head lag)
+fs = [i + 1 for i in range(16)]
 seq = []
 for i, f in enumerate(fs):
-    t = i / 8.0
+    t = i / 15.0
     p = Pose()
-    air1 = math.sin(math.pi * max(0.0, min(1.0, (t - 0.36) / 0.16))) if 0.36 <= t <= 0.52 else 0.0
-    air2 = math.sin(math.pi * max(0.0, min(1.0, (t - 0.82) / 0.24))) if t >= 0.82 else (math.sin(math.pi * max(0.0, min(1.0, (t + 0.18) / 0.24))) if t <= 0.06 else 0.0)
+    # Front stance [0.00, 0.14], flight1 (0.14..0.46), Hind stance [0.46, 0.60], flight2 (0.60..1.00)
+    in_f = t <= 0.14
+    in_b = 0.46 <= t <= 0.60
+    air1 = math.sin(math.pi * max(0.0, min(1.0, (t - 0.14) / 0.32))) if 0.14 < t < 0.46 else 0.0
+    air2 = math.sin(math.pi * max(0.0, min(1.0, (t - 0.60) / 0.40))) if t > 0.60 else 0.0
     air = max(air1, air2)
-    # Lift chest smoothly during hind stance [0.46..0.86] so tucked front paws clear >= 0.06 H above hind push!
-    hind_st = math.sin(math.pi * max(0.0, min(1.0, (t - 0.46) / 0.40))) if 0.46 <= t <= 0.86 else 0.0
-    p.loc = Vector((0, 0, (0.004 + 0.088 * air) * H))
-    arch = math.sin(TAU * (t - 0.15))
+    compress = math.exp(-((t - 0.05) / 0.06) ** 2) + math.exp(-((t - 0.51) / 0.06) ** 2)
+    hind_st = math.sin(math.pi * max(0.0, min(1.0, (t - 0.44) / 0.32))) if 0.44 <= t <= 0.76 else 0.0
+    # P06 faces +Y: backward ground sweep during planted stance moves root +Y -> -Y
+    if in_f:
+        surge_y = +0.055 - 0.110 * (t / 0.14)
+    elif t < 0.46:
+        u_f = (t - 0.14) / 0.32
+        surge_y = -0.055 + 0.110 * (u_f * u_f * (3.0 - 2.0 * u_f))
+    elif in_b:
+        surge_y = +0.055 - 0.110 * ((t - 0.46) / 0.14)
+    else:
+        u_f = (t - 0.60) / 0.40
+        surge_y = -0.055 + 0.110 * (u_f * u_f * (3.0 - 2.0 * u_f))
+    p.loc = Vector((0, surge_y * H, (0.002 + 0.100 * air - 0.006 * compress) * H))
+    arch = math.sin(TAU * (t - 0.12))
+    head_lag = math.sin(TAU * (t - 0.24))
     p.add(rump0, WORLD_SIDE, 3.0 * arch).add(rump1, WORLD_SIDE, 3.0 * arch)
-    p.add(chest, WORLD_SIDE, -3.0 * arch + 16.0 * hind_st).add(collar, WORLD_SIDE, -2.5 * arch - 6.0 * hind_st)
-    p.add(head, WORLD_SIDE, +3.0 * arch - 8.0 * hind_st)
-    p.add(tail, WORLD_SIDE, -10.0 - 8.0 * arch).add(tail, WORLD_UP, 10.0 * S(TAU * t))
+    p.add(chest, WORLD_SIDE, -3.0 * arch + 8.0 * hind_st).add(collar, WORLD_SIDE, -2.0 * arch - 4.0 * hind_st)
+    p.add(head, WORLD_SIDE, 4.0 * head_lag - 5.0 * hind_st)
+    p.add(ear_l, WORLD_SIDE, -5.0 * head_lag).add(ear_r, WORLD_SIDE, -5.0 * head_lag)
+    p.add(tail, WORLD_SIDE, -9.0 - 7.0 * arch).add(tail, WORLD_UP, 10.0 * S(TAU * t))
 
     def cat_pair(t_u, st_a, st_b):
         span_st = st_b - st_a
         d_st = (t_u - st_a) % 1.0
         if d_st <= span_st:
             u = d_st / span_st
-            return +26.0 - 52.0 * u, 0.0
+            return +22.0 - 44.0 * u, 0.0
         u = (d_st - span_st) / (1.0 - span_st)
-        return -26.0 + 52.0 * (u * u * (3.0 - 2.0 * u)), math.sin(math.pi * u)
+        return -22.0 + 44.0 * (u * u * (3.0 - 2.0 * u)), math.sin(math.pi * u)
 
-    sw_f, lift_f = cat_pair(t, 0.06, 0.36)
-    sw_b, lift_b = cat_pair(t, 0.52, 0.82)
+    sw_f, lift_f = cat_pair(t, 0.00, 0.14)
+    sw_b, lift_b = cat_pair(t, 0.46, 0.60)
     for ch in (fl_chain, fr_chain):
-        bend_chain(p, ch, +sw_f + 72.0 * lift_f, -0.20 * sw_f - 144.0 * lift_f, +36.0 * lift_f)
+        bend_chain(p, ch, +sw_f + 48.0 * lift_f, -0.15 * sw_f - 96.0 * lift_f, +24.0 * lift_f)
     for ch in (bl_chain, br_chain):
-        bend_chain(p, ch, +sw_b - 48.0 * lift_b, -0.20 * sw_b + 96.0 * lift_b, -26.0 * lift_b)
+        bend_chain(p, ch, +sw_b - 42.0 * lift_b, -0.15 * sw_b + 84.0 * lift_b, -20.0 * lift_b)
     seq.append((f, p))
 acts.append(key(seq, 'run', True))
 run_act = next(a for a in acts if a.name == 'run')
@@ -506,13 +522,17 @@ arm.animation_data.action = run_act
 dg_run = bpy.context.evaluated_depsgraph_get()
 m_root_inv_run = bone_m_inv[root.name]
 for i, f in enumerate(fs):
-    t = i / 8.0
-    in_st = (0.06 <= t <= 0.36) or (0.52 <= t <= 0.82)
+    t = i / 15.0
+    in_st = (t <= 0.14) or (0.46 <= t <= 0.60)
     bpy.context.scene.frame_set(f)
     dg_run.update()
     min_z = min(min((m.matrix_world @ v.co).z for v in m.evaluated_get(dg_run).to_mesh().vertices) for m in meshes)
-    if in_st or min_z < ground + 0.002 * H:
+    if in_st:
         dz = (ground + 0.002 * H) - min_z
+        arm.pose.bones[root.name].location += m_root_inv_run @ Vector((0, 0, dz))
+        arm.pose.bones[root.name].keyframe_insert('location', frame=f, group=root.name)
+    elif min_z < ground + 0.036 * H:
+        dz = (ground + 0.036 * H) - min_z
         arm.pose.bones[root.name].location += m_root_inv_run @ Vector((0, 0, dz))
         arm.pose.bones[root.name].keyframe_insert('location', frame=f, group=root.name)
 
@@ -653,35 +673,36 @@ for i, f in enumerate(fs):
     seq.append((f, p))
 acts.append(key(seq, 'eat', True))
 
-# 9) walk (0.625s loop at 24fps, 15 steps): crisp diagonal quadruped walk (ground >= 0.55 H/s, all 4 paws >= 0.05 H, zero sink)
-fs = [i + 1 for i in range(16)]
+# 9) walk (0.80s loop at 30fps, 24 steps): 4-beat feline walk (ground >= 0.90 H/s, all 4 paws >= 0.05 H, lateral weight shift & head nod)
+fs = [i + 1 for i in range(25)]
 seq = []
 for i, f in enumerate(fs):
-    t = i / 15.0
+    t = i / 24.0
     p = Pose()
-    p.loc = Vector((0, 0, 0.004 * abs(S(TAU * t)) * H))
-    p.add(rump0, WORLD_UP, 3.0 * S(TAU * t)).add(rump1, WORLD_SIDE, 2.0 * C(TAU * t * 2.0))
-    p.add(chest, WORLD_UP, -3.0 * S(TAU * t)).add(chest, WORLD_SIDE, -2.0 * C(TAU * t * 2.0))
-    p.add(head, WORLD_SIDE, 2.0 * C(TAU * t * 2.0)).add(head, WORLD_UP, 3.0 * S(TAU * t))
-    p.add(tail, WORLD_UP, 14.0 * S(TAU * t)).add(tail, WORLD_SIDE, -4.0 + 3.0 * C(TAU * t * 2.0))
+    lat = S(TAU * t)
+    p.loc = Vector((0.005 * lat * H, 0, 0.003 * abs(S(TAU * t * 2.0)) * H))
+    p.add(rump1, WORLD_SIDE, 1.5 * C(TAU * t * 2.0)).add(rump1, WORLD_UP, 1.5 * lat)
+    p.add(chest, WORLD_UP, -2.5 * lat).add(chest, WORLD_SIDE, -1.5 * C(TAU * t * 2.0))
+    p.add(head, WORLD_SIDE, 2.0 * C(TAU * (t - 0.12) * 2.0)).add(head, WORLD_UP, 2.5 * lat)
+    p.add(tail, WORLD_UP, 14.0 * lat).add(tail, WORLD_SIDE, -4.0 + 3.0 * C(TAU * t * 2.0))
     for is_f, is_l, ch in (
         (True, True, fl_chain),
+        (False, False, br_chain),
         (True, False, fr_chain),
         (False, True, bl_chain),
-        (False, False, br_chain),
     ):
-        ph_off = 0.0 if (is_f != is_l) else 0.50
-        ph_u = (t - ph_off) % 1.0
-        if ph_u < 0.40:
-            u = ph_u / 0.40
-            sw = -23.0 + 46.0 * (u * u * (3.0 - 2.0 * u))
-            lift = math.sin(math.pi * u)
-        else:
-            u = (ph_u - 0.40) / 0.60
-            sw = +23.0 - 46.0 * u
+        ph_off = (0.00 if is_l else 0.50) + (0.00 if is_f else 0.75)
+        ph_u = (t - (ph_off % 1.0)) % 1.0
+        if ph_u <= 0.28:
+            u = ph_u / 0.28
+            sw = +24.0 - 48.0 * u
             lift = 0.0
+        else:
+            u = (ph_u - 0.28) / 0.72
+            sw = -24.0 + 48.0 * (u * u * (3.0 - 2.0 * u))
+            lift = math.sin(math.pi * u)
         if is_f:
-            bend_chain(p, ch, +sw + 64.0 * lift, -0.20 * sw - 130.0 * lift, +36.0 * lift)
+            bend_chain(p, ch, +sw + 68.0 * lift, -0.20 * sw - 136.0 * lift, +36.0 * lift)
         else:
             bend_chain(p, ch, +sw - 48.0 * lift, -0.20 * sw + 96.0 * lift, -26.0 * lift)
     seq.append((f, p))

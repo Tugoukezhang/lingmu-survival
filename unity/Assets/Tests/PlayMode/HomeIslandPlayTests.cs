@@ -281,7 +281,8 @@ public class HomeIslandPlayTests
         // partner panel: the three tabs, learning from a skill book, the dex
         s.S.inventory.Add(new ItemStack("item_book_puff", 1));
         ui.OpenParty("care"); yield return new WaitForSeconds(0.3f); Shot("party");
-        Assert.IsTrue(Object.FindObjectsByType<Lingmu.UI.PetStage>(FindObjectsSortMode.None).Any(x => x.Image && x.Image.enabled), "伙伴面板：3D 宠物");
+        // 11-28: the partner panel shows the hand-painted portrait (owner: the 3D model looked out of place there)
+        Assert.IsTrue(Object.FindObjectsByType<Lingmu.UI.PortraitBreath>(FindObjectsSortMode.None).Any(x => x.GetComponent<Image>().sprite != null), "伙伴面板：手绘立绘");
         ui.OpenParty("skills"); yield return null; Shot("party_skills");
         var lead = s.S.Pet(s.S.party[0]); int known = lead.skills.Count;
         s.LearnSkill(lead.uid, "item_book_puff", known);

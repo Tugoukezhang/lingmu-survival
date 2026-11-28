@@ -32,18 +32,18 @@ namespace Lingmu.World
         // pet's walk or run is remade; unmeasured rigs use the fallback.
         static readonly System.Collections.Generic.Dictionary<string, (float walk, float run)> Ground = new()
         {
-            // 11-28, Antigravity's walk / run redone to the gate (walk >= 0.55, run >= 2.3), measured every frame by Claude
-            ["fox"] = (.646f, 2.326f),
-            ["pup"] = (.636f, 2.361f),
-            ["acorn"] = (.724f, 2.568f),
-            ["shadecat"] = (.791f, 2.978f),
-            ["shark"] = (.903f, 2.086f),       // two-legged, re-weighted and walk / run redone by Antigravity
-            ["starbear"] = (.704f, 2.361f),
+            // 11-28 (2nd round, owner: "步频过快，像开了 2 倍速"): Antigravity remade every walk / run with long, slow strides
+            // (walk loop 0.8 s, run loop 0.5 s with a flight phase), measured every frame by Claude (tools/blender/pet_qa.py)
+            ["fox"] = (.912f, 5.63f),
+            ["pup"] = (1.013f, 5.325f),
+            ["acorn"] = (.966f, 4.962f),
+            ["shadecat"] = (1.077f, 4.776f),
+            ["shark"] = (.977f, 5.814f),       // two-legged
+            ["starbear"] = (1.392f, 3.664f),
             ["human"] = (.49f, 1.33f),     // the human forms use the same kind of clips as the hero (PlayerMover walkRef / runRef)
         };
-        // 11-28 owner: pets "步频过快，像开了 2 倍速". Following the hero (2.4 m/s) the short-stride runs played at up to 2.2x;
-        // cap them like the hero (GameSession.SwapHero: 1.35x) and accept a little foot slide until the long-stride runs
-        // (Antigravity, ground >= 4.5 H/s) are in.
+        // 11-28 owner: pets "步频过快，像开了 2 倍速". Following the hero (2.4 m/s) the old short-stride runs played at up to
+        // 2.2x. With the long-stride runs a pet following the hero plays its run at about 1.2x; never above the hero's cap.
         public const float MaxPlayback = 1.35f;
 
         // Speed parameter (Move blend tree: idle 0, walk 1, run 2) and playback rate for a pet h metres tall moving at v m/s.

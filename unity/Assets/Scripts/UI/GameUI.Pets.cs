@@ -19,8 +19,28 @@ namespace Lingmu.UI
         string pendingBook;
         string selectedDex;
 
-        static Sprite PetSprite(PetInstance p) => Resources.Load<Sprite>("Icons/Pets/pet_" + p.species + (p.evolved ? "_evo" : p.form == "human" ? "_human" : "")) ?? Resources.Load<Sprite>("Icons/Pets/pet_" + p.species);
-        static Sprite SpeciesSprite(string sp, bool evolved = false) => (evolved ? Resources.Load<Sprite>($"Icons/Pets/pet_{sp}_evo") : null) ?? Resources.Load<Sprite>("Icons/Pets/pet_" + sp);
+        // panels show the v4 portraits everywhere (list rows, dex cells, celebrations, HUD party cards) so one screen never mixes
+        // two painting styles; the older icons are the fallback
+        static Sprite PetSprite(PetInstance p) => Portrait(p.species, p.evolved, p.form)
+            ?? Resources.Load<Sprite>("Icons/Pets/pet_" + p.species + (p.evolved ? "_evo" : p.form == "human" ? "_human" : "")) ?? Resources.Load<Sprite>("Icons/Pets/pet_" + p.species);
+        static Sprite SpeciesSprite(string sp, bool evolved = false) => Portrait(sp, evolved)
+            ?? (evolved ? Resources.Load<Sprite>($"Icons/Pets/pet_{sp}_evo") : null) ?? Resources.Load<Sprite>("Icons/Pets/pet_" + sp);
+        // 11-28 owner: the partner panel looked cheapest, the 3D model "在那个面板里非常突兀". Hand-painted portraits (Codex, in
+        // the v4 UI style, checked against each pet's original art) stand large on the card instead; the 3D stage stays only
+        // as a fallback for a pet without one.
+        static Sprite Portrait(string sp, bool evolved = false, string form = null) =>
+            Resources.Load<Sprite>("UI/Portraits/portrait_" + sp + (evolved ? "_evo" : form == "human" ? "_human" : ""))
+            ?? Resources.Load<Sprite>("UI/Portraits/portrait_" + sp);
+
+        // a portrait standing on a soft shadow, breathing a little, a touch out of the card's top-left corner
+        Image StandingPortrait(RectTransform info, Sprite art, Vector2 pos, float size)
+        {
+            var shadow = Panel(info, "portrait shadow", Hex("6b5a44", .22f), SoftBlob, false).rectTransform;
+            shadow.Place(new Vector2(0, 1), new Vector2(.5f, .5f), pos + new Vector2(size * .5f, -size * .93f), new Vector2(size * .7f, size * .12f));
+            var img = Art(info, art, new Vector2(0, 1), new Vector2(.5f, 0), pos + new Vector2(size * .5f, -size * .97f), Vector2.one * size);
+            img.gameObject.AddComponent<PortraitBreath>();
+            return img;
+        }
 
         public void OpenParty(string tab, string uid = null)
         {
@@ -90,31 +110,38 @@ namespace Lingmu.UI
             var sp = GameData.Species(pet.species);
             var info = SubPanel(b, "info", Hex("f8f1e2"), false).rectTransform.Place(new Vector2(1, 1), new Vector2(1, 1), new Vector2(-36, -112), new Vector2(1028, 774));
 
-            // storybook stage box with element-tinted sky + painted meadow turf pad + live 3D pet
+            var portrait = Portrait(pet.species, pet.evolved, pet.form);
+            if (portrait) StandingPortrait(info, portrait, new Vector2(-10, 84), 340);   // tall, its head out over the card's top edge
+            // storybook stage box with element-tinted sky + painted meadow turf pad + live 3D pet (only without a portrait)
             var well = SubPanel(info, "well", Color.Lerp(ElementColor(sp.element), Color.white, 0.80f), false).rectTransform.Place(new Vector2(0, 1), new Vector2(0, 1), new Vector2(18, -14), new Vector2(236, 228));
-            if (FrameArt("pet_turf_pad") is Sprite turf)
+            if (portrait) well.gameObject.SetActive(false);
+            else if (FrameArt("pet_turf_pad") is Sprite turf)
             {
                 var tf = Rect("turf", well).Place(new Vector2(0.5f, 0), new Vector2(0.5f, 0), new Vector2(0, 8), new Vector2(216, 130)).gameObject.AddComponent<Image>();
                 tf.sprite = turf; tf.preserveAspect = true; tf.raycastTarget = false;
             }
-            var stage = PetStage.Create(well, "pet3d"); stage.Turnable = true;
-            ((RectTransform)stage.transform).Place(new Vector2(0.5f, 0), new Vector2(0.5f, 0), new Vector2(0, 12), new Vector2(280, 300));
-            if (!stage.Show(PetStage.KeyFor(pet.species, pet.evolved, pet.form), -22)) { Destroy(stage.gameObject); Art(well, PetSprite(pet), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0, 10), new Vector2(204, 204)); }
+            if (!portrait)
+            {
+                var stage = PetStage.Create(well, "pet3d"); stage.Turnable = true;
+                ((RectTransform)stage.transform).Place(new Vector2(0.5f, 0), new Vector2(0.5f, 0), new Vector2(0, 12), new Vector2(280, 300));
+                if (!stage.Show(PetStage.KeyFor(pet.species, pet.evolved, pet.form), -22)) { Destroy(stage.gameObject); Art(well, PetSprite(pet), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0, 10), new Vector2(204, 204)); }
+            }
 
+            float px = portrait ? 342 : 274;
             var name = Label(info, $"{PetMath.DisplayName(pet)}  <size=32>Lv.{pet.level}</size>", FsTitle + 2, WoodDark, true, TextAlignmentOptions.Left);
-            name.rectTransform.Place(new Vector2(0, 1), new Vector2(0, 1), new Vector2(274, -12), new Vector2(730, 64));
-            KitImage(info, ElementBadge(sp.element), 48).rectTransform.Place(new Vector2(0, 1), new Vector2(0, 1), new Vector2(274, -78), new Vector2(48, 48));
-            Chip(info, sp.element + "属性", ElementColor(sp.element), 112, 44).Place(new Vector2(0, 1), new Vector2(0, 1), new Vector2(328, -80), new Vector2(112, 44));
+            name.rectTransform.Place(new Vector2(0, 1), new Vector2(0, 1), new Vector2(px, -12), new Vector2(1004 - px, 64));
+            KitImage(info, ElementBadge(sp.element), 48).rectTransform.Place(new Vector2(0, 1), new Vector2(0, 1), new Vector2(px, -78), new Vector2(48, 48));
+            Chip(info, sp.element + "属性", ElementColor(sp.element), 112, 44).Place(new Vector2(0, 1), new Vector2(0, 1), new Vector2(px + 54, -80), new Vector2(112, 44));
             var nat = GameData.Natures.TryGetValue(pet.nature ?? "gentle", out var nd) ? nd : null;
-            if (nat != null) Chip(info, nat.name, Hex("e4d6bb"), 96, 44).Place(new Vector2(0, 1), new Vector2(0, 1), new Vector2(452, -80), new Vector2(96, 44));
-            Stars(info, pet.stars, 36).Place(new Vector2(0, 1), new Vector2(0, 1), new Vector2(564, -84), new Vector2(180, 36));
-            if (pet.shiny) Chip(info, "异色", Hex("b9a0d0"), 80, 40).Place(new Vector2(0, 1), new Vector2(0, 1), new Vector2(760, -82), new Vector2(80, 40));
+            if (nat != null) Chip(info, nat.name, Hex("e4d6bb"), 96, 44).Place(new Vector2(0, 1), new Vector2(0, 1), new Vector2(px + 178, -80), new Vector2(96, 44));
+            Stars(info, pet.stars, 36).Place(new Vector2(0, 1), new Vector2(0, 1), new Vector2(px + 290, -84), new Vector2(180, 36));
+            if (pet.shiny) Chip(info, "异色", Hex("b9a0d0"), 80, 40).Place(new Vector2(0, 1), new Vector2(0, 1), new Vector2(px + 486, -82), new Vector2(80, 40));
             bool max = pet.level >= PetMath.MaxLevel;
             void BarRow(float y, string icon, string label, Color c, float frac, string text)
             {
-                KitImage(info, icon, 34).rectTransform.Place(new Vector2(0, 1), new Vector2(0, 1), new Vector2(274, y + 2), new Vector2(34, 34));
-                Label(info, label, FsSub, Ink, true, TextAlignmentOptions.Left).rectTransform.Place(new Vector2(0, 1), new Vector2(0, 1), new Vector2(316, y + 4), new Vector2(80, 40));
-                var bar = MakeBar(info, label, c); bar.root.Place(new Vector2(0, 1), new Vector2(0, 1), new Vector2(394, y), new Vector2(552, 36));
+                KitImage(info, icon, 34).rectTransform.Place(new Vector2(0, 1), new Vector2(0, 1), new Vector2(px, y + 2), new Vector2(34, 34));
+                Label(info, label, FsSub, Ink, true, TextAlignmentOptions.Left).rectTransform.Place(new Vector2(0, 1), new Vector2(0, 1), new Vector2(px + 42, y + 4), new Vector2(80, 40));
+                var bar = MakeBar(info, label, c); bar.root.Place(new Vector2(0, 1), new Vector2(0, 1), new Vector2(px + 120, y), new Vector2(826 - px, 36));
                 SetBar(bar, frac, text);
             }
             BarRow(-142, "sparkle", "经验", Sky, max ? 1 : pet.exp / (float)PetMath.ExpToNext(pet.level), max ? "满级" : $"{pet.exp}/{PetMath.ExpToNext(pet.level)}");
@@ -381,6 +408,7 @@ namespace Lingmu.UI
             bool Seen(string sp) => (E(sp)?.seen ?? false) || Caught(sp);
             int seen = GameData.Pets.Count(p => Seen(p.id)), caught = Growth.DexCount(s), total = GameData.Pets.Count;
             ((RectTransform)BackButton(b, () => Open("party")).transform).Place(new Vector2(0, 1), new Vector2(0.5f, 0.5f), new Vector2(76, -66), new Vector2(96, 96));
+            if (b.Find("title") is RectTransform heading) heading.anchoredPosition += new Vector2(92, 0);   // the back key sat on the title's first character
             Label(b, "已捕获", FsBody, WoodDark, true, TextAlignmentOptions.Left).rectTransform.Place(new Vector2(0, 1), new Vector2(0, 1), new Vector2(140, -106), new Vector2(110, 50));
             var bar = MakeBar(b, "caught", Grass); bar.root.Place(new Vector2(0, 1), new Vector2(0, 1), new Vector2(252, -112), new Vector2(380, 38));
             SetBar(bar, caught / (float)total, $"{caught} / {total}");
@@ -412,7 +440,15 @@ namespace Lingmu.UI
                 var tf = Rect("turf", bw).Place(new Vector2(0.5f, 0), new Vector2(0.5f, 0), new Vector2(0, 10), new Vector2(250, 150)).gameObject.AddComponent<Image>();
                 tf.sprite = turf2; tf.preserveAspect = true; tf.raycastTarget = false;
             }
-            if (dSeen)
+            var dexArt = dSeen ? Portrait(d.id) : null;
+            if (dexArt)
+            {
+                bw.GetComponent<Image>().enabled = false;
+                var shadow = Panel(bw, "portrait shadow", Hex("6b5a44", .22f), SoftBlob, false).rectTransform;
+                shadow.Place(new Vector2(.5f, 0), new Vector2(.5f, .5f), new Vector2(0, 20), new Vector2(220, 36));
+                Art(bw, dexArt, new Vector2(.5f, 0), new Vector2(.5f, 0), new Vector2(0, 8), new Vector2(320, 320)).gameObject.AddComponent<PortraitBreath>();
+            }
+            else if (dSeen)
             {
                 var stg = PetStage.Create(bw, "pet3d"); stg.Turnable = true;
                 ((RectTransform)stg.transform).Place(new Vector2(0.5f, 0), new Vector2(0.5f, 0), new Vector2(0, 22), new Vector2(270, 280));
@@ -444,6 +480,18 @@ namespace Lingmu.UI
                     $"进化后：{(evoOwned ? d.evolution.name : "？？？")}";
             }
             var t = Label(info, text, FsSub, Ink, false, TextAlignmentOptions.TopLeft); t.rectTransform.Place(new Vector2(0.5f, 1), new Vector2(0.5f, 1), new Vector2(0, ty), new Vector2(560, 340)); t.richText = true;
+        }
+    }
+
+    // a painted portrait that breathes: a slow squash and stretch from its feet, so the card feels alive without a 3D model
+    public class PortraitBreath : MonoBehaviour
+    {
+        float phase;
+        void OnEnable() { phase = UnityEngine.Random.value * 6.28f; var r = (RectTransform)transform; r.pivot = new Vector2(.5f, 0); }
+        void Update()
+        {
+            float t = Time.unscaledTime * 1.9f + phase;
+            transform.localScale = new Vector3(1 - .012f * Mathf.Sin(t), 1 + .018f * Mathf.Sin(t), 1);
         }
     }
 }
