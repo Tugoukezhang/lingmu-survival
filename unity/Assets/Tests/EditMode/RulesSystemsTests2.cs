@@ -328,6 +328,50 @@ public class RulesSystemsTests2
         c.Done();
     }
 
+    [Test] public void 满包全勤种子_可叠加或送回家园()
+    {
+        var c = new Checks();
+        var s = SaveRules.NewGameState(1, starter: "fox");
+        foreach (var task in Daily.Ensure(s).tasks) task.done = true;
+        string seed = Daily.Check(s.Clone()).bonusSeed;
+        int slots = Crafting.BagSlots(s);
+        s.inventory = GameData.Items.Keys.Where(id => id != seed && id != "item_bigbag")
+            .Take(slots).Select(id => new ItemStack(id, 1)).ToList();
+        var stacked = s.Clone();
+        stacked.inventory[0] = new ItemStack(seed, 3);
+        var larger = s.Clone();
+        larger.inventory[0] = new ItemStack("item_bigbag", 1);
+
+        int stored = s.storage == null ? 0 : Inventory.CountOf(s.storage, seed);   // a new save has no storage list yet
+        var reward = Daily.Check(s);
+        c.Ok("满包的新种子送到仓库，重新检查不重发", reward.seedStored && !Daily.Check(s).bonus &&
+            Inventory.CountOf(s.storage, seed) == stored + 1 && s.inventory.Count == slots && Inventory.CountOf(s.inventory, seed) == 0);
+        c.Ok("背包已有同种种子时原位叠加", !Daily.Check(stacked).seedStored &&
+            stacked.inventory.Count == slots && Inventory.CountOf(stacked.inventory, seed) == 4);
+        c.Ok("大背包的额外格子也能领种子", !Daily.Check(larger).seedStored &&
+            larger.inventory.Count == slots + 1 && Inventory.CountOf(larger.inventory, seed) == 1);
+        c.Done();
+    }
+
+    [Test] public void 同名伙伴结算按各自身份记录经验和升级()
+    {
+        var c = new Checks();
+        var s = SaveRules.NewGameState(1, starter: "fox");
+        var first = s.pets[0];
+        var second = Checks.Pet(first.species, "second", first.level);
+        s.pets.Add(second);
+        second.exp = PetMath.ExpToNext(second.level) - 1;
+        var b = Battle.Create(s.pets, new List<PetInstance> { Checks.Pet("acorn", "wild") }, s.inventory, Checks.Const(.5));
+        b.over = "win"; s.flags.firstWinDay = s.day;
+        b.exp[first.uid] = 1; b.exp[second.uid] = 2;
+        var summary = Battle.Finish(s, b);
+        c.Ok("同名伙伴各有一条自己的经验", summary.exp.Count == 2 && summary.exp[0].name == summary.exp[1].name &&
+            summary.exp[0].uid == first.uid && summary.exp[0].amount == 1 && summary.exp[1].uid == second.uid && summary.exp[1].amount == 2);
+        c.Ok("只有第二只显示升级", summary.levelUps.Count == 1 && summary.levelUps[0].uid == second.uid &&
+            summary.levelUps[0].level == first.level + 1);
+        c.Done();
+    }
+
     [Test] public void 每日任务()
     {
         var c = new Checks();

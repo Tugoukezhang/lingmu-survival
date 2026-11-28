@@ -349,16 +349,19 @@ namespace Lingmu.Game
             var goal = Guide.Check(S); if (goal != null) Say("完成目标：" + goal.text.Split('，', '：')[0]);
             var tip = Guide.NextTip(S); if (tip != null) Say(tip);
             var d = Daily.Check(S); foreach (var t in d.done) Say($"每日任务完成：{t.text}（四叶草 +{Daily.TaskReward}）");
-            if (d.bonus) Say($"今天的任务全部完成！四叶草 +{d.bonusClover}，还有一包{GameData.Item(d.bonusSeed).name}");
+            if (d.bonus) Say($"今天的任务全部完成！四叶草 +{d.bonusClover}，还有一包{GameData.Item(d.bonusSeed).name}" + (d.seedStored ? "（背包已满，已送到家园仓库）" : ""));
             Changed?.Invoke();
         }
         static void Sfx(string name) => Lingmu.UI.GameAudio.Play(name);
         public void Say(string text) { if (!string.IsNullOrEmpty(text)) Toast?.Invoke(text); }
-        public void Save()
+        public void Save() => TrySave();
+        bool TrySave()
         {
             ticksSinceSave = 0;
             if (player && !leaving) { S.player.x = Math.Round(player.position.x * PxPerMeter); S.player.y = Math.Round(-player.position.z * PxPerMeter); }
-            if (!Store.Save(S)) Debug.LogWarning("[Lingmu] save failed: " + Store.lastError);
+            if (Store.Save(S)) return true;
+            Debug.LogWarning("[Lingmu] save failed: " + Store.lastError);
+            return false;
         }
         void OnApplicationPause(bool paused) { if (paused && Battle == null) Save(); }
         void OnApplicationQuit() { if (Battle == null && !leaving) Save(); }
@@ -366,7 +369,7 @@ namespace Lingmu.Game
         public void ResumeFor(string reason) => Clock.Resume(reason);
         public Spot CurrentSpot() => player && Area != null && Battle == null ? Area.CurrentSpot(player.position) : null;
 
-        static (string clip, float from, float hold, string tool, float impact, float reach) ActionClip(string verb) => verb switch
+        internal static (string clip, float from, float hold, string tool, float impact, float reach) ActionClip(string verb) => verb switch
         {
             "砍树" or "开路" => ("axe_chop", .35f, 1.75f, "tool_axe", 1.1f, 1),
             "敲石头" or "挖雾晶" => ("pick_strike", .4f, 2.1f, "tool_pickaxe", 1.2f, .95f),
@@ -443,12 +446,12 @@ namespace Lingmu.Game
         public void EndDay(bool slept)
         {
             var report = Settlement.Run(S, slept); Clock.Pause("report"); Area?.OnDayEnded();
-            if (player) S.player.x = S.player.y = null;
+            // Audit #09: place the hero before saving so background saves and dismissing the diary agree.
+            if (player && Area != null) { var at = Standable(Area.ArrivePoint(S)); player.position = new Vector3(at.x, player.position.y, at.z); }
             Save(); AfterAction(); DayEnded?.Invoke(report);
         }
         public void StartNewDay()
         {
-            if (player && Area != null) { var at = Standable(Area.ArrivePoint(S)); player.position = new Vector3(at.x, player.position.y, at.z); }
             Clock.Restart(); Clock.Resume("report"); ApplyLight(); Changed?.Invoke();
         }
         public void Faint()
@@ -475,14 +478,19 @@ namespace Lingmu.Game
         {
             if (leaving) return;
             string origin = S.player.area;
+            // Audit #08: a failed destination save must leave the current scene and its live state together.
+            var next = S.Clone();
+            SettlementReport report = null;
             Res r = where switch
             {
-                "expedition" => Travel.Depart(S, mode), "home" when origin == "expedition" => Travel.ReturnHome(S),
-                "home" when origin == "town" => Travel.LeaveTown(S), "home" when origin == "house" => Travel.LeaveHouse(S),
-                "town" => Travel.GoTown(S), "house" => Travel.EnterHouse(S), _ => Res.No("where")
+                "expedition" => Travel.Depart(next, mode), "home" when origin == "expedition" => Travel.ReturnHome(next, out report),
+                "home" when origin == "town" => Travel.LeaveTown(next), "home" when origin == "house" => Travel.LeaveHouse(next),
+                "town" => Travel.GoTown(next), "house" => Travel.EnterHouse(next), _ => Res.No("where")
             };
             if (!r.ok) { Say("现在去不了"); return; }
-            S.player.x = S.player.y = null; Store.Save(S);
+            if (!Store.Save(next)) { Say("存档失败，仍在原地"); return; }
+            S = shared = next;
+            PendingReport = report;
             bool door = origin == "house" || where == "house";
             if (door || origin == "town" || where == "town")
             {
@@ -504,6 +512,8 @@ namespace Lingmu.Game
             if (leaving || Battle != null || resultOpen) return false;
             var party = S.party.Select(S.Pet).Where(p => p != null).ToList();
             if (!Rules.Battle.CanStart(party)) { Say("伙伴们累了，回家休息吧"); return false; }
+            // Audit #07: a suspended battle must reload the exploration progress immediately before the encounter.
+            if (!TrySave()) { Say("存档失败，暂时无法开始对战"); return false; }
             foreach (var e in enemies) Growth.DexSee(S, e.species);
             Battle = Rules.Battle.Create(party, enemies, S.inventory, null, ambush); battleWild = wildId;
             battleStore = Store; battleStore.Block(BattleSaveLock);

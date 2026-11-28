@@ -183,26 +183,27 @@ namespace Lingmu.UI
         }
         void QuestCard(RectTransform list, GameState s, QuestDef q, bool active, NpcDef n)
         {
-            var c = SubPanel(list, "quest " + q.id).rectTransform; c.sizeDelta = new Vector2(0, 214);
+            var c = SubPanel(list, "quest " + q.id).rectTransform; c.sizeDelta = new Vector2(0, 258);
             KitImage(c, active ? "quest_mark" : "sparkle", 40).TopL(14, 18, 40, 40);
             Single(Label(c, (active ? "进行中 · " : "新委托 · ") + q.title, FsBody, WoodDark, true, TextAlignmentOptions.Left)).TopL(68, 10, 564, 50);
-            Single(Label(c, q.ask, FsMin, Ink, false, TextAlignmentOptions.Left)).TopL(68, 60, 564, 40);
+            // audit #30: leave two lines for the full request before the player accepts it.
+            Label(c, q.ask, FsMin, Ink, false, TextAlignmentOptions.Left).TopL(68, 60, 564, 84);
             float x = 68;
             foreach (var kv in q.need)
             {
                 if (kv.Key == "party")
                 {
                     string sp = (string)kv.Value;
-                    KitGlyph(c, "pet", Resources.Load<Sprite>("Icons/Pets/pet_" + sp)).TopL(x, 104, 48, 48);
+                    KitGlyph(c, "pet", Resources.Load<Sprite>("Icons/Pets/pet_" + sp)).TopL(x, 148, 48, 48);
                     Label(c, "带上" + GameData.Species(sp).name, FsMin, s.party.Any(u => s.Pet(u)?.species == sp) ? Ink : Red,
-                        true, TextAlignmentOptions.Left).TopL(x + 52, 107, 180, 42);
+                        true, TextAlignmentOptions.Left).TopL(x + 52, 151, 180, 42);
                     x += 236;
                 }
                 else
                 {
                     int need = (int)kv.Value, have = Inventory.CountOf(s.inventory, kv.Key);
-                    KitGlyph(c, "need", Icon(kv.Key)).TopL(x, 104, 48, 48);
-                    Label(c, $"{have}/{need}", FsMin, have >= need ? Ink : Red, true, TextAlignmentOptions.Left).TopL(x + 52, 107, 96, 42);
+                    KitGlyph(c, "need", Icon(kv.Key)).TopL(x, 148, 48, 48);
+                    Label(c, $"{have}/{need}", FsMin, have >= need ? Ink : Red, true, TextAlignmentOptions.Left).TopL(x + 52, 151, 96, 42);
                     x += 148;
                 }
             }

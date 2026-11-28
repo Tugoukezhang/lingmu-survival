@@ -68,7 +68,8 @@ namespace Lingmu.UI
             var b = NewBox("飞艇码头", new Vector2(hasLast ? 1400 : 860, 840));
             var strip = Rect("info", b).Place(new Vector2(0.5f, 1), new Vector2(0.5f, 1), new Vector2(0, -92), new Vector2(1000, 60));
             var hl = strip.gameObject.AddComponent<HorizontalLayoutGroup>(); hl.spacing = 16; hl.childAlignment = TextAnchor.MiddleCenter; hl.childControlWidth = false; hl.childControlHeight = false; hl.childForceExpandWidth = false;
-            IconChip(strip, Kit("act_airship"), $"{GameTime.Format(s.clock)} 出发 → {GameTime.Format(Mathf.Min(s.clock + 60, 24 * 60 - 1))} 抵达", 430);   // one line
+            // Audit #29: the flight keeps its full duration across midnight; Format wraps the display clock.
+            IconChip(strip, Kit("act_airship"), $"{GameTime.Format(s.clock)} 出发 → {GameTime.Format(s.clock + Travel.TravelMin)} 抵达", 430);
             IconChip(strip, Kit("fog"), "20:00 起雾", 240);
 
             var island = Resources.Load<Sprite>("UI/Title/title_island");

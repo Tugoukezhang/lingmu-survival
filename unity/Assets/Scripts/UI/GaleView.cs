@@ -39,6 +39,7 @@ namespace Lingmu.UI
 
         // input
         bool dragging; Vector2 anchor; GV aimDir; float aimPower; bool aimOk;
+        GV previewWind; int previewTurn;
         readonly List<GV> stroke = new List<GV>();
         bool usedWind, usedBank;            // has the player found the two tricks yet (for the tip)
 
@@ -124,7 +125,7 @@ namespace Lingmu.UI
         {
             session = s; outcome = result; StopAllCoroutines();
             g = Gale.Create(b, Gale.Seed(b.foe.mons[0].uid, s.S.day));
-            usedWind = usedBank = false; dragging = false; stroke.Clear(); ClearStroke();
+            usedWind = usedBank = false; dragging = aimOk = false; stroke.Clear(); ClearStroke();
             gameObject.SetActive(true); foreach (Transform part in hud) part.gameObject.SetActive(true);
             letGoBtn.gameObject.SetActive(false); fleeBtn.gameObject.SetActive(true);
             // the stage floats over the cloud sea, out beyond the island and behind the camera's back, so the island stays out of view
@@ -262,7 +263,12 @@ namespace Lingmu.UI
         public void Aim(GV dir, float power)
         {
             if (phase != "aim") return;
-            aimDir = dir.Norm; aimPower = power; aimOk = true;
+            dir = dir.Norm;
+            var wind = g.field.wind;
+            // audit #23: the drawn path stays valid while the aim, wind and turn stay the same.
+            if (aimOk && aimPower == power && aimDir.x == dir.x && aimDir.y == dir.y &&
+                previewTurn == g.turn && previewWind.x == wind.x && previewWind.y == wind.y) return;
+            aimDir = dir; aimPower = power; aimOk = true; previewWind = wind; previewTurn = g.turn;
             var shot = Gale.Preview(g, aimDir, power);
             arena.ShowAim(meView, shot.path, Gale.PreviewCut(shot), power, arena.W(g.me.p - aimDir * (.55f + power * 1.25f)));
         }
@@ -270,7 +276,7 @@ namespace Lingmu.UI
         public void Fire(GV dir, float power)
         {
             if (phase != "aim" || g.b.over != null) return;
-            arena.HideAim(); phase = "moving";
+            arena.HideAim(); aimOk = false; phase = "moving";
             var shot = Gale.Shoot(g, dir, power);
             if (shot == null) { phase = "aim"; return; }
             StartCoroutine(MyShot(shot));

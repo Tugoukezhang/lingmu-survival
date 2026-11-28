@@ -67,8 +67,9 @@ namespace Lingmu.Rules
     public class BattleSummary
     {
         public string result; public int clover;
-        public List<(string name, int amount)> exp = new List<(string, int)>();
-        public List<(string name, int level)> levelUps = new List<(string, int)>();
+        // audit #28: two partners can share a display name, so keep the recipient on each reward row.
+        public List<(string uid, string name, int amount)> exp = new List<(string, string, int)>();
+        public List<(string uid, string name, int level)> levelUps = new List<(string, string, int)>();
         public CaughtInfo caught;
         public bool firstWin;   // the first battle won today: exp ×2
     }
@@ -335,8 +336,8 @@ namespace Lingmu.Rules
                 if (gained > 0)
                 {
                     int ups = PetMath.GainExp(inst, gained);
-                    summary.exp.Add((m.name, gained));
-                    if (ups > 0) summary.levelUps.Add((m.name, inst.level));
+                    summary.exp.Add((m.uid, m.name, gained));
+                    if (ups > 0) summary.levelUps.Add((m.uid, m.name, inst.level));
                 }
             }
             foreach (var kv in b.used) Inventory.RemoveItem(s.inventory, kv.Key, kv.Value);
@@ -398,8 +399,8 @@ namespace Lingmu.Rules
             {
                 int amount = PetMath.ExpForKO(wild.level);
                 int ups = PetMath.GainExp(lead, amount);
-                summary.exp.Add((PetMath.DisplayName(lead), amount));
-                if (ups > 0) summary.levelUps.Add((PetMath.DisplayName(lead), lead.level));
+                summary.exp.Add((lead.uid, PetMath.DisplayName(lead), amount));
+                if (ups > 0) summary.levelUps.Add((lead.uid, PetMath.DisplayName(lead), lead.level));
             }
             summary.caught = AddCaughtPet(s, wild, null, null, false);
             if (wildId != null && s.expedition != null && !s.expedition.changes.pets.Contains(wildId)) s.expedition.changes.pets.Add(wildId);

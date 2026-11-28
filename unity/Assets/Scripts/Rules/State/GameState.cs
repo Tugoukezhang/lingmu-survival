@@ -85,6 +85,8 @@ namespace Lingmu.Rules
     {
         public int seed; public string biome = "mistwood";
         public IslandChanges changes = new IslandChanges();
+        public int? wickDay;
+        public List<int> wickTiles; // remaining tile indices on this island for wickDay; absent in old saves
         public LostBag lostBag;
         public List<Campfire> fires;
         [JsonExtensionData] public IDictionary<string, JToken> extra;

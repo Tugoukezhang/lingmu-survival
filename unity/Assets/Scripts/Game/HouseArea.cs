@@ -25,6 +25,8 @@ namespace Lingmu.Game
 
         void Awake()
         {
+            // audit #16: walking, action steps and save restoration must all respect the cottage walls.
+            if (walk) walk.withinBounds = InsideWalls;
             spots.Add(new Spot { kind = "bed", verb = "睡觉", label = "床 · 睡觉开始新的一天", pos = Cell(0.75f, 1.8f) });
             spots.Add(new Spot { kind = "door", verb = "出门", label = "门 · 回到家园", pos = Cell(5.5f, House.RoomH - 0.6f) });
             spots.Add(new Spot { kind = "decorate", verb = "布置", label = "布置板 · 摆放家具", pos = Cell(7.5f, 0.2f) });
@@ -62,10 +64,12 @@ namespace Lingmu.Game
             Strip("wall shade east", new Vector3(x1 - depth / 2, .008f, (z0 + z1) / 2), z0 - z1, 90);
         }
 
-        public override bool CanStand(Vector3 p) =>
-            (!walk || walk.FootFits(p)) &&
-            p.x >= OX + 0.46f && p.x <= OX + House.RoomW - 0.46f &&
-            p.z <= -(OY + 0.46f) && p.z >= -(OY + House.RoomH - 0.58f);
+        // Save rounds to whole pixels. Round the .46 m inset inward so the saved foot position still fits.
+        const float WallInset = 23f / GameSession.PxPerMeter;
+        static bool InsideWalls(Vector3 p) =>
+            p.x >= OX + WallInset && p.x <= OX + House.RoomW - WallInset &&
+            p.z <= -(OY + WallInset) && p.z >= -(OY + House.RoomH - 0.58f);
+        public override bool CanStand(Vector3 p) => walk ? walk.FootFits(p) : InsideWalls(p);
         public override Vector3 ArrivePoint(GameState s) => Cell(5.5f, House.RoomH - 1.2f);
 
         public override IEnumerable<Spot> MapSpots() => spots;

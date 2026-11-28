@@ -295,6 +295,30 @@ public class RulesSystemsTests
         c.Done();
     }
 
+    [Test] public void 飞艇跨午夜和黎明()
+    {
+        var c = new Checks();
+        var home = New();
+        home.clock = 23 * 60 + 30;
+        string eta = GameTime.Format(home.clock + Travel.TravelMin);
+        c.Ok("午夜后抵达时间与码头预告一致", Travel.Depart(home, "new").ok && eta == "00:30" && GameTime.Format(home.clock) == eta);
+
+        foreach (int offset in new[] { -1, 0, 30, 60 })
+        {
+            var s = Checks.OnIsland(New(), 1);
+            s.clock = GameTime.DawnLimit - Travel.TravelMin + offset;
+            s.player.hp = 40; s.player.hunger = 80;
+            var trip = Travel.ReturnHome(s, out var report);
+            bool crossed = offset >= 0;
+            c.Ok($"返航相对黎明 {offset} 分钟：只在触及黎明时结算", trip.ok && s.day == (crossed ? 2 : 1)
+                && (crossed ? report?.endedDay == 1 && report.day == 2 : report == null));
+            c.Eq("航程剩余分钟计入抵达时刻", s.clock, (crossed ? GameTime.DayStart : GameTime.DawnLimit) + offset);
+            c.Ok("整段航程扣除饱食，熬夜不回复生命", s.player.hunger == 76 && s.player.hp == 40);
+            c.Ok("到家后存档可重新读取", SaveCodec.Decode(SaveCodec.Encode(s)).state?.flags.arriveAt == "dock");
+        }
+        c.Done();
+    }
+
     [Test] public void 采集与制作()
     {
         var c = new Checks();

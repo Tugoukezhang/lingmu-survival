@@ -35,6 +35,14 @@ namespace Lingmu.World
                 var dir = len > 1e-4f ? d / len : Vector2.right;
                 var q = new Vector3(c.x + dir.x * min, p.y, c.z + dir.y * min);
                 if (fits == null || fits(q)) p = q;
+                else
+                {
+                    // audit #26: a wall can block the radial exit while leaving either side clear.
+                    var tangent = new Vector3(-dir.y, 0, dir.x) * min;
+                    var center = new Vector3(c.x, p.y, c.z);
+                    if (fits(center + tangent)) p = center + tangent;
+                    else if (fits(center - tangent)) p = center - tangent;
+                }
             }
             return p;
         }

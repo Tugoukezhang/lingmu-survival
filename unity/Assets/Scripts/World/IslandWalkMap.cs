@@ -9,6 +9,7 @@ namespace Lingmu.World
         [SerializeField] int cols, rows;
         [SerializeField] bool[] land, blocked;                 // row-major [y * cols + x]
         public static readonly Vector2 Foot = new Vector2(10f / 48f, 6f / 48f);   // web FOOT { hw: 10, hh: 6 } px → m
+        public System.Func<Vector3, bool> withinBounds;
 
         public void Init(HomeIslandLayout L) => Init(HomeIslandLayout.Cols, HomeIslandLayout.Rows, (x, y) => L.Walk[y, x]);
 
@@ -35,6 +36,7 @@ namespace Lingmu.World
 
         public bool FootFits(Vector3 p)
         {
+            if (withinBounds != null && !withinBounds(p)) return false;
             for (int sx = -1; sx <= 1; sx += 2)
                 for (int sz = -1; sz <= 1; sz += 2)
                 {

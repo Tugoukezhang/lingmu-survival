@@ -114,7 +114,7 @@ namespace Lingmu.Rules
 
         public static int Progress(GameState s, DailyTask t) => Math.Min(t.n, Guide.Stat(s, t.stat) - (s.daily.@base.TryGetValue(t.stat, out var b) ? b : 0));
 
-        public class CheckResult { public List<DailyTask> done = new List<DailyTask>(); public bool bonus; public int bonusClover; public string bonusSeed; }
+        public class CheckResult { public List<DailyTask> done = new List<DailyTask>(); public bool bonus, seedStored; public int bonusClover; public string bonusSeed; }
 
         // gives rewards for newly finished tasks
         public static CheckResult Check(GameState s)
@@ -133,7 +133,9 @@ namespace Lingmu.Rules
                 d.bonus = true;
                 s.clover += AllBonus;
                 var seed = GameData.Crops[GameData.CropIds[(s.day * 3) % GameData.CropIds.Count]].seed;
-                Inventory.AddItem(s.inventory, seed, 1, int.MaxValue);
+                // audit #25: a full bag can still stack the seed; send only a new stack that won't fit home.
+                r.seedStored = !Inventory.AddItem(s.inventory, seed, 1, Crafting.BagSlots(s));
+                if (r.seedStored) Inventory.AddItem(s.storage ??= new List<ItemStack>(), seed, 1, int.MaxValue);   // review: storage is optional in a save
                 r.bonus = true; r.bonusClover = AllBonus; r.bonusSeed = seed;
             }
             return r;

@@ -54,7 +54,9 @@ namespace Lingmu.Game
             BuildProps(); RefreshBlocking();
             var grass = ground.AddComponent<GrassField>(); grass.seed = isl.seed; grass.flowersPerTile = .12f;
             var mover = FindAnyObjectByType<Player.PlayerMover>(); if (mover) mover.map = walk;
+            Session.Changed += RefreshWickSpace;
         }
+        void OnDestroy() { if (Session) Session.Changed -= RefreshWickSpace; }
         bool In(int x, int y) => x >= 0 && y >= 0 && x < Island.cols && y < Island.rows;
         static Vector3 W(float x, float y) => HomeIslandLayout.TileToWorld(x, y);
         static int Hash(string id, int seed)
@@ -129,6 +131,8 @@ namespace Lingmu.Game
                 else walk.Unblock(x, y);
             }
             foreach (var f in Camp.Fires(S)) walk.Block(f.tx, f.ty);
+            // Audit #15: the lid opens but the chest still occupies its original prop tile, even after loading.
+            foreach (var c in chestPlacements) walk.Block(c.tx, c.ty);
             coveredFrame = -1;
         }
         public bool Walkable(Vector3 p) => walk.FootFits(p);
@@ -201,13 +205,19 @@ namespace Lingmu.Game
         static readonly Dictionary<string, string> GatherVerb = new Dictionary<string, string> {
             {"tree","砍树"}, {"rock","敲石头"}, {"bush","摘浆果"}, {"grass","割草"}, {"crystal","挖雾晶"}
         };
+        string previewType, previewLabel;
+        Dictionary<string, int> previewGains;
         public override IEnumerable<Spot> MapSpots()
         {
             yield return new Spot { kind = "airship", pos = W(Island.airship.tx, Island.airship.ty) };
             var lb = S.expedition.lostBag;
             if (lb != null) yield return new Spot { kind = "lostbag", pos = new Vector3((float)lb.x / 48, 0, -(float)lb.y / 48) };
             foreach (var f in Camp.Fires(S)) yield return new Spot { kind = "fire", pos = W(f.tx, f.ty) };
-            if (Explore.TreasureSense(S) >= 1) foreach (var c in Island.chests) yield return new Spot { kind = "chest", pos = W(c.tx, c.ty) };
+            int sense = Explore.TreasureSense(S);
+            if (sense >= 1) foreach (var c in Island.chests) yield return new Spot { kind = "chest", pos = W(c.tx, c.ty) };
+            // Audit #22: use remaining resources so collected rare crystals disappear from the map.
+            if (sense >= 2) foreach (var r in Island.resources)
+                if (r.rare) yield return new Spot { kind = "crystal", pos = W(r.tx, r.ty) };
             foreach (var t in Island.thorns) yield return new Spot { kind = "thorn", pos = W(t.tx, t.ty) };
         }
 
@@ -215,28 +225,35 @@ namespace Lingmu.Game
         {
             foreach (var (_, go) in monsters) if (go && D(go.transform.position, p) < DispelRange)
                 return new Spot { kind = "dispel", verb = "驱散", label = "雾怪 · 挥几下打散它", pos = go.transform.position, data = go };
-            Spot best = null; float bd = InteractRange;
-            void Consider(Spot s, float bias = 0)
+            // Audit #24: compare positions first; only the winning prompt needs an object and formatted text.
+            string kind = null; object target = null; Vector3 pos = default; float bd = InteractRange;
+            void Consider(string candidate, Vector3 at, object data = null, float bias = 0)
             {
-                float d = D(s.pos, p) - bias;
-                if (d < bd) { bd = d; best = s; }
+                float d = D(at, p) - bias;
+                if (d < bd) { bd = d; kind = candidate; target = data; pos = at; }
             }
             var isl = Island;
-            Consider(new Spot { kind = "airship", verb = "回家", label = "飞艇 · 坐飞艇回家（1 小时）", pos = W(isl.airship.tx, isl.airship.ty) }, .6f);
+            Consider("airship", W(isl.airship.tx, isl.airship.ty), bias: .6f);
             var lb = S.expedition.lostBag;
-            if (lb != null) Consider(new Spot { kind = "lostbag", verb = "捡回", label = $"失物包 · {Travel.LostBagCount(S)} 件东西",
-                pos = new Vector3((float)lb.x / 48, 0, -(float)lb.y / 48) });
-            foreach (var f in Camp.Fires(S))
+            if (lb != null) Consider("lostbag", new Vector3((float)lb.x / 48, 0, -(float)lb.y / 48));
+            if (S.expedition.fires != null) foreach (var f in S.expedition.fires) Consider("fire", W(f.tx, f.ty), f);
+            foreach (var c in isl.chests) Consider("chest", W(c.tx, c.ty), c, .6f);
+            foreach (var t in isl.thorns) Consider("thorn", W(t.tx, t.ty), t);
+            switch (kind)
             {
-                int left = Camp.FireLeft(S, f);
-                Consider(new Spot { kind = "fire", verb = "营地", key = f.id, pos = W(f.tx, f.ty),
-                    label = left > 0 ? $"营火 · 还能烧 {left / 60}:{left % 60:00}" : "营火 · 已熄灭（可以添柴）" });
+                case "airship": return new Spot { kind = kind, verb = "回家", label = "飞艇 · 坐飞艇回家（1 小时）", pos = pos };
+                case "lostbag": return new Spot { kind = kind, verb = "捡回", label = $"失物包 · {Travel.LostBagCount(S)} 件东西", pos = pos };
+                case "fire":
+                    var fire = (Campfire)target; int left = Camp.FireLeft(S, fire);
+                    return new Spot { kind = kind, verb = "营地", key = fire.id, pos = pos,
+                        label = left > 0 ? $"营火 · 还能烧 {left / 60}:{left % 60:00}" : "营火 · 已熄灭（可以添柴）" };
+                case "chest":
+                    var chest = (IslandThing)target;
+                    return new Spot { kind = kind, key = chest.id, verb = "打开", data = chest, pos = pos,
+                        label = chest.bonus ? "秘密宝箱 · 点互动打开" : "宝箱 · 点互动打开" };
+                case "thorn": return new Spot { kind = kind, key = ((IslandThing)target).id, verb = "开路", pos = pos,
+                    label = Explore.CanClear(S) ? "荆棘丛 · 让橡果刺猬开路" : "荆棘丛 · 要橡果刺猬才能开路" };
             }
-            foreach (var c in isl.chests) Consider(new Spot { kind = "chest", key = c.id, verb = "打开", data = c,
-                pos = W(c.tx, c.ty), label = c.bonus ? "秘密宝箱 · 点互动打开" : "宝箱 · 点互动打开" }, .6f);
-            foreach (var t in isl.thorns) Consider(new Spot { kind = "thorn", key = t.id, verb = "开路", pos = W(t.tx, t.ty),
-                label = Explore.CanClear(S) ? "荆棘丛 · 让橡果刺猬开路" : "荆棘丛 · 要橡果刺猬才能开路" });
-            if (best != null) return best;
 
             float rd = InteractRange; IslandThing res = null;
             foreach (var r in isl.resources)
@@ -263,10 +280,15 @@ namespace Lingmu.Game
                 }
             }
             if (res == null) return null;
-            var pv = Crafting.Preview(S, res.type); var def = Crafting.Gather[res.type];
-            return new Spot { kind = "gather", verb = GatherVerb[res.type], key = res.id, data = res, pos = W(res.tx, res.ty),
-                label = pv.need != null ? $"{def.name} · 要{GameData.Item(pv.need).name}" :
-                    $"{def.name} · " + string.Join("、", pv.gains.Select(kv => $"{GameData.Item(kv.Key).name} ×{kv.Value}")) };
+            var pv = Crafting.Preview(S, res.type);
+            if (res.type != previewType || pv.gains != previewGains)
+            {
+                previewType = res.type; previewGains = pv.gains;
+                string name = Crafting.Gather[res.type].name;
+                previewLabel = pv.need != null ? $"{name} · 要{GameData.Item(pv.need).name}" :
+                    $"{name} · " + string.Join("、", pv.gains.Select(kv => $"{GameData.Item(kv.Key).name} ×{kv.Value}"));
+            }
+            return new Spot { kind = "gather", verb = GatherVerb[res.type], key = res.id, data = res, pos = W(res.tx, res.ty), label = previewLabel };
         }
 
         public override Vector3? FindPlace(string place, Vector3 from)
@@ -326,8 +348,38 @@ namespace Lingmu.Game
             things.Remove(id);
         }
         public override GameObject ViewOf(Spot s) => s?.key != null && things.TryGetValue(s.key, out var g) ? g : null;
+        bool CanReachGather(IslandThing r)
+        {
+            var at = W(r.tx, r.ty);
+            var from = Player.position; from.y = at.y;
+            float distance = D(from, at);
+            if (distance - (IslandGen.Blocking[r.type] ? .45f : 0) >= InteractRange) return false;
+            float reach = GameSession.ActionClip(GatherVerb[r.type]).reach;
+            if (distance <= reach) return true;
+
+            // Audit #10: sweep the hero's footprint to the tool stance before awarding loot. The gathered
+            // prop itself is removed by the action, but a strip of water or another obstacle stays in the way.
+            var direction = (at - from).normalized;
+            var stance = from + direction * (distance - reach);
+            var foot = IslandWalkMap.Foot;
+            var corner = new Vector3(foot.x, 0, foot.y);
+            var min = IslandWalkMap.TileAt(Vector3.Min(from, stance) - corner);
+            var max = IslandWalkMap.TileAt(Vector3.Max(from, stance) + corner);
+            var ray = new Ray(from, direction);
+            float tile = HomeIslandLayout.TileSize;
+            for (int y = max.y; y <= min.y; y++)
+                for (int x = min.x; x <= max.x; x++)
+                {
+                    if ((x == r.tx && y == r.ty) || walk.IsFree(x, y)) continue;
+                    var obstacle = new Bounds(W(x, y), new Vector3(tile + 2 * foot.x, 1, tile + 2 * foot.y));
+                    if (obstacle.IntersectRay(ray, out float hit) && hit <= distance - reach) return false;
+                }
+            return true;
+        }
+
         bool Gather(IslandThing r)
         {
+            if (!CanReachGather(r)) { Session.Say("这里够不到，换个能靠近的位置"); return false; }
             var res = Crafting.GatherAt(S, r.id, r.type);
             var g = Session;
             if (!res.ok) { g.Say(res.reason switch { "need-tool" => $"要{GameData.Item(res.tool).name}才行", "full" => "背包满了", _ => "已经没有了" }); return false; }
@@ -357,16 +409,24 @@ namespace Lingmu.Game
 
         List<PetInstance> WildGroup(WildPet w) => Rules.Battle.MakeWildGroup(w.species, w.level, Island.seed,
             int.Parse(w.id.Substring(1)), S.day, GameData.Pets.Select(x => x.id).ToList());
-        public bool Encounter(WildPet w, bool ambush) => Session.StartBattle(WildGroup(w), w.id, ambush);
+        // Audit #14: Destroy is deferred; capture and encounter must both see a removed pet as inactive immediately.
+        bool ActivePet(WildPet w) => w && w.isActiveAndEnabled && wild.Contains(w) && !S.expedition.changes.pets.Contains(w.id);
+        public bool Encounter(WildPet w, bool ambush) => ActivePet(w) && Session.StartBattle(WildGroup(w), w.id, ambush);
+        void RemovePet(WildPet w)
+        {
+            w.enabled = false; wild.Remove(w); Destroy(w.gameObject);
+            Island = IslandGen.ApplyChanges(Island, S.expedition.changes);
+        }
         public override void OnBattleEnded(string wildId, string result)
         {
             var w = wild.Find(x => x.id == wildId); if (!w) return;
-            if (result is "win" or "caught") { wild.Remove(w); Destroy(w.gameObject); Island = IslandGen.ApplyChanges(Island, S.expedition.changes); }
+            if (result is "win" or "caught") RemovePet(w);
             else { w.AfterBattle(result); if (result == "lose") Session.Say("伙伴们玩累了，野生宠物跑开了"); }
             RefreshBlocking();
         }
         void ThrowNet(WildPet w)
         {
+            if (!ActivePet(w)) return;
             var g = Session; var net = Stealth.PickNet(S.inventory);
             if (net == null) { g.Say("没有捕宠网了，在「制作」里用草编一张"); return; }
             var look = w.StealthTo(Player.position); var inst = WildGroup(w)[0];
@@ -379,7 +439,7 @@ namespace Lingmu.Game
             {
                 var c = r.summary.caught;
                 g.Say($"抓到了{name}！" + (c.joined ? "它加入了队伍" : "它去家园等你了") + (c.duplicate ? "（重复的可在伙伴页转结晶）" : ""));
-                wild.Remove(w); Destroy(w.gameObject); Island = IslandGen.ApplyChanges(Island, S.expedition.changes); RefreshBlocking(); g.Save();
+                RemovePet(w); RefreshBlocking(); g.Save();
             }
             else { g.Say($"{name}挣脱了网！（成功率 {Mathf.RoundToInt((float)r.rate * 100)}%）"); w.Noticed(); }
         }
@@ -395,7 +455,8 @@ namespace Lingmu.Game
             {
                 if (dx == 0 && dy == 0) continue;
                 int x = px + dx, y = py + dy; var c = W(x, y);
-                if (landingPath.Contains((x, y)) || !walk.IsFree(x, y) || (Mathf.Abs(p.x - c.x) < .75f && Mathf.Abs(p.z - c.z) < .67f)) continue;
+                // Audit #18: a shark makes water walkable for the party, but a campfire still needs dry land.
+                if (landingPath.Contains((x, y)) || !walk.IsFree(x, y) || Island.water[y][x] || (Mathf.Abs(p.x - c.x) < .75f && Mathf.Abs(p.z - c.z) < .67f)) continue;
                 var r = Camp.PlaceCampfire(S, x, y);
                 if (!r.ok) { g.Say("这里放不下营火"); return; }
                 AddFireView(r.fire); g.Save(); g.Say("营火生好啦！能烧 2 小时，靠近按「互动」添柴"); return;
@@ -435,7 +496,8 @@ namespace Lingmu.Game
 
         readonly List<(Night.Monster m, GameObject go)> monsters = new List<(Night.Monster, GameObject)>();
         readonly List<(Vector3 at, float landAt, GameObject go)> warnings = new List<(Vector3, float, GameObject)>();
-        readonly List<GameObject> wicks = new List<GameObject>();
+        readonly List<(GameObject view, int tile)> wicks = new List<(GameObject, int)>();
+        bool wickBagFull;
         int? lastSpawn; int wicksNight = -1;
         bool dispelPending;
         float nightMs;
@@ -540,33 +602,43 @@ namespace Lingmu.Game
                 if (ev.Contains("faint")) { g.Faint(); return; }
             }
         }
+        void RefreshWickSpace()
+        {
+            if (wickBagFull && (S.inventory.Exists(it => it.id == "item_foxwick") || S.inventory.Count < Crafting.BagSlots(S))) wickBagFull = false;
+        }
+
         void UpdateWicks()
         {
             if (wicksNight != S.day)
             {
-                wicksNight = S.day; var rng = new Mulberry32((long)Island.seed * 13 + (long)S.day * 101);
-                for (int i = 0, tries = 0; i < 2 && tries < 60; tries++)
-                {
-                    int x = (int)System.Math.Floor(rng.Next() * Island.cols), y = (int)System.Math.Floor(rng.Next() * Island.rows);
-                    if (!walk.IsFree(x, y)) continue;
-                    var at = W(x, y); if (Vector3.Distance(at, Player.position) < 4) continue;
-                    wicks.Add(Placeholder.Wick(transform, at)); i++;
-                }
+                wicksNight = S.day;
+                var tiles = Night.WickTiles(S, Island, (x, y) => walk.IsFree(x, y) && Vector3.Distance(W(x, y), Player.position) >= 4);
+                foreach (int tile in tiles)
+                    wicks.Add((Placeholder.Wick(transform, W(tile % Island.cols, tile / Island.cols)), tile));
             }
+            bool nearWick = false;
             for (int i = wicks.Count - 1; i >= 0; i--)
             {
-                var wk = wicks[i]; var p = wk.transform.position; p.y = .6f + Mathf.Sin(Time.time * 2 + i) * .1f; wk.transform.position = p;
+                var (wk, tile) = wicks[i]; var p = wk.transform.position; p.y = .6f + Mathf.Sin(Time.time * 2 + i) * .1f; wk.transform.position = p;
                 if (Px(D(p, Player.position)) > 34) continue;
-                if (!Inventory.AddItem(S.inventory, "item_foxwick", 1, Crafting.BagSlots(S))) { Session.Say("背包满了，捡不了狐火灯芯"); continue; }
+                nearWick = true;
+                // Audit #21: retry only after leaving pickup range or an inventory/party change makes room.
+                if (wickBagFull) continue;
+                if (!Night.PickUpWick(S, tile, Crafting.BagSlots(S)))
+                {
+                    wickBagFull = true; Session.Say("背包满了，捡不了狐火灯芯"); continue;
+                }
                 Session.Gained("item_foxwick", p); Destroy(wk); wicks.RemoveAt(i);
                 Session.Say($"捡到了狐火灯芯（{Inventory.CountOf(S.inventory, "item_foxwick")}/3）"); Session.AfterAction();
             }
+            if (!nearWick) wickBagFull = false;
         }
         void Dissolve()
         {
             foreach (var (_, go) in monsters) Destroy(go);
             foreach (var (_, _, go) in warnings) Destroy(go);
-            foreach (var w in wicks) Destroy(w);
+            foreach (var w in wicks) Destroy(w.view);
+            wickBagFull = false;
             monsters.Clear(); warnings.Clear(); wicks.Clear();
         }
         public override void OnDayEnded() { Dissolve(); lastSpawn = null; }

@@ -389,9 +389,9 @@ namespace Lingmu.UI
             if (summary.firstWin)
                 Chip(Row(66), "今日首胜：经验 ×2！", Picked, 426, 44).TopL(10, 5, 426, 44);
             int index = 0;
-            foreach (var (name, amount) in summary.exp)
+            foreach (var (uid, name, amount) in summary.exp)
             {
-                var row = Row(94); var pet = s.pets.FirstOrDefault(p => PetMath.DisplayName(p) == name);
+                var row = Row(94); var pet = s.Pet(uid);
                 if (pet != null)
                 {
                     var art = Resources.Load<Sprite>("Icons/Pets/pet_" + pet.species + (pet.evolved ? "_evo" : ""))
@@ -399,15 +399,15 @@ namespace Lingmu.UI
                     KitGlyph(row, "art", art).TopL(8, 4, 76, 76);
                 }
                 Label(row, $"{name}  <size=26>经验 +{amount}</size>", FsSub, Ink, true, TextAlignmentOptions.Left).TopL(98, 0, 450, 44);
-                var up = summary.levelUps.FirstOrDefault(u => u.name == name);
-                if (up.name != null) Chip(row, $"升级！Lv.{up.level}", Yellow, 168, 39).TopR(8, 2, 168, 39);
+                var up = summary.levelUps.FirstOrDefault(u => u.uid == uid);
+                if (up.uid != null) Chip(row, $"升级！Lv.{up.level}", Yellow, 168, 39).TopR(8, 2, 168, 39);
                 var bar = MakeBar(row, "exp", Sky); bar.root.TopL(98, 54, 500, 14);
                 bar.value.rectTransform.SetParent(row, false); bar.value.TopR(6, 42, 186, 40);
                 if (pet != null)
                 {
                     int next = Mathf.Max(1, PetMath.ExpToNext(pet.level)); bool max = pet.level >= PetMath.MaxLevel;
                     float to = max ? 1 : pet.exp / (float)next;
-                    float from = max || up.name != null ? 0 : Mathf.Max(0, pet.exp - amount) / (float)next;
+                    float from = max || up.uid != null ? 0 : Mathf.Max(0, pet.exp - amount) / (float)next;
                     StartCoroutine(GrowBar(bar, from, to, max ? "满级" : $"{pet.exp}/{next}", .18f + index * .14f));
                 }
                 index++;

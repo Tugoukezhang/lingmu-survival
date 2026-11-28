@@ -65,6 +65,30 @@ namespace Lingmu.Rules
         // absolute game minute, monotonic across days
         public static int AbsMinute(GameState s) => s.day * 1440 + s.clock;
         public static bool IsFoggy(int clock) => GameTime.PhaseAt(clock) == "night";
+
+        // Audit #20: spawn eligibility depends on the player's location; save the actual remaining tiles.
+        public static List<int> WickTiles(GameState s, IslandMap island, Func<int, int, bool> eligible)
+        {
+            var ex = s.expedition;
+            if (ex.wickDay == s.day && ex.wickTiles != null) return ex.wickTiles;
+            var tiles = new List<int>(2);
+            var rng = new Mulberry32((long)island.seed * 13 + (long)s.day * 101);
+            for (int tries = 0; tiles.Count < 2 && tries < 60; tries++)
+            {
+                int x = (int)(rng.Next() * island.cols), y = (int)(rng.Next() * island.rows);
+                if (eligible(x, y)) tiles.Add(y * island.cols + x);
+            }
+            ex.wickDay = s.day;
+            return ex.wickTiles = tiles;
+        }
+
+        public static bool PickUpWick(GameState s, int tile, int slots)
+        {
+            var ex = s.expedition;
+            if (ex.wickDay != s.day || !ex.wickTiles.Contains(tile) || !Inventory.AddItem(s.inventory, "item_foxwick", 1, slots)) return false;
+            ex.wickTiles.Remove(tile);
+            return true;
+        }
         // every 60 game minutes, every 30 after midnight
         public static int SpawnInterval(int clock) => clock >= 24 * 60 || clock < GameTime.DayStart ? 30 : 60;
 
@@ -266,10 +290,21 @@ namespace Lingmu.Rules
         public static Res EnterHouse(GameState s) { if (s.player.area != "home") return Res.No("not-home"); Arrive(s, "house"); return Res.Ok(); }
         public static Res LeaveHouse(GameState s) { if (s.player.area != "house") return Res.No("not-house"); Arrive(s, "home", "house"); return Res.Ok(); }
 
-        public static Res ReturnHome(GameState s)
+        public static Res ReturnHome(GameState s) => ReturnHome(s, out _);
+
+        public static Res ReturnHome(GameState s, out SettlementReport report)
         {
+            report = null;
             if (s.player.area != "expedition") return Res.No("not-away");
-            PassTime(s, TravelMin);
+            // Audit #08: dawn on the return flight ends an unslept day; the rest of the flight still costs time.
+            int untilDawn = GameTime.DawnLimit - s.clock;
+            if (untilDawn <= TravelMin)
+            {
+                PassTime(s, untilDawn);
+                report = Settlement.Run(s, false);
+                PassTime(s, TravelMin - untilDawn);
+            }
+            else PassTime(s, TravelMin);
             Arrive(s, "home", "dock");
             Guide.Bump(s, "returns");
             PetCare.BondFromTrip(s);
