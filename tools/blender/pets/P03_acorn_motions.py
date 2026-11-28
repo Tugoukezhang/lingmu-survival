@@ -22,7 +22,7 @@ import math
 import sys
 import bpy
 import numpy as np
-from mathutils import Quaternion, Vector
+from mathutils import Matrix, Quaternion, Vector
 
 argv = sys.argv[sys.argv.index('--') + 1:]
 SRC, OUT = argv[0], argv[1]
@@ -337,6 +337,7 @@ bone_m_inv = {b.name: (arm_mw @ b.matrix_local).to_3x3().normalized().inverted()
 class Pose:
     def __init__(self):
         self.rot = {}
+        self.scale = {}
         self.loc = Vector((0, 0, 0))
 
     def add(self, bone, world_axis, deg):
@@ -348,8 +349,17 @@ class Pose:
         self.rot[bone.name] = q @ prev if prev is not None else q
         return self
 
+    def set_world_scale(self, bone, sx, sy, sz):
+        if bone is None:
+            return self
+        R = (arm_mw @ bone.matrix_local).to_3x3()
+        D = R.inverted() @ Matrix.Diagonal((sx, sy, sz)) @ R
+        self.scale[bone.name] = Vector((D[0][0], D[1][1], D[2][2]))
+        return self
+
 
 def key(seq, name, loop=True):
+    has_scale = any(p.scale for _, p in seq)
     act = bpy.data.actions.new(name=name)
     act.use_fake_user = True
     arm.animation_data.action = act
@@ -358,9 +368,13 @@ def key(seq, name, loop=True):
             pb.rotation_mode = 'QUATERNION'
             pb.rotation_quaternion = p.rot.get(pb.name, Quaternion((1, 0, 0, 0)))
             pb.location = bone_m_inv[pb.name] @ p.loc if pb.name == root.name else Vector((0, 0, 0))
+            if has_scale:
+                pb.scale = p.scale.get(pb.name, Vector((1, 1, 1)))
             pb.keyframe_insert('rotation_quaternion', frame=f, group=pb.name)
             if pb.name == root.name:
                 pb.keyframe_insert('location', frame=f, group=pb.name)
+            if has_scale:
+                pb.keyframe_insert('scale', frame=f, group=pb.name)
     if loop:
         for fc in act.fcurves:
             fc.modifiers.new('CYCLES')
@@ -564,23 +578,47 @@ for i, f in enumerate(fs):
     seq.append((f, p))
 acts.append(key(seq, 'happy', False))
 
-# 7) sleep (3.60s loop, 24 steps): belly nestled low on floor, 6 legs tucked tightly underneath, head bowed calmly (zero sink)
+# 7) sleep (3.60s loop, 24 steps): curled hedgehog quill-ball — head & all legs tucked into belly, rounder lower shell, gentle breathing
 fs = frames(3.60, 24)
 seq = []
 for i, f in enumerate(fs):
     t = i / 24.0
     br = S(TAU * t)
     p = Pose()
-    p.loc = Vector((0, 0, (-0.018 + 0.003 * br) * H))
-    set_all_legs(p, +46.0, -90.0, +42.0, -38.0, +74.0, -34.0, override_outr=-8.0)
-    p.add(head0, WORLD_SIDE, -10.0 + 1.5 * br)
-    p.add(head1, WORLD_SIDE, -12.0 + 1.5 * br)
+    p.loc = Vector((0, 0, (-0.056 + 0.002 * br) * H))
+    p.set_world_scale(root, 1.07 + 0.012 * br, 0.94 + 0.010 * br, 0.85 + 0.012 * br)
+    set_all_legs(p, +48.0, -92.0, +42.0, -46.0, +88.0, -40.0, override_outr=-28.0)
+    if len(outr_chain) > 2:
+        p.add(outr_chain[1], WORLD_SIDE, +58.0).add(outr_chain[2], WORLD_SIDE, -28.0)
+    for lb in (fl_chain[0], fr_chain[0], bl_chain[0], br_chain[0], outr_chain[0]):
+        if lb:
+            p.scale[lb.name] = Vector((0.88, 0.72, 0.88))
+    p.add(head0, WORLD_SIDE, -8.0 + 1.0 * br)
+    p.add(head1, WORLD_SIDE, -10.0 + 1.5 * br)
     p.add(head2, WORLD_SIDE, -12.0 + 1.0 * br)
-    p.add(spine0, WORLD_SIDE, -8.0 + 1.0 * br)
-    p.add(spine1, WORLD_SIDE, -6.0)
-    p.add(ear_l, WORLD_SIDE, 14.0).add(ear_r, WORLD_SIDE, 14.0)
+    p.add(spine0, WORLD_SIDE, +8.0 - 1.0 * br)
+    p.add(spine1, WORLD_SIDE, +6.0 - 1.0 * br)
+    p.add(ear_l, WORLD_SIDE, +10.0).add(ear_r, WORLD_SIDE, +10.0)
     seq.append((f, p))
 acts.append(key(seq, 'sleep', True))
+sleep_act = next(a for a in acts if a.name == 'sleep')
+arm.animation_data.action = sleep_act
+dg_sl = bpy.context.evaluated_depsgraph_get()
+m_root_inv_sl = bone_m_inv[root.name]
+min_z_sl = min(
+    (bpy.context.scene.frame_set(f), dg_sl.update(), min(min((m.matrix_world @ v.co).z for v in m.evaluated_get(dg_sl).to_mesh().vertices) for m in meshes))[2]
+    for f in fs
+)
+dz_sl = (ground + 0.002 * H) - min_z_sl
+if abs(dz_sl) > 1e-4:
+    for f in fs:
+        bpy.context.scene.frame_set(f)
+        arm.pose.bones[root.name].location += m_root_inv_sl @ Vector((0, 0, dz_sl))
+        arm.pose.bones[root.name].keyframe_insert('location', frame=f, group=root.name)
+    arm.animation_data.action = None
+    bpy.context.view_layer.update()
+    for pb in arm.pose.bones:
+        pb.scale = Vector((1, 1, 1))
 
 # 8) eat (2.20s loop, 22 steps): gentle leg bend + bow +Y snout cleanly down to ~0.16 H, feet planted
 fs = frames(2.20, 22)

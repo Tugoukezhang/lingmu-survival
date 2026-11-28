@@ -37,7 +37,8 @@ namespace Lingmu.World
             ["pup"] = (.636f, 2.361f),
             ["acorn"] = (.724f, 2.568f),
             ["shadecat"] = (.791f, 2.978f),
-            // shark / starbear (Tripo website clips, 0.07-0.14 H/s, they march on the spot) use the fallback until redone
+            ["shark"] = (.903f, 2.086f),       // two-legged, re-weighted and walk / run redone by Antigravity
+            ["starbear"] = (.704f, 2.361f),
             ["human"] = (.49f, 1.33f),     // the human forms use the same kind of clips as the hero (PlayerMover walkRef / runRef)
         };
         public const float MaxPlayback = 2.2f;
