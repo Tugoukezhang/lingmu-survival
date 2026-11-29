@@ -88,10 +88,14 @@ namespace Lingmu.Rules
 
         // ---------- shipping box ----------
         public static int? PriceOf(string id) => GameData.Price(id);
+        // 11-29 review (G-04): nets, torches, campfires, evolution stones and seeds have a price (the bag shows it) but the
+        // shipping box must not take them: a new player sold the nets and seeds they need for the next trip
+        public static bool Shippable(string id) => PriceOf(id) != null && !(id.StartsWith("item_net_") || id == "item_torch"
+            || id == "item_campfire" || id.StartsWith("item_evo_") || id.StartsWith("item_seed_"));
 
         public static Res Ship(GameState s, string id, int n = 1)
         {
-            if (PriceOf(id) == null) return Res.No("no-price");
+            if (!Shippable(id)) return Res.No("no-price");
             if (!Inventory.RemoveItem(s.inventory, id, n)) return Res.No("none");
             Inventory.AddItem(Of(s).shipping, id, n, int.MaxValue);
             Guide.Bump(s, "shipped", (PriceOf(id) ?? 0) * n);

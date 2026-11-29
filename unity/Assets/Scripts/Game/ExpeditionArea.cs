@@ -114,6 +114,9 @@ namespace Lingmu.Game
             for (int i = 0; i < isl.pets.Count; i++)
             {
                 var w = isl.pets[i]; int lv = PetMath.WildLevel(S.day, new Mulberry32((long)isl.seed * 31 + i).Next);
+                // 11-29 review (E-04): a wild pet a few steps from the airship spotted the player the moment they landed;
+                // none appears within 4 tiles of the landing (the island layout itself is unchanged)
+                if (Mathf.Abs(w.tx - isl.airship.tx) + Mathf.Abs(w.ty - isl.airship.ty) < 4.5f) continue;
                 var pet = new GameObject("wild " + w.id).AddComponent<WildPet>();
                 pet.Init(this, w.id, w.species, lv, W(w.tx, w.ty)); wild.Add(pet);
             }
@@ -538,7 +541,7 @@ namespace Lingmu.Game
         readonly List<(GameObject view, int tile)> wicks = new List<(GameObject, int)>();
         bool wickBagFull;
         int? lastSpawn; int wicksNight = -1;
-        bool dispelPending;
+        bool dispelPending; int dispelled;
         float nightMs;
 
         void Dispel(GameObject go)
@@ -565,8 +568,10 @@ namespace Lingmu.Game
             Impact.Puff(at, "crystal", .25f); Lingmu.Player.OrbitCamera.Kick(.03f); UI.GameAudio.Play("hit");
             if (m.hp <= 0)
             {
-                FloatText.Show(at + Vector3.up * .7f, "驱散！", PropFx.Gold, 3.8f); Impact.Puff(at, "crystal", .6f);
-                UI.GameAudio.Play("sparkle"); monsters.RemoveAt(i); Destroy(go); Session.Say("雾怪散开了"); yield break;
+                var loot = Night.DispelReward(S, ++dispelled);
+                string got = loot.item != null ? $"{GameData.Item(loot.item).name} +1" : $"四叶草 +{loot.clover}";
+                FloatText.Show(at + Vector3.up * .7f, "驱散！" + got, PropFx.Gold, 3.8f); Impact.Puff(at, "crystal", .6f);
+                UI.GameAudio.Play("sparkle"); monsters.RemoveAt(i); Destroy(go); Session.Say($"雾怪散开了，留下了{got}"); yield break;
             }
             FloatText.Show(at + Vector3.up * .7f, $"驱散 {Night.MonsterHp - m.hp}/{Night.MonsterHp}", PropFx.Gold, 2.8f);
             for (float t = 0; t < .22f && go; t += Time.deltaTime) { go.transform.localScale = Vector3.one * (1 + .3f * (1 - t / .22f)); yield return null; }

@@ -196,6 +196,23 @@ namespace Lingmu.Rules
 
         static void Pay(GameState s, Cost cost) { s.clover -= cost.clover; foreach (var kv in cost.items) Inventory.RemoveItem(s.inventory, kv.Key, kv.Value); }
 
+        // 11-29 review (T-01): crossing the repaired north bridge only said "come back later" after 200 clovers and 85
+        // materials; until the island beyond is built, the bridgehead gives a small wish gift once a day
+        public class BridgeGift { public int clover; public string seed; }
+        public const int BridgeGiftClover = 25;
+        public static BridgeGift ClaimBridgeGift(GameState s)
+        {
+            var w = Of(s);
+            if (!w.bridge || w.bridgeGiftDay == s.day) return null;
+            w.bridgeGiftDay = s.day;
+            var seeds = GameData.Shop.Where(e => e.id.StartsWith("item_seed_")).Select(e => e.id).ToList();
+            var rng = new Mulberry32((long)s.seed * 29 + (long)s.day * 613);
+            string seed = seeds.Count > 0 ? seeds[(int)Math.Floor(rng.Next() * seeds.Count)] : null;
+            s.clover += BridgeGiftClover;
+            if (seed != null && !Inventory.AddItem(s.inventory, seed, 1)) seed = null;   // a full bag keeps the clovers only
+            return new BridgeGift { clover = BridgeGiftClover, seed = seed };
+        }
+
         public class BuildResult : Res { public List<Need> missing; }
 
         public static BuildResult BuyExpansion(GameState s)

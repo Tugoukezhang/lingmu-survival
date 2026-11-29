@@ -290,7 +290,7 @@ namespace Lingmu.UI
         {
             var s = session.S; var shipping = Farm.Of(s).shipping;
             var b = NewBox("出货箱", ItemBox); SplitCards(b);
-            var sell = s.inventory.Where(st => Farm.PriceOf(st.id) != null).ToList();
+            var sell = s.inventory.Where(st => Farm.Shippable(st.id)).ToList();
             if (!sell.Any(st => st.id == selectedShip)) { selectedShip = sell.FirstOrDefault()?.id; qty = 1; }
             Label(b, "背包里能卖的", FsBody, WoodDark, true, TextAlignmentOptions.Left).TopL(46, 105, 540, 48);
             var grid = SlotGrid(b, "sell", new Vector2(44, -165), new Vector2(900, 385), Vector2.one * 118, 12, 7);
@@ -397,6 +397,64 @@ namespace Lingmu.UI
             var buy = MainButton(card, cost <= s.clover ? $"买 {qty} 个" : $"还差 {cost - s.clover}",
                 () => { int n = qty; qty = 1; if (seeds) session.BuySeed(sel.crop, n); else session.Buy(sel.id, n); });
             buy.interactable = cost <= s.clover;
+        }
+
+        // ---------- lightweight farm seed picker strip ----------
+        RectTransform seedPicker;
+        Vector3 seedPlotPos;
+
+        void ShowSeedPicker(HomeArea home, Spot plot)
+        {
+            if (home == null || plot == null || openPanel != null || !hudRoot) return;
+            var seeds = home.AvailableSeeds();
+            if (seeds.Count <= 1) return;
+            if (!seedPicker)
+                seedPicker = Panel(hudRoot, "seed picker", Color.white, SubCardSprite, false, true).rectTransform;
+            foreach (Transform ch in seedPicker) Destroy(ch.gameObject);
+            seedPlotPos = plot.pos;
+            var ordered = seeds.OrderByDescending(st => st.id == HomeArea.LastSeed).ToList();
+            float cellW = 108, gap = 12, pad = 22;
+            float width = Mathf.Max(340, pad * 2 + ordered.Count * cellW + (ordered.Count - 1) * gap);
+            seedPicker.Dock(.5f, 0, .5f, 0, 0, 56, width, 174);
+            seedPicker.gameObject.SetActive(true);
+            Label(seedPicker, "选要播的种子", FsMin, WoodDark, true, TextAlignmentOptions.Left).TopL(22, 10, 220, 34);
+            var xBtn = Button(seedPicker, "×", CreamDark, WoodDark, FsSub, HideSeedPicker);
+            xBtn.TopR(12, 8, 44, 38);
+            for (int i = 0; i < ordered.Count; i++)
+            {
+                var st = ordered[i]; string seedId = st.id;
+                bool last = seedId == HomeArea.LastSeed;
+                var cell = Slot(seedPicker, seedId, st.count, last, () => PickSeedAndPlant(home, plot, seedId), Cream);
+                cell.LowL(pad + i * (cellW + gap), 16, cellW, cellW);
+                var crop = GameData.CropBySeed(seedId);
+                if (crop != null)
+                {
+                    var tag = Single(Label(cell, last ? "上次·" + crop.name : crop.name, 18, last ? goldDistance : Ink, true));
+                    tag.TopL(4, 2, cellW - 8, 26);
+                }
+            }
+            UiMotion.PopIn(seedPicker);
+        }
+
+        void PickSeedAndPlant(HomeArea home, Spot plot, string seedId)
+        {
+            HideSeedPicker();
+            if (home == null || plot == null || session == null || openPanel != null) return;
+            HomeArea.LastSeed = seedId;
+            home.PickedSeed = seedId;
+            session.Act(plot);
+        }
+
+        void HideSeedPicker()
+        {
+            if (seedPicker) seedPicker.gameObject.SetActive(false);
+        }
+
+        void UpdateSeedPicker()
+        {
+            if (!seedPicker || !seedPicker.gameObject.activeSelf) return;
+            if (openPanel != null || !(session?.Area is HomeArea) || (session.player && Vector3.Distance(session.player.position, seedPlotPos) > 2.4f))
+                HideSeedPicker();
         }
     }
 }

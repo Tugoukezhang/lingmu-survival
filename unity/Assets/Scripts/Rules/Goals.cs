@@ -8,8 +8,8 @@ namespace Lingmu.Rules
 {
     public class GoalView
     {
-        public string id, line, text, area, place;   // area null = no place (done in a panel); place = a spot kind, "kind:key" for one thing
-        public int have = -1, need;                   // progress for counted goals, -1 = none
+        public string id, line, text, area, place, panel;   // area null = no place (done in a panel); place = spot kind
+        public int have = -1, need;                         // progress for counted goals, -1 = none
     }
 
     public static class Goals
@@ -27,11 +27,16 @@ namespace Lingmu.Rules
             { "catches", ("expedition", "wild") }, { "chests", ("expedition", "chest") }, { "talk", ("town", "npc") },
         };
 
+        static readonly Dictionary<string, string> DailyPanel = new Dictionary<string, string>
+        {
+            { "feed", "pets" }, { "pet", "pets" }, { "craft", "craft" },
+        };
+
         public static List<GoalView> All(GameState s)
         {
             var list = new List<GoalView>();
             var g = Guide.Current(s);
-            if (g != null) list.Add(new GoalView { id = "guide:" + g.id, line = "guide", text = g.text, area = g.area, place = g.place });
+            if (g != null) list.Add(new GoalView { id = "guide:" + g.id, line = "guide", text = g.text, area = g.area, place = g.place, panel = g.panel });
             else
             {
                 var main = Main(s);
@@ -51,11 +56,42 @@ namespace Lingmu.Rules
             return all.FirstOrDefault(x => x.id == chosenId) ?? all.FirstOrDefault();
         }
 
-        // the main story line (A 线). Until the story chapters arrive (docs/20 第 5 批) it only sends you to the town once.
+        // post-guide main progression: town greeting → active/available resident quests → farm expansion → town bridge → exploration & pet growth
         static GoalView Main(GameState s)
         {
-            if (Guide.Stat(s, "talk") < 1) return new GoalView { id = "main:town", line = "main", text = "过吊桥去风铃小镇，和居民打个招呼", area = "town", place = "npc:granny" };
-            return null;
+            if (Guide.Stat(s, "talk") < 1)
+                return new GoalView { id = "main:town", line = "main", text = "过吊桥去风铃小镇，和居民打个招呼", area = "town", place = "npc:granny" };
+
+            foreach (var q in GameData.Quests.Where(q => Town.QuestState(s, q.id) == "active"))
+            {
+                if (Town.Missing(s, q.id).Count == 0)
+                    return new GoalView { id = "main:" + q.id, line = "main", text = $"回风铃小镇把「{q.title}」交给{GameData.Npcs[q.npc].name}", area = "town", place = "npc:" + q.npc };
+                var (area, place) = q.id == "granny_carrot" ? ("home", "plot:plant")
+                    : q.id == "lumi_shadecat" || q.id == "lumi_wish" ? ("expedition", "wild")
+                    : ("expedition", "gather");
+                return new GoalView { id = "main:" + q.id, line = "main", text = $"收集{GameData.Npcs[q.npc].name}委托「{q.title}」所需物品", area = area, place = place };
+            }
+
+            foreach (var npc in GameData.NpcIds)
+            {
+                var offer = Town.Offers(s, npc).FirstOrDefault();
+                if (offer != null)
+                    return new GoalView { id = "main:offer:" + offer.id, line = "main", text = $"去风铃小镇接{GameData.Npcs[npc].name}的委托「{offer.title}」", area = "town", place = "npc:" + npc };
+            }
+
+            if (!(s.world?.expanded ?? false))
+            {
+                bool ready = Progress.MissingFor(s, Progress.ExpandCost).Count == 0;
+                return new GoalView { id = "main:expand", line = "main", text = ready ? "材料够了！回家园岛扩建第二块农田" : "攒四叶草和木石，扩建家园第二块农田", area = "home", place = "expand" };
+            }
+
+            if (!(s.world?.bridge ?? false))
+                return new GoalView { id = "main:bridge", line = "main", text = "备齐木石与布料，去小镇帮阿栗修好北侧断桥", area = "town", place = "bridge" };
+
+            if (Growth.DexCount(s) < GameData.Pets.Count || s.pets.Any(p => !p.evolved))
+                return new GoalView { id = "main:explore", line = "main", text = "去远征岛遇新伙伴、收集进化石与图鉴", area = "expedition", place = "wild" };
+
+            return new GoalView { id = "main:cozy", line = "main", text = "去小镇陪居民聊聊天，或照顾家园的伙伴", area = "town", place = "npc:granny" };
         }
 
         // a resident's request you can hand in now, else a new one waiting
@@ -73,7 +109,7 @@ namespace Lingmu.Rules
             return null;
         }
 
-        // the first unfinished daily task that has a place
+        // the first unfinished daily task that has a place or panel
         static GoalView DailyGoal(GameState s)
         {
             var d = Daily.Ensure(s);
@@ -81,7 +117,8 @@ namespace Lingmu.Rules
             {
                 if (t.done) continue;
                 DailyPlace.TryGetValue(t.stat, out var at);
-                return new GoalView { id = "daily:" + t.id, line = "daily", text = t.text, area = at.area, place = at.place, have = Daily.Progress(s, t), need = t.n };
+                DailyPanel.TryGetValue(t.stat, out var panel);
+                return new GoalView { id = "daily:" + t.id, line = "daily", text = t.text, area = at.area, place = at.place, panel = panel, have = Daily.Progress(s, t), need = t.n };
             }
             return null;
         }

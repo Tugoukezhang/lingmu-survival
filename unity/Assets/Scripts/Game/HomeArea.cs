@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using Lingmu.Rules;
@@ -10,6 +11,9 @@ namespace Lingmu.Game
     {
         public override string Id => "home";
         const float InteractRange = 70f / GameSession.PxPerMeter;
+        public static string LastSeed;
+        public static Action<HomeArea, Spot> SeedPickRequested;
+        public string PickedSeed { get; set; }
         public IslandWalkMap walk;
         public HomeIslandLayout Layout { get; private set; }
         readonly List<Spot> spots = new List<Spot>();
@@ -117,6 +121,9 @@ namespace Lingmu.Game
             return best ?? HomePetRoamer.NearestInteractable(p, InteractRange);
         }
 
+        public List<ItemStack> AvailableSeeds() =>
+            S.inventory.Where(x => x.count > 0 && GameData.CropBySeed(x.id) != null).ToList();
+
         public override string Act(Spot s) => Act(s, out _);
         public override string Act(Spot s, out bool ok)
         {
@@ -124,7 +131,7 @@ namespace Lingmu.Game
             switch (s.kind)
             {
                 case "tent": Session.EndDay(true); break;
-                case "plot": ok = FarmAt(s.key); break;
+                case "plot": ok = FarmAt(s); break;
                 case "ship": return "ship";
                 case "seeds": return "seeds";
                 case "storage": return "storage";
@@ -137,18 +144,39 @@ namespace Lingmu.Game
             }
             return null;
         }
-        bool FarmAt(string key)
+        bool FarmAt(Spot s)
         {
-            var g = Session;
+            var g = Session; string key = s.key;
             switch (Farm.PlotAction(S, key))
             {
                 case "till": { var r = Farm.Till(S, key); g.Say(r.ok ? "开垦好了，可以播种" : "要有锄头才能开垦"); return r.ok; }
                 case "plant":
                 {
-                    var seed = S.inventory.Select(x => x.id).FirstOrDefault(id => GameData.CropBySeed(id) != null);
-                    if (seed == null) { g.Say("背包里没种子，去种子摊买吧"); return false; }
+                    var seeds = AvailableSeeds();
+                    if (seeds.Count == 0) { g.Say("背包里没种子，去种子摊买吧"); return false; }
+                    string seed = null;
+                    if (!string.IsNullOrEmpty(PickedSeed))
+                    {
+                        if (Inventory.CountOf(S.inventory, PickedSeed) > 0 && GameData.CropBySeed(PickedSeed) != null)
+                            seed = PickedSeed;
+                        PickedSeed = null;
+                    }
+                    else if (seeds.Count == 1)
+                    {
+                        seed = seeds[0].id;
+                    }
+                    else if (SeedPickRequested != null)
+                    {
+                        SeedPickRequested(this, s);
+                        return false;
+                    }
+                    else
+                    {
+                        seed = !string.IsNullOrEmpty(LastSeed) && seeds.Any(x => x.id == LastSeed) ? LastSeed : seeds[0].id;
+                    }
+                    if (seed == null) return false;
                     var r = Farm.Plant(S, key, seed);
-                    if (r.ok) g.Say($"种下了{GameData.Crops[r.crop].name}，记得每天浇水");
+                    if (r.ok) { LastSeed = seed; g.Say($"种下了{GameData.Crops[r.crop].name}，记得每天浇水"); }
                     return r.ok;
                 }
                 case "water": { var r = Farm.Water(S, key); g.Say(r.ok ? "浇好水了" : "要有水壶才能浇水"); return r.ok; }

@@ -50,8 +50,10 @@ namespace Lingmu.UI
             { nightStrip.gameObject.SetActive(false); CampHere(); }).TopR(10, 4, 88, TouchMin);
             nightStrip.gameObject.SetActive(false);
             if (session.S.player.area != "expedition") followShip = false;
+            HomeArea.SeedPickRequested = OnSeedPickRequested;
             session.ItemGained += FlyToBag; RenderMinimap();
         }
+        void OnSeedPickRequested(HomeArea home, Spot plot) { if (this) ShowSeedPicker(home, plot); }
         void CampHere()
         {
             if (session.Area is ExpeditionArea ex && Inventory.CountOf(session.S.inventory, "item_campfire") > 0) ex.PlaceCampfireNear();
@@ -120,6 +122,7 @@ namespace Lingmu.UI
                 ring.transform.localScale = Vector3.one * (1.5f + .065f * Mathf.Sin(Time.unscaledTime * 4));
             }
             if (nightStrip.gameObject.activeSelf && Time.unscaledTime > stripUntil) nightStrip.gameObject.SetActive(false);
+            UpdateSeedPicker();
             toastRoot.anchoredPosition = new Vector2(0, nightStrip.gameObject.activeInHierarchy ? -118 : -22);
         }
         void PlaceMarker(Camera cam, Vector3 world)
@@ -172,14 +175,37 @@ namespace Lingmu.UI
                 Label(row, g.text + (g.have >= 0 ? $"（{g.have}/{g.need}）" : ""), FsSub, Ink, false, TextAlignmentOptions.Left).Pad(147, 31, 228, 6);
                 string where = g.area == null ? "在面板里做" : g.area == session.Area?.Id ? "就在这个岛" : "在" + Goals.AreaName(g.area);
                 Label(row, where, FsMin, Muted, false, TextAlignmentOptions.Left).LowL(148, 5, 420, 37);
-                if (on) Label(row, "正在指路", FsMin, GrassDark, true).TopR(18, 33, 177, 56);
+                if (g.area == null)
+                {
+                    var captured = g;
+                    Button(row, "看看", Yellow, WoodDark, FsSub, () => OpenGoalPanel(captured)).TopR(16, 23, 184, 76);
+                }
+                else if (on) Label(row, "正在指路", FsMin, GrassDark, true).TopR(18, 33, 177, 56);
                 else
                 {
                     string id = g.id;
-                    Button(row, g.area == null ? "看看" : "指路", Yellow, WoodDark, FsSub,
+                    Button(row, "指路", Yellow, WoodDark, FsSub,
                         () => { followGoal = id; followShip = false; Close(); RefreshGoal(); }).TopR(16, 23, 184, 76);
                 }
             }
+        }
+        void OpenGoalPanel(GoalView g)
+        {
+            followGoal = g.id; followShip = false;
+            string p = g.panel;
+            if (string.IsNullOrEmpty(p))
+            {
+                p = g.id.Contains("craft") || g.id.EndsWith(":axe") ? "craft"
+                    : g.id.Contains("feed") || g.id.Contains("pet") || g.id.EndsWith(":care_pet") ? "pets"
+                    : g.id.Contains("shop") || g.id.Contains("book") ? "shop"
+                    : g.id.Contains("storage") ? "storage"
+                    : g.id.Contains("ship") ? "ship"
+                    : g.id.Contains("decorate") ? "decorate"
+                    : g.id.Contains("seed") ? "seeds"
+                    : "bag";
+            }
+            if (p == "pets") OpenParty("care");
+            else Open(p);
         }
         void FlyToBag(string itemId, Vector3 world)
         {

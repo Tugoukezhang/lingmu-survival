@@ -73,7 +73,7 @@ namespace Lingmu.Game
                 if (s.kind == "home" && d > 1.12f) continue;
                 if (d < bestD) { bestD = d; best = s; }
             }
-            if (best?.kind == "north" && (S.world?.bridge ?? false)) { best.verb = "过桥"; best.label = "星光岛之桥 · 修好了"; }
+            if (best?.kind == "north" && (S.world?.bridge ?? false)) { best.verb = "祈愿"; best.label = "星光之桥 · 每天一次祈愿"; }
             return best;
         }
 
@@ -83,7 +83,11 @@ namespace Lingmu.Game
             {
                 case "home": Session.GoTo("home"); return null;
                 case "npc": return "talk:" + s.key;
-                case "north": if (S.world?.bridge ?? false) { Session.Say("桥那头的星光岛还在修整，以后再来吧！"); return null; } return "repair";
+                case "north":
+                    if (!(S.world?.bridge ?? false)) return "repair";
+                    var gift = Progress.ClaimBridgeGift(S);
+                    Session.Say(gift == null ? "今天已经许过愿啦，明天再来吧" : $"星光祈愿：四叶草 +{gift.clover}" + (gift.seed != null ? $"，{GameData.Item(gift.seed).name} ×1" : ""));
+                    return null;
             }
             return null;
         }

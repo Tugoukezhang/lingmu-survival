@@ -20,11 +20,11 @@
    "npc": "granny",
    "after": "granny_carrot",
    "hearts": 2,
-   "title": "鲜鱼汤底",
-   "ask": "汤底还差点鲜味……3 条鱼就够了。",
+   "title": "鱼汤底",
+   "ask": "汤底还差点鲜味……2 条烤鱼就够了。营火边能烤，杂货铺也买得到。",
    "thanks": "谢谢！奶奶把蔬菜汤的做法教给你吧。",
    "need": {
-    "item_fish": 3
+    "item_fish_roast": 2
    },
    "reward": {
     "clover": 30,

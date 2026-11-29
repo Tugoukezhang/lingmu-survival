@@ -17,19 +17,27 @@ namespace Lingmu.Rules
 
     public static class Guide
     {
-        // area + place: where the goal is done, for the arrow (Goals.cs); no area = done in a panel
-        public class Goal { public string id, text, stat, altStat, area, place; public int n, altN; public Func<GameState, bool> check; }
+        // area + place: where the goal is done, for the arrow (Goals.cs); no area = done in a panel (`panel` opens via 「看看」)
+        public class Goal { public string id, text, stat, altStat, area, place, panel; public int n, altN; public Func<GameState, bool> check; }
 
-        // day 1 (docs/20, GPT review 11-21): the first wild pet is caught from behind before anything else is asked of the
-        // player; a battle is optional
+        // day 1 (docs/20, GPT review 11-21): catch first wild pet, gather, craft axe, come home, sleep;
+        // day 2+: farm basics, care, storage/shipping, town shopping, and decorating the cottage.
         public static readonly Goal[] Goals =
         {
             new Goal { id = "depart", text = "去飞艇码头，坐飞艇出发", check = s => s.player.area == "expedition" || Stat(s, "trips") > 0, area = "home", place = "dock" },
             new Goal { id = "catch", text = "从背后靠近野生宠物，按「扔网」抓一只（首网必中）", stat = "catches", n = 1, area = "expedition", place = "wild" },
             new Goal { id = "gather", text = "采集 3 次：靠近树、石头或草丛按互动", stat = "gather", n = 3, area = "expedition", place = "gather" },
-            new Goal { id = "axe", text = "点右上「制作」，做一把石斧（砍树一次得 3 木材）", check = s => Inventory.CountOf(s.inventory, "item_axe") > 0 },
+            new Goal { id = "axe", text = "点右上「制作」，做一把石斧（砍树一次得 3 木材）", check = s => Inventory.CountOf(s.inventory, "item_axe") > 0, panel = "craft" },
             new Goal { id = "return", text = "20 点会起雾，天黑前坐飞艇回家", stat = "returns", n = 1, altStat = "campSleeps", altN = 1, area = "expedition", place = "airship" },
-            new Goal { id = "sleep", text = "回帐篷睡觉。明早去风铃小镇看看", stat = "sleeps", n = 1, area = "home", place = "tent" },
+            new Goal { id = "sleep", text = "回帐篷睡觉。明早照料农田再去小镇", stat = "sleeps", n = 1, area = "home", place = "tent" },
+            new Goal { id = "till", text = "站在农田上按互动，用锄头开垦一块地", check = s => Farm.Of(s).plots.Values.Any(p => p.tilled) || Stat(s, "plant") > 0, area = "home", place = "plot:till" },
+            new Goal { id = "plant", text = "在开垦好的农田播下种子", check = s => Stat(s, "plant") > 0 || Farm.Of(s).plots.Values.Any(p => p.crop != null), area = "home", place = "plot:plant" },
+            new Goal { id = "water", text = "给作物浇水（每天浇一次才会长）", check = s => Stat(s, "water") > 0 || Farm.Of(s).plots.Values.Any(p => p.watered), area = "home", place = "plot:water" },
+            new Goal { id = "care_pet", text = "点右上「伙伴」喂喂或摸摸伙伴（好感 + 成长）", check = s => Stat(s, "feed") > 0 || Stat(s, "pet") > 0, panel = "pets" },
+            new Goal { id = "storage", text = "去「仓库」存一件材料，省出背包空位", check = s => s.storage != null && s.storage.Count > 0, area = "home", place = "storage", panel = "storage" },
+            new Goal { id = "ship", text = "去「出货箱」放入浆果或材料，明早换四叶草", check = s => Stat(s, "shipped") > 0 || Stat(s, "shippedValue") > 0 || Farm.Of(s).shipping.Count > 0, area = "home", place = "ship", panel = "ship" },
+            new Goal { id = "buy_book", text = "去风铃小镇或点「看看」，在杂货铺买本技能书", check = s => Stat(s, "learn") > 0 || s.inventory.Any(st => GameData.Item(st.id)?.book != null) || (s.storage != null && s.storage.Any(st => GameData.Item(st.id)?.book != null)), panel = "shop" },
+            new Goal { id = "decorate", text = "进小屋点「布置板」，摆出第一件家具", check = s => Stat(s, "decorate") > 0 || House.Of(s).items.Count > 0, area = "house", place = "decorate", panel = "decorate" },
         };
 
         public static Dictionary<string, int> Stats(GameState s) => s.flags.stats ??= new Dictionary<string, int>();

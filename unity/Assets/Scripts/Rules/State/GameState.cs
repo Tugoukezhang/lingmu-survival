@@ -71,7 +71,7 @@ namespace Lingmu.Rules
         public Dictionary<string, List<int>> heartGifts;
     }
 
-    public class WorldState { public bool expanded, bridge; }
+    public class WorldState { public bool expanded, bridge; public int bridgeGiftDay; }
     public class HouseItem { public string id; public int x, y, rot; }
     public class HouseState { public List<HouseItem> items = new List<HouseItem>(); }
 

@@ -210,7 +210,57 @@ public class RulesSystemsTests2
         Travel.ReturnHome(s);
         c.Ok("坐飞艇回家 → 目标：睡觉", Guide.Check(s)?.id == "return" && Guide.Current(s).id == "sleep");
         Settlement.Run(s, true);
-        c.Ok("睡一觉 → 新手目标全部完成，不再显示", Guide.Check(s)?.id == "sleep" && Guide.Done(s) && Guide.Current(s) == null);
+        c.Ok("睡一觉 → 次日衔接开垦农田", Guide.Check(s)?.id == "sleep" && Guide.Current(s).id == "till");
+        Farm.Till(s, Farm.PlotKey(0, 0));
+        c.Ok("开垦 → 播种", Guide.Check(s)?.id == "till" && Guide.Current(s).id == "plant");
+        Farm.Plant(s, Farm.PlotKey(0, 0), "item_seed_carrot");
+        c.Ok("播种 → 浇水", Guide.Check(s)?.id == "plant" && Guide.Current(s).id == "water");
+        Farm.Water(s, Farm.PlotKey(0, 0));
+        c.Ok("浇水 → 照料伙伴（panel=pets）", Guide.Check(s)?.id == "water" && Guide.Current(s).id == "care_pet" && Guide.Current(s).panel == "pets");
+        PetCare.PetPet(s, s.pets[0].uid);
+        c.Ok("摸宠 → 仓库整理", Guide.Check(s)?.id == "care_pet" && Guide.Current(s).id == "storage");
+        s.inventory.Add(new ItemStack("item_wood", 1));
+        Explore.Deposit(s, "item_wood");
+        c.Ok("存仓库 → 出货箱", Guide.Check(s)?.id == "storage" && Guide.Current(s).id == "ship");
+        Farm.Ship(s, "item_berry", 1);
+        c.Ok("出货 → 小镇买书（panel=shop）", Guide.Check(s)?.id == "ship" && Guide.Current(s).id == "buy_book" && Guide.Current(s).panel == "shop");
+        var shopBook = Town.Stock(s).First(e => GameData.Item(e.id)?.book != null).id;
+        Town.Buy(s, shopBook, 1);
+        c.Ok("买书 → 进屋布置家具", Guide.Check(s)?.id == "buy_book" && Guide.Current(s).id == "decorate");
+        s.inventory.Add(new ItemStack("item_furn_chair", 1));
+        House.Place(s, "item_furn_chair", 3, 3, 0);
+        c.Ok("摆家具 → 新手目标全部完成", Guide.Check(s)?.id == "decorate" && Guide.Done(s) && Guide.Current(s) == null);
+
+        // Goals.Main never returns null after guide finishes
+        var mainTalk = Goals.All(s).FirstOrDefault(g => g.line == "main");
+        c.Eq("新手结束后主线先引导去小镇聊天", mainTalk?.id, "main:town");
+        Town.Talk(s, "granny");
+        var mainOffer = Goals.All(s).FirstOrDefault(g => g.line == "main");
+        c.Ok("聊完后主线接小镇可接委托", mainOffer != null && mainOffer.id.StartsWith("main:offer:"));
+        Town.Accept(s, "granny_carrot");
+        c.Eq("接取后主线指引完成萝卜汤委托", Goals.All(s).FirstOrDefault(g => g.line == "main")?.id, "main:granny_carrot");
+        s.inventory.Add(new ItemStack("item_carrot", 5));
+        c.Eq("带够萝卜仍指引回去提交", Goals.All(s).FirstOrDefault(g => g.line == "main")?.place, "npc:granny");
+        foreach (var q in GameData.Quests) Town.Of(s).quests[q.id] = "done";
+        c.Eq("全部委托做完后主线指引扩建家园", Goals.All(s).FirstOrDefault(g => g.line == "main")?.id, "main:expand");
+        s.world.expanded = true;
+        c.Eq("扩建完后主线指引修断桥", Goals.All(s).FirstOrDefault(g => g.line == "main")?.id, "main:bridge");
+        s.world.bridge = true;
+        c.Ok("修桥后主线仍有探索与养成目标（不再为 null）", Goals.All(s).FirstOrDefault(g => g.line == "main") != null);
+        // repaired bridge: a wish gift once a day (review T-01)
+        int cl = s.clover; var bg = Progress.ClaimBridgeGift(s);
+        c.Ok("修好断桥每天能领星光祈愿（四叶草 + 种子）", bg != null && s.clover == cl + Progress.BridgeGiftClover && (bg.seed == null || bg.seed.StartsWith("item_seed_")));
+        c.Ok("同一天不能重复领", Progress.ClaimBridgeGift(s) == null);
+        s.day++; c.Ok("第二天又能领", Progress.ClaimBridgeGift(s) != null);
+        c.Ok("祈愿后存档合法", Valid(s));
+        // fog spirits leave something behind (review E-02)
+        var nr = New(); int crystals = 0, clovers = 0;
+        for (int k = 1; k <= 20; k++) { var lt = Night.DispelReward(nr, k); if (lt.item == "item_crystal") crystals++; else if (lt.clover == Night.DispelClover) clovers++; }
+        c.Ok("驱散雾怪必有奖励（雾晶或四叶草，两种都会出现）", crystals + clovers == 20 && crystals > 0 && clovers > 0);
+
+        // Panel goals carry panel keys
+        var panelCheck = New(); panelCheck.flags.guide = new GuideState { step = 3, @base = new Dictionary<string, int>(Guide.Stats(panelCheck)) };
+        c.Eq("做石斧引导带 panel=craft", Guide.Current(panelCheck)?.panel, "craft");
         c.Ok("引导进度存档合法", Valid(s));
         var cs = New(); cs.flags.guide = new GuideState { step = 4, @base = new Dictionary<string, int>(Guide.Stats(cs)), off = false };
         Guide.Bump(cs, "campSleeps");
@@ -259,6 +309,7 @@ public class RulesSystemsTests2
         Farm.Ship(s, "item_carrot", 1);
         c.Ok("放进出货箱：明早结算价值 25", Farm.ShippingValue(s) == 25);
         c.Ok("工具不能出货", Farm.Ship(s, "item_hoe", 1).reason == "no-price");
+        c.Ok("网、种子、进化石不能出货（背包里仍显示出货价）", !Farm.Shippable("item_net_grass") && !Farm.Shippable("item_seed_carrot") && !Farm.Shippable("item_evo_fire") && Farm.PriceOf("item_net_grass") != null && Farm.Shippable("item_berry"));
         r = Settlement.Run(s, true);
         c.Ok("出货收入正确：第二天四叶草 +25，出货箱清空", s.clover == clover0 + 25 && Farm.Of(s).shipping.Count == 0 && r.lines.Any(l => l.Contains("+25")));
         c.Ok("结算顺序：出货在作物生长之前", r.order.IndexOf("shipping") < r.order.IndexOf("crops"));
@@ -537,7 +588,7 @@ public class RulesSystemsTests2
         c.Ok("完成第一个任务后，第二个要 2 颗心才开放（docs/11 ②）", Town.FriendOf(s, "granny") < 40 && Town.Offers(s, "granny").Count == 0 && Town.HeartLocked(s, "granny")?.id == "granny_fish" && Town.Accept(s, "granny_fish").reason == "hearts");
         s.town.friend["granny"] = 40;
         c.Ok("到 2 颗心：解锁下一个任务", string.Join(",", Town.Offers(s, "granny").Select(q => q.id)) == "granny_fish" && Town.HeartLocked(s, "granny") == null);
-        s.player.area = "home"; s.inventory.Add(new ItemStack("item_carrot", 2)); s.inventory.Add(new ItemStack("item_pumpkin", 1)); s.inventory.Add(new ItemStack("item_fish", 3));
+        s.player.area = "home"; s.inventory.Add(new ItemStack("item_carrot", 2)); s.inventory.Add(new ItemStack("item_pumpkin", 1)); s.inventory.Add(new ItemStack("item_fish_roast", 2));   // 11-29: the fish soup base asks for roast fish (shop / campfire), no shark needed
         c.Ok("没学会之前做不了蔬菜汤", Crafting.Craft(s, "soup").reason == "locked");
         Town.Accept(s, "granny_fish"); Town.Complete(s, "granny_fish");
         c.Ok("铃奶奶教会蔬菜汤后可以在家园做", s.recipes.Contains("soup") && Crafting.Craft(s, "soup").ok && Checks.Count(s.inventory, "item_soup") == 1);

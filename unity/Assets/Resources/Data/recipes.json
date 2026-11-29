@@ -62,6 +62,26 @@
    }
   },
   {
+   "id": "berry_roast",
+   "out": "item_berry_roast",
+   "n": 1,
+   "station": "anywhere",
+   "cost": {
+    "item_berry": 3,
+    "item_wood": 1
+   }
+  },
+  {
+   "id": "fish_roast",
+   "out": "item_fish_roast",
+   "n": 1,
+   "station": "anywhere",
+   "cost": {
+    "item_fish": 1,
+    "item_wood": 1
+   }
+  },
+  {
    "id": "tent",
    "out": "item_tent",
    "n": 1,

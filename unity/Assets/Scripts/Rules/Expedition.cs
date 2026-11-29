@@ -128,6 +128,17 @@ namespace Lingmu.Rules
 
         // hp: hits the hero can land before it breaks apart (驱散, owner 11-23: "I can't fight the ghosts")
         public const int MonsterHp = 3, DispelKnockPx = 72;
+        // 11-29 review (E-02): driving off a fog spirit gave nothing, so running to the airship was always the best move.
+        // Each one dispelled now drops a mist crystal half the time, else 15 clovers (a full bag turns the crystal into clovers).
+        public const int DispelClover = 15;
+        public class DispelLoot { public string item; public int clover; }
+        public static DispelLoot DispelReward(GameState s, int n)
+        {
+            var rng = new Mulberry32((long)s.seed * 41 + (long)s.day * 977 + n * 13);
+            if (rng.Next() < .5 && Inventory.AddItem(s.inventory, "item_crystal", 1)) return new DispelLoot { item = "item_crystal" };
+            s.clover += DispelClover;
+            return new DispelLoot { clover = DispelClover };
+        }
         public class Monster { public double x, y; public bool stopped, retreating; public double nextAttack; public int hp = MonsterHp; public Monster With(double nx, double ny, bool st, bool re) => new Monster { x = nx, y = ny, stopped = st, retreating = re, nextAttack = nextAttack, hp = hp }; }
 
         // monsters walk toward the player, stop at the edge of any light, back out if inside one
