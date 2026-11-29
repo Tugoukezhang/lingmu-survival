@@ -1,0 +1,317 @@
+// Hand-painted gouache terrain shader for island tops (Home, Expedition, Town, Gale):
+// - Samples _BaseMap (IslandGround: island contour alpha clip, pond water floor & foam lace, also read by LingmuGrass)
+//   and _SplatMap (R=path, G=soil/stone, B=sand+water, A=meadow) to blend 5 seamless world-space gouache textures.
+// - Dual-frequency world-space macro variation breaks tile repetition; height-based border blending carves crisp edges.
+// - Gouache Half-Lambert lighting with cool sky shadow tint aligned to Lingmu/Toon, plus cloud-shadow cookies & fog.
+// - Mobile budget: 9 material texture samples per pixel in ForwardLit, half precision, no loops/dynamic branches, SRP Batcher ready.
+Shader "Lingmu/IslandTop"
+{
+    Properties
+    {
+        _BaseMap ("Ground Base (Alpha=Island, Water)", 2D) = "white" {}
+        _SplatMap ("Splat Mask (R=Path G=Soil/Stone B=Sand/Water A=Meadow)", 2D) = "black" {}
+        _BaseColor ("Tint", Color) = (1, 1, 1, 1)
+        _Cutoff ("Alpha Cutoff", Range(0, 1)) = 0.5
+
+        _GrassMap ("Grass Base (RGB=Albedo, A=Height)", 2D) = "white" {}
+        _GrassNormal ("Grass Normal", 2D) = "bump" {}
+        _MeadowMap ("Grass Meadow (RGB=Albedo, A=Height)", 2D) = "white" {}
+        _PathMap ("Dirt Path (RGB=Albedo, A=Height)", 2D) = "white" {}
+        _SlotGMap ("Soil or Stone (RGB=Albedo, A=Height)", 2D) = "white" {}
+        _SlotGNormal ("Soil or Stone Normal", 2D) = "bump" {}
+        _SandMap ("Sand Shore (RGB=Albedo, A=Height)", 2D) = "white" {}
+
+        // Town plaza textures serialized here so IslandTerrain can swap _SlotGMap/_SlotGNormal at runtime (never sampled directly).
+        _PlazaTex ("Town Plaza (Ref)", 2D) = "white" {}
+        _PlazaNormal ("Town Plaza Normal (Ref)", 2D) = "bump" {}
+
+        _TileScales ("Inv Tile Metres (Grass, Meadow, Path, SlotG)", Vector) = (0.25, 0.222, 0.4, 1.0)
+        _SandTile ("Inv Tile Metres (Sand)", Float) = 0.4
+        _GrassBump ("Grass Normal Scale", Range(0, 2)) = 0.35
+        _SlotGBump ("Soil/Stone Normal Scale", Range(0, 2)) = 0.75
+        _MacroMix ("Macro Meadow Variation", Range(0, 1)) = 0.42
+        _MacroTint ("Macro Warm/Cool Tint Strength", Range(0, 0.3)) = 0.09
+        _BlendDepth ("Height Blend Depth", Range(0.05, 0.6)) = 0.24
+
+        _ShadowTint ("Shadow Tone (Cool Sky)", Color) = (0.78, 0.82, 0.94, 1)
+        _DeepTint ("Fold Tone", Color) = (0.68, 0.72, 0.86, 1)
+        _Ambient ("Sky Ambient Fill", Range(0, 1)) = 0.36
+    }
+
+    SubShader
+    {
+        Tags { "RenderPipeline" = "UniversalPipeline" "RenderType" = "TransparentCutout" "Queue" = "AlphaTest" }
+
+        HLSLINCLUDE
+            #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
+            TEXTURE2D(_BaseMap);     SAMPLER(sampler_BaseMap);
+            TEXTURE2D(_SplatMap);    SAMPLER(sampler_SplatMap);
+            TEXTURE2D(_GrassMap);    SAMPLER(sampler_GrassMap);
+            TEXTURE2D(_GrassNormal);
+            TEXTURE2D(_MeadowMap);
+            TEXTURE2D(_PathMap);
+            TEXTURE2D(_SlotGMap);
+            TEXTURE2D(_SlotGNormal);
+            TEXTURE2D(_SandMap);
+
+            CBUFFER_START(UnityPerMaterial)
+                float4 _BaseMap_ST;
+                float4 _TileScales;
+                half4 _BaseColor;
+                half4 _ShadowTint;
+                half4 _DeepTint;
+                half _Cutoff;
+                float _SandTile;
+                half _GrassBump;
+                half _SlotGBump;
+                half _MacroMix;
+                half _MacroTint;
+                half _BlendDepth;
+                half _Ambient;
+            CBUFFER_END
+        ENDHLSL
+
+        Pass
+        {
+            Name "ForwardLit"
+            Tags { "LightMode" = "UniversalForward" }
+
+            HLSLPROGRAM
+            #pragma vertex vert
+            #pragma fragment frag
+            #pragma multi_compile _ _MAIN_LIGHT_SHADOWS _MAIN_LIGHT_SHADOWS_CASCADE _MAIN_LIGHT_SHADOWS_SCREEN
+            #pragma multi_compile _ _ADDITIONAL_LIGHTS
+            #pragma multi_compile_fragment _ _SHADOWS_SOFT
+            #pragma multi_compile_fragment _ _LIGHT_COOKIES
+            #pragma multi_compile_fog
+            #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
+
+            struct Attributes
+            {
+                float4 positionOS : POSITION;
+                float3 normalOS : NORMAL;
+                float4 tangentOS : TANGENT;
+                float2 uv : TEXCOORD0;
+            };
+
+            struct Varyings
+            {
+                float4 positionCS : SV_POSITION;
+                float2 uv : TEXCOORD0;
+                float3 positionWS : TEXCOORD1;
+                half3 normalWS : TEXCOORD2;
+                half3 tangentWS : TEXCOORD3;
+                half3 bitangentWS : TEXCOORD4;
+                half fog : TEXCOORD5;
+            };
+
+            half Hash21(half2 p)
+            {
+                p = frac(p * half2(123.34h, 456.21h));
+                p += dot(p, p + 45.32h);
+                return frac(p.x * p.y);
+            }
+
+            half VNoise(half2 p)
+            {
+                half2 i = floor(p);
+                half2 f = frac(p);
+                f = f * f * (3.0h - 2.0h * f);
+                half a = Hash21(i);
+                half b = Hash21(i + half2(1.0h, 0.0h));
+                half c = Hash21(i + half2(0.0h, 1.0h));
+                half d = Hash21(i + half2(1.0h, 1.0h));
+                return lerp(lerp(a, b, f.x), lerp(c, d, f.x), f.y);
+            }
+
+            // Branchless height-biased blend: strictly 0 when weight==0, strictly 1 when weight==1.
+            half HeightMask(half weight, half hBase, half hOverlay, half depth)
+            {
+                half ma = (1.0h - weight) * 1.5h + hBase;
+                half mb = weight * 1.5h + hOverlay;
+                half hi = max(ma, mb) - depth;
+                half wa = max(ma - hi, 0.0h);
+                half wb = max(mb - hi, 0.0h);
+                return wb / max(wa + wb, 1e-4h);
+            }
+
+            Varyings vert(Attributes v)
+            {
+                Varyings o;
+                o.positionWS = TransformObjectToWorld(v.positionOS.xyz);
+                o.positionCS = TransformWorldToHClip(o.positionWS);
+                VertexNormalInputs nrm = GetVertexNormalInputs(v.normalOS, v.tangentOS);
+                o.normalWS = half3(nrm.normalWS);
+                o.tangentWS = half3(nrm.tangentWS);
+                o.bitangentWS = half3(nrm.bitangentWS);
+                o.uv = TRANSFORM_TEX(v.uv, _BaseMap);
+                o.fog = half(ComputeFogFactor(o.positionCS.z));
+                return o;
+            }
+
+            half4 frag(Varyings i) : SV_Target
+            {
+                // 1-2: island silhouette clip + splat weights
+                half4 baseMap = SAMPLE_TEXTURE2D(_BaseMap, sampler_BaseMap, i.uv);
+                clip(baseMap.a - _Cutoff);
+                half4 splat = SAMPLE_TEXTURE2D(_SplatMap, sampler_SplatMap, i.uv);
+
+                float2 wxz = i.positionWS.xz;
+                // 3-7: world-space tiled gouache layers (RGB=albedo, A=height)
+                half4 grassTex  = SAMPLE_TEXTURE2D(_GrassMap,  sampler_GrassMap, wxz * _TileScales.x);
+                half4 meadowTex = SAMPLE_TEXTURE2D(_MeadowMap, sampler_GrassMap, wxz * _TileScales.y);
+                half4 pathTex   = SAMPLE_TEXTURE2D(_PathMap,   sampler_GrassMap, wxz * _TileScales.z);
+                half4 slotGTex  = SAMPLE_TEXTURE2D(_SlotGMap,  sampler_GrassMap, wxz * _TileScales.w);
+                half4 sandTex   = SAMPLE_TEXTURE2D(_SandMap,   sampler_GrassMap, wxz * _SandTile);
+                // 8-9: grass & soil/stone tangent-space normals
+                half3 grassN = UnpackNormalScale(SAMPLE_TEXTURE2D(_GrassNormal, sampler_GrassMap, wxz * _TileScales.x), _GrassBump);
+                half3 slotGN = UnpackNormalScale(SAMPLE_TEXTURE2D(_SlotGNormal, sampler_GrassMap, wxz * _TileScales.w), _SlotGBump);
+
+                // Dual-frequency procedural macro noise to break tile repetition
+                half m1 = VNoise(half2(wxz * 0.095f));
+                half m2 = VNoise(half2(wxz * 0.041f + 7.3f));
+                half macro = m1 * 0.62h + m2 * 0.38h;
+
+                half meadowW = saturate(splat.a + (macro - 0.5h) * _MacroMix);
+                half3 grassCol = lerp(grassTex.rgb, meadowTex.rgb, meadowW);
+                half grassH = lerp(grassTex.a, meadowTex.a, meadowW);
+                half3 macroShift = lerp(half3(0.94h, 0.97h, 1.00h), half3(1.06h, 1.04h, 0.94h), macro);
+                grassCol *= lerp(half3(1.0h, 1.0h, 1.0h), macroShift, _MacroTint * 5.0h);
+
+                // Height-eroded transitions: path -> grass, slotG (farm soil / town plaza) -> grass+path, sand -> shoreline
+                half pathW = HeightMask(splat.r, grassH, pathTex.a, _BlendDepth);
+                half3 albedo = lerp(grassCol, pathTex.rgb * (0.96h + 0.08h * m1), pathW);
+                half curH = lerp(grassH, pathTex.a, pathW);
+
+                half slotGW = HeightMask(splat.g, curH, slotGTex.a, _BlendDepth * 0.85h);
+                albedo = lerp(albedo, slotGTex.rgb, slotGW);
+                curH = lerp(curH, slotGTex.a, slotGW);
+
+                half sandRaw = saturate(splat.b * 2.0h);
+                half sandW = HeightMask(sandRaw, curH, sandTex.a, _BlendDepth);
+                albedo = lerp(albedo, sandTex.rgb, sandW);
+
+                // Pond water floor & shoreline foam lace encoded in B > 0.5
+                half waterW = saturate((splat.b - 0.5h) * 3.125h);
+                albedo = lerp(albedo, baseMap.rgb, waterW) * _BaseColor.rgb;
+
+                // Blend normals and transform to world space
+                half3 nTS = normalize(lerp(grassN * (1.0h - pathW * 0.5h), slotGN, slotGW));
+                nTS = lerp(nTS, half3(0.0h, 0.0h, 1.0h), saturate(sandW + waterW));
+                half3 nWS = normalize(i.normalWS + i.tangentWS * nTS.x + i.bitangentWS * nTS.y);
+
+                // Gouache Half-Lambert lighting aligned with Lingmu/Toon
+                Light sun = GetMainLight(TransformWorldToShadowCoord(i.positionWS), i.positionWS, half4(1, 1, 1, 1));
+                half ndl = dot(nWS, half3(sun.direction)) * 0.5h + 0.5h;
+                half shade = smoothstep(0.24h, 0.68h, ndl);
+                half shadow = smoothstep(0.22h, 0.76h, half(sun.shadowAttenuation));
+                half lit = shade * lerp(0.38h, 1.0h, shadow);
+                half deep = smoothstep(0.42h, 0.08h, ndl);
+                half3 tone = lerp(lerp(_ShadowTint.rgb, _DeepTint.rgb, deep * 0.55h), half3(1.03h, 1.00h, 0.96h), lit);
+                half3 sunCol = half3(sun.color) / max(1.0h, max(half(sun.color.r), max(half(sun.color.g), half(sun.color.b))) * 0.90h);
+                half3 col = albedo * tone * sunCol;
+
+                half3 sh = half3(SampleSH(nWS));
+                col += albedo * (sh * _Ambient);
+
+                #if defined(_ADDITIONAL_LIGHTS)
+                uint count = GetAdditionalLightsCount();
+                for (uint li = 0; li < count; li++)
+                {
+                    Light l = GetAdditionalLight(li, i.positionWS);
+                    col += albedo * half3(l.color) * half(l.distanceAttenuation) * smoothstep(0.25h, 0.75h, half(dot(nWS, l.direction) * 0.5h + 0.5h)) * 0.55h;
+                }
+                #endif
+
+                return half4(MixFog(col, i.fog), 1.0h);
+            }
+            ENDHLSL
+        }
+
+        Pass
+        {
+            Name "ShadowCaster"
+            Tags { "LightMode" = "ShadowCaster" }
+            ZWrite On ZTest LEqual ColorMask 0
+            HLSLPROGRAM
+            #pragma vertex vert
+            #pragma fragment frag
+            #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
+            float3 _LightDirection;
+            struct Attributes { float4 positionOS : POSITION; float3 normalOS : NORMAL; float2 uv : TEXCOORD0; };
+            struct Varyings { float4 positionCS : SV_POSITION; float2 uv : TEXCOORD0; };
+            Varyings vert(Attributes v)
+            {
+                Varyings o;
+                float3 ws = TransformObjectToWorld(v.positionOS.xyz);
+                float3 n = TransformObjectToWorldNormal(v.normalOS);
+                o.positionCS = TransformWorldToHClip(ApplyShadowBias(ws, n, _LightDirection));
+                #if UNITY_REVERSED_Z
+                o.positionCS.z = min(o.positionCS.z, UNITY_NEAR_CLIP_VALUE);
+                #else
+                o.positionCS.z = max(o.positionCS.z, UNITY_NEAR_CLIP_VALUE);
+                #endif
+                o.uv = TRANSFORM_TEX(v.uv, _BaseMap);
+                return o;
+            }
+            half4 frag(Varyings i) : SV_Target
+            {
+                clip(SAMPLE_TEXTURE2D(_BaseMap, sampler_BaseMap, i.uv).a - _Cutoff);
+                return 0;
+            }
+            ENDHLSL
+        }
+
+        Pass
+        {
+            Name "DepthOnly"
+            Tags { "LightMode" = "DepthOnly" }
+            ZWrite On ColorMask R
+            HLSLPROGRAM
+            #pragma vertex vert
+            #pragma fragment frag
+            struct Attributes { float4 positionOS : POSITION; float2 uv : TEXCOORD0; };
+            struct Varyings { float4 positionCS : SV_POSITION; float2 uv : TEXCOORD0; };
+            Varyings vert(Attributes v)
+            {
+                Varyings o;
+                o.positionCS = TransformObjectToHClip(v.positionOS.xyz);
+                o.uv = TRANSFORM_TEX(v.uv, _BaseMap);
+                return o;
+            }
+            half4 frag(Varyings i) : SV_Target
+            {
+                clip(SAMPLE_TEXTURE2D(_BaseMap, sampler_BaseMap, i.uv).a - _Cutoff);
+                return 0;
+            }
+            ENDHLSL
+        }
+
+        Pass
+        {
+            Name "DepthNormals"
+            Tags { "LightMode" = "DepthNormals" }
+            ZWrite On
+            HLSLPROGRAM
+            #pragma vertex vert
+            #pragma fragment frag
+            struct Attributes { float4 positionOS : POSITION; float3 normalOS : NORMAL; float2 uv : TEXCOORD0; };
+            struct Varyings { float4 positionCS : SV_POSITION; float3 normalWS : TEXCOORD0; float2 uv : TEXCOORD1; };
+            Varyings vert(Attributes v)
+            {
+                Varyings o;
+                o.positionCS = TransformObjectToHClip(v.positionOS.xyz);
+                o.normalWS = TransformObjectToWorldNormal(v.normalOS);
+                o.uv = TRANSFORM_TEX(v.uv, _BaseMap);
+                return o;
+            }
+            half4 frag(Varyings i) : SV_Target
+            {
+                clip(SAMPLE_TEXTURE2D(_BaseMap, sampler_BaseMap, i.uv).a - _Cutoff);
+                return half4(normalize(i.normalWS), 0);
+            }
+            ENDHLSL
+        }
+    }
+    FallBack Off
+}

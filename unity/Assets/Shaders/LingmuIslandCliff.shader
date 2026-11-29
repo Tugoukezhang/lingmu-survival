@@ -1,0 +1,264 @@
+// Hand-painted gouache floating-island cliff shader:
+// - Three height-stratified layers (no hardcoded full-strip repeat):
+//     1) Top overhanging grass & earth verge (_CliffVergeMap, world-aligned top rim)
+//     2) Mid layered warm sandstone (_CliffRockMap + _CliffRockNormal) with macro color variation
+//     3) Deep cool slate bedrock (_CliffBaseMap + _CliffBaseNormal) fading gently into cloud-sea haze at the keel
+// - Uses arc-length U & slope-distance V from IslandTerrain.CliffMesh to eliminate polar-angle stretching.
+// - Mobile budget: 5 material texture samples per pixel in ForwardLit, half precision, no loops/dynamic branches, SRP Batcher ready.
+Shader "Lingmu/IslandCliff"
+{
+    Properties
+    {
+        _CliffRockMap ("Cliff Rock (RGB=Albedo, A=Height)", 2D) = "white" {}
+        _CliffRockNormal ("Cliff Rock Normal", 2D) = "bump" {}
+        _CliffVergeMap ("Top Grass Verge (RGBA)", 2D) = "white" {}
+        _CliffBaseMap ("Island Base Stone (RGB=Albedo, A=Height)", 2D) = "white" {}
+        _CliffBaseNormal ("Island Base Stone Normal", 2D) = "bump" {}
+
+        _BaseColor ("Tint", Color) = (1, 1, 1, 1)
+        _RockTile ("Rock Tile Metres", Float) = 4.5
+        _BaseScale ("Base Stone UV Mult", Float) = 0.9
+        _VergeHeight ("Top Verge Drop (m)", Float) = 0.52
+        _VergeBump ("Verge Normal Blend", Range(0, 1)) = 0.25
+        _RockBump ("Rock Normal Scale", Range(0, 2)) = 0.85
+        _BaseBump ("Base Stone Normal Scale", Range(0, 2)) = 0.75
+
+        _BaseStartDepth ("Base Bedrock Start Depth (m)", Float) = 3.8
+        _BaseEndDepth ("Base Bedrock Full Depth (m)", Float) = 5.6
+        _HazeStartDepth ("Cloud Sea Haze Start (m)", Float) = 5.6
+        _HazeEndDepth ("Cloud Sea Haze End (m)", Float) = 7.5
+        _HazeColor ("Cloud Sea Haze Color", Color) = (0.72, 0.80, 0.89, 1)
+        _MacroTint ("Macro Rock Color Drift", Range(0, 0.3)) = 0.11
+
+        _ShadowTint ("Shadow Tone (Cool Sky)", Color) = (0.70, 0.72, 0.85, 1)
+        _DeepTint ("Fold Tone", Color) = (0.56, 0.58, 0.74, 1)
+        _Ambient ("Sky Ambient Fill", Range(0, 1)) = 0.22
+    }
+
+    SubShader
+    {
+        Tags { "RenderPipeline" = "UniversalPipeline" "RenderType" = "Opaque" "Queue" = "Geometry" }
+        Cull Off
+
+        HLSLINCLUDE
+            #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
+            TEXTURE2D(_CliffRockMap);    SAMPLER(sampler_CliffRockMap);
+            TEXTURE2D(_CliffRockNormal);
+            TEXTURE2D(_CliffVergeMap);   SAMPLER(sampler_CliffVergeMap);
+            TEXTURE2D(_CliffBaseMap);
+            TEXTURE2D(_CliffBaseNormal);
+
+            CBUFFER_START(UnityPerMaterial)
+                float4 _CliffRockMap_ST;
+                half4 _BaseColor;
+                half4 _HazeColor;
+                half4 _ShadowTint;
+                half4 _DeepTint;
+                float _RockTile;
+                float _BaseScale;
+                float _VergeHeight;
+                half _VergeBump;
+                half _RockBump;
+                half _BaseBump;
+                float _BaseStartDepth;
+                float _BaseEndDepth;
+                float _HazeStartDepth;
+                float _HazeEndDepth;
+                half _MacroTint;
+                half _Ambient;
+            CBUFFER_END
+        ENDHLSL
+
+        Pass
+        {
+            Name "ForwardLit"
+            Tags { "LightMode" = "UniversalForward" }
+
+            HLSLPROGRAM
+            #pragma vertex vert
+            #pragma fragment frag
+            #pragma multi_compile _ _MAIN_LIGHT_SHADOWS _MAIN_LIGHT_SHADOWS_CASCADE _MAIN_LIGHT_SHADOWS_SCREEN
+            #pragma multi_compile _ _ADDITIONAL_LIGHTS
+            #pragma multi_compile_fragment _ _SHADOWS_SOFT
+            #pragma multi_compile_fragment _ _LIGHT_COOKIES
+            #pragma multi_compile_fog
+            #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
+
+            struct Attributes
+            {
+                float4 positionOS : POSITION;
+                float3 normalOS : NORMAL;
+                float4 tangentOS : TANGENT;
+                float2 uv : TEXCOORD0;
+            };
+
+            struct Varyings
+            {
+                float4 positionCS : SV_POSITION;
+                float2 uv : TEXCOORD0;      // x: integer-wrapped perimeter U, y: slope distance in metres
+                float3 positionWS : TEXCOORD1;
+                half3 normalWS : TEXCOORD2;
+                half3 tangentWS : TEXCOORD3;
+                half3 bitangentWS : TEXCOORD4;
+                half fog : TEXCOORD5;
+            };
+
+            half Hash21(half2 p)
+            {
+                p = frac(p * half2(123.34h, 456.21h));
+                p += dot(p, p + 45.32h);
+                return frac(p.x * p.y);
+            }
+
+            half VNoise(half2 p)
+            {
+                half2 i = floor(p);
+                half2 f = frac(p);
+                f = f * f * (3.0h - 2.0h * f);
+                half a = Hash21(i);
+                half b = Hash21(i + half2(1.0h, 0.0h));
+                half c = Hash21(i + half2(0.0h, 1.0h));
+                half d = Hash21(i + half2(1.0h, 1.0h));
+                return lerp(lerp(a, b, f.x), lerp(c, d, f.x), f.y);
+            }
+
+            Varyings vert(Attributes v)
+            {
+                Varyings o;
+                o.positionWS = TransformObjectToWorld(v.positionOS.xyz);
+                o.positionCS = TransformWorldToHClip(o.positionWS);
+                VertexNormalInputs nrm = GetVertexNormalInputs(v.normalOS, v.tangentOS);
+                o.normalWS = half3(nrm.normalWS);
+                o.tangentWS = half3(nrm.tangentWS);
+                o.bitangentWS = half3(nrm.bitangentWS);
+                o.uv = v.uv;
+                o.fog = half(ComputeFogFactor(o.positionCS.z));
+                return o;
+            }
+
+            half4 frag(Varyings i) : SV_Target
+            {
+                float2 rockUV = float2(i.uv.x, -i.uv.y / max(_RockTile, 0.1f));
+                float2 baseUV = rockUV * _BaseScale;
+
+                // Macro noise in world space to break horizontal rock repetition & wave the strata boundary
+                half macro = VNoise(half2(i.positionWS.xz * 0.09h + i.positionWS.y * 0.07h));
+                half macro2 = VNoise(half2(i.positionWS.xz * 0.21h - 3.7h));
+                half vergeWave = (macro2 - 0.5h) * 0.14h;
+
+                float vergeV = saturate(1.0f - (i.uv.y + vergeWave) / max(_VergeHeight, 0.1f));
+                float2 vergeUV = float2(i.uv.x, vergeV);
+
+                // 5 texture samples total
+                half4 rockCol  = SAMPLE_TEXTURE2D(_CliffRockMap,  sampler_CliffRockMap, rockUV);
+                half3 rockN    = UnpackNormalScale(SAMPLE_TEXTURE2D(_CliffRockNormal, sampler_CliffRockMap, rockUV), _RockBump);
+                half4 vergeCol = SAMPLE_TEXTURE2D(_CliffVergeMap, sampler_CliffVergeMap, vergeUV);
+                half4 baseCol  = SAMPLE_TEXTURE2D(_CliffBaseMap,  sampler_CliffRockMap, baseUV);
+                half3 baseN    = UnpackNormalScale(SAMPLE_TEXTURE2D(_CliffBaseNormal, sampler_CliffRockMap, baseUV), _BaseBump);
+
+                // Mid sandstone -> deep slate bedrock stratification
+                float depth = -i.positionWS.y;
+                half rockToBase = smoothstep(_BaseStartDepth, _BaseEndDepth, half(depth) + (macro - 0.5h) * 0.85h);
+                half3 stoneRGB = lerp(rockCol.rgb, baseCol.rgb, rockToBase);
+                half3 stoneDrift = lerp(half3(0.93h, 0.91h, 0.96h), half3(1.07h, 1.03h, 0.94h), macro);
+                stoneRGB *= lerp(half3(1.0h, 1.0h, 1.0h), stoneDrift, _MacroTint * 5.0h);
+
+                // Top overhanging grass verge mask (vanishes cleanly below _VergeHeight)
+                half vergeMask = vergeCol.a * saturate(half((_VergeHeight - i.uv.y - vergeWave) * 5.0f));
+                half3 albedo = lerp(stoneRGB, vergeCol.rgb, vergeMask) * _BaseColor.rgb;
+
+                half3 nTS = normalize(lerp(lerp(rockN, baseN, rockToBase), half3(0.0h, 0.0h, 1.0h), vergeMask * (1.0h - _VergeBump)));
+                half3 nWS = normalize(i.normalWS + i.tangentWS * nTS.x + i.bitangentWS * nTS.y);
+
+                // Gouache Half-Lambert lighting aligned with Lingmu/Toon
+                Light sun = GetMainLight(TransformWorldToShadowCoord(i.positionWS), i.positionWS, half4(1, 1, 1, 1));
+                half ndl = dot(nWS, half3(sun.direction)) * 0.5h + 0.5h;
+                half shade = smoothstep(0.24h, 0.68h, ndl);
+                half shadow = smoothstep(0.22h, 0.76h, half(sun.shadowAttenuation));
+                half lit = shade * lerp(0.38h, 1.0h, shadow);
+                half deep = smoothstep(0.42h, 0.08h, ndl);
+                half3 tone = lerp(lerp(_ShadowTint.rgb, _DeepTint.rgb, deep * 0.6h), half3(1.03h, 1.00h, 0.96h), lit);
+                half3 sunCol = half3(sun.color) / max(1.0h, max(half(sun.color.r), max(half(sun.color.g), half(sun.color.b))) * 0.90h);
+                half3 col = albedo * tone * sunCol;
+
+                half3 sh = half3(SampleSH(nWS));
+                col += albedo * (sh * _Ambient);
+
+                #if defined(_ADDITIONAL_LIGHTS)
+                uint count = GetAdditionalLightsCount();
+                for (uint li = 0; li < count; li++)
+                {
+                    Light l = GetAdditionalLight(li, i.positionWS);
+                    col += albedo * half3(l.color) * half(l.distanceAttenuation) * smoothstep(0.25h, 0.75h, half(dot(nWS, l.direction) * 0.5h + 0.5h)) * 0.55h;
+                }
+                #endif
+
+                // Gentle cloud-sea aerial fade near island keel
+                half haze = smoothstep(_HazeStartDepth, _HazeEndDepth, half(depth));
+                col = lerp(col, _HazeColor.rgb, haze * 0.44h);
+                return half4(MixFog(col, i.fog), 1.0h);
+            }
+            ENDHLSL
+        }
+
+        Pass
+        {
+            Name "ShadowCaster"
+            Tags { "LightMode" = "ShadowCaster" }
+            ZWrite On ZTest LEqual ColorMask 0
+            HLSLPROGRAM
+            #pragma vertex vert
+            #pragma fragment frag
+            #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
+            float3 _LightDirection;
+            struct Attributes { float4 positionOS : POSITION; float3 normalOS : NORMAL; };
+            struct Varyings { float4 positionCS : SV_POSITION; };
+            Varyings vert(Attributes v)
+            {
+                Varyings o;
+                float3 ws = TransformObjectToWorld(v.positionOS.xyz);
+                float3 n = TransformObjectToWorldNormal(v.normalOS);
+                o.positionCS = TransformWorldToHClip(ApplyShadowBias(ws, n, _LightDirection));
+                #if UNITY_REVERSED_Z
+                o.positionCS.z = min(o.positionCS.z, UNITY_NEAR_CLIP_VALUE);
+                #else
+                o.positionCS.z = max(o.positionCS.z, UNITY_NEAR_CLIP_VALUE);
+                #endif
+                return o;
+            }
+            half4 frag(Varyings i) : SV_Target { return 0; }
+            ENDHLSL
+        }
+
+        Pass
+        {
+            Name "DepthOnly"
+            Tags { "LightMode" = "DepthOnly" }
+            ZWrite On ColorMask R
+            HLSLPROGRAM
+            #pragma vertex vert
+            #pragma fragment frag
+            struct Attributes { float4 positionOS : POSITION; };
+            struct Varyings { float4 positionCS : SV_POSITION; };
+            Varyings vert(Attributes v) { Varyings o; o.positionCS = TransformObjectToHClip(v.positionOS.xyz); return o; }
+            half4 frag(Varyings i) : SV_Target { return 0; }
+            ENDHLSL
+        }
+
+        Pass
+        {
+            Name "DepthNormals"
+            Tags { "LightMode" = "DepthNormals" }
+            ZWrite On
+            HLSLPROGRAM
+            #pragma vertex vert
+            #pragma fragment frag
+            struct Attributes { float4 positionOS : POSITION; float3 normalOS : NORMAL; };
+            struct Varyings { float4 positionCS : SV_POSITION; float3 normalWS : TEXCOORD0; };
+            Varyings vert(Attributes v) { Varyings o; o.positionCS = TransformObjectToHClip(v.positionOS.xyz); o.normalWS = TransformObjectToWorldNormal(v.normalOS); return o; }
+            half4 frag(Varyings i) : SV_Target { return half4(normalize(i.normalWS), 0); }
+            ENDHLSL
+        }
+    }
+    FallBack Off
+}

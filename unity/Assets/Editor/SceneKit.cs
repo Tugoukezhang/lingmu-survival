@@ -67,6 +67,8 @@ public static class SceneKit
     // ---------- shared materials (Resources/Materials): their shader variants are always in the build ----------
     public struct Shared { public Material sky; }
 
+    public static void UpdateSharedMaterials() => EnsureSharedMaterials();
+
     [MenuItem("Lingmu/Update Shared Materials")]
     public static Shared EnsureSharedMaterials()
     {
@@ -92,14 +94,52 @@ public static class SceneKit
             m.SetFloat("_SrcBlendAlpha", (float)BlendMode.One); m.SetFloat("_DstBlendAlpha", (float)BlendMode.OneMinusSrcAlpha);
             m.EnableKeyword("_SURFACE_TYPE_TRANSPARENT"); m.SetOverrideTag("RenderType", "Transparent"); m.renderQueue = 3000;
         }
-        var detail = Tex("Assets/Art/Ground/grass_detail.png"); var detailN = Tex("Assets/Art/Ground/grass_detail_n.png");
-        Make("IslandTop", lit, m =>
-        {
-            Cutout(m); m.SetFloat("_Smoothness", 0.08f);
-            if (detail) { m.SetTexture("_DetailAlbedoMap", detail); m.SetFloat("_DetailAlbedoMapScale", 1f); m.EnableKeyword("_DETAIL_MULX2"); }
-            if (detailN) { m.SetTexture("_DetailNormalMap", detailN); m.SetFloat("_DetailNormalMapScale", 0.6f); }
-        });
-        Make("IslandCliff", lit, m => { m.SetFloat("_Smoothness", 0.05f); m.SetFloat("_Cull", (float)CullMode.Off); });
+        var topShader = Shader.Find("Lingmu/IslandTop");
+        if (topShader)
+            Make("IslandTop", topShader, m =>
+            {
+                Cutout(m);
+                m.SetTexture("_GrassMap", Tex("Assets/Art/Ground/grass_base.png"));
+                m.SetTexture("_GrassNormal", Tex("Assets/Art/Ground/grass_base_n.png"));
+                m.SetTexture("_MeadowMap", Tex("Assets/Art/Ground/grass_meadow.png"));
+                m.SetTexture("_PathMap", Tex("Assets/Art/Ground/dirt_path.png"));
+                m.SetTexture("_SlotGMap", Tex("Assets/Art/Farm/soil.png"));
+                m.SetTexture("_SlotGNormal", Tex("Assets/Art/Farm/soil_n.png"));
+                m.SetTexture("_SandMap", Tex("Assets/Art/Ground/sand_shore.png"));
+                m.SetTexture("_PlazaTex", Tex("Assets/Art/Ground/stone_plaza.png"));
+                m.SetTexture("_PlazaNormal", Tex("Assets/Art/Ground/stone_plaza_n.png"));
+                m.SetVector("_TileScales", new Vector4(0.25f, 1f / 4.5f, 0.4f, 0.45f));
+                m.SetFloat("_SandTile", 0.4f);
+                m.SetFloat("_GrassBump", 0.35f);
+                m.SetFloat("_SlotGBump", 0.75f);
+                m.SetFloat("_MacroMix", 0.42f);
+                m.SetFloat("_MacroTint", 0.09f);
+                m.SetFloat("_BlendDepth", 0.24f);
+            });
+        var cliffShader = Shader.Find("Lingmu/IslandCliff");
+        if (cliffShader)
+            Make("IslandCliff", cliffShader, m =>
+            {
+                m.SetTexture("_CliffRockMap", Tex("Assets/Resources/Terrain/cliff_rock.png"));
+                m.SetTexture("_CliffRockNormal", Tex("Assets/Resources/Terrain/cliff_rock_n.png"));
+                m.SetTexture("_CliffVergeMap", Tex("Assets/Resources/Terrain/cliff_grass_verge.png"));
+                m.SetTexture("_CliffBaseMap", Tex("Assets/Resources/Terrain/cliff_base_stone.png"));
+                m.SetTexture("_CliffBaseNormal", Tex("Assets/Resources/Terrain/cliff_base_stone_n.png"));
+                m.SetFloat("_RockTile", 4.5f);
+                m.SetFloat("_BaseScale", 0.9f);
+                m.SetFloat("_VergeHeight", 0.52f);
+                m.SetFloat("_RockBump", 0.85f);
+                m.SetFloat("_BaseBump", 0.75f);
+                m.SetFloat("_BaseStartDepth", 3.8f);
+                m.SetFloat("_BaseEndDepth", 5.6f);
+                m.SetFloat("_HazeStartDepth", 5.6f);
+                m.SetFloat("_HazeEndDepth", 7.5f);
+                m.SetColor("_HazeColor", new Color(0.72f, 0.80f, 0.89f, 1f));
+                m.SetFloat("_MacroTint", 0.11f);
+                m.SetColor("_ShadowTint", new Color(0.70f, 0.72f, 0.85f, 1f));
+                m.SetColor("_DeepTint", new Color(0.56f, 0.58f, 0.74f, 1f));
+                m.SetFloat("_Ambient", 0.22f);
+            });
         var seaTex = Tex("Assets/Art/Sky/cloud_sea.png");
         Make("CloudSea", unlit, m => { if (seaTex) m.SetTexture("_BaseMap", seaTex); m.SetTextureScale("_BaseMap", new Vector2(9, 9)); m.SetColor("_BaseColor", new Color(0.97f, 0.98f, 1f)); });
         var layerTex = Tex("Assets/Art/Sky/cloud_layer.png");     // separate puffs a little above the sea (tools/art/make_clouds.py)
@@ -150,8 +190,8 @@ public static class SceneKit
             Grass("CropEar", "Assets/Art/Farm/wheat_ear.png", 0.4f, 0.85f, 0.05f);
         }
         var soil = Tex("Assets/Art/Farm/soil.png"); var soilN = Tex("Assets/Art/Farm/soil_n.png");
-        Make("SoilDry", lit, m => { if (soil) m.SetTexture("_BaseMap", soil); if (soilN) { m.SetTexture("_BumpMap", soilN); m.SetFloat("_BumpScale", 1f); m.EnableKeyword("_NORMALMAP"); } m.SetFloat("_Smoothness", 0.05f); m.SetColor("_BaseColor", Color.white); });
-        Make("SoilWet", lit, m => { if (soil) m.SetTexture("_BaseMap", soil); if (soilN) { m.SetTexture("_BumpMap", soilN); m.SetFloat("_BumpScale", 0.7f); m.EnableKeyword("_NORMALMAP"); } m.SetFloat("_Smoothness", 0.42f); m.SetColor("_BaseColor", new Color(0.58f, 0.52f, 0.5f)); });
+        Make("SoilDry", lit, m => { if (soil) m.SetTexture("_BaseMap", soil); if (soilN) { m.SetTexture("_BumpMap", soilN); m.SetFloat("_BumpScale", 0.85f); m.EnableKeyword("_NORMALMAP"); } m.SetFloat("_Smoothness", 0.06f); m.SetColor("_BaseColor", Color.white); });
+        Make("SoilWet", lit, m => { if (soil) m.SetTexture("_BaseMap", soil); if (soilN) { m.SetTexture("_BumpMap", soilN); m.SetFloat("_BumpScale", 0.65f); m.EnableKeyword("_NORMALMAP"); } m.SetFloat("_Smoothness", 0.24f); m.SetColor("_BaseColor", new Color(0.72f, 0.66f, 0.62f)); });
         Make("Produce", lit, m => { m.SetFloat("_Smoothness", 0.35f); m.SetColor("_BaseColor", Color.white); m.enableInstancing = true; });
         var stoneTex = Tex("Assets/Art/Stone/stone.png"); var stoneN = Tex("Assets/Art/Stone/stone_n.png");     // StoneKit rocks (tools/art/make_stone.py)
         Make("Stone", lit, m => { if (stoneTex) m.SetTexture("_BaseMap", stoneTex); if (stoneN) { m.SetTexture("_BumpMap", stoneN); m.SetFloat("_BumpScale", 1.2f); m.EnableKeyword("_NORMALMAP"); } m.SetFloat("_Smoothness", 0.12f); m.SetColor("_BaseColor", Color.white); m.enableInstancing = true; });
