@@ -171,7 +171,7 @@ namespace Lingmu.UI
             KitClick(minusBtn, () => { mapZoom = Mathf.Clamp(mapZoom - .20f, .85f, 1.65f); Fill("map"); });
 
             var topPill = Panel(scr, "map heading", Color.white, DarkGlass, false).TopL(32, 24, 290, 54);
-            Single(Label(topPill, "地图 · " + title, FsBody, Milk, true)).Pad(16, 0, 16, 0);
+            Single(Label(topPill, "地图 · " + title, FsBody, WoodDark, true)).Pad(16, 0, 16, 0);
             CloseButton(scr, Close, 92).TopR(20, 12, 92, 92);
             poppedFor = openPanel;
         }

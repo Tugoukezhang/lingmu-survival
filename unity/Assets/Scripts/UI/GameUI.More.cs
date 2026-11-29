@@ -34,19 +34,31 @@ namespace Lingmu.UI
             {
                 for (int i = 0; i < options.Length; i++)
                 {
-                    int k = i;
-                    var bt = Button(row, options[i], i == current ? Picked : Cream, WoodDark, FsSub, () => { pick(k); Fill("settings"); });
+                    int k = i; bool sel = i == current;
+                    var spr = sel ? (Kit5("btn_primary") ?? BtnYellow) : (Kit5("slot_oat") ?? FlatRound);
+                    var bt = Button(row, options[i], Color.white, sel ? WoodDark : Muted, FsSub, () => { pick(k); Fill("settings"); }, spr);
+                    bt.GetComponentInChildren<TextMeshProUGUI>().color = sel ? WoodDark : Muted;
                     ((RectTransform)bt.transform).Place(new Vector2(1, 0.5f), new Vector2(1, 0.5f), new Vector2(-20 - (options.Length - 1 - i) * 232, 0), new Vector2(220, TouchMin));
                 }
             }
             void Volume(RectTransform row, float value, System.Action<float> set)
             {
-                var bar = MakeBar(row, "volume", Grass); bar.root.Place(new Vector2(1, 0.5f), new Vector2(1, 0.5f), new Vector2(-130, 0), new Vector2(330, 40));
-                SetBar(bar, value, Mathf.RoundToInt(value * 100) + "%");
-                var minus = Button(row, "−", Cream, WoodDark, 44, () => { set(Mathf.Max(0, Mathf.Round(value * 10 - 1) / 10)); Fill("settings"); }, Circle);
-                ((RectTransform)minus.transform).Place(new Vector2(1, 0.5f), new Vector2(1, 0.5f), new Vector2(-474, 0), new Vector2(TouchMin, TouchMin));
-                var plus = Button(row, "+", Cream, WoodDark, 44, () => { set(Mathf.Min(1, Mathf.Round(value * 10 + 1) / 10)); Fill("settings"); }, Circle);
-                ((RectTransform)plus.transform).Place(new Vector2(1, 0.5f), new Vector2(1, 0.5f), new Vector2(-20, 0), new Vector2(TouchMin, TouchMin));
+                var track = Panel(row, "slider", Color.white, Kit5("slider_track") ?? BarTrack, true).rectTransform;
+                track.Place(new Vector2(1, 0.5f), new Vector2(1, 0.5f), new Vector2(-128, 0), new Vector2(360, 26));
+                var fillArea = Rect("fill area", track).Fill(3);
+                var fillImg = Panel(fillArea, "fill", Grass, BarFill, false); fillImg.rectTransform.Fill();
+                var handleArea = Rect("handle area", track).Fill();
+                var knobImg = Panel(handleArea, "knob", Color.white, Kit5("slider_knob_cloud") ?? Kit5("slider_knob") ?? FlatCircle, false);
+                knobImg.rectTransform.sizeDelta = new Vector2(54, 46);
+                var sl = track.gameObject.AddComponent<Slider>();
+                sl.fillRect = fillImg.rectTransform; sl.handleRect = knobImg.rectTransform; sl.targetGraphic = knobImg;
+                sl.minValue = 0f; sl.maxValue = 1f; sl.value = value;
+                var pct = Single(Label(row, Mathf.RoundToInt(value * 100) + "%", FsSub, WoodDark, true, TextAlignmentOptions.Right));
+                pct.rectTransform.Place(new Vector2(1, 0.5f), new Vector2(1, 0.5f), new Vector2(-24, 0), new Vector2(90, 44));
+                sl.onValueChanged.AddListener(v => { float q = Mathf.Round(v * 20f) / 20f; pct.text = Mathf.RoundToInt(q * 100) + "%"; set(q); });
+                var minus = Button(row, "−", Cream, WoodDark, 40, () => { set(Mathf.Max(0, Mathf.Round(value * 10 - 1) / 10)); Fill("settings"); }, Kit5("btn_minus") ?? Circle);
+                ((RectTransform)minus.transform).Place(new Vector2(1, 0.5f), new Vector2(1, 0.5f), new Vector2(-504, 0), new Vector2(TouchMin, TouchMin));
+                minus.GetComponentInChildren<TextMeshProUGUI>().enabled = !Kit5("btn_minus");
             }
             Choice(Row("字号"), new[] { "标准", "大" }, Prefs.LargeText ? 1 : 0, k => { Prefs.LargeText = k == 1; ApplyTextScale(transform); });
             Choice(Row("画质"), new[] { "流畅", "精美" }, Prefs.Quality, k => Prefs.Quality = k);
@@ -59,7 +71,7 @@ namespace Lingmu.UI
             if (guideLeft)
             {
                 bool off = Guide.State(s).off;
-                var g = Button(b, off ? "打开新手目标" : "关闭新手目标", Grass, Color.white, FsBody, () => { Guide.SetOff(s, !off); session.Save(); RefreshHud(); Fill("settings"); });
+                var g = Button(b, off ? "打开新手目标" : "关闭新手目标", Cream, WoodDark, FsBody, () => { Guide.SetOff(s, !off); session.Save(); RefreshHud(); Fill("settings"); });
                 ((RectTransform)g.transform).Place(new Vector2(0.5f, 0), new Vector2(1, 0), new Vector2(-14, 40), new Vector2(340, 96));
             }
             var title = Button(b, "回到标题页", Yellow, WoodDark, FsBody, () => { session.ReturnToTitle(); Close(); });

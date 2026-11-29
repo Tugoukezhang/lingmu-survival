@@ -1,0 +1,506 @@
+{
+  "panel_big": {
+    "border": [
+      56,
+      56,
+      56,
+      56
+    ]
+  },
+  "panel_big_cloud": {
+    "border": [
+      255,
+      56,
+      56,
+      108
+    ]
+  },
+  "panel_card": {
+    "border": [
+      42,
+      42,
+      42,
+      42
+    ]
+  },
+  "panel_card_dashed": {
+    "border": [
+      48,
+      48,
+      48,
+      48
+    ]
+  },
+  "btn_primary": {
+    "border": [
+      49,
+      32,
+      49,
+      32
+    ]
+  },
+  "btn_primary_pressed": {
+    "border": [
+      47,
+      31,
+      47,
+      31
+    ]
+  },
+  "btn_primary_disabled": {
+    "border": [
+      47,
+      31,
+      47,
+      31
+    ]
+  },
+  "btn_primary_selected": {
+    "border": [
+      60,
+      39,
+      60,
+      39
+    ]
+  },
+  "btn_positive": {
+    "border": [
+      49,
+      32,
+      49,
+      32
+    ]
+  },
+  "btn_positive_pressed": {
+    "border": [
+      48,
+      31,
+      48,
+      31
+    ]
+  },
+  "btn_positive_disabled": {
+    "border": [
+      47,
+      31,
+      47,
+      31
+    ]
+  },
+  "btn_positive_selected": {
+    "border": [
+      60,
+      39,
+      60,
+      39
+    ]
+  },
+  "btn_secondary": {
+    "border": [
+      49,
+      32,
+      49,
+      32
+    ]
+  },
+  "btn_secondary_pressed": {
+    "border": [
+      48,
+      31,
+      48,
+      31
+    ]
+  },
+  "btn_secondary_disabled": {
+    "border": [
+      47,
+      31,
+      47,
+      31
+    ]
+  },
+  "btn_secondary_selected": {
+    "border": [
+      60,
+      39,
+      60,
+      39
+    ]
+  },
+  "btn_danger": {
+    "border": [
+      49,
+      32,
+      49,
+      32
+    ]
+  },
+  "btn_danger_pressed": {
+    "border": [
+      48,
+      31,
+      48,
+      31
+    ]
+  },
+  "btn_danger_disabled": {
+    "border": [
+      48,
+      31,
+      48,
+      31
+    ]
+  },
+  "btn_danger_selected": {
+    "border": [
+      60,
+      39,
+      60,
+      39
+    ]
+  },
+  "tab_on_green": {
+    "border": [
+      46,
+      26,
+      46,
+      42
+    ]
+  },
+  "tab_on_yellow": {
+    "border": [
+      46,
+      26,
+      46,
+      42
+    ]
+  },
+  "tab_on_blue": {
+    "border": [
+      46,
+      26,
+      46,
+      42
+    ]
+  },
+  "tab_on_coral": {
+    "border": [
+      46,
+      26,
+      46,
+      42
+    ]
+  },
+  "tab_on_purple": {
+    "border": [
+      46,
+      26,
+      46,
+      42
+    ]
+  },
+  "tab_off": {
+    "border": [
+      42,
+      14,
+      42,
+      42
+    ]
+  },
+  "tab_off_green": {
+    "border": [
+      42,
+      14,
+      42,
+      42
+    ]
+  },
+  "tab_off_yellow": {
+    "border": [
+      42,
+      14,
+      42,
+      42
+    ]
+  },
+  "tab_off_blue": {
+    "border": [
+      42,
+      14,
+      42,
+      42
+    ]
+  },
+  "tab_off_coral": {
+    "border": [
+      42,
+      14,
+      42,
+      42
+    ]
+  },
+  "tab_off_purple": {
+    "border": [
+      42,
+      14,
+      42,
+      42
+    ]
+  },
+  "pill_green": {
+    "border": [
+      44,
+      44,
+      44,
+      44
+    ]
+  },
+  "pill_yellow": {
+    "border": [
+      44,
+      44,
+      44,
+      44
+    ]
+  },
+  "pill_blue": {
+    "border": [
+      44,
+      44,
+      44,
+      44
+    ]
+  },
+  "pill_coral": {
+    "border": [
+      44,
+      44,
+      44,
+      44
+    ]
+  },
+  "pill_purple": {
+    "border": [
+      44,
+      44,
+      44,
+      44
+    ]
+  },
+  "sidetab_on": {
+    "border": [
+      82,
+      32,
+      82,
+      32
+    ]
+  },
+  "sidetab_off": {
+    "border": [
+      82,
+      32,
+      82,
+      32
+    ]
+  },
+  "sidetab_disabled": {
+    "border": [
+      83,
+      32,
+      83,
+      32
+    ]
+  },
+  "slot_empty": {
+    "border": [
+      48,
+      48,
+      48,
+      48
+    ]
+  },
+  "slot_oat": {
+    "border": [
+      48,
+      48,
+      48,
+      48
+    ]
+  },
+  "slot_filled": {
+    "border": [
+      48,
+      48,
+      48,
+      48
+    ]
+  },
+  "slot_selected": {
+    "border": [
+      48,
+      48,
+      92,
+      92
+    ]
+  },
+  "slot_disabled": {
+    "border": [
+      48,
+      48,
+      48,
+      48
+    ]
+  },
+  "slot_green": {
+    "border": [
+      48,
+      48,
+      48,
+      48
+    ]
+  },
+  "slot_blue": {
+    "border": [
+      48,
+      48,
+      48,
+      48
+    ]
+  },
+  "slot_coral": {
+    "border": [
+      48,
+      48,
+      48,
+      48
+    ]
+  },
+  "slot_purple": {
+    "border": [
+      48,
+      48,
+      48,
+      48
+    ]
+  },
+  "bar_track": {
+    "border": [
+      48,
+      20,
+      48,
+      20
+    ]
+  },
+  "bar_fill_white": {
+    "border": [
+      38,
+      14,
+      38,
+      14
+    ]
+  },
+  "bar_fill_green": {
+    "border": [
+      48,
+      20,
+      48,
+      20
+    ]
+  },
+  "slider_track": {
+    "border": [
+      24,
+      10,
+      24,
+      10
+    ]
+  },
+  "dialog": {
+    "border": [
+      68,
+      68,
+      68,
+      68
+    ]
+  },
+  "nameplate": {
+    "border": [
+      90,
+      28,
+      90,
+      28
+    ]
+  },
+  "toast": {
+    "border": [
+      130,
+      32,
+      60,
+      32
+    ]
+  },
+  "nameplate_cream": {
+    "border": [
+      90,
+      28,
+      90,
+      28
+    ]
+  },
+  "toast_green": {
+    "border": [
+      130,
+      32,
+      60,
+      32
+    ]
+  },
+  "tag_cream": {
+    "border": [
+      40,
+      22,
+      40,
+      22
+    ]
+  },
+  "tag_green": {
+    "border": [
+      40,
+      22,
+      40,
+      22
+    ]
+  },
+  "tag_blue": {
+    "border": [
+      40,
+      22,
+      40,
+      22
+    ]
+  },
+  "tag_coral": {
+    "border": [
+      40,
+      22,
+      40,
+      22
+    ]
+  },
+  "tag": {
+    "border": [
+      40,
+      22,
+      40,
+      22
+    ]
+  },
+  "deco_spine": {
+    "border": [
+      140,
+      32,
+      48,
+      32
+    ]
+  }
+}

@@ -122,41 +122,41 @@ namespace Lingmu.UI
             var north = Panel(miniRoot, "north", WoodDark, FlatCircle, false).Dock(.5f, 1, .5f, .5f, 0, -3, 27, 27);
             var nl = Label(north, "N", FsMin, Cream, true); nl.enableAutoSizing = true; nl.fontSizeMin = 16; nl.fontSizeMax = 20; nl.rectTransform.Fill();
 
-            var status = Panel(hudRoot, "status", Color.white, DarkGlass, true).TopL(204, 24, 344, 90);
+            var status = Panel(hudRoot, "status", Color.white, DarkGlass, true).TopL(204, 24, 344, 96);
             statusRt = status;
             status.gameObject.AddComponent<Button>().onClick.AddListener(() => { peekUntil = Time.unscaledTime + 3; UpdateBarLabels(); });
-            phaseIcon = KitImage(status, "sun", 30); phaseIcon.TopL(14, 11, 30, 30);
-            clockText = Label(status, "", 30, Milk, true, TextAlignmentOptions.Left); clockText.TopL(50, 2, 96, 48);
-            dayText = Single(Label(status, "", FsMin, Milk, true)); dayText.TopL(146, 2, 114, 48);
-            Panel(status, "rule", new Color(1, 1, 1, .30f), FlatSmall, false).TopL(264, 15, 1.5f, 20);
-            phaseText = Single(Label(status, "", FsMin, Milk)); phaseText.TopL(268, 2, 68, 48);
-            Panel(status, "row rule", new Color(1, 1, 1, .12f), FlatSmall, false).TopL(14, 50, 316, 1);
-            KitImage(status, "heart", 24).TopL(14, 57, 24, 24);
-            hpBar = MakeBar(status, "hp", Red); hpBar.root.TopL(44, 63, 116, 12);
-            KitGlyph(status, "food", Icon("item_berry")).TopL(174, 56, 26, 26);
-            hungerBar = MakeBar(status, "hunger", Orange); hungerBar.root.TopL(206, 63, 116, 12);
+            phaseIcon = KitImage(status, "sun", 30); phaseIcon.TopL(14, 10, 30, 30);
+            clockText = Label(status, "", 30, WoodDark, true, TextAlignmentOptions.Left); clockText.TopL(50, 2, 96, 46);
+            dayText = Single(Label(status, "", FsMin, Ink, true)); dayText.TopL(146, 2, 114, 46);
+            Panel(status, "rule", Rule, FlatSmall, false).TopL(264, 14, 1.5f, 20);
+            phaseText = Single(Label(status, "", FsMin, Muted, true)); phaseText.TopL(268, 2, 68, 46);
+            Panel(status, "row rule", Rule, FlatSmall, false).TopL(14, 48, 316, 1.5f);
+            KitImage(status, "heart", 26).TopL(14, 57, 26, 26);
+            hpBar = MakeBar(status, "hp", Red); hpBar.root.TopL(44, 60, 118, 20);
+            KitGlyph(status, "food", Icon("item_berry")).TopL(174, 56, 28, 28);
+            hungerBar = MakeBar(status, "hunger", Orange); hungerBar.root.TopL(206, 60, 118, 20);
             foreach (var bar in new[] { hpBar, hungerBar })
             {
-                var peek = Panel(bar.root, "reading", Hex("302c26", .86f), Capsule, false).Dock(.5f, 0, .5f, 1, 0, -6, 128, 38);
-                bar.value.rectTransform.SetParent(peek, false); bar.value.rectTransform.Fill(); bar.value.color = Milk;
+                var peek = Panel(bar.root, "reading", Color.white, DarkGlass, false).Dock(.5f, 0, .5f, 1, 0, -6, 128, 38);
+                bar.value.rectTransform.SetParent(peek, false); bar.value.rectTransform.Fill(); bar.value.color = WoodDark;
             }
 
             goalCard = Panel(hudRoot, "goal", Color.white, GoalWash, true).TopL(28, 197, 506, 64);
-            KitImage(goalCard, "quest_mark", 40).TopL(10, 12, 40, 40);
-            goalText = Label(goalCard, "", FsSub, Milk, true, TextAlignmentOptions.Left);
-            goalText.Pad(60, 2, 14, 2); goalText.lineSpacing = -8; goalText.overflowMode = TextOverflowModes.Ellipsis;
+            KitImage(goalCard, "quest_mark", 38).TopL(12, 13, 38, 38);
+            goalText = Label(goalCard, "", FsSub, WoodDark, true, TextAlignmentOptions.Left);
+            goalText.Pad(58, 2, 14, 2); goalText.lineSpacing = -8; goalText.overflowMode = TextOverflowModes.Ellipsis;
             // a guide line must never end in "…" (11-27 review): shrink a little and wrap to a second line first
             // (TMP's auto-size counts an ellipsis as "fits", so the overflow mode must be Overflow for it to shrink at all)
             goalText.overflowMode = TextOverflowModes.Overflow;
             goalText.textWrappingMode = TextWrappingModes.Normal; goalText.enableAutoSizing = true;
             goalText.fontSizeMax = FsSub; goalText.fontSizeMin = 22;
-            FineEdge(goalText);
 
             var tray = Rect("menu", hudRoot).TopR(22, 20, 564, 108);
             MenuCell(tray, "hud_map", "地图", () => Open("map"), 0);
             MenuCell(tray, "hud_quest", "任务", () => Open("daily"), 1);
             var pets = MenuCell(tray, "hud_pets", "伙伴", () => OpenParty("care"), 2);
-            partyDot = Panel(pets, "dot", Red, FlatCircle, false).TopR(9, 4, 16, 16).gameObject;
+            partyDot = Panel(pets, "dot", Color.white, Kit5("dot_red") ?? FlatCircle, false).TopR(8, 3, 20, 20).gameObject;
+            if (!Kit5("dot_red")) partyDot.GetComponent<Image>().color = Red;
             UiMotion.Pulse(partyDot.transform, .08f, 1.1f);
             MenuCell(tray, "hud_craft", "制作", () => Open("craft"), 3);
             bagCell = MenuCell(tray, "hud_bag", "背包", () => Open("bag"), 4);
@@ -167,31 +167,29 @@ namespace Lingmu.UI
             }, 5);
             var clover = Panel(hudRoot, "clover", Color.white, DarkGlass, false).TopR(28, 134, 168, 46);
             cloverIcon = Clover(clover, 32).TopL(13, 7, 32, 32);
-            cloverText = Single(Label(clover, "", FsSub, Milk, true, TextAlignmentOptions.Right)); cloverText.Pad(50, 0, 18, 0);
-            moreTray = Panel(hudRoot, "more", Hex("3a3d32", .83f), FlatRound).TopR(24, 135, 188, 114);
+            cloverText = Single(Label(clover, "", FsSub, WoodDark, true, TextAlignmentOptions.Right)); cloverText.Pad(50, 0, 18, 0);
+            moreTray = Panel(hudRoot, "more", Color.white, SubCardSprite).TopR(24, 136, 196, 118);
             MenuCell(moreTray, "hud_dex", "图鉴", () => Open("dex"), 0);
             MenuCell(moreTray, "hud_settings", "设置", () => Open("settings"), 1);
             moreTray.gameObject.SetActive(false);
 
             joyRest = new Vector2(224, 205);
-            joyBaseImg = Panel(hudRoot, "joystick", new Color(1, 1, 1, .05f), Circle, false);
+            joyBaseImg = Panel(hudRoot, "joystick", Hex("faf5ea", .28f), Circle, false);
             joyBase = joyBaseImg.Dock(0, 0, .5f, .5f, joyRest.x, joyRest.y, 232, 232);
-            joyRing = joyBase.gameObject.AddComponent<Outline>(); joyRing.effectDistance = new Vector2(1, -1);
-            joyKnob = Panel(joyBase, "knob", Milk, FlatCircle, false).Middle(0, 0, 78, 78);
+            joyRing = joyBase.gameObject.AddComponent<Outline>(); joyRing.effectDistance = new Vector2(2, -2); joyRing.effectColor = Hex("6b4e3d", .45f);
+            joyKnob = Panel(joyBase, "knob", Color.white, Kit5("circle_cream") ?? FlatCircle, false).Middle(0, 0, 82, 82);
             joyKnobGroup = joyKnob.gameObject.AddComponent<CanvasGroup>();
-            joyKnobGroup.alpha = .2f;
+            joyKnobGroup.alpha = .55f;
 
-            actionBtn = Button(hudRoot, "互动", HudGlass, Ink, FsBody, DoAction, FlatCircle);
+            actionBtn = Button(hudRoot, "互动", Color.white, WoodDark, FsBody, DoAction, Kit5("circle_cream") ?? FlatCircle);
             actionBtn.Dock(1, 0, .5f, .5f, -150, 145, 162, 162);
-            Panel(actionBtn.transform, "face", Hex("fbf6ea", .9f), FlatCircle, false).rectTransform.Fill(7).SetAsFirstSibling();
             actionText = actionBtn.GetComponentInChildren<TextMeshProUGUI>();
             actionIcon = KitImage(actionBtn.transform, "act_pick", 68); actionIcon.Middle(0, 18, 68, 68);
 
             spotChip = Panel(hudRoot, "spot", Color.white, DarkGlass, false).LowR(60, 246, 154, 46);
-            var spotDisc = Panel(spotChip, "disc", Color.white, HudFrost, false).TopL(5, 5, 36, 36);
-            spotIcon = KitImage(spotDisc, "act_pick", 25); spotIcon.Middle(0, 0, 25, 25);
-            spotText = Single(Label(spotChip, "", FsMin, Milk, true, TextAlignmentOptions.Left)); spotText.Pad(47, 0, 12, 0);
-            FineEdge(spotText);
+            var spotDisc = Panel(spotChip, "disc", Color.white, Kit5("circle_cream") ?? HudFrost, false).TopL(5, 5, 36, 36);
+            spotIcon = KitImage(spotDisc, "act_pick", 24); spotIcon.Middle(0, 0, 24, 24);
+            spotText = Single(Label(spotChip, "", FsMin, WoodDark, true, TextAlignmentOptions.Left)); spotText.Pad(47, 0, 12, 0);
             spotChip.SetAsFirstSibling(); spotChip.gameObject.SetActive(false);
 
             modal = Rect("modal", transform).Fill();
@@ -245,10 +243,10 @@ namespace Lingmu.UI
             {
                 float lift = spot.kind switch
                 {
-                    "airship" or "dock" => 1.32f,
-                    "tent" or "npc" => 1.12f,
-                    "home" or "bridge" or "north" or "door" => .82f,
-                    _ => .74f
+                    "airship" or "dock" => 1.72f,
+                    "tent" or "npc" => 1.52f,
+                    "home" or "bridge" or "north" or "door" => 1.24f,
+                    _ => 1.12f
                 };
                 var vp = cam.WorldToViewportPoint(spot.pos + Vector3.up * lift);
                 if (vp.z >= cam.nearClipPlane && vp.z <= cam.farClipPlane && vp.x >= .04f && vp.x <= .96f && vp.y >= .05f && vp.y <= .92f)
@@ -306,9 +304,9 @@ namespace Lingmu.UI
             }
             else joyBase.anchoredPosition = joyRest;
             joyKnob.anchoredPosition = stick * JoyRadius; PlayerMover.Stick = stick;
-            joyKnobGroup.alpha = active ? .84f : .20f;
-            joyBaseImg.color = new Color(1, 1, 1, active ? .24f : .05f);
-            joyRing.effectColor = new Color(1, 1, 1, active ? .5f : .12f);
+            joyKnobGroup.alpha = active ? .92f : .55f;
+            joyBaseImg.color = new Color(1f, .98f, .94f, active ? .44f : .26f);
+            joyRing.effectColor = Hex("6b4e3d", active ? .72f : .45f);
         }
 
         void RenderMinimap()
@@ -395,10 +393,10 @@ namespace Lingmu.UI
             var hit = Panel(tray, "button " + caption, Color.clear, FlatSmall);
             var cell = hit.TopL(i * 94, 2, 94, 108);
             KitClick(hit, act);
-            var disc = Panel(cell, "disc", Color.white, HudFrost, false).Dock(.5f, 1, .5f, 1, 0, -1, 68, 68);
+            var disc = Panel(cell, "disc", Color.white, Kit5("circle_cream") ?? HudFrost, false).Dock(.5f, 1, .5f, 1, 0, -1, 68, 68);
             KitImage(disc, icon, 44).Middle(0, 0, 44, 44);
-            var pill = Panel(cell, "tag", Hex("2a3126", .56f), Capsule, false).Dock(.5f, 0, .5f, 0, 0, 2, 78, 30);
-            var c = Single(Label(pill, caption, 24, Milk, true)); c.Pad(4, 0, 4, 0); FineEdge(c);
+            var pill = Panel(cell, "tag", Color.white, Kit5("tag") ?? DarkGlass, false).Dock(.5f, 0, .5f, 0, 0, 2, 78, 30);
+            var c = Single(Label(pill, caption, 24, WoodDark, true)); c.Pad(4, 0, 4, 0);
             return cell;
         }
         void ShowSpot(string label)
@@ -420,6 +418,8 @@ namespace Lingmu.UI
         {
             if (shownVerb == verb) return;
             shownVerb = verb; actionText.text = verb;
+            bool idle = verb == "等待" || spot == null;
+            actionBtn.image.color = idle ? new Color(1, 1, 1, .62f) : Color.white;
             var s = Kit(ActionIcon(verb)); actionIcon.sprite = s; actionIcon.enabled = s;
             spotIcon.sprite = s ? s : Kit("quest_mark"); spotIcon.enabled = spotIcon.sprite;
             actionText.Pad(12, s ? 16 : 8, 12, s ? 97 : 8);
@@ -448,12 +448,13 @@ namespace Lingmu.UI
             while (toasts.Count >= 1) RemoveToast(0);
             text = text.Replace('\r', ' ').Replace('\n', ' ').Trim();
             toastRoot.SetAsLastSibling();
-            var r = Panel(toastRoot, "toast", Hex("2a241e", .84f), Capsule, false).rectTransform;
-            var t = Single(Label(r, text, 26, Milk)); t.richText = false; t.alignment = TextAlignmentOptions.Left;
-            t.Pad(40, 0, 20, 0);
-            float w = Mathf.Clamp(t.GetPreferredValues(text).x + 64, 100, Mathf.Max(100, Mathf.Min(650, safe.rect.width - 40)));
-            r.Dock(.5f, 1, .5f, 1, 0, -toasts.Count * 56 - 6, w, 48);
-            Panel(r, "dot", Yellow, FlatCircle, false).Dock(0, .5f, .5f, .5f, 22, 0, 9, 9);
+            var toastSpr = Kit5("toast");
+            var r = Panel(toastRoot, "toast", toastSpr ? Color.white : Cream, toastSpr ?? DarkGlass, false).rectTransform;
+            var t = Single(Label(r, text, 26, WoodDark, true)); t.richText = false; t.alignment = TextAlignmentOptions.Left;
+            t.Pad(toastSpr ? 76 : 40, 0, 26, 0);
+            float w = Mathf.Clamp(t.GetPreferredValues(text).x + (toastSpr ? 110 : 68), 140, Mathf.Max(140, Mathf.Min(680, safe.rect.width - 40)));
+            r.Dock(.5f, 1, .5f, 1, 0, -toasts.Count * 56 - 6, w, 52);
+            if (!toastSpr) Panel(r, "dot", Yellow, FlatCircle, false).Dock(0, .5f, .5f, .5f, 22, 0, 10, 10);
             var g = r.gameObject.AddComponent<CanvasGroup>(); g.alpha = 0; g.interactable = g.blocksRaycasts = false;
             toasts.Add((r, g, Time.unscaledTime + ToastLife));
         }
@@ -523,8 +524,10 @@ namespace Lingmu.UI
         {
             RetireBox(); dim.color = new Color(.14f, .12f, .10f, .23f);
             box = Framed(modal, "panel").Middle(0, -6, size.x, size.y);
+            if (Kit5("deco_cloud_sprout") is Sprite sprout)
+                KitGlyph(box, "corner sprout", sprout).LowR(18, 14, 52, 54);
             KitHeading(box, title, size.x);
-            if (openPanel != "report") CloseButton(box, Close, 84).TopR(14, 4, 84, 84);
+            if (openPanel != "report") CloseButton(box, Close, 92).TopR(14, 6, 92, 92);
             if (poppedFor != openPanel) { UiMotion.PopIn(box); poppedFor = openPanel; }
             return box;
         }

@@ -20,7 +20,24 @@ public class LingmuModelImport : AssetPostprocessor
     // 8: round-2 quadruped pets P0* (Tripo quadruped rig + tools/blender/pet_motions.py clips): Generic
     // 9: cottage interior textures (Art/House) + crisp HD NPC portraits (Resources/UI/Portraits)
     // 10: characters carry "volume normals" in their tangents for the soft painterly shading (OnPostprocessModel, 11-28)
-    public override uint GetVersion() => 10;
+    // 11: Kit5 uncompressed 9-slice UI parts (slices.json) + crisp Kit/Icons sprites
+    public override uint GetVersion() => 11;
+
+    static System.Collections.Generic.Dictionary<string, Vector4> kit5Slices;
+    static System.Collections.Generic.Dictionary<string, Vector4> Kit5Slices()
+    {
+        if (kit5Slices != null) return kit5Slices;
+        kit5Slices = new System.Collections.Generic.Dictionary<string, Vector4>();
+        var p = "Assets/Resources/UI/Kit5/slices.json";
+        if (!System.IO.File.Exists(p)) return kit5Slices;
+        var json = System.IO.File.ReadAllText(p);
+        var rx = new System.Text.RegularExpressions.Regex("\"([^\"]+)\"\\s*:\\s*\\{\\s*\"border\"\\s*:\\s*\\[\\s*(\\d+)\\s*,\\s*(\\d+)\\s*,\\s*(\\d+)\\s*,\\s*(\\d+)\\s*\\]");
+        foreach (System.Text.RegularExpressions.Match m in rx.Matches(json))
+            kit5Slices[m.Groups[1].Value] = new Vector4(
+                int.Parse(m.Groups[2].Value), int.Parse(m.Groups[3].Value),
+                int.Parse(m.Groups[4].Value), int.Parse(m.Groups[5].Value));
+        return kit5Slices;
+    }
 
     static bool IsArt(string p) => p.StartsWith("Assets/Art/");
     // pets, the player and the town residents are rigged by tools/blender/rig_pet.py with their own skeleton: Generic;
@@ -146,10 +163,21 @@ public class LingmuModelImport : AssetPostprocessor
             var ui = (TextureImporter)assetImporter;
             ui.textureType = TextureImporterType.Sprite; ui.spriteImportMode = SpriteImportMode.Single;
             // Full-screen art (UI/Title: background, island, logo; UI/Battle: the battle backdrop; UI/Frame & UI/Portraits: crisp UI frames & HD NPC portraits) keeps up to 2048 px and skips mipmaps.
-            bool title = assetPath.StartsWith("Assets/Resources/UI/Title/") || assetPath.StartsWith("Assets/Resources/UI/Battle/") || assetPath.StartsWith("Assets/Resources/UI/Frame/") || assetPath.StartsWith("Assets/Resources/UI/Portraits/") || assetPath.StartsWith("Assets/Resources/UI/Kit4/");   // Kit4: 2x paper parts, a 512 cap blurred their line
-            ui.mipmapEnabled = assetPath.StartsWith("Assets/Resources/UI/") && !title; ui.alphaIsTransparency = true; ui.maxTextureSize = title ? 2048 : 512;
+            bool isKit5 = assetPath.StartsWith("Assets/Resources/UI/Kit5/");
+            bool title = isKit5 || assetPath.StartsWith("Assets/Resources/UI/Title/") || assetPath.StartsWith("Assets/Resources/UI/Battle/") || assetPath.StartsWith("Assets/Resources/UI/Frame/") || assetPath.StartsWith("Assets/Resources/UI/Portraits/") || assetPath.StartsWith("Assets/Resources/UI/Kit4/");   // Kit4/Kit5: 2x paper parts, no mipmap blur
+            ui.mipmapEnabled = assetPath.StartsWith("Assets/Resources/UI/") && !title && !assetPath.StartsWith("Assets/Resources/UI/Kit/");
+            ui.alphaIsTransparency = true; ui.maxTextureSize = title ? 2048 : 512;
+            if (isKit5)
+            {
+                ui.textureCompression = TextureImporterCompression.Uncompressed;
+                ui.filterMode = FilterMode.Bilinear;
+                ui.spritePixelsToUnits = 200;
+                var key = System.IO.Path.GetFileNameWithoutExtension(assetPath);
+                if (Kit5Slices().TryGetValue(key, out var b)) ui.spriteBorder = b;
+            }
             var a = ui.GetPlatformTextureSettings("Android");
-            a.overridden = true; a.maxTextureSize = title ? 2048 : 512; a.format = title ? TextureImporterFormat.ASTC_6x6 : TextureImporterFormat.ASTC_4x4;
+            a.overridden = true; a.maxTextureSize = title ? 2048 : 512;
+            a.format = isKit5 ? TextureImporterFormat.RGBA32 : title ? TextureImporterFormat.ASTC_6x6 : TextureImporterFormat.ASTC_4x4;
             ui.SetPlatformTextureSettings(a);
             // GPT button art (btn_pill*: watercolour capsules, 512 px wide): 9-sliced so the round ends keep their shape at any width
             if (System.IO.Path.GetFileName(assetPath).StartsWith("btn_pill"))
@@ -199,9 +227,12 @@ public class LingmuModelImport : AssetPostprocessor
             bool normal = assetPath.EndsWith("_n.png");
             g.textureType = normal ? TextureImporterType.NormalMap : TextureImporterType.Default;
             g.sRGBTexture = !normal && !assetPath.EndsWith("_mask.png");
-            bool tiles = assetPath.Contains("grass_detail");         // the rest are cut-out cards: grass tufts, flowers
+            bool tiles = assetPath.Contains("grass_detail") || assetPath.Contains("grass_base") ||
+                assetPath.Contains("grass_meadow") || assetPath.Contains("dirt_path") ||
+                assetPath.Contains("sand_shore") || assetPath.Contains("stone_plaza");
             g.wrapMode = tiles ? TextureWrapMode.Repeat : TextureWrapMode.Clamp; g.mipmapEnabled = true; g.anisoLevel = 4; g.maxTextureSize = 1024;
-            if (!tiles) { g.alphaIsTransparency = true; g.mipMapsPreserveCoverage = true; g.alphaTestReferenceValue = 0.45f; }   // far grass stays as full
+            if (!tiles && !normal) { g.alphaIsTransparency = true; g.mipMapsPreserveCoverage = true; g.alphaTestReferenceValue = 0.45f; }
+            else g.alphaIsTransparency = false;
             g.textureCompression = TextureImporterCompression.Compressed;
             var ga = g.GetPlatformTextureSettings("Android");
             ga.overridden = true; ga.maxTextureSize = 1024; ga.format = TextureImporterFormat.ASTC_6x6;
@@ -210,10 +241,19 @@ public class LingmuModelImport : AssetPostprocessor
         }
         if (assetPath.StartsWith("Assets/Resources/Terrain/"))
         {
-            // the painted cliff strip wraps round the island (u) and runs top to bottom once (v)
+            // cliff_rock / cliff_base_stone repeat on both axes; cliff_grass_verge / legacy cliff_strip clamp vertically
             var tr = (TextureImporter)assetImporter;
-            tr.wrapModeU = TextureWrapMode.Repeat; tr.wrapModeV = TextureWrapMode.Clamp; tr.mipmapEnabled = true; tr.anisoLevel = 4;
-            tr.maxTextureSize = 2048; tr.textureCompression = TextureImporterCompression.CompressedHQ;
+            bool normal = assetPath.EndsWith("_n.png");
+            bool verge = assetPath.Contains("cliff_grass_verge");
+            bool strip = assetPath.Contains("cliff_strip");
+            tr.textureType = normal ? TextureImporterType.NormalMap : TextureImporterType.Default;
+            tr.sRGBTexture = !normal;
+            tr.wrapModeU = TextureWrapMode.Repeat;
+            tr.wrapModeV = (verge || strip) ? TextureWrapMode.Clamp : TextureWrapMode.Repeat;
+            tr.alphaIsTransparency = verge;
+            tr.mipmapEnabled = true; tr.anisoLevel = 4;
+            tr.maxTextureSize = strip ? 2048 : 1024;
+            tr.textureCompression = TextureImporterCompression.CompressedHQ;
             var ta = tr.GetPlatformTextureSettings("Android"); ta.overridden = true; ta.maxTextureSize = 1024; ta.format = TextureImporterFormat.ASTC_6x6; tr.SetPlatformTextureSettings(ta);
             return;
         }
@@ -239,7 +279,7 @@ public class LingmuModelImport : AssetPostprocessor
             bool normal = assetPath.EndsWith("_n.png"), tile = assetPath.Contains("soil");
             fm.textureType = normal ? TextureImporterType.NormalMap : TextureImporterType.Default;
             fm.alphaIsTransparency = !tile; fm.sRGBTexture = !normal; fm.mipmapEnabled = true; fm.anisoLevel = 4;
-            fm.wrapMode = tile ? TextureWrapMode.Repeat : TextureWrapMode.Clamp; fm.maxTextureSize = 512;
+            fm.wrapMode = tile ? TextureWrapMode.Repeat : TextureWrapMode.Clamp; fm.maxTextureSize = tile ? 1024 : 512;
             fm.textureCompression = TextureImporterCompression.CompressedHQ;
             return;
         }

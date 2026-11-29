@@ -108,55 +108,67 @@ namespace Lingmu.UI
             var pet = s.Pet(selectedPet);
             if (pet == null) return;
             var sp = GameData.Species(pet.species);
-            var info = SubPanel(b, "info", Hex("f8f1e2"), false).rectTransform.Place(new Vector2(1, 1), new Vector2(1, 1), new Vector2(-36, -112), new Vector2(1028, 774));
+            var info = SubPanel(b, "info", Color.white, false).rectTransform.Place(new Vector2(1, 1), new Vector2(1, 1), new Vector2(-36, -112), new Vector2(1028, 774));
 
             var portrait = Portrait(pet.species, pet.evolved, pet.form);
-            if (portrait) StandingPortrait(info, portrait, new Vector2(-10, 84), 340);   // tall, its head out over the card's top edge
-            // storybook stage box with element-tinted sky + painted meadow turf pad + live 3D pet (only without a portrait)
-            var well = SubPanel(info, "well", Color.Lerp(ElementColor(sp.element), Color.white, 0.80f), false).rectTransform.Place(new Vector2(0, 1), new Vector2(0, 1), new Vector2(18, -14), new Vector2(236, 228));
-            if (portrait) well.gameObject.SetActive(false);
-            else if (FrameArt("pet_turf_pad") is Sprite turf)
+            // storybook stage box with painted meadow turf pad under 2D portrait (or 3D fallback)
+            var well = SubPanel(info, "well", Color.Lerp(ElementColor(sp.element), Cream, 0.72f), false).rectTransform.Place(new Vector2(0, 1), new Vector2(0, 1), new Vector2(22, -16), new Vector2(246, 224));
+            if (FrameArt("pet_turf_pad") is Sprite turf)
             {
-                var tf = Rect("turf", well).Place(new Vector2(0.5f, 0), new Vector2(0.5f, 0), new Vector2(0, 8), new Vector2(216, 130)).gameObject.AddComponent<Image>();
+                var tf = Rect("turf", well).Place(new Vector2(0.5f, 0), new Vector2(0.5f, 0), new Vector2(0, 8), new Vector2(214, 118)).gameObject.AddComponent<Image>();
                 tf.sprite = turf; tf.preserveAspect = true; tf.raycastTarget = false;
             }
-            if (!portrait)
+            if (portrait) StandingPortrait(info, portrait, new Vector2(16, -2), 252);
+            else
             {
                 var stage = PetStage.Create(well, "pet3d"); stage.Turnable = true;
-                ((RectTransform)stage.transform).Place(new Vector2(0.5f, 0), new Vector2(0.5f, 0), new Vector2(0, 12), new Vector2(280, 300));
+                ((RectTransform)stage.transform).Place(new Vector2(0.5f, 0), new Vector2(0.5f, 0), new Vector2(0, 12), new Vector2(260, 270));
                 if (!stage.Show(PetStage.KeyFor(pet.species, pet.evolved, pet.form), -22)) { Destroy(stage.gameObject); Art(well, PetSprite(pet), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0, 10), new Vector2(204, 204)); }
             }
 
-            float px = portrait ? 342 : 274;
+            float px = 290;
             var name = Label(info, $"{PetMath.DisplayName(pet)}  <size=32>Lv.{pet.level}</size>", FsTitle + 2, WoodDark, true, TextAlignmentOptions.Left);
-            name.rectTransform.Place(new Vector2(0, 1), new Vector2(0, 1), new Vector2(px, -12), new Vector2(1004 - px, 64));
-            KitImage(info, ElementBadge(sp.element), 48).rectTransform.Place(new Vector2(0, 1), new Vector2(0, 1), new Vector2(px, -78), new Vector2(48, 48));
-            Chip(info, sp.element + "属性", ElementColor(sp.element), 112, 44).Place(new Vector2(0, 1), new Vector2(0, 1), new Vector2(px + 54, -80), new Vector2(112, 44));
+            name.rectTransform.Place(new Vector2(0, 1), new Vector2(0, 1), new Vector2(px, -14), new Vector2(1004 - px, 56));
+            KitImage(info, ElementBadge(sp.element), 46).rectTransform.Place(new Vector2(0, 1), new Vector2(0, 1), new Vector2(px, -74), new Vector2(46, 46));
+            Chip(info, sp.element + "属性", ElementColor(sp.element), 112, 42).Place(new Vector2(0, 1), new Vector2(0, 1), new Vector2(px + 54, -76), new Vector2(112, 42));
             var nat = GameData.Natures.TryGetValue(pet.nature ?? "gentle", out var nd) ? nd : null;
-            if (nat != null) Chip(info, nat.name, Hex("e4d6bb"), 96, 44).Place(new Vector2(0, 1), new Vector2(0, 1), new Vector2(px + 178, -80), new Vector2(96, 44));
-            Stars(info, pet.stars, 36).Place(new Vector2(0, 1), new Vector2(0, 1), new Vector2(px + 290, -84), new Vector2(180, 36));
-            if (pet.shiny) Chip(info, "异色", Hex("b9a0d0"), 80, 40).Place(new Vector2(0, 1), new Vector2(0, 1), new Vector2(px + 486, -82), new Vector2(80, 40));
+            if (nat != null) Chip(info, nat.name, Hex("e4d6bb"), 96, 42).Place(new Vector2(0, 1), new Vector2(0, 1), new Vector2(px + 178, -76), new Vector2(96, 42));
+            Stars(info, pet.stars, 36).Place(new Vector2(0, 1), new Vector2(0, 1), new Vector2(px + 290, -80), new Vector2(180, 36));
+            if (pet.shiny) Chip(info, "异色", Hex("b9a0d0"), 80, 40).Place(new Vector2(0, 1), new Vector2(0, 1), new Vector2(px + 484, -78), new Vector2(80, 40));
             bool max = pet.level >= PetMath.MaxLevel;
             void BarRow(float y, string icon, string label, Color c, float frac, string text)
             {
-                KitImage(info, icon, 34).rectTransform.Place(new Vector2(0, 1), new Vector2(0, 1), new Vector2(px, y + 2), new Vector2(34, 34));
-                Label(info, label, FsSub, Ink, true, TextAlignmentOptions.Left).rectTransform.Place(new Vector2(0, 1), new Vector2(0, 1), new Vector2(px + 42, y + 4), new Vector2(80, 40));
-                var bar = MakeBar(info, label, c); bar.root.Place(new Vector2(0, 1), new Vector2(0, 1), new Vector2(px + 120, y), new Vector2(826 - px, 36));
-                SetBar(bar, frac, text);
+                KitImage(info, icon, 32).rectTransform.Place(new Vector2(0, 1), new Vector2(0, 1), new Vector2(px, y + 2), new Vector2(32, 32));
+                Label(info, label, FsSub, Ink, true, TextAlignmentOptions.Left).rectTransform.Place(new Vector2(0, 1), new Vector2(0, 1), new Vector2(px + 40, y + 4), new Vector2(76, 36));
+                var bar = MakeBar(info, label, c); bar.root.Place(new Vector2(0, 1), new Vector2(0, 1), new Vector2(px + 116, y + 4), new Vector2(476, 26));
+                SetBar(bar, frac, "");
+                var val = Single(Label(info, text, FsMin, WoodDark, true, TextAlignmentOptions.Left));
+                val.rectTransform.Place(new Vector2(0, 1), new Vector2(0, 1), new Vector2(px + 604, y + 4), new Vector2(118, 34));
             }
-            BarRow(-142, "sparkle", "经验", Sky, max ? 1 : pet.exp / (float)PetMath.ExpToNext(pet.level), max ? "满级" : $"{pet.exp}/{PetMath.ExpToNext(pet.level)}");
-            BarRow(-192, "heart", "好感", Hex("f08aa0"), pet.affection / 100f, $"{pet.affection}/100");
+            BarRow(-136, "sparkle", "经验", Sky, max ? 1 : pet.exp / (float)PetMath.ExpToNext(pet.level), max ? "满级" : $"{pet.exp}/{PetMath.ExpToNext(pet.level)}");
+            BarRow(-184, "heart", "好感", Hex("f08aa0"), pet.affection / 100f, $"{pet.affection}/100");
 
-            var tabs = new[] { ("care", "照顾", "heart"), ("skills", "技能", "sparkle"), ("growth", "养成", "orn_sprout") };
+            // Folder tabs sitting flush on the top edge of the content container
+            var tabBody = SubPanel(info, "tab body", Hex("fbf6ea"), false).rectTransform.Place(new Vector2(0, 1), new Vector2(0, 1), new Vector2(20, -322), new Vector2(988, 434));
+            var tabs = new[] { ("care", "照顾", "heart", "tab_on_green"), ("skills", "技能", "sparkle", "tab_on_yellow"), ("growth", "养成", "orn_sprout", "tab_on_blue") };
             for (int i = 0; i < tabs.Length; i++)
             {
-                var (key, label, icon) = tabs[i];
-                var tb = IconPill(info, label, Kit(icon), Picked, partyTab == key, () => { partyTab = key; pendingBook = null; Fill("party"); }, 222);
-                ((RectTransform)tb.transform).Place(new Vector2(0, 1), new Vector2(0, 1), new Vector2(20 + i * 236, -254), new Vector2(222, TouchMin));
+                var (key, label, icon, tabArt) = tabs[i];
+                bool active = partyTab == key;
+                var hit = Panel(info, "tab " + key, Color.clear, FlatSmall);
+                hit.rectTransform.Place(new Vector2(0, 1), new Vector2(0, 1), new Vector2(36 + i * 244, -238), new Vector2(232, TouchMin));
+                KitClick(hit, () => { partyTab = key; pendingBook = null; Fill("party"); });
+                var spr = active ? (Kit5(tabArt) ?? TabOn) : (Kit5("tab_off") ?? TabOff);
+                var face = Panel(hit.transform, "face", Color.white, spr, false).rectTransform;
+                face.Place(new Vector2(.5f, 0), new Vector2(.5f, 0), Vector2.zero, new Vector2(232, active ? 76 : 64));
+                KitImage(face, icon, 36).rectTransform.Place(new Vector2(0, .5f), new Vector2(0, .5f), new Vector2(28, active ? 3 : 0), new Vector2(36, 36));
+                var tl = Label(face, label, FsSub, WoodDark, true);
+                tl.rectTransform.Fill(); tl.rectTransform.offsetMin = new Vector2(68, active ? 6 : 2); tl.rectTransform.offsetMax = new Vector2(-12, 0);
                 bool dot = key == "skills" ? CanLearnAny(s, pet) : key == "growth" && GrowthReady(s, pet);
-                if (dot) { var d = Panel(tb.transform, "dot", Red, Circle, false).rectTransform.Place(new Vector2(1, 1), new Vector2(0.5f, 0.5f), new Vector2(-12, -12), new Vector2(26, 26)); UiMotion.Pulse(d, 0.12f); }
+                if (dot) { var d = Panel(hit.transform, "dot", Color.white, Kit5("dot_red") ?? Circle, false).rectTransform.Place(new Vector2(1, 1), new Vector2(0.5f, 0.5f), new Vector2(-12, active ? -10 : -20), new Vector2(24, 24)); if (!Kit5("dot_red")) d.GetComponent<Image>().color = Red; UiMotion.Pulse(d, 0.12f); }
             }
-            var area = Rect("tab", info); area.Fill(); area.offsetMin = new Vector2(20, 18); area.offsetMax = new Vector2(-20, -360);
+            tabBody.SetAsLastSibling();
+            var area = Rect("tab", tabBody); area.Fill(); area.offsetMin = new Vector2(18, 16); area.offsetMax = new Vector2(-18, -16);
             switch (partyTab)
             {
                 case "skills": PartySkills(area, s, pet); break;
@@ -165,17 +177,17 @@ namespace Lingmu.UI
             }
         }
 
-        // an open team slot: a soft dashed-looking card so the list reads as 3 places, not a lonely row (owner 11-23 #11)
+        // an open team slot: dashed cocoa-outlined card so the list reads as 3 clear slots
         void EmptyPartyRow(RectTransform list, bool anyoneHome)
         {
-            var row = Panel(list, "empty slot", Hex("efe6d6", .8f), FlatSmall, false).rectTransform;
+            var row = Panel(list, "empty slot", Color.white, SubCardDashed, false).rectTransform;
             row.sizeDelta = new Vector2(0, 128);
-            var ring = Panel(row, "paw well", Hex("e2d6c0"), FlatCircle, false).rectTransform;
-            ring.Place(new Vector2(0, 0.5f), new Vector2(0, 0.5f), new Vector2(28, 0), new Vector2(76, 76));
-            var paw = KitImage(ring, "hud_pets", 40); paw.color = new Color(1, 1, 1, .45f); paw.rectTransform.Place(new Vector2(.5f, .5f), new Vector2(.5f, .5f), Vector2.zero, new Vector2(40, 40));
-            Label(row, "空位", FsBody, Muted, true, TextAlignmentOptions.Left).rectTransform.Place(new Vector2(0, 1), new Vector2(0, 1), new Vector2(132, -14), new Vector2(330, 48));
+            var ring = Panel(row, "paw well", Color.white, Kit5("circle_cream") ?? FlatCircle, false).rectTransform;
+            ring.Place(new Vector2(0, 0.5f), new Vector2(0, 0.5f), new Vector2(24, 0), new Vector2(78, 78));
+            var paw = KitImage(ring, "hud_pets", 42); paw.color = new Color(1, 1, 1, .85f); paw.rectTransform.Place(new Vector2(.5f, .5f), new Vector2(.5f, .5f), Vector2.zero, new Vector2(42, 42));
+            Label(row, "空位", FsBody, Ink, true, TextAlignmentOptions.Left).rectTransform.Place(new Vector2(0, 1), new Vector2(0, 1), new Vector2(124, -14), new Vector2(330, 48));
             Single(Label(row, anyoneHome ? "选一只在家的伙伴，点「加入队伍」" : "去远征岛结识更多伙伴吧", FsMin, Muted, false, TextAlignmentOptions.Left))
-                .rectTransform.Place(new Vector2(0, 0), new Vector2(0, 0), new Vector2(132, 18), new Vector2(380, 40));
+                .rectTransform.Place(new Vector2(0, 0), new Vector2(0, 0), new Vector2(124, 18), new Vector2(388, 40));
         }
 
         void PetRow(RectTransform list, GameState s, PetInstance p)
@@ -214,10 +226,14 @@ namespace Lingmu.UI
             for (int i = 0; i < stats.Length; i++)
             {
                 var (label, v, cap, c) = stats[i];
-                Label(area, label, FsSub, Ink, true, TextAlignmentOptions.Left).rectTransform.Place(new Vector2(0, 1), new Vector2(0, 1), new Vector2(8, -i * 44), new Vector2(80, 40));
-                var bar = MakeBar(area, label, c); bar.root.Place(new Vector2(0, 1), new Vector2(0, 1), new Vector2(88, -i * 44 - 4), new Vector2(380, 32));
-                SetBar(bar, v / (float)cap, v.ToString());
+                float y = -8 - i * 48;
+                Label(area, label, FsSub, Ink, true, TextAlignmentOptions.Left).rectTransform.Place(new Vector2(0, 1), new Vector2(0, 1), new Vector2(12, y), new Vector2(76, 38));
+                var bar = MakeBar(area, label, c); bar.root.Place(new Vector2(0, 1), new Vector2(0, 1), new Vector2(92, y - 6), new Vector2(290, 26));
+                SetBar(bar, v / (float)cap, "");
+                var num = Single(Label(area, v.ToString(), FsSub, WoodDark, true, TextAlignmentOptions.Left));
+                num.rectTransform.Place(new Vector2(0, 1), new Vector2(0, 1), new Vector2(396, y), new Vector2(72, 38));
             }
+            var factsCard = SubPanel(area, "facts card", Color.white, false).rectTransform.Place(new Vector2(1, 1), new Vector2(1, 1), new Vector2(-4, -4), new Vector2(458, 198));
             var facts = new (string key, string value, string icon)[]
             {
                 ("探索", Explore.SkillNames.GetValueOrDefault(sp.explore, sp.explore), null),
@@ -227,41 +243,43 @@ namespace Lingmu.UI
             for (int i = 0; i < facts.Length; i++)
             {
                 var (key, value, icon) = facts[i];
-                float y = -i * 58;
-                Chip(area, key, Hex("e4d6bb"), 110, 44).Place(new Vector2(0, 1), new Vector2(0, 1), new Vector2(520, y), new Vector2(110, 44));
-                float x = 644;
-                if (icon != null && Icon(icon)) { Art(area, Icon(icon), new Vector2(0, 1), new Vector2(0, 1), new Vector2(x, y + 4), new Vector2(50, 50)); x += 56; }
-                Label(area, value, FsSub, WoodDark, true, TextAlignmentOptions.Left).rectTransform.Place(new Vector2(0, 1), new Vector2(0, 1), new Vector2(x, y + 2), new Vector2(300, 44));
+                float y = -16 - i * 58;
+                Chip(factsCard, key, Hex("e4d6bb"), 108, 42).Place(new Vector2(0, 1), new Vector2(0, 1), new Vector2(18, y), new Vector2(108, 42));
+                float x = 142;
+                if (icon != null && Icon(icon)) { Art(factsCard, Icon(icon), new Vector2(0, 1), new Vector2(0, 1), new Vector2(x, y + 4), new Vector2(48, 48)); x += 56; }
+                Single(Label(factsCard, value, FsSub, WoodDark, true, TextAlignmentOptions.Left)).rectTransform.Place(new Vector2(0, 1), new Vector2(0, 1), new Vector2(x, y), new Vector2(440 - x, 42));
             }
 
             var (fed, petted) = PetCare.CaredToday(s, pet);
             bool inP = s.party.Contains(pet.uid), home = s.player.area == "home";
             var uid = pet.uid;
             var tip = Label(area, (petted ? "" : "摸摸：好感 +2。") + (fed ? "喂食、打工都会给一点经验" : "每天喂一次涨好感，还能加经验"), FsMin, Muted, false, TextAlignmentOptions.Left);
-            tip.rectTransform.Place(new Vector2(0, 0), new Vector2(0, 0), new Vector2(8, 100), new Vector2(980, 40));
+            tip.rectTransform.Place(new Vector2(0, 0), new Vector2(0, 0), new Vector2(10, 102), new Vector2(930, 38));
             int k = 0;
             void B(string label, Sprite icon, bool on, Action a, Color bg)
             {
-                var x = IconPill(area, label, icon, bg, on, a, 236); x.interactable = on;
-                ((RectTransform)x.transform).Place(new Vector2(0, 0), new Vector2(0, 0), new Vector2(k++ * 248, 0), new Vector2(236, TouchMin));
+                var x = IconPill(area, label, icon, bg, on, a, 224); x.interactable = on;
+                ((RectTransform)x.transform).Place(new Vector2(0, 0), new Vector2(0, 0), new Vector2(6 + k++ * 236, 4), new Vector2(224, TouchMin));
             }
-            B(petted ? "今天摸过了" : "摸摸", Kit("heart"), !petted, () => session.PetPet(uid), Hex("f6c9cf"));   // 11-28 review: distinguish petting from the yellow feed action.
+            B(petted ? "今天摸过了" : "摸摸", Kit("heart"), !petted, () => session.PetPet(uid), Hex("f6c9cf"));
             var food = PetCare.FoodsInBag(s).OrderByDescending(x => x.id == sp.food).FirstOrDefault();
             B(fed ? "今天喂过了" : food == null ? "没有食物" : $"喂{GameData.Item(food.id).name}", food != null ? Icon(food.id) : Icon(sp.food), !fed && food != null, () => session.Feed(uid, food.id), Yellow);
             if (inP) { if (s.party[0] != pet.uid) B("设为领队", Kit("star"), true, () => session.SetLead(uid), Grass); }
             else B("加入队伍", Kit("hud_pets"), home && s.party.Count < SaveRules.PartyMax, () => session.JoinParty(uid), Grass);
-            if (inP) B("回家休息", Kit("act_door"), home && s.party.Count > 1, () => session.LeaveParty(uid), Yellow);
-            else B(pet.job ? "停止打工" : "在家打工", Kit("act_pickaxe"), home, () => session.SetJob(uid, !pet.job), Yellow);
+            if (inP) B("回家休息", Kit("act_door"), home && s.party.Count > 1, () => session.LeaveParty(uid), CreamDark);
+            else B(pet.job ? "停止打工" : "在家打工", Kit("act_pickaxe"), home, () => session.SetJob(uid, !pet.job), CreamDark);
         }
 
         void SkillCard(RectTransform parent, string skillId, Vector2 pos, float width, string tag, string button = null, Action onClick = null)
         {
             var sk = GameData.Skill(skillId);
-            var card = SubPanel(parent, "skill " + skillId, Color.Lerp(ElementColor(sk.element), Color.white, 0.72f), false).rectTransform;
-            card.Place(new Vector2(0, 1), new Vector2(0, 1), pos, new Vector2(width, button != null ? 240 : 150));
-            Panel(card, "strip", ElementColor(sk.element), FlatSmall, false).rectTransform.Place(new Vector2(0, 1), new Vector2(0, 1), new Vector2(8, -10), new Vector2(10, 130));
+            var slotKey = sk.element switch { "火" => "slot_coral", "水" => "slot_blue", "森" => "slot_green", "暗" => "slot_purple", _ => "slot_filled" };
+            var cardSpr = Kit5(slotKey) ?? SubCardSprite;
+            var card = Panel(parent, "skill " + skillId, Kit5(slotKey) ? Color.white : Color.Lerp(ElementColor(sk.element), Color.white, 0.72f), cardSpr, false).rectTransform;
+            card.Place(new Vector2(0, 1), new Vector2(0, 1), pos, new Vector2(width, button != null ? 240 : 152));
+            Panel(card, "strip", ElementColor(sk.element), FlatSmall, false).rectTransform.Place(new Vector2(0, 1), new Vector2(0, 1), new Vector2(10, -12), new Vector2(9, button != null ? 120 : 128));
             KitImage(card, ElementBadge(sk.element), 40).rectTransform.Place(new Vector2(1, 1), new Vector2(1, 1), new Vector2(-12, -12), new Vector2(40, 40));
-            var n = Label(card, sk.name, FsBody, WoodDark, true, TextAlignmentOptions.Left); n.rectTransform.Place(new Vector2(0, 1), new Vector2(0, 1), new Vector2(28, -10), new Vector2(width - 84, 48));
+            var n = Single(Label(card, sk.name, FsBody, WoodDark, true, TextAlignmentOptions.Left)); n.rectTransform.Place(new Vector2(0, 1), new Vector2(0, 1), new Vector2(28, -10), new Vector2(width - 84, 48));
             string power = sk.power > 0 ? $"威力 <b>{sk.power}</b>" : "状态技能";
             var d = Label(card, power + "\n" + (sk.uses == null ? "次数不限" : $"每场 {sk.uses} 次") + (tag != null ? $"　<color=#b07a2a>{tag}</color>" : ""), FsMin, Ink, false, TextAlignmentOptions.TopLeft);
             d.rectTransform.Place(new Vector2(0, 1), new Vector2(0, 1), new Vector2(28, -60), new Vector2(width - 38, 86)); d.richText = true;
@@ -275,35 +293,34 @@ namespace Lingmu.UI
             if (pendingBook != null && Inventory.CountOf(s.inventory, pendingBook) > 0)
             {
                 var newSkill = GameData.Skill(Growth.BookSkill(pendingBook));
-                var ask = Label(area, $"学会「{newSkill.name}」，要忘掉哪个技能？", FsBody, WoodDark, true, TextAlignmentOptions.Left); ask.rectTransform.Place(new Vector2(0, 1), new Vector2(0, 1), new Vector2(6, 0), new Vector2(760, 48));
+                var ask = Label(area, $"学会「{newSkill.name}」，要忘掉哪个技能？", FsBody, WoodDark, true, TextAlignmentOptions.Left); ask.rectTransform.Place(new Vector2(0, 1), new Vector2(0, 1), new Vector2(6, 0), new Vector2(740, 48));
                 var cancel = Button(area, "取消", Cream, WoodDark, FsSub, () => { pendingBook = null; Fill("party"); }); ((RectTransform)cancel.transform).Place(new Vector2(1, 1), new Vector2(1, 1), new Vector2(0, 6), new Vector2(180, TouchMin));
                 for (int i = 0; i < pet.skills.Count && i < PetMath.RegularSlots; i++)
                 {
                     int slot = i; var book = pendingBook;
-                    SkillCard(area, pet.skills[i], new Vector2(i * 330, -110), 316, null, "忘掉它", () => { pendingBook = null; session.LearnSkill(uid, book, slot); });
+                    SkillCard(area, pet.skills[i], new Vector2(i * 318, -110), 304, null, "忘掉它", () => { pendingBook = null; session.LearnSkill(uid, book, slot); });
                 }
                 return;
             }
             pendingBook = null;
             var all = PetMath.BattleSkills(pet);
-            float w = 236;
-            for (int i = 0; i < all.Count; i++) SkillCard(area, all[i], new Vector2(i * (w + 14), 0), w, pet.evolved && i == all.Count - 1 ? "进化技能" : null);
-            // the same four places the battle panel shows: open ones say how they fill (no ragged half-empty row)
+            float w = 228;
+            for (int i = 0; i < all.Count; i++) SkillCard(area, all[i], new Vector2(i * (w + 13), 0), w, pet.evolved && i == all.Count - 1 ? "进化技能" : null);
             for (int i = all.Count; i < 4; i++)
             {
-                var slot = Panel(area, "empty skill", Hex("efe6d6", .8f), FlatSmall, false).rectTransform;
-                slot.Place(new Vector2(0, 1), new Vector2(0, 1), new Vector2(i * (w + 14), 0), new Vector2(w, 150));
-                Label(slot, "空技能格", FsBody, Muted, true, TextAlignmentOptions.Left).rectTransform.Place(new Vector2(0, 1), new Vector2(0, 1), new Vector2(22, -12), new Vector2(w - 30, 48));
-                Label(slot, "升级或用技能书\n学会新招", FsMin, Muted, false, TextAlignmentOptions.TopLeft).rectTransform.Place(new Vector2(0, 1), new Vector2(0, 1), new Vector2(18, -60), new Vector2(w - 22, 84));
+                var slot = Panel(area, "empty skill", Color.white, SubCardDashed, false).rectTransform;
+                slot.Place(new Vector2(0, 1), new Vector2(0, 1), new Vector2(i * (w + 13), 0), new Vector2(w, 152));
+                Label(slot, "空技能格", FsBody, Ink, true, TextAlignmentOptions.Left).rectTransform.Place(new Vector2(0, 1), new Vector2(0, 1), new Vector2(20, -14), new Vector2(w - 30, 44));
+                Label(slot, "升级或用技能书\n学会新招", FsMin, Muted, false, TextAlignmentOptions.TopLeft).rectTransform.Place(new Vector2(0, 1), new Vector2(0, 1), new Vector2(20, -60), new Vector2(w - 24, 84));
             }
             var books = s.inventory.Where(x => GameData.Item(x.id)?.book != null).ToList();
             if (books.Count == 0)
             {
                 var none = Label(area, "背包里没有技能书。\n小镇杂货铺每天卖 2 本，远征的宝箱也能开出来。", FsSub, Muted, false, TextAlignmentOptions.TopLeft);
-                none.rectTransform.Place(new Vector2(0, 1), new Vector2(0, 1), new Vector2(6, -170), new Vector2(980, 120));
+                none.rectTransform.Place(new Vector2(0, 1), new Vector2(0, 1), new Vector2(6, -174), new Vector2(930, 120));
                 return;
             }
-            var list = ScrollList(area, new Vector2(0, -162), new Vector2(988, 236), 8);
+            var list = ScrollList(area, new Vector2(0, -166), new Vector2(952, 234), 8);
             foreach (var st in books)
             {
                 var id = st.id; var sk = GameData.Skill(Growth.BookSkill(id));
@@ -330,8 +347,8 @@ namespace Lingmu.UI
             bool inP = s.party.Contains(uid);
             RectTransform Column(int i, string title)
             {
-                var col = SubPanel(area, "column", Color.white, false).rectTransform.Place(new Vector2(0, 1), new Vector2(0, 1), new Vector2(i * 332, 0), new Vector2(318, 390));
-                var t = Label(col, title, FsBody, WoodDark, true); t.rectTransform.Place(new Vector2(0.5f, 1), new Vector2(0.5f, 1), new Vector2(0, -10), new Vector2(300, 50));
+                var col = SubPanel(area, "column", Color.white, false).rectTransform.Place(new Vector2(0, 1), new Vector2(0, 1), new Vector2(i * 320, 0), new Vector2(308, 396));
+                var t = Label(col, title, FsBody, WoodDark, true); t.rectTransform.Place(new Vector2(0.5f, 1), new Vector2(0.5f, 1), new Vector2(0, -10), new Vector2(292, 50));
                 return col;
             }
             void Checks(RectTransform col, params (bool ok, string text)[] lines) { for (int i = 0; i < lines.Length; i++) CheckLine(col, lines[i].ok, lines[i].text, new Vector2(18, -66 - i * 46), 290); }
@@ -363,9 +380,10 @@ namespace Lingmu.UI
             Stars(star, pet.stars, 46).Place(new Vector2(0.5f, 1), new Vector2(0.5f, 1), new Vector2(0, -66), new Vector2(230, 46));
             if (pet.stars < 5)
             {
-                Label(star, "结晶", FsMin, Ink, true, TextAlignmentOptions.Left).rectTransform.Place(new Vector2(0, 1), new Vector2(0, 1), new Vector2(18, -126), new Vector2(70, 40));
-                var bar = MakeBar(star, "crystals", Hex("b9a0d0")); bar.root.Place(new Vector2(0, 1), new Vector2(0, 1), new Vector2(84, -128), new Vector2(214, 32));
-                SetBar(bar, crystals / (float)need, $"{crystals}/{need}");
+                Label(star, "结晶", FsMin, Ink, true, TextAlignmentOptions.Left).rectTransform.Place(new Vector2(0, 1), new Vector2(0, 1), new Vector2(18, -124), new Vector2(68, 36));
+                var bar = MakeBar(star, "crystals", Hex("b9a0d0")); bar.root.Place(new Vector2(0, 1), new Vector2(0, 1), new Vector2(88, -128), new Vector2(142, 26));
+                SetBar(bar, crystals / (float)need, "");
+                Single(Label(star, $"{crystals}/{need}", FsMin, WoodDark, true, TextAlignmentOptions.Left)).rectTransform.Place(new Vector2(0, 1), new Vector2(0, 1), new Vector2(238, -124), new Vector2(62, 36));
             }
             Note(star, pet.stars >= 5 ? "已经满星了" : crystals >= need ? "结晶够了，可以升星！" : $"再得 {need - crystals} 颗结晶升到 {pet.stars + 1} 星\n重复抓到同种宠物能换结晶", -180);
             bool dup = s.pets.Count(x => x.species == pet.species) > 1;

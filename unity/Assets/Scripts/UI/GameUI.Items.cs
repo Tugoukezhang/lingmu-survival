@@ -16,11 +16,11 @@ namespace Lingmu.UI
         int qty = 1;
         readonly Dictionary<string, float> scrollAt = new Dictionary<string, float>();
         readonly List<(ScrollRect sr, string key, bool horizontal)> scrollPending = new List<(ScrollRect, string, bool)>();
-        static readonly Vector2 ItemBox = new Vector2(1600, 900), DetailAt = new Vector2(0, -78), DetailSize = new Vector2(578, 798);
-        static readonly (string key, string label, string icon)[] ItemTabs =
+        static readonly Vector2 ItemBox = new Vector2(1600, 900), DetailAt = new Vector2(-32, -104), DetailSize = new Vector2(578, 768);
+        static readonly (string key, string label, string icon, string pill)[] ItemTabs =
         {
-            ("all","全部","hud_bag"), ("tool","工具","act_axe"), ("food","吃的","heart"),
-            ("mat","材料","act_build"), ("seed","种子","act_seed"), ("other","其他","sparkle")
+            ("all","全部","hud_bag","pill_green"), ("tool","工具","act_axe","pill_blue"), ("food","吃的","heart","pill_coral"),
+            ("mat","材料","act_build","pill_yellow"), ("seed","种子","act_seed","pill_green"), ("other","其他","sparkle","pill_purple")
         };
         static string TabOf(string id) => GameData.Item(id)?.tag switch
         {
@@ -41,18 +41,20 @@ namespace Lingmu.UI
             var have = new HashSet<string>(ids.Select(TabOf));
             if (itemTab != "all" && !have.Contains(itemTab)) itemTab = "all";
             float x = pos.x;
-            foreach (var (key, label, icon) in ItemTabs)
+            foreach (var (key, label, icon, pill) in ItemTabs)
             {
                 if (key != "all" && !have.Contains(key)) continue;
                 var k = key;
+                bool on = key == itemTab;
                 var hit = Panel(parent, "tab " + label, Color.clear, FlatSmall);
                 hit.TopL(x, -pos.y, 88, 88);
                 KitClick(hit, () => { if (itemTab != k) { itemTab = k; qty = 1; Fill(openPanel); } });
-                var tile = Panel(hit.transform, "face", Color.white, key == itemTab ? TabOn : TabOff, false).Middle(0, 0, 70, 70);
+                var spr = on ? (Kit5(pill) ?? TabOn) : (Kit5("slot_oat") ?? TabOff);
+                var tile = Panel(hit.transform, "face", Color.white, spr, false).Middle(0, on ? 2 : 0, on ? 76 : 68, on ? 76 : 68);
                 var im = KitGlyph(tile, "icon", Kit(icon) ?? Icon(icon));
                 im.Middle(0, 0, 44, 44);
                 if (!im.enabled) Label(tile, label.Substring(0, 1), FsSub, WoodDark, true).rectTransform.Fill();
-                x += 90;
+                x += 92;
             }
         }
         RectTransform SlotGrid(RectTransform parent, string key, Vector2 pos, Vector2 size, Vector2 cell, float gap, int cols, bool horizontal = false)
@@ -91,15 +93,16 @@ namespace Lingmu.UI
             }
             scrollPending.Clear();
         }
-        Image Cell(RectTransform parent, string name, Color fill, bool selected, Action onClick)
+        Image Cell(RectTransform parent, string name, Color fill, bool selected, Action onClick, bool filled = true)
         {
-            var im = Panel(parent, name, Color.white, selected ? SlotActive : SlotIdle, onClick != null);
+            var spr = selected ? SlotActive : filled ? SlotFilled : SlotIdle;
+            var im = Panel(parent, name, Color.white, spr, onClick != null);
             if (onClick != null) KitClick(im, onClick);
             return im;
         }
         RectTransform Slot(RectTransform grid, string id, int count, bool selected, Action onClick, Color? fill = null)
         {
-            var cell = Cell(grid, id == null ? "slot" : "slot " + id, fill ?? CreamDark, selected, id == null ? null : onClick).rectTransform;
+            var cell = Cell(grid, id == null ? "slot" : "slot " + id, fill ?? CreamDark, selected, id == null ? null : onClick, id != null).rectTransform;
             if (id == null) return cell;
             var im = KitGlyph(cell, "icon", Icon(id)); im.rectTransform.Fill(13);
             if (!im.enabled) Single(Label(cell, ShortName(id), FsMin, Ink)).rectTransform.Fill(6);
@@ -122,17 +125,8 @@ namespace Lingmu.UI
 
         void SplitCards(RectTransform b)
         {
-            b.GetComponent<Image>().enabled = false;
-            Framed(b, "sheet", false).TopL(0, 0, 986, ItemBox.y).SetAsFirstSibling();
-            var h = b.Find("title") as RectTransform;
-            if (h)
-            {
-                h.sizeDelta = new Vector2(906, 60);
-                var rule = h.Find("rule") as RectTransform;
-                if (rule) rule.sizeDelta = new Vector2(906, 1.5f);
-            }
-            // the close badge sits on the detail card's corner instead of floating in the gap above it
-            if (b.Find("close") is RectTransform cl) cl.TopR(-30, DetailAt.y * -1 - 42, 84, 84);
+            // Unified single big panel with internal right detail sub-card (no 16px scene gap or corner-riding close button)
+            Panel(b, "split rule", Rule, FlatSmall, false).TopL(966, 108, 2f, 756);
         }
         static void DashedLine(RectTransform parent, float y, float width)
         {
@@ -140,8 +134,7 @@ namespace Lingmu.UI
             int n = Mathf.Max(1, Mathf.RoundToInt(width / 18));
             for (int i = 0; i < n; i++) Panel(row, "dash", Rule, FlatSmall, false).LowL(i * width / n, 0, width / n * .48f, 1.5f);
         }
-        // same framed paper as the sheet beside it (11-27 review: one card had a border, the other not)
-        RectTransform ItemDetailSurface(RectTransform p) => Framed(p, "detail", false).rectTransform
+        RectTransform ItemDetailSurface(RectTransform p) => SubPanel(p, "detail", Color.white, false).rectTransform
             .Place(Vector2.one, Vector2.one, DetailAt, DetailSize);
 
         RectTransform DetailCard(RectTransform parent, string id, string extra, bool compact = false)
@@ -149,22 +142,22 @@ namespace Lingmu.UI
             var card = ItemDetailSurface(parent);
             var def = GameData.Item(id);
             if (def == null) return card;
-            float well = compact ? 124 : 176, width = DetailSize.x - 92;
-            var w = Panel(card, "well", Hex("f3eddf"), FlatRound, false).Dock(.5f, 1, .5f, 1, 0, -28, well + 34, well);
-            KitGlyph(w, "art", Icon(id)).rectTransform.Fill(10);
-            float y = 34 + well;
-            Single(Label(card, def.name, FsTitle, WoodDark, true)).Dock(.5f, 1, .5f, 1, 0, -y, width, 64);
-            y += 62;
+            float well = compact ? 116 : 168, width = DetailSize.x - 92;
+            var w = SubPanel(card, "well", Color.white, false).Dock(.5f, 1, .5f, 1, 0, -24, well + 34, well);
+            KitGlyph(w, "art", Icon(id)).rectTransform.Fill(12);
+            float y = 30 + well;
+            Single(Label(card, def.name, FsTitle, WoodDark, true)).Dock(.5f, 1, .5f, 1, 0, -y, width, 60);
+            y += 58;
             Chip(card, def.tag ?? "", TabColor(TabOf(id)), 124, 38).Dock(.5f, 1, .5f, 1, 0, -y, 124, 38);
-            y += 55; DashedLine(card, -y, width); y += 18;
+            y += 52; DashedLine(card, -y, width); y += 16;
             string text = (def.desc ?? "") + (string.IsNullOrWhiteSpace(extra) ? "" : "\n" + extra);
             var desc = Label(card, text, FsSub, Ink, false, TextAlignmentOptions.TopLeft);
-            float maxH = compact ? 432 - y : 535 - y;
+            float maxH = compact ? 404 - y : 515 - y;
             float h = Mathf.Clamp(desc.GetPreferredValues(text, width, 0).y + 6, 40, Mathf.Max(40, maxH));
             desc.Dock(.5f, 1, .5f, 1, 0, -y, width, h); desc.overflowMode = TextOverflowModes.Ellipsis;
             if (!compact && !string.IsNullOrEmpty(def.quip))
             {
-                var q = Panel(card, "quip box", Hex("f3eee4"), FlatSmall, false).Dock(.5f, 1, .5f, 1, 0, -y - h - 16, width, 76);
+                var q = Panel(card, "quip box", Hex("f3eee4"), FlatSmall, false).Dock(.5f, 1, .5f, 1, 0, -y - h - 14, width, 74);
                 var quote = Label(q, "「" + def.quip + "」", FsMin, Muted, false, TextAlignmentOptions.Left);
                 quote.Pad(14, 4, 14, 4); quote.overflowMode = TextOverflowModes.Ellipsis;
             }
@@ -175,13 +168,15 @@ namespace Lingmu.UI
             max = Mathf.Max(1, max); qty = Mathf.Clamp(qty, 1, max);
             var row = Rect("stepper", parent).Dock(.5f, 0, .5f, 0, pos.x, pos.y, 474, TouchMin);
             void Change(int n) { qty = Mathf.Clamp(n, 1, max); Fill(openPanel); }
-            var minus = Button(row, "−", CreamDark, WoodDark, 40, () => Change(qty - 1), Circle);
-            minus.LowL(0, 5, 78, 78); minus.interactable = qty > 1;
-            Label(row, qty.ToString(), FsTitle, WoodDark, true).LowL(82, 0, 126, TouchMin);
-            var plus = Button(row, "+", CreamDark, WoodDark, 40, () => Change(qty + 1), Circle);
-            plus.LowL(212, 5, 78, 78); plus.interactable = qty < max;
+            var minus = Button(row, "−", CreamDark, WoodDark, 40, () => Change(qty - 1), Kit5("btn_minus") ?? Circle);
+            minus.LowL(0, 0, TouchMin, TouchMin); minus.interactable = qty > 1;
+            minus.GetComponentInChildren<TextMeshProUGUI>().enabled = !Kit5("btn_minus");
+            Label(row, qty.ToString(), FsTitle, WoodDark, true).LowL(90, 0, 114, TouchMin);
+            var plus = Button(row, "+", CreamDark, WoodDark, 40, () => Change(qty + 1), Kit5("btn_plus") ?? Circle);
+            plus.LowL(208, 0, TouchMin, TouchMin); plus.interactable = qty < max;
+            plus.GetComponentInChildren<TextMeshProUGUI>().enabled = !Kit5("btn_plus");
             var most = Button(row, $"最多 {max}", CreamDark, Ink, FsMin, () => Change(max));
-            most.LowR(0, 7, 158, 74); most.interactable = qty < max;
+            most.LowR(0, 0, 162, TouchMin); most.interactable = qty < max;
         }
         void CloverLine(RectTransform parent, Vector2 pos, string label, string value, Color valueColor)
         {
@@ -192,15 +187,15 @@ namespace Lingmu.UI
         }
         void CloverChip(RectTransform box)
         {
-            var c = Panel(box.Find("title") ?? box, "clover chip", Cream, Capsule, false).TopR(0, 5, 186, 50);   // 11-28 review: keep the balance in the sheet heading, clear of the detail close badge.
+            var c = Panel(box, "clover chip", Color.white, DarkGlass, false).TopR(124, 22, 186, 52);
             Clover(c, 35).TopL(11, 8, 35, 35);
-            Single(Label(c, session.S.clover.ToString(), FsSub, Ink, true, TextAlignmentOptions.Right)).Pad(48, 0, 16, 0);
+            Single(Label(c, session.S.clover.ToString(), FsSub, WoodDark, true, TextAlignmentOptions.Right)).Pad(48, 0, 16, 0);
         }
         Button MainButton(RectTransform card, string label, Action act)
         {
             bool use = openPanel == "bag";
-            var b = Button(card, label, use ? Grass : Yellow, use ? Color.white : WoodDark, FsBody, act);
-            b.Dock(.5f, 0, .5f, 0, 0, 37, 280, 82);
+            var b = Button(card, label, use ? Grass : Yellow, WoodDark, FsBody, act);
+            b.Dock(.5f, 0, .5f, 0, 0, 28, 280, TouchMin);
             return b;
         }
         void Hint(RectTransform parent, string text, Vector2 anchor, Vector2 pos, Vector2 size)
@@ -273,8 +268,8 @@ namespace Lingmu.UI
             void Column(float x, string head, string tip, List<ItemStack> list, int cap, string key, Action<string> move)
             {
                 Label(b, head, FsBody, WoodDark, true, TextAlignmentOptions.Left).TopL(x, 188, 340, 50);
-                Label(b, tip, FsMin, Muted, false, TextAlignmentOptions.Right).TopL(x + 322, 190, 376, 48);
-                var grid = SlotGrid(b, key, new Vector2(x, -251), new Vector2(700, 487), Vector2.one * 108, 10, 6);
+                Label(b, tip, FsMin, Muted, false, TextAlignmentOptions.Right).TopL(x + 312, 190, 376, 48);
+                var grid = SlotGrid(b, key, new Vector2(x, -248), new Vector2(688, 504), Vector2.one * 116, 12, 5);
                 foreach (var st in list)
                 {
                     var id = st.id;
@@ -282,8 +277,8 @@ namespace Lingmu.UI
                 }
                 if (itemTab == "all") for (int i = list.Count; i < cap; i++) Slot(grid, null, 0, false, null);
             }
-            Column(48, $"背包  {s.inventory.Count}/{slots}", "点一格，整堆存入 →", s.inventory, slots, "bag", id => session.Deposit(id));
-            Column(852, $"仓库  {store.Count} 种", "← 点一格，整堆取回", store, Mathf.Max(24, (store.Count + 5) / 6 * 6), "chest", id => session.Withdraw(id));
+            Column(52, $"背包  {s.inventory.Count}/{slots}", "点一格，整堆存入 →", s.inventory, slots, "bag", id => session.Deposit(id));
+            Column(856, $"仓库  {store.Count} 种", "← 点一格，整堆取回", store, Mathf.Max(20, (store.Count + 4) / 5 * 5), "chest", id => session.Withdraw(id));
             Panel(b, "divider", Rule, FlatSmall, false).TopL(800, 196, 1.5f, 546);
             var put = Button(b, "全部存入", Yellow, Ink, FsBody, () => session.DepositAll()); put.LowL(48, 44, 254, 86);
             var take = Button(b, "全部取回", Grass, Color.white, FsBody, () => session.WithdrawAll()); take.LowR(48, 44, 254, 86);
@@ -320,8 +315,8 @@ namespace Lingmu.UI
             }
             var sel = selectedShip; int have = Inventory.CountOf(s.inventory, sel), each = Farm.PriceOf(sel) ?? 0;
             var card = DetailCard(b, sel, $"背包里有 {have}", true);
-            Stepper(card, new Vector2(0, 138), have);
-            CloverLine(card, new Vector2(0, 244), $"放入 {qty} 个，值", "+" + each * qty, GrassDark);
+            Stepper(card, new Vector2(0, 128), have);
+            CloverLine(card, new Vector2(0, 232), $"放入 {qty} 个，值", "+" + each * qty, GrassDark);
             MainButton(card, $"放入 {qty} 个", () => { int n = qty; qty = 1; session.Ship(sel, n); });
         }
 
@@ -344,9 +339,9 @@ namespace Lingmu.UI
                 var c = Cell(grid, "recipe " + id, Cream, selectedRecipe == id, () =>
                 { if (selectedRecipe != id) qty = 1; selectedRecipe = id; Fill("craft"); }).rectTransform;
                 var icon = KitGlyph(c, "icon", Icon(r.@out)); icon.TopL(38, 12, 92, 92);
-                if (!can) icon.color = new Color(1, 1, 1, .6f);
+                if (!can) icon.color = new Color(1, 1, 1, .86f);
                 Single(Label(c, ShortName(r.@out) + (r.n > 1 ? $" ×{r.n}" : ""), FsMin, Ink, true)).LowL(6, 50, 156, 40);
-                Label(c, !here ? "回家做" : can ? "能做" : "缺材料", FsMin, here && can ? GrassDark : Muted).LowL(6, 10, 156, 38);
+                Label(c, !here ? "回家做" : can ? "能做" : "缺材料", FsMin, here && can ? GrassDark : !can ? Red : Muted).LowL(6, 10, 156, 38);
                 if (r.station == "workbench")
                 {
                     // 11-28 review: a cocoa tint and a little more inset make the hammer easier to recognize.
@@ -357,9 +352,9 @@ namespace Lingmu.UI
             if (sel == null) return;
             int most = Makeable(s, sel); bool station = Crafting.StationOk(s, sel.id);
             var card = DetailCard(b, sel.@out, (sel.n > 1 ? $"一次做 {sel.n} 个　" : "") + (sel.station == "workbench" ? "在家园工作台制作" : ""), true);
-            Stepper(card, new Vector2(0, 138), Math.Min(20, most));
+            Stepper(card, new Vector2(0, 128), Math.Min(20, most));
             var mats = sel.cost.ToList();
-            var materials = SlotGrid(card, "materials", new Vector2(36, -451), new Vector2(506, 102), new Vector2(117, 98), 10, 1, true);
+            var materials = SlotGrid(card, "materials", new Vector2(36, -418), new Vector2(506, 102), new Vector2(117, 98), 10, 1, true);
             foreach (var kv in mats)
             {
                 int have = Inventory.CountOf(s.inventory, kv.Key), use = kv.Value * qty;
@@ -396,9 +391,9 @@ namespace Lingmu.UI
             int have = Inventory.CountOf(s.inventory, sel.id);
             if (have > 0) extra += (extra.Length > 0 ? "　" : "") + $"背包里有 {have}";
             var card = DetailCard(b, sel.id, extra, true);
-            Stepper(card, new Vector2(0, 138), Mathf.Min(99, s.clover / Mathf.Max(1, sel.price)));
+            Stepper(card, new Vector2(0, 128), Mathf.Min(99, s.clover / Mathf.Max(1, sel.price)));
             int cost = qty * sel.price;
-            CloverLine(card, new Vector2(0, 244), "共", cost.ToString(), cost <= s.clover ? Ink : Red);
+            CloverLine(card, new Vector2(0, 232), "共", cost.ToString(), cost <= s.clover ? Ink : Red);
             var buy = MainButton(card, cost <= s.clover ? $"买 {qty} 个" : $"还差 {cost - s.clover}",
                 () => { int n = qty; qty = 1; if (seeds) session.BuySeed(sel.crop, n); else session.Buy(sel.id, n); });
             buy.interactable = cost <= s.clover;

@@ -22,7 +22,7 @@ namespace Lingmu.UI
         float stripUntil, bagPunch = -9;
         readonly List<(RectTransform r, Vector2 from, Vector2 to, float t0)> flying = new List<(RectTransform, Vector2, Vector2, float)>();
         readonly Vector3[] bagCorners = new Vector3[4];
-        static readonly Color mintDistance = Hex("c1f1d4"), goldDistance = Hex("ffe2a0");
+        static readonly Color mintDistance = Hex("466b3a"), goldDistance = Hex("9e5f14");
 
         void BuildGuide()
         {
@@ -39,15 +39,15 @@ namespace Lingmu.UI
             ring.sprite = GroundRing; ring.color = Hex("ffe29b", .89f); ring.sortingOrder = 50;
             rg.transform.rotation = Quaternion.Euler(90, 0, 0); rg.SetActive(false);
 
-            nightStrip = Panel(hudRoot, "fog strip", Hex("32344b", .87f), FlatRound).Dock(.5f, 1, .5f, 1, 0, -20, 676, 88);
-            KitImage(nightStrip, "moon", 42).TopL(16, 23, 42, 42);
-            nightText = Label(nightStrip, "", FsMin, Milk, false, TextAlignmentOptions.Left);
-            nightText.Pad(68, 6, 263, 6); nightText.lineSpacing = -5;
-            var go = Button(nightStrip, "指路回飞艇", Hex("f3d687"), WoodDark, FsMin, () =>
+            nightStrip = SubPanel(hudRoot, "fog strip", Color.white, true).rectTransform.Dock(.5f, 1, .5f, 1, -30, -20, 580, 96);
+            KitImage(nightStrip, "moon", 40).TopL(16, 28, 40, 40);
+            nightText = Label(nightStrip, "", FsMin, WoodDark, true, TextAlignmentOptions.Left);
+            nightText.Pad(64, 6, 266, 6); nightText.lineSpacing = -5;
+            var go = Button(nightStrip, "指路回飞艇", Yellow, WoodDark, FsMin, () =>
             { followShip = true; nightStrip.gameObject.SetActive(false); RefreshGoal(); });
-            go.TopR(101, 14, 154, 60);
-            Button(nightStrip, "扎营", Hex("e7e4ed"), WoodDark, FsMin, () =>
-            { nightStrip.gameObject.SetActive(false); CampHere(); }).TopR(10, 14, 82, 60);
+            go.TopR(106, 4, 152, TouchMin);
+            Button(nightStrip, "扎营", CreamDark, WoodDark, FsMin, () =>
+            { nightStrip.gameObject.SetActive(false); CampHere(); }).TopR(10, 4, 88, TouchMin);
             nightStrip.gameObject.SetActive(false);
             if (session.S.player.area != "expedition") followShip = false;
             session.ItemGained += FlyToBag; RenderMinimap();
@@ -141,9 +141,9 @@ namespace Lingmu.UI
         void CheckFog()
         {
             var s = session.S;
-            if (s.player.area != "expedition" || !(session.Area is ExpeditionArea ex) || !session.player) { clockText.color = Milk; return; }
+            if (s.player.area != "expedition" || !(session.Area is ExpeditionArea ex) || !session.player) { clockText.color = WoodDark; return; }
             bool fog = Night.IsFoggy(s.clock);
-            clockText.color = fog ? Hex("e0d7ff") : s.clock >= 19 * 60 || s.clock < GameTime.DayStart ? goldDistance : Milk;
+            clockText.color = fog ? Hex("5e4b96") : s.clock >= 19 * 60 || s.clock < GameTime.DayStart ? goldDistance : WoodDark;
             if (warnedDay == s.day || fog || s.clock < 12 * 60 || session.Battle != null || openPanel != null) return;
             var ship = ex.FindPlace("airship", session.player.position) ?? session.player.position;
             float metres = Vector3.Distance(ship, session.player.position);

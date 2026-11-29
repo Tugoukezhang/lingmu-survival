@@ -61,12 +61,13 @@ namespace Lingmu.UI
             var portrait = Resources.Load<Sprite>("UI/Portraits/npc_" + npc) ?? Resources.Load<Sprite>("Icons/Npcs/npc_" + npc);
             var art = KitGlyph(scr, "portrait", portrait); art.LowL(44, 0, 536, 818); UiMotion.Bob(art, 3, .35f);
 
-            var note = Panel(scr, "note", Color.white, SpeechCard, true).Dock(.56f, 0, .5f, 0, 0, 34, 994, 248);
+            var note = Panel(scr, "note", Color.white, SpeechCard, true).Dock(.56f, 0, .5f, 0, 0, 32, 994, 244);
             if (first) UiMotion.PopIn(note);
-            var plate = Panel(note, "name", Yellow, Capsule, false).TopL(38, -9, 196, 54);
-            plate.localEulerAngles = new Vector3(0, 0, 3);
-            Single(Label(plate, n.name, FsBody, WoodDark, true)).Pad(8, 0, 8, 0);
-            Chip(note, n.role, Hex("eee5d7"), 156, 38).TopL(246, 25, 156, 38);
+            var plate = Panel(note, "name", Color.white, Kit5("nameplate") ?? Capsule, false).TopL(32, -16, 212, 58);
+            if (!Kit5("nameplate")) plate.GetComponent<Image>().color = Yellow;
+            plate.localEulerAngles = new Vector3(0, 0, 2);
+            Single(Label(plate, n.name, FsBody, WoodDark, true)).Pad(24, 0, 24, 4);
+            Chip(note, n.role, Hex("eee5d7"), 156, 38).TopL(254, 25, 156, 38);
 
             int f = Town.FriendOf(s, npc), hearts = Town.Hearts(f);
             var row = Rect("hearts", note).TopR(38, 27, 146, 33);
@@ -94,17 +95,22 @@ namespace Lingmu.UI
             for (int i = 0; i < acts.Count; i++)
             {
                 var (key, label) = acts[i]; bool on = npcTab == key;
-                var bt = Button(scr, label, on ? WoodDark : ivoryOption, on ? Milk : Ink, FsMin, () =>
+                var tabSpr = on ? (Kit5("sidetab_on") ?? BtnYellow) : (Kit5("sidetab_off") ?? BtnCream);
+                var bt = Button(scr, label, Color.white, WoodDark, FsMin, () =>
                 {
                     if (key == "bye") { Close(); return; }
                     if (key == "shop") { Open("shop"); return; }
                     npcTab = npcTab == key ? "talk" : key; selectedGift = null; Fill(openPanel);
-                });
-                bt.LowR(36, 294 + (acts.Count - 1 - i) * 88, 292, 74);
+                }, tabSpr);
+                bt.LowR(32, 304 + (acts.Count - 1 - i) * 96, 296, TouchMin);
                 var ico = KitImage(bt.transform, key switch { "gift" => "heart", "quest" => "hud_quest", "shop" => "hud_shop", _ => "act_door" }, 34);
                 ico.Dock(0, .5f, 0, .5f, 24, 0, 34, 34); ico.raycastTarget = false;
-                bt.GetComponentInChildren<TextMeshProUGUI>().Pad(60, 2, 12, 2);
-                if (key == "quest" && ready) Panel(bt.transform, "dot", Red, Circle, false).TopR(13, 7, 14, 14);
+                bt.GetComponentInChildren<TextMeshProUGUI>().Pad(64, 2, 12, 2);
+                if (key == "quest" && ready)
+                {
+                    var d = Panel(bt.transform, "dot", Color.white, Kit5("dot_red") ?? Circle, false).TopR(12, 8, 18, 18);
+                    if (!Kit5("dot_red")) d.GetComponent<Image>().color = Red;
+                }
             }
             if (npcTab == "gift") GiftBox(scr, s, npc, n);
             if (npcTab == "quest") QuestBox(scr, s, npc, n);
@@ -120,10 +126,10 @@ namespace Lingmu.UI
         }
         RectTransform SubBox(RectTransform scr, string title)
         {
-            var r = Panel(scr, "sub", Color.white, SpeechCard).LowR(312, 296, 912, 652);
+            var r = Panel(scr, "sub", Color.white, PanelFrame).LowR(344, 304, 912, 668);
             if (subFor != npcTab) UiMotion.PopIn(r);
             KitHeading(r, title, 912);
-            CloseButton(r, () => { npcTab = "talk"; Fill(openPanel); }, 84).TopR(16, 8, 84, 84);
+            CloseButton(r, () => { npcTab = "talk"; Fill(openPanel); }, 92).TopR(14, 6, 92, 92);
             return r;
         }
         void GiftBox(RectTransform scr, GameState s, string npc, NpcDef n)
@@ -132,8 +138,13 @@ namespace Lingmu.UI
             float x = 34;
             void Likes(string word, Color c, IEnumerable<string> ids)
             {
-                Chip(bx, word, c, 90, 38).TopL(x, 101, 90, 38); x += 100;
-                foreach (var id in ids) { KitGlyph(bx, "like", Icon(id)).TopL(x, 95, 50, 50); x += 54; }
+                Chip(bx, word, c, 90, 38).TopL(x, 102, 90, 38); x += 100;
+                foreach (var id in ids)
+                {
+                    var mini = Panel(bx, "like slot", Color.white, SlotFilled, false).TopL(x, 96, 50, 50);
+                    KitGlyph(mini, "like", Icon(id)).rectTransform.Fill(6);
+                    x += 56;
+                }
                 x += 15;
             }
             Likes("最爱", Hex("f2c8ca"), n.loves); Likes("喜欢", Picked, n.likes);
@@ -141,7 +152,7 @@ namespace Lingmu.UI
             bool can = !today && Town.GiftsLeft(s, npc) > 0;
             var items = s.inventory.Where(st => !(GameData.Item(st.id)?.tool ?? true)).ToList();
             if (!items.Any(st => st.id == selectedGift)) selectedGift = null;
-            var grid = SlotGrid(bx, "gift", new Vector2(34, -161), new Vector2(844, 346), Vector2.one * 110, 12, 7);
+            var grid = SlotGrid(bx, "gift", new Vector2(34, -164), new Vector2(844, 348), Vector2.one * 110, 12, 7);
             foreach (var st in items)
             {
                 var id = st.id; string taste = Town.GiftTaste(npc, id);
@@ -161,7 +172,7 @@ namespace Lingmu.UI
                 session.Say(r.ok ? $"{n.name}{mood}（好感 {(r.gain >= 0 ? "+" : "")}{r.gain}）" : r.reason == "gifted" ? "今天已经送过了" : "这周已经送了 2 次");
                 selectedGift = null; session.AfterAction();
             });
-            give.LowR(38, 36, 250, 80); give.interactable = can && selectedGift != null;
+            give.LowR(38, 30, 250, TouchMin); give.interactable = can && selectedGift != null;
         }
         static string GiftLine(string npc, string id) => $"送出{Name(id)}：" + (Town.GiftTaste(npc, id) switch
         { "love" => "最喜欢！好感 +10", "like" => "喜欢，好感 +5", "dislike" => "不太喜欢，好感 −3", _ => "好感 +2" });
@@ -225,7 +236,7 @@ namespace Lingmu.UI
                 else { Town.Accept(s, id); talkLine = q.ask; }
                 session.AfterAction();
             });
-            bt.Dock(1, .5f, 1, .5f, -16, 0, 168, 74); bt.interactable = ready;
+            bt.Dock(1, .5f, 1, .5f, -16, 0, 168, TouchMin); bt.interactable = ready;
         }
     }
 }
