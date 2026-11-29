@@ -466,6 +466,7 @@ namespace Lingmu.Game
         public void EndDay(bool slept)
         {
             var report = Settlement.Run(S, slept); Clock.Pause("report"); Area?.OnDayEnded();
+            if (slept && Area != null && Area.Id == "house") { var cosy = Comfort.AfterSleep(S); if (cosy != null) report.lines.Add(cosy); }   // WP-2B
             // Audit #09: place the hero before saving so background saves and dismissing the diary agree.
             if (player && Area != null) { var at = Standable(Area.ArrivePoint(S)); player.position = new Vector3(at.x, player.position.y, at.z); }
             Save(); AfterAction(); DayEnded?.Invoke(report);

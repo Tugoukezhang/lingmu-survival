@@ -277,6 +277,9 @@ public class RulesSystemsTests2
         var bk = New(); bk.day = 4;
         string crop = Errands.BasketCrop(bk);
         c.Ok("果蔬筐每天收一种作物", crop != null && GameData.Crops.Values.Any(cd => cd.crop == crop));
+        var early = New(); early.day = 1; string quick = GameData.Crops.Values.Where(cd => Farm.PriceOf(cd.crop) != null).OrderBy(cd => cd.days).ThenBy(cd => cd.crop, StringComparer.Ordinal).First().crop;
+        c.Eq("第 1 天果蔬筐收长得最快的作物", Errands.BasketCrop(early), quick);
+        c.Ok("果蔬筐只收从第 1 天种起来得及长好的作物", Enumerable.Range(2, 20).All(d => { var t = New(); t.day = d; var cc = Errands.BasketCrop(t); return GameData.Crops.Values.First(cd => cd.crop == cc).days < d || cc == quick; }));
         c.Eq("果蔬筐价格是出货价的 1.3 倍", Errands.BasketPrice(bk), (int)Math.Round((Farm.PriceOf(crop) ?? 0) * Errands.BasketRate));
         Inventory.RemoveItem(bk.inventory, crop, Inventory.CountOf(bk.inventory, crop));   // a new game starts with carrots
         c.Eq("背包里没有就卖不了", Errands.SellToBasket(bk).reason, "none");
@@ -307,6 +310,16 @@ public class RulesSystemsTests2
         var part = New(); Inventory.AddItem(part.inventory, "item_axe", 1, 99); HomeWild.Hit(part, tk); part.day++;
         c.Eq("砍了一半过夜，第二天重新算", HomeWild.HitsSoFar(part, tk), 0);
         c.Ok("砍树后存档合法", Valid(hw));
+        // 11-29 WP-2B: furniture comfort, a night in the cottage bed gives back some hunger
+        var cf = New();
+        c.Eq("空小屋舒适度 0", Comfort.Of(cf), 0);
+        c.Ok("空小屋睡觉没有加成", Comfort.AfterSleep(cf) == null);
+        foreach (var (fid, fx) in new[] { ("item_furn_chair", 3), ("item_furn_table", 5), ("item_furn_plant", 8) }) House.Of(cf).items.Add(new HouseItem { id = fid, x = fx, y = 3 });
+        c.Eq("椅子 + 桌子 + 盆栽 = 8 · 温馨", Comfort.Of(cf), 8);
+        House.Of(cf).items.Add(new HouseItem { id = "item_furn_chair", x = 9, y = 3 });
+        c.Eq("第二把椅子只算一半", Comfort.Of(cf), 9);
+        cf.player.hunger = 40;
+        c.Ok("温馨小屋睡一晚饱食 +5", Comfort.AfterSleep(cf) != null && cf.player.hunger == 45);
         // fog spirits leave something behind (review E-02)
         var nr = New(); int crystals = 0, clovers = 0;
         for (int k = 1; k <= 20; k++) { var lt = Night.DispelReward(nr, k); if (lt.item == "item_crystal") crystals++; else if (lt.clover == Night.DispelClover) clovers++; }

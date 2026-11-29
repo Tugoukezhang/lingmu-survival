@@ -82,6 +82,11 @@ namespace Lingmu.World
                         a = Mathf.Clamp01(.5f - 35 * (t * t * t - w * w * h * h * h));
                     }
                     else if (shape == "leaf") a = Mathf.Clamp01((1 - Mathf.Abs(v) - 1.8f * u * u) * 9);
+                    else if (shape == "chip")   // docs/28 #4: a wood chip is a short slanted splinter, not a leaf
+                    {
+                        float len = .95f - Mathf.Abs(u), thick = .34f - Mathf.Abs(v + u * .16f) - u * u * .1f;
+                        a = Mathf.Clamp01(Mathf.Min(len * 3, thick) * 16);
+                    }
                     else if (shape == "white") a = 1;
                     else a = Mathf.Pow(Mathf.Clamp01(1 - u * u - v * v), shape == "mist" ? 2.4f : .65f);
                     pixels[y * n + x] = new Color(1, 1, 1, a);

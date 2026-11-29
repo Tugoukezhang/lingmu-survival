@@ -80,8 +80,8 @@ namespace Lingmu.World
         {
             switch (kind)
             {
-                case "wood":
-                    PropFx.Bits(at, "leaf", new Color(.60f, .36f, .18f), new Color(.97f, .78f, .50f), 16, 1.9f, .95f, .086f, .67f, radius); break;
+                case "wood":   // docs/28 #4 (Luma Island: 6-10 chips at the hit): fewer, heavier splinters; the crown sheds the leaves
+                    PropFx.Bits(at, "chip", new Color(.58f, .36f, .19f), new Color(.95f, .79f, .54f), 10, 1.85f, 1.25f, .085f, .62f, radius); break;
                 case "stone":
                     PropFx.Bits(at, "white", new Color(.48f, .48f, .51f), new Color(.83f, .81f, .76f), 16, 1.93f, 1.26f, .063f, .61f, radius); break;
                 case "crystal":

@@ -431,7 +431,9 @@ public class HomeIslandPlayTests
         yield return Load("Expedition");
         var s = GameSession.I; var ex = (ExpeditionArea)s.Area;
         foreach (var w in Object.FindObjectsByType<WildPet>(FindObjectsSortMode.None)) w.cooldown = Time.time + 999;
-        var wild = Object.FindObjectsByType<WildPet>(FindObjectsSortMode.None).First();
+        // the same (weakest) wild every run: unsorted FindObjectsByType picked a different one each time and a strong
+        // group sometimes won before the calm circle filled (flaky "结果 lose" in 2 of 4 runs on 11-29)
+        var wild = Object.FindObjectsByType<WildPet>(FindObjectsSortMode.None).OrderBy(w => w.level).ThenBy(w => w.transform.position.x).ThenBy(w => w.transform.position.z).First();
         var camAt = Camera.main.transform.position;
         int pets = s.S.pets.Count;
         Assert.IsTrue(ex.Encounter(wild, false), "碰到野生宠物：开始对战");

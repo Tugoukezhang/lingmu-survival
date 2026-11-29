@@ -223,11 +223,16 @@ namespace Lingmu.Rules
         // ---------- Granny's produce basket: one crop a day at 1.3x its shipping price, up to 10 ----------
         public const double BasketRate = 1.3;
         public const int BasketCap = 10;
-        public static List<string> BasketCrops() => GameData.Crops.Values.Select(c => c.crop).Distinct()
-            .Where(id => Farm.PriceOf(id) != null).OrderBy(id => id, StringComparer.Ordinal).ToList();
+        // only crops that could have grown since day 1 (a new player has no sunflowers yet); at least the quickest one
+        public static List<string> BasketCrops(GameState s)
+        {
+            var all = GameData.Crops.Values.Where(c => Farm.PriceOf(c.crop) != null).OrderBy(c => c.crop, StringComparer.Ordinal).ToList();
+            var ready = all.Where(c => c.days < s.day).Select(c => c.crop).Distinct().ToList();
+            return ready.Count > 0 ? ready : all.OrderBy(c => c.days).Take(1).Select(c => c.crop).ToList();
+        }
         public static string BasketCrop(GameState s)
         {
-            var crops = BasketCrops();
+            var crops = BasketCrops(s);
             if (crops.Count == 0) return null;
             var rng = new Mulberry32((long)s.seed * 59 + (long)s.day * 2711 + 11);
             return crops[(int)Math.Floor(rng.Next() * crops.Count)];
@@ -346,6 +351,39 @@ namespace Lingmu.Rules
     }
 
     // one room, a grid; place / move / rotate / put away furniture, no overlapping
+    // 11-29 (WP-2B): furniture makes the cottage comfortable, and a night in its bed then costs less of the hunger the night
+    // takes (the rest step's -20). Kept out of the settlement steps, which follow the web rules: GameSession adds it after
+    // a night in the cottage bed. The first piece of each kind counts fully, more of the same count half.
+    public static class Comfort
+    {
+        public static readonly Dictionary<string, int> Points = new Dictionary<string, int>
+        {
+            { "item_furn_chair", 2 }, { "item_furn_table", 3 }, { "item_furn_plant", 3 }, { "item_furn_rug", 3 }, { "item_furn_shelf", 2 },
+            { "item_furn_lamp", 3 }, { "item_furn_chime", 3 }, { "item_furn_horse", 2 }, { "item_furn_petbed", 4 },
+        };
+        public const int Max = 24;
+        public static int Of(GameState s)
+        {
+            var seen = new Dictionary<string, int>(); int c = 0;
+            foreach (var it in House.Of(s).items)
+            {
+                if (!Points.TryGetValue(it.id, out var p)) continue;
+                seen.TryGetValue(it.id, out var n);
+                c += n == 0 ? p : p / 2; seen[it.id] = n + 1;
+            }
+            return Math.Min(Max, c);
+        }
+        public static (string name, int hunger) Level(int c) => c >= 18 ? ("超舒适", 15) : c >= 11 ? ("舒适", 10) : c >= 5 ? ("温馨", 5) : ("简朴", 0);
+        public static string AfterSleep(GameState s)
+        {
+            var (name, hunger) = Level(Of(s));
+            if (hunger <= 0) return null;
+            int before = s.player.hunger;
+            s.player.hunger = Math.Min(s.player.hungerMax, s.player.hunger + hunger);
+            return s.player.hunger > before ? $"小屋很{name}，睡得特别香：饱食 +{s.player.hunger - before}" : null;
+        }
+    }
+
     public static class House
     {
         public const int RoomW = 12, RoomH = 8;
