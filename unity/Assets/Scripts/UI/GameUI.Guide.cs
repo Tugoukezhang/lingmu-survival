@@ -20,8 +20,6 @@ namespace Lingmu.UI
         bool goalHere;
         SpriteRenderer ring;
         float stripUntil, bagPunch = -9;
-        readonly List<(RectTransform r, Vector2 from, Vector2 to, float t0)> flying = new List<(RectTransform, Vector2, Vector2, float)>();
-        readonly Vector3[] bagCorners = new Vector3[4];
         static readonly Color mintDistance = Hex("466b3a"), goldDistance = Hex("9e5f14");
 
         void BuildGuide()
@@ -51,7 +49,7 @@ namespace Lingmu.UI
             nightStrip.gameObject.SetActive(false);
             if (session.S.player.area != "expedition") followShip = false;
             HomeArea.SeedPickRequested = OnSeedPickRequested;
-            session.ItemGained += FlyToBag; RenderMinimap();
+            BuildFeed(); session.ItemGained += OnItemGained; RenderMinimap();
         }
         void OnSeedPickRequested(HomeArea home, Spot plot) { if (this) ShowSeedPicker(home, plot); }
         void CampHere()
@@ -207,31 +205,9 @@ namespace Lingmu.UI
             if (p == "pets") OpenParty("care");
             else Open(p);
         }
-        void FlyToBag(string itemId, Vector3 world)
-        {
-            var cam = Camera.main; var sprite = Icon(itemId);
-            if (!cam || !bagCell || !sprite || openPanel != null) return;
-            var sp = cam.WorldToScreenPoint(world + Vector3.up * .8f); if (sp.z < 0) return;
-            bagCell.GetWorldCorners(bagCorners);
-            RectTransformUtility.ScreenPointToLocalPointInRectangle(flyLayer, sp, null, out var from);
-            RectTransformUtility.ScreenPointToLocalPointInRectangle(flyLayer,
-                RectTransformUtility.WorldToScreenPoint(null, (bagCorners[0] + bagCorners[2]) * .5f), null, out var to);
-            from -= flyLayer.rect.min; to -= flyLayer.rect.min;
-            var r = KitGlyph(flyLayer, "fly " + itemId, sprite).Dock(0, 0, .5f, .5f, from.x, from.y, 76, 76);
-            flying.Add((r, from, to, Time.unscaledTime + flying.Count * .07f));
-        }
         void UpdateFlying()
         {
-            for (int i = flying.Count - 1; i >= 0; i--)
-            {
-                var (r, from, to, t0) = flying[i];
-                if (!r) { flying.RemoveAt(i); continue; }
-                float k = Mathf.Clamp01((Time.unscaledTime - t0) / .7f), e = Mathf.SmoothStep(0, 1, k);
-                r.anchoredPosition = Vector2.Lerp(from, to, e) + Vector2.up * (300 * e * (1 - e));
-                r.localScale = Vector3.one * (k < .12f ? Mathf.Lerp(.4f, 1.05f, k / .12f) : Mathf.Lerp(1.05f, .55f, k));
-                if (k < 1) continue;
-                Destroy(r.gameObject); flying.RemoveAt(i); bagPunch = Time.unscaledTime;
-            }
+            UpdateFeed();
             if (bagPunch >= 0)
             {
                 float t = (Time.unscaledTime - bagPunch) / .23f;

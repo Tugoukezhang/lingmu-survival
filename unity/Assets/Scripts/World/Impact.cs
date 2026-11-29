@@ -144,6 +144,7 @@ namespace Lingmu.World
         public void Init(string k, bool b, Vector3 hero)
         {
             if (!started) { rot = transform.rotation; pos = transform.position; scale = transform.localScale; started = true; }
+            if (b && !breaks && k == "wood") Lingmu.UI.GameAudio.Play("creak", .7f);   // docs/28 #7: the trunk gives way
             kind = k; breaks |= b; age = 0; secondary = false;
             away = Vector3.ProjectOnPlane(pos - hero, Vector3.up).normalized;
             if (away.sqrMagnitude < .1f) away = Vector3.forward;
@@ -152,7 +153,8 @@ namespace Lingmu.World
         void Update()
         {
             age += Time.deltaTime;
-            if (leavesAt >= 0 && age >= leavesAt) { leavesAt = -1; Impact.Puff(leavesPos, "leaves", leavesR); }
+            if (leavesAt >= 0 && age >= leavesAt)
+            { leavesAt = -1; Impact.Puff(leavesPos, "leaves", leavesR); Lingmu.UI.GameAudio.Play("rustle", .55f, .1f); }
             float wave = Mathf.Exp(-6 * age) * Mathf.Sin(27 * age);
             if (kind == "leaf")
             {
@@ -174,7 +176,7 @@ namespace Lingmu.World
                 {
                     secondary = true; Impact.Puff(pos + away * .93f, "leaves", .55f);
                     Impact.Puff(pos + away * .76f, "dirt", .34f);
-                    Lingmu.UI.GameAudio.Play("hit"); Player.OrbitCamera.Kick(.05f);
+                    Lingmu.UI.GameAudio.Play("fell"); Player.OrbitCamera.Kick(.05f);
                 }
                 if (landed >= FadeFrom)
                 {
@@ -194,7 +196,7 @@ namespace Lingmu.World
                     secondary = true;
                     var at = pos + Vector3.up * .22f;
                     PropFx.Bits(at, "mist", new Color(.63f, .59f, .55f, .65f), new Color(.84f, .82f, .77f, .56f), 9, .58f, .055f, .26f, .55f, .19f);
-                    Impact.Puff(at, kind, .19f); Lingmu.UI.GameAudio.Play(kind == "crystal" ? "sparkle" : "hit");
+                    Impact.Puff(at, kind, .19f); Lingmu.UI.GameAudio.Play(kind == "crystal" ? "sparkle" : "crumble");
                 }
                 if (age >= .32f) Destroy(gameObject);
                 return;

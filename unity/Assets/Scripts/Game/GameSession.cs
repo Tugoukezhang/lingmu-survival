@@ -147,9 +147,16 @@ namespace Lingmu.Game
         public event Action<SettlementReport> DayEnded;
         public event Action<BattleState> BattleStarted;
         public event Action<BattleSummary> BattleFinished;
-        public event Action<string, Vector3> ItemGained;
+        public event Action<string, Vector3, int> ItemGained;
         public void HurtFlash() => Hurt?.Invoke();
-        public void Gained(string itemId, Vector3 at) => ItemGained?.Invoke(itemId, at);
+        // docs/28 #3: what an action gathers drops into the world when the tool lands, not when the button is pressed,
+        // so gains reported while Act runs are held and released by Land().
+        readonly List<(string id, Vector3 at, int n)> heldGains = new List<(string, Vector3, int)>();
+        public void Gained(string itemId, Vector3 at, int count = 1)
+        {
+            if (actingSpot != null) heldGains.Add((itemId, at, count));
+            else ItemGained?.Invoke(itemId, at, count);
+        }
         public string LoadProblem { get; private set; }
         public BattleState Battle { get; private set; }
         string battleWild;
@@ -295,7 +302,10 @@ namespace Lingmu.Game
                 else if (e.type == "dawn") { Say("天亮了，你一夜没睡"); EndDay(false); }
                 if (leaving) break;
             }
+            // docs/28 #8: the light follows the clock minute by minute (it used to step every 10-minute tick)
+            if (!leaving && S.clock != litClock) ApplyLight();
         }
+        int litClock = -1;
         void OnPhase(string to)
         {
             ApplyLight(); bool away = S.player.area == "expedition";
@@ -316,6 +326,7 @@ namespace Lingmu.Game
         }
         public void ApplyLight()
         {
+            litClock = S.clock;
             var (rgb, dark) = GameTime.TintAt(S.clock);
             var tint = new Color(((rgb >> 16) & 255) / 255f, ((rgb >> 8) & 255) / 255f, (rgb & 255) / 255f);
             float d = (float)dark;
@@ -398,9 +409,10 @@ namespace Lingmu.Game
             area.keepView = kind != null ? view : null;
             string panel;
             bool ok;
-            actingSpot = s;
+            actingSpot = s; heldGains.Clear();
             try { panel = area.Act(s, out ok); }
             finally { area.keepView = null; actingSpot = null; }
+            var gains = heldGains.ToArray(); heldGains.Clear();
             // Audit #12: the rule owns the outcome. A failed action must not equip a tool or schedule a hit.
             if (leaving) return panel;
             if (!ok)
@@ -432,8 +444,12 @@ namespace Lingmu.Game
             }
             // ChestProp owns its release-beat sound. Care rules own happy/eat/levelup.
             bool verbSound = s.kind != "chest" && s.kind != "companion";
+            // docs/28 #7: a soft swish on the downswing, just before the tool lands
+            if (acted && tool != null && tool != "tool_can" && impact > .15f)
+                StartCoroutine(After(impact - .14f, () => Lingmu.UI.GameAudio.Play("swish", .4f, .08f)));
             void Land()
             {
+                foreach (var (id, at, n) in gains) ItemGained?.Invoke(id, at, n);
                 if (verbSound) Lingmu.UI.GameAudio.Verb(s.verb);
                 if (kind == null) return;
                 if (acted && m && (kind is "wood" or "stone" or "crystal" or "dirt")) m.HitStop(kind == "dirt" ? .04f : .065f);

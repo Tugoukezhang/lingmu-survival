@@ -34,7 +34,8 @@ namespace Lingmu.Player
         Transform hand, handMid, handIndex, handLittle, forearm;
         ToolTrail trail;
         static readonly Dictionary<string, float> Length = new Dictionary<string, float> {
-            {"tool_axe",.44f}, {"tool_pickaxe",.46f}, {"tool_hoe",.78f}, {"tool_net",.66f}, {"tool_can",.34f}
+            // docs/28 #5: axe and pick ~25% bigger, hoe ~15% (Luma Island's chunky tools read at phone size)
+            {"tool_axe",.55f}, {"tool_pickaxe",.57f}, {"tool_hoe",.9f}, {"tool_net",.66f}, {"tool_can",.34f}
         };
 
         void Start()
@@ -56,8 +57,9 @@ namespace Lingmu.Player
             {
                 if (!trail) trail = PropFx.Child(transform, "tool afterimage", Vector3.zero).gameObject.AddComponent<ToolTrail>();
                 float strike = clip == "axe_chop" ? 1.45f : clip == "pick_strike" ? 1.6f : 2.55f;
-                float delay = clip == "net_throw" ? .10f : Mathf.Clamp(strike - from - .43f, .08f, Mathf.Max(.08f, hold - .3f));
-                trail.Arm(held.transform, tipLocal, delay, clip == "net_throw" ? Mathf.Max(.2f, hold - delay - .08f) : .63f);
+                // docs/28 #5: the arc only draws the downswing, from 0.16 s before the strike to just after it
+                float delay = clip == "net_throw" ? .10f : Mathf.Max(.02f, strike - from - .16f);
+                trail.Arm(held.transform, tipLocal, delay, clip == "net_throw" ? Mathf.Max(.2f, hold - delay - .08f) : .22f);
             }
             else if (trail) trail.Release();
             return true;

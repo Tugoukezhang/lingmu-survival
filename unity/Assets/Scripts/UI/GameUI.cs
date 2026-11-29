@@ -87,7 +87,7 @@ namespace Lingmu.UI
             if (session != null)
             {
                 session.Changed -= RefreshHud; session.Toast -= ShowToast; session.Hurt -= HurtFlash;
-                session.DayEnded -= ShowReport; session.BattleStarted -= ShowBattle; session.ItemGained -= FlyToBag;
+                session.DayEnded -= ShowReport; session.BattleStarted -= ShowBattle; session.ItemGained -= OnItemGained;
             }
             if (OrbitCamera.OverUi == (Func<Vector2, bool>)OverUi) OrbitCamera.OverUi = null;
             PlayerMover.Stick = Vector2.zero;
@@ -181,7 +181,8 @@ namespace Lingmu.UI
             joyKnobGroup = joyKnob.gameObject.AddComponent<CanvasGroup>();
             joyKnobGroup.alpha = .55f;
 
-            actionBtn = Button(hudRoot, "互动", Color.white, WoodDark, FsBody, DoAction, Kit5("circle_cream") ?? FlatCircle);
+            actionBtn = Button(hudRoot, "互动", Color.white, WoodDark, FsBody, ClickAction, Kit5("circle_cream") ?? FlatCircle);
+            actionHold = actionBtn.gameObject.AddComponent<HoldButton>(); actionHold.Down = OnActionDown;
             actionBtn.Dock(1, 0, .5f, .5f, -150, 145, 162, 162);
             actionText = actionBtn.GetComponentInChildren<TextMeshProUGUI>();
             actionIcon = KitImage(actionBtn.transform, "act_pick", 68); actionIcon.Middle(0, 18, 68, 68);
@@ -215,7 +216,7 @@ namespace Lingmu.UI
         {
             if (!canvas) return;
             if (Screen.safeArea != lastSafe || lastScreen.x != Screen.width || lastScreen.y != Screen.height) ApplySafeArea();
-            ReadJoystick(); ReadKeys();
+            ReadJoystick(); ReadKeys(); UpdateHold();
             if (openPanel == null)
             {
                 spot = session.CurrentSpot();
@@ -374,6 +375,24 @@ namespace Lingmu.UI
             else if (k.bKey.wasPressedThisFrame) Open("bag");
             else if (k.cKey.wasPressedThisFrame && !k.zKey.isPressed) Open("craft");
             else if (k.mKey.wasPressedThisFrame) Open("map");
+        }
+        // docs/28 #1 (Luma Island ≈0.6 s): hold the button to keep chopping or mining, a swing every 0.66 s. The first
+        // swing starts on touch-down; a swing that didn't happen (no tool, bag full) stops the repeat instead of nagging.
+        const float RepeatGap = .66f;
+        HoldButton actionHold; bool holdPress; float nextRepeat;
+        static bool Repeats(Spot s) => s != null && s.verb is "砍树" or "开路" or "敲石头" or "挖雾晶";
+        void OnActionDown()
+        {
+            holdPress = openPanel == null && actionBtn.interactable && Repeats(spot);
+            if (holdPress) { DoAction(); nextRepeat = Time.unscaledTime + RepeatGap; }
+        }
+        void ClickAction() { if (holdPress) { holdPress = false; return; } DoAction(); }
+        void UpdateHold()
+        {
+            if (!holdPress || !actionHold || !actionHold.Held || openPanel != null || Time.unscaledTime < nextRepeat) return;
+            var mover = session.player ? session.player.GetComponent<PlayerMover>() : null;
+            if (!Repeats(spot) || !mover || !mover.Acting) return;
+            DoAction(); nextRepeat = Time.unscaledTime + RepeatGap;
         }
         void DoAction()
         {

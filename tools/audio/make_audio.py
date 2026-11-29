@@ -522,12 +522,43 @@ def sfx_all():
     lose = np.zeros(int(1.8 * SR))
     for i, nn in enumerate(['E5', 'D5', 'C5', 'A4']): place(lose, kalimba(note_hz(nn), 0.9, 0.8), i * 0.22 * SR)
     S['lose'] = lose
+    sfx_feel(S)
+    only = set(a[4:] for a in sys.argv[1:] if a.startswith('sfx:'))   # e.g. "sfx:pickup" writes just those
+    only = set(n for a in only for n in a.split(',') if n)
     for k, v in S.items():
+        if only and k not in only: continue
         x = fade(v, 0.001, 0.02)
         if k != 'click':   # room for the reverb tail, then a soft end
             x = reverb(np.concatenate([x, np.zeros(int(0.35 * SR))]), 0.12, 0.6).mean(axis=1)
         x = fade(x, 0.0, 0.08)
         write('Sfx', k, normalize(x, -3 if k not in ('click', 'open', 'close') else -6))
+
+def sfx_feel(S):
+    # 11-29 (docs/28 #7, Luma Island study): layered work sounds and the pickup note. Kept after the older sounds so
+    # their noise (one seeded generator) stays the same; write them alone with "sfx:pickup,rustle,creak,fell,crumble".
+    # pickup: a soft round pop into a kalimba C6; the game raises the pitch up a major scale for a run of pickups
+    n = int(0.05 * SR)
+    pop = glide(500, 1100, n, 0.6) * np.sin(np.linspace(0, np.pi, n)) * 0.35
+    S['pickup'] = mix((pop, 0), (kalimba(note_hz('C6'), 0.35, 0.7), 0.012))
+    # rustle: the crown shaking its leaves, an airy flutter that swells and dies away
+    nr = int(0.42 * SR); kr = np.linspace(0, 1, nr)
+    flutter = 0.6 + 0.4 * np.abs(np.sin(2 * np.pi * 23 * kr * (1 + 0.3 * kr)))
+    S['rustle'] = bandpass(noise(nr), 1800, 7000) * flutter * kr ** 0.3 * (1 - kr) ** 1.6 * 0.55
+    # creak: a sharp crack, then the trunk groaning as it starts to tip
+    nc = int(0.5 * SR); tc = np.arange(nc) / SR; kc = np.linspace(0, 1, nc)
+    f = 95 + 40 * kc + 12 * np.sin(2 * np.pi * 9 * tc)
+    groan = lowpass(np.sign(np.sin(2 * np.pi * np.cumsum(f) / SR)), 1100) * np.sin(np.pi * kc) ** 0.8 * 0.28
+    nk = int(0.04 * SR)
+    S['creak'] = mix((highpass(noise(nk), 1500) * expdec(nk, 0.008) * 0.9, 0), (groan, 0.02))
+    # fell: the trunk hitting the ground; a deep thud, a wooden knock and a long leafy crash
+    nf = int(0.7 * SR); kf = np.linspace(0, 1, nf)
+    crash = bandpass(noise(nf), 900, 6500) * np.exp(-kf * 5) * 0.45
+    S['fell'] = mix((thud(140, 42, 0.32, 1.2), 0), (thud(260, 120, 0.1, 0.5), 0.015), (crash, 0.01))
+    # crumble: a rock breaking; a crunch, then pebbles skittering away
+    nu = int(0.14 * SR); np_ = int(0.03 * SR)
+    crunch = thud(220, 80, 0.14, 0.9) + bandpass(noise(nu), 700, 4000) * expdec(nu, 0.03) * 0.7
+    pebbles = [(bandpass(noise(np_), 2000, 7000) * expdec(np_, 0.006) * (0.5 - 0.06 * i), 0.09 + 0.045 * i + 0.01 * (i % 2)) for i in range(6)]
+    S['crumble'] = mix((crunch, 0), *pebbles)
 
 def music_all():
     write('Music', 'home', home_theme())
@@ -542,6 +573,6 @@ def ambience_all():
 
 if __name__ == '__main__':
     which = sys.argv[1:] or ['sfx', 'music', 'ambience']
-    if 'sfx' in which: sfx_all()
+    if 'sfx' in which or any(a.startswith('sfx:') for a in which): sfx_all()
     if 'music' in which: music_all()
     if 'ambience' in which: ambience_all()

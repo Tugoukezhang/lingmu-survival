@@ -1,0 +1,110 @@
+// 11-29 (docs/28 #3, Luma Island study): pickups. A gathered item drops into the world (WorldDrop), is pulled to the
+// hero and only then joins the pickup feed: small rows above the joystick that stack (newest at the bottom), merge a
+// repeat of the same item into one row (+1 → +3, with a little punch) and fade after 2.6 s. Each arrival plays a note
+// that climbs a major scale for a quick run (GameAudio.Pickup) and punches the bag button.
+// It replaced the old "得到 木材 ×2" toast (one at a time, each new one pushed the last away) and the icon that flew
+// from the press point to the bag before the tool had even landed.
+using System.Collections.Generic;
+using Lingmu.Rules;
+using Lingmu.World;
+using TMPro;
+using UnityEngine;
+using UnityEngine.UI;
+using static Lingmu.UI.UiKit;
+
+namespace Lingmu.UI
+{
+    public partial class GameUI
+    {
+        const float FeedLife = 2.6f, FeedRowH = 50, FeedStep = 58, FeedX = 30, FeedY = 352;
+        const int FeedMax = 4, DropsPerGain = 3;
+        RectTransform feedRoot;
+        class FeedRow { public string id; public int n; public RectTransform r; public TextMeshProUGUI label; public CanvasGroup g; public float born, until, punch; }
+        readonly List<FeedRow> feed = new List<FeedRow>();
+        static readonly Color feedCount = Hex("9a8672");
+
+        void BuildFeed()
+        {
+            feedRoot = Rect("pickup feed", hudRoot).Fill();
+            feedRoot.SetSiblingIndex(flyLayer ? flyLayer.GetSiblingIndex() + 1 : 0);
+        }
+
+        void OnItemGained(string itemId, Vector3 at, int count)
+        {
+            if (!this || count <= 0) return;
+            var player = session.player;
+            var sprite = Icon(itemId);
+            if (!player || !sprite || !Camera.main) { AddPickup(itemId, count); return; }
+            int drops = Mathf.Clamp(count, 1, DropsPerGain);
+            var toHero = Vector3.ProjectOnPlane(player.position - at, Vector3.up);
+            float baseYaw = toHero.sqrMagnitude > .01f ? Mathf.Atan2(toHero.x, toHero.z) * Mathf.Rad2Deg : Random.Range(0f, 360f);
+            for (int i = 0; i < drops; i++)
+            {
+                int share = count / drops + (i < count % drops ? 1 : 0);
+                // most land between the tree or rock and the hero, fanned out so a few don't stack on one spot
+                float yaw = baseYaw + (drops == 1 ? Random.Range(-35f, 35f) : Mathf.Lerp(-55, 55, i / (drops - 1f)) + Random.Range(-12f, 12f));
+                var dir = Quaternion.Euler(0, yaw, 0) * Vector3.forward;
+                var land = at + dir * Random.Range(.55f, .9f);
+                land.y = at.y;
+                WorldDrop.Spawn(sprite, at + Vector3.up * .6f, land, player, i * .06f, () => { if (this) AddPickup(itemId, share); });
+            }
+        }
+
+        void AddPickup(string itemId, int n)
+        {
+            if (!feedRoot) return;
+            GameAudio.Pickup();
+            bagPunch = Time.unscaledTime;
+            float now = Time.unscaledTime;
+            var row = feed.Find(f => f.id == itemId && f.until - now > .3f);
+            if (row != null) { row.n += n; row.until = now + FeedLife; row.punch = now; SetFeedText(row); return; }
+            while (feed.Count >= FeedMax) RemoveFeed(0);
+            row = new FeedRow { id = itemId, n = n, born = now, until = now + FeedLife, punch = -9 };
+            var r = Panel(feedRoot, "pickup " + itemId, Color.white, DarkGlass, false).rectTransform;
+            KitGlyph(r, "icon", Icon(itemId)).rectTransform.Dock(0, .5f, 0, .5f, 8, 0, 42, 42);
+            row.label = Single(Label(r, "", FsMin, WoodDark, true, TextAlignmentOptions.Left));
+            row.label.richText = true; row.label.Pad(58, 0, 18, 0);
+            row.r = r;
+            row.g = r.gameObject.AddComponent<CanvasGroup>(); row.g.alpha = 0; row.g.interactable = row.g.blocksRaycasts = false;
+            feed.Add(row);
+            SetFeedText(row);
+            r.Dock(0, 0, 0, 0, FeedX - 36, FeedY, r.sizeDelta.x, FeedRowH);
+        }
+
+        void SetFeedText(FeedRow row)
+        {
+            int have = session.S != null ? Inventory.CountOf(session.S.inventory, row.id) : 0;
+            string name = GameData.Item(row.id)?.name ?? row.id;
+            string text = $"{name} +{row.n}" + (have > 0 ? $"  <size=80%><color=#{ColorUtility.ToHtmlStringRGB(feedCount)}>{have}</color></size>" : "");
+            row.label.text = text;
+            float w = Mathf.Clamp(row.label.GetPreferredValues(text).x + 80, 150, 360);
+            row.r.sizeDelta = new Vector2(w, FeedRowH);
+        }
+
+        void RemoveFeed(int i)
+        {
+            var r = feed[i].r; feed.RemoveAt(i);
+            if (r) Destroy(r.gameObject);
+        }
+
+        void UpdateFeed()
+        {
+            if (!feedRoot) return;
+            float now = Time.unscaledTime;
+            for (int i = feed.Count - 1; i >= 0; i--)
+                if (now >= feed[i].until || !feed[i].r) RemoveFeed(i);
+            feedRoot.gameObject.SetActive(openPanel == null);
+            for (int i = 0; i < feed.Count; i++)
+            {
+                var f = feed[i];
+                int fromBottom = feed.Count - 1 - i;
+                float enter = Mathf.Clamp01((now - f.born) / .18f), exit = Mathf.Clamp01((f.until - now) / .35f);
+                f.g.alpha = Mathf.SmoothStep(0, 1, Mathf.Min(enter, exit)) * (fromBottom == FeedMax - 1 ? .7f : 1);
+                var want = new Vector2(FeedX - 36 * (1 - Mathf.SmoothStep(0, 1, enter)), FeedY + FeedStep * fromBottom);
+                f.r.anchoredPosition = Vector2.Lerp(f.r.anchoredPosition, want, 1 - Mathf.Exp(-22 * Time.unscaledDeltaTime));
+                float p = (now - f.punch) / .2f;
+                f.r.localScale = Vector3.one * (p >= 0 && p < 1 ? 1 + .1f * Mathf.Sin(Mathf.PI * p) : 1);
+            }
+        }
+    }
+}

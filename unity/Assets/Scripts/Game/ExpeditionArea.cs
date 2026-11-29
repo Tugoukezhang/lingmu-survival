@@ -425,8 +425,8 @@ namespace Lingmu.Game
             var res = Crafting.GatherAt(S, r.id, r.type);
             var g = Session;
             if (!res.ok) { g.Say(res.reason switch { "need-tool" => $"要{GameData.Item(res.tool).name}才行", "full" => "背包满了", _ => "已经没有了" }); return false; }
-            g.Say("得到 " + string.Join("、", res.gains.Select(kv => $"{GameData.Item(kv.Key).name} ×{kv.Value}")));
-            foreach (var kv in res.gains) g.Gained(kv.Key, W(r.tx, r.ty));
+            // docs/28 #3: no "得到…" toast any more; the items drop out and show in the pickup feed when they reach the hero
+            foreach (var kv in res.gains) g.Gained(kv.Key, W(r.tx, r.ty), kv.Value);
             Island = IslandGen.ApplyChanges(Island, S.expedition.changes); Remove(r.id); RefreshBlocking();
             return true;
         }
@@ -445,7 +445,7 @@ namespace Lingmu.Game
             if (things.TryGetValue(c.id, out var go) && go)
                 (go.GetComponent<ChestProp>() ?? go.AddComponent<ChestProp>()).Open(Player ? Player.position : W(c.tx, c.ty));
             g.Say("宝箱里有：" + string.Join("、", r.loot.items.Select(kv => $"{GameData.Item(kv.Key).name} ×{kv.Value}")) + $"，四叶草 +{r.loot.clover}");
-            foreach (var kv in r.loot.items) g.Gained(kv.Key, W(c.tx, c.ty));
+            foreach (var kv in r.loot.items) g.Gained(kv.Key, W(c.tx, c.ty), kv.Value);
             return true;
         }
 

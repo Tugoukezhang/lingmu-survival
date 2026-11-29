@@ -16,6 +16,7 @@ namespace Lingmu.UI
 
         AudioSource[] music = new AudioSource[2]; int activeMusic;
         AudioSource amb, sfx;
+        readonly AudioSource[] notes = new AudioSource[3]; int nextNote;
         string musicName, ambName;
         float ambGain = 1, musicGain = 1, nextCheck;
         float fade = 1;   // 0 → 1 while crossfading
@@ -39,6 +40,7 @@ namespace Lingmu.UI
             for (int i = 0; i < 2; i++) { music[i] = gameObject.AddComponent<AudioSource>(); music[i].loop = true; music[i].playOnAwake = false; }
             amb = gameObject.AddComponent<AudioSource>(); amb.loop = true; amb.playOnAwake = false;
             sfx = gameObject.AddComponent<AudioSource>(); sfx.playOnAwake = false;
+            for (int i = 0; i < notes.Length; i++) { notes[i] = gameObject.AddComponent<AudioSource>(); notes[i].playOnAwake = false; }
             // the generated scenes have no AudioListener; all our sounds are 2D, so one on this object is enough
             if (!FindAnyObjectByType<AudioListener>()) gameObject.AddComponent<AudioListener>();
         }
@@ -65,6 +67,23 @@ namespace Lingmu.UI
             var s = I.sfx;
             s.pitch = 1 + Random.Range(-pitchJitter, pitchJitter);
             s.PlayOneShot(c, volume * Prefs.Sfx);
+        }
+
+        // docs/28 #7 (Luma Island study): a quick run of pickups climbs a major scale, so a good haul sounds like one.
+        // Notes take turns on their own sources: changing a source's pitch would bend a note that is still ringing.
+        static readonly float[] Scale = { 1f, 1.1225f, 1.2599f, 1.3348f, 1.4983f, 1.6818f, 1.8877f, 2f };
+        static int pickStep; static float pickAt = -9;
+        public static void Pickup()
+        {
+            if (!Application.isPlaying) return;
+            var c = Clip("Sfx/pickup") ?? Clip("Sfx/pick");
+            if (!c) return;
+            float now = Time.unscaledTime;
+            pickStep = now - pickAt < 1.1f ? Mathf.Min(pickStep + 1, Scale.Length - 1) : 0;
+            pickAt = now;
+            var g = I; var s = g.notes[g.nextNote]; g.nextNote = (g.nextNote + 1) % g.notes.Length;
+            s.pitch = Scale[pickStep];
+            s.PlayOneShot(c, .75f * Prefs.Sfx);
         }
 
         public static void Refresh() { if (inst) inst.ApplyVolumes(); }
