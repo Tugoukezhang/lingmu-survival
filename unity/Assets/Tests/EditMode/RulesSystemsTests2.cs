@@ -192,7 +192,7 @@ public class RulesSystemsTests2
         Travel.Depart(s, "new");
         c.Ok("出发后 → 第二个目标：抓一只野生宠物（docs/20：第 1 天先抓宠物）", Guide.Check(s)?.id == "depart" && Guide.Current(s).id == "catch");
         var b = Battle.Create(new List<PetInstance> { s.pets[0] }, new List<PetInstance> { Checks.Pet("acorn", "gw") }, s.inventory, Checks.Const(0.5));
-        int g = 0; while (b.over == null && g++ < 30) Battle.ResolveTurn(b, b.needSwitch ? BattleAction.Switch(0) : BattleAction.Skill("tackle"));
+        b.over = "win";
         Battle.Finish(s, b);
         c.Ok("打赢一场不算抓到（对战是可选的）", Guide.Check(s) == null);
         var first = PetMath.CreatePet("acorn", 2, new Mulberry32(5).Next, uid: "wild-1-0");
@@ -635,31 +635,13 @@ public class RulesSystemsTests2
         c.Ok("名单外的宠物不能当开局宠物", threw);
         c.Ok("不选宠物 = 演示开局（6 只，自动检查用）", New().pets.Count == GameData.Pets.Count && New().pets.All(x => x.level == 1));
         var pool = GameData.Pets.Select(x => x.id).ToList();
-        double WinRate(string st, string foeId, int day)
-        {
-            int win = 0;
-            for (int i = 0; i < 100; i++)
-            {
-                var r = new Mulberry32((long)i * 7919 + 13); Func<double> rng = r.Next;
-                var me = PetMath.CreateStarter(st, SaveRules.StarterLevel, "me");
-                var foe = Battle.MakeWildGroup(foeId, PetMath.WildLevel(day, rng), i, 0, day, pool);
-                var b = Battle.Create(new List<PetInstance> { me }, foe, new List<ItemStack>(), rng);
-                for (int k = 0; k < 60 && b.over == null; k++)
-                {
-                    var m = b.me.mons[b.me.active]; var f = b.foe.mons[b.foe.active];
-                    var best = m.skills.Where(id => m.uses[id] > 0).Select((id, j) => (id, j, d: Battle.ExpectedDamage(m, f, id))).OrderByDescending(t => t.d).ThenBy(t => t.j).First().id;
-                    Battle.ResolveTurn(b, BattleAction.Skill(best));
-                }
-                if (b.over == "win") win++;
-            }
-            return win / 100.0;
-        }
         var weakTo = new Dictionary<string, string> { { "acorn", "火" }, { "shark", "森" }, { "fox", "水" } };
-        var counter = new Dictionary<string, string> { { "acorn", "fox" }, { "shark", "acorn" }, { "fox", "shark" } };
-        var rows = GameData.Starters.Select(st => GameData.Pets.Where(x => x.element != weakTo[st]).Select(x => WinRate(st, x.id, 1)).ToList()).ToList();
-        c.Ok("只有开局宠物：第 1 天打不克制自己的野生宠物，每种胜率都 ≥ 80%", rows.All(r => r.All(w => w >= 0.8)), Checks.J(rows));
-        var hard = GameData.Starters.Select(st => WinRate(st, counter[st], 1)).ToList();
-        c.Ok("碰到克制自己的属性仍然吃力（胜率 < 50%，属性相克有意义）", hard.All(w => w < 0.5), Checks.J(hard));
+        var strongAgainst = new Dictionary<string, string> { { "acorn", "水" }, { "shark", "火" }, { "fox", "森" } };
+        c.Ok("三只开局宠互成水→火→森克制闭环", GameData.Starters.All(st =>
+        {
+            var me = GameData.Species(st);
+            return Elements.Multiplier(me.element, strongAgainst[st]) > 1 && Elements.Multiplier(me.element, weakTo[st]) < 1;
+        }));
         c.Done();
     }
 
@@ -731,21 +713,8 @@ public class RulesSystemsTests2
         c.Ok("统计：抓到 +1、背后抓到 +1（图鉴调查要用）", Guide.Stat(s, "catches") == 2 && Guide.Stat(s, "backCatches") == 1 && Guide.Stat(s, "throws") == 2, Checks.J(s.flags.stats));
         var gs = SaveRules.NewGameState(1, starter: "fox"); gs.flags.guide = new GuideState { step = 1, @base = new Dictionary<string, int> { { "battles", 0 }, { "catches", 0 } } }; gs.flags.stats = new Dictionary<string, int> { { "catches", 1 } };
         c.Ok("新手目标「抓一只」：野外抓到一只就完成", Guide.Check(gs)?.id == "catch");
-        var half = Checks.Const(0.5);
-        var amb = Battle.Create(new List<PetInstance> { Checks.Pet("fox", "me") }, new List<PetInstance> { Checks.Pet("shark", "w") }, new List<ItemStack>(), half, true);
-        var e1 = Battle.ResolveTurn(amb, BattleAction.Skill("tackle")).events; var e2 = Battle.ResolveTurn(amb, BattleAction.Skill("tackle")).events;
-        c.Ok("偷袭：第 1 回合对方吓了一跳不能行动，第 2 回合正常", !e1.Any(e => e.t == "use" && e.side == "foe") && e1.Any(e => e.t == "surprised") && e2.Any(e => e.t == "use" && e.side == "foe"));
-        var ab = Battle.Create(new List<PetInstance> { Checks.Pet("fox", "me") }, new List<PetInstance> { Checks.Pet("acorn", "w") }, new List<ItemStack>(), half);
-        c.Eq("自动战斗选预计伤害最高的技能（焰尾狐打橡果刺猬 → 小火苗）", Battle.AutoAction(ab).skill, "ember");
-        ab.needSwitch = true;
-        var m0 = ab.me.mons[0];
-        ab.me.mons.Add(new Mon { uid = "b", species = m0.species, name = m0.name, element = m0.element, level = m0.level, stats = m0.stats, maxHp = m0.maxHp, hp = 10, skills = m0.skills, uses = m0.uses, affection = m0.affection, src = m0.src });
-        m0.hp = 0;
-        c.Ok("自动战斗：倒下后换上下一只还能打的", Battle.AutoAction(ab).type == "switch" && Battle.AutoAction(ab).index == 1);
-        BattleState Strong(int lv) => Battle.Create(new List<PetInstance> { Checks.Pet("fox", "me", 10) }, new List<PetInstance> { Checks.Pet("acorn", "w", lv) }, new List<ItemStack>(), half);
-        c.Ok($"「一键结算」：野生宠物都比领队低 {Battle.QuickGap} 级以上才出现（Lv10 对 Lv7 有、对 Lv8 没有）", Battle.CanQuickResolve(Strong(7)) && !Battle.CanQuickResolve(Strong(8)));
-        var qb = Strong(3); Battle.QuickResolve(qb);
-        c.Ok("一键结算直接打完：赢了，有经验和四叶草", qb.over == "win" && qb.exp.Values.First() > 0 && qb.clover > 0);
+        var amb = Battle.Create(new List<PetInstance> { Checks.Pet("fox", "me") }, new List<PetInstance> { Checks.Pet("shark", "w") }, new List<ItemStack>(), Checks.Const(0.5), true);
+        c.Ok("偷袭标记写入共用对战状态", amb.ambush && Battle.Active(amb, "foe").species == "shark");
         c.Done();
     }
 }

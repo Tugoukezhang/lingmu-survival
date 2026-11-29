@@ -49,50 +49,7 @@ public class RulesParityTests
 
     [Test] public void 岛屿生成与网页版完全一致() => EachCase("islands", c => Same((string)c["line"], IslandLine(IslandGen.Generate((int)c["seed"])), $"种子 {c["seed"]}"));
 
-    // ---------- battles ----------
-    static string Num(int? v) => v?.ToString() ?? "";
-    static string EvLine(BattleEvent e)
-    {
-        bool hasAmount = e.t == "damage" || e.t == "heal" || e.t == "exp", hasHp = e.t == "damage" || e.t == "heal";
-        return string.Join(":", e.t, e.side ?? "", hasAmount ? e.amount.ToString() : "", hasHp ? e.hp.ToString() : "", e.eff ?? "", e.skill ?? "",
-            e.t == "send" ? e.index.ToString() : "", e.result ?? "", e.t == "throw" ? e.rate.ToString("F6", System.Globalization.CultureInfo.InvariantCulture) : "");
-    }
     static string PetLine(PetInstance p) => string.Join(":", p.uid, p.species, p.level, p.exp, p.hp?.ToString() ?? "full", p.affection, p.stars, p.nature, B(p.shiny), string.Join("+", p.skills));
-    static string Obj(IEnumerable<KeyValuePair<string, int>> d) => "{" + string.Join(",", d.Select(kv => $"\"{kv.Key}\":{kv.Value}")) + "}";
-
-    [Test] public void 自动对战与网页版完全一致()
-    {
-        var pool = GameData.Pets.Select(p => p.id).ToList();
-        EachCase("battles", c =>
-        {
-            int i = (int)c["i"];
-            var r = new Mulberry32((long)i * 7919 + 13); Func<double> rng = r.Next;
-            var starter = GameData.Starters[i % 3]; int day = 1 + i % 12;
-            var st = SaveRules.NewGameState(1, starter: starter);
-            st.pets[0].level = 3 + i % 9;
-            st.expedition = new ExpeditionState { seed = i }; st.player.area = "expedition";
-            var foes = Battle.MakeWildGroup(pool[i % 6], PetMath.WildLevel(day, rng), i * 31, i % 5, day, pool);
-            Same((string)c["foes"], string.Join(" ", foes.Select(PetLine)), $"对战 {i} 野生宠物");
-            var b = Battle.Create(new List<PetInstance> { st.pets[0] }, foes, st.inventory, rng, i % 7 == 0);
-            var log = new List<string>();
-            for (int k = 0; k < 80 && b.over == null; k++)
-            {
-                var a = Battle.AutoAction(b);
-                if (k == 1 && i % 3 == 0) a = BattleAction.Snack("item_carrot");
-                if (k == 2 && i % 4 == 0) a = BattleAction.Catch("item_net_grass");
-                var res = Battle.ResolveTurn(b, a);
-                log.Add(res.ok ? string.Join(" ", res.events.Select(EvLine)) : $"x:{res.reason}");
-            }
-            Same((string)c["log"], string.Join(" | ", log), $"对战 {i} 过程");
-            var sum = Battle.Finish(st, b, $"w{i}");
-            var end = string.Join("|", b.over, b.clover, Obj(b.exp), string.Join(",", sum.exp.Select(x => $"{x.name}+{x.amount}")),
-                string.Join(",", sum.levelUps.Select(x => $"{x.name}>{x.level}")), sum.caught != null ? $"{sum.caught.uid}:{B(sum.caught.joined)}:{sum.caught.affection}" : "-");
-            Same((string)c["end"], end, $"对战 {i} 结果");
-            var state = string.Join("|", st.clover, string.Join(" ", st.pets.Select(PetLine)), string.Join(",", st.inventory.Select(x => $"{x.id}x{x.count}")),
-                string.Join(",", st.party), string.Join(",", st.expedition.changes.pets), Obj(st.flags.stats));
-            Same((string)c["state"], state, $"对战 {i} 存档");
-        });
-    }
 
     // ---------- loot, drops, daily, shop, talk, work, seeds ----------
     static string Items(IEnumerable<KeyValuePair<string, int>> d) => string.Join(",", d.Select(kv => $"{kv.Key}x{kv.Value}"));

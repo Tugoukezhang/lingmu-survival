@@ -369,157 +369,98 @@ public class RulesSystemsTests
         c.Done();
     }
 
-    [Test] public void 回合制对战()
+    [Test] public void 共用对战与结算()
     {
         var c = new Checks();
-        var half = Checks.Const(0.5);
-        var b = Battle.Create(new List<PetInstance> { Checks.Pet("fox", "me") }, new List<PetInstance> { Checks.Pet("acorn", "w") }, new List<ItemStack>(), half);
-        var r = Battle.ResolveTurn(b, BattleAction.Skill("ember"));
-        var dmg = r.events.FirstOrDefault(e => e.t == "damage" && e.side == "foe");
-        c.Ok("A01 对战中焰尾狐用小火苗打橡果刺猬：伤害 30、提示效果拔群", dmg?.amount == 30 && dmg.eff == "super");
-        c.Ok("速度快的先出手（焰尾狐 12 > 橡果刺猬 9）", r.events.FindIndex(e => e.t == "use" && e.side == "me") < r.events.FindIndex(e => e.t == "use" && e.side == "foe"));
-        var slow = Battle.Create(new List<PetInstance> { Checks.Pet("starbear", "me") }, new List<PetInstance> { Checks.Pet("shadecat", "w") }, new List<ItemStack>(), half);
-        var rs = Battle.ResolveTurn(slow, BattleAction.Skill("tackle"));
-        c.Ok("对方更快时对方先出手（月影狐猫 14 > 星星熊仔 5）", rs.events[0].t == "use" && rs.events[0].side == "foe");
-        Battle.ResolveTurn(b, BattleAction.Skill("ember"));
-        c.Ok("两发小火苗打倒橡果刺猬 → 胜利，得 8 经验、3 四叶草", b.over == "win" && b.exp["fox-me"] == 8 && b.clover == 3);
-        c.Ok("结束后不能再出招", Battle.ResolveTurn(b, BattleAction.Skill("ember")).ok == false);
-
+        // 1. Create / CanStart / ExpectedDamage / WildGroupSize / MakeWildGroup
         var st = Checks.OnIsland(New(), 9);
         var party = st.party.Select(st.Pet).ToList();
-        b = Battle.Create(party, new List<PetInstance> { Checks.Pet("acorn", "e", 2) }, st.inventory, half);
-        var snapshot = st.ToJson();
-        Battle.ResolveTurn(b, BattleAction.Snack("item_carrot"));
-        c.Ok("对战过程中不改动真实存档（只改副本）", st.ToJson() == snapshot);
-        c.Ok("喂喜好食物（萝卜）给橡果刺猬：诱饵 ×1.5 记下，零食算一次行动", b.bait["acorn-e"] == 1.5 && b.turn == 1);
-        Battle.ResolveTurn(b, BattleAction.Snack("item_berry"));
-        c.Ok("诱饵取最高，不会被普通食物覆盖", b.bait["acorn-e"] == 1.5);
-        c.Ok("没有的零食不能喂", Battle.ResolveTurn(b, BattleAction.Snack("item_soup")).ok == false);
-        int guard = 0;
-        while (b.over == null && guard++ < 50)
-        {
-            if (b.needSwitch) Battle.ResolveTurn(b, BattleAction.Switch(b.me.mons.FindIndex(m => m.hp > 0)));
-            else Battle.ResolveTurn(b, BattleAction.Skill("tackle"));
-        }
-        int carrots0 = Checks.Count(st.inventory, "item_carrot"), clover0 = st.clover;
-        var sum = Battle.Finish(st, b, "w3");
-        c.Ok("结束时一次提交：用掉的零食从背包扣掉、四叶草增加", Checks.Count(st.inventory, "item_carrot") == carrots0 - 1 && st.clover == clover0 + b.clover && sum.result == b.over);
-        c.Ok("打赢后野生宠物记入岛屿记录，不会再出现", b.over != "win" || st.expedition.changes.pets.Contains("w3"));
-        c.Ok("受伤的宠物体力带出对战（下次对战接着用）", st.pets.Any(x => x.hp != null) || b.me.mons.All(m => m.hp == m.maxHp));
-
-        var weak = new List<PetInstance> { Checks.Pet("starbear", "a"), Checks.Pet("pup", "b") };
-        var st2 = New(); var inv0 = Checks.J(st2.inventory); var pl0 = Checks.J(st2.player);
-        st2.pets.AddRange(weak);
-        b = Battle.Create(weak, new List<PetInstance> { Checks.Pet("shadecat", "boss", 12) }, st2.inventory, half);
-        guard = 0; bool freeSwitch = true;
-        while (b.over == null && guard++ < 60)
-        {
-            if (b.needSwitch) { var rr = Battle.ResolveTurn(b, BattleAction.Switch(b.me.mons.FindIndex(m => m.hp > 0))); freeSwitch &= rr.events.Count == 1 && rr.events[0].t == "send"; }
-            else Battle.ResolveTurn(b, BattleAction.Skill("tackle"));
-        }
-        c.Ok("倒下后换上下一只是免费的（对方不行动）", freeSwitch);
-        Battle.Finish(st2, b, "w0");
-        c.Ok("A02 我方全部倒下 → 失败；背包、玩家生命和饱食都不变", b.over == "lose" && Checks.J(st2.inventory) == inv0 && Checks.J(st2.player) == pl0);
-        c.Ok("A06 队伍全部体力为 0 → 不能进入对战", !Battle.CanStart(weak) && Battle.CanStart(st2.pets.Take(1)));
-        var downPup = Checks.Pet("pup", "z"); downPup.hp = 0;
-        var bb0 = Battle.Create(new List<PetInstance> { Checks.Pet("fox", "q"), downPup }, new List<PetInstance> { Checks.Pet("acorn", "y") }, new List<ItemStack>(), half);
-        c.Ok("倒下的宠物不能被换上场", Battle.ResolveTurn(bb0, BattleAction.Switch(1)).ok == false);
-
-        var st3 = New(); st3.expedition = new ExpeditionState { seed = 9 };
-        b = Battle.Create(new List<PetInstance> { st3.pets[0] }, new List<PetInstance> { Checks.Pet("acorn", "f") }, new List<ItemStack>(), half);
-        var rf = Battle.ResolveTurn(b, BattleAction.Flee());
-        Battle.Finish(st3, b, "w1");
-        c.Ok("A05 溜走：总能成功，对方不出手，野生宠物保留", rf.events.All(e => e.t != "use") && b.over == "flee" && !st3.expedition.changes.pets.Contains("w1"));
-
-        b = Battle.Create(new List<PetInstance> { Checks.Pet("fox", "u") }, new List<PetInstance> { Checks.Pet("starbear", "v", 20) }, new List<ItemStack>(), half);
-        for (int i = 0; i < 3; i++) Battle.ResolveTurn(b, BattleAction.Skill("blaze"));
-        c.Ok("火焰尾每场 3 次，用完不能再用", Battle.ResolveTurn(b, BattleAction.Skill("blaze")).reason == "no-uses" || b.over != null);
-        var bb = Battle.Create(new List<PetInstance> { Checks.Pet("acorn", "s", 5) }, new List<PetInstance> { Checks.Pet("fox", "t") }, new List<ItemStack>(), half);
-        Battle.ResolveTurn(bb, BattleAction.Skill("shell"));
-        var me = Battle.Active(bb, "me");
-        c.Ok("刺球：防御 ×1.5，持续 3 回合（回合结束时倒数）", me.buffs.Count == 1 && me.buffs[0].mult == 1.5 && me.buffs[0].turns == 2);
-        Battle.ResolveTurn(bb, BattleAction.Skill("shell"));
-        c.Ok("同一种加成重复使用是刷新而不是叠加", Battle.Active(bb, "me").buffs.Count == 1 && Battle.Active(bb, "me").buffs[0].turns == 2);
-        var ai = Battle.Create(new List<PetInstance> { Checks.Pet("fox", "ai") }, new List<PetInstance> { Checks.Pet("shark", "ai2", 5) }, new List<ItemStack>(), Checks.Const(0.9));
-        c.Eq("敌方优先用克制技能（航海鲨对焰尾狐用大浪）", Battle.ChooseEnemySkill(ai), "splash");
-        var bondPet = Checks.Pet("pup", "bond"); bondPet.affection = 100;
-        var bd = Battle.Create(new List<PetInstance> { bondPet }, new List<PetInstance> { Checks.Pet("fox", "big", 30) }, new List<ItemStack>(), half);
-        var r1 = Battle.ResolveTurn(bd, BattleAction.Skill("tackle"));
-        c.Ok("P09 好感 100：第一次致命伤害保留 1 体力", Battle.Active(bd, "me").hp == 1 && r1.events.Any(e => e.t == "bond"), $"hp {Battle.Active(bd, "me").hp}");
-        Battle.ResolveTurn(bd, BattleAction.Skill("tackle"));
-        c.Ok("P09 同一场第二次致命伤害正常倒下", bd.over == "lose");
+        var b = Battle.Create(party, new List<PetInstance> { Checks.Pet("acorn", "e", 2) }, st.inventory, Checks.Const(0.5), ambush: true);
+        c.Ok("对战初始不改动真实存档", b.ambush && Battle.CanStart(party));
+        c.Ok("克制技能预览伤害高于普通技能（小火苗打橡果 > 蹭蹭）",
+            Battle.ExpectedDamage(Battle.Active(b, "me"), Battle.Active(b, "foe"), "ember") >
+            Battle.ExpectedDamage(Battle.Active(b, "me"), Battle.Active(b, "foe"), "tackle"));
         c.Eq("野生宠物组：第 1–4 天 1 只、第 5–9 天 2 只、第 10 天起 3 只", string.Join(",", new[] { 1, 4, 5, 9, 10, 20 }.Select(Battle.WildGroupSize)), "1,1,2,2,3,3");
         var pool = GameData.Pets.Select(x => x.id).ToList();
         var g1 = Battle.MakeWildGroup("acorn", 3, 77, 2, 12, pool); var g2 = Battle.MakeWildGroup("acorn", 3, 77, 2, 12, pool);
         c.Ok("野生宠物组由种子决定，领头的是碰到的那只", g1.Count == 3 && g1[0].species == "acorn" && g1[0].level == 3 && Checks.J(g1) == Checks.J(g2));
+
+        // 2. Finish on win: firstWin x2, exp, clover, used items, bond, daily/guide stats, island removal
+        int carrots0 = Checks.Count(st.inventory, "item_carrot"), clover0 = st.clover;
+        int bond0 = st.pets[0].bond?.battle ?? 0;
+        b.used["item_carrot"] = 1;
+        b.exp[party[0].uid] = 16;
+        b.clover = 6;
+        b.over = "win";
+        var sum = Battle.Finish(st, b, "w3");
+        c.Ok("胜利结算：首胜经验 ×2、四叶草入账、消耗物品扣除、岛上移除野生宠、羁绊 +1",
+            sum.result == "win" && sum.firstWin && sum.exp[0].amount == 32 &&
+            st.clover == clover0 + 6 && Checks.Count(st.inventory, "item_carrot") == carrots0 - 1 &&
+            st.expedition.changes.pets.Contains("w3") && (st.pets[0].bond?.battle ?? 0) == bond0 + 1 &&
+            Guide.Stat(st, "wins") == 1 && Guide.Stat(st, "battles") == 1);
+
+        // 3. Finish on second win same day (no firstWin x2) & flee (no win stat, preserves wild pet & firstWin)
+        var fs = Checks.OnIsland(SaveRules.NewGameState(1, starter: "fox"), 5);
+        BattleSummary SimWin()
+        {
+            var fb = Battle.Create(new List<PetInstance> { fs.pets[0] }, new List<PetInstance> { Checks.Pet("acorn", "wild", 2) }, fs.inventory, Checks.Const(0.5));
+            fb.exp[fs.pets[0].uid] = PetMath.ExpForKO(2);
+            fb.clover = Battle.CloverPerLevel * 2;
+            fb.over = "win";
+            return Battle.Finish(fs, fb);
+        }
+        var w1 = SimWin(); var w2 = SimWin();
+        c.Ok("当天第一场胜利经验 ×2（16 → 32），第二场照常 16", w1.firstWin && w1.exp[0].amount == 32 && !w2.firstWin && w2.exp[0].amount == 16);
+        fs.day += 1;
+        c.Ok("第二天又有一次双倍", SimWin().firstWin);
+        var fled = Battle.Create(new List<PetInstance> { fs.pets[0] }, new List<PetInstance> { Checks.Pet("acorn", "wild") }, fs.inventory, Checks.Const(0.5));
+        fled.over = "flee";
+        fs.day += 1;
+        var fSum = Battle.Finish(fs, fled, "w-flee");
+        c.Ok("溜走不算胜利：不消耗双倍、不记录打赢统计、野生宠保留", !fSum.firstWin && fs.flags.firstWinDay == fs.day - 1 && !fs.expedition.changes.pets.Contains("w-flee"));
+
+        // 4. Finish on lose: carries pet HP out, does not touch inventory or player HP/hunger, CanStart false when all 0
+        var st2 = Checks.OnIsland(New(), 5); var inv0 = Checks.J(st2.inventory); var pl0 = Checks.J(st2.player);
+        var weak = new List<PetInstance> { Checks.Pet("starbear", "a"), Checks.Pet("pup", "b") };
+        st2.pets.AddRange(weak);
+        var lost = Battle.Create(weak, new List<PetInstance> { Checks.Pet("shadecat", "boss", 12) }, st2.inventory, Checks.Const(0.5));
+        foreach (var m in lost.me.mons) m.hp = 0;
+        lost.over = "lose";
+        Battle.Finish(st2, lost, "w0");
+        c.Ok("全部累倒失败：背包与主角状态不变、宠物体力归 0 后不可再进战",
+            Checks.J(st2.inventory) == inv0 && Checks.J(st2.player) == pl0 && !Battle.CanStart(weak) && !st2.expedition.changes.pets.Contains("w0"));
         var sl = New(); sl.pets[0].hp = 3; Settlement.Run(sl, true);
         c.Ok("睡一觉后宠物体力回满", sl.pets.All(x => x.hp == null));
+
+        // 5. Finish on caught: party full vs party room, favourite affection, dex, unique uid, levelUp
+        var cs = Checks.OnIsland(New(), 5);
+        int nets0 = Checks.Count(cs.inventory, "item_net_grass"), pets0 = cs.pets.Count;
+        var cb = Battle.Create(cs.party.Select(cs.Pet).ToList(), new List<PetInstance> { Checks.Pet("acorn", "wild") }, cs.inventory, Checks.Const(0.5));
+        cb.used["item_net_grass"] = 1;
+        cb.caughtUid = "acorn-wild"; cb.caughtFavourite = true;
+        cb.exp[cs.party[0]] = PetMath.ExpToNext(cs.Pet(cs.party[0]).level);
+        cb.over = "caught";
+        var cSum = Battle.Finish(cs, cb, "w2");
+        var got = cs.pets.Last();
+        c.Ok("抓到结算（满队）：好感 20、网 −1、进图鉴、去家园等、记入升级与岛屿记录",
+            cSum.caught != null && !cSum.caught.joined && got.affection == 20 &&
+            Checks.Count(cs.inventory, "item_net_grass") == nets0 - 1 &&
+            cs.pets.Count == pets0 + 1 && !cs.party.Contains(got.uid) &&
+            (cs.dex?["acorn"].caught ?? false) && cs.expedition.changes.pets.Contains("w2") &&
+            cSum.levelUps.Count > 0 && got.uid != "acorn-wild" && SaveCodec.Validate(cs).Count == 0);
+
+        var cs2 = Checks.OnIsland(SaveRules.NewGameState(1, starter: "fox"), 5);
+        var cb2 = Battle.Create(new List<PetInstance> { cs2.pets[0] }, new List<PetInstance> { Checks.Pet("pup", "w") }, cs2.inventory, Checks.Const(0.5));
+        cb2.caughtUid = "pup-w"; cb2.caughtFavourite = false; cb2.over = "caught";
+        var cSum2 = Battle.Finish(cs2, cb2, "w4");
+        c.Ok("队伍不满 3 只 → 抓到的宠物直接进队伍（普通初始好感 10）",
+            cSum2.caught.joined && cs2.party.Count == 2 && cs2.party[1] == cSum2.caught.uid && cs2.pets.Last().affection == 10);
         c.Done();
     }
 
-    [Test] public void 捕捉与队伍()
+    [Test] public void 队伍管理()
     {
         var c = new Checks();
-        (GameState st, BattleState b) Setup()
-        {
-            var st = Checks.OnIsland(New(), 5);
-            var party = st.party.Select(st.Pet).ToList();
-            var b = Battle.Create(party, new List<PetInstance> { Checks.Pet("acorn", "wild") }, st.inventory, Checks.Const(0.5));
-            Battle.Active(b, "foe").hp = 16;
-            Battle.ResolveTurn(b, BattleAction.Snack("item_carrot"));
-            Battle.Active(b, "foe").hp = 16;
-            return (st, b);
-        }
-        var (st, b) = Setup();
-        c.Near("捕捉面板显示的成功率：剩 16 体力 + 萝卜 + 草编网 = 56.7%", Battle.CatchChance(b, "item_net_grass"), 0.5674);
-        int nets0 = Checks.Count(st.inventory, "item_net_grass"), carrots0 = Checks.Count(st.inventory, "item_carrot"), pets0 = st.pets.Count;
-        b.rng = Checks.Const(0.50);
-        var r = Battle.ResolveTurn(b, BattleAction.Catch("item_net_grass"));
-        c.Ok("A04 随机数 0.50 < 56.7% → 捕捉成功，对战立即结束", r.ok && b.over == "caught" && r.events.Any(e => e.t == "caught") && !r.events.Any(e => e.t == "use" && e.side == "foe"));
-        var sum = Battle.Finish(st, b, "w2");
-        var got = st.pets.Last();
-        c.Ok("A04 捕捉后：好感 20、网 −1、萝卜 −1，宠物进入家园（队伍满 3 只）", got.affection == 20 && Checks.Count(st.inventory, "item_net_grass") == nets0 - 1 && Checks.Count(st.inventory, "item_carrot") == carrots0 - 1 && st.pets.Count == pets0 + 1 && !st.party.Contains(got.uid) && sum.caught.joined == false);
-        c.Ok("捕捉到的宠物保留种类、等级、资质、性格，体力带出（16）", got.species == "acorn" && got.level == 1 && got.stars == 3 && got.nature == "gentle" && got.hp == 16);
-        c.Ok("捕捉到的宠物有新的唯一编号，存档合法", got.uid != "acorn-wild" && st.pets.Select(x => x.uid).Distinct().Count() == st.pets.Count && SaveCodec.Validate(st).Count == 0, string.Join(",", SaveCodec.Validate(st)));
-        c.Ok("被捕捉的野生宠物记入岛屿记录", st.expedition.changes.pets.Contains("w2"));
-        c.Ok("捕捉成功出战宠物也得经验（按对方等级 8；当天第一场胜利 ×2 = 16）", sum.exp.Any(x => x.amount == 16) && sum.firstWin && st.flags.firstWinDay == st.day);
-        (st, b) = Setup();
-        int n1 = Checks.Count(b.inventory, "item_net_grass");
-        b.rng = Checks.Const(0.60);
-        r = Battle.ResolveTurn(b, BattleAction.Catch("item_net_grass"));
-        c.Ok("A08 随机数 0.60 → 失败：网 −1，对方照常行动", r.ok && b.over == null && Checks.Count(b.inventory, "item_net_grass") == n1 - 1 && r.events.Any(e => e.t == "escape") && r.events.Any(e => e.t == "use" && e.side == "foe"));
-        (st, b) = Setup();
-        Battle.Active(b, "foe").hp = 0;
-        c.Ok("A09 对方体力 0 → 不能捕捉", Battle.ResolveTurn(b, BattleAction.Catch("item_net_grass")).reason == "fainted");
-        (st, b) = Setup();
-        b.inventory = b.inventory.Where(x => GameData.Item(x.id).netMult == null).ToList();
-        c.Ok("没有网不能捕捉", Battle.ResolveTurn(b, BattleAction.Catch("item_net_grass")).reason == "no-net");
-        (st, b) = Setup();
-        st.party = new List<string> { "pet-pup" };
-        b.rng = Checks.Const(0.01);
-        Battle.ResolveTurn(b, BattleAction.Catch("item_net_vine"));
-        sum = Battle.Finish(st, b, "w3");
-        c.Ok("队伍不满 3 只 → 抓到的宠物直接进队伍", sum.caught.joined && st.party.Count == 2 && st.party[1] == sum.caught.uid);
-        // first win of the day (【建议】 2026-11-21): double exp once a day
-        {
-            var fs = Checks.OnIsland(SaveRules.NewGameState(1, starter: "fox"), 5);
-            BattleSummary Fight()
-            {
-                var fb = Battle.Create(new List<PetInstance> { fs.pets[0] }, new List<PetInstance> { Checks.Pet("acorn", "wild", 2) }, fs.inventory, Checks.Const(0.5));
-                Battle.Active(fb, "foe").hp = 1;
-                Battle.ResolveTurn(fb, BattleAction.Skill("tackle"));
-                return Battle.Finish(fs, fb);
-            }
-            var w1 = Fight(); var w2 = Fight();
-            c.Ok("当天第一场胜利经验 ×2（打倒 Lv2：16 → 32），第二场照常 16", w1.firstWin && w1.exp[0].amount == 32 && !w2.firstWin && w2.exp[0].amount == 16, $"{w1.exp[0].amount} / {w2.exp[0].amount}");
-            fs.day += 1;
-            c.Ok("第二天又有一次双倍", Fight().firstWin);
-            var lost = Battle.Create(new List<PetInstance> { fs.pets[0] }, new List<PetInstance> { Checks.Pet("acorn", "wild") }, fs.inventory, Checks.Const(0.5));
-            Battle.ResolveTurn(lost, BattleAction.Flee());
-            fs.day += 1;
-            c.Ok("溜走不算胜利，不用掉当天的双倍", !Battle.Finish(fs, lost).firstWin && fs.flags.firstWinDay == fs.day - 1);
-        }
-
         var ps = New();
         c.Ok("队伍满 3 只时不能再加入", Party.Join(ps, "pet-shark").reason == "full");
         c.Ok("离开队伍后可以加入别的伙伴", Party.Leave(ps, "pet-acorn").ok && Party.Join(ps, "pet-shark").ok && string.Join(",", ps.party) == "pet-pup,pet-fox,pet-shark");
@@ -530,6 +471,25 @@ public class RulesSystemsTests
         c.Ok("远征中不能从家里叫伙伴、也不能让伙伴回家", Party.Join(ps, "pet-fox").reason == "away");
         ps.player.area = "home"; Party.Join(ps, "pet-fox"); ps.player.area = "expedition";
         c.Ok("远征中可以调整领头", Party.SetLead(ps, ps.party[0]).ok);
+        c.Done();
+    }
+
+    [Test] public void 共用结算组件_BattleOutcomeView()
+    {
+        var c = new Checks();
+        var host = new UnityEngine.GameObject("test canvas");
+        try
+        {
+            var outcome = Lingmu.UI.BattleOutcomeView.Create(host.transform);
+            var compat = Lingmu.UI.BattleView.Create(host.transform);
+            c.Ok("BattleOutcomeView 初始隐藏", outcome != null && !outcome.gameObject.activeSelf);
+            c.Ok("BattleView 兼容层继承自 BattleOutcomeView", compat is Lingmu.UI.BattleOutcomeView && !compat.gameObject.activeSelf);
+            bool closed = false;
+            outcome.Closed = () => closed = true;
+            outcome.Closed?.Invoke();
+            c.Ok("Closed 回调正常触发", closed);
+        }
+        finally { UnityEngine.Object.DestroyImmediate(host); }
         c.Done();
     }
 

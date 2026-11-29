@@ -22,21 +22,18 @@ public class HomeIslandPlayTests
 {
     const string ShotDir = @"D:\ClaudeTools\unity";
     string saveDir;
-    bool galeWas;   // the battle choice lives in PlayerPrefs, shared with the play copy's editor: put it back after each test
 
     [SetUp] public void UseTempSave()
     {
         saveDir = Path.Combine(Path.GetTempPath(), "lingmu-playtest-" + System.Guid.NewGuid().ToString("N"));
         GameSession.SaveDirOverride = saveDir;
         GameSession.ForgetState();
-        galeWas = Prefs.GaleBattle;
     }
 
     [TearDown] public void Clean()
     {
         GameSession.SaveDirOverride = null;
         GameSession.ForgetState();
-        Prefs.GaleBattle = galeWas;
         try { Directory.Delete(saveDir, true); } catch { }
     }
 
@@ -311,7 +308,6 @@ public class HomeIslandPlayTests
 
     [UnityTest] public IEnumerator 远征岛_采集_对战_夜晚_回家()
     {
-        Prefs.GaleBattle = false;   // the turn-based battle, kept as the control (docs/23); 远征岛_乘风对战 plays the new one
         var st = SaveRules.NewGameState(starter: "fox");
         st.day = 5;   // no new-player protection; groups of 2
         Travel.Depart(st, "new");
@@ -337,29 +333,29 @@ public class HomeIslandPlayTests
         var chest = ex.Island.chests.First(c => !c.bonus);
         Stand(HomeIslandLayout.TileToWorld(chest.tx, chest.ty + 0.8f)); yield return null;
         if (s.CurrentSpot()?.kind == "chest") { s.Act(s.CurrentSpot()); Assert.Contains(chest.id, s.S.expedition.changes.chests, "宝箱打开了"); }
-        // a battle with a wild pet, played with 自动
+        // battle always enters Gale, then shows shared BattleOutcomeView on 「让它回去」 (win path)
         var wild = Object.FindObjectsByType<WildPet>(FindObjectsSortMode.None).First();
-        Assert.IsTrue(ex.Encounter(wild, true), "碰到野生宠物：开始对战");
+        Assert.IsTrue(ex.Encounter(wild, true), "碰到野生宠物：直接进入乘风对战");
         yield return new WaitForSeconds(0.5f);
-        Shot("battle");
         Assert.IsTrue(s.Clock.Paused, "对战中时间暂停");
-        Assert.IsTrue(Object.FindObjectsByType<Lingmu.UI.PetStage>(FindObjectsSortMode.None).Count(x => x.Image && x.Image.enabled) >= 1, "对战：3D 宠物");
-        bool shotHit = false;
-        for (int i = 0; i < 60 && s.Battle != null; i++)
+        var gale = Object.FindAnyObjectByType<GaleView>();
+        Assert.IsNotNull(gale, "乘风对战界面");
+        var g = gale.State;
+        for (int i = 0; i < 200 && gale.Phase != "circle" && s.Battle != null; i++)
         {
-            var auto = Object.FindObjectsByType<Button>(FindObjectsSortMode.None).FirstOrDefault(x => x.name == "button 自动" && x.isActiveAndEnabled && x.interactable);
-            if (auto) { auto.onClick.Invoke(); if (!shotHit) { shotHit = true; yield return new WaitForSeconds(0.35f); Shot("battle_attack"); } }
-            else
-            {
-                var sw = Object.FindObjectsByType<Button>(FindObjectsSortMode.None).FirstOrDefault(x => x.transform.parent && x.transform.parent.name == "grid" && x.interactable);
-                if (sw) sw.onClick.Invoke();
-            }
-            yield return new WaitForSeconds(1.2f);
+            if (gale.Phase == "aim") gale.Fire(g.Foe.body.p - g.me.p, 1);
+            yield return new WaitForSeconds(0.25f);
         }
-        Assert.IsNull(s.Battle, "对战打完");
-        yield return new WaitForSeconds(0.3f);
+        Assert.AreEqual("circle", gale.Phase, "安抚满后进入放走/画圈阶段");
+        Click("让它回去");
+        yield return new WaitForSeconds(1.9f);
+        var outcome = Object.FindAnyObjectByType<BattleOutcomeView>();
+        Assert.IsNotNull(outcome, "共用结算面板");
+        Assert.IsTrue(outcome.gameObject.activeInHierarchy, "结算弹窗可见");
+        Assert.IsNull(s.Battle, "对战已提交");
         Shot("battle_result");
         Click("继续"); yield return null;
+        Assert.IsFalse(outcome.gameObject.activeInHierarchy, "点继续关闭结算");
         Assert.IsFalse(s.Clock.Paused, "对战结束后时间继续");
         // before the fog: the strip slides in (19:00 at the latest), with the way back to the airship
         Stand(ex.ArrivePoint(s.S));
@@ -392,7 +388,6 @@ public class HomeIslandPlayTests
     // takes it home, the same summary card, and the camera and the island back as they were
     [UnityTest] public IEnumerator 远征岛_乘风对战()
     {
-        Prefs.GaleBattle = true;
         var st = SaveRules.NewGameState(starter: "fox");
         st.day = 5;
         Travel.Depart(st, "new");

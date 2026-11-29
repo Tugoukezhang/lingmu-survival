@@ -65,7 +65,6 @@ namespace Lingmu.UI
             Choice(Row("帧率"), new[] { "省电 30", "流畅 60" }, Prefs.Fps60 ? 1 : 0, k => Prefs.Fps60 = k == 1);
             Volume(Row("音乐"), Prefs.Music, v => { Prefs.Music = v; GameAudio.Refresh(); });
             Volume(Row("音效"), Prefs.Sfx, v => { Prefs.Sfx = v; GameAudio.Refresh(); });
-            Choice(Row("对战玩法"), new[] { "回合菜单", "乘风弹射" }, Prefs.GaleBattle ? 1 : 0, k => Prefs.GaleBattle = k == 1);   // docs/23: the old battle stays as the control
 
             bool guideLeft = !Guide.Done(s);
             if (guideLeft)

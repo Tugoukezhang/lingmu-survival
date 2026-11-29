@@ -25,9 +25,8 @@ namespace Lingmu.UI
             openPanel = "battle";
             SetHud(false);
             PlayerMover.Stick = Vector2.zero;
-            if (Prefs.GaleBattle && galeView) { galeView.transform.SetAsLastSibling(); galeView.Show(session, b, battleView); return; }
-            battleView.transform.SetAsLastSibling();
-            battleView.Show(session, b);
+            galeView.transform.SetAsLastSibling();
+            galeView.Show(session, b, battleView);
         }
 
         void FillMore(string panel)
