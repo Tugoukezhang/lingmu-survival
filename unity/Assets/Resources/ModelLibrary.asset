@@ -162,7 +162,7 @@ MonoBehaviour:
     model: {fileID: 919132149155446097, guid: ee13193b15693d14ca670384750e5757, type: 3}
     animator: {fileID: 9100000, guid: 4cec34a80e7b01646a3a6d56d57b0741, type: 2}
     yaw: 180
-    eyesClosed: {fileID: 2800000, guid: 7a95fa38e5f9cc646943c566055a4aad, type: 3}
+    eyesClosed: {fileID: 2800000, guid: 8163b066b3aed2b45a698eae6cba4c8e, type: 3}
   - key: tool_axe
     model: {fileID: 919132149155446097, guid: 236b474477f35454f9bb5fe2c9aafcca, type: 3}
     animator: {fileID: 0}
