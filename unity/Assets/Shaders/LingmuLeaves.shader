@@ -11,10 +11,10 @@ Shader "Lingmu/Leaves"
     {
         _BaseMap ("Leaf clumps (2x2 atlas, alpha)", 2D) = "white" {}
         _Cutoff ("Alpha cut", Range(0, 1)) = 0.45
-        _LitColor ("Sunlit", Color) = (0.82, 0.90, 0.42, 1)
+        _LitColor ("Sunlit", Color) = (0.88, 0.91, 0.45, 1)   // 11-29 review M-10: warmer tops, cooler deeper shade, so a crown has volume and stands off the grass
         _MidColor ("Middle", Color) = (0.50, 0.72, 0.30, 1)
-        _ShadeColor ("Shade", Color) = (0.27, 0.47, 0.31, 1)
-        _DeepColor ("Deep inside", Color) = (0.17, 0.32, 0.23, 1)
+        _ShadeColor ("Shade", Color) = (0.21, 0.41, 0.34, 1)
+        _DeepColor ("Deep inside", Color) = (0.12, 0.26, 0.23, 1)
         _TexMix ("How much the painted clump shows through", Range(0, 1)) = 0.72
         _Wind ("Wind sway (m)", Float) = 0.06
         _WindSpeed ("Wind speed", Float) = 1.3
@@ -53,7 +53,32 @@ Shader "Lingmu/Leaves"
             float3 positionWS : TEXCOORD2;
             half4 color : COLOR;
             float fog : TEXCOORD3;
+            float cut : TEXCOORD4;   // < 0: this whole card is dissolved (see CardCut)
+            float3 shadowAt : TEXCOORD5;   // where the card asks the shadow map (its centre, nudged towards the sun)
         };
+
+        // 11-29 review (M-04): the per-pixel dither that kept the hero visible under a crown read as a coarse checkerboard,
+        // and a crown right in front of the lens could cover the joystick. Now whole cards drop out instead: each card gets
+        // a random number from its centre, and it is cut when that number falls under the fade there, so a crown thins
+        // leaf by leaf (cleanly) where it would hide the hero, and leaves within a few metres of the lens go the same way.
+        // Only while the gameplay camera says how far the hero is (_LingmuFocusDist > 0); other cameras see full crowns.
+        float CardCut(float3 centreWS)
+        {
+            if (_LingmuFocusDist <= 0.1) return 1;
+            float dist = distance(centreWS, _WorldSpaceCameraPos);
+            float4 ccs = TransformWorldToHClip(centreWS);
+            float aim = 0;
+            if (ccs.w > 0.01)
+            {
+                float2 suv = ccs.xy / ccs.w * 0.5;
+                aim = 1 - smoothstep(0.12, 0.27, length(suv * float2(_ScreenParams.x / _ScreenParams.y, 1)));
+            }
+            float before = saturate((_LingmuFocusDist - 0.4 - dist) / 1.2);
+            float nearLens = 1 - smoothstep(2.5, 5.5, dist);
+            float fade = max(aim * before, nearLens);
+            float h = frac(sin(dot(centreWS, float3(12.9898, 78.233, 37.719))) * 43758.5453);
+            return h - fade * 1.05;
+        }
 
         // the card centre swayed by the wind, then the corner opened in view space (camera or light)
         float3 CardWorld(Attributes v, out float3 centreWS)
@@ -95,6 +120,11 @@ Shader "Lingmu/Leaves"
                 o.normalWS = TransformObjectToWorldNormal(v.normalOS);
                 o.uv = TRANSFORM_TEX(v.uv, _BaseMap); o.color = v.color;
                 o.fog = ComputeFogFactor(o.positionCS.z);   // in the vertex stage: SV_POSITION.z in the fragment is depth, not clip z
+                o.cut = CardCut(TransformObjectToWorld(v.positionOS.xyz));   // the rest position: the wind sway must not flicker the cut
+                // 11-29: a card faces the camera here but the sun in the shadow pass, so the two copies cross through its
+                // middle and one half sat in its own shadow: a hard straight lit/shade split across many cards. The whole
+                // card now takes one shadow value, read at its centre a little towards the sun (out of its own caster).
+                o.shadowAt = centre + _MainLightPosition.xyz * 0.35;
                 return o;
             }
 
@@ -102,20 +132,9 @@ Shader "Lingmu/Leaves"
             {
                 half4 tex = SAMPLE_TEXTURE2D(_BaseMap, sampler_BaseMap, i.uv);
                 clip(tex.a - _Cutoff * 0.5);
-                // 11-28: a crown between the camera and the hero hid him; leaves nearer than the hero, near the middle of
-                // the screen, dissolve (dithered) so he stays visible under a tree
-                if (_LingmuFocusDist > 0.1)
-                {
-                    float dist = distance(i.positionWS, _WorldSpaceCameraPos);
-                    float2 suv = i.positionCS.xy / max(1.0, _ScreenParams.xy) - 0.5;
-                    float centre = 1.0 - smoothstep(0.14, 0.3, length(suv * float2(_ScreenParams.x / _ScreenParams.y, 1)));
-                    float before = saturate((_LingmuFocusDist - 0.4 - dist) / 1.2);
-                    float fade = centre * before;
-                    float n = frac(52.9829189 * frac(dot(i.positionCS.xy, float2(0.06711056, 0.00583715))));
-                    clip(1 - fade * 0.92 - n);
-                }
+                clip(i.cut);   // the whole card or none of it (CardCut)
                 half coverage = saturate((tex.a - _Cutoff) / max(fwidth(tex.a), 1e-4) + 0.5);   // sharp yet anti-aliased edge
-                Light sun = GetMainLight(TransformWorldToShadowCoord(i.positionWS));
+                Light sun = GetMainLight(TransformWorldToShadowCoord(i.shadowAt));
                 float3 n = normalize(i.normalWS);
                 half ndl = dot(n, sun.direction) * 0.5 + 0.5;                 // wrapped: the shade side is not black
                 half shadow = lerp(0.45, 1, sun.shadowAttenuation);
@@ -150,7 +169,7 @@ Shader "Lingmu/Leaves"
 
             Varyings vert(Attributes v)
             {
-                Varyings o; UNITY_SETUP_INSTANCE_ID(v);
+                Varyings o = (Varyings)0; UNITY_SETUP_INSTANCE_ID(v);
                 float3 centre; float3 ws = CardWorld(v, centre);   // UNITY_MATRIX_V is the light's here: the card faces the sun
                 float3 n = TransformObjectToWorldNormal(v.normalOS);
                 ws = ApplyShadowBias(ws, n, _LightDirection);
@@ -180,7 +199,7 @@ Shader "Lingmu/Leaves"
             #pragma multi_compile_instancing
             Varyings vert(Attributes v)
             {
-                Varyings o; UNITY_SETUP_INSTANCE_ID(v);
+                Varyings o = (Varyings)0; UNITY_SETUP_INSTANCE_ID(v);
                 float3 centre; float3 ws = CardWorld(v, centre);
                 o.positionCS = TransformWorldToHClip(ws); o.uv = TRANSFORM_TEX(v.uv, _BaseMap);
                 o.normalWS = 0; o.positionWS = ws; o.color = v.color; o.fog = 0;

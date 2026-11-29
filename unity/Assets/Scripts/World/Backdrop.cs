@@ -57,6 +57,15 @@ namespace Lingmu.World
             m.SetOverrideTag("RenderType", "Transparent"); m.renderQueue = 3000;
             return m;
         }
+        // the drifting cloud cards: Lingmu/SkyCard with the scene fog (as the URP Unlit they were) and melting into the
+        // cloud sea over their last metres above it, so no straight cut shows where a bank dips under the plane (M-04)
+        Material CloudCard(Texture tex)
+        {
+            var sh = Shader.Find("Lingmu/SkyCard"); if (!sh) return Soft(tex);
+            var m = Own(new Material(sh)); m.SetTexture(Map, tex); m.SetColor(Base, Color.white);
+            m.SetFloat("_UseFog", 1); Melt(m); m.renderQueue = 3000; return m;
+        }
+        void Melt(Material m) { if (m && m.HasProperty("_SeaFade")) { m.SetFloat("_SeaY", seaHeight); m.SetFloat("_SeaFade", 3.5f); } }
         static void Unshadow(Renderer r) { r.receiveShadows = false; r.shadowCastingMode = ShadowCastingMode.Off; }
 
         Texture2D Picture(string label, int w, int h, System.Func<float, float, Color> paint, bool repeat = false)
@@ -77,6 +86,11 @@ namespace Lingmu.World
             for (int k = 0; k < quads.Length; ++k) quads[k] = MakeQuad(k);
             sea = Template("CloudSea"); layer = Template("CloudLayer");
             card = Template("CloudCard"); mist = Template("MistCard");
+            if (card)   // same picture and tint, on the shader that can melt into the sea (CloudCard below)
+            {
+                var melt = CloudCard(card.GetTexture(Map));
+                if (melt.shader.name == "Lingmu/SkyCard") { melt.SetColor(Base, card.GetColor(Base)); card = melt; }
+            }
             if (!card)
             {
                 var atlas = Picture("pearl cloud atlas", 256, 256, (u, v) =>
@@ -87,7 +101,7 @@ namespace Lingmu.World
                     var c = Color.Lerp(new Color(.78f, .83f, .91f), new Color(1, .97f, .87f), E(-.6f, .5f, y + n * .35f));
                     c.a = 1 - E(.40f, .91f, d + .21f * (n - .5f)); return c;
                 });
-                card = Soft(atlas);
+                card = CloudCard(atlas);
             }
             if (!mist) mist = card;
             if (sea) { seaInk = sea.GetColor(Base); Plane("cloud sea", seaHeight, sea); }
@@ -104,7 +118,7 @@ namespace Lingmu.World
             {
                 if (!tex) return null;
                 var m = Template("SkyCard"); if (!m) return Soft(tex);
-                m.SetTexture(Map, tex); return m;
+                m.SetTexture(Map, tex); Melt(m); return m;
             }
             var cumulus = Sheet(cumTex); var isles = Sheet(isleTex);
             if (cumulus) cumulus.SetFloat("_Billow", 1f);   // the painted clouds churn slowly; the islands keep still (Shaders/LingmuSkyCard)

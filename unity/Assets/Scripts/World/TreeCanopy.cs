@@ -114,7 +114,7 @@ namespace Lingmu.World
                 }
                 // ~30 big cards on a clump of 0.17 (the round tree's), more on bigger clumps; each card about as wide as the clump
                 // itself, so the painted clumps overlap into one soft mass (first try with radius-sized cards read as loose blobs)
-                int n = Mathf.Clamp(Mathf.RoundToInt((spec.key == "pine" ? 44 : 30) * (k.r / .17f) * (k.r / .17f)), 14, 72);   // pines: denser, the trunk showed through
+                int n = Mathf.Clamp(Mathf.RoundToInt((spec.key == "pine" ? 54 : 30) * (k.r / .17f) * (k.r / .17f)), 14, 72);   // pines: denser, the trunk showed through (54 since the 11-29 review, M-10)
                 for (int i = 0; i < n; i++)
                 {
                     // a direction biased up and away from the crown's centre (where the light and the eye are); a pine instead
@@ -135,7 +135,7 @@ namespace Lingmu.World
                     // the crown's normal: the clump's own, leaned towards the whole crown's (one soft mass)
                     var n0 = Vector3.Lerp(d, (p - crownCentre).normalized, .55f).normalized;
                     float open = Mathf.Clamp01((p - crownCentre).magnitude / Mathf.Max(.01f, crownR)) * (inner ? .4f : 1);
-                    float size = k.r * (spec.key == "bush" ? 1.5f : pine ? 1.45f : 2.1f) * (.8f + .45f * R());
+                    float size = k.r * (spec.key == "bush" ? 1.5f : pine ? 1.7f : 2.1f) * (.8f + .45f * R());
                     int cell = rnd.Next(4); var o = new Vector2(cell % 2, cell / 2) * .5f;
                     // pine needle sprays hang from a stem at the top: keep them upright; leaf clumps can turn any way
                     float roll = spec.key == "pine" ? (R() - .5f) * .5f : R() * Mathf.PI * 2; float cs = Mathf.Cos(roll), sn = Mathf.Sin(roll);
