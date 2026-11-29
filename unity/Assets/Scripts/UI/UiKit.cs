@@ -527,7 +527,8 @@ namespace Lingmu.UI
                 : Has("睡") ? "act_sleep" : Has("网") ? "act_net" : Has("营地", "制作") ? "act_fire" : Has("进屋", "出门") ? "act_door"
                 : Has("出发", "回家") ? "act_airship" : Has("打开", "仓库") ? "act_chest" : Has("出货") ? "act_ship"
                 : Has("开路") ? (Kit("act_thorn") ? "act_thorn" : "act_build")   // 11-28: a bramble, not a hammer, for clearing thorns
-                : Has("修", "扩建", "布置", "过桥") ? "act_build" : null;
+                : Has("修", "扩建", "布置", "过桥", "工程") ? "act_build"
+                : Has("卖") ? "act_ship" : Has("愿") ? "sparkle" : Has("观察") ? "hud_dex" : null;   // 11-29 WP-2A town spots
         }
 
         public class Bar { public Image fill; public TextMeshProUGUI value; public RectTransform root; }

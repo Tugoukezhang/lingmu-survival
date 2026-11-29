@@ -253,6 +253,60 @@ public class RulesSystemsTests2
         c.Ok("同一天不能重复领", Progress.ClaimBridgeGift(s) == null);
         s.day++; c.Ok("第二天又能领", Progress.ClaimBridgeGift(s) != null);
         c.Ok("祈愿后存档合法", Valid(s));
+        // 11-29 WP-2A: each resident's small request of the day, Granny's produce basket, the fountain wish
+        var er = New(); er.day = 3;
+        foreach (var npc in new[] { "granny", "ali", "lumi" })
+        {
+            var e = Errands.Today(er, npc);
+            c.Ok($"{npc} 每天有一个小委托（同一天同样的委托）", e != null && e.n > 0 && GameData.Item(e.item) != null && Errands.Today(er, npc).item == e.item && Errands.Today(er, npc).n == e.n);
+            c.Ok($"{npc} 小委托报酬至少 {Errands.MinPay} 四叶草", e.clover >= Errands.MinPay);
+            Inventory.RemoveItem(er.inventory, e.item, Inventory.CountOf(er.inventory, e.item));   // a new game starts with berries
+            c.Eq($"{npc} 东西不够不能交", Errands.Fulfil(er, npc).reason, "missing");
+            Inventory.AddItem(er.inventory, e.item, e.n, 99);
+            int cl0 = er.clover, f0 = Town.FriendOf(er, npc);
+            var fr = Errands.Fulfil(er, npc);
+            c.Ok($"{npc} 交付后拿四叶草和好感，东西收走", fr.ok && er.clover == cl0 + e.clover && Town.FriendOf(er, npc) == f0 + Errands.Friend && Inventory.CountOf(er.inventory, e.item) == 0);
+            Inventory.AddItem(er.inventory, e.item, e.n, 99);
+            c.Eq($"{npc} 同一天只能交一次", Errands.Fulfil(er, npc).reason, "done");
+        }
+        var days = Enumerable.Range(1, 30).Select(d => { var t = New(); t.day = d; return Errands.Today(t, "ali").item + Errands.Today(t, "ali").n; }).Distinct().Count();
+        c.Ok("小委托每天会变（30 天里至少 4 种）", days >= 4);
+        var d1 = New(); d1.day = 1;
+        c.Ok("第 1 天的小委托不要还拿不到的东西（雾晶、布、狐火）", new[] { "granny", "ali", "lumi" }.All(n => !new[] { "item_crystal", "item_cloth", "item_foxwick", "item_pumpkin" }.Contains(Errands.Today(d1, n).item)));
+        c.Ok("小委托后存档合法", Valid(er));
+        var bk = New(); bk.day = 4;
+        string crop = Errands.BasketCrop(bk);
+        c.Ok("果蔬筐每天收一种作物", crop != null && GameData.Crops.Values.Any(cd => cd.crop == crop));
+        c.Eq("果蔬筐价格是出货价的 1.3 倍", Errands.BasketPrice(bk), (int)Math.Round((Farm.PriceOf(crop) ?? 0) * Errands.BasketRate));
+        Inventory.RemoveItem(bk.inventory, crop, Inventory.CountOf(bk.inventory, crop));   // a new game starts with carrots
+        c.Eq("背包里没有就卖不了", Errands.SellToBasket(bk).reason, "none");
+        Inventory.AddItem(bk.inventory, crop, 12, 99);
+        int bc = bk.clover; var sold = Errands.SellToBasket(bk);
+        c.Ok("一次最多收 10 个", sold.ok && sold.n == Errands.BasketCap && bk.clover == bc + Errands.BasketPrice(bk) * Errands.BasketCap && Inventory.CountOf(bk.inventory, crop) == 2);
+        c.Eq("收满后今天不再收", Errands.SellToBasket(bk).reason, "full");
+        bk.day++; c.Eq("第二天又能卖", Errands.BasketLeft(bk), Errands.BasketCap);
+        var ws = New(); int wc = ws.clover; int wb = ws.inventory.Sum(it => it.count);
+        var wish = Errands.MakeWish(ws);
+        c.Ok("喷泉许愿有小惊喜（四叶草或东西）", wish != null && (wish.clover > 0 ? ws.clover > wc : ws.inventory.Sum(it => it.count) > wb));
+        c.Ok("一天只能许一次愿", Errands.MakeWish(ws) == null && Errands.WishedToday(ws));
+        c.Ok("许愿后存档合法", Valid(ws));
+        // 11-29 WP-2B: home trees take three chops, rocks two strikes, both stand again three days later
+        var hw = New(); string tk = HomeWild.Key(true, 3, 4), rk = HomeWild.Key(false, 5, 6);
+        c.Eq("没有石斧砍不了家园的树", HomeWild.Hit(hw, tk).reason, "need-tool");
+        Inventory.AddItem(hw.inventory, "item_axe", 1, 99); Inventory.AddItem(hw.inventory, "item_pickaxe", 1, 99);
+        int hwood = Inventory.CountOf(hw.inventory, "item_wood");
+        var h1 = HomeWild.Hit(hw, tk); var h2 = HomeWild.Hit(hw, tk);
+        c.Ok("前两下各 1 块木材，树还在", h1.ok && h2.ok && !h2.felled && h2.left == 1 && HomeWild.Standing(hw, tk) && Inventory.CountOf(hw.inventory, "item_wood") == hwood + 2);
+        var h3 = HomeWild.Hit(hw, tk);
+        c.Ok("第三下 2 块木材，树倒了", h3.ok && h3.felled && !HomeWild.Standing(hw, tk) && Inventory.CountOf(hw.inventory, "item_wood") == hwood + 4);
+        c.Eq("倒了的树不能再砍", HomeWild.Hit(hw, tk).reason, "gone");
+        hw.day += HomeWild.RegrowDays - 1; c.Ok("两天后还没长回来", !HomeWild.Standing(hw, tk));
+        hw.day += 1; c.Ok("三天后长回来", HomeWild.Standing(hw, tk));
+        var r1 = HomeWild.Hit(hw, rk); var r2 = HomeWild.Hit(hw, rk);
+        c.Ok("石头敲两下碎，得 3 块石头", r1.ok && r2.ok && r2.felled && r1.gains["item_stone"] == 1 && r2.gains["item_stone"] == 2);
+        var part = New(); Inventory.AddItem(part.inventory, "item_axe", 1, 99); HomeWild.Hit(part, tk); part.day++;
+        c.Eq("砍了一半过夜，第二天重新算", HomeWild.HitsSoFar(part, tk), 0);
+        c.Ok("砍树后存档合法", Valid(hw));
         // fog spirits leave something behind (review E-02)
         var nr = New(); int crystals = 0, clovers = 0;
         for (int k = 1; k <= 20; k++) { var lt = Night.DispelReward(nr, k); if (lt.item == "item_crystal") crystals++; else if (lt.clover == Night.DispelClover) clovers++; }

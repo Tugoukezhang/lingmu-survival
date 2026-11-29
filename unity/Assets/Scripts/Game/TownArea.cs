@@ -1,5 +1,7 @@
 // 风铃小镇 (web scenes/play/town.js): an oval island 34×22 tiles, three houses with their residents in front,
 // a fountain and four street lamps on the plaza, the rope bridge home on the east edge, the broken bridge north.
+// 11-29 (WP-2A): the scenery that was only to look at now does something - Granny's produce crates buy one crop a day
+// at 1.3x, the fountain takes one wish a day, Ali's workbench shows the town works, Lumi's telescope opens the dex.
 using System.Collections.Generic;
 using Lingmu.Rules;
 using Lingmu.World;
@@ -57,6 +59,12 @@ namespace Lingmu.Game
                 spots.Add(new Spot { kind = "npc", key = h.npc, verb = "聊天", label = $"{n.name} · {n.role}", pos = HomeIslandLayout.TileToWorld(h.sx, h.sy) });
             }
             spots.Add(new Spot { kind = "north", verb = "修桥", label = "断桥 · 需要修理", pos = HomeIslandLayout.TileToWorld(northTile.x, northTile.y) });
+            // the crates right of Granny's door, the workbench right of Ali's, the telescope on Lumi's porch (models' own props)
+            var g = Houses[0]; var a = Houses[1]; var l = Houses[2];
+            spots.Add(new Spot { kind = "basket", verb = "卖菜", label = "果蔬筐", pos = HomeIslandLayout.TileToWorld(g.sx + 1.4f, g.sy - .6f) });
+            spots.Add(new Spot { kind = "fountain", verb = "许愿", label = "喷泉 · 每天许一个愿", pos = HomeIslandLayout.TileToWorld(W / 2f - .5f, H / 2f - .5f) });
+            spots.Add(new Spot { kind = "works", verb = "看工程", label = "阿栗的工作台 · 小镇工程", pos = HomeIslandLayout.TileToWorld(a.sx + 1.4f, a.sy - .6f) });
+            spots.Add(new Spot { kind = "telescope", verb = "观察", label = "露米的望远镜 · 宠物图鉴", pos = HomeIslandLayout.TileToWorld(l.sx - 1f, l.sy + .8f) });
         }
 
         public override bool CanStand(Vector3 p) => !walk || walk.FootFits(p);
@@ -69,11 +77,19 @@ namespace Lingmu.Game
             Spot best = null; float bestD = InteractRange;
             foreach (var s in spots)
             {
-                float d = Vector2.Distance(new Vector2(p.x, p.z), new Vector2(s.pos.x, s.pos.z)) - (s.kind == "npc" ? 0.25f : 0);
+                // the fountain's basin keeps the hero ~1.2 m from its centre, and Lumi stands just south of it
+                float d = Vector2.Distance(new Vector2(p.x, p.z), new Vector2(s.pos.x, s.pos.z)) - (s.kind == "npc" ? 0.25f : s.kind == "fountain" ? 0.5f : 0);
                 if (s.kind == "home" && d > 1.12f) continue;
                 if (d < bestD) { bestD = d; best = s; }
             }
             if (best?.kind == "north" && (S.world?.bridge ?? false)) { best.verb = "祈愿"; best.label = "星光之桥 · 每天一次祈愿"; }
+            if (best?.kind == "basket")
+            {
+                string crop = Errands.BasketCrop(S); int left = Errands.BasketLeft(S);
+                best.label = crop == null ? "果蔬筐" : left <= 0 ? "果蔬筐 · 今天收满了，明天再来"
+                    : $"果蔬筐 · 今天收{GameData.Item(crop).name} {Errands.BasketPrice(S)}/个（还收 {left} 个）";
+            }
+            if (best?.kind == "fountain") best.label = Errands.WishedToday(S) ? "喷泉 · 今天许过愿了" : "喷泉 · 每天许一个愿";
             return best;
         }
 
@@ -88,6 +104,25 @@ namespace Lingmu.Game
                     var gift = Progress.ClaimBridgeGift(S);
                     Session.Say(gift == null ? "今天已经许过愿啦，明天再来吧" : $"星光祈愿：四叶草 +{gift.clover}" + (gift.seed != null ? $"，{GameData.Item(gift.seed).name} ×1" : ""));
                     return null;
+                case "basket":
+                {
+                    var r = Errands.SellToBasket(S);
+                    string name = r.crop != null ? GameData.Item(r.crop).name : "作物";
+                    if (r.ok) { Session.Say($"铃奶奶收下了 {r.n} 个{name}：四叶草 +{r.clover}"); UI.GameAudio.Play("coin"); Session.Save(); }
+                    else Session.Say(r.reason == "full" ? "今天的果蔬筐收满啦，明天再来" : $"今天收{name}，背包里还没有哦");
+                    return null;
+                }
+                case "fountain":
+                {
+                    var w = Errands.MakeWish(S);
+                    if (w == null) { Session.Say("今天已经许过愿了，明天再来吧"); return null; }
+                    UI.GameAudio.Play("sparkle"); Impact.Puff(s.pos + Vector3.up * .9f, "crystal", .35f);
+                    Session.Say("你往喷泉里许了个愿……" + (w.item != null ? $"{GameData.Item(w.item).name} ×{w.n}" : $"四叶草 +{w.clover}"));
+                    Session.Save();
+                    return null;
+                }
+                case "works": return "repair";
+                case "telescope": return "dex";
             }
             return null;
         }

@@ -17,6 +17,10 @@ namespace Lingmu.Game
         public IslandWalkMap walk;
         public HomeIslandLayout Layout { get; private set; }
         readonly List<Spot> spots = new List<Spot>();
+        // 11-29 WP-2B: the trees and rocks round the island (placed by Editor/HomeIslandBuilder); kept out of MapSpots so
+        // fifty trees don't crowd the map, and checked after the facilities so a tree never steals the tent's prompt
+        readonly List<Spot> wildSpots = new List<Spot>();
+        readonly Dictionary<string, GameObject> wild = new Dictionary<string, GameObject>();
         bool lotBlocked;
 
         void Awake()
@@ -44,7 +48,37 @@ namespace Lingmu.Game
                 var roamer = GetComponent<HomePetRoamer>() ?? gameObject.AddComponent<HomePetRoamer>();
                 roamer.Init(this, Session);
             }
+            FindWild();
         }
+        void FindWild()
+        {
+            var props = GameObject.Find("Props"); if (!props) return;
+            foreach (Transform t in props.transform)
+            {
+                bool tree = t.name.StartsWith("C38-C40_tree_round") || t.name.StartsWith("C39_tree_b");
+                bool rock = !tree && t.GetComponent<RockView>() is RockView rv && !rv.crystal && !rv.rare;
+                if (!tree && !rock) continue;
+                int tx = Mathf.FloorToInt(t.position.x / HomeIslandLayout.TileSize), ty = Mathf.FloorToInt(-t.position.z / HomeIslandLayout.TileSize);
+                string key = HomeWild.Key(tree, tx, ty);
+                if (wild.ContainsKey(key)) continue;
+                wild[key] = t.gameObject;
+                wildSpots.Add(new Spot { kind = "wild", key = key, verb = tree ? "砍树" : "敲石头", pos = HomeIslandLayout.TileToWorld(tx, ty) });
+                if (HomeWild.Standing(S, key)) continue;
+                t.gameObject.SetActive(false);
+                if (tree) Stump(HomeIslandLayout.TileToWorld(tx, ty)); else if (walk) walk.Unblock(tx, ty);
+            }
+        }
+        // what a felled tree leaves: a low bark cylinder with pale rings on top (flat colours, no texture)
+        GameObject Stump(Vector3 at)
+        {
+            var root = new GameObject("stump"); root.transform.SetParent(transform, false); root.transform.position = at;
+            PropFx.Piece(root.transform, "bark", Vector3.up * .09f, new Vector3(.38f, .09f, .38f), new Color(.47f, .31f, .19f), PrimitiveType.Cylinder);
+            PropFx.Piece(root.transform, "rings", Vector3.up * .182f, new Vector3(.32f, .004f, .32f), new Color(.88f, .72f, .48f), PrimitiveType.Cylinder);
+            ContactShadow.AddStatic(root, .9f);
+            return root;
+        }
+        public override GameObject ViewOf(Spot s) =>
+            s?.kind == "wild" && s.key != null && HomeWild.Standing(S, s.key) && wild.TryGetValue(s.key, out var g) && g && g.activeSelf ? g : null;
         void Update()
         {
             if (!lotBlocked || !(S.world?.expanded ?? false)) return;
@@ -118,6 +152,22 @@ namespace Lingmu.Game
                 if (d < bd) { bd = d; best = s; }
             }
             // Strict tiers, not distance weighting: neither a greeter nor the leader can steal a facility prompt.
+            if (best == null)
+            {
+                foreach (var s in wildSpots)
+                {
+                    if (!HomeWild.Standing(S, s.key)) continue;
+                    float d = Vector2.Distance(new Vector2(p.x, p.z), new Vector2(s.pos.x, s.pos.z));
+                    if (d < bd) { bd = d; best = s; }
+                }
+                if (best != null)
+                {
+                    bool tree = best.key.StartsWith("tree:");
+                    int left = (tree ? HomeWild.TreeHits : HomeWild.RockHits) - HomeWild.HitsSoFar(S, best.key);
+                    best.label = (tree ? "树" : "石头") + (left < (tree ? HomeWild.TreeHits : HomeWild.RockHits) ? $" · 再{(tree ? "砍" : "敲")} {left} 下"
+                        : tree ? " · 用石斧砍 3 下，三天后长回来" : " · 用石镐敲 2 下，三天后长回来");
+                }
+            }
             return best ?? HomePetRoamer.NearestInteractable(p, InteractRange);
         }
 
@@ -128,6 +178,25 @@ namespace Lingmu.Game
         public override string Act(Spot s, out bool ok)
         {
             ok = true;
+            if (s.kind == "wild")
+            {
+                var r = HomeWild.Hit(S, s.key);
+                if (!r.ok)
+                {
+                    ok = false;
+                    Session.Say(r.reason == "need-tool" ? $"要{GameData.Item(r.tool).name}才行" : r.reason == "full" ? "背包满了" : "已经没有了");
+                    return null;
+                }
+                foreach (var kv in r.gains) Session.Gained(kv.Key, s.pos, kv.Value);
+                if (r.felled)
+                {
+                    var xy = s.key.Substring(5).Split(',');
+                    if (s.key.StartsWith("tree:")) Stump(s.pos); else if (walk) walk.Unblock(int.Parse(xy[0]), int.Parse(xy[1]));
+                    if (r.gains.ContainsKey("item_crystal")) Session.Say("石头里藏着一块雾晶！");
+                }
+                Session.Save();
+                return null;
+            }
             switch (s.kind)
             {
                 case "tent": Session.EndDay(true); break;

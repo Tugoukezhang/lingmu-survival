@@ -12,7 +12,7 @@ namespace Lingmu.Rules
         public static TownState Of(GameState s) => s.town ??= new TownState();
         static int Get(Dictionary<string, int> d, string k) => d.TryGetValue(k, out var v) ? v : 0;
         public static int FriendOf(GameState s, string npc) => Get(Of(s).friend, npc);
-        static int AddFriend(GameState s, string npc, int n) { var t = Of(s); t.friend[npc] = Math.Max(0, Math.Min(100, FriendOf(s, npc) + n)); return t.friend[npc]; }
+        internal static int AddFriend(GameState s, string npc, int n) { var t = Of(s); t.friend[npc] = Math.Max(0, Math.Min(100, FriendOf(s, npc) + n)); return t.friend[npc]; }
         public static int Hearts(int f) => f / 20;   // 0–5 hearts
         public static int WeekOf(int day) => (day - 1) / GameData.WeekDays + 1;
 
@@ -169,6 +169,108 @@ namespace Lingmu.Rules
             if (!Inventory.AddItem(s.inventory, itemId, n, Crafting.BagSlots(s))) return new Farm.BuyResult { reason = "full" };
             s.clover -= cost;
             return new Farm.BuyResult { ok = true, cost = cost };
+        }
+    }
+
+    // 11-29 (WP-2A, gameplay plan): reasons to come back to town every day once the story quests run out (the review
+    // found nothing left to do there after two hearts): one small request a day from each resident, Granny's produce
+    // basket that buys one crop at 1.3x, and a wish at the plaza fountain. Nothing here touches the web rules.
+    public static class Errands
+    {
+        public const int Friend = 4, MinPay = 10, FallbackPrice = 6;
+        public const double PayRate = 1.5;
+        public class Want { public string item; public int lo, hi, minDay; public Want(string i, int l, int h, int d) { item = i; lo = l; hi = h; minDay = d; } }
+        // what each resident would ask for, sized to about a day's gathering; minDay keeps out things a new player can't get yet
+        public static readonly Dictionary<string, Want[]> Wants = new Dictionary<string, Want[]>
+        {
+            ["granny"] = new[] { new Want("item_berry", 4, 6, 1), new Want("item_fish", 2, 3, 1), new Want("item_berry_roast", 1, 2, 2),
+                                 new Want("item_fish_roast", 1, 2, 2), new Want("item_carrot", 3, 5, 3), new Want("item_pumpkin", 1, 2, 5) },
+            ["ali"] = new[] { new Want("item_wood", 6, 10, 1), new Want("item_stone", 5, 8, 1), new Want("item_grass", 6, 9, 1), new Want("item_cloth", 1, 2, 4) },
+            ["lumi"] = new[] { new Want("item_grass", 4, 6, 1), new Want("item_berry", 3, 5, 1), new Want("item_crystal", 1, 2, 2), new Want("item_foxwick", 1, 2, 4) },
+        };
+        public class Errand { public string npc, item; public int n, clover, friend; public bool done; }
+
+        public static Errand Today(GameState s, string npc)
+        {
+            if (npc == null || !Wants.TryGetValue(npc, out var wants)) return null;
+            var pool = wants.Where(w => w.minDay <= s.day && GameData.Item(w.item) != null).ToArray();
+            if (pool.Length == 0) return null;
+            var rng = new Mulberry32((long)s.seed * 43 + (long)s.day * 1597 + npc.Sum(c => (int)c) * 7);
+            var want = pool[(int)Math.Floor(rng.Next() * pool.Length)];
+            int n = want.lo + (int)Math.Floor(rng.Next() * (want.hi - want.lo + 1));
+            int value = (Farm.PriceOf(want.item) ?? FallbackPrice) * n;
+            var days = Town.Of(s).errandDay;
+            return new Errand { npc = npc, item = want.item, n = n, friend = Friend,
+                clover = Math.Max(MinPay, (int)Math.Round(value * PayRate)), done = days != null && days.TryGetValue(npc, out var d) && d == s.day };
+        }
+
+        public class FulfilResult : Res { public Errand errand; }
+        public static FulfilResult Fulfil(GameState s, string npc)
+        {
+            var e = Today(s, npc);
+            if (e == null) return new FulfilResult { reason = "none" };
+            if (e.done) return new FulfilResult { reason = "done", errand = e };
+            if (Inventory.CountOf(s.inventory, e.item) < e.n) return new FulfilResult { reason = "missing", errand = e };
+            Inventory.RemoveItem(s.inventory, e.item, e.n);
+            s.clover += e.clover;
+            Town.AddFriend(s, npc, e.friend);
+            var t = Town.Of(s); t.errandDay ??= new Dictionary<string, int>(); t.errandDay[npc] = s.day;
+            Guide.Bump(s, "errands");
+            e.done = true;
+            return new FulfilResult { ok = true, errand = e };
+        }
+
+        // ---------- Granny's produce basket: one crop a day at 1.3x its shipping price, up to 10 ----------
+        public const double BasketRate = 1.3;
+        public const int BasketCap = 10;
+        public static List<string> BasketCrops() => GameData.Crops.Values.Select(c => c.crop).Distinct()
+            .Where(id => Farm.PriceOf(id) != null).OrderBy(id => id, StringComparer.Ordinal).ToList();
+        public static string BasketCrop(GameState s)
+        {
+            var crops = BasketCrops();
+            if (crops.Count == 0) return null;
+            var rng = new Mulberry32((long)s.seed * 59 + (long)s.day * 2711 + 11);
+            return crops[(int)Math.Floor(rng.Next() * crops.Count)];
+        }
+        public static int BasketPrice(GameState s) { var c = BasketCrop(s); return c == null ? 0 : (int)Math.Round((Farm.PriceOf(c) ?? 0) * BasketRate); }
+        public static int BasketLeft(GameState s) { var t = Town.Of(s); return t.basketDay == s.day ? Math.Max(0, BasketCap - t.basketSold) : BasketCap; }
+        public class SellResult : Res { public string crop; public int n, clover; }
+        public static SellResult SellToBasket(GameState s)
+        {
+            string crop = BasketCrop(s);
+            if (crop == null) return new SellResult { reason = "none" };
+            int left = BasketLeft(s);
+            if (left <= 0) return new SellResult { reason = "full", crop = crop };
+            int n = Math.Min(left, Inventory.CountOf(s.inventory, crop));
+            if (n <= 0) return new SellResult { reason = "none", crop = crop };
+            Inventory.RemoveItem(s.inventory, crop, n);
+            int pay = BasketPrice(s) * n;
+            s.clover += pay;
+            var t = Town.Of(s);
+            if (t.basketDay != s.day) { t.basketDay = s.day; t.basketSold = 0; }
+            t.basketSold += n;
+            Guide.Bump(s, "shipped", pay);   // counts for the daily "ship goods worth 60" task too
+            return new SellResult { ok = true, crop = crop, n = n, clover = pay };
+        }
+
+        // ---------- the plaza fountain: one wish a day, a small surprise ----------
+        public class Wish { public int clover; public string item; public int n; }
+        public static bool WishedToday(GameState s) => Town.Of(s).wishDay == s.day;
+        public static Wish MakeWish(GameState s)
+        {
+            var t = Town.Of(s);
+            if (t.wishDay == s.day) return null;
+            var rng = new Mulberry32((long)s.seed * 67 + (long)s.day * 3221 + 17);
+            double r = rng.Next();
+            var w = new Wish();
+            var seeds = GameData.Shop.Where(e => e.id.StartsWith("item_seed_")).Select(e => e.id).ToList();
+            if (r < .5 || seeds.Count == 0) w.clover = 6 + (int)Math.Floor(rng.Next() * 7);           // 6-12 clover
+            else if (r < .8) { w.item = seeds[(int)Math.Floor(rng.Next() * seeds.Count)]; w.n = 1; }  // a seed packet
+            else { w.item = "item_berry"; w.n = 3; }                                                  // a handful of berries
+            if (w.item != null && !Inventory.AddItem(s.inventory, w.item, w.n, Crafting.BagSlots(s))) { w.item = null; w.n = 0; w.clover = 8; }
+            s.clover += w.clover;
+            t.wishDay = s.day;
+            return w;
         }
     }
 

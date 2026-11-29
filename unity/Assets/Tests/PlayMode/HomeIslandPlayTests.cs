@@ -141,6 +141,32 @@ public class HomeIslandPlayTests
         yield return new WaitForSeconds(0.12f); Shot("impact_wood");
         yield return new WaitForSeconds(0.6f); Shot("impact_fall");
         yield return new WaitForSeconds(1.6f); Assert.IsTrue(tr == null, "砍完的树倒下后消失");
+        // 11-29 WP-2B: a tree round the home island takes three chops, gives 4 wood and leaves a stump
+        {
+            var hs = GameSession.I;
+            Inventory.AddItem(hs.S.inventory, "item_axe", 1, 99);
+            Spot treeSpot = null;
+            foreach (Transform t in GameObject.Find("Props").transform)
+            {
+                if (!t.name.StartsWith("C38-C40_tree_round")) continue;
+                foreach (var off in new[] { new Vector3(0, 0, -.95f), new Vector3(.95f, 0, 0), new Vector3(-.95f, 0, 0), new Vector3(0, 0, .95f) })
+                {
+                    Stand(t.position + off);
+                    var sp = hs.CurrentSpot();
+                    if (sp?.kind == "wild" && sp.key.StartsWith("tree:")) { treeSpot = sp; break; }
+                }
+                if (treeSpot != null) break;
+            }
+            Assert.IsNotNull(treeSpot, "家园的树能砍");
+            StringAssert.Contains("砍 3 下", treeSpot.label, "树上写着要砍几下");
+            int wood0 = Inventory.CountOf(hs.S.inventory, "item_wood");
+            for (int i = 0; i < 3; i++) { hs.Act(treeSpot); yield return new WaitForSeconds(.7f); }
+            Assert.AreEqual(wood0 + 4, Inventory.CountOf(hs.S.inventory, "item_wood"), "砍 3 下得到 4 块木材");
+            Assert.IsFalse(HomeWild.Standing(hs.S, treeSpot.key), "树倒了，三天后才长回来");
+            Assert.IsNull(hs.Area.ViewOf(treeSpot), "倒下的树不再能砍");
+            yield return new WaitForSeconds(.5f); Shot("home_felled");
+            Assert.IsTrue(GameObject.Find("stump"), "留下树桩");
+        }
         cam.distance = 3.0f; cam.pitch = 0.16f;
         // the round-2 fox next to the hero
         var fox = ModelLibrary.Place("pet_fox", null, GameSession.I.player.position + new Vector3(0.9f, 0, 0), 0.65f, true, 0);
@@ -329,6 +355,16 @@ public class HomeIslandPlayTests
         Shot("gather_ring");
         s.Act(spot);
         Assert.IsTrue(s.S.expedition.changes.collected.Count > 0, "采集记入岛屿记录");
+        // docs/28 #3: what was gathered pops out where the tool lands, is pulled to the hero, then shows in the pickup feed
+        yield return new WaitForSeconds(0.62f);
+        Assert.IsTrue(Object.FindObjectsByType<WorldDrop>(FindObjectsSortMode.None).Length > 0, "采集物从命中点弹出来");
+        Shot("pickup_drop");
+        yield return new WaitForSeconds(1.4f);
+        var left = Object.FindObjectsByType<WorldDrop>(FindObjectsSortMode.None);
+        Assert.AreEqual(0, left.Length, "掉落物飞回主角身上：" + string.Join("; ", left.Select(d => $"{d.Debug()} 主角 {s.player.position}")));
+        var feedRoot = GameObject.Find("pickup feed");
+        Assert.IsTrue(feedRoot && feedRoot.GetComponentsInChildren<RectTransform>().Any(r => r.name.StartsWith("pickup item_")), "左侧拾取条出现");
+        Shot("pickup_feed");
         // a chest
         var chest = ex.Island.chests.First(c => !c.bonus);
         Stand(HomeIslandLayout.TileToWorld(chest.tx, chest.ty + 0.8f)); yield return null;
@@ -465,6 +501,21 @@ public class HomeIslandPlayTests
         cam.SetPositionAndRotation(camPos, camRot);
         Stand(HomeIslandLayout.TileToWorld(granny.sx, granny.sy + 1)); yield return null;
         Assert.AreEqual("npc", s.CurrentSpot()?.kind, "站在铃奶奶面前：聊天");
+        // 11-29 WP-2A: Granny's crates, the fountain, Ali's workbench and Lumi's telescope do something now
+        Stand(HomeIslandLayout.TileToWorld(granny.sx + 1.4f, granny.sy + .1f)); yield return null;
+        Assert.AreEqual("basket", s.CurrentSpot()?.kind, "站在铃奶奶门口的果蔬筐旁：卖菜");
+        StringAssert.Contains("今天收", s.CurrentSpot().label, "果蔬筐写着今天收什么");
+        yield return Frames(2); Shot("town_basket");
+        Stand(HomeIslandLayout.TileToWorld(TownArea.W / 2f - .5f, TownArea.H / 2f - 1.8f)); yield return null;
+        Assert.AreEqual("fountain", s.CurrentSpot()?.kind, "喷泉边：许愿");
+        int clover0 = s.S.clover, items0 = s.S.inventory.Sum(it => it.count);
+        s.Act(s.CurrentSpot()); yield return null;
+        Assert.IsTrue(s.S.clover > clover0 || s.S.inventory.Sum(it => it.count) > items0, "许愿得到小惊喜");
+        var aliHouse = TownArea.Houses[1]; Stand(HomeIslandLayout.TileToWorld(aliHouse.sx + 1.4f, aliHouse.sy + .1f)); yield return null;
+        Assert.AreEqual("works", s.CurrentSpot()?.kind, "阿栗门口工作台：看工程");
+        var lumiHouse = TownArea.Houses[2]; Stand(HomeIslandLayout.TileToWorld(lumiHouse.sx - 1f, lumiHouse.sy + .5f)); yield return null;
+        Assert.AreEqual("telescope", s.CurrentSpot()?.kind, "露米门口望远镜：观察");
+        Stand(HomeIslandLayout.TileToWorld(granny.sx, granny.sy + 1)); yield return null;
         ui.OpenNpc("granny"); yield return null;
         Assert.AreEqual(1, Town.FriendOf(s.S, "granny"), "第一次聊天好感 +1");
         yield return new WaitForSecondsRealtime(1.6f);   // the line types out

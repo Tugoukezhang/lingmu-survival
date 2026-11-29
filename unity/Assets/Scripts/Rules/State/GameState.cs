@@ -69,6 +69,9 @@ namespace Lingmu.Rules
         public Dictionary<string, string> quests = new Dictionary<string, string>();   // id → active | done
         public Dictionary<string, GiftWeek> giftWeek;
         public Dictionary<string, List<int>> heartGifts;
+        // 11-29 (WP-2A): the day each resident's small request was done, Granny's basket today, the fountain wish
+        public Dictionary<string, int> errandDay;
+        public int basketDay, basketSold, wishDay;
     }
 
     public class WorldState { public bool expanded, bridge; public int bridgeGiftDay; }
@@ -106,6 +109,7 @@ namespace Lingmu.Rules
         public List<ItemStack> storage;                                // home storage (pet work, overflow)
         public FarmState farm;
         public TownState town;
+        public HomeWildState homeWild;   // 11-29 WP-2B: trees and rocks round the home island (Rules/HomeWild.cs)
         public WorldState world;
         public HouseState house;
         public ExpeditionState expedition;
