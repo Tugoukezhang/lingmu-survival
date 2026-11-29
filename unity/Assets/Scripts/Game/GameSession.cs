@@ -212,7 +212,7 @@ namespace Lingmu.Game
             if (!m || !m.model || e == null || !e.model) return;
             var old = m.model; var g = World.ModelLibrary.Place("hero", player, player.position, HeroHeight, true, 0);
             g.transform.localPosition = new Vector3(0, g.transform.localPosition.y, 0); m.model = g.transform;
-            m.walkRef = .48f; m.runRef = 1.36f; m.speed = 2.4f; m.maxPlayback = 1.35f; Destroy(old.gameObject);
+            m.walkRef = .49f; m.runRef = 1.28f; m.speed = 2.4f; m.maxPlayback = 1.35f; Destroy(old.gameObject);
         }
 
         // Never put the hero where its feet can't stand (11-28: an arrival point over the void froze the hero for good):

@@ -19,8 +19,11 @@ Per clip (sampled frames, deformed mesh from the armature):
            and are 0.59 m tall), so slower clips skate. Copy the measured values into PetClips.Ground.
 Mesh, once: loose pieces (connected parts under 0.5 % of the vertices, away from the body) are listed as strays.
 All clip numbers are measured against the first frame of idle (the bind pose of the two-legged pets is a T-pose).
+With the extra argument `ref=both` (people and other T-pose-bound characters) an edge only counts as stretched or squashed
+when it is past the limit against BOTH the bind T-pose and idle frame 1: with the arms down the armpit edges are short,
+with the arms up (cheer, chop) they are long, and no single reference pose holds both (hero v3, 11-29).
 
-usage: blender -b --factory-startup -P tools/blender/pet_qa.py -- <pet.fbx> [report.json] [every]
+usage: blender -b --factory-startup -P tools/blender/pet_qa.py -- <pet.fbx> [report.json] [every] [ref=both]
 """
 import bpy, sys, os, json, math
 import numpy as np
@@ -91,6 +94,8 @@ edges = np.concatenate(edges)
 owner = np.array(owner)
 rest_len = np.linalg.norm(rest[edges[:, 0]] - rest[edges[:, 1]], axis=1)
 ok_edge = rest_len > 1e-6
+BOTH = 'ref=both' in argv
+bind_len = np.linalg.norm(bind[edges[:, 0]] - bind[edges[:, 1]], axis=1) if BOTH else None
 
 # facing: the model's front is the side its head (highest third) leans to, along whichever horizontal axis is longer
 upper = rest[rest[:, 2] > ground + 0.6 * H]
@@ -172,10 +177,14 @@ for act in sorted(bpy.data.actions, key=lambda a: a.name):
         flt = max(flt, z.min() / H)
         ln = np.linalg.norm(v[edges[:, 0]] - v[edges[:, 1]], axis=1)
         ratio = np.where(ok_edge, ln / np.maximum(rest_len, 1e-9), 1.0)
+        squash = ratio
+        if BOTH:
+            rb = np.where(bind_len > 1e-6, ln / np.maximum(bind_len, 1e-9), 1.0)
+            ratio, squash = np.minimum(ratio, rb), np.maximum(ratio, rb)
         i = int(np.argmax(ratio))
         if ratio[i] > smax: smax = float(ratio[i]); worst_bone = str(owner[edges[i, 0]])
         sshare = max(sshare, float((ratio > 1.5).mean()))
-        qshare = max(qshare, float((ratio < 0.5).mean()))
+        qshare = max(qshare, float((squash < 0.5).mean()))
         tops.append(np.percentile(z, 90) / rest_top)
         nose.append(z[nose_idx].mean() / H)
         for k, idx in paws.items(): paw_z[k].append(z[idx].mean() / H)
