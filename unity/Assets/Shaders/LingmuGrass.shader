@@ -72,6 +72,9 @@ Shader "Lingmu/Grass"
             // global wind (World/WindField.cs): xy = direction across the ground (world x, z), z = a steady lean along it (m),
             // w = gust strength multiplier. Unset (zero) = the island's usual wind.
             float4 _LingmuWind;
+            // 11-29 (docs/28, Luma Island comparison): grass parts around the hero's feet. xyz = feet (Player/PlayerMover),
+            // w = radius in metres; 0 = off. Whole clumps lean away from the feet by where they stand (no torn cards).
+            float4 _LingmuPusher;
 
             struct Attributes
             {
@@ -126,6 +129,16 @@ Shader "Lingmu/Grass"
                 float bendBy = _Gust * boost * gust + lean;
                 ws.xz += windDir * (bendBy * h * h);
                 ws.y -= bendBy * h * h * 0.3;
+                if (_LingmuPusher.w > 0)
+                {
+                    float2 d = origin.xz - _LingmuPusher.xz;
+                    float dist = length(d);
+                    float k = saturate(1 - dist / _LingmuPusher.w);
+                    k *= k * step(abs(origin.y - _LingmuPusher.y), 1.0);
+                    float2 away = dist > 1e-3 ? d / dist : float2(1, 0);
+                    ws.xz += away * (0.22 * k * h);
+                    ws.y -= 0.18 * k * h * h;
+                }
                 o.positionWS = ws;
                 o.positionCS = TransformWorldToHClip(ws);
                 o.normalWS = TransformObjectToWorldNormal(v.normalOS);

@@ -162,9 +162,15 @@ namespace Lingmu.Player
             Drop(); actionUntil = -1; frozenUntil = 0;
             if (animator) { animator.speed = 1; animator.CrossFadeInFixedTime("Move", .2f); }
         }
+        // grass parts around the hero's feet (Shaders/LingmuGrass.shader, docs/28)
+        static readonly int PusherId = Shader.PropertyToID("_LingmuPusher");
+        const float GrassPushRadius = .75f;
+        void OnDisable() => Shader.SetGlobalVector(PusherId, Vector4.zero);
         void Update()
         {
             float dt = Time.deltaTime;
+            var feet = transform.position;
+            Shader.SetGlobalVector(PusherId, new Vector4(feet.x, feet.y, feet.z, GrassPushRadius));
             var input = ReadInput();
             if (stepStart >= 0)
             {

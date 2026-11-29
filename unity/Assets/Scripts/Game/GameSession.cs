@@ -369,12 +369,16 @@ namespace Lingmu.Game
         public void ResumeFor(string reason) => Clock.Resume(reason);
         public Spot CurrentSpot() => player && Area != null && Battle == null ? Area.CurrentSpot(player.position) : null;
 
+        // 11-29 (docs/28, Luma Island comparison): the axe, pick and hoe used to land 1.1–1.2 s after the press, with the
+        // reward showing before the hit. Each work clip now starts 0.40 s before its strike (strike at 1.45 / 1.6 / 2.55 s in
+        // the clip, see PlayerMover.PlayAction) so the tool lands at 0.40 s; the clip still ends where it did, so the follow-
+        // through plays and the next swing can start sooner.
         internal static (string clip, float from, float hold, string tool, float impact, float reach) ActionClip(string verb) => verb switch
         {
-            "砍树" or "开路" => ("axe_chop", .35f, 1.75f, "tool_axe", 1.1f, 1),
-            "敲石头" or "挖雾晶" => ("pick_strike", .4f, 2.1f, "tool_pickaxe", 1.2f, .95f),
+            "砍树" or "开路" => ("axe_chop", 1.05f, 1.05f, "tool_axe", .4f, 1),
+            "敲石头" or "挖雾晶" => ("pick_strike", 1.2f, 1.3f, "tool_pickaxe", .4f, .95f),
             "摘浆果" or "割草" or "捡回" or "打开" or "收获" => ("pick_up", .2f, 1.8f, null, .8f, .6f),
-            "播种" => ("dig", 1.4f, 1.6f, null, .5f, .55f), "开垦" => ("hoe_dig", 1.35f, 1.55f, "tool_hoe", 1.2f, .9f),
+            "播种" => ("dig", 1.4f, 1.6f, null, .5f, .55f), "开垦" => ("hoe_dig", 2.15f, .9f, "tool_hoe", .4f, .9f),
             "浇水" => ("water", 0, 1.6f, "tool_can", .6f, .75f), "聊天" => ("greet_01", 1, 1.7f, null, 0, 0),
             "摸摸" or "喂食" => ("pick_up", .43f, 1.15f, null, .32f, 0), _ => (null, 0, 0, null, 0, 0)
         };

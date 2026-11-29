@@ -68,9 +68,9 @@ namespace Lingmu.World
                 var b = ModelLibrary.Bounds(target);
                 var toHero = Vector3.ProjectOnPlane(hero - b.center, Vector3.up).normalized;
                 at = new Vector3(b.center.x, Mathf.Min(b.min.y + .55f, b.center.y), b.center.z) + toHero * Mathf.Min(b.extents.x, .35f);
-                if (kind == "wood") Puff(b.center + Vector3.up * b.extents.y * .46f, "leaves", b.extents.x * .72f);
                 var r = target.GetComponent<HitReaction>() ?? target.AddComponent<HitReaction>();
                 r.Init(kind, breaks, hero);
+                if (kind == "wood") r.CrownLeaves(b.center + Vector3.up * b.extents.y * .46f, b.extents.x * .72f);
             }
             Puff(at, kind, .09f);
             if (kind is "wood" or "stone" or "crystal") Player.OrbitCamera.Kick(breaks ? .054f : .031f);
@@ -129,11 +129,18 @@ namespace Lingmu.World
         }
     }
 
+    // 11-29 (docs/28, Luma Island comparison): a struck tree leans away from the hero ~9° and springs back two or three
+    // times (it used to wobble ±5° four times a second); the crown drops its leaves a beat (0.05 s) after the chips; a
+    // felled tree falls away in 0.55 s, slow first then fast (t^2.3), bounces once, bursts into leaves and dust and fades
+    // out where it lies (it used to sink into the ground).
     public class HitReaction : MonoBehaviour
     {
-        string kind; bool breaks, started, secondary;
-        float age;
+        string kind; bool breaks, started, secondary, faded;
+        float age, leavesAt = -1, leavesR;
+        Vector3 leavesPos;
         Quaternion rot; Vector3 pos, scale, axis, away;
+        const float FallDelay = .08f, FallTime = .55f, BounceTime = .12f, FadeFrom = .30f, FadeTime = .38f;
+        public void CrownLeaves(Vector3 at, float radius) { leavesPos = at; leavesR = radius; leavesAt = .05f; }
         public void Init(string k, bool b, Vector3 hero)
         {
             if (!started) { rot = transform.rotation; pos = transform.position; scale = transform.localScale; started = true; }
@@ -145,6 +152,7 @@ namespace Lingmu.World
         void Update()
         {
             age += Time.deltaTime;
+            if (leavesAt >= 0 && age >= leavesAt) { leavesAt = -1; Impact.Puff(leavesPos, "leaves", leavesR); }
             float wave = Mathf.Exp(-6 * age) * Mathf.Sin(27 * age);
             if (kind == "leaf")
             {
@@ -157,18 +165,24 @@ namespace Lingmu.World
             }
             else if (breaks && kind == "wood")
             {
-                float t = Mathf.Clamp01((age - .14f) / .72f);
-                float angle = 83 * t * t - (t < 1 ? 4 * wave : 5 * Mathf.Exp(-7 * (age - .86f)) * Mathf.Abs(Mathf.Sin(19 * (age - .86f))));
+                float t = Mathf.Clamp01((age - FallDelay) / FallTime);
+                float landed = age - FallDelay - FallTime;                       // < 0 while falling
+                float angle = 88 * Mathf.Pow(t, 2.3f);
+                if (landed >= 0 && landed < BounceTime) angle -= 4 * Mathf.Sin(Mathf.PI * landed / BounceTime);
                 transform.rotation = Quaternion.AngleAxis(angle, axis) * rot;
                 if (!secondary && t >= 1)
                 {
-                    secondary = true; Impact.Puff(pos + away * .93f, "leaves", .47f);
-                    Impact.Puff(pos + away * .76f, "dirt", .30f);
-                    Lingmu.UI.GameAudio.Play("hit"); Player.OrbitCamera.Kick(.039f);
+                    secondary = true; Impact.Puff(pos + away * .93f, "leaves", .55f);
+                    Impact.Puff(pos + away * .76f, "dirt", .34f);
+                    Lingmu.UI.GameAudio.Play("hit"); Player.OrbitCamera.Kick(.05f);
                 }
-                float sink = Mathf.SmoothStep(0, 1, (age - 1.16f) / .50f);
-                transform.localScale = scale * (1 - .999f * sink); transform.position = pos + Vector3.down * (.24f * sink);
-                if (age >= 1.68f) Destroy(gameObject);
+                if (landed >= FadeFrom)
+                {
+                    if (!faded) { faded = true; Impact.Puff(pos + away * .8f, "leaves", .42f); }
+                    float k = Mathf.SmoothStep(0, 1, (landed - FadeFrom) / FadeTime);
+                    transform.localScale = scale * (1 - .999f * k);
+                }
+                if (landed >= FadeFrom + FadeTime + .02f) Destroy(gameObject);
                 return;
             }
             else if (breaks)
@@ -185,7 +199,11 @@ namespace Lingmu.World
                 if (age >= .32f) Destroy(gameObject);
                 return;
             }
-            else if (kind == "wood") transform.rotation = Quaternion.AngleAxis(wave * 5, axis) * rot;
+            else if (kind == "wood")
+            {
+                float lean = 9 * Mathf.Exp(-5.2f * age) * Mathf.Sin(19.6f * age);   // away from the hero first
+                transform.rotation = Quaternion.AngleAxis(lean, axis) * rot;
+            }
             else
             {
                 transform.localScale = scale * (1 - .075f * Mathf.Abs(wave));
