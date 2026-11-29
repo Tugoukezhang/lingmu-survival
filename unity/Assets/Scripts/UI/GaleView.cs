@@ -1,9 +1,8 @@
-// The 「乘风」 battle (docs/23, phase 1 feel prototype; rules in Rules/Gale.cs, stage in World/GaleArena.cs).
+// The 「乘风」 battle (docs/23, rules in Rules/Gale.cs, stage in World/GaleArena.cs).
 // Press anywhere and pull back: a dotted line shows where your pet will fly, bent by the wind; let go and it bounces off
-// rocks and the stone rim into the wild pet, raising its 安心 (calm). Then the wild pet has its turn (a bold one charges
-// back, a shy one hops away). When its calm is full, draw a circle round it to take it home, or let it go.
-// The end goes through the same summary as the turn-based battle (BattleView.ShowOutcome), which stays as the control
-// (settings: 对战玩法).
+// rocks and the stone rim into 1–3 wild pets, raising their 安心 (calm). Elemental matchups (×1.35 / ×0.75) and learned
+// skills boost your bumps; you can toss snacks, use a vine net from calm >= 60, toggle 2× speed, or quick-calm weak foes.
+// When calm is full, draw a circle round a wild pet to take it home, or let them go via the shared BattleOutcomeView.
 using System;
 using System.Collections;
 using System.Collections.Generic;
@@ -14,7 +13,6 @@ using Lingmu.Rules;
 using Lingmu.World;
 using TMPro;
 using UnityEngine;
-using UnityEngine.InputSystem;
 using UnityEngine.UI;
 using static Lingmu.UI.UiKit;
 
@@ -22,26 +20,30 @@ namespace Lingmu.UI
 {
     public class GaleView : MonoBehaviour
     {
-        GameSession session; BattleView outcome;
+        GameSession session; BattleOutcomeView outcome;
         GaleState g; GaleArena arena;
-        GaleArena.PetView meView, foeView;
+        GaleArena.PetView meView;
+        readonly List<GaleArena.PetView> foeViews = new List<GaleArena.PetView>();
+        int targetIdx;
         string phase;                       // aim | moving | wild | circle | done
 
         // camera handed back when the battle ends
         Camera cam; OrbitCamera orbit; bool orbitWas; Vector3 camPos; Quaternion camRot;
 
         // HUD
-        RectTransform hud, strokeLayer, foeCard, meCard;
-        TextMeshProUGUI hint, foeName, meName, windText, calmText, vigorText;
+        RectTransform hud, strokeLayer, foeCard, meCard, snackPanel;
+        TextMeshProUGUI hint, foeName, meName, windText, calmText, vigorText, speedText, netText, foeSwitchText;
         Bar calmBar, vigorBar; Image windArrow, foeBadge, meBadge;
-        Button fleeBtn, letGoBtn;
+        Button fleeBtn, letGoBtn, snackBtn, netBtn, speedBtn, quickBtn, foeSwitchBtn;
         readonly List<Image> strokeDots = new List<Image>();
 
-        // input
+        // input & options
         bool dragging; Vector2 anchor; GV aimDir; float aimPower; bool aimOk;
         GV previewWind; int previewTurn;
         readonly List<GV> stroke = new List<GV>();
-        bool usedWind, usedBank;            // has the player found the two tricks yet (for the tip)
+        bool usedWind, usedBank, fast;
+        float Speed => fast ? 2f : 1f;
+        WaitForSeconds Wait(float sec) => new WaitForSeconds(sec / Speed);
 
         public bool Busy => phase is "moving" or "wild" or "done";
         public string Phase => phase;
@@ -61,7 +63,10 @@ namespace Lingmu.UI
             // the wild pet: top left
             foeCard = Panel(root, "foe card", Color.white, SubCardSprite, false, true).rectTransform; foeCard.TopL(28, 24, 470, 128);
             foeBadge = KitImage(foeCard, "el_normal", 40); foeBadge.TopL(18, 14, 40, 40);
-            foeName = Single(Label(foeCard, "", FsBody, WoodDark, true, TextAlignmentOptions.Left)); foeName.TopL(68, 8, 390, 48);
+            foeName = Single(Label(foeCard, "", FsBody, WoodDark, true, TextAlignmentOptions.Left)); foeName.TopL(68, 8, 310, 48);
+            foeSwitchBtn = Button(foeCard, "1/2", CreamDark, WoodDark, FsMin, CycleTarget); foeSwitchBtn.TopR(12, 10, 84, 42);
+            foeSwitchText = foeSwitchBtn.GetComponentInChildren<TextMeshProUGUI>();
+            foeSwitchBtn.gameObject.SetActive(false);
             KitImage(foeCard, "heart", 28).LowL(18, 20, 28, 28);
             calmBar = MakeBar(foeCard, "calm", Hex("f2a3b3")); calmBar.root.LowL(54, 24, 250, 20);
             calmBar.value.gameObject.SetActive(false);
@@ -85,20 +90,68 @@ namespace Lingmu.UI
                 head.Place(new Vector2(.5f, .5f), new Vector2(1, .5f), new Vector2(19, 0), new Vector2(24, 9)); head.localRotation = Quaternion.Euler(0, 0, a);
             }
             windText = Single(Label(wind, "", FsSub, WoodDark, true, TextAlignmentOptions.Left)); windText.Pad(100, 0, 14, 0);
+            speedBtn = Button(root, "2倍速", CreamDark, WoodDark, FsMin, ToggleSpeed); speedBtn.TopR(28, 128, 156, 68);
+            speedText = speedBtn.GetComponentInChildren<TextMeshProUGUI>();
             // the hint line
             var hintBox = Panel(root, "hint", Color.white, DarkGlass, false).rectTransform; hintBox.Dock(.5f, 1, .5f, 1, 0, -30, 900, 80);
             hint = Label(hintBox, "", FsSub, WoodDark, true); hint.Pad(28, 2, 28, 2);
-            fleeBtn = Button(root, "溜走", CreamDark, WoodDark, FsSub, Flee); fleeBtn.LowR(28, 24, 180, TouchMin);
-            letGoBtn = Button(root, "让它回去", Grass, WoodDark, FsSub, LetGo); letGoBtn.LowR(222, 24, 236, TouchMin);
+            fleeBtn = Button(root, "溜走", CreamDark, WoodDark, FsSub, Flee); fleeBtn.LowR(28, 24, 156, TouchMin);
+            letGoBtn = Button(root, "让它回去", Grass, WoodDark, FsSub, LetGo); letGoBtn.LowR(198, 24, 226, TouchMin);
             letGoBtn.gameObject.SetActive(false);
+            snackBtn = Button(root, "喂零食", Cream, WoodDark, FsSub, ToggleSnacks); snackBtn.LowR(198, 24, 174, TouchMin);
+            netBtn = Button(root, "藤网", Grass, WoodDark, FsSub, UseVineNet); netBtn.LowR(386, 24, 166, TouchMin);
+            netText = netBtn.GetComponentInChildren<TextMeshProUGUI>();
+            quickBtn = Button(root, "一键安抚", Yellow, WoodDark, FsSub, DoQuickCalm); quickBtn.LowR(28, 122, 200, TouchMin);
+            snackPanel = Panel(root, "snack panel", Color.white, SubCardSprite, false, true).rectTransform;
+            snackPanel.LowR(28, 122, 680, 110);
+            snackPanel.gameObject.SetActive(false);
+        }
+
+        GaleFoe CurrentFoe()
+        {
+            if (g == null || g.foes.Count == 0) return null;
+            targetIdx = Mathf.Clamp(targetIdx, 0, g.foes.Count - 1);
+            if (g.foes[targetIdx].fled)
+            {
+                int alive = g.foes.FindIndex(f => !f.fled);
+                if (alive >= 0) targetIdx = alive;
+            }
+            return g.foes[targetIdx];
+        }
+
+        void FocusFirstActive()
+        {
+            if (g == null || g.foes.Count == 0) return;
+            int idx = g.foes.FindIndex(f => !f.Done);
+            targetIdx = idx >= 0 ? idx : Mathf.Max(0, g.foes.FindIndex(f => !f.fled));
+        }
+
+        void CycleTarget()
+        {
+            if (g == null || g.foes.Count <= 1) return;
+            for (int step = 1; step <= g.foes.Count; step++)
+            {
+                int i = (targetIdx + step) % g.foes.Count;
+                if (!g.foes[i].fled) { targetIdx = i; break; }
+            }
+            snackPanel.gameObject.SetActive(false);
+            Refresh();
+        }
+
+        void ToggleSpeed()
+        {
+            fast = !fast;
+            Refresh();
         }
 
         void Refresh()
         {
             if (g == null) return;
-            var foe = g.Foe; var m = foe.mon; var pet = g.Pet;
+            var foe = CurrentFoe(); var m = foe.mon; var pet = g.Pet;
             foeName.text = $"{m.name}  <size=26>Lv.{m.level} · {(foe.temper == "bold" ? "好斗" : "胆小")}</size>";
             foeBadge.sprite = Kit(ElementBadge(m.element)); foeBadge.enabled = foeBadge.sprite;
+            foeSwitchBtn.gameObject.SetActive(g.foes.Count(f => !f.fled) > 1);
+            if (foeSwitchBtn.gameObject.activeSelf) foeSwitchText.text = $"{targetIdx + 1}/{g.foes.Count} 切换";
             SetBar(calmBar, foe.calm / (float)Gale.CalmMax, ""); calmText.text = $"安心 {foe.calm}";
             calmBar.fill.color = foe.Calm ? Yellow : Hex("f2a3b3");
             meName.text = $"{pet.name}  <size=26>Lv.{pet.level}</size>";
@@ -108,6 +161,26 @@ namespace Lingmu.UI
             float s = g.field.wind.Len;
             windText.text = s < 2.5f ? "风：微风" : s < 3.0f ? "风：和风" : "风：大风";
             PointWindArrow();
+
+            speedText.text = fast ? "2倍速 ✓" : "2倍速";
+            speedBtn.image.color = fast ? Yellow : CreamDark;
+
+            bool aimPhase = phase == "aim";
+            bool hasFood = g.b.inventory.Any(st => st.count > 0 && PetCare.IsPetFood(st.id));
+            snackBtn.gameObject.SetActive(aimPhase);
+            snackBtn.interactable = !foe.Calm && !foe.snacked && hasFood;
+            snackBtn.image.color = snackBtn.interactable ? Cream : CreamDark;
+
+            int vines = Inventory.CountOf(g.b.inventory, "item_net_vine");
+            netBtn.gameObject.SetActive(aimPhase && vines > 0);
+            if (netBtn.gameObject.activeSelf)
+            {
+                bool ready = foe.calm >= Gale.CalmFriendly;
+                netText.text = $"藤网×{vines}";
+                netBtn.image.color = ready ? Grass : CreamDark;
+            }
+            quickBtn.gameObject.SetActive(aimPhase && Gale.CanQuickCalm(g));
+            if (!aimPhase) snackPanel.gameObject.SetActive(false);
         }
 
         void PointWindArrow()
@@ -121,24 +194,28 @@ namespace Lingmu.UI
         void Say(string text) => hint.text = text;
 
         // ---------- start and end ----------
-        public void Show(GameSession s, BattleState b, BattleView result)
+        public void Show(GameSession s, BattleState b, BattleOutcomeView result)
         {
             session = s; outcome = result; StopAllCoroutines();
             g = Gale.Create(b, Gale.Seed(b.foe.mons[0].uid, s.S.day));
-            usedWind = usedBank = false; dragging = aimOk = false; stroke.Clear(); ClearStroke();
+            usedWind = usedBank = fast = false; dragging = aimOk = false; targetIdx = 0;
+            stroke.Clear(); ClearStroke();
             gameObject.SetActive(true); foreach (Transform part in hud) part.gameObject.SetActive(true);
-            letGoBtn.gameObject.SetActive(false); fleeBtn.gameObject.SetActive(true);
+            letGoBtn.gameObject.SetActive(false); snackPanel.gameObject.SetActive(false); fleeBtn.gameObject.SetActive(true);
             // the stage floats over the cloud sea, out beyond the island and behind the camera's back, so the island stays out of view
             var bd = FindAnyObjectByType<Backdrop>();
             var origin = bd ? bd.centre + new Vector3(0, 1.5f, bd.islandRadius + 80) : (s.player ? s.player.position : Vector3.zero) + new Vector3(0, 1.5f, 140);
             arena = GaleArena.Build(origin, g);
             Backdrop.KeepClear = new Vector4(origin.x, origin.y, origin.z, 34);
             meView = arena.Spawn(g.Pet.species, g.me.p, new GV(0, 1));
-            foeView = arena.Spawn(g.Foe.mon.species, g.Foe.body.p, new GV(0, -1));
+            foeViews.Clear();
+            foreach (var foe in g.foes) foeViews.Add(arena.Spawn(foe.mon.species, foe.body.p, g.me.p - foe.body.p));
             TakeCamera();
-            Refresh();
-            Say(b.ambush ? $"你悄悄靠近了野生{g.Foe.mon.name}，它开局就安心了一些。按住屏幕往后拉，松手！" : "按住屏幕往后拉，松手——顺着风把伙伴弹过去");
             phase = "aim";
+            Refresh();
+            Say(b.ambush ? $"你悄悄靠近了野生{(g.foes.Count > 1 ? $"{g.Foe.mon.name}等 {g.foes.Count} 只" : g.Foe.mon.name)}，它们开局就安心了一些。按住屏幕往后拉，松手！"
+                : g.foes.Count > 1 ? $"前方有 {g.foes.Count} 只野生宠物！按住屏幕往后拉，松手——顺风弹出"
+                : "按住屏幕往后拉，松手——顺着风把伙伴弹过去");
             UiMotion.PopIn(foeCard); UiMotion.PopIn(meCard);
             GameAudio.Play("send");
         }
@@ -170,7 +247,7 @@ namespace Lingmu.UI
             if (g == null) return;
             StopAllCoroutines();
             if (arena) Destroy(arena.gameObject);
-            arena = null; meView = foeView = null; WindField.Clear(); Backdrop.KeepClear = null;
+            arena = null; meView = null; foeViews.Clear(); WindField.Clear(); Backdrop.KeepClear = null;
             if (cam) cam.transform.SetPositionAndRotation(camPos, camRot);
             if (orbit) { orbit.enabled = orbitWas; orbit.Snap(); }
             ClearStroke(); g = null; phase = null;
@@ -183,8 +260,12 @@ namespace Lingmu.UI
         void End(float wait = .7f)
         {
             if (phase == "done") return;
-            phase = "done"; dragging = false; arena.HideAim(); arena.CircleHint(foeView, false); ClearStroke();
+            phase = "done"; dragging = false; arena.HideAim();
+            foreach (var fv in foeViews) arena.CircleHint(fv, false);
+            ClearStroke();
             letGoBtn.gameObject.SetActive(false); fleeBtn.gameObject.SetActive(false);
+            snackBtn.gameObject.SetActive(false); netBtn.gameObject.SetActive(false); quickBtn.gameObject.SetActive(false);
+            snackPanel.gameObject.SetActive(false);
             StartCoroutine(Outro(wait));
         }
 
@@ -192,7 +273,7 @@ namespace Lingmu.UI
         {
             var over = g.b.over;
             if (over is "win" or "caught") { GaleArena.Act(meView, "happy"); }
-            yield return new WaitForSeconds(wait);
+            yield return Wait(wait);
             // hide the HUD's parts, not this object: disabling it tears the arena down (OnDisable), and the summary card
             // should sit over the arena until 继续
             foreach (Transform part in hud) part.gameObject.SetActive(false);
@@ -209,24 +290,112 @@ namespace Lingmu.UI
         {
             if (phase != "circle") return;
             if (!Gale.LetGo(g)) return;
-            Say($"{g.Foe.mon.name}开开心心地回家了"); GameAudio.Play("happy");
-            StartCoroutine(HopOff(foeView, g.Foe.body.p, (g.Foe.body.p - g.me.p).Norm));
+            Say($"{(g.foes.Count(f => !f.fled) > 1 ? "野生伙伴们" : g.Foe.mon.name)}开开心心地回家了"); GameAudio.Play("happy");
+            for (int i = 0; i < g.foes.Count && i < foeViews.Count; i++)
+                if (!g.foes[i].fled)
+                {
+                    arena.HideCalmRing(foeViews[i]);
+                    StartCoroutine(HopOff(foeViews[i], g.foes[i].body.p, (g.foes[i].body.p - g.me.p).Norm));
+                }
             End(1.1f);
+        }
+
+        void ToggleSnacks()
+        {
+            if (phase != "aim" || g == null) return;
+            var foe = CurrentFoe();
+            if (foe.Calm) return;
+            if (foe.snacked) { Say($"已经喂过{foe.mon.name}零食了"); return; }
+            bool show = !snackPanel.gameObject.activeSelf;
+            snackPanel.gameObject.SetActive(show);
+            if (!show) return;
+            foreach (Transform ch in snackPanel) Destroy(ch.gameObject);
+            var foods = g.b.inventory.Where(st => st.count > 0 && PetCare.IsPetFood(st.id)).Take(4).ToList();
+            if (foods.Count == 0) { snackPanel.gameObject.SetActive(false); Say("背包里没有可喂的零食"); return; }
+            float w = 156, gap = 10, x0 = 16;
+            for (int i = 0; i < foods.Count; i++)
+            {
+                var st = foods[i]; var def = GameData.Item(st.id);
+                bool fav = PetMath.BaitMultiplier(foe.mon.species, st.id) >= 1.49;
+                string label = $"{(fav ? "★" : "")}{def?.name ?? st.id}×{st.count}";
+                var btn = Button(snackPanel, label, fav ? Yellow : Cream, WoodDark, FsMin, () => UseSnack(st.id));
+                btn.LowL(x0 + i * (w + gap), 14, w, 82);
+            }
+        }
+
+        void UseSnack(string itemId)
+        {
+            snackPanel.gameObject.SetActive(false);
+            if (phase != "aim" || g == null) return;
+            int idx = targetIdx;
+            var foe = CurrentFoe();
+            var res = Gale.FeedSnack(g, foe, itemId);
+            if (!res.ok)
+            {
+                Say(res.reason == "already" ? $"已经喂过{foe.mon.name}零食了" : "背包里没有这种零食");
+                return;
+            }
+            var fv = foeViews[Mathf.Clamp(idx, 0, foeViews.Count - 1)];
+            var top = fv.holder.position + Vector3.up * (fv.height + .2f);
+            GaleArena.Act(fv, "eat"); GameAudio.Play("eat");
+            PropFx.Bits(top, "heart", new Color(1, .42f, .56f), new Color(1, .76f, .8f), res.fav ? 16 : 9, .9f, -.03f, .13f, 1f, .14f);
+            FloatText.Show(top + Vector3.up * .25f, res.fav ? $"最爱！安心 +{res.calm}" : $"安心 +{res.calm}", res.fav ? Yellow : new Color(1, .52f, .64f), 4.2f);
+            if (foe.Calm) { PropFx.Bits(top, "star", PropFx.Gold, PropFx.Cream, 16, 1.4f, .3f, .1f, .9f, .2f); GameAudio.Play("sparkle"); FocusFirstActive(); }
+            Say(res.fav ? $"{foe.mon.name}超爱这份零食（捕获后初始好感 20）！" : $"喂了{foe.mon.name}一点零食，它更安心了");
+            Refresh();
+            if (Gale.AllCalm(g)) BeginCircle();
+        }
+
+        void UseVineNet()
+        {
+            if (phase != "aim" || g == null) return;
+            snackPanel.gameObject.SetActive(false);
+            var foe = CurrentFoe();
+            if (foe.calm < Gale.CalmFriendly) { Say($"需要安心 {Gale.CalmFriendly} 以上才能扔藤网"); return; }
+            if (!Gale.ThrowVineNet(g, foe)) { Say("背包里没有藤编网了"); Refresh(); return; }
+            var fv = foeViews[Mathf.Clamp(targetIdx, 0, foeViews.Count - 1)];
+            StartCoroutine(NetClose(fv, foe));
+        }
+
+        void DoQuickCalm()
+        {
+            if (phase != "aim" || g == null) return;
+            snackPanel.gameObject.SetActive(false);
+            if (!Gale.QuickCalm(g)) return;
+            for (int i = 0; i < g.foes.Count && i < foeViews.Count; i++)
+                if (!g.foes[i].fled)
+                {
+                    var top = foeViews[i].holder.position + Vector3.up * (foeViews[i].height + .25f);
+                    PropFx.Bits(top, "star", PropFx.Gold, PropFx.Cream, 14, 1.2f, .2f, .1f, .9f, .2f);
+                    FloatText.Show(top, "安心 +满", Yellow, 4f);
+                }
+            Refresh();
+            BeginCircle();
         }
 
         // ---------- every frame ----------
         void Update()
         {
             if (g == null || !arena) return;
-            arena.CalmRing(foeView, g.Foe.calm);
-            arena.CircleHint(foeView, phase == "circle");
+            for (int i = 0; i < g.foes.Count && i < foeViews.Count; i++)
+            {
+                var foe = g.foes[i]; var fv = foeViews[i];
+                if (foe.fled || !fv.holder.gameObject.activeSelf)
+                {
+                    arena.HideCalmRing(fv); arena.CircleHint(fv, false);
+                    continue;
+                }
+                arena.CalmRing(fv, foe.calm);
+                arena.CircleHint(fv, phase == "circle" && foe.Calm);
+                if (phase is "aim" or "circle") GaleArena.Face(fv, g.me.p - foe.body.p);
+            }
             if (phase == "aim") AimInput();
             else if (phase == "circle") CircleInput();
             if (phase is "aim" or "circle")
             {
                 GaleArena.Rest(meView);
-                GaleArena.Face(meView, phase == "aim" && dragging && aimOk ? aimDir : g.Foe.body.p - g.me.p);
-                GaleArena.Face(foeView, g.me.p - g.Foe.body.p);
+                var lookTarget = CurrentFoe()?.body.p ?? g.Foe.body.p;
+                GaleArena.Face(meView, phase == "aim" && dragging && aimOk ? aimDir : lookTarget - g.me.p);
             }
         }
 
@@ -236,10 +405,11 @@ namespace Lingmu.UI
         {
             var ptr = UnityEngine.InputSystem.Pointer.current; if (ptr == null) return;
             var pos = ptr.position.ReadValue();
-            if (!dragging && ptr.press.wasPressedThisFrame && !OverButton(pos)) { dragging = true; anchor = pos; aimOk = false; }
+            if (!dragging && ptr.press.wasPressedThisFrame && !OverButton(pos)) { dragging = true; anchor = pos; aimOk = false; snackPanel.gameObject.SetActive(false); }
             if (!dragging) return;
-            var pull = anchor - pos;   // pull back from where you pressed; the pet flies the other way
-            if (pull.magnitude >= Screen.height * .035f) Aim(ScreenToField(pull), Mathf.Clamp01(pull.magnitude / (Screen.height * .26f)));
+            var pull = anchor - pos;   // pull back from where you pressed; pull back near origin to cancel
+            float cancelDist = Screen.height * .055f;
+            if (pull.magnitude >= cancelDist) Aim(ScreenToField(pull), Mathf.Clamp01(pull.magnitude / (Screen.height * .26f)));
             else { aimOk = false; arena.HideAim(); }
             if (ptr.press.wasReleasedThisFrame || !ptr.press.isPressed)
             {
@@ -286,7 +456,8 @@ namespace Lingmu.UI
         IEnumerator MyShot(GaleShot shot)
         {
             GameAudio.Play("swish"); meView.squash = .3f;
-            yield return Replay(shot, meView, new[] { foeView }, true);
+            yield return Replay(shot, meView, foeViews.ToArray(), true);
+            FocusFirstActive();
             Refresh();
             if (g.b.over != null) { End(); yield break; }
             if (Gale.AllCalm(g)) { BeginCircle(); yield break; }
@@ -298,13 +469,15 @@ namespace Lingmu.UI
             float t = 0, hold = 0; int next = 0; int n = shot.path.Count;
             while (true)
             {
-                if (hold > 0) { hold -= Time.deltaTime; yield return null; continue; }
-                t += Time.deltaTime;
+                float dt = Time.deltaTime * Speed;
+                if (hold > 0) { hold -= dt; yield return null; continue; }
+                t += dt;
                 int i = Mathf.Min(n - 1, (int)(t / Gale.Dt)); int j = Mathf.Max(0, i - 2);
                 var v = (shot.path[i] - shot.path[j]) * (1f / Mathf.Max(Gale.Dt, (i - j) * Gale.Dt));
                 arena.Move(mover, shot.path[i], v.Len, v);
                 for (int k = 0; k < others.Length && k < shot.others.Count; k++)
                 {
+                    if (!others[k].holder.gameObject.activeSelf) continue;
                     var ov = (shot.others[k][i] - shot.others[k][j]) * (1f / Mathf.Max(Gale.Dt, (i - j) * Gale.Dt));
                     arena.Move(others[k], shot.others[k][i], ov.Len, ov.Len > .3f ? -ov : new GV(0, 0));
                 }
@@ -312,7 +485,7 @@ namespace Lingmu.UI
                 if (i >= n - 1) break;
                 yield return null;
             }
-            GaleArena.Rest(mover); foreach (var o in others) GaleArena.Rest(o);
+            GaleArena.Rest(mover); foreach (var o in others) if (o.holder.gameObject.activeSelf) GaleArena.Rest(o);
         }
 
         // effects of one contact; returns a short hit-stop
@@ -335,9 +508,12 @@ namespace Lingmu.UI
                     PropFx.Bits(top, "heart", new Color(1, .42f, .56f), new Color(1, .76f, .8f), 7 + h.calm / 8, .8f, -.03f, .13f, 1f, .12f);
                     FloatText.Show(top + Vector3.up * .25f, $"安心 +{h.calm}", new Color(1, .52f, .64f), 4.6f);
                     float y = .72f;
+                    if (h.eff > 1.05f) { FloatText.Show(top + Vector3.up * y, $"克制 ×{Gale.SuperElementBonus:0.00}", Yellow, 3.6f); y += .46f; }
+                    else if (h.eff < .95f) { FloatText.Show(top + Vector3.up * y, $"微弱 ×{Gale.WeakElementFactor:0.00}", new Color(.65f, .78f, .95f), 3.3f); y += .46f; }
                     if (h.banks > 0) { FloatText.Show(top + Vector3.up * y + Vector3.right * .7f, $"反弹 ×{1 + Gale.BankBonus * Mathf.Min(h.banks, Gale.BankCap):0.0}", new Color(1, .84f, .36f), 3.4f); y += .5f; usedBank = true; }
                     if (h.downwind) { FloatText.Show(top + Vector3.up * y - Vector3.right * .7f, $"顺风 ×{Gale.DownwindBonus:0.0}", new Color(.55f, .82f, 1f), 3.4f); usedWind = true; }
-                    GameAudio.Play("hit_weak", .8f); GameAudio.Play("happy", .55f);
+                    if (h.heal > 0) FloatText.Show(mover.holder.position + Vector3.up * (mover.height + .3f), $"{h.skillNote} +{h.heal}", Grass, 3.4f);
+                    GameAudio.Play(h.eff > 1.05f ? "hit_super" : "hit_weak", .82f); GameAudio.Play("happy", .55f);
                     GaleArena.Act(other, h.calmed ? "happy" : "hit");
                     if (h.calmed) { PropFx.Bits(top, "star", PropFx.Gold, PropFx.Cream, 16, 1.4f, .3f, .1f, .9f, .2f); GameAudio.Play("sparkle"); }
                     Refresh();
@@ -348,7 +524,8 @@ namespace Lingmu.UI
             }
             // a wild pet's charge reached my pet
             GaleArena.Act(other, "hit"); GameAudio.Play("hit");
-            if (h.vigor > 0) FloatText.Show(other.holder.position + Vector3.up * (other.height + .2f), $"活力 -{h.vigor}", new Color(1, .62f, .5f), 3.2f);
+            if (h.bondSaved) FloatText.Show(other.holder.position + Vector3.up * (other.height + .25f), "羁绊撑住了！", Yellow, 3.6f);
+            else if (h.vigor > 0) FloatText.Show(other.holder.position + Vector3.up * (other.height + .2f), $"活力 -{h.vigor}", new Color(1, .62f, .5f), 3.2f);
             Refresh();
             return .06f;
         }
@@ -357,33 +534,36 @@ namespace Lingmu.UI
         IEnumerator WildTurn()
         {
             phase = "wild";
-            yield return new WaitForSeconds(.35f);
+            yield return Wait(.35f);
             var acts = Gale.WildActs(g);
             foreach (var a in acts)
             {
+                int idx = Mathf.Max(0, g.foes.IndexOf(a.foe));
+                var fv = foeViews[Mathf.Clamp(idx, 0, foeViews.Count - 1)];
                 switch (a.act)
                 {
                     case "charge":
                         Say($"野生{a.foe.mon.name}扑过来了！");
-                        GaleArena.Face(foeView, g.me.p - a.from, true); GaleArena.Act(foeView, "attack");
-                        yield return new WaitForSeconds(.35f);
-                        GaleArena.BackToMove(foeView);
-                        yield return Replay(a.shot, foeView, new[] { meView }, false);
+                        GaleArena.Face(fv, g.me.p - a.from, true); GaleArena.Act(fv, "attack");
+                        yield return Wait(.35f);
+                        GaleArena.BackToMove(fv);
+                        yield return Replay(a.shot, fv, new[] { meView }, false);
                         break;
                     case "hop":
                         Say($"{a.foe.mon.name}有点害怕，跳开了");
-                        yield return Hop(foeView, a.from, a.to);
+                        yield return Hop(fv, a.from, a.to);
                         break;
                     case "run":
                         Say($"{a.foe.mon.name}吓跑了……下次悄悄靠近试试");
-                        yield return HopOff(foeView, a.from, (a.from - g.me.p).Norm);
+                        arena.HideCalmRing(fv);
+                        yield return HopOff(fv, a.from, (a.from - g.me.p).Norm);
                         break;
                     case "wait":
-                        FloatText.Show(foeView.holder.position + Vector3.up * (foeView.height + .3f), "♪", new Color(1, .75f, .8f), 4f);
-                        GaleArena.Act(foeView, "eat");
+                        FloatText.Show(fv.holder.position + Vector3.up * (fv.height + .3f), "♪", new Color(1, .75f, .8f), 4f);
+                        GaleArena.Act(fv, "eat");
                         Say($"{a.foe.mon.name}好像不那么怕你了");
-                        yield return new WaitForSeconds(.6f);
-                        GaleArena.BackToMove(foeView);
+                        yield return Wait(.6f);
+                        GaleArena.BackToMove(fv);
                         break;
                 }
                 if (a.swapped)
@@ -392,15 +572,18 @@ namespace Lingmu.UI
                     Destroy(meView.holder.gameObject);
                     meView = arena.Spawn(g.Pet.species, g.me.p, g.Foe.body.p - g.me.p);
                     GameAudio.Play("send");
-                    yield return new WaitForSeconds(.6f);
+                    yield return Wait(.6f);
                 }
             }
+            FocusFirstActive();
             Refresh();
             if (g.b.over != null) { if (g.b.over == "lose") Say("伙伴们都玩累了"); End(); yield break; }
+            if (Gale.AllCalm(g)) { BeginCircle(); yield break; }
             arena.SetWind(g.field.wind); PointWindArrow();
-            yield return new WaitForSeconds(.25f);
+            yield return Wait(.25f);
             Say(TipLine());
             phase = "aim";
+            Refresh();
         }
 
         string TipLine()
@@ -415,7 +598,7 @@ namespace Lingmu.UI
         IEnumerator Hop(GaleArena.PetView v, GV from, GV to)
         {
             GaleArena.Act(v, "happy");
-            for (float t = 0; t < .5f; t += Time.deltaTime)
+            for (float t = 0; t < .5f; t += Time.deltaTime * Speed)
             {
                 float k = t / .5f; var p = from + (to - from) * k;
                 arena.Move(v, p, 3, to - from); v.holder.position += Vector3.up * (Mathf.Sin(k * Mathf.PI) * .55f);
@@ -427,7 +610,7 @@ namespace Lingmu.UI
         IEnumerator HopOff(GaleArena.PetView v, GV from, GV dir)
         {
             var to = from + dir * 4;
-            for (float t = 0; t < .8f; t += Time.deltaTime)
+            for (float t = 0; t < .8f; t += Time.deltaTime * Speed)
             {
                 float k = t / .8f; arena.Move(v, from + (to - from) * k, 5, dir);
                 v.holder.position += Vector3.up * (Mathf.Abs(Mathf.Sin(k * Mathf.PI * 2)) * .4f);
@@ -440,10 +623,15 @@ namespace Lingmu.UI
         // ---------- calm: draw a circle round it ----------
         void BeginCircle()
         {
-            phase = "circle"; GaleArena.Act(foeView, "happy");
+            phase = "circle";
+            for (int i = 0; i < g.foes.Count && i < foeViews.Count; i++)
+                if (!g.foes[i].fled) GaleArena.Act(foeViews[i], "happy");
             letGoBtn.gameObject.SetActive(true);
+            Refresh();
             bool net = Gale.NetFor(g) != null;
-            Say(net ? $"{g.Foe.mon.name}安心了！用手指画个圈把它圈住，带它回家" : "没有捕宠网了：让它自己回家吧（网在「制作」里用草编）");
+            int calmCount = g.foes.Count(f => !f.fled && f.Calm);
+            Say(net ? (calmCount > 1 ? "全部安心了！用手指画圈选一只带回家，或点「让它回去」" : $"{g.Foe.mon.name}安心了！用手指画个圈把它圈住，带它回家")
+                : "没有捕宠网了：让它自己回家吧（网在「制作」里用草编）");
             GameAudio.Play("sparkle");
         }
 
@@ -466,33 +654,46 @@ namespace Lingmu.UI
         public bool TryCircle(IList<GV> pts)
         {
             if (phase != "circle" || g.b.over != null) return false;
-            Vector2 c = cam.WorldToScreenPoint(foeView.holder.position + Vector3.up * foeView.height * .45f);
-            if (!Gale.Encircles(pts, new GV(c.x, c.y), Screen.height * .045f)) return false;
-            if (!Gale.TakeHome(g, g.Foe)) return false;
-            StartCoroutine(NetClose());
-            return true;
+            for (int i = 0; i < g.foes.Count && i < foeViews.Count; i++)
+            {
+                var foe = g.foes[i]; if (foe.fled || !foe.Calm) continue;
+                var fv = foeViews[i];
+                Vector2 c = cam.WorldToScreenPoint(fv.holder.position + Vector3.up * fv.height * .45f);
+                if (!Gale.Encircles(pts, new GV(c.x, c.y), Screen.height * .045f)) continue;
+                if (!Gale.TakeHome(g, foe)) return false;
+                StartCoroutine(NetClose(fv, foe));
+                return true;
+            }
+            return false;
         }
 
         // the screen points of a loop round the wild pet (tests; also a fallback for players who can't draw one)
         public List<GV> CircleAroundFoe()
         {
-            Vector2 c = cam.WorldToScreenPoint(foeView.holder.position + Vector3.up * foeView.height * .45f);
+            int idx = g.foes.FindIndex(f => !f.fled && f.Calm);
+            if (idx < 0) idx = Mathf.Clamp(targetIdx, 0, foeViews.Count - 1);
+            var fv = foeViews[idx];
+            Vector2 c = cam.WorldToScreenPoint(fv.holder.position + Vector3.up * fv.height * .45f);
             float r = Screen.height * .12f; var list = new List<GV>();
             for (int i = 0; i <= 40; i++) { float a = i / 40f * Mathf.PI * 2; list.Add(new GV(c.x + Mathf.Cos(a) * r, c.y + Mathf.Sin(a) * r * .8f)); }
             return list;
         }
 
-        IEnumerator NetClose()
+        IEnumerator NetClose(GaleArena.PetView fv, GaleFoe foe)
         {
             phase = "done"; dragging = false; letGoBtn.gameObject.SetActive(false); fleeBtn.gameObject.SetActive(false);
-            Say($"带{g.Foe.mon.name}回家啦！"); GameAudio.Play("catch");
-            arena.CircleHint(foeView, false); ClearStroke();
-            var top = foeView.holder.position + Vector3.up * foeView.height * .5f;
+            snackBtn.gameObject.SetActive(false); netBtn.gameObject.SetActive(false); quickBtn.gameObject.SetActive(false);
+            snackPanel.gameObject.SetActive(false);
+            Say($"带{foe.mon.name}回家啦！"); GameAudio.Play("catch");
+            arena.HideCalmRing(fv);
+            foreach (var v in foeViews) arena.CircleHint(v, false);
+            ClearStroke();
+            var top = fv.holder.position + Vector3.up * fv.height * .5f;
             PropFx.Bits(top, "star", PropFx.Gold, PropFx.Cream, 22, 1.2f, .1f, .11f, 1f, .35f);
-            var start = foeView.holder.localScale;
-            for (float t = 0; t < .55f; t += Time.deltaTime)
-            { foeView.holder.localScale = start * (1 - t / .55f); yield return null; }
-            foeView.holder.gameObject.SetActive(false);
+            var start = fv.holder.localScale;
+            for (float t = 0; t < .55f; t += Time.deltaTime * Speed)
+            { fv.holder.localScale = start * (1 - t / .55f); yield return null; }
+            fv.holder.gameObject.SetActive(false);
             PropFx.Bits(top, "heart", new Color(1, .42f, .56f), new Color(1, .76f, .8f), 12, .9f, -.03f, .14f, 1.1f, .2f);
             phase = null; End(.8f);
         }

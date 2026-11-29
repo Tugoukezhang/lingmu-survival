@@ -46,8 +46,9 @@ namespace Lingmu.Rules
     public class GaleFoe
     {
         public Mon mon; public GaleBody body; public string temper;   // bold | shy (Stealth.Temper)
-        public int calm; public bool rewarded;
+        public int calm; public bool rewarded, fled, snacked;
         public bool Calm => calm >= Gale.CalmMax;
+        public bool Done => Calm || fled;
     }
 
     public class GaleHit
@@ -58,7 +59,11 @@ namespace Lingmu.Rules
         public int banks;                                      // rock / rim bounces before this contact in this shot
         public bool downwind;                                  // moving with the wind when it touched
         public int calm;                                       // calm the wild pet gained (my shots)
+        public float eff = 1;                                  // elemental effectiveness (1.35 / 0.75 / 1)
+        public int heal;                                       // passive skill vigor restored on hit
         public int vigor;                                      // 活力 my pet lost (a wild pet's charge)
+        public bool bondSaved;                                 // affection >= 100 endured fatal charge at 1 HP
+        public string skillNote;                               // passive skill triggered on hit
         public bool calmed;                                    // this touch filled the wild pet's calm
     }
 
@@ -83,7 +88,7 @@ namespace Lingmu.Rules
         public Mulberry32 rng;
         public string note;                                    // what the last wild turn did (for the hint line)
         public Mon Pet => Battle.Active(b, "me");
-        public GaleFoe Foe => foes[0];
+        public GaleFoe Foe => foes.FirstOrDefault(f => !f.Done) ?? foes.FirstOrDefault(f => !f.fled) ?? foes[0];
     }
 
     public static class Gale
@@ -106,11 +111,15 @@ namespace Lingmu.Rules
         public const float CalmBase = 18;
         public const float BankBonus = .4f; public const int BankCap = 3;
         public const float DownwindBonus = 1.3f;
+        public const float SuperElementBonus = 1.35f, WeakElementFactor = .75f;
+        public const int SnackCalmBase = 25, SnackCalmFavourite = 45;
         public const int AmbushCalm = 30;                      // walked into a pet that had not noticed you
-        public const int CalmFriendly = 60;                    // from here a wild pet stops charging / running
+        public const int CalmFriendly = 60;                    // from here a wild pet stops charging / running, vine net works
         public const float ChargeSpeed = 8.5f;
         public const float ChargeSoft = .6f;                   // a charge tires your pet less than a skill used to hurt it
         public const int ShyPatience = 7;                      // a shy pet that is still scared after this many of your shots runs off
+
+        public struct SnackResult { public bool ok, fav; public int calm; public string reason; }
 
         public static int Seed(string foeUid, int day)
         {
@@ -126,10 +135,16 @@ namespace Lingmu.Rules
             float a = (float)(rng.Next() * Math.PI * 2);
             g.field.wind = new GV(1, 0).Rotate(a) * (WindMin + (float)rng.Next() * (WindMax - WindMin));
             g.me = new GaleBody { p = new GV(0, -Radius * .58f), r = PetR };
-            // phase 1: the wild pet you touched (the group's leader) is the one on the field
-            var lead = b.foe.mons[0];
-            g.foes.Add(new GaleFoe { mon = lead, temper = Stealth.TemperOf(lead.species), calm = b.ambush ? AmbushCalm : 0,
-                body = new GaleBody { p = new GV(0, Radius * .34f), r = FoeR, mass = FoeMass } });
+            int count = b.foe.mons.Count;
+            for (int i = 0; i < count; i++)
+            {
+                var mon = b.foe.mons[i];
+                GV pos = count == 1 ? new GV(0, Radius * .34f)
+                    : count == 2 ? new GV(i == 0 ? -1.65f : 1.65f, Radius * .32f)
+                    : new GV(0, Radius * .44f).Rotate((i - (count - 1) * .5f) * .85f);
+                g.foes.Add(new GaleFoe { mon = mon, temper = Stealth.TemperOf(mon.species), calm = b.ambush ? AmbushCalm : 0,
+                    body = new GaleBody { p = pos, r = FoeR, mass = FoeMass } });
+            }
             PlaceRocks(g);
             return g;
         }
@@ -146,9 +161,12 @@ namespace Lingmu.Rules
                 if ((p - g.me.p).Len < r + PetR + 1.3f) continue;
                 if (g.foes.Any(f => (p - f.body.p).Len < r + FoeR + 1.2f)) continue;
                 if (g.field.rocks.Any(o => (p - o.p).Len < r + o.r + 1.25f)) continue;
-                // keep the straight lane from my pet to the wild pet open on the first turn
-                var lane = g.foes[0].body.p - g.me.p; float t = Clamp01(GV.Dot(p - g.me.p, lane) / lane.Len2);
-                if ((g.me.p + lane * t - p).Len < r + .75f) continue;
+                // keep the straight lane from my pet to each wild pet open on the first turn
+                if (g.foes.Any(f =>
+                {
+                    var lane = f.body.p - g.me.p; float t = Clamp01(GV.Dot(p - g.me.p, lane) / lane.Len2);
+                    return (g.me.p + lane * t - p).Len < r + .75f;
+                })) continue;
                 g.field.rocks.Add(new GaleRock { p = p, r = r });
             }
         }
@@ -210,7 +228,8 @@ namespace Lingmu.Rules
                 // other bodies: a soft elastic bump, the heavier one moves less
                 for (int i = 0; i < bodies.Count; i++)
                 {
-                    var o = bodies[i]; var d = m.p - o.p; float min = o.r + m.r;
+                    var o = bodies[i]; if (o.r <= 0) continue;
+                    var d = m.p - o.p; float min = o.r + m.r;
                     if (d.Len2 >= min * min) continue;
                     var n = d.Norm; float push = min - d.Len;
                     m.p += n * (push * o.mass / (o.mass + m.mass)); o.p -= n * (push * m.mass / (o.mass + m.mass));
@@ -240,14 +259,51 @@ namespace Lingmu.Rules
             }
         }
 
+        // elemental effectiveness: super ×1.35, weak ×0.75, neutral ×1
+        public static float ElementFactor(string atkElement, string defElement)
+        {
+            double m = Elements.Multiplier(atkElement, defElement);
+            return m > 1.05 ? SuperElementBonus : m < 0.95 ? WeakElementFactor : 1f;
+        }
+
+        // passive bonuses from learned skills (high-power elemental boost, healing sustain, guard aura)
+        public static (float calmMult, int healOnHit, float damageTakenMult, string note) SkillBonuses(Mon pet, string foeElement)
+        {
+            if (pet?.skills == null) return (1f, 0, 1f, null);
+            float calmMult = 1f, dmgMult = 1f; int healOnHit = 0; string note = null;
+            foreach (var id in pet.skills)
+            {
+                var sk = GameData.Skill(id); if (sk == null) continue;
+                if (sk.power >= 70 && (string.IsNullOrEmpty(sk.element) || sk.element == pet.element))
+                {
+                    calmMult += ElementFactor(sk.element ?? pet.element, foeElement) > 1.05f ? .18f : .12f;
+                    note ??= sk.name;
+                }
+                if (sk.effects == null) continue;
+                foreach (var ef in sk.effects)
+                {
+                    if (ef.type == "heal" && healOnHit == 0)
+                    {
+                        healOnHit = Math.Max(1, (int)Math.Round(pet.maxHp * ef.pct * .2f));
+                        note ??= sk.name;
+                    }
+                    else if (ef.type == "stat") dmgMult = Math.Min(dmgMult, .85f);
+                }
+            }
+            return (calmMult, healOnHit, dmgMult, note);
+        }
+
         // calm from one friendly bump 【建议】
-        public static int CalmGain(float speed, int banks, bool downwind, int myLevel, int foeLevel)
+        public static int CalmGain(float speed, int banks, bool downwind, int myLevel, int foeLevel) =>
+            CalmGain(speed, banks, downwind, myLevel, foeLevel, 1f, 1f);
+
+        public static int CalmGain(float speed, int banks, bool downwind, int myLevel, int foeLevel, float elementMult, float skillMult = 1f)
         {
             float speedF = .55f + .9f * Clamp01(speed / 9f);
             float bankF = 1 + BankBonus * Math.Min(banks, BankCap);
             float windF = downwind ? DownwindBonus : 1;
             float levelF = Math.Max(.7f, Math.Min(1.5f, (myLevel + 6f) / (foeLevel + 6f)));
-            return Math.Max(1, (int)Math.Round(CalmBase * speedF * bankF * windF * levelF));
+            return Math.Max(1, (int)Math.Round(CalmBase * speedF * bankF * windF * levelF * elementMult * skillMult));
         }
 
         // what the aiming line shows: the path up to the first thing it touches, and a little after (to show the bounce)
@@ -266,18 +322,48 @@ namespace Lingmu.Rules
             if (g.b.over != null) return null;
             var shot = Simulate(g.field, g.me, g.foes.Select(f => f.body).ToList(), LaunchVelocity(dir, power));
             shot.mine = true;
-            var pet = g.Pet;
+            var pet = g.Pet; bool healed = false;
             foreach (var h in shot.hits.Where(h => h.kind == "body"))
             {
-                var foe = g.foes[h.index]; if (foe.Calm) continue;
-                h.calm = CalmGain(h.speed, h.banks, h.downwind, pet.level, foe.mon.level);
+                var foe = g.foes[h.index]; if (foe.fled || foe.Calm) continue;
+                h.eff = ElementFactor(pet.element, foe.mon.element);
+                var (skillMult, healOnHit, _, skillNote) = SkillBonuses(pet, foe.mon.element);
+                h.calm = CalmGain(h.speed, h.banks, h.downwind, pet.level, foe.mon.level, h.eff, skillMult);
                 foe.calm = Math.Min(CalmMax, foe.calm + h.calm);
+                if (!healed && healOnHit > 0 && pet.hp < pet.maxHp)
+                {
+                    healed = true;
+                    h.heal = Math.Min(healOnHit, pet.maxHp - pet.hp);
+                    pet.hp += h.heal;
+                }
+                if (skillMult > 1.001f || h.heal > 0) h.skillNote = skillNote;
                 if (foe.Calm) { h.calmed = true; Reward(g, foe); }
             }
             g.me.p = shot.end;
-            for (int i = 0; i < g.foes.Count; i++) g.foes[i].body.p = shot.others[i][shot.others[i].Count - 1];
+            for (int i = 0; i < g.foes.Count; i++)
+                if (!g.foes[i].fled) g.foes[i].body.p = shot.others[i][shot.others[i].Count - 1];
             g.turn++;
             return shot;
+        }
+
+        // feed a snack in the arena: +25 calm (+45 if favourite), sets bait bonus for initial affection 20 on catch
+        public static SnackResult FeedSnack(GaleState g, GaleFoe target, string itemId)
+        {
+            if (g == null || g.b.over != null || target == null || target.fled || target.Calm) return new SnackResult { reason = "invalid" };
+            if (target.snacked) return new SnackResult { reason = "already" };
+            if (string.IsNullOrEmpty(itemId) || !PetCare.IsPetFood(itemId) || Inventory.CountOf(g.b.inventory, itemId) <= 0)
+                return new SnackResult { reason = "no-item" };
+            Inventory.RemoveItem(g.b.inventory, itemId, 1);
+            g.b.used[itemId] = (g.b.used.TryGetValue(itemId, out var u) ? u : 0) + 1;
+            double mult = PetMath.BaitMultiplier(target.mon.species, itemId);
+            bool fav = mult >= 1.49;
+            g.b.bait[target.mon.uid] = g.b.bait.TryGetValue(target.mon.uid, out var prev) ? Math.Max(prev, mult) : mult;
+            int gain = fav ? SnackCalmFavourite : SnackCalmBase;
+            int before = target.calm;
+            target.calm = Math.Min(CalmMax, target.calm + gain);
+            target.snacked = true;
+            if (target.Calm) Reward(g, target);
+            return new SnackResult { ok = true, fav = fav, calm = target.calm - before };
         }
 
         // a calmed wild pet counts like a won fight: exp for the pet that calmed it, clover
@@ -290,7 +376,19 @@ namespace Lingmu.Rules
             if (!g.b.defeated.Contains(foe.mon.uid)) g.b.defeated.Add(foe.mon.uid);
         }
 
-        public static bool AllCalm(GaleState g) => g.foes.All(f => f.Calm);
+        public static bool AllCalm(GaleState g) => g.foes.Any(f => !f.fled) && g.foes.Where(f => !f.fled).All(f => f.Calm);
+
+        public static bool CanQuickCalm(GaleState g) =>
+            g != null && g.b.over == null && g.Pet != null
+            && g.foes.Any(f => !f.fled && !f.Calm)
+            && g.foes.Where(f => !f.fled).All(f => g.Pet.level - f.mon.level >= Battle.QuickGap);
+
+        public static bool QuickCalm(GaleState g)
+        {
+            if (!CanQuickCalm(g)) return false;
+            foreach (var foe in g.foes) if (!foe.fled) { foe.calm = CalmMax; Reward(g, foe); }
+            return true;
+        }
 
         // ---- the wild pets' turn ----
         // bold: charges at your pet (the wind bends its run too); shy: hops away from you; calm enough: stays put.
@@ -301,15 +399,23 @@ namespace Lingmu.Rules
             var list = new List<WildTurn>();
             g.note = null;
             if (g.b.over != null) return list;
+            int patience = ShyPatience + (g.foes.Count - 1) * 3;
             foreach (var foe in g.foes)
             {
+                if (foe.fled) continue;
                 if (foe.Calm || foe.calm >= CalmFriendly) { list.Add(new WildTurn { foe = foe, act = foe.Calm ? "sit" : "wait", from = foe.body.p, to = foe.body.p }); continue; }
                 if (foe.temper == "shy")
                 {
-                    if (g.turn >= ShyPatience) { g.b.over = "flee"; g.note = "run"; list.Add(new WildTurn { foe = foe, act = "run", from = foe.body.p, to = foe.body.p }); return list; }
+                    if (g.turn >= patience)
+                    {
+                        foe.fled = true; foe.body.r = 0;
+                        list.Add(new WildTurn { foe = foe, act = "run", from = foe.body.p, to = foe.body.p });
+                        if (g.foes.All(f => f.fled)) { g.b.over = "flee"; g.note = "run"; return list; }
+                        continue;
+                    }
                     var to = HopSpot(g, foe);
                     list.Add(new WildTurn { foe = foe, act = "hop", from = foe.body.p, to = to }); foe.body.p = to;
-                    if (g.turn >= ShyPatience - 2) g.note = "restless";
+                    if (g.turn >= patience - 2) g.note = "restless";
                     continue;
                 }
                 // bold: a run at my pet, aimed a little off so it can miss behind a rock
@@ -320,8 +426,16 @@ namespace Lingmu.Rules
                 {
                     var foeMon = foe.mon;
                     var skill = foeMon.skills.FirstOrDefault(id => (GameData.Skill(id)?.power ?? 0) > 0) ?? "tackle";
-                    int dmg = Math.Max(1, (int)Math.Round(Battle.ExpectedDamage(foeMon, pet, skill) * ChargeSoft));
-                    h.vigor = Math.Min(dmg, pet.hp); pet.hp -= h.vigor;
+                    var (_, _, dmgMult, _) = SkillBonuses(pet, foeMon.element);
+                    int dmg = Math.Max(1, (int)Math.Round(Battle.ExpectedDamage(foeMon, pet, skill) * ChargeSoft * dmgMult));
+                    if (dmg >= pet.hp && pet.affection >= 100 && !pet.bondUsed)
+                    {
+                        pet.bondUsed = true;
+                        h.vigor = Math.Max(0, pet.hp - 1);
+                        h.bondSaved = true;
+                    }
+                    else h.vigor = Math.Min(dmg, pet.hp);
+                    pet.hp -= h.vigor;
                     break;   // one touch tires your pet once per charge
                 }
                 foe.body.p = shot.end; g.me.p = shot.others[0][shot.others[0].Count - 1];
@@ -344,7 +458,7 @@ namespace Lingmu.Rules
         }
 
         static bool Overlaps(GaleState g, GV p, float r) =>
-            g.field.rocks.Any(k => (p - k.p).Len < k.r + r + .1f) || g.foes.Any(f => (p - f.body.p).Len < f.body.r + r + .1f);
+            g.field.rocks.Any(k => (p - k.p).Len < k.r + r + .1f) || g.foes.Any(f => !f.fled && (p - f.body.p).Len < f.body.r + r + .1f);
 
         static GV FreeSpot(GaleState g, GV near, float r)
         {
@@ -386,14 +500,30 @@ namespace Lingmu.Rules
         // ---- endings ----
         public static string NetFor(GaleState g) => Stealth.PickNet(g.b.inventory);
 
+        static bool IsFavouriteBait(GaleState g, GaleFoe foe) =>
+            g.b.bait.TryGetValue(foe.mon.uid, out var bm) && bm >= 1.49;
+
         // a circle drawn round a calm wild pet: one net closes round it (needs a net in the bag)
         public static bool TakeHome(GaleState g, GaleFoe foe)
         {
-            if (g.b.over != null || !foe.Calm) return false;
+            if (g.b.over != null || foe == null || foe.fled || !foe.Calm) return false;
             var net = NetFor(g); if (net == null) return false;
             g.b.used[net] = (g.b.used.TryGetValue(net, out var u) ? u : 0) + 1;
             Inventory.RemoveItem(g.b.inventory, net, 1);
-            g.b.caughtUid = foe.mon.uid; g.b.over = "caught";
+            Reward(g, foe);
+            g.b.caughtUid = foe.mon.uid; g.b.caughtFavourite = IsFavouriteBait(g, foe); g.b.over = "caught";
+            return true;
+        }
+
+        // a vine net can catch a friendly wild pet directly once calm >= 60 (CalmFriendly)
+        public static bool ThrowVineNet(GaleState g, GaleFoe foe)
+        {
+            if (g == null || g.b.over != null || foe == null || foe.fled || foe.calm < CalmFriendly) return false;
+            if (Inventory.CountOf(g.b.inventory, "item_net_vine") <= 0) return false;
+            g.b.used["item_net_vine"] = (g.b.used.TryGetValue("item_net_vine", out var u) ? u : 0) + 1;
+            Inventory.RemoveItem(g.b.inventory, "item_net_vine", 1);
+            foe.calm = CalmMax; Reward(g, foe);
+            g.b.caughtUid = foe.mon.uid; g.b.caughtFavourite = IsFavouriteBait(g, foe); g.b.over = "caught";
             return true;
         }
 

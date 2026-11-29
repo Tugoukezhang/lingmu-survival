@@ -15,7 +15,7 @@ namespace Lingmu.UI
 {
     public partial class GameUI
     {
-        BattleView battleView;
+        BattleOutcomeView battleView;
         GaleView galeView;
         string selectedPet;
 

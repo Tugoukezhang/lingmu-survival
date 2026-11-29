@@ -133,16 +133,4 @@ namespace Lingmu.UI
                 .Dock(.5f, 0, .5f, 0, 0, 30, 288, 82);
         }
     }
-
-    // TODO(WP-1B): remove once GaleView switches its parameter type from BattleView to BattleOutcomeView.
-    public class BattleView : BattleOutcomeView
-    {
-        public new static BattleView Create(Transform parent)
-        {
-            var root = Rect("battle outcome", parent).Fill();
-            var v = root.gameObject.AddComponent<BattleView>();
-            root.gameObject.SetActive(false);
-            return v;
-        }
-    }
 }

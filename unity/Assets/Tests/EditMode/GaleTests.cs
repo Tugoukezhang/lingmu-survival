@@ -182,4 +182,132 @@ public class GaleTests
         c.Ok("圈画在别处：不算", !Gale.Encircles(off, centre, 40));
         c.Done();
     }
+
+    [Test] public void 群战生成_1到3只野生宠物()
+    {
+        var c = new Checks();
+        foreach (int count in new[] { 1, 2, 3 })
+        {
+            var foes = Enumerable.Range(0, count).Select(i => Checks.Pet(i % 2 == 0 ? "acorn" : "fox", $"w{i}", 5)).ToList();
+            var b = Battle.Create(new List<PetInstance> { Checks.Pet("fox", "me", 6) }, foes, Checks.Inv(("item_net_grass", 2)), Checks.Const(.5));
+            var g = Gale.Create(b, 13 + count);
+            c.Eq($"{count} 只遇敌生成对应数量", g.foes.Count, count);
+            for (int i = 0; i < g.foes.Count; i++)
+                for (int j = i + 1; j < g.foes.Count; j++)
+                    c.Ok($"{count} 只：彼此不重叠 ({i},{j})", (g.foes[i].body.p - g.foes[j].body.p).Len >= Gale.FoeR * 2 + .2f);
+            c.Ok($"{count} 只：全员未满时不算 AllCalm", !Gale.AllCalm(g));
+            g.foes[0].calm = Gale.CalmMax;
+            if (count > 1) c.Eq($"{count} 只：首只满后自动聚焦下一只", g.Foe, g.foes[1]);
+        }
+        c.Done();
+    }
+
+    [Test] public void 属性克制与技能被动()
+    {
+        var c = new Checks();
+        c.Ok("水克火 ×1.35", System.Math.Abs(Gale.ElementFactor("水", "火") - 1.35f) < .001f);
+        c.Ok("火打水 ×0.75", System.Math.Abs(Gale.ElementFactor("火", "水") - .75f) < .001f);
+        c.Eq("无克制 ×1", Gale.ElementFactor("火", "普通"), 1f);
+
+        int neutral = Gale.CalmGain(8, 0, false, 5, 5, 1f);
+        int super = Gale.CalmGain(8, 0, false, 5, 5, Gale.SuperElementBonus);
+        int weak = Gale.CalmGain(8, 0, false, 5, 5, Gale.WeakElementFactor);
+        c.Ok("克制安心高于平打", super > neutral && System.Math.Abs(super - neutral * 1.35) <= 1.5, $"{neutral} → {super}");
+        c.Ok("微弱安心低于平打", weak < neutral && System.Math.Abs(weak - neutral * .75) <= 1.5, $"{neutral} → {weak}");
+
+        // passive skill bonuses: blaze (+calm), heal (vigor restore on bump), shell (less charge damage)
+        var skilledPet = Checks.Pet("fox", "me", 6);
+        skilledPet.skills = new List<string> { "tackle", "ember", "blaze", "heal", "shell" };
+        var mon = Battle.Create(new List<PetInstance> { skilledPet }, new List<PetInstance> { Checks.Pet("acorn", "w", 5) },
+            new List<ItemStack>(), Checks.Const(.5)).me.mons[0];
+        var (calmMult, healOnHit, dmgMult, note) = Gale.SkillBonuses(mon, "森");
+        c.Ok("高威力技能提升安心倍率", calmMult > 1.15f, calmMult.ToString("0.00"));
+        c.Ok("治疗技能命中时回活力", healOnHit > 0 && note != null, $"{healOnHit} ({note})");
+        c.Ok("防御技能降低被扑伤害", dmgMult < .9f, dmgMult.ToString("0.00"));
+
+        var gHeal = Gale.Create(Battle.Create(new List<PetInstance> { skilledPet }, new List<PetInstance> { Checks.Pet("acorn", "w", 5) },
+            new List<ItemStack>(), Checks.Const(.5)), 7);
+        gHeal.Pet.hp = System.Math.Max(1, gHeal.Pet.maxHp - 5);
+        int hpBefore = gHeal.Pet.hp;
+        var shot = Gale.Shoot(gHeal, gHeal.Foe.body.p - gHeal.me.p, 1);
+        var bodyHit = shot.hits.FirstOrDefault(h => h.kind == "body");
+        c.Ok("实弹撞击火克森记录 eff=1.35 并回血", bodyHit != null && System.Math.Abs(bodyHit.eff - 1.35f) < .01f && gHeal.Pet.hp > hpBefore);
+        c.Done();
+    }
+
+    [Test] public void 喂零食与藤网捕捉()
+    {
+        var c = new Checks();
+        var inv = Checks.Inv(("item_pumpkin", 2), ("item_berry", 2), ("item_net_vine", 1));
+        var b = Battle.Create(new List<PetInstance> { Checks.Pet("acorn", "me", 5) }, new List<PetInstance> { Checks.Pet("fox", "w", 5) },
+            inv, Checks.Const(.5));
+        var g = Gale.Create(b, 9);
+
+        // favourite snack (pumpkin for fox)
+        var fav = Gale.FeedSnack(g, g.Foe, "item_pumpkin");
+        c.Ok("最爱零食：成功 +45 安心", fav.ok && fav.fav && fav.calm == Gale.SnackCalmFavourite);
+        c.Eq("消耗 1 个南瓜", Checks.Count(g.b.inventory, "item_pumpkin"), 1);
+        c.Ok("同只不能重复喂零食", !Gale.FeedSnack(g, g.Foe, "item_berry").ok);
+
+        // vine net requires calm >= 60
+        c.Ok("安心 45 < 60：不能扔藤网", !Gale.ThrowVineNet(g, g.Foe));
+        g.Foe.calm = Gale.CalmFriendly;
+        c.Ok("安心 >= 60：藤网直接抓走", Gale.ThrowVineNet(g, g.Foe));
+        c.Eq("结果是 caught", g.b.over, "caught");
+        c.Eq("消耗 1 个藤编网", Checks.Count(g.b.inventory, "item_net_vine"), 0);
+        c.Ok("记录了最爱零食加分", g.b.caughtFavourite);
+
+        var st = SaveRules.NewGameState(starter: "acorn");
+        st.pets[0].uid = g.Pet.uid; st.party = new List<string> { g.Pet.uid };
+        st.inventory = Checks.Inv(("item_pumpkin", 2), ("item_berry", 2), ("item_net_vine", 1));
+        var sum = Battle.Finish(st, g.b);
+        c.Eq("最爱零食后抓到初始好感为 20", sum.caught.affection, 20);
+        c.Done();
+    }
+
+    [Test] public void 等级压制_一键安抚()
+    {
+        var c = new Checks();
+        var bLow = Battle.Create(new List<PetInstance> { Checks.Pet("fox", "me", 6) },
+            new List<PetInstance> { Checks.Pet("acorn", "w1", 4), Checks.Pet("fox", "w2", 5) },
+            Checks.Inv(("item_net_grass", 1)), Checks.Const(.5));
+        var gLow = Gale.Create(bLow, 5);
+        c.Ok("只高 1–2 级：不能一键安抚", !Gale.CanQuickCalm(gLow) && !Gale.QuickCalm(gLow));
+
+        var bHigh = Battle.Create(new List<PetInstance> { Checks.Pet("fox", "me", 8) },
+            new List<PetInstance> { Checks.Pet("acorn", "w1", 4), Checks.Pet("fox", "w2", 5) },
+            Checks.Inv(("item_net_grass", 1)), Checks.Const(.5));
+        var gHigh = Gale.Create(bHigh, 5);
+        c.Ok("高出全员 >= 3 级：可一键安抚", Gale.CanQuickCalm(gHigh));
+        c.Ok("执行一键安抚：全员满安心且拿满奖励", Gale.QuickCalm(gHigh) && Gale.AllCalm(gHigh) && gHigh.b.clover > 0 && gHigh.b.defeated.Count == 2);
+        c.Done();
+    }
+
+    [Test] public void 群战部分逃跑与高好感撑住()
+    {
+        var c = new Checks();
+        // 2 foes: one already calm bold foe, one shy foe that flees at patience -> battle moves to calm instead of flee
+        var b = Battle.Create(new List<PetInstance> { Checks.Pet("fox", "me", 5) },
+            new List<PetInstance> { Checks.Pet("fox", "calmFoe", 5), Checks.Pet("acorn", "shyFoe", 5) },
+            Checks.Inv(("item_net_grass", 1)), Checks.Const(.5));
+        var g = Gale.Create(b, 5);
+        g.foes[0].calm = Gale.CalmMax;
+        g.turn = Gale.ShyPatience + 3;
+        var acts = Gale.WildActs(g);
+        c.Ok("胆小怪跑掉但己方已安抚另一只：不算战败逃走", g.foes[1].fled && g.b.over == null && Gale.AllCalm(g) && acts.Any(a => a.act == "run"));
+
+        // 100-affection bond survives once at 1 HP
+        var highAff = Checks.Pet("acorn", "me", 1); highAff.affection = 100;
+        var bBond = Battle.Create(new List<PetInstance> { highAff }, new List<PetInstance> { Checks.Pet("fox", "big", 20) },
+            new List<ItemStack>(), Checks.Const(.5));
+        var gBond = Gale.Create(bBond, 11);
+        bool survived = false;
+        for (int i = 0; i < 30 && !survived && gBond.b.over == null; i++)
+        {
+            Gale.WildActs(gBond);
+            if (gBond.Pet.bondUsed && gBond.Pet.hp == 1) survived = true;
+        }
+        c.Ok("好感 100 被扑致死时撑住 1 血", survived);
+        c.Done();
+    }
 }

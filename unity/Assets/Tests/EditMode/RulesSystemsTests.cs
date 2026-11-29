@@ -481,9 +481,7 @@ public class RulesSystemsTests
         try
         {
             var outcome = Lingmu.UI.BattleOutcomeView.Create(host.transform);
-            var compat = Lingmu.UI.BattleView.Create(host.transform);
             c.Ok("BattleOutcomeView 初始隐藏", outcome != null && !outcome.gameObject.activeSelf);
-            c.Ok("BattleView 兼容层继承自 BattleOutcomeView", compat is Lingmu.UI.BattleOutcomeView && !compat.gameObject.activeSelf);
             bool closed = false;
             outcome.Closed = () => closed = true;
             outcome.Closed?.Invoke();

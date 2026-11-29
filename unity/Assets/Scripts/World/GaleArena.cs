@@ -12,7 +12,7 @@ namespace Lingmu.World
     public class GaleArena : MonoBehaviour
     {
         public const float PetHeight = 1.4f;    // pets stand taller here than on the islands so they read on a phone screen
-        const int Tiles = 17;                   // the islet's terrain grid (1 m tiles)
+        const int Tiles = 19;                   // the islet's terrain grid (1 m tiles)
 
         public class PetView
         {
@@ -24,11 +24,18 @@ namespace Lingmu.World
         ParticleSystem streaks, leaves;
         readonly List<Renderer> dots = new List<Renderer>();
         readonly List<(Transform t, float phase, float size)> puffs = new List<(Transform, float, float)>();
-        Transform aimRoot, powerRing, calmRoot, circleHint;
-        MeshFilter powerFill, calmFill;
-        Renderer powerRenderer, calmRenderer;
+        readonly List<(Transform t, float baseYaw)> flags = new List<(Transform, float)>();
+        readonly List<Object> arenaOwned = new List<Object>();
+        MeshRenderer ribbonRenderer;
+        Material ribbonMat;
+        class CalmUi { public Transform root; public MeshFilter fill; public Renderer renderer; public float shown = -1; }
+        Transform aimRoot, powerRing;
+        MeshFilter powerFill;
+        Renderer powerRenderer;
         LineRenderer band;
-        float shownCalm = -1, hintPulse;
+        readonly Dictionary<PetView, CalmUi> calmUis = new Dictionary<PetView, CalmUi>();
+        readonly Dictionary<PetView, Transform> circleHints = new Dictionary<PetView, Transform>();
+        float hintPulse;
         static Material Soft => PropFx.Ink("dot");
         static Material Solid => PropFx.Ink("white");
 
@@ -43,16 +50,24 @@ namespace Lingmu.World
 
         void Make(GaleState g)
         {
-            // the islet: land within a slightly wobbly circle a little wider than the stone rim, all of it level
-            float landR = g.field.radius + .45f; int seed = g.seed;
+            // Asymmetric, organic floating islet outline (avoids symmetrical cookie-cutter lobes while keeping the bounce ring on turf)
+            float baseR = g.field.radius + .55f; int seed = g.seed;
             float c = Tiles * .5f;
+            float nx0 = (seed % 97) * .37f, ny0 = ((seed / 97) % 89) * .41f;
+            float RadiusAt(float ang)
+            {
+                float u = Mathf.Cos(ang) * 1.3f + nx0, v = Mathf.Sin(ang) * 1.3f + ny0;
+                float n = Mathf.PerlinNoise(u + 4f, v + 4f);
+                float lobe = .32f * Mathf.Sin(ang * 2f + seed % 5) + .22f * Mathf.Cos(ang * 3f - seed % 7);
+                return Mathf.Clamp(baseR + (n - .38f) * 1.6f + lobe, g.field.radius + .36f, c - .6f);
+            }
             var shape = new IslandShape
             {
                 cols = Tiles, rows = Tiles, seed = 4000 + seed % 997,
                 land = (x, y) =>
                 {
                     float dx = x + .5f - c, dy = y + .5f - c, ang = Mathf.Atan2(dy, dx);
-                    float r = landR + .12f * Mathf.Sin(ang * 3 + seed % 7) + .08f * Mathf.Sin(ang * 5 + seed % 11);
+                    float r = RadiusAt(ang);
                     return dx * dx + dy * dy <= r * r;
                 },
             };
@@ -60,33 +75,144 @@ namespace Lingmu.World
             var ground = new GameObject("islet"); ground.SetActive(false);
             ground.transform.SetParent(transform, false); ground.transform.localPosition = new Vector3(-c, 0, c);
             terrain = ground.AddComponent<IslandTerrain>(); terrain.shape = shape; ground.SetActive(true);
-            var grass = ground.AddComponent<GrassField>(); grass.terrain = terrain; grass.seed = seed; grass.flowersPerTile = .3f;
+            var grass = ground.AddComponent<GrassField>(); grass.terrain = terrain; grass.seed = seed; grass.flowersPerTile = .55f;
 
-            // the rim: a ring of soft cloud puffs on the islet's edge, the wall a shot bounces off ("撞到云边弹回来")
+            // Delicate translucent wind-ribbon boundary around the bounce radius (replaces the heavy cotton-ball ring)
+            BuildWindRibbon(g.field.radius);
+
+            // Rustic wooden rim posts with small pastel wind pennants, perimeter shrubs & edge pebbles outside the bounce ring
             var rnd = new System.Random(seed);
-            int n = Mathf.RoundToInt(2 * Mathf.PI * g.field.radius / .42f);
-            for (int i = 0; i < n; i++)
+            var cedar = new Color(.64f, .47f, .33f);
+            Color[] flagColors = { new Color(.94f, .86f, .64f), new Color(.89f, .55f, .47f), new Color(.65f, .82f, .88f) };
+            int postCount = 11;
+            for (int i = 0; i < postCount; i++)
             {
-                float ang = (i + (float)rnd.NextDouble() * .4f) / n * Mathf.PI * 2;
-                for (int layer = 0; layer < 2; layer++)
+                float ang = (i + .25f + (float)rnd.NextDouble() * .45f) / postCount * Mathf.PI * 2f;
+                float rr = g.field.radius + .22f + (float)rnd.NextDouble() * .14f;
+                var localPos = new Vector3(Mathf.Cos(ang), 0, Mathf.Sin(ang)) * rr;
+                float h = .36f + (float)rnd.NextDouble() * .14f;
+                var post = PropFx.Piece(transform, "rim post", localPos + Vector3.up * (h * .46f), new Vector3(.085f, h * .5f, .085f), cedar, PrimitiveType.Cylinder);
+                post.transform.localRotation = Quaternion.Euler(((float)rnd.NextDouble() - .5f) * 8f, 0, ((float)rnd.NextDouble() - .5f) * 8f);
+                if (i % 2 == 0)
                 {
-                    var p = new GV(Mathf.Cos(ang), Mathf.Sin(ang)) * (g.field.radius + (layer == 0 ? .3f : .05f));
-                    var q = PropFx.Piece(transform, "cloud puff", Vector3.zero, Vector3.one, Color.white, PrimitiveType.Quad);
-                    var r = q.GetComponent<Renderer>(); r.sharedMaterial = PropFx.Ink("mist");
-                    r.shadowCastingMode = ShadowCastingMode.Off; r.receiveShadows = false;
-                    float size = (layer == 0 ? .95f : .62f) * (.85f + .3f * (float)rnd.NextDouble());
-                    q.transform.position = W(p, layer == 0 ? .34f : .24f);
-                    PropFx.Tint(r, layer == 0 ? new Color(1, 1, 1, .95f) : new Color(1, .98f, .94f, .9f));
-                    puffs.Add((q.transform, (float)rnd.NextDouble() * 6.3f, size));
+                    var pivot = new GameObject("wind flag").transform;
+                    pivot.SetParent(transform, false);
+                    pivot.localPosition = localPos + Vector3.up * (h * .86f);
+                    var cloth = PropFx.Piece(pivot, "pennant", new Vector3(0, 0, .16f), new Vector3(.02f, .12f, .32f), flagColors[i % flagColors.Length]);
+                    cloth.GetComponent<Renderer>().shadowCastingMode = ShadowCastingMode.Off;
+                    flags.Add((pivot, 0f));
                 }
             }
+            for (int i = 0; i < 6; i++)
+            {
+                float ang = (i + .4f + (float)rnd.NextDouble() * .35f) / 6f * Mathf.PI * 2f;
+                float edgeR = RadiusAt(ang) - .35f;
+                if (edgeR <= g.field.radius + .28f) continue;
+                var pos = W(new GV(Mathf.Cos(ang), Mathf.Sin(ang)) * edgeR, 0);
+                if (i % 2 == 0)
+                    ModelLibrary.Place("shrub", transform, pos, .44f + (float)rnd.NextDouble() * .14f, true, (float)rnd.NextDouble() * 360f);
+                else
+                    StoneKit.ShoreStones(transform, pos, seed * 19 + i * 43);
+            }
+
+            // Distant floating mini-islets & visible cloud banks around the horizon so the arena reads as high above the cloud sea
+            var isletSpots = new[]
+            {
+                (new Vector3(-7.6f, -1.45f, 8.2f), 1.45f, true),
+                (new Vector3(8.2f, -1.65f, 7.6f), 1.35f, false),
+                (new Vector3(-8.8f, -2.05f, 1.4f), 1.20f, false),
+            };
+            for (int i = 0; i < isletSpots.Length; i++)
+            {
+                var (off, sz, withTree) = isletSpots[i];
+                var wp = transform.TransformPoint(off);
+                var rock = StoneKit.Rock(transform, wp + Vector3.down * .28f, seed * 29 + i * 13, sz * 1.45f);
+                rock.name = "distant islet rock " + i;
+                var cap = StoneKit.Rock(transform, wp + Vector3.up * .04f, seed * 41 + i * 7, sz * 1.15f);
+                cap.name = "distant islet cap " + i;
+                if (withTree)
+                    ModelLibrary.Place("tree", transform, wp + new Vector3(-.15f, .18f, .1f), 1.55f, true, i * 75f);
+                else
+                    ModelLibrary.Place("bush", transform, wp + new Vector3(.1f, .14f, -.05f), .72f, true, i * 110f);
+            }
+
+            // Sparse, soft low-alpha drifting wisps under the cliff rim + lower cloud shelf cards for aerial depth
+            for (int i = 0; i < 14; i++)
+            {
+                float ang = (i + (float)rnd.NextDouble() * .5f) / 14f * Mathf.PI * 2f;
+                var p = new GV(Mathf.Cos(ang), Mathf.Sin(ang)) * (g.field.radius + .75f + (float)rnd.NextDouble() * .6f);
+                var q = PropFx.Piece(transform, "rim wisp", Vector3.zero, Vector3.one, Color.white, PrimitiveType.Quad);
+                var r = q.GetComponent<Renderer>(); r.sharedMaterial = PropFx.Ink("mist");
+                r.shadowCastingMode = ShadowCastingMode.Off; r.receiveShadows = false;
+                float size = 1.25f + .65f * (float)rnd.NextDouble();
+                q.transform.position = W(p, -.28f + (float)rnd.NextDouble() * .28f);
+                PropFx.Tint(r, new Color(1, .98f, .94f, .28f + .10f * (float)rnd.NextDouble()));
+                puffs.Add((q.transform, (float)rnd.NextDouble() * 6.3f, size));
+            }
+            for (int i = 0; i < 8; i++)
+            {
+                float ang = (i + (float)rnd.NextDouble() * .4f) / 8f * Mathf.PI * 2f;
+                var p = new GV(Mathf.Cos(ang), Mathf.Sin(ang)) * (7.2f + (float)rnd.NextDouble() * 3.4f);
+                var q = PropFx.Piece(transform, "deep cloud", Vector3.zero, Vector3.one, Color.white, PrimitiveType.Quad);
+                var r = q.GetComponent<Renderer>(); r.sharedMaterial = PropFx.Ink("mist");
+                r.shadowCastingMode = ShadowCastingMode.Off; r.receiveShadows = false;
+                float size = 4.6f + (float)rnd.NextDouble() * 2.6f;
+                q.transform.position = W(p, -1.7f - (float)rnd.NextDouble() * 1.9f);
+                PropFx.Tint(r, new Color(.91f, .95f, 1f, .52f));
+                puffs.Add((q.transform, (float)rnd.NextDouble() * 6.3f, size));
+            }
+
             for (int i = 0; i < g.field.rocks.Count; i++)
             {
                 var rk = g.field.rocks[i];
                 var rock = StoneKit.Rock(transform, W(rk.p, -.05f), seed * 7 + i * 31, rk.r * 2.15f);
                 rock.name = "rock " + i;
+                ContactShadow.AddStatic(rock, .85f);
             }
             BuildWind(); BuildAim(); SetWind(g.field.wind);
+        }
+
+        void BuildWindRibbon(float radius)
+        {
+            var go = new GameObject("wind ribbon");
+            go.transform.SetParent(transform, false);
+            const int seg = 72;
+            var verts = new Vector3[(seg + 1) * 2];
+            var uvs = new Vector2[verts.Length];
+            var tris = new int[seg * 6];
+            for (int i = 0; i <= seg; i++)
+            {
+                float u = i / (float)seg, a = u * Mathf.PI * 2f;
+                float wave = .045f * Mathf.Sin(a * 5f);
+                float rIn = radius - .09f + wave, rOut = radius + .20f + wave;
+                var dir = new Vector3(Mathf.Cos(a), 0, Mathf.Sin(a));
+                verts[i * 2] = dir * rIn + Vector3.up * (.06f + .03f * Mathf.Sin(a * 3f));
+                verts[i * 2 + 1] = dir * rOut + Vector3.up * (.13f + .03f * Mathf.Cos(a * 4f));
+                uvs[i * 2] = new Vector2(0, u * 4f);
+                uvs[i * 2 + 1] = new Vector2(1, u * 4f);
+                if (i == seg) continue;
+                int b = i * 2, k = i * 6;
+                tris[k] = b; tris[k + 1] = b + 2; tris[k + 2] = b + 1;
+                tris[k + 3] = b + 1; tris[k + 4] = b + 2; tris[k + 5] = b + 3;
+            }
+            var mesh = new Mesh { name = "wind ribbon" };
+            mesh.SetVertices(verts); mesh.SetUVs(0, uvs); mesh.SetTriangles(tris, 0); mesh.RecalculateNormals(); mesh.RecalculateBounds();
+            arenaOwned.Add(mesh);
+            go.AddComponent<MeshFilter>().sharedMesh = mesh;
+            ribbonRenderer = go.AddComponent<MeshRenderer>();
+            var wShader = Shader.Find("Lingmu/FountainWater");
+            if (wShader)
+            {
+                ribbonMat = new Material(wShader) { name = "wind ribbon mat" };
+                ribbonMat.SetColor("_ShallowColor", new Color(0.90f, 0.96f, 1.0f, 0.36f));
+                ribbonMat.SetColor("_HighlightColor", new Color(1.0f, 0.99f, 0.94f, 0.66f));
+                ribbonMat.SetFloat("_ScrollSpeed", 0.9f);
+                arenaOwned.Add(ribbonMat);
+                ribbonRenderer.sharedMaterial = ribbonMat;
+            }
+            else ribbonRenderer.sharedMaterial = PropFx.Ink("white");
+            ribbonRenderer.shadowCastingMode = ShadowCastingMode.Off;
+            ribbonRenderer.receiveShadows = false;
         }
 
         // ---- wind ----
@@ -127,6 +253,13 @@ namespace Lingmu.World
         {
             var d = wind.Norm; float s = wind.Len;
             WindField.Set(new Vector2(d.x, d.y), .05f + .03f * s, 1.6f + .5f * s);
+            float flagYaw = Mathf.Atan2(d.x, d.y) * Mathf.Rad2Deg;
+            for (int i = 0; i < flags.Count; i++)
+            {
+                float y = flagYaw + Mathf.Sin(i * 1.7f) * 8f;
+                flags[i] = (flags[i].t, y);
+                if (flags[i].t) flags[i].t.localRotation = Quaternion.Euler(0, y, 0);
+            }
             foreach (var ps in new[] { streaks, leaves })
             {
                 if (!ps) continue;
@@ -140,7 +273,12 @@ namespace Lingmu.World
             }
         }
 
-        void OnDestroy() => WindField.Clear();
+        void OnDestroy()
+        {
+            WindField.Clear();
+            foreach (var o in arenaOwned) if (o) Destroy(o);
+            arenaOwned.Clear();
+        }
 
         // the cloud rim breathes a little and always faces the camera
         void LateUpdate()
@@ -152,6 +290,8 @@ namespace Lingmu.World
                 pt.rotation = Quaternion.LookRotation(pt.position - cam.transform.position, Vector3.up);
                 pt.localScale = Vector3.one * size * (1 + .05f * Mathf.Sin(t * 1.3f + ph));
             }
+            for (int i = 0; i < flags.Count; i++)
+                if (flags[i].t) flags[i].t.localRotation = Quaternion.Euler(0, flags[i].baseYaw + Mathf.Sin(t * 5.2f + i * 1.4f) * 9f, 0);
         }
 
         // ---- pets ----
@@ -258,55 +398,66 @@ namespace Lingmu.World
             band.enabled = false; powerRing.gameObject.SetActive(false);
         }
 
-        // ---- calm: a ring over the wild pet's head that fills as it calms down, with a heart in it ----
+        // ---- calm: a ring over each wild pet's head that fills as it calms down, with a heart in it ----
         public void CalmRing(PetView foe, int calm)
         {
-            if (!calmRoot)
+            if (foe == null || !foe.holder) return;
+            if (!calmUis.TryGetValue(foe, out var ui))
             {
-                calmRoot = new GameObject("calm ring").transform; calmRoot.SetParent(transform, false);
-                var back = new GameObject("track").AddComponent<MeshFilter>(); back.transform.SetParent(calmRoot, false);
+                var root = new GameObject("calm ring").transform; root.SetParent(transform, false);
+                var back = new GameObject("track").AddComponent<MeshFilter>(); back.transform.SetParent(root, false);
                 back.sharedMesh = Arc(null, 0, 1, .2f, .29f);
                 var br = back.gameObject.AddComponent<MeshRenderer>(); br.sharedMaterial = Solid; br.shadowCastingMode = ShadowCastingMode.Off;
                 PropFx.Tint(br, new Color(.24f, .2f, .17f, .45f));
-                calmFill = new GameObject("fill").AddComponent<MeshFilter>(); calmFill.transform.SetParent(calmRoot, false);
-                calmFill.transform.localPosition = new Vector3(0, 0, -.005f);
-                calmRenderer = calmFill.gameObject.AddComponent<MeshRenderer>(); calmRenderer.sharedMaterial = Solid; calmRenderer.shadowCastingMode = ShadowCastingMode.Off;
-                var heart = new GameObject("heart").AddComponent<SpriteRenderer>(); heart.transform.SetParent(calmRoot, false);
+                var fill = new GameObject("fill").AddComponent<MeshFilter>(); fill.transform.SetParent(root, false);
+                fill.transform.localPosition = new Vector3(0, 0, -.005f);
+                var ren = fill.gameObject.AddComponent<MeshRenderer>(); ren.sharedMaterial = Solid; ren.shadowCastingMode = ShadowCastingMode.Off;
+                var heart = new GameObject("heart").AddComponent<SpriteRenderer>(); heart.transform.SetParent(root, false);
                 heart.sprite = UI.UiKit.Kit("heart"); heart.transform.localPosition = new Vector3(0, 0, -.01f);
                 if (heart.sprite) heart.transform.localScale = Vector3.one * (.26f / Mathf.Max(.01f, heart.sprite.bounds.size.x));
+                ui = new CalmUi { root = root, fill = fill, renderer = ren, shown = -1 };
+                calmUis[foe] = ui;
             }
-            calmRoot.position = foe.holder.position + Vector3.up * (foe.height + .42f);
-            var cam = Camera.main; if (cam) calmRoot.rotation = Quaternion.LookRotation(calmRoot.position - cam.transform.position, cam.transform.up);
-            if (shownCalm != calm)
+            ui.root.gameObject.SetActive(true);
+            ui.root.position = foe.holder.position + Vector3.up * (foe.height + .42f);
+            var cam = Camera.main; if (cam) ui.root.rotation = Quaternion.LookRotation(ui.root.position - cam.transform.position, cam.transform.up);
+            if (ui.shown != calm)
             {
-                shownCalm = calm; float f = Mathf.Clamp01(calm / (float)Gale.CalmMax);
-                calmFill.sharedMesh = Arc(calmFill.sharedMesh, 0, Mathf.Max(.001f, f), .2f, .29f, true);
-                PropFx.Tint(calmRenderer, f >= 1 ? new Color(1, .82f, .3f) : Color.Lerp(new Color(1, .62f, .7f), new Color(1, .78f, .45f), f));
+                ui.shown = calm; float f = Mathf.Clamp01(calm / (float)Gale.CalmMax);
+                ui.fill.sharedMesh = Arc(ui.fill.sharedMesh, 0, Mathf.Max(.001f, f), .2f, .29f, true);
+                PropFx.Tint(ui.renderer, f >= 1 ? new Color(1, .82f, .3f) : Color.Lerp(new Color(1, .62f, .7f), new Color(1, .78f, .45f), f));
             }
+        }
+
+        public void HideCalmRing(PetView foe)
+        {
+            if (foe != null && calmUis.TryGetValue(foe, out var ui) && ui.root) ui.root.gameObject.SetActive(false);
         }
 
         // a dashed circle on the ground round a calm wild pet: "draw a circle round it"
         public void CircleHint(PetView foe, bool on)
         {
-            if (!circleHint && on)
+            if (foe == null) return;
+            if (!circleHints.TryGetValue(foe, out var hint) && on)
             {
-                circleHint = new GameObject("circle hint").transform; circleHint.SetParent(transform, false);
+                hint = new GameObject("circle hint").transform; hint.SetParent(transform, false);
                 for (int i = 0; i < 14; i++)
                 {
-                    var seg = new GameObject("dash").AddComponent<MeshFilter>(); seg.transform.SetParent(circleHint, false);
+                    var seg = new GameObject("dash").AddComponent<MeshFilter>(); seg.transform.SetParent(hint, false);
                     seg.sharedMesh = Arc(null, i / 14f, i / 14f + .045f, 1.02f, 1.12f, true);
                     seg.transform.localRotation = Quaternion.Euler(90, 0, 0);
                     var r = seg.gameObject.AddComponent<MeshRenderer>(); r.sharedMaterial = Solid; r.shadowCastingMode = ShadowCastingMode.Off;
                     PropFx.Tint(r, new Color(1, .93f, .62f, .9f));
                 }
+                circleHints[foe] = hint;
             }
-            if (!circleHint) return;
-            circleHint.gameObject.SetActive(on);
+            if (!hint) return;
+            hint.gameObject.SetActive(on);
             if (!on) return;
             hintPulse += Time.deltaTime;
-            circleHint.position = foe.holder.position + Vector3.up * .05f;
-            circleHint.localScale = Vector3.one * (1 + .06f * Mathf.Sin(hintPulse * 4));
-            circleHint.Rotate(0, Time.deltaTime * 40, 0, Space.World);
+            hint.position = foe.holder.position + Vector3.up * .05f;
+            hint.localScale = Vector3.one * (1 + .06f * Mathf.Sin(hintPulse * 4));
+            hint.Rotate(0, Time.deltaTime * 40, 0, Space.World);
         }
 
         // a flat ring from `from` to `to` (0..1 of a turn, starting at the top and going clockwise as seen from the front)
