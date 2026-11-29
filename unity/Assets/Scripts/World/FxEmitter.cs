@@ -172,7 +172,12 @@ namespace Lingmu.World
                 r.sharedMaterials = list.ToArray(); overlay = m;
             }
         }
-        void OnDestroy() { if (overlay) Destroy(overlay); }
+        void OnDestroy()
+        {
+            if (overlay) Destroy(overlay);
+            foreach (var o in fountainOwned) if (o) Destroy(o);
+            fountainOwned.Clear();
+        }
 
         void Update()
         {
@@ -192,41 +197,168 @@ namespace Lingmu.World
         }
 
         // ---------- fountain ----------
+        readonly System.Collections.Generic.List<Object> fountainOwned = new System.Collections.Generic.List<Object>();
+
         void Fountain()
         {
             float R = size, H = spout;
-            var water = Make("water", Mat("FxAlpha"), new Vector3(0, H, 0));
+            HideSolidFountainJet();
+            BuildFountainWaterMeshes(R, H);
+
+            // Fine falling droplets & white spray emitted from the top of the clear water jet
+            var water = Make("water", Mat("FxAlpha"), new Vector3(0, H * 0.72f, 0));
             var m = water.main;
-            float v = Mathf.Sqrt(2 * 9.81f * 0.35f * Mathf.Max(H, 0.3f));        // rises a third of the spout height above it
-            m.startLifetime = new ParticleSystem.MinMaxCurve(0.9f, 1.25f); m.startSpeed = new ParticleSystem.MinMaxCurve(v * 0.8f, v);
-            m.startSize = new ParticleSystem.MinMaxCurve(0.06f, 0.14f); m.gravityModifier = 1f; m.maxParticles = 400;
-            m.startColor = new Color(0.86f, 0.95f, 1f, 0.8f);
-            var em = water.emission; em.rateOverTime = 110;
-            var sh = water.shape; sh.shapeType = ParticleSystemShapeType.Cone; sh.angle = 32; sh.radius = 0.06f; sh.rotation = new Vector3(-90, 0, 0);
+            float v = Mathf.Sqrt(2 * 9.81f * 0.28f * Mathf.Max(H, 0.3f));
+            m.startLifetime = new ParticleSystem.MinMaxCurve(0.55f, 0.85f); m.startSpeed = new ParticleSystem.MinMaxCurve(v * 0.75f, v);
+            m.startSize = new ParticleSystem.MinMaxCurve(0.045f, 0.095f); m.gravityModifier = 1.15f; m.maxParticles = 110;
+            m.startColor = new Color(0.92f, 0.98f, 1f, 0.78f);
+            var em = water.emission; em.rateOverTime = 56;
+            var sh = water.shape; sh.shapeType = ParticleSystemShapeType.Cone; sh.angle = 36; sh.radius = 0.05f; sh.rotation = new Vector3(-90, 0, 0);
             var col = water.colorOverLifetime; col.enabled = true;
-            col.color = Fade((0, new Color(1, 1, 1, 0.9f)), (0.8f, new Color(1, 1, 1, 0.8f)), (1, new Color(1, 1, 1, 0)));
+            col.color = Fade((0, new Color(1, 1, 1, 0.85f)), (0.7f, new Color(1, 1, 1, 0.75f)), (1, new Color(1, 1, 1, 0)));
 
-            var splash = Make("splash", Mat("FxAlpha"), new Vector3(0, 0.02f, 0));
+            var splash = Make("splash", Mat("FxAlpha"), new Vector3(0, 0.03f, 0));
             m = splash.main;
-            m.startLifetime = new ParticleSystem.MinMaxCurve(0.25f, 0.45f); m.startSpeed = new ParticleSystem.MinMaxCurve(0.6f, 1.2f);
-            m.startSize = new ParticleSystem.MinMaxCurve(0.035f, 0.08f); m.gravityModifier = 1.2f; m.maxParticles = 120;
-            m.startColor = new Color(0.9f, 0.97f, 1f, 0.75f);
-            em = splash.emission; em.rateOverTime = 45;
-            sh = splash.shape; sh.shapeType = ParticleSystemShapeType.Circle; sh.radius = R * 0.55f; sh.radiusThickness = 0.35f; sh.rotation = new Vector3(-90, 0, 0);
-            sh.randomDirectionAmount = 0.2f;
+            m.startLifetime = new ParticleSystem.MinMaxCurve(0.22f, 0.42f); m.startSpeed = new ParticleSystem.MinMaxCurve(0.55f, 1.05f);
+            m.startSize = new ParticleSystem.MinMaxCurve(0.03f, 0.07f); m.gravityModifier = 1.25f; m.maxParticles = 60;
+            m.startColor = new Color(0.95f, 0.99f, 1f, 0.82f);
+            em = splash.emission; em.rateOverTime = 34;
+            sh = splash.shape; sh.shapeType = ParticleSystemShapeType.Circle; sh.radius = R * 0.62f; sh.radiusThickness = 0.25f; sh.rotation = new Vector3(-90, 0, 0);
+            sh.randomDirectionAmount = 0.25f;
 
-            var ripples = Make("ripples", Mat("FxRing"), new Vector3(0, 0.03f, 0), ParticleSystemRenderMode.HorizontalBillboard);
+            var ripples = Make("ripples", Mat("FxRing"), new Vector3(0, 0.035f, 0), ParticleSystemRenderMode.HorizontalBillboard);
             m = ripples.main;
-            m.startLifetime = new ParticleSystem.MinMaxCurve(1.1f, 1.6f); m.startSpeed = 0; m.startSize = new ParticleSystem.MinMaxCurve(0.25f, 0.45f); m.maxParticles = 30;
-            m.startColor = new Color(0.92f, 0.98f, 1f, 0.6f);
-            em = ripples.emission; em.rateOverTime = 7;
-            sh = ripples.shape; sh.shapeType = ParticleSystemShapeType.Circle; sh.radius = R * 0.6f; sh.rotation = new Vector3(-90, 0, 0);
-            var sz = ripples.sizeOverLifetime; sz.enabled = true; sz.size = Shrink(0.4f, 2.4f);
+            m.startLifetime = new ParticleSystem.MinMaxCurve(1.0f, 1.5f); m.startSpeed = 0; m.startSize = new ParticleSystem.MinMaxCurve(0.22f, 0.42f); m.maxParticles = 20;
+            m.startColor = new Color(0.94f, 0.99f, 1f, 0.58f);
+            em = ripples.emission; em.rateOverTime = 6;
+            sh = ripples.shape; sh.shapeType = ParticleSystemShapeType.Circle; sh.radius = R * 0.62f; sh.rotation = new Vector3(-90, 0, 0);
+            var sz = ripples.sizeOverLifetime; sz.enabled = true; sz.size = Shrink(0.4f, 2.2f);
             col = ripples.colorOverLifetime; col.enabled = true;
-            col.color = Fade((0, new Color(1, 1, 1, 0)), (0.15f, new Color(1, 1, 1, 0.7f)), (1, new Color(1, 1, 1, 0)));
+            col.color = Fade((0, new Color(1, 1, 1, 0)), (0.15f, new Color(1, 1, 1, 0.65f)), (1, new Color(1, 1, 1, 0)));
 
             water.Play(); splash.Play(); ripples.Play();
-            AnimateProp(0, 1f);
+        }
+
+        void HideSolidFountainJet()
+        {
+            var prop = transform.parent;
+            var baseShader = Shader.Find("Lingmu/FountainBase");
+            if (!prop || !baseShader) return;
+            foreach (var r in prop.GetComponentsInChildren<Renderer>())
+            {
+                if (r is ParticleSystemRenderer || r.transform.IsChildOf(transform) || r.name.Contains("pool")) continue;
+                var mats = r.sharedMaterials;
+                if (mats.Length == 0 || !mats[0]) continue;
+                var b = r.bounds;
+                float clipY = b.min.y + 0.348f * b.size.y;
+                float waterY = b.min.y + 0.302f * b.size.y;
+                var m = new Material(baseShader) { name = "fountain stone cutout" };
+                var tex = mats[0].HasProperty("_BaseMap") ? mats[0].GetTexture("_BaseMap") : mats[0].mainTexture;
+                if (tex) m.SetTexture("_BaseMap", tex);
+                m.SetColor("_BaseColor", Color.white);
+                m.SetFloat("_ClipY", clipY);
+                m.SetFloat("_WaterY", waterY);
+                r.sharedMaterials = new[] { m };
+                fountainOwned.Add(m);
+            }
+        }
+
+        void BuildFountainWaterMeshes(float R, float H)
+        {
+            // Carved stone nozzle finial at the centre dish so water emerges cleanly from stonework
+            var stoneTpl = Resources.Load<Material>("Materials/Stone");
+            var stoneMat = stoneTpl ? new Material(stoneTpl) { name = "fountain nozzle" } : new Material(Shader.Find("Universal Render Pipeline/Lit")) { name = "fountain nozzle" };
+            stoneMat.SetColor("_BaseColor", new Color(0.84f, 0.76f, 0.62f));
+            if (stoneMat.HasProperty("_Smoothness")) stoneMat.SetFloat("_Smoothness", 0.14f);
+            fountainOwned.Add(stoneMat);
+            void NozzlePart(string label, PrimitiveType type, Vector3 pos, Vector3 scale)
+            {
+                var g = GameObject.CreatePrimitive(type);
+                Destroy(g.GetComponent<Collider>());
+                g.name = label;
+                g.transform.SetParent(transform, false);
+                g.transform.localPosition = pos;
+                g.transform.localScale = scale;
+                g.GetComponent<Renderer>().sharedMaterial = stoneMat;
+            }
+            NozzlePart("stone nozzle base", PrimitiveType.Cylinder, new Vector3(0, 0.055f, 0), new Vector3(0.24f, 0.045f, 0.24f));
+            NozzlePart("stone nozzle", PrimitiveType.Cylinder, new Vector3(0, 0.125f, 0), new Vector3(0.14f, 0.07f, 0.14f));
+            NozzlePart("stone nozzle lip", PrimitiveType.Sphere, new Vector3(0, 0.175f, 0), new Vector3(0.16f, 0.055f, 0.16f));
+
+            var waterShader = Shader.Find("Lingmu/FountainWater");
+            if (!waterShader) return;
+            var wMat = new Material(waterShader) { name = "fountain flowing water" };
+            wMat.SetColor("_ShallowColor", new Color(0.56f, 0.88f, 0.96f, 0.56f));
+            wMat.SetColor("_HighlightColor", new Color(0.96f, 0.99f, 1.0f, 0.90f));
+            wMat.SetFloat("_ScrollSpeed", 1.7f);
+            fountainOwned.Add(wMat);
+
+            // Upward central spout column + 4 parabolic translucent water arcs falling back into the basin
+            var mesh = new Mesh { name = "fountain water streams" };
+            var verts = new System.Collections.Generic.List<Vector3>();
+            var norms = new System.Collections.Generic.List<Vector3>();
+            var uvs = new System.Collections.Generic.List<Vector2>();
+            var tris = new System.Collections.Generic.List<int>();
+
+            float jetTop = Mathf.Max(0.55f, H * 0.72f);
+            const int seg = 12, rings = 8;
+            int baseV = verts.Count;
+            for (int r = 0; r <= rings; r++)
+            {
+                float v = r / (float)rings;
+                float y = Mathf.Lerp(0.14f, jetTop, v);
+                float rad = Mathf.Lerp(0.065f, 0.032f, v) + 0.015f * Mathf.Sin(v * Mathf.PI);
+                for (int s = 0; s <= seg; s++)
+                {
+                    float a = s / (float)seg * Mathf.PI * 2f;
+                    var n = new Vector3(Mathf.Cos(a), 0.15f, Mathf.Sin(a)).normalized;
+                    verts.Add(new Vector3(Mathf.Cos(a) * rad, y, Mathf.Sin(a) * rad));
+                    norms.Add(n);
+                    uvs.Add(new Vector2(s / (float)seg, 1f - v));
+                }
+            }
+            for (int r = 0; r < rings; r++)
+                for (int s = 0; s < seg; s++)
+                {
+                    int a = baseV + r * (seg + 1) + s, b = a + 1, c = a + seg + 1, d = c + 1;
+                    tris.AddRange(new[] { a, c, b, b, c, d });
+                }
+
+            const int arcs = 4, steps = 12;
+            float reach = R * 0.62f;
+            for (int k = 0; k < arcs; k++)
+            {
+                float ang = (k + 0.25f) * Mathf.PI * 2f / arcs;
+                var dir = new Vector3(Mathf.Cos(ang), 0, Mathf.Sin(ang));
+                var side = new Vector3(-dir.z, 0, dir.x);
+                int start = verts.Count;
+                for (int i = 0; i <= steps; i++)
+                {
+                    float t = i / (float)steps;
+                    float dist = Mathf.Lerp(0.03f, reach, t);
+                    float y = jetTop + 0.14f * Mathf.Sin(t * Mathf.PI) - t * t * (jetTop - 0.01f);
+                    var center = dir * dist + Vector3.up * y;
+                    float halfW = Mathf.Lerp(0.045f, 0.105f, t);
+                    var n = (Vector3.up + dir * 0.35f).normalized;
+                    verts.Add(center - side * halfW); norms.Add(n); uvs.Add(new Vector2(0, t));
+                    verts.Add(center + side * halfW); norms.Add(n); uvs.Add(new Vector2(1, t));
+                    if (i == 0) continue;
+                    int p = start + (i - 1) * 2;
+                    tris.AddRange(new[] { p, p + 2, p + 1, p + 1, p + 2, p + 3 });
+                }
+            }
+
+            mesh.SetVertices(verts); mesh.SetNormals(norms); mesh.SetUVs(0, uvs); mesh.SetTriangles(tris, 0);
+            mesh.RecalculateBounds();
+            fountainOwned.Add(mesh);
+
+            var streamGo = new GameObject("water streams");
+            streamGo.transform.SetParent(transform, false);
+            streamGo.AddComponent<MeshFilter>().sharedMesh = mesh;
+            var sr = streamGo.AddComponent<MeshRenderer>();
+            sr.sharedMaterial = wMat;
+            sr.shadowCastingMode = ShadowCastingMode.Off;
+            sr.receiveShadows = false;
         }
     }
 }

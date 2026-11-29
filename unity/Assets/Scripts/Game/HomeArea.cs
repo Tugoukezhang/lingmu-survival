@@ -20,10 +20,10 @@ namespace Lingmu.Game
             Layout = HomeIslandLayout.Generate(); var L = Layout;
             void Add(string kind, string verb, string label, float x, float y) =>
                 spots.Add(new Spot { kind = kind, verb = verb, label = label, pos = HomeIslandLayout.TileToWorld(x, y) });
-            Add("tent", "睡觉", "帐篷 · 点互动睡觉", L.Tent.x, L.Tent.y);
+            Add("tent", "睡觉", "帐篷 · 点互动睡觉", L.Tent.x, L.Tent.y - .15f);
             Add("ship", "出货", "出货箱 · 放进去明早换四叶草", L.ShipBox.x, L.ShipBox.y);
             Add("seeds", "买种子", "种子摊 · 买种子", L.SeedStand.x, L.SeedStand.y);
-            Add("storage", "仓库", "仓库 · 点互动打开", L.Storage.x, L.Storage.y);
+            Add("storage", "仓库", "仓库 · 点互动打开", L.Storage.x + .35f, L.Storage.y - .35f);
             Add("dock", "出发", "飞艇码头 · 坐飞艇去远征岛", L.DockTile.x, L.DockTile.y + .5f);
             Add("door", "进屋", "小屋 · 进屋", L.CottageRect.x + L.CottageRect.w / 2f - .5f, L.CottageRect.y + L.CottageRect.h);
             Add("bridge", "过桥", "吊桥 · 去风铃小镇（10 分钟）", L.BridgeTile.x, L.BridgeTile.y + .5f);
@@ -32,7 +32,9 @@ namespace Lingmu.Game
         }
         void Start()
         {
-            if (walk && !(S.world?.expanded ?? false)) { walk.Block(Layout.ExpandRect); lotBlocked = true; }
+            bool expanded = S.world?.expanded ?? false;
+            if (walk && !expanded) { walk.Block(Layout.ExpandRect); lotBlocked = true; }
+            if (expanded) ClearExpansionLot();
             if (Session.player)
             {
                 var roamer = GetComponent<HomePetRoamer>() ?? gameObject.AddComponent<HomePetRoamer>();
@@ -45,6 +47,12 @@ namespace Lingmu.Game
             var r = Layout.ExpandRect;
             for (int y = r.y; y < r.y + r.h; y++) for (int x = r.x; x < r.x + r.w; x++) walk.Unblock(x, y);
             lotBlocked = false;
+            ClearExpansionLot();
+        }
+        static void ClearExpansionLot()
+        {
+            var props = GameObject.Find("expansion props"); if (props) props.SetActive(false);
+            var gate = GameObject.Find("expansion gate"); if (gate) gate.SetActive(false);
         }
         public override bool CanStand(Vector3 p) => !walk || walk.FootFits(p);
         public override Vector3 ArrivePoint(GameState s)

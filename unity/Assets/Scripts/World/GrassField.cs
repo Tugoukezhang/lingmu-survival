@@ -64,6 +64,18 @@ namespace Lingmu.World
             var lawnMat = InstanceMaterial("GrassLawn");
             // the whole field leans with the same gusts (Shaders/LingmuGrass.shader _Gust / _GustSheen)
             grass.SetFloat("_Gust", .06f); grass.SetFloat("_GustSheen", .16f);
+            // Water-edge reeds stay muted olive-sage with wet root shade and never mix bright pond-sand ground colour
+            var reedMat = InstanceMaterial("Grass");
+            if (reedMat)
+            {
+                reedMat.name = "Reed";
+                reedMat.SetColor("_Color", new Color(0.55f, 0.67f, 0.43f));
+                reedMat.SetFloat("_RootShade", 0.34f);
+                reedMat.SetFloat("_Vary", 0.52f);
+                reedMat.SetFloat("_SideShade", 0.48f);
+                reedMat.SetFloat("_Gust", 0.08f);
+                reedMat.SetFloat("_GustSheen", 0.06f);
+            }
             var flowers = new List<Material>();
             foreach (var key in new[] { "FlowerDaisy", "FlowerYellow", "FlowerBlue", "FlowerPink" })
             { var m = InstanceMaterial(key); if (m) { m.SetFloat("_Gust", .035f); flowers.Add(m); } }
@@ -87,15 +99,17 @@ namespace Lingmu.World
             for (int cy = 0; cy < terrain.Rows; cy += Chunk) for (int cx = 0; cx < terrain.Cols; cx += Chunk)
             {
                 var leaves = new List<Matrix4x4>();
+                var reeds = new List<Matrix4x4>();
                 var lawn = new List<Matrix4x4>();
                 var heads = new List<Matrix4x4>[flowers.Count];
                 for (int i = 0; i < heads.Length; ++i) heads[i] = new List<Matrix4x4>();
                 int xmax = Mathf.Min(cx + Chunk, terrain.Cols), ymax = Mathf.Min(cy + Chunk, terrain.Rows);
-                void Leaf(float x, float y, float h, float w, float yaw, float lean)
+                void AddBlade(List<Matrix4x4> target, float x, float y, float h, float w, float yaw, float lean)
                 {
                     var p = new Vector3(x, terrain.SurfaceHeightAt(x, y) - .007f, -y);
-                    leaves.Add(world * Matrix4x4.TRS(p, Quaternion.Euler(0, yaw, 0) * Quaternion.Euler(lean, 0, 0), new Vector3(w, h, w)));
+                    target.Add(world * Matrix4x4.TRS(p, Quaternion.Euler(0, yaw, 0) * Quaternion.Euler(lean, 0, 0), new Vector3(w, h, w)));
                 }
+                void Leaf(float x, float y, float h, float w, float yaw, float lean) => AddBlade(leaves, x, y, h, w, yaw, lean);
                 void Colony(float x, float y, int count, float spread)
                 {
                     if (heads.Length == 0 || !Free(x, y) || terrain.GrassAt(x, y) < .44f) return;
@@ -194,7 +208,7 @@ namespace Lingmu.World
                         for (int j = 0; j < 5; ++j)
                         {
                             float x = tx + R(), y = ty + R(), d = terrain.WaterDepthAt(x, y);
-                            if (d > .055f && d < .35f) Leaf(x, y, .43f + .29f * R(), .20f + .11f * R(), 360 * R(), R() * 9);
+                            if (d > .055f && d < .35f) AddBlade(reeds, x, y, .40f + .26f * R(), .16f + .09f * R(), 360 * R(), R() * 9);
                         }
                 }
 
@@ -209,8 +223,9 @@ namespace Lingmu.World
                         draws.Add(new Draw { matrices = arr, mesh = mesh, mat = mat, bounds = bounds, lawn = lawn });
                     }
                 }
-                TuftCount += leaves.Count + lawn.Count;
+                TuftCount += leaves.Count + reeds.Count + lawn.Count;
                 Pack(leaves, tuft, grass, true);
+                if (reedMat && reeds.Count > 0) Pack(reeds, tuft, reedMat, false);
                 if (lawnMat) Pack(lawn, quad, lawnMat, true);
                 for (int j = 0; j < heads.Length; ++j) Pack(heads[j], petal, flowers[j], false);
             }

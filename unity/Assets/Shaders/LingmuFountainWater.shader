@@ -1,0 +1,78 @@
+// Translucent flowing water stream & fountain jet shader: scrolling foam streaks, Fresnel rim and sun specular
+// highlights over soft semi-transparent aqua water so fountain jets read as moving water instead of solid wax.
+Shader "Lingmu/FountainWater"
+{
+    Properties
+    {
+        _ShallowColor ("Water tint", Color) = (0.56, 0.88, 0.96, 0.56)
+        _HighlightColor ("Foam / Specular", Color) = (0.96, 0.99, 1.0, 0.90)
+        _ScrollSpeed ("Flow speed", Float) = 1.65
+    }
+    SubShader
+    {
+        Tags { "RenderPipeline" = "UniversalPipeline" "Queue" = "Transparent" "RenderType" = "Transparent" "IgnoreProjector" = "True" }
+        Blend SrcAlpha OneMinusSrcAlpha
+        ZWrite Off
+        Cull Off
+
+        Pass
+        {
+            Name "FountainWater"
+            Tags { "LightMode" = "UniversalForward" }
+            HLSLPROGRAM
+            #pragma vertex vert
+            #pragma fragment frag
+            #pragma multi_compile_fog
+            #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
+            #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
+
+            CBUFFER_START(UnityPerMaterial)
+                half4 _ShallowColor, _HighlightColor;
+                float _ScrollSpeed;
+            CBUFFER_END
+
+            struct Attributes { float4 positionOS : POSITION; float3 normalOS : NORMAL; float2 uv : TEXCOORD0; };
+            struct Varyings { float4 positionCS : SV_POSITION; float2 uv : TEXCOORD0; float3 positionWS : TEXCOORD1; float3 normalWS : TEXCOORD2; half fog : TEXCOORD3; };
+
+            float Hash(float2 p) { return frac(sin(dot(p, float2(127.1, 311.7))) * 43758.5453); }
+            float Noise(float2 p)
+            {
+                float2 i = floor(p), f = frac(p); f = f * f * (3.0 - 2.0 * f);
+                return lerp(lerp(Hash(i), Hash(i + float2(1, 0)), f.x), lerp(Hash(i + float2(0, 1)), Hash(i + 1), f.x), f.y);
+            }
+
+            Varyings vert(Attributes v)
+            {
+                Varyings o;
+                o.positionWS = TransformObjectToWorld(v.positionOS.xyz);
+                o.positionCS = TransformWorldToHClip(o.positionWS);
+                o.normalWS = TransformObjectToWorldNormal(v.normalOS);
+                o.uv = v.uv;
+                o.fog = ComputeFogFactor(o.positionCS.z);
+                return o;
+            }
+
+            half4 frag(Varyings i) : SV_Target
+            {
+                float t = _Time.y * _ScrollSpeed;
+                float u = i.uv.x, v = i.uv.y;
+                float s1 = Noise(float2(u * 10.0, v * 5.0 - t * 1.4));
+                float s2 = Noise(float2(u * 20.0 + 3.1, v * 9.0 - t * 2.2));
+                float streak = smoothstep(0.42, 0.85, s1 * 0.65 + s2 * 0.45);
+                half3 n = normalize(i.normalWS);
+                half3 viewDir = normalize(GetWorldSpaceViewDir(i.positionWS));
+                Light sun = GetMainLight();
+                half3 halfVec = normalize(sun.direction + viewDir);
+                half spec = pow(saturate(abs(dot(n, halfVec))), 28.0) * 0.75;
+                half fres = pow(1.0 - saturate(abs(dot(n, viewDir))), 1.8);
+                half3 col = lerp(_ShallowColor.rgb, _HighlightColor.rgb, saturate(streak * 0.65 + fres * 0.5 + spec));
+                float endFade = smoothstep(0.0, 0.12, v) * smoothstep(1.0, 0.82, v);
+                float sideFade = sin(saturate(u) * 3.14159265);
+                half a = saturate(_ShallowColor.a + streak * 0.25 + fres * 0.22 + spec * 0.25) * endFade * (0.45 + 0.55 * sideFade);
+                return half4(MixFog(col, i.fog), a);
+            }
+            ENDHLSL
+        }
+    }
+    FallBack Off
+}

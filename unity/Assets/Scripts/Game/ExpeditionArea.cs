@@ -16,6 +16,7 @@ namespace Lingmu.Game
         public IslandMap Island { get; private set; }
         public Transform Player => Session.player;
         public IslandWalkMap walk;
+        public GameObject dockPrefab;
         IslandTerrain terrain;
         GroundMist mist;
         Transform props;
@@ -108,7 +109,8 @@ namespace Lingmu.Game
                         var qr = q.GetComponent<Renderer>(); qr.sharedMaterial = lily; qr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
                     }
                 }
-            ModelLibrary.Place("airship", props, W(isl.airship.tx, isl.airship.ty + 1.8f) + Vector3.down * 1.6f, 3, false, 90);
+            PlaceLandingDock(isl);
+            ModelLibrary.Place("airship", props, W(isl.airship.tx + 2.35f, isl.airship.ty + 1.25f) + Vector3.up * .35f, 3.2f, false, 90);
             for (int i = 0; i < isl.pets.Count; i++)
             {
                 var w = isl.pets[i]; int lv = PetMath.WildLevel(S.day, new Mulberry32((long)isl.seed * 31 + i).Next);
@@ -119,6 +121,43 @@ namespace Lingmu.Game
             RefreshLostBag();
             playerLight = new GameObject("player light").AddComponent<Light>(); playerLight.type = LightType.Point;
             playerLight.color = new Color(1, .8f, .55f); playerLight.shadows = LightShadows.None;
+        }
+
+        void PlaceLandingDock(IslandMap isl)
+        {
+            var dockAt = W(isl.airship.tx, isl.airship.ty + 0.9f) + Vector3.down * 0.35f;
+            var libDock = ModelLibrary.Get ? ModelLibrary.Get.Find("dock") : null;
+            if (libDock != null && libDock.model)
+            {
+                ModelLibrary.Place("dock", props, dockAt, 3.1f, false, 90);
+                return;
+            }
+            if (dockPrefab)
+            {
+                var d = Instantiate(dockPrefab, props);
+                d.name = "dock";
+                d.transform.rotation = Quaternion.Euler(0, 90, 0) * dockPrefab.transform.rotation;
+                var b = ModelLibrary.Bounds(d);
+                float now = Mathf.Max(b.size.x, b.size.z, 1e-4f);
+                d.transform.localScale = dockPrefab.transform.localScale * (3.1f / now);
+                b = ModelLibrary.Bounds(d);
+                d.transform.position += new Vector3(dockAt.x - b.center.x, dockAt.y - b.min.y, dockAt.z - b.center.z);
+                return;
+            }
+            // Fallback timber pier + mooring posts + lantern if neither library entry nor prefab is bound
+            var pier = new GameObject("dock").transform;
+            pier.SetParent(props, false);
+            pier.position = W(isl.airship.tx, isl.airship.ty - 0.3f);
+            var cedar = new Color(0.68f, 0.50f, 0.34f);
+            var postCol = new Color(0.54f, 0.38f, 0.25f);
+            for (int i = 0; i < 6; i++)
+                PropFx.Piece(pier, "plank", new Vector3(0, -0.02f, -0.35f - i * 0.42f), new Vector3(1.55f, 0.08f, 0.36f), cedar);
+            foreach (float sx in new[] { -0.68f, 0.68f })
+            {
+                PropFx.Piece(pier, "stringer", new Vector3(sx, -0.08f, -1.4f), new Vector3(0.14f, 0.12f, 2.4f), postCol);
+                PropFx.Piece(pier, "mooring post", new Vector3(sx, 0.22f, -2.35f), new Vector3(0.18f, 0.95f, 0.18f), postCol, PrimitiveType.Cylinder);
+            }
+            ModelLibrary.Place("lamp", pier, pier.position + new Vector3(-0.7f, 0, -2.35f), 1.45f, true, 0);
         }
 
         void RefreshBlocking()
@@ -542,8 +581,8 @@ namespace Lingmu.Game
         {
             if (!Session || !Player) return;
             float pr = (float)Night.PlayerLightTiles(S); bool dark = GameTime.TintAt(S.clock).dark > .05;
-            playerLight.enabled = pr > 0 && dark; playerLight.transform.position = Player.position + Vector3.up * 1.2f;
-            playerLight.range = pr * 1.7f; playerLight.intensity = 1.6f;
+            playerLight.enabled = pr > 0 && dark; playerLight.transform.position = Player.position + Vector3.up * 1.78f;
+            playerLight.range = pr * 1.85f; playerLight.intensity = 1.65f;
             StoneKit.NightGlow((float)GameTime.TintAt(S.clock).dark);
             foreach (var f in Camp.Fires(S)) if (fireViews.TryGetValue(f.id, out var v)) v.light.enabled = Camp.FireLeft(S, f) > 0;
             if (Explore.CanWade(S) != wading) RefreshBlocking();

@@ -25,21 +25,29 @@ namespace Lingmu.World
             var quad = Resources.GetBuiltinResource<Mesh>("Quad.fbx");
             var rng = new System.Random(mist.terrain?.shape?.seed ?? 11);
             float R() => (float)rng.NextDouble();
+            bool Inland(int tx, int ty)
+            {
+                if (!walk) return true;
+                for (int dy = -2; dy <= 2; dy++)
+                    for (int dx = -2; dx <= 2; dx++)
+                        if (!walk.IsLand(tx + dx, ty + dy)) return false;
+                return true;
+            }
             for (int i = 0; i < mist.cards.Length; i++)
             {
                 float a = (i + .5f * R()) * 2 * Mathf.PI / mist.cards.Length;
                 var spoke = new Vector3(Mathf.Cos(a) * island.extents.x, 0, Mathf.Sin(a) * island.extents.z);
-                float radius = i % 3 == 0 ? .16f + .40f * R() : .78f + .13f * R();
+                float radius = i % 3 == 0 ? .14f + .32f * R() : .48f + .22f * R();
                 var p = island.center + radius * spoke;
                 while (walk && radius > .05f)
                 {
                     var tile = IslandWalkMap.TileAt(p);
-                    if (walk.IsLand(tile.x, tile.y)) break;
+                    if (Inland(tile.x, tile.y)) break;
                     radius -= .05f; p = island.center + radius * spoke;
                 }
-                p.y += .19f + .47f * R();
+                p.y += .32f + .36f * R();
                 var t = new GameObject("mist card").transform; t.SetParent(root, false);
-                t.localPosition = p; t.localScale = new Vector3(2.5f + 2.5f * R(), .65f + .35f * R(), 1);
+                t.localPosition = p; t.localScale = new Vector3(1.7f + 1.1f * R(), .50f + .26f * R(), 1);
                 t.gameObject.AddComponent<MeshFilter>().sharedMesh = quad;
                 var view = t.gameObject.AddComponent<MeshRenderer>(); view.sharedMaterial = mist.material;
                 view.shadowCastingMode = ShadowCastingMode.Off; view.receiveShadows = false; view.enabled = false;
@@ -66,8 +74,8 @@ namespace Lingmu.World
                 view.enabled = near > 0; if (!view.enabled) continue;
                 // 11-28 review: yaw alone keeps the wisps low and broad as the camera pitches down.
                 delta.y = 0; if (delta.sqrMagnitude > .0001f) card.rotation = Quaternion.LookRotation(delta);
-                float alpha = Mathf.SmoothStep(0, 1, amount) * near * (.40f + .05f * Mathf.Sin(t * .36f + phase));
-                block.SetColor(Base, new Color(.88f, .85f, 1, alpha));
+                float alpha = Mathf.SmoothStep(0, 1, amount) * near * (.24f + .05f * Mathf.Sin(t * .36f + phase));
+                block.SetColor(Base, new Color(.84f, .83f, .98f, alpha));
                 block.SetVector(MapST, new Vector4(.498f, .498f, .001f + i % 2 * .5f, .001f + i / 2 % 2 * .5f));
                 view.SetPropertyBlock(block);
             }

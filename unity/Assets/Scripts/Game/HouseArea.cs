@@ -28,7 +28,7 @@ namespace Lingmu.Game
             // audit #16: walking, action steps and save restoration must all respect the cottage walls.
             if (walk) walk.withinBounds = InsideWalls;
             spots.Add(new Spot { kind = "bed", verb = "睡觉", label = "床 · 睡觉开始新的一天", pos = Cell(0.75f, 1.8f) });
-            spots.Add(new Spot { kind = "door", verb = "出门", label = "门 · 回到家园", pos = Cell(5.5f, House.RoomH - 0.6f) });
+            spots.Add(new Spot { kind = "door", verb = "出门", label = "门 · 回到家园", pos = Cell(5.5f, House.RoomH - 1.25f) });
             spots.Add(new Spot { kind = "decorate", verb = "布置", label = "布置板 · 摆放家具", pos = Cell(7.5f, 0.2f) });
             furn = new GameObject("Furniture").transform;
             WallShade();

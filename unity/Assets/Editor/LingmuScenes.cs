@@ -27,6 +27,13 @@ public static class LingmuScenes
         AssetDatabase.SaveAssets(); Debug.Log("[Lingmu] all scenes built");
     }
 
+    public static void RebuildScenesOnly()
+    {
+        BuildTitle(); HomeIslandBuilder.Build(); BuildExpedition(); BuildTown(); BuildHouse();
+        AuditBuiltScenes();
+        AssetDatabase.SaveAssets(); Debug.Log("[Lingmu] scenes rebuilt");
+    }
+
     static void AuditBuiltScenes()
     {
         foreach (var sName in new[] { "HomeIsland", "Town", "House" })
@@ -71,7 +78,9 @@ public static class LingmuScenes
         CloudSea(gen, new Vector3(20, 0, -15));
         var (player, mover) = MakePlayer(new Vector3(20, 0, -20), null);
         MakeCamera(player, mover); Grading(gen);
-        new GameObject("Expedition").AddComponent<ExpeditionArea>(); AddGame(player, sun); SaveScene(scene, "Expedition");
+        var exp = new GameObject("Expedition").AddComponent<ExpeditionArea>();
+        exp.dockPrefab = Asset(Props + "C13_dock");
+        AddGame(player, sun); SaveScene(scene, "Expedition");
     }
 
     [MenuItem("Lingmu/Build Town")]
@@ -218,6 +227,10 @@ public static class LingmuScenes
     public static void BuildHouse()
     {
         var scene = NewScene(); var gen = Folder("House"); var sun = SkyAndSun(gen, indoor: true);
+        sun.intensity = 0.72f;
+        RenderSettings.ambientSkyColor = new Color(0.62f, 0.56f, 0.49f);
+        RenderSettings.ambientEquatorColor = new Color(0.52f, 0.44f, 0.37f);
+        RenderSettings.ambientGroundColor = new Color(0.36f, 0.29f, 0.23f);
         int cols = HouseArea.Cols, rows = HouseArea.Rows, rw = Lingmu.Rules.House.RoomW, rh = Lingmu.Rules.House.RoomH;
         var room = new GameObject("Room").transform; var walk = room.gameObject.AddComponent<IslandWalkMap>();
         walk.Init(cols, rows, (x, y) => x >= HouseArea.OX && x < HouseArea.OX + rw && y >= HouseArea.OY && y < HouseArea.OY + rh);
@@ -235,7 +248,7 @@ public static class LingmuScenes
             m.EnableKeyword("_ALPHATEST_ON"); m.SetOverrideTag("RenderType", "TransparentCutout"); m.renderQueue = 2450; return m;
         }
 
-        var oak = Oak(); var floorM = M("Floor", 0xf7f1e8, .20f);
+        var oak = Oak(); var floorM = M("Floor", 0xd8be9a, .13f);
         floorM.SetTexture("_BaseMap", oak.colour); floorM.SetTextureScale("_BaseMap", new Vector2(rw / 3.6f, rh / 3.6f));
         floorM.SetTexture("_BumpMap", oak.normal); floorM.SetFloat("_BumpScale", .48f); floorM.EnableKeyword("_NORMALMAP");
         // Hand-painted Studio Ghibli botanical striped cottage wallpaper (matching 06_家园布置.jpg!)
@@ -312,8 +325,8 @@ public static class LingmuScenes
             float panes = E(.009f, .039f, Mathf.Abs(x - .5f)) * E(.009f, .037f, Mathf.Abs(v - .5f));
             return new Color(1, .94f, .74f, edge * (.10f + panes * .90f));
         });
-        var rayM = LingmuDressKit.Transparent(HouseDir, "Window dust light", rayTex, new Color(1, .95f, .79f, .125f));
-        var patchM = LingmuDressKit.Transparent(HouseDir, "SunPatch", patchTex, new Color(1, .94f, .72f, .42f));
+        var rayM = LingmuDressKit.Transparent(HouseDir, "Window dust light", rayTex, new Color(1, .95f, .79f, .21f));
+        var patchM = LingmuDressKit.Transparent(HouseDir, "SunPatch", patchTex, new Color(1, .94f, .72f, .60f));
         patchM.renderQueue = 2997;
 
         // A wall coordinate frame: +x along the wall, +z OUTSIDE. The glazing is behind the plaster line.
@@ -416,14 +429,43 @@ public static class LingmuScenes
         }
         Box("threshold stone", threshold, new Vector3(doorX, .016f, fz), new Vector3(2.04f, .064f, .45f));
         Box("welcome step", sill, new Vector3(doorX, -.047f, fz - .345f), new Vector3(2.13f, .095f, .41f));
-        Box("door mat", M("DoorMat", 0xc59b6b), new Vector3(doorX, .036f, C(0, rh - .42f).z), new Vector3(1.66f, .019f, .72f));
+        var doorMatTex = Illustration(HouseDir, "house_doormat", 256, 128, true, (u, v) =>
+        {
+            float dx = (u - .5f) * 2f, dy = v;
+            float r = Mathf.Sqrt(dx * dx + dy * dy);
+            float inside = (1f - E(.91f, .96f, r)) * E(.01f, .05f, v);
+            float weave = Mathf.PerlinNoise(u * 38f, v * 22f) * .08f + Mathf.Sin(r * 42f) * .03f;
+            var baseCol = Color.Lerp(LingmuDressKit.Ink(0xd9b88c), LingmuDressKit.Ink(0xc59b6b), E(.58f, .72f, r) + weave);
+            float trimBand = E(.79f, .83f, r) * (1f - E(.91f, .95f, r)) + (1f - E(.09f, .13f, v)) * E(.01f, .05f, v);
+            var col = Color.Lerp(baseCol, LingmuDressKit.Ink(0x7c5942), Mathf.Clamp01(trimBand) * .78f);
+            col.a = inside;
+            return col;
+        });
+        var doorMatQuad = Quad("door mat", Cutout("DoorMat", doorMatTex), new Vector3(doorX, .014f, southZ + .46f),
+            Quaternion.Euler(90, 0, 0), new Vector3(1.92f, .98f, 1));
+        doorMatQuad.GetComponent<Renderer>().receiveShadows = true;
 
         var rug = Art("house_rug.png");
         if (rug) Quad("cottage rug", Cutout("WelcomeRug", rug), new Vector3(doorX, .013f, C(0, 4.2f).z),
             Quaternion.Euler(90, 0, 0), new Vector3(2.6f, 2.6f, 1));
         else LingmuDressKit.Pebble(room, "cottage rug", new Vector3(doorX, .007f, C(0, 4.2f).z), new Vector3(2.5f, .019f, 2.42f), 0, M("Woven flax", 0xdec599));
 
-        if (Asset(Props + "C20_bed")) Place(room, Props + "C20_bed", .95f, .95f, 2.25f, Fit.Width, 90f);
+        var bedRugTex = Illustration(HouseDir, "house_bedside_rug", 256, 192, true, (u, v) =>
+        {
+            float ex = E(.02f, .07f, u) * (1f - E(.93f, .98f, u));
+            float ey = E(.03f, .09f, v) * (1f - E(.91f, .97f, v));
+            float stripe = Mathf.Sin(u * 26f) * .5f + .5f;
+            var col = Color.Lerp(LingmuDressKit.Ink(0xd8886e), LingmuDressKit.Ink(0xebd8b8), E(.35f, .65f, stripe) * .55f);
+            float border = 1f - E(.07f, .13f, Mathf.Min(Mathf.Min(u, 1f - u), Mathf.Min(v, 1f - v)));
+            col = Color.Lerp(col, LingmuDressKit.Ink(0x8e6448), border * .55f);
+            col.a = ex * ey;
+            return col;
+        });
+        var bedRug = Quad("bedside rug", Cutout("BedsideRug", bedRugTex), new Vector3(C(1.05f, 0).x, .011f, C(0, 1.32f).z),
+            Quaternion.Euler(90, 0, 0), new Vector3(1.85f, 1.15f, 1));
+        bedRug.GetComponent<Renderer>().receiveShadows = true;
+
+        if (Asset(Props + "C20_bed")) Place(room, Props + "C20_bed", 1.52f, 1.18f, 1.92f, Fit.Width, 90f);
         else
         {
             var p = (C(0, 0) + C(1, 1)) / 2;
@@ -431,6 +473,23 @@ public static class LingmuScenes
             Box("bed sheet", M("Bed", 0xe69f8a), p + new Vector3(0,.45f,-.15f), new Vector3(1.7f,.12f,1.4f));
             Box("pillow", M("Sheet", 0xf5ead5), (C(0, 0) + C(1, 0)) / 2 + new Vector3(0,.5f,.1f), new Vector3(1.2f,.16f,.45f));
         }
+
+        // Cozy bedside nightstand inside the reserved bed corner (does not block any placeable tile)
+        var standAt = new Vector3(westX + .34f, 0, C(0, 1.18f).z);
+        Box("nightstand body", trim, standAt + Vector3.up * .23f, new Vector3(.46f, .46f, .44f));
+        Box("nightstand top", sill, standAt + Vector3.up * .47f, new Vector3(.52f, .05f, .48f));
+        Box("nightstand drawer", cream, standAt + new Vector3(.02f, .27f, 0), new Vector3(.45f, .16f, .34f));
+        LingmuDressKit.Form(room, "nightstand mug", PrimitiveType.Cylinder, standAt + new Vector3(-.04f, .54f, .06f), I, new Vector3(.10f, .045f, .10f), M("Sage mug", 0x9ab886));
+        LingmuDressKit.Form(room, "nightstand candle", PrimitiveType.Cylinder, standAt + new Vector3(.08f, .55f, -.07f), I, new Vector3(.08f, .055f, .08f), M("Warm wax", 0xf6e6b8));
+
+        // High decorative wall shelf on the windowless east wall (above furniture height)
+        var shelfAt = new Vector3(eastX - .14f, 1.72f, C(0, 2.0f).z);
+        LingmuDressKit.Form(room, "wall shelf plank", PrimitiveType.Cube, shelfAt, Quaternion.Euler(0, 90, 0), new Vector3(1.25f, .06f, .24f), sill);
+        LingmuDressKit.Form(room, "wall shelf book a", PrimitiveType.Cube, shelfAt + new Vector3(0, .12f, .32f), Quaternion.Euler(0, 90, 0), new Vector3(.14f, .18f, .15f), M("Book rose", 0xd68976));
+        LingmuDressKit.Form(room, "wall shelf book b", PrimitiveType.Cube, shelfAt + new Vector3(0, .11f, .16f), Quaternion.Euler(0, 90, 0), new Vector3(.14f, .16f, .15f), M("Book sage", 0x8ea97c));
+        LingmuDressKit.Form(room, "wall shelf pot", PrimitiveType.Cylinder, shelfAt + new Vector3(0, .09f, -.28f), I, new Vector3(.13f, .065f, .13f), M("Terracotta", 0xc87d5b));
+        LingmuDressKit.Pebble(room, "wall shelf plant", shelfAt + new Vector3(0, .18f, -.28f), new Vector3(.18f, .15f, .19f), 15, panel);
+
         float boardX = C(7, 0).x;
         Box("decorate board backing", trim, new Vector3(boardX, 1.72f, northZ - .056f), new Vector3(1.65f, 1.35f, .092f));
         var board = Art("house_board.png");
@@ -439,7 +498,7 @@ public static class LingmuScenes
 
         var lamp = new GameObject("room light").AddComponent<Light>(); lamp.type = LightType.Point;
         lamp.transform.position = mid + Vector3.up * 2.8f;
-        lamp.range = 14; lamp.intensity = 1.45f; lamp.color = new Color(1, .91f, .76f); lamp.shadows = LightShadows.Soft;
+        lamp.range = 10.5f; lamp.intensity = 0.92f; lamp.color = new Color(1, .84f, .62f); lamp.shadows = LightShadows.Soft;
         var (player, mover) = MakePlayer(C(5.5f, rh - 1.2f), walk);
         var cam = MakeCamera(player, mover, 5.4f, .58f);
         cam.clearFlags = CameraClearFlags.SolidColor; cam.backgroundColor = new Color(.24f, .18f, .14f);
@@ -451,7 +510,7 @@ public static class LingmuScenes
     {
         var prefab = Asset(Props + (broken && Asset(Props + "C30_bridge_broken") ? "C30_bridge_broken" : "C30_bridge"));
         var start = HomeIslandLayout.TileToWorld(tx, ty);
-        var along = dir == 1 ? Vector3.right : Vector3.forward;
+        var along = dir == 1 ? Vector3.right : dir == -1 ? Vector3.left : Vector3.forward;
         var side = Vector3.Cross(Vector3.up, along); var rot = Quaternion.LookRotation(along);
         var wood = LingmuDressKit.SharedMat("Bridge cedar", 0xb38a61); var rope = LingmuDressKit.SharedMat("Hemp", 0xd7bc8a);
         const float full = 4.325f;
@@ -459,9 +518,9 @@ public static class LingmuScenes
         if (prefab)
         {
             var g = (GameObject)PrefabUtility.InstantiatePrefab(prefab, parent); g.name = label;
-            g.transform.rotation = Quaternion.Euler(0, dir == 1 ? 0 : -90, 0) * g.transform.rotation;
+            g.transform.rotation = Quaternion.Euler(0, dir == 1 ? 0 : dir == -1 ? 180 : -90, 0) * g.transform.rotation;
             var b = Bounds(g); float target = broken ? 1.85f : 4.35f;
-            g.transform.localScale *= target / Mathf.Max(.0001f, dir == 1 ? b.size.x : b.size.z);
+            g.transform.localScale *= target / Mathf.Max(.0001f, dir == 0 ? b.size.z : b.size.x);
             b = Bounds(g); var mid = start + along * (broken ? .85f : 2.15f);
             g.transform.position += new Vector3(mid.x - b.center.x, -.26f - b.min.y, mid.z - b.center.z);
         }
@@ -495,13 +554,45 @@ public static class LingmuScenes
         var landing = new GameObject("cloud bridge abutment").transform; landing.SetParent(parent, false);
         var end = start + along * full;
         var rock = LingmuDressKit.SharedMat("Cloud granite", 0xa9a69b);
+        var rockDeep = LingmuDressKit.SharedMat("Cloud granite deep", 0x878379);
         var cap = LingmuDressKit.SharedMat("Dressed sandstone", 0xd6c4a4);
-        var turf = LingmuDressKit.SharedMat("Islet moss", 0x97b86e);
+        var turf = LingmuDressKit.SharedMat("Islet moss", 0x85ae5e);
+        var turfLight = LingmuDressKit.SharedMat("Islet meadow", 0x99bf6f);
         Vector3 At(float a, float y, float s) => end + along * a + Vector3.up * y + side * s;
-        float yaw = dir == 1 ? 90 : 0;
-        LingmuDressKit.Pebble(landing, "islet keel", At(1.30f,-1.38f,.08f), new Vector3(2.45f,2.64f,2.62f), yaw+9, rock);
-        LingmuDressKit.Pebble(landing, "bridgehead ledge", At(1.15f,-.48f,0), new Vector3(3.24f,.93f,2.99f), yaw, rock);
-        LingmuDressKit.Pebble(landing, "bridgehead moss", At(1.43f,-.135f,.05f), new Vector3(3.07f,.34f,2.63f), yaw-7, turf);
+        float yaw = dir == 1 ? 90 : dir == -1 ? -90 : 0;
+        // Multi-tiered far-bank island arc (replaces tiny isolated mud mound so distant bridgeheads read as full wooded islets)
+        LingmuDressKit.Pebble(landing, "islet keel main", At(3.2f, -2.15f, .1f), new Vector3(5.6f, 4.0f, 7.6f), yaw + 9, rockDeep);
+        LingmuDressKit.Pebble(landing, "islet keel flank l", At(2.5f, -1.65f, -2.8f), new Vector3(3.6f, 2.9f, 3.8f), yaw - 18, rock);
+        LingmuDressKit.Pebble(landing, "islet keel flank r", At(2.9f, -1.75f, 2.9f), new Vector3(3.8f, 3.0f, 3.9f), yaw + 24, rock);
+        LingmuDressKit.Pebble(landing, "bridgehead ledge", At(2.7f, -.56f, 0), new Vector3(6.8f, 1.15f, 9.2f), yaw, rock);
+        LingmuDressKit.Pebble(landing, "bridgehead moss", At(2.9f, -.14f, .05f), new Vector3(6.4f, .38f, 8.6f), yaw - 5, turf);
+        LingmuDressKit.Pebble(landing, "bridgehead crown", At(3.8f, .02f, .2f), new Vector3(4.6f, .42f, 6.2f), yaw + 11, turfLight);
+        // Natural boulders framing the far bank
+        LingmuDressKit.Pebble(landing, "far boulder l", At(1.6f, .05f, -2.5f), new Vector3(1.25f, .78f, 1.15f), yaw + 35, rock);
+        LingmuDressKit.Pebble(landing, "far boulder r", At(2.1f, .02f, 2.7f), new Vector3(1.45f, .86f, 1.25f), yaw - 25, rock);
+        LingmuDressKit.Pebble(landing, "far pebble", At(4.9f, .08f, -1.8f), new Vector3(.9f, .52f, .85f), yaw + 60, rockDeep);
+        // Distant foliage & lantern on the far bank (Foliage.ApplyScene upgrades trees/bushes automatically at runtime)
+        void FarProp(string folder, float a, float s, float size, Fit fit, float turn, float yOff = -.08f)
+        {
+            var asset = Asset(Props + folder);
+            if (!asset) return;
+            var g = (GameObject)PrefabUtility.InstantiatePrefab(asset, landing);
+            g.transform.rotation = Quaternion.Euler(0, turn, 0) * g.transform.rotation;
+            var bb = Bounds(g);
+            float now = fit == Fit.Height ? bb.size.y : Mathf.Max(bb.size.x, bb.size.z);
+            g.transform.localScale *= size / Mathf.Max(now, 1e-4f);
+            bb = Bounds(g);
+            var p = At(a, yOff, s);
+            g.transform.position += new Vector3(p.x - bb.center.x, p.y - bb.min.y, p.z - bb.center.z);
+        }
+        FarProp("C38-C40_tree_round", 3.6f, -2.2f, 3.3f, Fit.Height, yaw + 35);
+        FarProp("C39_tree_b", 4.6f, 1.4f, 3.9f, Fit.Height, yaw + 110);
+        FarProp("C38-C40_tree_round", 3.2f, 2.9f, 2.85f, Fit.Height, yaw + 210);
+        FarProp("C41_bush", 1.9f, -1.75f, 1.1f, Fit.Width, yaw + 45);
+        FarProp("C40_shrub_leafy", 2.2f, 1.95f, .95f, Fit.Width, yaw + 160);
+        FarProp("C41_bush", 4.4f, -.35f, 1.15f, Fit.Width, yaw + 280, -.02f);
+        FarProp("C14_lamp", 1.05f, -1.15f, 1.65f, Fit.Height, yaw, -.04f);
+
         for (int j = -1; j <= 1; ++j)
             LingmuDressKit.Form(landing, "bridge bearing stone", PrimitiveType.Cube, At(.26f,-.123f,j*.53f), rot,
                 new Vector3(.513f,.24f,.83f), cap);
@@ -548,20 +639,33 @@ public static class LingmuScenes
             var p = corners[i]; var q = corners[(i + 1) % 4];
             int n = Mathf.Max(1, Mathf.RoundToInt(Vector3.Distance(p, q))); var step = (q - p) / n;
             float yaw = Mathf.Atan2(-step.z, step.x) * Mathf.Rad2Deg;
-            if (!seg) LingmuDressKit.Form(root, "rail", PrimitiveType.Cube, (p+q)/2 + Vector3.up*.42f, Quaternion.Euler(0,yaw,0),
-                new Vector3(Vector3.Distance(p,q)+.08f,.08f,.08f), wood);
+            if (!seg) LingmuDressKit.Form(root, "rail", PrimitiveType.Cube, (p+q)/2 + Vector3.up*.35f, Quaternion.Euler(0,yaw,0),
+                new Vector3(Vector3.Distance(p,q)+.06f,.06f,.06f), wood);
             for (int j = 0; j < n; ++j)
             {
                 var pos = p + step * j;
+                bool isGate = i == 2 && j == n / 2;
                 if (seg)
                 {
                     var g = (GameObject)PrefabUtility.InstantiatePrefab(seg, root);
-                    g.transform.rotation = Quaternion.Euler(0,yaw,0) * g.transform.rotation;
-                    g.transform.localScale *= Mathf.Clamp(step.magnitude,.85f,1.15f);
-                    var bb = Bounds(g); g.transform.position = new Vector3(pos.x, g.transform.position.y - bb.min.y, pos.z);
-                    ContactShadow.AddStatic(g,.75f);
+                    if (isGate) g.name = "expansion gate";
+                    g.transform.rotation = Quaternion.Euler(0, yaw, 0) * g.transform.rotation;
+                    var bb = Bounds(g);
+                    // Slender pastoral garden fence (~0.54 m tall, ~0.60x post thickness) instead of chunky fortress posts
+                    float along = Mathf.Abs(step.x) > Mathf.Abs(step.z) ? bb.size.x : bb.size.z;
+                    float lenScale = step.magnitude * 1.03f / Mathf.Max(along, 1e-4f);
+                    float hScale = .54f / Mathf.Max(bb.size.y, 1e-4f);
+                    float thickScale = hScale * .88f;
+                    var s = g.transform.localScale;
+                    g.transform.localScale = new Vector3(s.x * lenScale, s.y * hScale, s.z * thickScale);
+                    bb = Bounds(g);
+                    g.transform.position = new Vector3(pos.x, g.transform.position.y - bb.min.y, pos.z);
+                    ContactShadow.AddStatic(g, .72f);
                 }
-                else LingmuDressKit.Form(root, "post", PrimitiveType.Cube, pos + Vector3.up*.3f, I, new Vector3(.12f,.6f,.12f), wood);
+                else
+                {
+                    var post = LingmuDressKit.Form(root, isGate ? "expansion gate" : "post", PrimitiveType.Cube, pos + Vector3.up * .26f, I, new Vector3(.08f, .52f, .08f), wood);
+                }
             }
         }
     }

@@ -36,11 +36,11 @@ public static class HomeIslandBuilder
         var props = new GameObject("Props").transform;
         var c = L.CottageRect;
         Place(props, Props + "C01_bld_cottage", c.x + c.w / 2f - .5f, c.y + c.h / 2f - .5f, 4.4f, Fit.Width, FrontSouth); walk.Block(c);
-        Place(props, Props + "C07_tent", L.Tent.x, L.Tent.y, 1.8f, Fit.Width, 90); walk.Block(L.Tent.x, L.Tent.y);
+        Place(props, Props + "C07_tent", L.Tent.x, L.Tent.y - .15f, 2.25f, Fit.Width, 90); walk.Block(L.Tent.x, L.Tent.y);
         var fire = Place(props, Props + "C15_campfire_lit", L.Campfire.x, L.Campfire.y, 1, Fit.Width, 0);
         walk.Block(L.Campfire.x, L.Campfire.y); SceneKit.AddFire(fire);
-        Place(props, Props + "C10_storage", L.Storage.x, L.Storage.y, .95f, Fit.Width, FrontSouth); walk.Block(L.Storage.x, L.Storage.y);
-        Place(props, Props + "C11_shipbox", L.ShipBox.x, L.ShipBox.y, .95f, Fit.Width, FrontSouth); walk.Block(L.ShipBox.x, L.ShipBox.y);
+        Place(props, Props + "C10_storage", L.Storage.x + .35f, L.Storage.y - .35f, .62f, Fit.Width, FrontSouth); walk.Block(L.Storage.x, L.Storage.y);
+        Place(props, Props + "C11_shipbox", L.ShipBox.x, L.ShipBox.y, .82f, Fit.Width, FrontSouth); walk.Block(L.ShipBox.x, L.ShipBox.y);
         Place(props, Props + "C12_seedstand", L.SeedStand.x, L.SeedStand.y, 1.5f, Fit.Width, FrontSouth); walk.Block(L.SeedStand.x, L.SeedStand.y);
         Place(props, Props + "C13_dock", L.DockTile.x, L.DockTile.y + 1.9f, 3.2f, Fit.Width, 90);
         var ship = Place(props, Props + "C05_airship", L.DockTile.x + 2.2f, L.DockTile.y + 2.2f, 3.4f, Fit.Width, 90);
@@ -64,8 +64,9 @@ public static class HomeIslandBuilder
             walk.Block(r.x, r.y);
         }
         FarmEdging(props, L);
-        LingmuScenes.RopeBridge(props, L.BridgeTile.x + .5f, L.BridgeTile.y, 1);
+        LingmuScenes.RopeBridge(props, L.BridgeTile.x - .5f, L.BridgeTile.y, -1);
         LingmuScenes.Fence(props, L.ExpandRect.x, L.ExpandRect.y, L.ExpandRect.w, L.ExpandRect.h);
+        ExpandLotDressing(props, L);
         island.AddComponent<GrassField>().seed = L.Seed; island.SetActive(true);
         AssetDatabase.SaveAssets();
         Debug.Log($"[Lingmu] home island world: {L.Trees.Count} trees, {L.Rocks.Count} rocks, {dropped} left out (on a path)");
@@ -118,6 +119,41 @@ public static class HomeIslandBuilder
         }
         Steps("cottage stepping stone", c.x + c.w * .5f - .5f, c.y + c.h - .12f, .53f);
         Steps("dock stepping stone", L.DockTile.x, L.DockTile.y + .28f, -.52f);
+    }
+
+    static void ExpandLotDressing(Transform props, HomeIslandLayout L)
+    {
+        var root = new GameObject("expansion props").transform; root.SetParent(props, false);
+        var e = L.ExpandRect;
+        var cedar = LingmuDressKit.SharedMat("Cedar bark", 0xa77348);
+        var cream = LingmuDressKit.SharedMat("Sign cream", 0xf2e6cc);
+        var sprout = LingmuDressKit.SharedMat("Islet moss", 0x85ae5e);
+        var stone = LingmuDressKit.SharedMat("River slate", 0xb0b5a7);
+
+        // Rustic "待开垦" wooden signboard inside the south entrance of the expansion plot (clear of fence rails)
+        var signAt = HomeIslandLayout.TileToWorld(e.x + e.w * .5f - .5f, e.y + e.h - 1.05f);
+        LingmuDressKit.Log(root, "sign post", signAt, signAt + Vector3.up * .78f, .095f, cedar);
+        LingmuDressKit.Form(root, "sign backing", PrimitiveType.Cube, signAt + Vector3.up * .76f,
+            Quaternion.Euler(-8, 0, 0), new Vector3(.66f, .42f, .065f), cedar);
+        LingmuDressKit.Form(root, "sign face", PrimitiveType.Cube, signAt + new Vector3(0, .76f, -.024f),
+            Quaternion.Euler(-8, 0, 0), new Vector3(.56f, .32f, .028f), cream);
+        LingmuDressKit.Pebble(root, "sign sprout", signAt + new Vector3(-.14f, .76f, -.045f), new Vector3(.12f, .08f, .05f), 25, sprout);
+
+        // Small overgrown shrubs & river pebbles inside the unbought expansion plot (hidden by HomeArea once bought)
+        var spots = new[] { (1.1f, 1.0f, .54f, 20f), (4.6f, 1.3f, .48f, 135f), (1.7f, 2.7f, .42f, 240f), (4.2f, 2.8f, .52f, 310f) };
+        foreach (var (dx, dy, sz, yaw) in spots)
+            Place(root, Props + "C40_shrub_leafy", e.x + dx - .5f, e.y + dy - .5f, sz, Fit.Width, yaw);
+
+        var rnd = new System.Random(L.Seed ^ 911);
+        for (int i = 0; i < 6; i++)
+        {
+            float px = e.x + .6f + (float)rnd.NextDouble() * (e.w - 1.2f);
+            float py = e.y + .6f + (float)rnd.NextDouble() * (e.h - 1.4f);
+            var pos = HomeIslandLayout.TileToWorld(px - .5f, py - .5f) + Vector3.up * .025f;
+            float s = .22f + (float)rnd.NextDouble() * .20f;
+            LingmuDressKit.Pebble(root, "lot stone", pos, new Vector3(s * 1.2f, s * .55f, s), (float)rnd.NextDouble() * 360f,
+                i % 2 == 0 ? stone : sprout);
+        }
     }
 
     public static void BuildAndShoot()

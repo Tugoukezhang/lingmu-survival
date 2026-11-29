@@ -11,16 +11,28 @@ namespace Lingmu.World
     public static class StoneKit
     {
         static readonly Dictionary<int, Mesh> rocks = new Dictionary<int, Mesh>(), shards = new Dictionary<int, Mesh>();
-        static Material stone, crystal, crystalRare;
+        static Material stone, crystal, crystalRare, crystalPool, crystalRarePool;
+        static Texture2D poolGlowTex;
         static Color glowBase, glowRareBase;
+        static readonly Color PoolCyan = new Color(0.32f, 0.84f, 0.96f), PoolPurple = new Color(0.68f, 0.48f, 1.0f);
 
         // crystals brighten as night falls (11-27 review: at night they were the dullest thing on the island);
         // the run works on copies of the two crystal materials, so the project assets never change
         public static void NightGlow(float dark)
         {
-            // 1.4x more at full dark keeps the facets readable (3.2x washed them out to flat white cut-outs)
-            if (crystal) crystal.SetColor("_EmissionColor", glowBase * (1 + 1.4f * dark));
-            if (crystalRare) crystalRare.SetColor("_EmissionColor", glowRareBase * (1 + 1.4f * dark));
+            if (crystal)
+            {
+                if (crystal.HasProperty("_NightGlow")) crystal.SetFloat("_NightGlow", dark);
+                else crystal.SetColor("_EmissionColor", glowBase * (1 + 1.1f * dark));
+            }
+            if (crystalRare)
+            {
+                if (crystalRare.HasProperty("_NightGlow")) crystalRare.SetFloat("_NightGlow", dark);
+                else crystalRare.SetColor("_EmissionColor", glowRareBase * (1 + 1.1f * dark));
+            }
+            float a = Mathf.Lerp(0.05f, 0.34f, Mathf.SmoothStep(0.05f, 0.85f, dark));
+            if (crystalPool) crystalPool.SetColor("_BaseColor", new Color(PoolCyan.r, PoolCyan.g, PoolCyan.b, a));
+            if (crystalRarePool) crystalRarePool.SetColor("_BaseColor", new Color(PoolPurple.r, PoolPurple.g, PoolPurple.b, a * 1.1f));
         }
         static Material Tpl(string n) => Resources.Load<Material>("Materials/" + n);
 
@@ -63,17 +75,68 @@ namespace Lingmu.World
             return root;
         }
 
-        public static GameObject Crystal(Transform parent, Vector3 at, int seed, bool rare)
+        static void EnsureCrystalMaterials()
         {
             if (!crystal)
             {
-                crystal = new Material(Tpl("Crystal")); crystalRare = new Material(Tpl("CrystalRare"));
+                var sh = Shader.Find("Lingmu/Crystal");
+                if (sh)
+                {
+                    crystal = new Material(sh) { name = "Crystal faceted", enableInstancing = true };
+                    crystal.SetColor("_BaseColor", new Color(0.48f, 0.82f, 0.94f));
+                    crystal.SetColor("_ShadowColor", new Color(0.16f, 0.42f, 0.62f));
+                    crystal.SetColor("_EmissionColor", new Color(0.20f, 0.62f, 0.78f));
+
+                    crystalRare = new Material(sh) { name = "CrystalRare faceted", enableInstancing = true };
+                    crystalRare.SetColor("_BaseColor", new Color(0.70f, 0.52f, 0.98f));
+                    crystalRare.SetColor("_ShadowColor", new Color(0.28f, 0.16f, 0.52f));
+                    crystalRare.SetColor("_EmissionColor", new Color(0.46f, 0.26f, 0.88f));
+                }
+                else
+                {
+                    crystal = new Material(Tpl("Crystal")); crystalRare = new Material(Tpl("CrystalRare"));
+                    crystal.EnableKeyword("_EMISSION"); crystalRare.EnableKeyword("_EMISSION");
+                }
                 glowBase = crystal.GetColor("_EmissionColor"); glowRareBase = crystalRare.GetColor("_EmissionColor");
-                crystal.EnableKeyword("_EMISSION"); crystalRare.EnableKeyword("_EMISSION");
             }
+            if (!crystalPool)
+            {
+                if (!poolGlowTex)
+                {
+                    const int n = 32;
+                    poolGlowTex = new Texture2D(n, n, TextureFormat.RGBA32, false) { name = "crystal glow pool", wrapMode = TextureWrapMode.Clamp };
+                    var px = new Color32[n * n];
+                    for (int y = 0; y < n; y++) for (int x = 0; x < n; x++)
+                    {
+                        float dx = (x + .5f) * 2f / n - 1f, dy = (y + .5f) * 2f / n - 1f;
+                        float a = Mathf.Pow(Mathf.Clamp01(1f - Mathf.Sqrt(dx * dx + dy * dy)), 2.0f);
+                        px[y * n + x] = new Color(1f, 1f, 1f, a);
+                    }
+                    poolGlowTex.SetPixels32(px); poolGlowTex.Apply(false, true);
+                }
+                var tpl = Tpl("TransparentUnlit");
+                crystalPool = tpl ? new Material(tpl) : new Material(Shader.Find("Universal Render Pipeline/Unlit"));
+                crystalPool.name = "crystal pool"; crystalPool.SetTexture("_BaseMap", poolGlowTex);
+                crystalPool.SetColor("_BaseColor", new Color(PoolCyan.r, PoolCyan.g, PoolCyan.b, 0.05f));
+                crystalRarePool = new Material(crystalPool) { name = "crystal rare pool" };
+                crystalRarePool.SetColor("_BaseColor", new Color(PoolPurple.r, PoolPurple.g, PoolPurple.b, 0.05f));
+            }
+        }
+
+        public static GameObject Crystal(Transform parent, Vector3 at, int seed, bool rare)
+        {
+            EnsureCrystalMaterials();
             var root = new GameObject("crystal"); root.transform.SetParent(parent, false); root.transform.position = at;
             root.transform.rotation = Quaternion.Euler(0, (seed * 61) % 360, 0);
             Piece(root.transform, ShardMesh(seed % 6), rare ? crystalRare : crystal, Vector3.zero, 1f);
+            // Baked ground glow pool (0 realtime lights): glows softly around the base at dusk and night
+            var pool = GameObject.CreatePrimitive(PrimitiveType.Quad); Object.Destroy(pool.GetComponent<Collider>());
+            pool.name = "crystal glow pool"; pool.transform.SetParent(root.transform, false);
+            pool.transform.localPosition = new Vector3(0, 0.025f, 0);
+            pool.transform.localRotation = Quaternion.Euler(90, 0, 0);
+            pool.transform.localScale = new Vector3(2.3f, 2.3f, 1f);
+            var pr = pool.GetComponent<Renderer>(); pr.sharedMaterial = rare ? crystalRarePool : crystalPool;
+            pr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off; pr.receiveShadows = false;
             // a few bedding stones round the foot so the cluster grows out of the ground (11-27 review: it stood on the
             // grass like a cut-out)
             if (!stone) stone = Tpl("Stone");

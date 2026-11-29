@@ -31,6 +31,7 @@ Shader "Lingmu/Grass"
         _Gust ("Wind waves across the field (m)", Float) = 0
         _GustSheen ("Tips lighten under a gust", Range(0, 1)) = 0
         _Bury ("Lawn: share of the card below the ground", Range(0, 0.9)) = 0
+        _SideShade ("Directional face shading (reeds)", Range(0, 1)) = 0
     }
     SubShader
     {
@@ -66,7 +67,7 @@ Shader "Lingmu/Grass"
                 float4 _GroundST;
                 half _GroundMix;
                 float _Billboard, _Strip, _Gust, _Bury;
-                half _GustSheen;
+                half _GustSheen, _SideShade;
             CBUFFER_END
             // global wind (World/WindField.cs): xy = direction across the ground (world x, z), z = a steady lean along it (m),
             // w = gust strength multiplier. Unset (zero) = the island's usual wind.
@@ -75,6 +76,7 @@ Shader "Lingmu/Grass"
             struct Attributes
             {
                 float4 positionOS : POSITION;
+                float3 normalOS : NORMAL;
                 float2 uv : TEXCOORD0;
                 UNITY_VERTEX_INPUT_INSTANCE_ID
             };
@@ -87,6 +89,7 @@ Shader "Lingmu/Grass"
                 half3 tint : TEXCOORD3;
                 half3 ground : TEXCOORD4;
                 half2 extra : TEXCOORD5;    // x: how far across the card (strip windows fade at the sides), y: gust strength
+                half3 normalWS : TEXCOORD6;
                 UNITY_VERTEX_INPUT_INSTANCE_ID
             };
 
@@ -125,6 +128,7 @@ Shader "Lingmu/Grass"
                 ws.y -= bendBy * h * h * 0.3;
                 o.positionWS = ws;
                 o.positionCS = TransformWorldToHClip(ws);
+                o.normalWS = TransformObjectToWorldNormal(v.normalOS);
                 float2 uv = TRANSFORM_TEX(v.uv, _BaseMap);
                 if (_Cells > 1.5) uv = (uv + float2(floor(r1 * 2), floor(r2 * 2))) * 0.5;
                 if (_Strip > 0) uv.x = uv.x * _Strip + r1 * (1 - _Strip);
@@ -147,8 +151,10 @@ Shader "Lingmu/Grass"
                 float4 shadowCoord = TransformWorldToShadowCoord(i.positionWS);
                 Light sun = GetMainLight(shadowCoord, i.positionWS, half4(1, 1, 1, 1));
                 half3 up = half3(0, 1, 0);
-                half ndl = saturate(dot(up, sun.direction)) * 0.75 + 0.25;
-                half3 light = sun.color * ndl * sun.shadowAttenuation + SampleSH(up);
+                half ndlUp = saturate(dot(up, sun.direction)) * 0.75 + 0.25;
+                half ndlSide = saturate(abs(dot(normalize(i.normalWS), sun.direction)) * 0.65 + 0.30);
+                half ndl = lerp(ndlUp, ndlSide, _SideShade);
+                half3 light = sun.color * ndl * sun.shadowAttenuation + SampleSH(up) * lerp(1.0, 0.78, _SideShade);
                 float tipT = _Cells > 1.5 ? frac(i.uv.y * 2) : i.uv.y;  // height inside its own picture
                 // lawn cards (11-28, low camera): the lower half of the blade strip is solid green, and above the ground it read
                 // as rows of flat-bottomed blocks. That half is buried (GrassField sinks each card by _Bury of its height), so

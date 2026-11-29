@@ -90,6 +90,38 @@ namespace Lingmu.Game
                 m3d.transform.localPosition = new Vector3(0, -0.55f, 0);
                 foreach (var c in m3d.GetComponentsInChildren<Collider>()) Object.Destroy(c);
                 var cs = m3d.GetComponent<World.ContactShadow>(); if (cs) cs.Remove();
+                // Ghostly cool-violet rim & soft ambient lift so fog spirits stay readable against dark night grass
+                if (!mats.TryGetValue("fog-spirit-toon", out var spiritMat) || !spiritMat)
+                {
+                    var toonTpl = Resources.Load<Material>("Materials/Toon");
+                    var firstR = m3d.GetComponentInChildren<Renderer>();
+                    var srcMat = firstR ? firstR.sharedMaterial : null;
+                    var tex3d = srcMat && srcMat.HasProperty("_BaseMap") ? srcMat.GetTexture("_BaseMap") : (srcMat ? srcMat.mainTexture : null);
+                    if (toonTpl)
+                    {
+                        spiritMat = new Material(toonTpl) { name = "fog spirit toon" };
+                        if (tex3d) spiritMat.SetTexture("_BaseMap", tex3d);
+                        spiritMat.SetColor("_BaseColor", new Color(0.95f, 0.94f, 1.05f, 1f));
+                        spiritMat.SetColor("_ShadowTint", new Color(0.55f, 0.54f, 0.84f, 1f));
+                        spiritMat.SetColor("_DeepTint", new Color(0.42f, 0.40f, 0.72f, 1f));
+                        spiritMat.SetColor("_RimColor", new Color(0.72f, 0.84f, 1.0f, 1f));
+                        spiritMat.SetColor("_EmissiveRim", new Color(0.46f, 0.56f, 0.95f, 1f));
+                        spiritMat.SetFloat("_Ambient", 0.68f);
+                        spiritMat.SetFloat("_Rim", 0.75f);
+                        spiritMat.SetFloat("_AlwaysRim", 0.72f);
+                        spiritMat.SetFloat("_SkyRim", 0.65f);
+                        spiritMat.SetFloat("_OutlineWidth", 0.0012f);
+                        spiritMat.SetColor("_OutlineColor", new Color(0.58f, 0.68f, 0.98f, 1f));
+                        mats["fog-spirit-toon"] = spiritMat;
+                    }
+                }
+                if (spiritMat)
+                    foreach (var r in m3d.GetComponentsInChildren<Renderer>())
+                    {
+                        var ms = r.sharedMaterials;
+                        for (int i = 0; i < ms.Length; i++) ms[i] = spiritMat;
+                        r.sharedMaterials = ms;
+                    }
             }
             else if (tex && tpl)
             {
@@ -103,8 +135,24 @@ namespace Lingmu.Game
             {
                 var body = Prim(PrimitiveType.Capsule, root.transform, "body", Transparent(new Color(0.35f, 0.3f, 0.45f, 0.72f))); body.transform.localScale = new Vector3(0.9f, 0.7f, 0.9f);
             }
-            var glow = new GameObject("glow").AddComponent<Light>(); glow.transform.SetParent(root.transform, false);
-            glow.type = LightType.Point; glow.color = new Color(0.75f, 0.6f, 1f); glow.intensity = 1.6f; glow.range = 3.2f; glow.shadows = LightShadows.None;
+            // Lightweight ground aura decal (replaces per-monster realtime PointLight for mobile performance)
+            var fxAdd = Resources.Load<Material>("Materials/FxAdd");
+            if (fxAdd)
+            {
+                if (!mats.TryGetValue("fog-spirit-aura", out var auraMat) || !auraMat)
+                {
+                    auraMat = new Material(fxAdd) { name = "fog spirit aura" };
+                    if (auraMat.HasProperty("_BaseColor")) auraMat.SetColor("_BaseColor", new Color(0.58f, 0.64f, 1f, 0.38f));
+                    mats["fog-spirit-aura"] = auraMat;
+                }
+                var aura = GameObject.CreatePrimitive(PrimitiveType.Quad); Object.Destroy(aura.GetComponent<Collider>());
+                aura.name = "spirit aura"; aura.transform.SetParent(root.transform, false);
+                aura.transform.localPosition = new Vector3(0, -0.78f, 0);
+                aura.transform.localRotation = Quaternion.Euler(90, 0, 0);
+                aura.transform.localScale = new Vector3(1.9f, 1.9f, 1);
+                var ar = aura.GetComponent<Renderer>(); ar.sharedMaterial = auraMat;
+                ar.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off; ar.receiveShadows = false;
+            }
             // mist trail: soft violet puffs left behind as it drifts
             var ps = new GameObject("mist").AddComponent<ParticleSystem>(); ps.transform.SetParent(root.transform, false); ps.transform.localPosition = new Vector3(0, -0.35f, 0);
             ps.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);

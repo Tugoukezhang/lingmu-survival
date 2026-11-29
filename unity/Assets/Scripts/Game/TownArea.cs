@@ -50,7 +50,7 @@ namespace Lingmu.Game
         void Awake()
         {
             (bridgeTile, northTile) = Bridges();
-            spots.Add(new Spot { kind = "home", verb = "回家", label = "吊桥 · 过桥回家", pos = HomeIslandLayout.TileToWorld(bridgeTile.x + 0.25f, bridgeTile.y) });
+            spots.Add(new Spot { kind = "home", verb = "回家", label = "吊桥 · 过桥回家", pos = HomeIslandLayout.TileToWorld(bridgeTile.x + 0.55f, bridgeTile.y) });
             foreach (var h in Houses)
             {
                 var n = GameData.Npcs[h.npc];
@@ -60,7 +60,7 @@ namespace Lingmu.Game
         }
 
         public override bool CanStand(Vector3 p) => !walk || walk.FootFits(p);
-        public override Vector3 ArrivePoint(GameState s) => HomeIslandLayout.TileToWorld(bridgeTile.x - 1, bridgeTile.y);
+        public override Vector3 ArrivePoint(GameState s) => HomeIslandLayout.TileToWorld(bridgeTile.x - 1.35f, bridgeTile.y);
 
         public override IEnumerable<Spot> MapSpots() => spots;
 
@@ -70,6 +70,7 @@ namespace Lingmu.Game
             foreach (var s in spots)
             {
                 float d = Vector2.Distance(new Vector2(p.x, p.z), new Vector2(s.pos.x, s.pos.z)) - (s.kind == "npc" ? 0.25f : 0);
+                if (s.kind == "home" && d > 1.12f) continue;
                 if (d < bestD) { bestD = d; best = s; }
             }
             if (best?.kind == "north" && (S.world?.bridge ?? false)) { best.verb = "过桥"; best.label = "星光岛之桥 · 修好了"; }

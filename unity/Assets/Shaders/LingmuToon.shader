@@ -23,6 +23,10 @@ Shader "Lingmu/Toon"
         _Cavity ("Crevice darkening", Range(0, 1)) = 0.12
         _Volume ("Light the overall mass (volume normals in the tangents)", Range(0, 1)) = 0
         _Brush ("Painted light edge (follows the texture strokes)", Range(0, 1.5)) = 0
+        _SkyRim ("Night sky rim on dark surfaces", Range(0, 1)) = 0
+        _TopLift ("Crown sky lift", Range(0, 0.5)) = 0
+        _AlwaysRim ("Always-on rim", Range(0, 1)) = 0
+        _EmissiveRim ("Emissive rim tint", Color) = (0, 0, 0, 1)
     }
     SubShader
     {
@@ -33,8 +37,8 @@ Shader "Lingmu/Toon"
             TEXTURE2D(_BaseMap); SAMPLER(sampler_BaseMap);
             CBUFFER_START(UnityPerMaterial)
                 float4 _BaseMap_ST;
-                half4 _BaseColor, _ShadowTint, _DeepTint, _Subsurface, _RimColor, _OutlineColor;
-                half _Step, _Soft, _Ambient, _Rim, _OutlineWidth, _Blink, _Cavity, _Volume, _Brush;
+                half4 _BaseColor, _ShadowTint, _DeepTint, _Subsurface, _RimColor, _OutlineColor, _EmissiveRim;
+                half _Step, _Soft, _Ambient, _Rim, _OutlineWidth, _Blink, _Cavity, _Volume, _Brush, _SkyRim, _TopLift, _AlwaysRim;
             CBUFFER_END
         ENDHLSL
 
@@ -98,6 +102,7 @@ Shader "Lingmu/Toon"
                 half3 sh = SampleSH(nl);
                 half meadow = saturate(-nl.y * 0.6 + 0.2) * 0.07;
                 col += base.rgb * (sh * _Ambient + half3(0.50, 0.66, 0.42) * meadow);
+                col += base.rgb * saturate(nl.y * 0.6 + 0.4) * _TopLift * max(sh, half3(0.26, 0.30, 0.44));
 
                 // Very gentle cavity accent so fur clumps read softly without darkening painted eyes or seams
                 half dip = max(0, -stroke);
@@ -106,8 +111,10 @@ Shader "Lingmu/Toon"
                 // Sky bounce on the shadow side only, in the surface's own colour: a bright additive rim on every edge
                 // read as a glossy, oily sheen (owner 11-28)
                 half fres = pow(saturate(1 - dot(nl, v)), 2.2);
-                half rim = fres * _Rim * (1 - lit) * saturate(nl.y * 0.5 + 0.7);
-                col += base.rgb * _RimColor.rgb * rim;
+                half rimGate = lerp(1 - lit, 1.0, _AlwaysRim);
+                half rim = fres * _Rim * rimGate * saturate(nl.y * 0.5 + 0.7);
+                half3 rimBase = lerp(base.rgb, max(base.rgb, half3(0.55, 0.64, 0.85)), _SkyRim);
+                col += rimBase * _RimColor.rgb * rim + _EmissiveRim.rgb * (fres * _AlwaysRim);
 
                 #if defined(_ADDITIONAL_LIGHTS)
                 uint count = GetAdditionalLightsCount();

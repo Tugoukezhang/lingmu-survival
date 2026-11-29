@@ -32,10 +32,17 @@ namespace Lingmu.World
                         // 11-28 matte painterly pass (owner: "油亮而不是吉卜力那种手绘风"): light the overall mass (volume
                         // normals), a narrower light edge broken by the painted strokes, and only a faint shadow-side bounce
                         t.SetFloat("_Soft", pet ? 0.12f : 0.11f);
-                        t.SetFloat("_Rim", pet ? 0.35f : 0.3f);
+                        t.SetFloat("_Rim", pet ? 0.38f : 0.34f);
                         t.SetFloat("_Volume", pet ? 0.7f : 0.55f);
                         t.SetFloat("_Brush", pet ? 0.9f : 0.7f);
                         t.SetFloat("_OutlineWidth", pet ? 0.00075f : 0.00085f);
+                        // Gentle night readability on dark hair/hats & companions without looking glossy in daylight
+                        if (key == "hero" || key == "player" || pet)
+                        {
+                            t.SetFloat("_Ambient", 0.46f);
+                            t.SetFloat("_SkyRim", 0.42f);
+                            t.SetFloat("_TopLift", 0.20f);
+                        }
                         made[(tex, key)] = t;
                     }
                     mats[i] = t;

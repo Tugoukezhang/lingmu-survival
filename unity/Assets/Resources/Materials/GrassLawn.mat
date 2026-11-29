@@ -41,6 +41,7 @@ Material:
     - _Gust: 0.07
     - _GustSheen: 0.22
     - _RootShade: 0.68
+    - _SideShade: 0
     - _Strip: 0.26
     - _Vary: 0.8
     - _Wind: 0.035
