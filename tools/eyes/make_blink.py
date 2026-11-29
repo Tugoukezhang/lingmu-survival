@@ -197,6 +197,13 @@ def make(name, spec):
     # carry the change 3 px into the padding round each piece of texture (pixels under no triangle at all), so texture
     # filtering at the seams doesn't pull the open eye back in
     changed = np.zeros((H, W), bool); changed[ty, tx] = True
+    # 11-29 (hedgehog): texels that fall between the 768 px depth-buffer pixels can fail the visibility test and keep the
+    # open eye, leaving a grid of dark dots in the closed lid; enclosed unchanged texels copy their nearest changed neighbour
+    holes = ndi.binary_closing(changed, iterations=2) & ~changed
+    if holes.any():
+        _, (iy, ix) = ndi.distance_transform_edt(~changed, return_indices=True)
+        out[holes] = out[iy[holes], ix[holes]]
+        changed |= holes
     lab, n = ndi.label(ndi.binary_dilation(changed, iterations=4))
     tmin = np.stack([UV[:, :, 0].min(1) * W, (1 - UV[:, :, 1].max(1)) * H], 1); tmax = np.stack([UV[:, :, 0].max(1) * W, (1 - UV[:, :, 1].min(1)) * H], 1)
     for sl in ndi.find_objects(lab):

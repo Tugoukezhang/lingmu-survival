@@ -36,7 +36,7 @@ namespace Lingmu.World
             // (walk loop 0.8 s, run loop 0.5 s with a flight phase), measured every frame by Claude (tools/blender/pet_qa.py)
             ["fox"] = (.912f, 5.63f),
             ["pup"] = (1.013f, 5.325f),
-            ["acorn"] = (.966f, 4.962f),
+            ["acorn"] = (.889f, 4.845f),   // 11-29 rebuilt hedgehog (four legs, smart mesh)
             ["shadecat"] = (1.077f, 4.776f),
             ["shark"] = (.977f, 5.814f),       // two-legged
             ["starbear"] = (1.392f, 3.664f),
