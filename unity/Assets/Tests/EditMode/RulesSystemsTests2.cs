@@ -320,6 +320,16 @@ public class RulesSystemsTests2
         c.Eq("第二把椅子只算一半", Comfort.Of(cf), 9);
         cf.player.hunger = 40;
         c.Ok("温馨小屋睡一晚饱食 +5", Comfort.AfterSleep(cf) != null && cf.player.hunger == 45);
+        // 11-29 WP-2B: copper hoe and watering can from Ali's workbench
+        var tu = New(); tu.clover = 500;
+        c.Eq("材料不够不能升级", ToolUpgrades.Buy(tu, "hoe").reason, "missing");
+        Inventory.AddItem(tu.inventory, "item_stone", 12, 99); Inventory.AddItem(tu.inventory, "item_crystal", 2, 99);
+        var bu = ToolUpgrades.Buy(tu, "hoe");
+        c.Ok("升级铜锄头：扣四叶草和材料", bu.ok && ToolUpgrades.Has(tu, "hoe") && tu.clover == 350 && Inventory.CountOf(tu.inventory, "item_crystal") == 0);
+        c.Eq("不能重复升级", ToolUpgrades.Buy(tu, "hoe").reason, "done");
+        Inventory.RemoveItem(tu.inventory, "item_can", 1);
+        c.Eq("没有水壶不能升级水壶", ToolUpgrades.Buy(tu, "can").reason, "no-tool");
+        c.Ok("升级后存档合法", Valid(tu));
         // fog spirits leave something behind (review E-02)
         var nr = New(); int crystals = 0, clovers = 0;
         for (int k = 1; k <= 20; k++) { var lt = Night.DispelReward(nr, k); if (lt.item == "item_crystal") crystals++; else if (lt.clover == Night.DispelClover) clovers++; }

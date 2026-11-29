@@ -515,6 +515,8 @@ public class HomeIslandPlayTests
         Assert.IsTrue(s.S.clover > clover0 || s.S.inventory.Sum(it => it.count) > items0, "许愿得到小惊喜");
         var aliHouse = TownArea.Houses[1]; Stand(HomeIslandLayout.TileToWorld(aliHouse.sx + 1.4f, aliHouse.sy + .1f)); yield return null;
         Assert.AreEqual("works", s.CurrentSpot()?.kind, "阿栗门口工作台：看工程");
+        Assert.AreEqual("works", s.Act(s.CurrentSpot()), "工作台打开工程和工具升级面板");
+        ui.Open("works"); yield return new WaitForSecondsRealtime(0.3f); Shot("town_works"); ui.Close();
         var lumiHouse = TownArea.Houses[2]; Stand(HomeIslandLayout.TileToWorld(lumiHouse.sx - 1f, lumiHouse.sy + .5f)); yield return null;
         Assert.AreEqual("telescope", s.CurrentSpot()?.kind, "露米门口望远镜：观察");
         Stand(HomeIslandLayout.TileToWorld(granny.sx, granny.sy + 1)); yield return null;

@@ -45,6 +45,7 @@ namespace Lingmu.UI
                 case "expand": FillBuild("扩建家园", Progress.ExpandCost, "把家园岛东边的空地买下来，农田会变大", () => Progress.BuyExpansion(session.S), session.S.world?.expanded ?? false); break;
                 case "repair": FillBuild("修好小镇的桥", Progress.BridgeCost, "阿栗会帮你一起修，修好就能去更远的地方", () => Progress.RepairBridge(session.S), session.S.world?.bridge ?? false); break;
                 case "decorate": FillDecorate(); break;
+                case "works": FillWorks(); break;
                 case "daily": FillDaily(); break;
                 case "map": FillMap(); break;
                 case "settings": FillSettings(); break;
@@ -66,6 +67,30 @@ namespace Lingmu.UI
         }
 
         // ---------- building ----------
+        // WP-2B: Ali's workbench in town - the bridge while it's broken, then the copper hoe and watering can
+        void FillWorks()
+        {
+            var s = session.S;
+            var b = NewBox("阿栗的工作台", new Vector2(1000, 660));
+            var list = List(b, 110);
+            string Need(Progress.Cost c) => $"四叶草 {s.clover}/{c.clover}  " + string.Join("  ", c.items.Select(kv => $"{GameData.Item(kv.Key).name} {Inventory.CountOf(s.inventory, kv.Key)}/{kv.Value}"));
+            bool bridge = s.world?.bridge ?? false;
+            Row(list, "item_wood", "修好小镇的桥", bridge ? "已经修好了，每天去桥头祈愿吧" : Need(Progress.BridgeCost), bridge ? null : "去看看", !bridge, () => Open("repair"));
+            foreach (var up in ToolUpgrades.All)
+            {
+                bool done = ToolUpgrades.Has(s, up.id), hasTool = Inventory.CountOf(s.inventory, up.tool) > 0;
+                string detail = done ? "已经升级好了" : !hasTool ? $"先要有{GameData.Item(up.tool).name}" : Need(up.cost);
+                string id = up.id, name = up.name;
+                Row(list, up.tool, $"{up.name} · {up.about}", detail, done ? null : "升级", !done && hasTool && Progress.MissingFor(s, up.cost).Count == 0, () =>
+                {
+                    var r = ToolUpgrades.Buy(s, id);
+                    if (r.ok) { GameAudio.Play("craft"); session.Save(); }
+                    session.Say(r.ok ? $"阿栗：{name}打好了！" : "材料还不够");
+                    session.AfterAction();
+                });
+            }
+        }
+
         void FillBuild(string title, Progress.Cost cost, string about, Func<Progress.BuildResult> act, bool done)
         {
             var s = session.S;

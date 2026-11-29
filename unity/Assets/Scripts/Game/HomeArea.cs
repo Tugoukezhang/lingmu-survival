@@ -213,12 +213,37 @@ namespace Lingmu.Game
             }
             return null;
         }
+        // WP-2B copper tools: the plots on either side of the one in front, across the hero's facing, if they want the same
+        int Row(Spot s, string action, Func<string, bool> act, string puff)
+        {
+            var xy = s.key.Split(','); int tx = int.Parse(xy[0]), ty = int.Parse(xy[1]);
+            var facing = Session.player ? s.pos - Session.player.position : Vector3.forward;
+            bool eastWest = Mathf.Abs(facing.x) > Mathf.Abs(facing.z);
+            int done = 0;
+            foreach (int d in new[] { -1, 1 })
+            {
+                int x = eastWest ? tx : tx + d, y = eastWest ? ty + d : ty;
+                if (!IsPlot(x, y)) continue;
+                string k = Farm.PlotKey(x, y);
+                if (Farm.PlotAction(S, k) != action || !act(k)) continue;
+                done++;
+                var at = HomeIslandLayout.TileToWorld(x, y);
+                StartCoroutine(PuffLater(at, puff, .45f + .08f * done));
+            }
+            return done;
+        }
+        System.Collections.IEnumerator PuffLater(Vector3 at, string kind, float t) { yield return new WaitForSeconds(t); Impact.Puff(at, kind, .14f); }
         bool FarmAt(Spot s)
         {
             var g = Session; string key = s.key;
             switch (Farm.PlotAction(S, key))
             {
-                case "till": { var r = Farm.Till(S, key); g.Say(r.ok ? "开垦好了，可以播种" : "要有锄头才能开垦"); return r.ok; }
+                case "till":
+                {
+                    var r = Farm.Till(S, key);
+                    int more = r.ok && ToolUpgrades.Has(S, "hoe") ? Row(s, "till", k => Farm.Till(S, k).ok, "dirt") : 0;
+                    g.Say(r.ok ? (more > 0 ? $"铜锄头一下开垦了 {more + 1} 格" : "开垦好了，可以播种") : "要有锄头才能开垦"); return r.ok;
+                }
                 case "plant":
                 {
                     var seeds = AvailableSeeds();
@@ -248,7 +273,12 @@ namespace Lingmu.Game
                     if (r.ok) { LastSeed = seed; g.Say($"种下了{GameData.Crops[r.crop].name}，记得每天浇水"); }
                     return r.ok;
                 }
-                case "water": { var r = Farm.Water(S, key); g.Say(r.ok ? "浇好水了" : "要有水壶才能浇水"); return r.ok; }
+                case "water":
+                {
+                    var r = Farm.Water(S, key);
+                    int more = r.ok && ToolUpgrades.Has(S, "can") ? Row(s, "water", k => Farm.Water(S, k).ok, "water") : 0;
+                    g.Say(r.ok ? (more > 0 ? $"铜水壶一下浇了 {more + 1} 格" : "浇好水了") : "要有水壶才能浇水"); return r.ok;
+                }
                 case "harvest":
                 {
                     var r = Farm.Harvest(S, key); g.Say(r.ok ? $"收获了{GameData.Item(r.item).name}！" : "背包满了");

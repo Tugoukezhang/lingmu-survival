@@ -110,6 +110,7 @@ namespace Lingmu.Rules
         public FarmState farm;
         public TownState town;
         public HomeWildState homeWild;   // 11-29 WP-2B: trees and rocks round the home island (Rules/HomeWild.cs)
+        public List<string> toolUps;     // 11-29 WP-2B: copper hoe / can bought at Ali's workbench (Rules/ToolUpgrades.cs)
         public WorldState world;
         public HouseState house;
         public ExpeditionState expedition;

@@ -63,7 +63,7 @@ namespace Lingmu.Game
             var g = Houses[0]; var a = Houses[1]; var l = Houses[2];
             spots.Add(new Spot { kind = "basket", verb = "卖菜", label = "果蔬筐", pos = HomeIslandLayout.TileToWorld(g.sx + 1.4f, g.sy - .6f) });
             spots.Add(new Spot { kind = "fountain", verb = "许愿", label = "喷泉 · 每天许一个愿", pos = HomeIslandLayout.TileToWorld(W / 2f - .5f, H / 2f - .5f) });
-            spots.Add(new Spot { kind = "works", verb = "看工程", label = "阿栗的工作台 · 小镇工程", pos = HomeIslandLayout.TileToWorld(a.sx + 1.4f, a.sy - .6f) });
+            spots.Add(new Spot { kind = "works", verb = "看工程", label = "阿栗的工作台 · 小镇工程和工具升级", pos = HomeIslandLayout.TileToWorld(a.sx + 1.4f, a.sy - .6f) });
             spots.Add(new Spot { kind = "telescope", verb = "观察", label = "露米的望远镜 · 宠物图鉴", pos = HomeIslandLayout.TileToWorld(l.sx - 1f, l.sy + .8f) });
         }
 
@@ -121,7 +121,7 @@ namespace Lingmu.Game
                     Session.Save();
                     return null;
                 }
-                case "works": return "repair";
+                case "works": return "works";
                 case "telescope": return "dex";
             }
             return null;
