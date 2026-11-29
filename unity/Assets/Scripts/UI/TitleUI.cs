@@ -80,7 +80,7 @@ namespace Lingmu.UI
 
         Button Soft(string text, float w, float h, float size, Action click, string art = "btn_pill")
         {
-            var b = Button(page, text, art == "btn_pill" ? Hex("fffdf5") : Hex("e4f0eb"), WoodDark, size, click);
+            var b = Button(page, text, art == "btn_pill" ? Yellow : CreamDark, WoodDark, size, click);
             b.GetComponentInChildren<TextMeshProUGUI>().characterSpacing = 5;
             ((RectTransform)b.transform).sizeDelta = new Vector2(w, h); return b;
         }
@@ -100,15 +100,11 @@ namespace Lingmu.UI
                 var t = Label(page, GameName, 146, Milk, true); t.characterSpacing = 20; FineEdge(t); t.Dock(.5f, .75f, .5f, .5f, 0, 0, 700, 210);
                 var en = Label(page, EnglishName, FsBody, Milk); en.characterSpacing = 8; FineEdge(en); en.Dock(.5f, .64f, .5f, .5f, 0, 0, 500, 50);
             }
-            // a light cream ribbon instead of the grey glass bar (11-27 review: the dark bar sat on the roof like a sticker)
-            var subBg = Panel(page, "sub pill", Hex("fffaf0", .9f), Capsule, false).Dock(.5f, .535f, .5f, .5f, 0, 0, 426, 48);
+            var subBg = Panel(page, "sub pill", Color.white, DarkGlass, false).Dock(.5f, .535f, .5f, .5f, 0, 0, 426, 52);
             var sub = Single(Label(subBg, Subtitle, FsSub, WoodDark, true)); sub.characterSpacing = 8;
             sub.Pad(16, 0, 16, 0);
-            var start = saved != null ? Soft("继续游戏", 350, 86, 36, Continue) : Soft("开始游戏", 350, 86, 36, () => Show("choose"));
-            start.Dock(.5f, 0, .5f, 0, 0, 144, 350, 86);
-            // honey button with a flat cocoa edge: the one thing on the page that must pop (it melted into the path before)
-            start.GetComponent<Image>().color = Yellow;
-            var edge = start.gameObject.AddComponent<Outline>(); edge.effectColor = Hex("6b4e3d", .9f); edge.effectDistance = new Vector2(2.5f, -2.5f);
+            var start = saved != null ? Soft("继续游戏", 350, TouchMin, 36, Continue) : Soft("开始游戏", 350, TouchMin, 36, () => Show("choose"));
+            start.Dock(.5f, 0, .5f, 0, 0, 144, 350, TouchMin);
             var holder = Wrap(start.transform); UiMotion.Pulse(holder, .012f, .55f);
             // 11-28 review: larger chevrons with cocoa outlines stay readable over bright grass.
             var left = Label(holder, "»", 56, Yellow, true); left.Dock(0, .5f, 1, .5f, -12, 0, 54, 76); FineEdge(left);
@@ -121,20 +117,23 @@ namespace Lingmu.UI
 
             void SideBadge(string icon, string label, float y, Action act)
             {
-                var b = Button(page, "", Color.white, Ink, FsMin, act, HudFrost); b.name = "button " + label;
-                b.TopR(30, y, 69, 69); KitImage(b.transform, icon, 44).Middle(0, 0, 44, 44);
-                var c = Label(b.transform, label, FsMin, Milk, true); FineEdge(c); c.Dock(.5f, 0, .5f, 1, 0, 0, 98, 35);
+                var hit = Panel(page, "button " + label, Color.clear, FlatSmall);
+                hit.TopR(22, y, TouchMin, TouchMin);
+                KitClick(hit, act);
+                var disc = Panel(hit.transform, "disc", Color.white, Kit5("circle_cream") ?? HudFrost, false).Middle(0, 0, 72, 72);
+                KitImage(disc.transform, icon, 42).Middle(0, 0, 42, 42);
+                var c = Label(hit.transform, label, FsMin, Milk, true); FineEdge(c); c.Dock(.5f, 0, .5f, 1, 0, 4, 98, 35);
             }
             float y0 = saved != null ? 116 : 32;
             SideBadge("hud_mail", "公告", y0, ShowNotice);
-            SideBadge("hud_settings", Prefs.Music > 0 ? "音乐" : "静音", y0 + 116, () =>
+            SideBadge("hud_settings", Prefs.Music > 0 ? "音乐" : "静音", y0 + 122, () =>
             {
                 Prefs.Music = Prefs.Music > 0 ? 0 : .7f; Prefs.Sfx = Prefs.Music > 0 ? .8f : 0;
                 GameAudio.Refresh(); Show("title");
             });
-            var age = Button(page, "12+", Cream, WoodDark, 32, ShowAge, FlatSmall); age.LowL(28, 54, 82, 65);
+            var age = Button(page, "12+", Color.white, WoodDark, 32, ShowAge, Kit5("badge_12plus_frame") ?? SubCardSprite); age.LowL(28, 54, 88, 70);
             var al = Label(page, "适龄提示", FsMin, Milk, true); al.LowL(14, 14, 116, 36); FineEdge(al);
-            if (saved != null) Soft("新的开始", 186, 62, FsMin, () => Show("confirm"), "secondary").TopR(30, 24, 186, 62);
+            if (saved != null) Soft("新的开始", 190, 72, FsMin, () => Show("confirm"), "secondary").TopR(30, 24, 190, 72);
         }
         void ShowNotice() => Note("公告", "暖云 · 测试版\n\n· 小屋里的家具都换上了新模样，地板也暖起来了\n· 小路铺上了踏脚石，小镇的店铺挂上了招牌\n· 夜里的水晶会发光，雾灵走近挥三下就能赶走它\n\n欢迎来岛上玩，祝你在云朵上住得开心！");
         void ShowAge() => Note("适龄提示", "本游戏适合 12 岁及以上的玩家。\n\n游戏里有轻松的卡通冒险和宠物对战，画风温和，没有血腥画面。记得合理安排时间、适度游玩防沉迷，玩累了就歇一歇。");
@@ -144,7 +143,7 @@ namespace Lingmu.UI
             var b = dim.gameObject.AddComponent<Button>(); b.transition = Selectable.Transition.None; b.onClick.AddListener(() => Destroy(dim.gameObject));
             var c = Framed(dim, "note").Middle(0, 0, 920, 570);
             KitHeading(c, title, 920); Label(c, body, FsBody, Ink, false, TextAlignmentOptions.TopLeft).Pad(56, 46, 56, 108);
-            CloseButton(c, () => Destroy(dim.gameObject), 84).TopR(12, 6, 84, 84); UiMotion.PopIn(c);
+            CloseButton(c, () => Destroy(dim.gameObject), TouchMin).TopR(12, 6, TouchMin, TouchMin); UiMotion.PopIn(c);
         }
         static RectTransform Wrap(Transform button)
         {
@@ -157,13 +156,16 @@ namespace Lingmu.UI
         {
             var c = Framed(page, "confirm").Middle(0, 0, 920, 420);
             Label(c, $"现在的存档（第 {saved?.day} 天）会被清除，\n确定要重新开始吗？", 38, Ink).Pad(48, 142, 48, 28);
-            Button(c, "取消", Yellow, WoodDark, 36, () => Show("title")).LowL(176, 44, 264, 88);
-            Button(c, "重新开始", CreamDark, WoodDark, 36, () => Show("choose")).LowR(176, 44, 264, 88);
+            Button(c, "取消", Cream, WoodDark, 36, () => Show("title")).LowL(176, 44, 264, TouchMin);
+            Button(c, "重新开始", Red, WoodDark, 36, () => Show("choose")).LowR(176, 44, 264, TouchMin);
         }
         static void StarterArt(RectTransform well, string id, float size, bool happy, float aspect = 1f)
         {
-            Panel(well, "ground", Hex("778669", .20f), FlatCircle, false).Dock(.5f, 0, .5f, 0, 0, 18, size * .70f, size * .12f);
-            var stage = PetStage.Create(well, "pet3d"); stage.Dock(.5f, 0, .5f, 0, 0, aspect > 1 ? 4 : 22, size * aspect, aspect > 1 ? size * 1.04f : size);   // wide stage: wide pets fit by height, so they fill the card
+            if (FrameArt("pet_turf_pad") is Sprite turf)
+                KitGlyph(well, "turf", turf).Dock(.5f, 0, .5f, 0, 0, 6, size * .88f, size * .48f);
+            else
+                Panel(well, "ground", Hex("778669", .20f), FlatCircle, false).Dock(.5f, 0, .5f, 0, 0, 18, size * .70f, size * .12f);
+            var stage = PetStage.Create(well, "pet3d"); stage.Dock(.5f, 0, .5f, 0, 0, aspect > 1 ? 8 : 24, size * aspect, aspect > 1 ? size * 1.04f : size);   // wide stage: wide pets fit by height, so they fill the card
             if (stage.Show("pet_" + id, happy ? -14 : 12)) { if (happy) stage.Act("happy"); }
             else
             {
@@ -179,16 +181,15 @@ namespace Lingmu.UI
             for (int i = 0; i < starters.Count; i++)
             {
                 var id = starters[i]; var sp = GameData.Species(id); bool on = picked == id;
-                var img = Framed(page, "card " + id);
+                var img = on ? Panel(page, "card " + id, Color.white, SlotActive, true) : Framed(page, "card " + id);
                 var c = img.Middle((i - (starters.Count - 1) * .5f) * 516, on ? 24 : 12, 482, 622);
                 KitClick(img, () => { picked = id; Show("choose"); });
                 var well = SubPanel(c, "stage well", Color.Lerp(ElementColor(sp.element), Color.white, .76f)).TopL(30, 32, 422, 254);
                 StarterArt(well, id, 242, on, 1.62f);
                 KitImage(well, ElementBadge(sp.element), 42).TopL(12, 12, 42, 42);
                 Chip(well, sp.element + "属性", Color.Lerp(ElementColor(sp.element), Color.white, .45f), 108, 38).TopL(60, 14, 108, 38);
-                if (on)
+                if (on && !Kit5("slot_selected"))
                 {
-                    // 11-28 review: outline the picked card so the whole frame signals selection.
                     var edge = img.gameObject.AddComponent<Outline>(); edge.effectColor = Hex("e2a832"); edge.effectDistance = new Vector2(3, -3);
                     KitImage(well, "tick", 48).TopR(12, 12, 48, 48);
                 }

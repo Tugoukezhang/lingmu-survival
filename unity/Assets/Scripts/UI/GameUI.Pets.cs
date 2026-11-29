@@ -111,14 +111,20 @@ namespace Lingmu.UI
             var info = SubPanel(b, "info", Color.white, false).rectTransform.Place(new Vector2(1, 1), new Vector2(1, 1), new Vector2(-36, -112), new Vector2(1028, 774));
 
             var portrait = Portrait(pet.species, pet.evolved, pet.form);
-            // storybook stage box with painted meadow turf pad under 2D portrait (or 3D fallback)
-            var well = SubPanel(info, "well", Color.Lerp(ElementColor(sp.element), Cream, 0.72f), false).rectTransform.Place(new Vector2(0, 1), new Vector2(0, 1), new Vector2(22, -16), new Vector2(246, 224));
+            // storybook open meadow stage with painted turf pad under 2D portrait (or 3D fallback)
+            var well = SubPanel(info, "well", Color.Lerp(ElementColor(sp.element), Cream, 0.72f), false).rectTransform.Place(new Vector2(0, 1), new Vector2(0, 1), new Vector2(18, -10), new Vector2(272, 232));
+            if (portrait)
+            {
+                well.GetComponent<Image>().enabled = false;
+                var aura = Panel(well, "aura", Color.Lerp(ElementColor(sp.element), Color.white, 0.62f), SoftBlob, false).rectTransform;
+                aura.Place(new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0, 8), new Vector2(266, 224));
+            }
             if (FrameArt("pet_turf_pad") is Sprite turf)
             {
-                var tf = Rect("turf", well).Place(new Vector2(0.5f, 0), new Vector2(0.5f, 0), new Vector2(0, 8), new Vector2(214, 118)).gameObject.AddComponent<Image>();
+                var tf = Rect("turf", well).Place(new Vector2(0.5f, 0), new Vector2(0.5f, 0), new Vector2(0, 2), new Vector2(262, 146)).gameObject.AddComponent<Image>();
                 tf.sprite = turf; tf.preserveAspect = true; tf.raycastTarget = false;
             }
-            if (portrait) StandingPortrait(info, portrait, new Vector2(16, -2), 252);
+            if (portrait) StandingPortrait(info, portrait, new Vector2(18, 22), 258);
             else
             {
                 var stage = PetStage.Create(well, "pet3d"); stage.Turnable = true;
@@ -126,7 +132,7 @@ namespace Lingmu.UI
                 if (!stage.Show(PetStage.KeyFor(pet.species, pet.evolved, pet.form), -22)) { Destroy(stage.gameObject); Art(well, PetSprite(pet), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0, 10), new Vector2(204, 204)); }
             }
 
-            float px = 290;
+            float px = 298;
             var name = Label(info, $"{PetMath.DisplayName(pet)}  <size=32>Lv.{pet.level}</size>", FsTitle + 2, WoodDark, true, TextAlignmentOptions.Left);
             name.rectTransform.Place(new Vector2(0, 1), new Vector2(0, 1), new Vector2(px, -14), new Vector2(1004 - px, 56));
             KitImage(info, ElementBadge(sp.element), 46).rectTransform.Place(new Vector2(0, 1), new Vector2(0, 1), new Vector2(px, -74), new Vector2(46, 46));
@@ -140,10 +146,10 @@ namespace Lingmu.UI
             {
                 KitImage(info, icon, 32).rectTransform.Place(new Vector2(0, 1), new Vector2(0, 1), new Vector2(px, y + 2), new Vector2(32, 32));
                 Label(info, label, FsSub, Ink, true, TextAlignmentOptions.Left).rectTransform.Place(new Vector2(0, 1), new Vector2(0, 1), new Vector2(px + 40, y + 4), new Vector2(76, 36));
-                var bar = MakeBar(info, label, c); bar.root.Place(new Vector2(0, 1), new Vector2(0, 1), new Vector2(px + 116, y + 4), new Vector2(476, 26));
+                var bar = MakeBar(info, label, c); bar.root.Place(new Vector2(0, 1), new Vector2(0, 1), new Vector2(px + 116, y + 4), new Vector2(468, 26));
                 SetBar(bar, frac, "");
                 var val = Single(Label(info, text, FsMin, WoodDark, true, TextAlignmentOptions.Left));
-                val.rectTransform.Place(new Vector2(0, 1), new Vector2(0, 1), new Vector2(px + 604, y + 4), new Vector2(118, 34));
+                val.rectTransform.Place(new Vector2(0, 1), new Vector2(0, 1), new Vector2(px + 596, y + 4), new Vector2(118, 34));
             }
             BarRow(-136, "sparkle", "经验", Sky, max ? 1 : pet.exp / (float)PetMath.ExpToNext(pet.level), max ? "满级" : $"{pet.exp}/{PetMath.ExpToNext(pet.level)}");
             BarRow(-184, "heart", "好感", Hex("f08aa0"), pet.affection / 100f, $"{pet.affection}/100");
@@ -205,7 +211,7 @@ namespace Lingmu.UI
             Chip(row, state, inParty ? Grass : p.job ? Orange : Hex("cdb894"), 100, 40).Place(new Vector2(0, 0), new Vector2(0, 0), new Vector2(132, 16), new Vector2(100, 40));
             Stars(row, p.stars, 28).Place(new Vector2(0, 0), new Vector2(0, 0), new Vector2(246, 22), new Vector2(140, 28));
             if (p.shiny) Chip(row, "异色", Hex("b9a0d0"), 72, 38).Place(new Vector2(1, 0), new Vector2(1, 0), new Vector2(-14, 16), new Vector2(72, 38));
-            if (Attention(s, p)) { var d = Panel(row, "dot", Red, Circle, false).rectTransform.Place(new Vector2(0, 1), new Vector2(0.5f, 0.5f), new Vector2(22, -22), new Vector2(26, 26)); UiMotion.Pulse(d, 0.12f); }
+            if (Attention(s, p)) { var d = Panel(row, "dot", Color.white, Kit5("dot_red") ?? Circle, false).rectTransform.Place(new Vector2(0, 1), new Vector2(0.5f, 0.5f), new Vector2(20, -20), new Vector2(24, 24)); if (!Kit5("dot_red")) d.GetComponent<Image>().color = Red; UiMotion.Pulse(d, 0.12f); }
         }
 
         static bool Attention(GameState s, PetInstance p) => CanLearnAny(s, p) || GrowthReady(s, p);

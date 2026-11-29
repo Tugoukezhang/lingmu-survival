@@ -49,7 +49,8 @@ Shader "Hidden/Lingmu/MapPaint"
                         return fixed4(roomBg, 1);
                     }
                     float wobble = (vnoise(i.uv * float2(46.0, 34.0)) - 0.5) * 2.2 + (vnoise(i.uv * 115.0) - 0.5) * 0.9;
-                    float nearFoam = 0, midRipple = 0, reef = 0, shelf = 0;
+                    float coastVar = 0.85 + 0.30 * vnoise(i.uv * float2(9.0, 12.0) + 3.7);
+                    float nearFoam = 0, midRipple = 0, shallowAccum = 0, shelfAccum = 0;
                     static const float2 dirs[12] = {
                         float2(1, 0), float2(0.866, 0.5), float2(0.5, 0.866), float2(0, 1),
                         float2(-0.5, 0.866), float2(-0.866, 0.5), float2(-1, 0), float2(-0.866, -0.5),
@@ -58,27 +59,36 @@ Shader "Hidden/Lingmu/MapPaint"
                     [unroll] for (int k = 0; k < 12; k++)
                     {
                         float2 d = dirs[k] * px;
-                        nearFoam  = max(nearFoam,  tex2D(_MainTex, i.uv + d * max(1.2, 3.2 + wobble)).a);
-                        midRipple = max(midRipple, tex2D(_MainTex, i.uv + d * (9.5 + wobble * 1.4)).a);
-                        reef      = max(reef,      tex2D(_MainTex, i.uv + d * 20.0).a);
-                        shelf     = max(shelf,     tex2D(_MainTex, i.uv + d * 40.0).a);
+                        nearFoam  = max(nearFoam,  tex2D(_MainTex, i.uv + d * max(1.0, 2.6 + wobble * 0.85)).a);
+                        midRipple = max(midRipple, tex2D(_MainTex, i.uv + d * (8.5 + wobble * 1.3)).a);
+                        // Multi-ring weighted average produces a soft feathered turquoise glow instead of a hard constant-width stripe.
+                        shallowAccum += tex2D(_MainTex, i.uv + d * (6.0  * coastVar)).a * 0.42;
+                        shallowAccum += tex2D(_MainTex, i.uv + d * (13.0 * coastVar)).a * 0.34;
+                        shallowAccum += tex2D(_MainTex, i.uv + d * (22.0 * coastVar)).a * 0.24;
+
+                        shelfAccum += tex2D(_MainTex, i.uv + d * (18.0 * coastVar)).a * 0.36;
+                        shelfAccum += tex2D(_MainTex, i.uv + d * (30.0 * coastVar)).a * 0.30;
+                        shelfAccum += tex2D(_MainTex, i.uv + d * (44.0 * coastVar)).a * 0.22;
+                        shelfAccum += tex2D(_MainTex, i.uv + d * (62.0 * coastVar)).a * 0.12;
                     }
+                    float shallowMask = smoothstep(0.02, 0.88, shallowAccum / 12.0);
+                    float shelfMask   = smoothstep(0.01, 0.92, shelfAccum / 12.0);
                     // Ghibli watercolor sea palette (07_世界地图.jpg)
                     float wave = vnoise(i.uv * float2(18.0, 42.0)) * 0.6 + vnoise(i.uv * float2(7.0, 15.0) + 5.3) * 0.4;
                     float3 deepSea    = lerp(float3(0.24, 0.58, 0.76), float3(0.31, 0.67, 0.82), wave);
-                    float3 midSea     = lerp(float3(0.32, 0.71, 0.82), float3(0.41, 0.78, 0.85), wave);
-                    float3 shallowSea = float3(0.48, 0.84, 0.85);
+                    float3 midSea     = lerp(float3(0.32, 0.70, 0.82), float3(0.41, 0.77, 0.85), wave);
+                    float3 shallowSea = float3(0.48, 0.83, 0.85);
                     float3 surfCream  = float3(0.99, 0.98, 0.92);
 
-                    float3 sea = lerp(deepSea, midSea, smoothstep(0.0, 0.8, shelf));
-                    sea = lerp(sea, shallowSea, smoothstep(0.0, 0.85, reef) * 0.78);
+                    float3 sea = lerp(deepSea, midSea, pow(shelfMask, 0.85));
+                    sea = lerp(sea, shallowSea, pow(shallowMask, 0.82) * 0.72);
                     // Delicate outer surf ripple ring
-                    float outerRing = saturate(midRipple - nearFoam) * smoothstep(0.38, 0.68, vnoise(i.uv * float2(34.0, 28.0) + 2.1));
-                    sea = lerp(sea, surfCream, outerRing * 0.42);
-                    // Crisp hand-painted white shoreline foam hugging the island base
-                    sea = lerp(sea, surfCream, smoothstep(0.15, 0.75, nearFoam) * 0.90);
+                    float outerRing = saturate(midRipple - nearFoam) * smoothstep(0.42, 0.72, vnoise(i.uv * float2(34.0, 28.0) + 2.1));
+                    sea = lerp(sea, surfCream, outerRing * 0.36);
+                    // Soft hand-painted shoreline foam hugging the island base
+                    sea = lerp(sea, surfCream, smoothstep(0.18, 0.82, nearFoam) * 0.78);
                     // Subtle horizontal gouache wave brush lines in open water
-                    float stroke = smoothstep(0.76, 0.93, vnoise(i.uv * float2(14.0, 88.0))) * (1.0 - reef * 0.6);
+                    float stroke = smoothstep(0.76, 0.93, vnoise(i.uv * float2(14.0, 88.0))) * (1.0 - shallowMask * 0.6);
                     sea = lerp(sea, float3(0.84, 0.95, 0.97), stroke * 0.18);
                     return fixed4(sea * grain, 1);
                 }

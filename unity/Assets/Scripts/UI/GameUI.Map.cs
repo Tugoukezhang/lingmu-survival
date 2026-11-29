@@ -112,15 +112,23 @@ namespace Lingmu.UI
             var marks = Rect("marks", scr).Fill();
             var legend = new List<(string icon, string label)>();
             var signed = new HashSet<string>(); var taken = new List<UnityEngine.Rect>(); var pins = new List<(Vector2 uv, string icon)>();
-            if (session.player) taken.Add(new UnityEngine.Rect(meUv.x * RefW - 74, meUv.y * RefH - 8, 148, 96));
+            if (session.player) taken.Add(new UnityEngine.Rect(meUv.x * RefW - 82, meUv.y * RefH - 18, 164, 116));
             taken.Add(new UnityEngine.Rect(16, 16, 438, 430));
             taken.Add(new UnityEngine.Rect(RefW - 120, 260, 110, 480));
+            taken.Add(new UnityEngine.Rect(24, RefH - 96, 320, 80));
+            taken.Add(new UnityEngine.Rect(RefW - 126, RefH - 118, 114, 106));
+            var islandCenter = spotsProjected.Count > 0
+                ? new Vector2(spotsProjected.Average(x => x.uv.x) * RefW, spotsProjected.Average(x => x.uv.y) * RefH)
+                : new Vector2(RefW * .52f, RefH * .50f);
+            foreach (var (sp, uv) in spotsProjected)
+                if (MapKinds.TryGetValue(sp.kind, out var mk) && mk.sign)
+                    taken.Add(new UnityEngine.Rect(uv.x * RefW - 16, uv.y * RefH - 16, 32, 32));
             foreach (var (sp, uv) in spotsProjected)
             {
                 if (uv.x < .03f || uv.x > .97f || uv.y < .04f || uv.y > .95f) continue;
                 if (!MapKinds.TryGetValue(sp.kind, out var kind)) continue;
                 if (!legend.Any(l => l.label == kind.label)) legend.Add((kind.icon, kind.label));
-                if (kind.sign && signed.Add(kind.label)) Sign(marks, uv, kind.icon, kind.label, taken, RefW, RefH);
+                if (kind.sign && signed.Add(kind.label)) Sign(marks, uv, kind.icon, kind.label, taken, islandCenter, RefW, RefH);
                 else if (!pins.Any(p => p.icon == kind.icon && ((p.uv.x - uv.x) * RefW) * ((p.uv.x - uv.x) * RefW) + ((p.uv.y - uv.y) * RefH) * ((p.uv.y - uv.y) * RefH) < 42 * 42))
                 { pins.Add((uv, kind.icon)); Pin(marks, uv, kind.icon); }
             }
@@ -176,32 +184,55 @@ namespace Lingmu.UI
             poppedFor = openPanel;
         }
 
-        void Sign(RectTransform parent, Vector2 uv, string icon, string label, List<UnityEngine.Rect> taken, float w, float h)
+        void Sign(RectTransform parent, Vector2 uv, string icon, string label, List<UnityEngine.Rect> taken, Vector2 islandCenter, float w, float h)
         {
-            // 11-28 review: match the player marker's cream capsule and cocoa lettering across map signs.
+            // 11-29 M-14: radial outward + vertical leader search lets dense island labels spill cleanly into open sea margins.
             var chip = Panel(parent, "sign " + label, Hex("fff3d6"), Capsule, false, true).rectTransform;
             var t = Single(Label(chip, label, FsMin, WoodDark, true, TextAlignmentOptions.Left)); t.Pad(28, 0, 10, 0);
             float width = Mathf.Max(92, t.GetPreferredValues(label).x + 46);
+            const float signH = 42f, pad = 10f;
             var at = new Vector2(uv.x * w, uv.y * h);
+            var outDir = (at - islandCenter).sqrMagnitude > 4f ? (at - islandCenter).normalized : Vector2.up;
+            float outAngle = Mathf.Atan2(outDir.y, outDir.x);
+
             UnityEngine.Rect best = default; float score = float.MaxValue;
-            foreach (float lift in new[] { 12f, 54f, -48f, 96f, -92f, 138f, -134f })
+            void TryCandidate(Vector2 center, float extraCost)
             {
-                float x = Mathf.Clamp(at.x - width / 2, 16, w - width - 16);
-                float y = Mathf.Clamp(at.y + lift, 16, h - 72);
-                var r = new UnityEngine.Rect(x, y, width, 42);
-                float cost = taken.Count(o => o.Overlaps(r)) * 1000 + Mathf.Abs(lift);
+                float x = Mathf.Clamp(center.x - width * .5f, 20f, w - width - 20f);
+                float y = Mathf.Clamp(center.y - signH * .5f, 20f, h - signH - 20f);
+                var r = new UnityEngine.Rect(x, y, width, signH);
+                var padded = new UnityEngine.Rect(x - pad, y - pad, width + pad * 2f, signH + pad * 2f);
+                int overlaps = taken.Count(o => o.Overlaps(padded));
+                float dist = Vector2.Distance(r.center, at);
+                float cost = overlaps * 5000f + dist + extraCost;
                 if (cost < score) { best = r; score = cost; }
-                if (cost < 1000) break;
             }
-            taken.Add(best);
-            var delta = best.position + new Vector2(width * .5f, 21f) - at;
-            chip.Dock(uv.x, uv.y, .5f, .5f, delta.x, delta.y, width, 42);
-            Panel(chip, "dot", Yellow, Circle, false).Dock(0, .5f, .5f, .5f, 15, 0, 9, 9);
-            var end = new Vector2(best.center.x, best.center.y > at.y ? best.yMin : best.yMax);
-            var d = end - at;
-            if (d.magnitude > 24)
+
+            foreach (float lift in new[] { 34f, -34f, 74f, -74f })
+                TryCandidate(at + new Vector2(0f, lift), 0f);
+            foreach (float radius in new[] { 68f, 118f, 170f, 224f, 280f, 340f })
             {
-                var leader = Panel(parent, "leader", Hex("544440", .52f), FlatSmall, false).Dock(uv.x, uv.y, 0, .5f, 0, 0, d.magnitude, 2);
+                for (int step = 0; step < 12; step++)
+                {
+                    float offsetDeg = (step % 2 == 0 ? 1f : -1f) * ((step + 1) / 2) * 30f;
+                    float ang = outAngle + offsetDeg * Mathf.Deg2Rad;
+                    var dir = new Vector2(Mathf.Cos(ang), Mathf.Sin(ang));
+                    float inwardPenalty = Mathf.Clamp01(0.5f - Vector2.Dot(dir, outDir) * 0.5f) * 90f;
+                    TryCandidate(at + new Vector2(dir.x * (radius + width * 0.25f), dir.y * radius), inwardPenalty);
+                }
+            }
+
+            taken.Add(best);
+            var delta = best.center - at;
+            chip.Dock(uv.x, uv.y, .5f, .5f, delta.x, delta.y, width, signH);
+            Panel(chip, "dot", Yellow, Circle, false).Dock(0, .5f, .5f, .5f, 15, 0, 9, 9);
+            var end = new Vector2(Mathf.Clamp(at.x, best.xMin, best.xMax), Mathf.Clamp(at.y, best.yMin, best.yMax));
+            var d = end - at;
+            if (d.magnitude > 20f)
+            {
+                var spotPin = Panel(parent, "spot dot", Hex("6b4e3d"), Circle, false).Dock(uv.x, uv.y, .5f, .5f, 0, 0, 12, 12);
+                Panel(spotPin, "core", Yellow, Circle, false).Middle(0, 0, 7, 7);
+                var leader = Panel(parent, "leader", Hex("6b4e3d", .62f), FlatSmall, false).Dock(uv.x, uv.y, 0, .5f, 0, 0, d.magnitude, 2.5f);
                 leader.localEulerAngles = new Vector3(0, 0, Mathf.Atan2(d.y, d.x) * Mathf.Rad2Deg); leader.SetAsFirstSibling();
             }
         }

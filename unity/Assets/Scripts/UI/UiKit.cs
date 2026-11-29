@@ -250,7 +250,8 @@ namespace Lingmu.UI
             "sub_card" => SubCard, "bar_track" => BarTrack, "bar_fill" => BarFill,
             "btn_yellow" => BtnYellow, "btn_green" => BtnGreen, "btn_red" => BtnRed,
             "btn_cream" => BtnCream, "round_button" => FlatCircle, "minimap_ring" => MiniRing,
-            "sign_tag" => SignTag, "npc_ribbon" => SubCard, "polaroid_card" => FlatSmall, _ => null
+            "sign_tag" => SignTag, "npc_ribbon" => SubCard, "polaroid_card" => FlatSmall,
+            "pet_turf_pad" => Resources.Load<Sprite>("UI/Frame/pet_turf_pad"), _ => null
         };
         public static Sprite SlicedFrame(string name, Vector4 border) => FrameArt(name);
 

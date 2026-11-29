@@ -59,23 +59,23 @@ namespace Lingmu.UI
             hud = root;
             strokeLayer = Rect("stroke", root).Fill();
             // the wild pet: top left
-            foeCard = Panel(root, "foe card", Hex("fcf8ef", .94f), FlatRound, false, true).rectTransform; foeCard.TopL(28, 24, 470, 128);
+            foeCard = Panel(root, "foe card", Color.white, SubCardSprite, false, true).rectTransform; foeCard.TopL(28, 24, 470, 128);
             foeBadge = KitImage(foeCard, "el_normal", 40); foeBadge.TopL(18, 14, 40, 40);
-            foeName = Single(Label(foeCard, "", FsBody, Ink, true, TextAlignmentOptions.Left)); foeName.TopL(68, 8, 390, 48);
-            KitImage(foeCard, "heart", 28).LowL(18, 22, 28, 28);
-            calmBar = MakeBar(foeCard, "calm", Hex("f2a3b3")); calmBar.root.LowL(54, 30, 250, 14);
+            foeName = Single(Label(foeCard, "", FsBody, WoodDark, true, TextAlignmentOptions.Left)); foeName.TopL(68, 8, 390, 48);
+            KitImage(foeCard, "heart", 28).LowL(18, 20, 28, 28);
+            calmBar = MakeBar(foeCard, "calm", Hex("f2a3b3")); calmBar.root.LowL(54, 24, 250, 20);
             calmBar.value.gameObject.SetActive(false);
-            calmText = Single(Label(foeCard, "", FsMin, Ink, false, TextAlignmentOptions.Left)); calmText.LowL(314, 12, 150, 48);
+            calmText = Single(Label(foeCard, "", FsMin, WoodDark, true, TextAlignmentOptions.Left)); calmText.LowL(314, 12, 150, 48);
             // my pet: bottom left
-            meCard = Panel(root, "me card", Hex("fcf8ef", .94f), FlatRound, false, true).rectTransform; meCard.LowL(28, 24, 470, 128);
+            meCard = Panel(root, "me card", Color.white, SubCardSprite, false, true).rectTransform; meCard.LowL(28, 24, 470, 128);
             meBadge = KitImage(meCard, "el_normal", 40); meBadge.TopL(18, 14, 40, 40);
-            meName = Single(Label(meCard, "", FsBody, Ink, true, TextAlignmentOptions.Left)); meName.TopL(68, 8, 390, 48);
+            meName = Single(Label(meCard, "", FsBody, WoodDark, true, TextAlignmentOptions.Left)); meName.TopL(68, 8, 390, 48);
             Single(Label(meCard, "活力", FsMin, Muted, true, TextAlignmentOptions.Left)).LowL(16, 12, 70, 48);
-            vigorBar = MakeBar(meCard, "vigor", Grass); vigorBar.root.LowL(86, 30, 220, 14);
+            vigorBar = MakeBar(meCard, "vigor", Grass); vigorBar.root.LowL(86, 24, 220, 20);
             vigorBar.value.gameObject.SetActive(false);
-            vigorText = Single(Label(meCard, "", FsMin, Ink, false, TextAlignmentOptions.Left)); vigorText.LowL(316, 12, 150, 48);
+            vigorText = Single(Label(meCard, "", FsMin, WoodDark, true, TextAlignmentOptions.Left)); vigorText.LowL(316, 12, 150, 48);
             // the wind: top right
-            var wind = Panel(root, "wind", Hex("fcf8ef", .94f), Capsule, false, true).rectTransform; wind.TopR(28, 24, 250, 92);
+            var wind = Panel(root, "wind", Color.white, DarkGlass, false, true).rectTransform; wind.TopR(28, 24, 250, 92);
             // an arrow drawn from three bars (shaft and a two-stroke head), turned to where the wind blows on screen
             var arrow = Rect("arrow", wind); arrow.Dock(0, .5f, .5f, .5f, 52, 0, 56, 56);
             windArrow = Panel(arrow, "shaft", Hex("5f93ad"), Capsule, false); windArrow.rectTransform.Middle(-3, 0, 40, 9);
@@ -84,12 +84,12 @@ namespace Lingmu.UI
                 var head = Panel(arrow, "head", Hex("5f93ad"), Capsule, false).rectTransform;
                 head.Place(new Vector2(.5f, .5f), new Vector2(1, .5f), new Vector2(19, 0), new Vector2(24, 9)); head.localRotation = Quaternion.Euler(0, 0, a);
             }
-            windText = Single(Label(wind, "", FsSub, Ink, true, TextAlignmentOptions.Left)); windText.Pad(100, 0, 14, 0);
+            windText = Single(Label(wind, "", FsSub, WoodDark, true, TextAlignmentOptions.Left)); windText.Pad(100, 0, 14, 0);
             // the hint line
-            var hintBox = Panel(root, "hint", Hex("34372e", .72f), Capsule, false).rectTransform; hintBox.Dock(.5f, 1, .5f, 1, 0, -30, 900, 80);
-            hint = Label(hintBox, "", FsSub, Milk, true); hint.Pad(24, 2, 24, 2);
-            fleeBtn = Button(root, "溜走", CreamDark, Ink, FsSub, Flee); fleeBtn.LowR(28, 24, 180, 84);
-            letGoBtn = Button(root, "让它回去", Cream, Ink, FsSub, LetGo); letGoBtn.LowR(222, 24, 230, 84);
+            var hintBox = Panel(root, "hint", Color.white, DarkGlass, false).rectTransform; hintBox.Dock(.5f, 1, .5f, 1, 0, -30, 900, 80);
+            hint = Label(hintBox, "", FsSub, WoodDark, true); hint.Pad(28, 2, 28, 2);
+            fleeBtn = Button(root, "溜走", CreamDark, WoodDark, FsSub, Flee); fleeBtn.LowR(28, 24, 180, TouchMin);
+            letGoBtn = Button(root, "让它回去", Grass, WoodDark, FsSub, LetGo); letGoBtn.LowR(222, 24, 236, TouchMin);
             letGoBtn.gameObject.SetActive(false);
         }
 

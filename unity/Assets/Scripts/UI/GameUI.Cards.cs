@@ -21,7 +21,7 @@ namespace Lingmu.UI
         // a small chip with an icon and a few words (info strips)
         RectTransform IconChip(RectTransform parent, Sprite icon, string text, float width)
         {
-            var c = Panel(parent, "chip " + text, Hex("f3ead6"), FlatSmall, false).rectTransform; c.sizeDelta = new Vector2(width, 60);
+            var c = Panel(parent, "chip " + text, Color.white, Kit5("slot_oat") ?? SubCardSprite, false).rectTransform; c.sizeDelta = new Vector2(width, 60);
             if (icon) { var i = Rect("icon", c).Place(new Vector2(0, 0.5f), new Vector2(0, 0.5f), new Vector2(12, 0), new Vector2(44, 44)).gameObject.AddComponent<Image>(); i.sprite = icon; i.preserveAspect = true; i.raycastTarget = false; }
             var t = Label(c, text, FsSub, WoodDark, true, TextAlignmentOptions.Left); t.rectTransform.Fill(); t.rectTransform.offsetMin = new Vector2(icon ? 64 : 16, 0);
             return c;
@@ -40,8 +40,8 @@ namespace Lingmu.UI
         void FillConfirm()
         {
             var b = NewBox(askTitle, new Vector2(1000, 560));
-            KitImage(b, "quest_mark", 96).rectTransform.Place(new Vector2(0.5f, 1), new Vector2(0.5f, 1), new Vector2(0, -84), new Vector2(96, 96));
-            var t = Label(b, askText, FsBody, Ink); t.rectTransform.Place(new Vector2(0.5f, 1), new Vector2(0.5f, 1), new Vector2(0, -196), new Vector2(860, 160));
+            KitImage(b, "quest_mark", 92).rectTransform.Place(new Vector2(0.5f, 1), new Vector2(0.5f, 1), new Vector2(0, -104), new Vector2(92, 92));
+            var t = Label(b, askText, FsBody, Ink); t.rectTransform.Place(new Vector2(0.5f, 1), new Vector2(0.5f, 1), new Vector2(0, -210), new Vector2(860, 160));
             var back = Button(b, "再想想", Cream, WoodDark, FsBody, () => { var a = askBack; if (a != null) a(); else Close(); });
             ((RectTransform)back.transform).Place(new Vector2(0.5f, 0), new Vector2(1, 0), new Vector2(-16, 40), new Vector2(300, 96));
             var ok = Button(b, askOk, Yellow, WoodDark, FsBody, () => { var a = askAct; Close(); a?.Invoke(); });
@@ -75,7 +75,7 @@ namespace Lingmu.UI
             var island = Resources.Load<Sprite>("UI/Title/title_island");
             void Route(float x, string title, string text, bool warn, string button, Color bg, Color fg, Action act)
             {
-                var card = Panel(b, "route " + title, Hex("f6efe0"), null, false, true).rectTransform.Place(new Vector2(0.5f, 1), new Vector2(0.5f, 1), new Vector2(x, -176), new Vector2(560, 560));
+                var card = Panel(b, "route " + title, Color.white, SubCardSprite, false, true).rectTransform.Place(new Vector2(0.5f, 1), new Vector2(0.5f, 1), new Vector2(x, -176), new Vector2(560, 560));
                 var art = Rect("art", card).Place(new Vector2(0.5f, 1), new Vector2(0.5f, 1), new Vector2(0, -12), new Vector2(260, 230)).gameObject.AddComponent<Image>();
                 art.sprite = island ? island : Kit("act_airship"); art.preserveAspect = true; art.raycastTarget = false;
                 UiMotion.Bob(art, 6, 0.5f, x > 0 ? 0.5f : 0);
@@ -92,7 +92,7 @@ namespace Lingmu.UI
             if (hasLast)
             {
                 Route(-296, "新的浮岛", "随机的雾林浮岛\n资源、宝箱、野生宠物都是新的", false, "出发", Yellow, WoodDark, newAct);
-                Route(296, "上次的岛", lost > 0 ? $"失物包还在岛上（{lost} 件）\n回去就能捡回来" : "接着探索上次的岛\n采过的地方还没长回来", lost > 0, "回去", Grass, Color.white, () => session.GoTo("expedition", "last"));
+                Route(296, "上次的岛", lost > 0 ? $"失物包还在岛上（{lost} 件）\n回去就能捡回来" : "接着探索上次的岛\n采过的地方还没长回来", lost > 0, "回去", Grass, WoodDark, () => session.GoTo("expedition", "last"));
             }
             else Route(0, "新的浮岛", "随机的雾林浮岛\n资源、宝箱、野生宠物都是新的", false, "出发", Yellow, WoodDark, newAct);
             var tip = Label(b, "天黑前记得回来，或带够木材和帐篷过夜", FsSub, Note); tip.rectTransform.Place(new Vector2(0.5f, 0), new Vector2(0.5f, 0), new Vector2(0, 40), new Vector2(hasLast ? 1000 : 780, 50));
@@ -123,7 +123,7 @@ namespace Lingmu.UI
             var id = f.id;
             var add = Button(b, "添柴：木材 −1，多烧 2 小时", Yellow, WoodDark, FsSub, () => ex.AddWood(id)); ((RectTransform)add.transform).Place(new Vector2(0.5f, 0), new Vector2(1, 0), new Vector2(-14, 40), new Vector2(420, 96));
             add.interactable = have > 0;
-            var sleep = Button(b, "在帐篷里睡到天亮", Grass, Color.white, FsBody, () => { var c = Camp.CanCampSleep(s, id); if (c.ok) { openPanel = null; poppedFor = null; modal.gameObject.SetActive(false); SetHud(true); session.ResumeFor("menu"); if (mover) mover.enabled = true; } ex.CampSleep(id); });
+            var sleep = Button(b, "在帐篷里睡到天亮", Grass, WoodDark, FsBody, () => { var c = Camp.CanCampSleep(s, id); if (c.ok) { openPanel = null; poppedFor = null; modal.gameObject.SetActive(false); SetHud(true); session.ResumeFor("menu"); if (mover) mover.enabled = true; } ex.CampSleep(id); });
             ((RectTransform)sleep.transform).Place(new Vector2(0.5f, 0), new Vector2(0, 0), new Vector2(14, 40), new Vector2(420, 96));
             sleep.interactable = tent && wood == 0;
         }
@@ -144,8 +144,8 @@ namespace Lingmu.UI
             {
                 var t = d.tasks[i];
                 int prog = Mathf.Max(0, Daily.Progress(s, t));
-                var row = Panel(b, "task", t.done ? Hex("eef3df") : Hex("f6efe0"), null, false).rectTransform.Place(new Vector2(0.5f, 1), new Vector2(0.5f, 1), new Vector2(0, -96 - i * 158), new Vector2(1140, 142));
-                var well = Panel(row, "well", Cream, FlatCircle, false).rectTransform.Place(new Vector2(0, 0.5f), new Vector2(0, 0.5f), new Vector2(20, 0), new Vector2(104, 104));
+                var row = Panel(b, "task", t.done ? Hex("eef5e4") : Color.white, SubCardSprite, false).rectTransform.Place(new Vector2(0.5f, 1), new Vector2(0.5f, 1), new Vector2(0, -96 - i * 158), new Vector2(1140, 142));
+                var well = Panel(row, "well", Color.white, Kit5("circle_cream") ?? FlatCircle, false).rectTransform.Place(new Vector2(0, 0.5f), new Vector2(0, 0.5f), new Vector2(20, 0), new Vector2(104, 104));
                 var ic = TaskIcon(t.stat);
                 var img = Rect("icon", well).Fill(14).gameObject.AddComponent<Image>(); img.sprite = ic.StartsWith("item_") ? Icon(ic) : Kit(ic); img.preserveAspect = true; img.raycastTarget = false;
                 var name = Label(row, t.text, FsBody, WoodDark, true, TextAlignmentOptions.Left); name.rectTransform.Place(new Vector2(0, 1), new Vector2(0, 1), new Vector2(148, -14), new Vector2(700, 50));
@@ -164,7 +164,7 @@ namespace Lingmu.UI
             }
             // all three: the bonus
             int done = d.tasks.Count(x => x.done);
-            var bonus = Panel(b, "bonus", d.bonus ? Hex("eef3df") : Picked, null, false).rectTransform.Place(new Vector2(0.5f, 0), new Vector2(0.5f, 0), new Vector2(0, 40), new Vector2(1140, 120));
+            var bonus = Panel(b, "bonus", d.bonus ? Hex("eef5e4") : Hex("fff7e0"), SubCardSprite, false).rectTransform.Place(new Vector2(0.5f, 0), new Vector2(0.5f, 0), new Vector2(0, 40), new Vector2(1140, 120));
             var bt = Label(bonus, d.bonus ? "今天的奖励都领完了，明天再来！" : $"额外奖励 · 完成 {done}/3", FsBody, WoodDark, true, TextAlignmentOptions.Left); bt.rectTransform.Place(new Vector2(0, 0.5f), new Vector2(0, 0.5f), new Vector2(30, 0), new Vector2(520, 56));
             for (int i = 0; i < 3; i++)
             {
@@ -200,7 +200,8 @@ namespace Lingmu.UI
             var b = NewBox($"第 {r.endedDay} 天的日记", new Vector2(1440, 840));
             var s = session.S;
             // a notebook: the left page is the day, the right page what happened
-            Panel(b, "spine", Hex("eadfca"), FlatSmall, false).rectTransform.Place(new Vector2(0.5f, 1), new Vector2(0.5f, 1), new Vector2(-80, -100), new Vector2(8, 560));
+            var spineArt = Kit5("deco_spine");
+            Panel(b, "spine", spineArt ? Color.white : Hex("eadfca"), spineArt ? spineArt : FlatSmall, false).rectTransform.Place(new Vector2(0.5f, 1), new Vector2(0.5f, 1), new Vector2(-80, -100), new Vector2(spineArt ? 28 : 8, 560));
             var day = Label(b, $"第 {r.endedDay} 天", FsTitle + 28, WoodDark, true); day.rectTransform.Place(new Vector2(0, 1), new Vector2(0.5f, 1), new Vector2(320, -110), new Vector2(520, 90));
             var sun = KitImage(b, "sun", 130); sun.rectTransform.Place(new Vector2(0, 1), new Vector2(0.5f, 1), new Vector2(320, -210), new Vector2(130, 130)); sun.rectTransform.localRotation = Quaternion.Euler(0, 0, -8);
             UiMotion.Bob(sun, 4, 0.6f);
@@ -243,7 +244,8 @@ namespace Lingmu.UI
             celebration = Rect("celebration", transform).Fill();
             var dimC = celebration.gameObject.AddComponent<Image>(); dimC.color = new Color(0.12f, 0.08f, 0.05f, 0.5f);
             var rays = Rect("rays", celebration).Place(new Vector2(0.5f, 0.56f), new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(900, 900)).gameObject.AddComponent<Image>();
-            rays.sprite = Rays; rays.color = new Color(1, 0.9f, 0.6f, 0.55f); rays.raycastTarget = false;
+            var sunArt = Kit5("deco_sunburst");
+            rays.sprite = sunArt ? sunArt : Rays; rays.color = sunArt ? new Color(1, 1, 1, 0.85f) : new Color(1, 0.9f, 0.6f, 0.55f); rays.raycastTarget = false;
             UiMotion.Add(rays, UiMotion.Kind.Spin, 10);
             var glow = Panel(celebration, "glow", new Color(1, 0.96f, 0.85f, 0.5f), FlatCircle, false).rectTransform.Place(new Vector2(0.5f, 0.56f), new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(460, 460));
             var pet = Rect("art", celebration).Place(new Vector2(0.5f, 0.56f), new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(440, 440)).gameObject.AddComponent<Image>();
@@ -254,10 +256,10 @@ namespace Lingmu.UI
                 var sp = KitImage(celebration, "sparkle", 64 - i * 10); sp.rectTransform.Place(new Vector2(0.5f, 0.56f), new Vector2(0.5f, 0.5f), new Vector2(new[] { -260f, 250f, 200f }[i], new[] { 140f, 180f, -150f }[i]), new Vector2(64 - i * 10, 64 - i * 10));
                 UiMotion.Bob(sp, 9, 1.2f, i * 0.4f);
             }
-            var plate = Panel(celebration, "title", Picked, null, false, true).rectTransform.Place(new Vector2(0.5f, 0.56f), new Vector2(0.5f, 0.5f), new Vector2(0, -290), new Vector2(560, 92));
+            var plate = Panel(celebration, "title", Color.white, Kit5("nameplate") ?? SubCardSprite, false, true).rectTransform.Place(new Vector2(0.5f, 0.56f), new Vector2(0.5f, 0.5f), new Vector2(0, -290), new Vector2(560, 92));
             Label(plate, title, FsTitle + 4, WoodDark, true).rectTransform.Fill();
             UiMotion.PopIn(plate);
-            var t = Label(celebration, line, FsBody, Cream, true); t.rectTransform.Place(new Vector2(0.5f, 0.56f), new Vector2(0.5f, 0.5f), new Vector2(0, -372), new Vector2(1000, 50));
+            var t = Label(celebration, line, FsBody, Cream, true); FineEdge(t); t.rectTransform.Place(new Vector2(0.5f, 0.56f), new Vector2(0.5f, 0.5f), new Vector2(0, -372), new Vector2(1000, 50));
             var ok = Button(celebration, "继续", Yellow, WoodDark, FsBody + 2, () => { if (celebration) Destroy(celebration.gameObject); });
             ((RectTransform)ok.transform).Place(new Vector2(0.5f, 0), new Vector2(0.5f, 0), new Vector2(0, 48), new Vector2(300, 96));
             GameAudio.Play("levelup", 0.9f);
