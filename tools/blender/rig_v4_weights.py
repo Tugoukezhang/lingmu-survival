@@ -70,7 +70,7 @@ def sample_transforms(arm, names, frames_per_clip):
     return np.asarray(poses, dtype=np.float32)
 
 
-def solve_palette(points, graph, weights, poses, both):
+def solve_palette(points, graph, weights, poses, both, *, fixed=None, goal=1.43, threshold=1.475):
     """Add tangent constraints at the worst pose of each overlong edge.
 
     Each linear program minimizes deviations from the anatomical weights. Keeping
@@ -90,7 +90,6 @@ def solve_palette(points, graph, weights, poses, both):
     a, b = graph.T
     bind = np.linalg.norm(points[a] - points[b], axis=1)
     history = []
-    goal = 1.43
     check = np.arange(len(graph))
     for iteration in range(33):
         vertices, links = np.unique(graph[check], return_inverse=True)
@@ -108,7 +107,7 @@ def solve_palette(points, graph, weights, poses, both):
             bigger = length > worst
             worst[bigger] = length[bigger]
             frame[bigger] = f
-        bad = np.flatnonzero(valid & (worst > 1.475 * reference))
+        bad = np.flatnonzero(valid & (worst > threshold * reference))
         if not len(bad) or iteration == 32:
             break
         ids = check[bad]
@@ -144,6 +143,9 @@ def solve_palette(points, graph, weights, poses, both):
         hi = support[verts].astype(float) - initial[verts]
         limits = np.vstack((np.column_stack((lo.ravel(), hi.ravel())),
                             np.tile((0, np.inf), (n + k + 1, 1))))
+        if fixed is not None:
+            # The last ring of a local solve also borders edges outside this graph.
+            limits[np.flatnonzero(np.repeat(fixed[verts], 4))] = (0, 0)
         costs = np.r_[np.zeros(n), np.ones(n), np.full(k, 100.0), 10000.0]
         sol = linprog(costs, A_ub=ub, b_ub=np.r_[bounds, np.zeros(2*n+k)], A_eq=eq,
                       b_eq=np.zeros(len(verts)), bounds=limits, method="highs")
@@ -185,7 +187,7 @@ def solve_strain(points, graph, weights, poses, both):
     return result
 
 
-def refine_weights(arm, names, co, edges, weights, both):
+def refine_weights(arm, names, co, edges, weights, both, *, seed_only=False):
     # Coincident FBX seam copies use the same weights. Only the weight graph is welded.
     points, copies = np.unique(co, axis=0, return_inverse=True)
     w = np.zeros((len(points), len(names)))
@@ -215,6 +217,8 @@ def refine_weights(arm, names, co, edges, weights, both):
     split = np.any((mobile[same[:, 0]] > 0) != (mobile[same[:, 1]] > 0), axis=1)
     repair = np.unique(pair_indices.reshape(-1, 2)[split])
     mobile[candidates[repair]] = before[repair]
+    if seed_only:
+        return mobile[copies]
     poses = sample_transforms(arm, names, 32)
     # Blender's bundled Python lacks SciPy. Transfer arrays in memory to the
     # local scientific Python used by the project review tools.

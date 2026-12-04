@@ -320,11 +320,24 @@ public class LingmuModelImport : AssetPostprocessor
         ti.anisoLevel = 8;
         ti.sRGBTexture = true;
         var android = ti.GetPlatformTextureSettings("Android");
-        android.overridden = true; android.maxTextureSize = 2048; android.format = TextureImporterFormat.ASTC_6x6;
+        // 12-04 (owner: "贴图都是糊的"): characters are seen up close (dialogue, pets, the hero all the time), so on phones they
+        // get ASTC 4x4 (8 bits/pixel, ~5 MB at 2048 with mips) instead of 6x6 (3.6 bits/pixel), which smeared faces and
+        // fabric; props and scenery stay 6x6
+        bool character = assetPath.StartsWith("Assets/Art/Characters/");
+        android.overridden = true; android.maxTextureSize = 2048; android.format = character ? TextureImporterFormat.ASTC_4x4 : TextureImporterFormat.ASTC_6x6;
         ti.SetPlatformTextureSettings(android);
         var web = ti.GetPlatformTextureSettings("WebGL");
         web.overridden = true; web.maxTextureSize = 2048;
         ti.SetPlatformTextureSettings(web);
+    }
+
+    // 12-04: run the texture rules again on every character texture (after changing them, or after new textures arrive)
+    //   Unity.exe -batchmode -projectPath unity -executeMethod LingmuModelImport.ReimportCharacterTextures -quit
+    public static void ReimportCharacterTextures()
+    {
+        var paths = AssetDatabase.FindAssets("t:Texture2D", new[] { "Assets/Art/Characters" }).Select(AssetDatabase.GUIDToAssetPath).ToList();
+        foreach (var p in paths) AssetDatabase.ImportAsset(p, ImportAssetOptions.ForceUpdate);
+        Debug.Log($"[Lingmu] reimported {paths.Count} character textures");
     }
 
     // Short clip names and looping, for every rigged character (run once after new models arrive; safe to repeat).
