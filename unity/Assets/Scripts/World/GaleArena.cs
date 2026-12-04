@@ -32,7 +32,7 @@ namespace Lingmu.World
         Transform aimRoot, powerRing;
         MeshFilter powerFill;
         Renderer powerRenderer;
-        LineRenderer band;
+        LineRenderer band, railGlow;
         readonly Dictionary<PetView, CalmUi> calmUis = new Dictionary<PetView, CalmUi>();
         readonly Dictionary<PetView, Transform> circleHints = new Dictionary<PetView, Transform>();
         float hintPulse;
@@ -359,9 +359,9 @@ namespace Lingmu.World
                 q.transform.localRotation = Quaternion.Euler(90, 0, 0); q.SetActive(false); dots.Add(r);
             }
             band = new GameObject("pull band").AddComponent<LineRenderer>(); band.transform.SetParent(aimRoot, false);
-            band.sharedMaterial = Solid; band.positionCount = 2; band.widthMultiplier = .07f; band.numCapVertices = 4;
+            band.sharedMaterial = Solid; band.widthMultiplier = .07f; band.numCapVertices = 4;
             band.shadowCastingMode = ShadowCastingMode.Off; band.receiveShadows = false; band.enabled = false;
-            band.startColor = new Color(1, .97f, .86f, .25f); band.endColor = new Color(1, .97f, .86f, .85f);
+            SetPullBand();
             powerRing = new GameObject("power ring").transform; powerRing.SetParent(aimRoot, false);
             powerRing.localRotation = Quaternion.Euler(90, 0, 0);
             powerFill = powerRing.gameObject.AddComponent<MeshFilter>();
@@ -400,9 +400,38 @@ namespace Lingmu.World
             PropFx.Tint(powerRenderer, Color.Lerp(new Color(1, .96f, .84f, .8f), new Color(1, .8f, .32f, .95f), power));
         }
 
+        void SetPullBand()
+        {
+            band.positionCount = 2; band.numCornerVertices = 0;
+            band.startColor = new Color(1, .97f, .86f, .25f); band.endColor = new Color(1, .97f, .86f, .85f);
+        }
+
+        // 12-05 (WP-2C): the pull band supplies the bright centre; one wider, translucent line softens its edges.
+        public void ShowRail(List<GV> path)
+        {
+            if (path.Count < 2) { HideAim(); return; }
+            if (!railGlow)
+            {
+                railGlow = Instantiate(band, aimRoot); railGlow.name = "rail glow";
+                railGlow.widthMultiplier = .24f; railGlow.numCornerVertices = 4;
+                railGlow.startColor = railGlow.endColor = new Color(.59f, .96f, 1, .42f);
+                railGlow.sortingOrder = band.sortingOrder - 1;
+            }
+            band.startColor = new Color(.85f, 1, .98f); band.endColor = new Color(1, .98f, .78f);
+            band.numCornerVertices = 4;
+            band.positionCount = railGlow.positionCount = path.Count;
+            for (int i = 0; i < path.Count; i++)
+            {
+                var at = W(path[i], .18f);
+                railGlow.SetPosition(i, at); band.SetPosition(i, at + Vector3.up * .01f);
+            }
+            band.enabled = railGlow.enabled = true;
+        }
+
         public void HideAim()
         {
             foreach (var d in dots) d.gameObject.SetActive(false);
+            if (railGlow && railGlow.enabled) { railGlow.enabled = false; SetPullBand(); }
             band.enabled = false; powerRing.gameObject.SetActive(false);
         }
 

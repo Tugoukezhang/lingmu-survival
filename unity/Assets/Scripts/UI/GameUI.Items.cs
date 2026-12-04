@@ -238,6 +238,13 @@ namespace Lingmu.UI
         {
             var def = GameData.Item(id);
             if (def.food != null) return ("使用", () => session.Eat(id), null);
+            // 12-05 (WP-3C): the bottle's note stays readable until the player puts it away.
+            if (id == "item_bottle") return ("打开", () => {
+                var bottle = Fishing.OpenBottle(session.S, IslandNotes.Bottles);
+                if (bottle.clover == 0) return;
+                session.Save(); session.AfterAction();
+                Ask("漂流瓶", $"{bottle.message}\n四叶草 +{bottle.clover}", "收好", () => Open("bag"), () => Open("bag"));
+            }, null);
             if (def.book != null) return ("去学技能", () => OpenParty("skills"), null);
             if (id == "item_fox_bell")
             {

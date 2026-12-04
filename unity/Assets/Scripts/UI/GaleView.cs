@@ -27,7 +27,7 @@ namespace Lingmu.UI
         readonly List<GaleArena.PetView> foeViews = new List<GaleArena.PetView>();
         readonly Dictionary<GaleOrb, Transform> orbViews = new Dictionary<GaleOrb, Transform>();
         int targetIdx;
-        string phase;                       // aim | moving | wild | circle | done
+        string phase;                       // aim | rail | moving | wild | circle | done
 
         // camera handed back when the battle ends
         Camera cam; OrbitCamera orbit; bool orbitWas; Vector3 camPos; Quaternion camRot;
@@ -36,13 +36,18 @@ namespace Lingmu.UI
         RectTransform hud, strokeLayer, foeCard, meCard, snackPanel;
         TextMeshProUGUI hint, foeName, meName, windText, calmText, vigorText, speedText, netText, foeSwitchText;
         Bar calmBar, vigorBar; Image windArrow, foeBadge, meBadge;
-        Button fleeBtn, letGoBtn, snackBtn, netBtn, speedBtn, quickBtn, foeSwitchBtn;
+        Button fleeBtn, letGoBtn, snackBtn, netBtn, speedBtn, quickBtn, foeSwitchBtn, railBtn;
+        TextMeshProUGUI railText;
+        Image railShade;
+        readonly Image[] bondPips = new Image[Gale.BondMax];
         readonly List<Image> strokeDots = new List<Image>();
 
         // input & options
         bool dragging; Vector2 anchor; GV aimDir; float aimPower; bool aimOk;
         GV previewWind; int previewTurn;
         readonly List<GV> stroke = new List<GV>();
+        readonly List<GV> railPath = new List<GV>();
+        bool railCapped, sawFullBond;
         bool usedWind, usedBank, usedOrb, sawOrb, usedCombo, fast;
         float Speed => fast ? 2f : 1f;
         WaitForSeconds Wait(float sec) => new WaitForSeconds(sec / Speed);
@@ -62,6 +67,8 @@ namespace Lingmu.UI
         {
             hud = root;
             strokeLayer = Rect("stroke", root).Fill();
+            railShade = Rect("rail shade", strokeLayer).Fill().gameObject.AddComponent<Image>();
+            railShade.color = new Color(.12f, .18f, .19f, .16f); railShade.raycastTarget = false;
             // the wild pet: top left
             foeCard = Panel(root, "foe card", Color.white, SubCardSprite, false, true).rectTransform; foeCard.TopL(28, 24, 470, 128);
             foeBadge = KitImage(foeCard, "el_normal", 40); foeBadge.TopL(18, 14, 40, 40);
@@ -81,6 +88,13 @@ namespace Lingmu.UI
             vigorBar = MakeBar(meCard, "vigor", Grass); vigorBar.root.LowL(86, 24, 220, 20);
             vigorBar.value.gameObject.SetActive(false);
             vigorText = Single(Label(meCard, "", FsMin, WoodDark, true, TextAlignmentOptions.Left)); vigorText.LowL(316, 12, 150, 48);
+            var bond = Panel(meCard, "bond", Cream, FlatSmall, false).rectTransform; bond.LowL(480, 10, 148, 46);
+            Single(Label(bond, "羁绊", FsMin, Muted, true)).LowL(8, 0, 66, 46);
+            for (int i = 0; i < bondPips.Length; i++)
+            {
+                bondPips[i] = Panel(bond, "pip", Rule, FlatCircle, false);
+                bondPips[i].LowL(78 + i * 22, 15, 16, 16);
+            }
             // the wind: top right
             var wind = Panel(root, "wind", Color.white, DarkGlass, false, true).rectTransform; wind.TopR(28, 24, 250, 92);
             // an arrow drawn from three bars (shaft and a two-stroke head), turned to where the wind blows on screen
@@ -103,6 +117,8 @@ namespace Lingmu.UI
             snackBtn = Button(root, "喂零食", Cream, WoodDark, FsSub, ToggleSnacks); snackBtn.LowR(198, 24, 174, TouchMin);
             netBtn = Button(root, "藤网", Grass, WoodDark, FsSub, UseVineNet); netBtn.LowR(386, 24, 166, TouchMin);
             netText = netBtn.GetComponentInChildren<TextMeshProUGUI>();
+            railBtn = Button(root, "风轨", Grass, WoodDark, FsSub, ToggleRail);
+            railText = railBtn.GetComponentInChildren<TextMeshProUGUI>();
             quickBtn = Button(root, "一键安抚", Yellow, WoodDark, FsSub, DoQuickCalm); quickBtn.LowR(28, 122, 200, TouchMin);
             snackPanel = Panel(root, "snack panel", Color.white, SubCardSprite, false, true).rectTransform;
             snackPanel.LowR(28, 122, 680, 110);
@@ -161,6 +177,7 @@ namespace Lingmu.UI
             meBadge.sprite = Kit(ElementBadge(pet.element)); meBadge.enabled = meBadge.sprite;
             float f = pet.hp / (float)Mathf.Max(1, pet.maxHp);
             SetBar(vigorBar, f, ""); vigorText.text = $"{pet.hp}/{pet.maxHp}"; vigorBar.fill.color = f > .5f ? Grass : f > .2f ? Orange : Red;
+            for (int i = 0; i < bondPips.Length; i++) bondPips[i].color = i < g.bond ? GrassDark : Rule;
             float s = g.field.wind.Len;
             windText.text = s < 2.5f ? "风：微风" : s < 3.0f ? "风：和风" : "风：大风";
             PointWindArrow();
@@ -175,6 +192,14 @@ namespace Lingmu.UI
             snackBtn.image.color = snackBtn.interactable ? Cream : CreamDark;
 
             int vines = Inventory.CountOf(g.b.inventory, "item_net_vine");
+            bool drawingRail = phase == "rail";
+            railShade.gameObject.SetActive(drawingRail);
+            railBtn.gameObject.SetActive(drawingRail || (aimPhase && g.bond == Gale.BondMax));
+            if (railBtn.gameObject.activeSelf)
+            {
+                railText.text = drawingRail ? "取消" : "风轨";
+                railBtn.LowR(vines > 0 ? 566 : 386, 24, 156, TouchMin);
+            }
             netBtn.gameObject.SetActive(aimPhase && vines > 0);
             if (netBtn.gameObject.activeSelf)
             {
@@ -202,7 +227,7 @@ namespace Lingmu.UI
             session = s; outcome = result; StopAllCoroutines();
             g = Gale.Create(b, Gale.Seed(b.foe.mons[0].uid, s.S.day));
             ClearOrbViews();
-            usedWind = usedBank = usedOrb = sawOrb = usedCombo = fast = false; dragging = aimOk = false; targetIdx = 0;
+            usedWind = usedBank = usedOrb = sawOrb = usedCombo = sawFullBond = fast = false; dragging = aimOk = false; targetIdx = 0;
             stroke.Clear(); ClearStroke();
             gameObject.SetActive(true); foreach (Transform part in hud) part.gameObject.SetActive(true);
             letGoBtn.gameObject.SetActive(false); snackPanel.gameObject.SetActive(false); fleeBtn.gameObject.SetActive(true);
@@ -270,6 +295,7 @@ namespace Lingmu.UI
         {
             if (phase == "done") return;
             phase = "done"; dragging = false; arena.HideAim();
+            railShade.gameObject.SetActive(false); railBtn.gameObject.SetActive(false);
             foreach (var fv in foeViews) arena.CircleHint(fv, false);
             ClearStroke();
             letGoBtn.gameObject.SetActive(false); fleeBtn.gameObject.SetActive(false);
@@ -400,6 +426,7 @@ namespace Lingmu.UI
                 if (phase is "aim" or "circle") GaleArena.Face(fv, g.team[Gale.NearestPet(g, foe.body.p)].p - foe.body.p);
             }
             if (phase == "aim") AimInput();
+            else if (phase == "rail") RailInput();
             else if (phase == "circle") CircleInput();
             if (phase is "aim" or "circle")
             {
@@ -437,10 +464,51 @@ namespace Lingmu.UI
         {
             Vector2 at = cam.WorldToScreenPoint(meView.holder.position);
             var to = at + screenDir.normalized * Screen.height * .12f;
+            return FieldPoint(to, out var p) ? (p - g.me.p).Norm : new GV(screenDir.x, screenDir.y).Norm;
+        }
+
+        bool FieldPoint(Vector2 screen, out GV point)
+        {
             var plane = new Plane(Vector3.up, arena.transform.position);
-            var ray = cam.ScreenPointToRay(to);
-            if (!plane.Raycast(ray, out var d)) return new GV(screenDir.x, screenDir.y).Norm;
-            return (arena.F(ray.GetPoint(d)) - g.me.p).Norm;
+            var ray = cam.ScreenPointToRay(screen);
+            if (plane.Raycast(ray, out var d)) { point = arena.F(ray.GetPoint(d)); return true; }
+            point = default; return false;
+        }
+
+        void ToggleRail()
+        {
+            if (g == null || g.b.over != null || (phase != "aim" && phase != "rail") || g.bond != Gale.BondMax) return;
+            phase = phase == "rail" ? "aim" : "rail";
+            dragging = aimOk = false; stroke.Clear(); arena.HideAim();
+            Say(phase == "rail" ? "从伙伴脚下开始画" : TipLine()); Refresh();
+        }
+
+        void RailInput()
+        {
+            var ptr = UnityEngine.InputSystem.Pointer.current; if (ptr == null) return;
+            var pos = ptr.position.ReadValue();
+            bool released = ptr.press.wasReleasedThisFrame || !ptr.press.isPressed;
+            if (!dragging && ptr.press.wasPressedThisFrame && !OverButton(pos))
+            {
+                if (!FieldPoint(pos, out var start) || !Gale.RailStart(g, start)) { Say("从伙伴脚下开始画"); return; }
+                dragging = true; railCapped = false; stroke.Clear(); stroke.Add(start);
+            }
+            if (!dragging) return;
+            if (!railCapped && FieldPoint(pos, out var p))
+            {
+                float dist = (p - stroke[stroke.Count - 1]).Len;
+                if (dist >= Gale.RailSpeed * Gale.Dt || (released && stroke.Count > 1 && dist > 0))
+                {
+                    stroke.Add(p); railCapped = Gale.TraceRail(g, stroke, railPath);
+                    arena.ShowRail(railPath);
+                }
+            }
+            if (!released) return;
+            dragging = false; arena.HideAim();
+            var shot = Gale.RideRail(g, stroke);
+            if (shot == null) { Say("从伙伴脚下开始画"); return; }
+            phase = "moving"; Refresh();
+            StartCoroutine(MyShot(shot));
         }
 
         // public so the tests can aim without a finger
@@ -465,6 +533,7 @@ namespace Lingmu.UI
             arena.HideAim(); aimOk = false; phase = "moving";
             var shot = Gale.Shoot(g, dir, power);
             if (shot == null) { phase = "aim"; return; }
+            railBtn.gameObject.SetActive(false);
             StartCoroutine(MyShot(shot));
         }
 
@@ -605,11 +674,12 @@ namespace Lingmu.UI
             if (mine)
             {
                 var top = other.holder.position + Vector3.up * (other.height + .1f);
+                float y = .72f;
+                if (h.rail) { FloatText.Show(top + Vector3.up * y, "风轨 ×1.5", Sky, 3.8f); y += .46f; }
                 if (h.calm > 0)
                 {
                     PropFx.Bits(top, "heart", new Color(1, .42f, .56f), new Color(1, .76f, .8f), 7 + h.calm / 8, .8f, -.03f, .13f, 1f, .12f);
                     FloatText.Show(top + Vector3.up * .25f, $"安心 +{h.calm}", new Color(1, .52f, .64f), 4.6f);
-                    float y = .72f;
                     if (h.combo)
                     {
                         FloatText.Show(hitter.holder.position + Vector3.up * (hitter.height + y), "连携 ×1.25", Yellow, 3.6f);
@@ -691,9 +761,11 @@ namespace Lingmu.UI
             if (Gale.AllCalm(g)) { BeginCircle(); yield break; }
             arena.SetWind(g.field.wind); PointWindArrow();
             yield return Wait(.25f);
-            Say(TipLine());
             phase = "aim";
             Refresh();
+            // 12-05 (WP-2C): wait for the button so the wild turn cannot overwrite the first full-gauge hint.
+            if (!sawFullBond && g.bond == Gale.BondMax) { sawFullBond = true; Say("羁绊满了！点「风轨」，用手指画出伙伴的路线"); }
+            else Say(TipLine());
         }
 
         string TipLine()
@@ -795,6 +867,7 @@ namespace Lingmu.UI
         IEnumerator NetClose(GaleArena.PetView fv, GaleFoe foe)
         {
             phase = "done"; dragging = false; letGoBtn.gameObject.SetActive(false); fleeBtn.gameObject.SetActive(false);
+            railBtn.gameObject.SetActive(false);
             snackBtn.gameObject.SetActive(false); netBtn.gameObject.SetActive(false); quickBtn.gameObject.SetActive(false);
             snackPanel.gameObject.SetActive(false);
             Say($"带{foe.mon.name}回家啦！"); GameAudio.Play("catch");

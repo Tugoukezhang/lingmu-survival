@@ -404,6 +404,28 @@
    "heal": 20,
    "desc": "萝卜和南瓜熬的浓汤。\n饱食 +40　生命 +20",
    "quip": "一碗下肚，浑身暖烘烘！"
+  },
+  "item_rod": {
+   "name": "钓竿",
+   "tag": "工具",
+   "tool": true,
+   "icon": "item_rod",
+   "price": null,
+   "desc": "带到家园码头或远征岛的水边。浮漂一动，点一下收竿。"
+  },
+  "item_bottle": {
+   "name": "漂流瓶",
+   "tag": "道具",
+   "icon": "item_bottle",
+   "price": 0,
+   "desc": "拔开软木塞，看看海风捎来了什么。"
+  },
+  "item_fish_gold": {
+   "name": "金鳞鱼",
+   "tag": "渔获",
+   "icon": "item_fish_gold",
+   "price": 60,
+   "desc": "鱼鳞在阳光下一闪一闪。"
   }
  }
 }

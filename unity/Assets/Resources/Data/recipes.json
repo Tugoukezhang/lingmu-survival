@@ -170,6 +170,17 @@
     "item_cloth": 6,
     "item_crystal": 2
    }
+  },
+  {
+   "id": "rod",
+   "out": "item_rod",
+   "n": 1,
+   "station": "anywhere",
+   "cost": {
+    "item_wood": 3,
+    "item_grass": 4,
+    "item_cloth": 1
+   }
   }
  ]
 }

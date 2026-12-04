@@ -855,4 +855,79 @@ public class RulesSystemsTests2
         c.Ok("偷袭标记写入共用对战状态", amb.ambush && Battle.Active(amb, "foe").species == "shark");
         c.Done();
     }
+
+    // 12-05 (WP-3C): a reload must preserve the catch limit and any gift that still needs a bag slot.
+    [Test] public void 钓鱼_天气_信箱()
+    {
+        var c = new Checks();
+        var s = New();
+        c.Ok("没带钓竿不能钓鱼", Fishing.Catch(s, "home", 1).item == null && Guide.Stat(s, "fish") == 0);
+        s.inventory = Checks.Inv(("item_wood", 3), ("item_grass", 4), ("item_cloth", 1));
+        c.Ok("木3草4布1做一根钓竿", Crafting.Craft(s, "rod").ok && GameData.Item("item_rod").tool);
+        c.Ok("咬钩等待在 1.2 至 3.5 秒内", Enumerable.Range(1, 128).All(i => Fishing.BiteDelay(s, i) is >= 1.2f and <= 3.5f));
+        foreach (string place in new[] { "home", "expedition" })
+        {
+            var seen = new HashSet<string>(); bool repeatable = true;
+            for (int i = 0; i < 128; i++)
+            {
+                var a = new GameState { seed = 27, day = 4, inventory = Checks.Inv(("item_rod", 1)) };
+                var b = new GameState { seed = 27, day = 4, inventory = Checks.Inv(("item_rod", 1)) };
+                var item = Fishing.Catch(a, place, i).item;
+                seen.Add(item); repeatable &= Fishing.Catch(b, place, i).item == item;
+            }
+            c.Ok(place + " 同种子、日期和竿次有相同渔获", repeatable);
+            c.Ok(place + " 只出三种渔获，三种都能钓到", seen.SetEquals(new[] { "item_fish", "item_bottle", "item_fish_gold" }));
+            c.Ok(place + " 每天各能钓八次", Enumerable.Range(1, 8).All(i => Fishing.Catch(s, place, i).item != null));
+            s = SaveCodec.Decode(SaveCodec.Encode(s)).state;
+            c.Eq(place + " 读档后第九次仍不能钓", Fishing.Catch(s, place, 9).error, "今天鱼都不上钩了");
+        }
+        c.Eq("只有入包的渔获计数", Guide.Stat(s, "fish"), 16);
+        s.day++;
+        c.Ok("新一天两边又能钓", Fishing.Catch(s, "home", 1).item != null && Fishing.Catch(s, "expedition", 1).item != null);
+        var full = New(); full.party.Clear();
+        full.inventory = GameData.Items.Keys.Where(id => id != "item_bigbag" && id != "item_rod" && id != "item_fish" && id != "item_bottle" && id != "item_fish_gold")
+            .Take(Inventory.BagSlots - 1).Select(id => new ItemStack(id, 1)).ToList();
+        full.inventory.Add(new ItemStack("item_rod", 1));
+        var bag = Checks.J(full.inventory);
+        c.Ok("背包满了不扣物品和渔获次数", Fishing.Catch(full, "home", 1).error == "背包满了" && Checks.J(full.inventory) == bag && Guide.Stat(full, "fish") == 0);
+
+        s.inventory = Checks.Inv(("item_bottle", 1)); int before = s.clover;
+        var copy = s.Clone();
+        var bottle = Fishing.OpenBottle(s, Array.Empty<string>());
+        c.Ok("开瓶拿到10至25片四叶草，瓶子消耗一次", bottle.clover >= 10 && bottle.clover <= 25 && s.clover == before + bottle.clover &&
+            Checks.Count(s.inventory, "item_bottle") == 0 && Fishing.OpenBottle(s).clover == 0);
+        var note = Fishing.OpenBottle(copy, new[] { "潮声捎来问候。" });
+        c.Ok("同一瓶的奖励可复现，缺少纸条时有回退文案", note.clover == bottle.clover && note.message == "潮声捎来问候。" &&
+            bottle.message == "瓶子里有张纸条：「愿你今天也被风温柔对待。」");
+        c.Ok("漂流瓶不能出货", !Farm.Shippable("item_bottle"));
+
+        c.Ok("头两天都是晴天", Weather.Of(s, 1) == "sunny" && Weather.Of(s, 2) == "sunny");
+        var days = Enumerable.Range(3, 512).Select(day => Weather.Of(s, day)).ToArray();
+        c.Ok("天气随种子和日期复现，约四分之一有雨", days.SequenceEqual(Enumerable.Range(3, 512).Select(day => Weather.Of(copy, day))) &&
+            days.Contains("cloudy") && days.Count(w => w == "rain") is > 85 and < 171);
+        s.day = 2 + Array.IndexOf(days, "rain");
+        var plots = Farm.Of(s).plots;
+        plots["0,0"] = new FarmPlot { tilled = true, crop = "carrot", days = 1 };
+        plots["1,0"] = new FarmPlot { tilled = true, crop = "carrot", days = GameData.Crops["carrot"].days };
+        plots["2,0"] = new FarmPlot { tilled = true };
+        int watered = Guide.Stat(s, "water");
+        var report = Settlement.Run(s); Weather.AfterSettlement(s, report);
+        c.Ok("新一天的雨只浇未熟作物，不算玩家浇水", plots["0,0"].watered && plots["0,0"].days == 1 && !plots["1,0"].watered &&
+            !plots["2,0"].watered && Guide.Stat(s, "water") == watered && report.lines.Contains("下雨了：田里的作物都喝饱了水"));
+
+        var letters = new[] { new Mailbox.Letter { from = "ali", text = "码头见！", gift = "item_fish_gold", n = 2, minDay = 1 },
+            new Mailbox.Letter { text = "还没到日子", minDay = 99 } };
+        var mailCopy = s.Clone(); var mail = Mailbox.Read(s, letters);
+        string tomorrow = Weather.Of(s, s.day + 1) switch { "rain" => "有雨", "cloudy" => "多云", _ => "晴" };
+        c.Ok("信里有明天的真实预报、当日可读的信和礼物", mail == Mailbox.Read(mailCopy, letters) && mail.StartsWith("明天：" + tomorrow) &&
+            mail.Contains("码头见！") && Checks.Count(s.inventory, "item_fish_gold") == 2);
+        c.Ok("同一天只收一次", Mailbox.Read(s, letters) == null && s.lastMailDay == s.day && Checks.Count(s.inventory, "item_fish_gold") == 2);
+        c.Ok("满包时礼物留到明天", Mailbox.Read(full, letters).Contains("明天再来") && Checks.Count(full.inventory, "item_fish_gold") == 0);
+        full = SaveCodec.Decode(SaveCodec.Encode(full)).state; full.day++; full.inventory.RemoveAt(0);
+        c.Ok("换日读档后能拆昨天的礼物", Mailbox.Read(full, Array.Empty<Mailbox.Letter>()).Contains("明天：") &&
+            Checks.Count(full.inventory, "item_fish_gold") == 2 && Mailbox.Read(full, letters) == null);
+        c.Eq("没有来信也能看预报", Mailbox.Read(New(), Array.Empty<Mailbox.Letter>()), "明天：晴");
+        c.Ok("钓鱼、雨水和信箱进度可正常存读", Valid(s) && Valid(full) && SaveCodec.Decode(SaveCodec.Encode(s)).state.lastMailDay == s.day);
+        c.Done();
+    }
 }

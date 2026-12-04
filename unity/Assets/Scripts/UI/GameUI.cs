@@ -379,14 +379,17 @@ namespace Lingmu.UI
         // docs/28 #1 (Luma Island ≈0.6 s): hold the button to keep chopping or mining, a swing every 0.66 s. The first
         // swing starts on touch-down; a swing that didn't happen (no tool, bag full) stops the repeat instead of nagging.
         const float RepeatGap = .66f;
-        HoldButton actionHold; bool holdPress; float nextRepeat;
+        HoldButton actionHold; bool holdPress, fishingPress; float nextRepeat;
         static bool Repeats(Spot s) => s != null && s.verb is "砍树" or "开路" or "敲石头" or "挖雾晶";
         void OnActionDown()
         {
+            // 12-05 (WP-3C): judge the tap on touch-down so a held finger cannot hook a later bite on release.
+            fishingPress = openPanel == null && actionBtn.interactable && spot?.kind == "fish";
+            if (fishingPress) { holdPress = false; DoAction(); return; }
             holdPress = openPanel == null && actionBtn.interactable && Repeats(spot);
             if (holdPress) { DoAction(); nextRepeat = Time.unscaledTime + RepeatGap; }
         }
-        void ClickAction() { if (holdPress) { holdPress = false; return; } DoAction(); }
+        void ClickAction() { if (holdPress || fishingPress) { holdPress = fishingPress = false; return; } DoAction(); }
         void UpdateHold()
         {
             if (!holdPress || !actionHold || !actionHold.Held || openPanel != null || Time.unscaledTime < nextRepeat) return;
@@ -420,8 +423,12 @@ namespace Lingmu.UI
         }
         void ShowSpot(string label)
         {
+            // 12-05 (WP-3C): the float is still visible on a phone when the cloud sea is below the camera.
+            bool afloat = spot?.verb == "收竿" && label == "等鱼咬钩";
             string iconKey = spot?.kind is "home" or "bridge" or "north" ? "act_build" : ActionIcon(spot?.verb ?? "");
-            var spIcon = Kit(iconKey) ?? Kit("quest_mark");
+            var spIcon = afloat ? FlatCircle : Kit(iconKey) ?? Kit("quest_mark");
+            spotIcon.color = afloat ? new Color(1, .40f, .22f) : Color.white;
+            spotIcon.rectTransform.anchoredPosition = afloat ? Vector2.up * (3 * Mathf.Sin(Time.unscaledTime * 6)) : Vector2.zero;
             spotIcon.sprite = spIcon; spotIcon.enabled = spIcon;
             if (spot?.kind is "home" or "bridge" && Kit("act_build") is Sprite br) { actionIcon.sprite = br; actionIcon.enabled = true; }
             if (label == shownSpot) return;

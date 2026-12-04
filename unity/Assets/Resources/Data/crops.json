@@ -49,6 +49,7 @@
   "pumpkin"
  ],
  "PRICES": {
+  "item_fish_gold": 60,
   "item_carrot": 25,
   "item_strawberry": 40,
   "item_sunflower": 45,

@@ -306,6 +306,7 @@ namespace Lingmu.Game
             if (!leaving && S.clock != litClock) ApplyLight();
         }
         int litClock = -1;
+        ParticleSystem rain;
         void OnPhase(string to)
         {
             ApplyLight(); bool away = S.player.area == "expedition";
@@ -332,14 +333,17 @@ namespace Lingmu.Game
             float d = (float)dark;
             if (indoor && d > 0) { tint = Color.Lerp(tint, new Color(1, .89f, .73f), .65f); d *= .4f; }
             float k = Mathf.Clamp01(d * 1.35f);
-            if (sun) { sun.color = sunColor * tint; sun.intensity = sunIntensity * Mathf.Lerp(1, .12f, k); }
+            bool raining = !indoor && (Area is HomeArea || Area is ExpeditionArea) && Weather.Of(S, S.day) == "rain";
+            IslandRain.Show(ref rain, raining);
+            float weatherLight = raining ? .86f : 1;
+            if (sun) { sun.color = sunColor * tint; sun.intensity = sunIntensity * Mathf.Lerp(1, .12f, k) * weatherLight; }
             if (sun && !indoor)
             {
                 float h = S.clock / 60f, dayT = Mathf.InverseLerp(6, 19, h); bool night = h < 5.5f || h > 19.5f;
                 float low = night ? 0 : Mathf.Pow(Mathf.Abs(dayT * 2 - 1), 1.5f);
                 sun.transform.rotation = Quaternion.Euler(Mathf.Lerp(sunEuler.x, 24, low), sunEuler.y + (night ? 0 : (dayT - .5f) * 70), sunEuler.z);
             }
-            var amb = Color.Lerp(tint, Color.white, .2f) * Mathf.Lerp(1, .38f, k);
+            var amb = Color.Lerp(tint, Color.white, .2f) * (Mathf.Lerp(1, .38f, k) * weatherLight);
             RenderSettings.ambientSkyColor = ambient * amb; RenderSettings.ambientEquatorColor = equator * amb;
             RenderSettings.ambientGroundColor = groundAmb * amb;
             RenderSettings.fogColor = Color.Lerp(fogColor * tint, new Color(.16f, .19f, .32f), k * .85f);
@@ -378,7 +382,8 @@ namespace Lingmu.Game
         void OnApplicationQuit() { if (Battle == null && !leaving) Save(); }
         public void PauseFor(string reason) => Clock.Pause(reason);
         public void ResumeFor(string reason) => Clock.Resume(reason);
-        public Spot CurrentSpot() => player && Area != null && Battle == null ? Area.CurrentSpot(player.position) : null;
+        FishingLine fishing;
+        public Spot CurrentSpot() => player && Area != null && Battle == null ? fishing?.Prompt ?? Area.CurrentSpot(player.position) : null;
 
         // 11-29 (docs/28, Luma Island comparison): the axe, pick and hoe used to land 1.1–1.2 s after the press, with the
         // reward showing before the hit. Each work clip now starts 0.40 s before its strike (strike at 1.45 / 1.6 / 2.55 s in
@@ -403,6 +408,7 @@ namespace Lingmu.Game
         public string Act(Spot s)
         {
             if (s == null || Area == null || leaving) return null;
+            if (s.kind == "fish" && player) { (fishing ??= new FishingLine(this)).Press(s); return null; }
             var area = Area;
             var view = area.ViewOf(s);
             string kind = World.Impact.KindOf(s.verb);
@@ -465,7 +471,11 @@ namespace Lingmu.Game
 
         public void EndDay(bool slept)
         {
-            var report = Settlement.Run(S, slept); Clock.Pause("report"); Area?.OnDayEnded();
+            var report = Settlement.Run(S, slept);
+            // 12-05 (WP-3C): rain waters the new day's crops after the shared overnight steps.
+            Weather.AfterSettlement(S, report);
+            Fishing.NewDay(S);
+            Clock.Pause("report"); Area?.OnDayEnded();
             if (slept && Area != null && Area.Id == "house") { var cosy = Comfort.AfterSleep(S); if (cosy != null) report.lines.Add(cosy); }   // WP-2B
             // Audit #09: place the hero before saving so background saves and dismissing the diary agree.
             if (player && Area != null) { var at = Standable(Area.ArrivePoint(S)); player.position = new Vector3(at.x, player.position.y, at.z); }

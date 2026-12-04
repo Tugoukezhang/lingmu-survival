@@ -1,8 +1,10 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using Lingmu.Player;
 using Lingmu.Rules;
 using Lingmu.World;
+using Newtonsoft.Json.Linq;
 using UnityEngine;
 
 namespace Lingmu.Game
@@ -16,6 +18,7 @@ namespace Lingmu.Game
         public string PickedSeed { get; set; }
         public IslandWalkMap walk;
         public HomeIslandLayout Layout { get; private set; }
+        Spot dockFishing;
         readonly List<Spot> spots = new List<Spot>();
         // 11-29 WP-2B: the trees and rocks round the island (placed by Editor/HomeIslandBuilder); kept out of MapSpots so
         // fifty trees don't crowd the map, and checked after the facilities so a tree never steals the tent's prompt
@@ -33,10 +36,31 @@ namespace Lingmu.Game
             Add("seeds", "买种子", "种子摊 · 买种子", L.SeedStand.x, L.SeedStand.y);
             Add("storage", "仓库", "仓库 · 点互动打开", L.Storage.x + .35f, L.Storage.y - .35f);
             Add("dock", "出发", "飞艇码头 · 坐飞艇去远征岛", L.DockTile.x, L.DockTile.y + .5f);
+            // 12-05 (WP-3C): the cloud sea lies below the pier, and the airship is moored on its east side.
+            var sea = FindAnyObjectByType<Backdrop>();
+            var water = HomeIslandLayout.TileToWorld(L.DockTile.x - 1.5f, L.DockTile.y + 1.65f);
+            water.y = sea ? sea.seaHeight : -.38f;
+            dockFishing = FishingLine.SpotAt(water);
             Add("door", "进屋", "小屋 · 进屋", L.CottageRect.x + L.CottageRect.w / 2f - .5f, L.CottageRect.y + L.CottageRect.h);
+            // 12-05 (WP-3C): the reserved tile beside the cottage steps leaves the doorway clear.
+            int mailX = L.CottageRect.x + L.CottageRect.w - 1, mailY = L.CottageRect.y + L.CottageRect.h;
+            Add("mail", "看信", "信箱 · 看信和明天的天气", mailX, mailY);
+            var mailbox = PropFx.Child(transform, "mailbox", Vector3.zero);
+            mailbox.position = HomeIslandLayout.TileToWorld(mailX, mailY);
+            PropFx.Piece(mailbox, "post", Vector3.up * .31f, new Vector3(.12f, .62f, .12f), new Color(.49f, .31f, .18f));
+            PropFx.Piece(mailbox, "box", Vector3.up * .72f, new Vector3(.49f, .32f, .38f), new Color(.77f, .47f, .27f));
+            PropFx.Piece(mailbox, "letter slot", new Vector3(0, .76f, -.194f), new Vector3(.32f, .035f, .014f), new Color(.31f, .19f, .13f));
+            SolidBody.Add(mailbox.gameObject, .22f);
             Add("bridge", "过桥", "吊桥 · 去风铃小镇（10 分钟）", L.BridgeTile.x, L.BridgeTile.y + .5f);
             Add("campfire", "制作", "营火 · 在这儿制作工具和食物", L.Campfire.x, L.Campfire.y);
             Add("expand", "扩建", "扩建用地 · 买下变成第二块农田", L.ExpandRect.x + L.ExpandRect.w / 2f - .5f, L.ExpandRect.y + L.ExpandRect.h);
+            // 12-05 (WP-3C): a dawn flight or faint brings its overnight report here before the HUD opens it.
+            if (GameSession.PendingReport != null)
+            {
+                Fishing.NewDay(S);
+                Weather.AfterSettlement(S, GameSession.PendingReport);
+                GameSession.Store.Save(S);
+            }
         }
         void Start()
         {
@@ -146,6 +170,14 @@ namespace Lingmu.Game
         public override Spot CurrentSpot(Vector3 p)
         {
             int tx = Mathf.FloorToInt(p.x / HomeIslandLayout.TileSize), ty = Mathf.FloorToInt(-p.z / HomeIslandLayout.TileSize);
+            var dock = Layout.DockTile;
+            if (tx == dock.x && ty == dock.y && Session.player)
+            {
+                var mover = Session.player.GetComponent<PlayerMover>();
+                var edge = HomeIslandLayout.TileToWorld(dock.x, dock.y);
+                if (p.z <= edge.z && mover && mover.Facing.z < -.45f)
+                    return dockFishing;
+            }
             if (IsPlot(tx, ty))
             {
                 var key = Farm.PlotKey(tx, ty); var plot = Farm.PlotOf(S, key);
@@ -220,6 +252,15 @@ namespace Lingmu.Game
                 case "storage": return "storage";
                 case "campfire": return "craft";
                 case "dock": return "dock";
+                case "mail":
+                    string mail = Mailbox.Read(S, IslandNotes.Letters);
+                    if (mail == null) { Session.Say("今天的信已经看过了"); break; }
+                    Session.Save();
+                    var ui = FindAnyObjectByType<UI.GameUI>();
+                    int split = mail.IndexOf('\n');
+                    if (ui && split >= 0) ui.Ask("信箱 · " + mail.Substring(0, split), mail.Substring(split + 1), "收好", null);
+                    else Session.Say(mail);
+                    break;
                 case "expand": return "expand";
                 case "door": Session.GoTo("house"); break;
                 case "bridge": Session.GoTo("town"); break;
@@ -301,6 +342,155 @@ namespace Lingmu.Game
                 }
                 default: g.Say("今天浇过水了，睡一觉它就会长"); return false;
             }
+        }
+    }
+
+    // 12-05 (WP-3C): a few drops in front of the camera cover the view at any zoom on either island.
+    static class IslandRain
+    {
+        public static void Show(ref ParticleSystem rain, bool raining)
+        {
+            if (raining && !rain)
+            {
+                var camera = Camera.main; if (!camera) return;
+                rain = PropFx.Emitter(camera.transform, "mist", 0);
+                rain.transform.localPosition = new Vector3(0, 2, 6);
+                var main = rain.main; main.maxParticles = 24; main.startLifetime = .9f; main.startSpeed = 0;
+                main.startSize = .042f; main.startColor = new Color(.76f, .87f, 1, .62f);
+                var shape = rain.shape; shape.enabled = true; shape.shapeType = ParticleSystemShapeType.Box; shape.scale = new Vector3(10, 3, 6);
+                var velocity = rain.velocityOverLifetime; velocity.enabled = true; velocity.space = ParticleSystemSimulationSpace.World;
+                velocity.x = .4f; velocity.y = -5f;
+                var emission = rain.emission; emission.enabled = true; emission.rateOverTime = 24;
+                var drops = rain.GetComponent<ParticleSystemRenderer>(); drops.renderMode = ParticleSystemRenderMode.Stretch; drops.velocityScale = .04f;
+            }
+            if (rain && rain.gameObject.activeSelf != raining)
+            {
+                rain.gameObject.SetActive(raining);
+                if (raining) rain.Play();
+            }
+        }
+    }
+
+    // 12-05 (WP-3C): optional writing stays outside the rules, so absent resources and old saves work on day one.
+    static class IslandNotes
+    {
+        static Mailbox.Letter[] letters;
+        static string[] bottles;
+        public static Mailbox.Letter[] Letters => letters ??= Read<Mailbox.Letter>("letters", "letters");
+        public static string[] Bottles => bottles ??= Read<string>("bottles", "messages");
+
+        static T[] Read<T>(string file, string key)
+        {
+            var asset = Resources.Load<TextAsset>("Data/" + file);
+            return asset && JObject.Parse(asset.text)[key] is JArray rows ? rows.ToObject<T[]>() : Array.Empty<T>();
+        }
+    }
+
+    // 12-05 (WP-3C): both shores share one float and one press window for the duration of a cast.
+    class FishingLine
+    {
+        readonly GameSession session;
+        readonly PlayerMover mover;
+        Transform rig, bobber, line;
+        Vector3 feet;
+        int day, attempt;
+        float splashAt, biteAt, reelUntil;
+        public Spot Prompt { get; private set; }
+
+        public FishingLine(GameSession session)
+        {
+            this.session = session;
+            mover = session.player.GetComponent<PlayerMover>();
+        }
+
+        public static Spot SpotAt(Vector3 water) => new Spot { kind = "fish", verb = "钓鱼", label = "钓鱼 · 看到叹号就收竿", pos = water };
+
+        bool StillHere => !session.Clock.Paused && session.Battle == null && day == session.S.day &&
+            (session.player.position - feet).sqrMagnitude < .36f;
+
+        public void Press(Spot spot)
+        {
+            var s = session.S;
+            if (Prompt != null)
+            {
+                string message = "鱼跑了";
+                if (StillHere && reelUntil > 0 && Time.unscaledTime < reelUntil)
+                {
+                    var catchResult = Fishing.Catch(s, session.Area.Id, attempt);
+                    message = catchResult.error;
+                    if (catchResult.item != null)
+                    {
+                        var shore = new Vector3(Prompt.pos.x, feet.y, Prompt.pos.z);
+                        var at = Vector3.MoveTowards(feet, shore, 1.4f);
+                        // 12-05 (WP-3C): a fallback sprite keeps the catch visible while its item art is missing.
+                        if (!UI.UiKit.Icon(catchResult.item))
+                        {
+                            var icon = catchResult.item == "item_bottle" ? UI.UiKit.Kit("quest_mark") : UI.UiKit.Icon("item_fish");
+                            if (icon) WorldDrop.Spawn(icon, at + Vector3.up * .5f, (feet + at) * .5f, session.player, 0, null);
+                        }
+                        session.Gained(catchResult.item, at, 1);
+                        session.Save(); session.AfterAction();
+                    }
+                }
+                Finish(); session.Say(message);
+                return;
+            }
+            // 12-05 (WP-3C): a late tap on the old reel prompt cannot start another cast.
+            if (spot.verb != "钓鱼" || session.Clock.Paused || session.Battle != null) return;
+            spot = session.Area.CurrentSpot(session.player.position);
+            if (spot?.kind != "fish") return;
+            string blocked = Fishing.Blocked(s, session.Area.Id);
+            if (blocked != null) { session.Say(blocked); return; }
+            day = s.day; attempt = ++s.fishingAttempts; feet = session.player.position;
+            splashAt = Time.unscaledTime + .24f;
+            float wait = Fishing.BiteDelay(s, attempt);
+            biteAt = splashAt + wait;
+            reelUntil = 0;
+            if (mover)
+            {
+                mover.FaceTowards(spot.pos, true);
+                mover.PlayAction("water", 0, .24f + wait + Fishing.ReelWindow, tool: "tool_net");
+            }
+            rig = PropFx.Child(session.transform, "fishing tackle", Vector3.zero);
+            bobber = PropFx.Piece(rig, "float", Vector3.zero, Vector3.one * .19f, new Color(1f, .40f, .22f), PrimitiveType.Sphere).transform;
+            line = PropFx.Piece(rig, "line", Vector3.zero, Vector3.one, PropFx.Cream).transform;
+            Prompt = new Spot { kind = "fish", verb = "收竿", label = "等鱼咬钩", pos = spot.pos };
+            session.StartCoroutine(Bob(Prompt));
+        }
+
+        System.Collections.IEnumerator Bob(Spot cast)
+        {
+            while (Prompt == cast)
+            {
+                float now = Time.unscaledTime;
+                if (!StillHere || (reelUntil > 0 && now >= reelUntil))
+                {
+                    Finish();
+                    if (!session.Clock.Paused && day == session.S.day) session.Say("鱼跑了");
+                    yield break;
+                }
+                if (reelUntil == 0 && now >= biteAt)
+                {
+                    cast.label = "!";
+                    reelUntil = now + Fishing.ReelWindow;
+                }
+                if (!mover || !mover.TryWorkingTip(out var tip)) tip = feet + Vector3.up * .9f;
+                float t = Mathf.Clamp01(1 + (now - splashAt) / .24f);
+                var surface = cast.pos + Vector3.up * (.075f + .035f * Mathf.Sin((now - splashAt) * 6) - (reelUntil > 0 ? .075f : 0));
+                bobber.position = Vector3.Lerp(tip, surface, t) + Vector3.up * (1.2f * t * (1 - t));
+                var span = bobber.position - tip;
+                line.position = (tip + bobber.position) * .5f;
+                if (span.sqrMagnitude > .00001f) line.rotation = Quaternion.LookRotation(span);
+                line.localScale = new Vector3(.016f, .016f, span.magnitude);
+                yield return null;
+            }
+        }
+
+        void Finish()
+        {
+            Prompt = null;
+            if (rig) { rig.gameObject.SetActive(false); UnityEngine.Object.Destroy(rig.gameObject); }
+            if (mover && mover.HeldTool == "tool_net") mover.PlayAction("Move", 0, .1f);
         }
     }
 }

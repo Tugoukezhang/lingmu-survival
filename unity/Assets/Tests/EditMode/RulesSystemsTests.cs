@@ -325,8 +325,8 @@ public class RulesSystemsTests
         c.Ok("配方的材料和产出都是已定义的物品", GameData.Recipes.All(r => GameData.Item(r.@out) != null && r.cost.Keys.All(id => GameData.Item(id) != null)));
         var costs = string.Join(";", GameData.Recipes.Where(r => !r.id.StartsWith("furn_")).Select(r => r.id + ":" + string.Join(",", r.cost.Select(kv => $"{kv.Key}={kv.Value}"))));
         c.Eq("配方数值与文档一致（石斧 木3石2、石镐 木3石3、火把 木2草2、营火 木4石4、草编网 草3木2、藤编网 布1草3雾晶1）", costs,
-            "axe:item_wood=3,item_stone=2;pickaxe:item_wood=3,item_stone=3;torch:item_wood=2,item_grass=2;campfire:item_wood=4,item_stone=4;net_grass:item_grass=3,item_wood=2;net_vine:item_cloth=1,item_grass=3,item_crystal=1;berry_roast:item_berry=3,item_wood=1;fish_roast:item_fish=1,item_wood=1;tent:item_cloth=4,item_wood=6;soup:item_carrot=2,item_pumpkin=1;bigbag:item_cloth=6,item_crystal=2");
-        c.Eq("只有斧、镐、锄头、水壶、帐篷、大背包算工具（倒下时保留），网是消耗品", string.Join(",", GameData.Items.Where(kv => kv.Value.tool).Select(kv => kv.Key).OrderBy(k => k, StringComparer.Ordinal)), "item_axe,item_bigbag,item_can,item_hoe,item_pickaxe,item_tent");
+            "axe:item_wood=3,item_stone=2;pickaxe:item_wood=3,item_stone=3;torch:item_wood=2,item_grass=2;campfire:item_wood=4,item_stone=4;net_grass:item_grass=3,item_wood=2;net_vine:item_cloth=1,item_grass=3,item_crystal=1;berry_roast:item_berry=3,item_wood=1;fish_roast:item_fish=1,item_wood=1;tent:item_cloth=4,item_wood=6;soup:item_carrot=2,item_pumpkin=1;bigbag:item_cloth=6,item_crystal=2;rod:item_wood=3,item_grass=4,item_cloth=1");
+        c.Eq("只有斧、镐、锄头、水壶、钓竿、帐篷、大背包算工具（倒下时保留），网是消耗品", string.Join(",", GameData.Items.Where(kv => kv.Value.tool).Select(kv => kv.Key).OrderBy(k => k, StringComparer.Ordinal)), "item_axe,item_bigbag,item_can,item_hoe,item_pickaxe,item_rod,item_tent");   // 12-05: + the fishing rod
 
         GameState Mk(List<ItemStack> inv) { var s = Checks.OnIsland(New(), 1); s.inventory = inv; return s; }
         var st = Mk(new List<ItemStack>());

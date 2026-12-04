@@ -443,6 +443,34 @@ public class HomeIslandPlayTests
 
     // 「乘风」 (docs/23 phase 1): the arena over the cloud sea, the aiming line, shots that calm the wild pet, the circle that
     // takes it home, the same summary card, and the camera and the island back as they were
+    // 12-05 (WP-3C): fishing at the home dock on a rainy day - cast, wait for the bite, reel in on the "!"
+    [UnityTest] public IEnumerator 家园_雨天钓鱼()
+    {
+        var st = SaveRules.NewGameState(starter: "fox");
+        st.day = Enumerable.Range(3, 80).First(d => Weather.Of(st, d) == "rain");
+        Inventory.AddItem(st.inventory, "item_rod", 1, 99);
+        GameSession.UseState(st);
+        yield return Load("HomeIsland");
+        var s = GameSession.I; var home = (HomeArea)s.Area;
+        // you fish from the pier's own tile, on its seaward half, facing the sea (HomeArea.CurrentSpot)
+        var dock = HomeIslandLayout.TileToWorld(home.Layout.DockTile.x, home.Layout.DockTile.y);
+        Stand(dock + new Vector3(0, 0, -.3f));
+        s.player.GetComponent<Lingmu.Player.PlayerMover>().FaceTowards(s.player.position + Vector3.back * 3, true);
+        yield return null;
+        var fish = s.CurrentSpot();
+        Assert.AreEqual("fish", fish?.kind, "站在码头上面朝大海：能钓鱼");
+        yield return new WaitForSeconds(.4f); Shot("rain_home");
+        int before = s.S.inventory.Sum(x => x.count);
+        s.Act(fish); yield return null;
+        Assert.AreEqual("收竿", s.CurrentSpot()?.verb, "甩竿后按钮变成收竿");
+        yield return new WaitForSeconds(.24f + Fishing.BiteDelay(s.S, s.S.fishingAttempts) + .15f);
+        Assert.AreEqual("!", s.CurrentSpot()?.label, "鱼咬钩了，出现叹号");
+        Shot("fish_bite");
+        s.Act(s.CurrentSpot()); yield return new WaitForSeconds(.5f); Shot("fish_catch");
+        yield return new WaitForSeconds(1.2f);
+        Assert.AreEqual(before + 1, s.S.inventory.Sum(x => x.count), "收竿钓到一样东西");
+    }
+
     // 12-04 (WP-2C): the whole party stands on the arena; a shot into a teammate sends it sliding (伙伴连携)
     [UnityTest] public IEnumerator 乘风_伙伴同场连携()
     {
@@ -473,6 +501,11 @@ public class HomeIslandPlayTests
         for (int i = 0; i < 40 && gale.Phase == "moving"; i++) yield return new WaitForSeconds(0.1f);
         Assert.AreNotEqual("moving", gale.Phase, "连携这一下放完了");
         Assert.Greater((mate.p - mateStart).Len, .2f, "队友被撞出去，滑开了");
+        // 12-05 (WP-2C): the 羁绊 pips next to the pet card (a pip fills only when the bumped partner then hits a wild pet,
+        // which this sideways test shot may or may not do - here the picture is for the layout)
+        yield return new WaitForSeconds(0.8f);
+        Assert.That(g.bond, Is.InRange(0, Gale.BondMax), "羁绊在 0–3 之间");
+        Shot("gale_team_bond");
     }
 
     [UnityTest] public IEnumerator 远征岛_乘风对战()

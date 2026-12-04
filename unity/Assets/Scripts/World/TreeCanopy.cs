@@ -131,7 +131,14 @@ namespace Lingmu.World
                     if (spec.key != "pine" && Vector3.Dot(d, outward) < 0 && R() < .5f) d = Vector3.Reflect(d, outward);
                     bool pine = spec.key == "pine";
                     bool inner = R() < (pine ? .3f : .18f);
-                    var p = c + d * k.r * (inner ? .3f + .3f * R() : pine ? .78f + .25f * R() : .62f + .3f * R());
+                    // 12-05 (WP-2D): tuck wide cards into the crown so they don't look detached up close.
+                    var p = c + d * k.r * (inner ? .3f + .3f * R() : pine ? .78f + .25f * R() : .55f + .25f * R());
+                    if (!pine)
+                    {
+                        var offset = p - crownCentre;
+                        float radius = offset.magnitude, limit = .92f * crownR;
+                        if (radius > limit) p = crownCentre + offset * (limit / radius);
+                    }
                     // the crown's normal: the clump's own, leaned towards the whole crown's (one soft mass)
                     var n0 = Vector3.Lerp(d, (p - crownCentre).normalized, .55f).normalized;
                     float open = Mathf.Clamp01((p - crownCentre).magnitude / Mathf.Max(.01f, crownR)) * (inner ? .4f : 1);

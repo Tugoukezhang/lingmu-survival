@@ -565,4 +565,135 @@ public class GaleTests
         c.Ok("野生宠物的落点与安心相同", a.Foe.body.p.Equals(b.Foe.body.p) && a.Foe.calm == b.Foe.calm);
         c.Done();
     }
+
+    [Test] public void 羁绊只算自己的连携或拾光_每次一格()
+    {
+        var c = new Checks(); var up = new GV(0, 1);
+        var g = New(); g.field = Empty(default);
+        var plain = Gale.Shoot(g, up, 1);
+        c.Ok("普通命中不加羁绊", plain.hits.Any(h => h.calm > 0) && g.bond == 0);
+        for (int i = 1; i <= 4; i++)
+        {
+            g.orbs.Add(new GaleOrb { p = g.me.p });
+            var lit = Gale.Shoot(g, up, .3f);
+            c.Ok($"第 {i} 次拾光，上限三格", lit.orbsTaken.Count > 0 && g.bond == System.Math.Min(i, 3));
+        }
+        var combo = ComboLane();
+        Gale.Preview(combo, up, 1); c.Eq("预览不加羁绊", combo.bond, 0);
+        c.Ok("只连携也加一格", Gale.Shoot(combo, up, 1).hits.Any(h => h.combo) && combo.bond == 1);
+        var both = ComboLane();
+        both.orbs.Add(new GaleOrb { p = both.me.p }); both.orbs.Add(new GaleOrb { p = both.me.p + up * .4f });
+        var shot = Gale.Shoot(both, up, 1);
+        c.Ok("同一发连携又捡两个光点，仍只加一格", shot.orbsTaken.Count == 2 && shot.hits.Any(h => h.combo) && both.bond == 1);
+        var mateOnly = ComboLane(); mateOnly.Foe.body.p = new GV(4, 0);
+        var pass = Gale.Shoot(mateOnly, up, 1);
+        c.Ok("只撞队友不算连携命中", pass.hits.Any(h => h.kind == "mate") && !pass.hits.Any(h => h.combo) && mateOnly.bond == 0);
+        var wild = ChargeLane(); wild.orbs.Add(new GaleOrb { p = wild.Foe.body.p });
+        Gale.WildActs(wild); c.Eq("野生回合不加羁绊", wild.bond, 0);
+        c.Done();
+    }
+
+    [Test] public void 风轨要满格且从脚下起笔_画错不消耗()
+    {
+        var c = new Checks(); var g = New(); var at = g.me.p; var end = new GV(0, 1);
+        g.bond = Gale.BondMax - 1;
+        c.Ok("未满不能出手", Gale.RideRail(g, new[] { at, end }) == null && g.bond == 2);
+        g.bond = Gale.BondMax; g.orbs.Add(new GaleOrb { p = at });
+        c.Ok("远处起笔无效", Gale.RideRail(g, new[] { at + new GV(1.21f, 0), at, end }) == null);
+        var near = at + new GV(1.2f, 0);
+        c.Ok("空笔、点一下或原地重复都无效", Gale.RideRail(g, null) == null && Gale.RideRail(g, new[] { at }) == null
+            && Gale.RideRail(g, new[] { near, near }) == null);
+        c.Ok("画错保留位置、光点、回合和羁绊", g.me.p.Equals(at) && g.orbs.Count == 1 && g.turn == 0 && g.bond == 3);
+        var valid = Gale.RideRail(g, new[] { near, end });
+        c.Ok("起笔在边界上也能从脚下出发", valid != null && valid.path[0].Equals(at));
+        c.Ok("用完不能再放", g.bond == 0 && g.turn == 1 && Gale.RideRail(g, new[] { g.me.p, at }) == null);
+        g.bond = 3; Gale.Flee(g);
+        c.Ok("对战结束不能出手", Gale.RideRail(g, new[] { g.me.p, at }) == null && g.bond == 3);
+        c.Done();
+    }
+
+    [Test] public void 风轨穿石拾光_每只野生宠物只结算一次()
+    {
+        var c = new Checks(); var pet = Checks.Pet("fox", "me", 7);
+        pet.skills = new List<string> { "blaze" };
+        var b = Battle.Create(new List<PetInstance> { pet }, new List<PetInstance> { Checks.Pet("acorn", "a", 5), Checks.Pet("fox", "b", 6) },
+            new List<ItemStack>(), Checks.Const(.5));
+        var g = Gale.Create(b, 7); g.bond = 3; g.field = Empty(new GV(0, 3)); g.me.p = new GV(0, -3);
+        g.foes[0].body.p = new GV(0, -.5f); g.foes[1].body.p = new GV(2, 1);
+        var starts = g.foes.Select(f => f.body.p).ToArray();
+        g.field.rocks.Add(new GaleRock { p = new GV(0, -1.8f), r = .55f });
+        g.orbs.Add(new GaleOrb { p = new GV(0, -2.4f) }); g.Pet.hp -= 8; int hp = g.Pet.hp;
+        var end = new GV(.8f, 1);
+        var shot = Gale.RideRail(g, new[] { g.me.p, new GV(0, 1), new GV(2.8f, 1), end });
+        c.Ok("越过石头按笔迹落地", shot.mine && (shot.end - end).Len < .0001f && !shot.hits.Any(h => h.kind == "rock"));
+        c.Ok("光点正常回复，出手后归零并过一回合", shot.orbsTaken.Count == 1 && g.orbs.Count == 0
+            && shot.orbsTaken[0].heal > 0 && g.Pet.hp == hp + shot.orbsTaken[0].heal && g.bond == 0 && g.turn == 1);
+        for (int i = 0; i < g.foes.Count; i++)
+        {
+            var hits = shot.hits.Where(h => h.kind == "body" && h.index == i).ToList(); var foe = g.foes[i];
+            c.Eq("折返也只撞一次", hits.Count, 1); if (hits.Count == 0) continue;
+            var h = hits[0]; var mult = Gale.SkillBonuses(g.Pet, foe.mon.element).calmMult;
+            int plain = Gale.CalmGain(9, 0, false, g.Pet.level, foe.mon.level, Gale.ElementFactor(g.Pet.element, foe.mon.element), mult);
+            int light = i == 0 ? Gale.OrbCalm : 0;
+            c.Ok("主宠按轨速撞开野生宠物", h.by == -1 && !h.combo && h.speed == 9 && !h.downwind && h.banks == 0 && (foe.body.p - starts[i]).Len > .05f);
+            c.Eq("先算属性技能和风轨倍率，再加拾光", h.calm, (int)System.Math.Round(plain * 1.5f) + light);
+            c.Eq("安心给对应目标", foe.calm, h.calm);
+        }
+        c.Done();
+    }
+
+    [Test] public void 风轨拐弯后沿当地的方向送出队友接力()
+    {
+        var c = new Checks(); var g = ComboLane(); g.bond = 3;
+        g.me.p = new GV(-2.4f, -2); g.team[1].p = new GV(0, .1f); g.Foe.body.p = new GV(0, 2.4f);
+        var firstStep = Gale.Simulate(g.field, g.team[1], new GaleBody[0], new GV(0, 8)).path[1];
+        var shot = Gale.RideRail(g, new[] { g.me.p, new GV(0, -2), new GV(0, -.6f) });
+        var launch = shot.hits.Single(h => h.kind == "mate" && h.index == 1 && h.by == -1);
+        int frame = (int)System.Math.Round(launch.t / Gale.Dt);
+        c.Near("转弯处的队友以每秒八米向上起步", (shot.partners[1][frame + 1] - firstStep).Len, 0, .0001f);
+        c.Ok("伙伴和野生宠物都逐步回放", shot.partners.All(p => p.Count == shot.path.Count) && shot.others.All(p => p.Count == shot.path.Count));
+        var hit = shot.hits.First(h => h.kind == "body"); var mate = g.b.me.mons[1]; var foe = g.Foe.mon;
+        int plain = Gale.CalmGain(hit.speed, hit.banks, hit.downwind, mate.level, foe.level,
+            Gale.ElementFactor(mate.element, foe.element), Gale.SkillBonuses(mate, foe.element).calmMult);
+        c.Ok("队友用自己的属性技能，按连携倍率结算", hit.by == 1 && hit.combo && hit.calm == (int)System.Math.Round(plain * Gale.ComboBonus));
+        c.Eq("绝招里的连携不返还羁绊", g.bond, 0);
+        c.Done();
+    }
+
+    [Test] public void 风轨按固定步长走满九米_在场边截断()
+    {
+        var c = new Checks(); var g = New(); g.bond = 3; g.me.p = new GV(0, -3); g.Foe.body.p = new GV(-4, 0);
+        var turn = new GV(0, 3);
+        var shot = Gale.RideRail(g, new[] { g.me.p, turn, new GV(3.5f, 3), new GV(2, -1) });
+        c.Near("九米用时一秒", shot.duration, 1, .0001f);
+        c.Near("沿折线累计，转弯后三米到头", (shot.end - new GV(3, 3)).Len, 0, .0001f);
+        c.Ok("稀疏手势也每一步向前九米每秒", shot.path.Skip(1).Select((p, i) => (p - shot.path[i]).Len)
+            .All(d => System.Math.Abs(d - 9 * Gale.Dt) < .0001f));
+        g.bond = 3; g.me.p = default;
+        var rim = Gale.RideRail(g, new[] { g.me.p, new GV(10, 0) });
+        c.Near("落点在石边内侧", rim.end.x, g.field.radius - g.me.r, .0001f);
+        c.Ok("整条风轨都在场内", rim.path.All(p => p.Len <= g.field.radius - g.me.r + .0001f));
+        g.bond = 3; g.me.p = rim.end - new GV(.000001f, 0);
+        c.Ok("贴着石边只往外画，没有可走的路线就保留羁绊", Gale.RideRail(g, new[] { g.me.p, new GV(10, 0) }) == null && g.bond == 3);
+        c.Done();
+    }
+
+    [Test] public void 风轨同种子逐步相同_满格也能照常弹射()
+    {
+        var c = new Checks();
+        foreach (bool rail in new[] { false, true })
+        {
+            var a = ComboLane(); var b = ComboLane(); a.bond = 3; b.bond = rail ? 3 : 0;
+            GaleShot Fire(GaleState g) => rail ? Gale.RideRail(g, new[] { g.me.p, new GV(0, 1), new GV(2, 1) }) : Gale.Shoot(g, new GV(0, 1), 1);
+            var shot = Fire(a); var twin = Fire(b);
+            c.Ok("出手逐步相同", shot.path.SequenceEqual(twin.path) && shot.partners.SelectMany(p => p).SequenceEqual(twin.partners.SelectMany(p => p))
+                && shot.others.SelectMany(p => p).SequenceEqual(twin.others.SelectMany(p => p)));
+            c.Ok("碰撞与安心相同", shot.hits.Select(h => (h.t, h.kind, h.by, h.index, h.at, h.speed, h.calm, h.combo))
+                .SequenceEqual(twin.hits.Select(h => (h.t, h.kind, h.by, h.index, h.at, h.speed, h.calm, h.combo))) && a.Foe.calm == b.Foe.calm);
+            var wild = Gale.WildActs(a)[0]; var other = Gale.WildActs(b)[0];
+            c.Ok("后续野生行动、风向与随机数相同", wild.act == other.act && wild.to.Equals(other.to) && a.field.wind.Equals(b.field.wind) && a.rng.Next() == b.rng.Next());
+            c.Eq("只有使用风轨才会花掉三格", a.bond, rail ? 0 : 3);
+        }
+        c.Done();
+    }
 }

@@ -1,7 +1,7 @@
 // Studio Ghibli / Kazuo Oga painterly tree & shrub shader:
 // - 3-band gouache canopy lighting: warm sunlit chartreuse top, rich meadow emerald midtone, cool viridian-sky shadow
 // - Subtle procedural painterly brush-dapple modulation so flat polygon leaves read as lush hand-painted leaf clusters
-// - Screen-center cone camera fade (0.42m..1.05m only near screen center) so framing edge trees stay 100% solid & crisp!
+// - 12-05 (WP-2D): thin wood in the hero's sightline so the hero stays visible and framing trees stay solid.
 Shader "Lingmu/Foliage"
 {
     Properties
@@ -34,15 +34,25 @@ Shader "Lingmu/Foliage"
             half _Wrap, _Translucency;
         CBUFFER_END
 
-        // Dissolve ONLY when directly between the camera and the screen center (hero), never turning side framing trees into mesh!
+        float _LingmuFocusDist;
+
+        // 12-05 (WP-2D): keep a hint of bark unless the trunk is right against the lens.
         void CameraFade(float3 ws, float4 positionCS)
         {
             float dist = distance(ws, _WorldSpaceCameraPos);
-            if (dist >= 1.25) return;
-            float2 suv = positionCS.xy / max(1.0, _ScreenParams.xy) - 0.5;
-            float centerMask = 1.0 - smoothstep(0.16, 0.34, length(suv));
-            float nearFade = saturate((dist - 0.45) / 0.75);
-            float a = lerp(1.0, nearFade, centerMask);
+            // the hero sightline fade needs the gameplay camera (title / previews: 0); the near-lens fade works for every camera
+            float before = _LingmuFocusDist > 0.1 ? saturate((_LingmuFocusDist - 0.4 - dist) / 1.2) : 0.0;
+            if (dist >= 1.25 && before <= 0.0) return;
+            float2 screenSize = GetScaledScreenParams().xy;
+            float2 deltaPx = positionCS.xy - 0.5 * screenSize;
+            float aim = 1.0 - smoothstep(0.12, 0.27, length(deltaPx) / screenSize.y);
+            float a = lerp(1.0, 0.15, aim * before);
+            if (dist < 1.25)
+            {
+                float centerMask = 1.0 - smoothstep(0.16, 0.34, length(deltaPx / screenSize));
+                float nearFade = saturate((dist - 0.45) / 0.75);
+                a = min(a, lerp(1.0, nearFade, centerMask));
+            }
             if (a >= 0.995) return;
             float n = frac(52.9829189 * frac(dot(positionCS.xy, float2(0.06711056, 0.00583715))));
             clip(a - n);

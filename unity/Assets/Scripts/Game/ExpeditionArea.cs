@@ -18,6 +18,7 @@ namespace Lingmu.Game
         public IslandWalkMap walk;
         public GameObject dockPrefab;
         IslandTerrain terrain;
+        Player.PlayerMover mover;
         GroundMist mist;
         Transform props;
         IslandThing[] chestPlacements;
@@ -54,7 +55,7 @@ namespace Lingmu.Game
             props = new GameObject("Props").transform;
             BuildProps(); RefreshBlocking();
             var grass = ground.AddComponent<GrassField>(); grass.seed = isl.seed; grass.flowersPerTile = .12f;
-            var mover = FindAnyObjectByType<Player.PlayerMover>(); if (mover) mover.map = walk;
+            mover = FindAnyObjectByType<Player.PlayerMover>(); if (mover) mover.map = walk;
             Session.Changed += RefreshWickSpace;
         }
         void OnDestroy() { if (Session) Session.Changed -= RefreshWickSpace; }
@@ -275,6 +276,9 @@ namespace Lingmu.Game
                 if (d < bd) { bd = d; kind = candidate; target = data; pos = at; }
             }
             var isl = Island;
+            // 12-05 (WP-3C): face the pond to fish at a busy bank, or turn back toward the chest, pet or airship.
+            var shore = ShoreSpot(p, out bool facingWater);
+            if (facingWater) return shore;
             Consider("airship", W(isl.airship.tx, isl.airship.ty), bias: .6f);
             var lb = S.expedition.lostBag;
             if (lb != null) Consider("lostbag", new Vector3((float)lb.x / 48, 0, -(float)lb.y / 48));
@@ -321,7 +325,7 @@ namespace Lingmu.Game
                     return new Spot { kind = "throw", verb = "扔网", label = label, data = near, pos = near.transform.position };
                 }
             }
-            if (res == null) return null;
+            if (res == null) return shore;
             var pv = Crafting.Preview(S, res.type);
             if (res.type != previewType || pv.gains != previewGains)
             {
@@ -331,6 +335,29 @@ namespace Lingmu.Game
                     $"{name} · " + string.Join("、", pv.gains.Select(kv => $"{GameData.Item(kv.Key).name} ×{kv.Value}"));
             }
             return new Spot { kind = "gather", verb = GatherVerb[res.type], key = res.id, data = res, pos = W(res.tx, res.ty), label = previewLabel };
+        }
+
+        static readonly Vector2Int[] Banks = { Vector2Int.right, Vector2Int.left, Vector2Int.up, Vector2Int.down };
+        readonly Spot shoreFishing = FishingLine.SpotAt(Vector3.zero);
+        Spot ShoreSpot(Vector3 p, out bool facingWater)
+        {
+            facingWater = false;
+            var tile = IslandWalkMap.TileAt(p);
+            if (!In(tile.x, tile.y) || !Island.walk[tile.y][tile.x] || Island.water[tile.y][tile.x]) return null;
+            var water = default(Vector3); float best = float.NegativeInfinity;
+            var facing = mover ? mover.Facing : Vector3.zero;
+            foreach (var step in Banks)
+            {
+                var next = tile + step;
+                if (!In(next.x, next.y) || !Island.water[next.y][next.x]) continue;
+                var at = W(next.x, next.y);
+                float score = Vector3.Dot(facing, (at - p).normalized);
+                if (score > best) { best = score; water = at; }
+            }
+            if (float.IsNegativeInfinity(best)) return null;
+            facingWater = best > .55f;
+            shoreFishing.pos = water + Vector3.down * .04f;
+            return shoreFishing;
         }
 
         public override Vector3? FindPlace(string place, Vector3 from)

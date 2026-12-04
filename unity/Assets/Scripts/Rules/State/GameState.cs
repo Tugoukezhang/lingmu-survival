@@ -104,6 +104,10 @@ namespace Lingmu.Rules
         public int version;
         public long createdAt, savedAt;
         public int seed, day = 1, clock = 6 * 60, clover = 120;
+        // 12-05 (WP-3C): the dock and all expedition shores have separate daily catch limits.
+        public int fishingDay, homeCatches, expeditionCatches, fishingAttempts, bottlesOpened;
+        public int lastMailDay;
+        public List<ItemStack> mailGifts;
         public PlayerState player = new PlayerState();
         public List<ItemStack> inventory = new List<ItemStack>();
         public List<ItemStack> storage;                                // home storage (pet work, overflow)
