@@ -32,6 +32,8 @@ namespace Lingmu.Rules
     }
 
     public class GaleRock { public GV p; public float r; }
+    public class GaleOrb { public GV p; }
+    public class GaleOrbTake { public float t; public GaleOrb orb; public int heal; }
 
     // something that moves on the arena floor: my pet or a wild pet
     public class GaleBody { public GV p, v; public float r, mass = 1; }
@@ -65,6 +67,7 @@ namespace Lingmu.Rules
         public bool bondSaved;                                 // affection >= 100 endured fatal charge at 1 HP
         public string skillNote;                               // passive skill triggered on hit
         public bool calmed;                                    // this touch filled the wild pet's calm
+        public int orb;                                        // 12-04 (WP-2C): replay labels the light's share separately.
     }
 
     public class GaleShot
@@ -73,6 +76,8 @@ namespace Lingmu.Rules
         public List<GV> path = new List<GV>();                // mover position every step
         public List<List<GV>> others = new List<List<GV>>();  // every other body, every step
         public List<GaleHit> hits = new List<GaleHit>();
+        public List<GaleOrbTake> orbsTaken = new List<GaleOrbTake>();
+        public List<GaleOrb> orbsMade = new List<GaleOrb>();
         public float duration;
         public GV end;
     }
@@ -83,6 +88,7 @@ namespace Lingmu.Rules
         public GaleField field;
         public GaleBody me;
         public List<GaleFoe> foes = new List<GaleFoe>();
+        public List<GaleOrb> orbs = new List<GaleOrb>();
         public int turn;                                       // my shots so far
         public int seed;
         public Mulberry32 rng;
@@ -118,6 +124,9 @@ namespace Lingmu.Rules
         public const float ChargeSpeed = 8.5f;
         public const float ChargeSoft = .6f;                   // a charge tires your pet less than a skill used to hurt it
         public const int ShyPatience = 7;                      // a shy pet that is still scared after this many of your shots runs off
+
+        public const int OrbMax = 2, OrbCalm = 10;
+        public const float OrbR = .32f, OrbHeal = .08f, OrbGap = .75f;
 
         public struct SnackResult { public bool ok, fav; public int calm; public string reason; }
 
@@ -323,12 +332,18 @@ namespace Lingmu.Rules
             var shot = Simulate(g.field, g.me, g.foes.Select(f => f.body).ToList(), LaunchVelocity(dir, power));
             shot.mine = true;
             var pet = g.Pet; bool healed = false;
+            TakeOrbs(g, shot, pet);
+            float spentThrough = -1;
             foreach (var h in shot.hits.Where(h => h.kind == "body"))
             {
                 var foe = g.foes[h.index]; if (foe.fled || foe.Calm) continue;
                 h.eff = ElementFactor(pet.element, foe.mon.element);
                 var (skillMult, healOnHit, _, skillNote) = SkillBonuses(pet, foe.mon.element);
-                h.calm = CalmGain(h.speed, h.banks, h.downwind, pet.level, foe.mon.level, h.eff, skillMult);
+                // 12-04 (WP-2C): only a qualifying bump spends the light since the last one.
+                foreach (var take in shot.orbsTaken)
+                    if (take.t > spentThrough && take.t <= h.t) h.orb += OrbCalm;
+                spentThrough = h.t;
+                h.calm = CalmGain(h.speed, h.banks, h.downwind, pet.level, foe.mon.level, h.eff, skillMult) + h.orb;
                 foe.calm = Math.Min(CalmMax, foe.calm + h.calm);
                 if (!healed && healOnHit > 0 && pet.hp < pet.maxHp)
                 {
@@ -339,11 +354,43 @@ namespace Lingmu.Rules
                 if (skillMult > 1.001f || h.heal > 0) h.skillNote = skillNote;
                 if (foe.Calm) { h.calmed = true; Reward(g, foe); }
             }
+            MakeOrbs(g, shot);
             g.me.p = shot.end;
             for (int i = 0; i < g.foes.Count; i++)
                 if (!g.foes[i].fled) g.foes[i].body.p = shot.others[i][shot.others[i].Count - 1];
             g.turn++;
             return shot;
+        }
+
+        // 12-04 (WP-2C): field order decides which pickup gets the last few missing HP.
+        static void TakeOrbs(GaleState g, GaleShot shot, Mon pet)
+        {
+            for (int k = 0; k < g.orbs.Count;)
+            {
+                var orb = g.orbs[k];
+                int i = shot.path.FindIndex(p => (p - orb.p).Len < PetR + OrbR);
+                if (i < 0) { k++; continue; }
+                int heal = Math.Max(0, Math.Min((int)Math.Round(pet.maxHp * OrbHeal), pet.maxHp - pet.hp));
+                pet.hp += heal;
+                shot.orbsTaken.Add(new GaleOrbTake { t = i * Dt, orb = orb, heal = heal });
+                g.orbs.RemoveAt(k);
+            }
+        }
+
+        // 12-04 (WP-2C): leave a target for later, not a free pickup under the resting pet.
+        static void MakeOrbs(GaleState g, GaleShot shot)
+        {
+            foreach (var h in shot.hits)
+            {
+                if (g.orbs.Count >= OrbMax) break;
+                if (h.kind != "rock") continue;
+                var rock = g.field.rocks[h.index];
+                var p = rock.p + h.normal * (rock.r + OrbGap);
+                if (p.Len > Radius - .7f) p = p.Norm * (Radius - .7f);
+                if ((p - shot.end).Len < PetR + OrbR + .1f || g.orbs.Any(o => (p - o.p).Len < .9f)) continue;
+                var orb = new GaleOrb { p = p };
+                g.orbs.Add(orb); shot.orbsMade.Add(orb);
+            }
         }
 
         // feed a snack in the arena: +25 calm (+45 if favourite), sets bait bonus for initial affection 20 on catch

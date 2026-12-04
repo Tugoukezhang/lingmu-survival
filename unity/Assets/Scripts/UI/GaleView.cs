@@ -24,6 +24,7 @@ namespace Lingmu.UI
         GaleState g; GaleArena arena;
         GaleArena.PetView meView;
         readonly List<GaleArena.PetView> foeViews = new List<GaleArena.PetView>();
+        readonly Dictionary<GaleOrb, Transform> orbViews = new Dictionary<GaleOrb, Transform>();
         int targetIdx;
         string phase;                       // aim | moving | wild | circle | done
 
@@ -41,7 +42,7 @@ namespace Lingmu.UI
         bool dragging; Vector2 anchor; GV aimDir; float aimPower; bool aimOk;
         GV previewWind; int previewTurn;
         readonly List<GV> stroke = new List<GV>();
-        bool usedWind, usedBank, fast;
+        bool usedWind, usedBank, usedOrb, sawOrb, fast;
         float Speed => fast ? 2f : 1f;
         WaitForSeconds Wait(float sec) => new WaitForSeconds(sec / Speed);
 
@@ -198,7 +199,8 @@ namespace Lingmu.UI
         {
             session = s; outcome = result; StopAllCoroutines();
             g = Gale.Create(b, Gale.Seed(b.foe.mons[0].uid, s.S.day));
-            usedWind = usedBank = fast = false; dragging = aimOk = false; targetIdx = 0;
+            ClearOrbViews();
+            usedWind = usedBank = usedOrb = sawOrb = fast = false; dragging = aimOk = false; targetIdx = 0;
             stroke.Clear(); ClearStroke();
             gameObject.SetActive(true); foreach (Transform part in hud) part.gameObject.SetActive(true);
             letGoBtn.gameObject.SetActive(false); snackPanel.gameObject.SetActive(false); fleeBtn.gameObject.SetActive(true);
@@ -245,7 +247,7 @@ namespace Lingmu.UI
         void Teardown()
         {
             if (g == null) return;
-            StopAllCoroutines();
+            StopAllCoroutines(); ClearOrbViews();
             if (arena) Destroy(arena.gameObject);
             arena = null; meView = null; foeViews.Clear(); WindField.Clear(); Backdrop.KeepClear = null;
             if (cam) cam.transform.SetPositionAndRotation(camPos, camRot);
@@ -452,13 +454,76 @@ namespace Lingmu.UI
             StartCoroutine(MyShot(shot));
         }
 
+        void ClearOrbViews()
+        {
+            foreach (var v in orbViews.Values) if (v) Destroy(v.gameObject);
+            orbViews.Clear();
+        }
+
+        // 12-04 (WP-2C): the rules already know the ending; reveal new light only after replay.
+        void SyncOrbs()
+        {
+            foreach (var orb in orbViews.Keys.ToArray()) if (!g.orbs.Contains(orb)) RemoveOrb(orb);
+            foreach (var orb in g.orbs)
+            {
+                if (orbViews.ContainsKey(orb)) continue;
+                var at = arena.W(orb.p, .55f);
+                var v = PropFx.Piece(arena.transform, "orb", arena.transform.InverseTransformPoint(at),
+                    Vector3.one * .3f, new Color(1, .93f, .62f), PrimitiveType.Sphere).transform;
+                orbViews.Add(orb, v);
+                PropFx.Bits(at, "star", PropFx.Gold, PropFx.Cream, 5, .7f, .1f, .08f, .6f);
+                StartCoroutine(FloatOrb(v));
+            }
+        }
+
+        IEnumerator FloatOrb(Transform v)
+        {
+            var rest = v.localPosition; var size = v.localScale; float star = 1;
+            for (float t = 0; v; t += Time.deltaTime)
+            {
+                v.localScale = size * Mathf.Clamp01(t / .25f);
+                v.localPosition = rest + Vector3.up * (.06f * Mathf.Sin(t * Mathf.PI * 4));
+                if (t >= star)
+                {
+                    PropFx.Bits(v.position, "star", PropFx.Gold, PropFx.Cream, 2, .4f, .08f, .06f, .5f);
+                    star = t + 1;
+                }
+                yield return null;
+            }
+        }
+
+        Vector3 RemoveOrb(GaleOrb orb)
+        {
+            var at = arena.W(orb.p, .55f);
+            if (orbViews.TryGetValue(orb, out var v))
+            {
+                orbViews.Remove(orb);
+                if (v) { at = v.position; Destroy(v.gameObject); }
+            }
+            return at;
+        }
+
+        void BurstOrb(GaleOrbTake take, GaleArena.PetView pet)
+        {
+            var at = RemoveOrb(take.orb); usedOrb = true;
+            PropFx.Bits(at, "star", PropFx.Gold, PropFx.Cream, 14, 1.2f, .2f, .1f, .8f, .12f);
+            GameAudio.Pickup();
+            if (take.heal > 0) FloatText.Show(pet.holder.position + Vector3.up * (pet.height + .3f), $"活力 +{take.heal}", Grass, 3.4f);
+        }
+
         // ---------- playing a shot back ----------
         IEnumerator MyShot(GaleShot shot)
         {
             GameAudio.Play("swish"); meView.squash = .3f;
             yield return Replay(shot, meView, foeViews.ToArray(), true);
+            SyncOrbs();
             FocusFirstActive();
             Refresh();
+            if (!sawOrb && orbViews.Count > 0)
+            {
+                sawOrb = true; Say("撞石头留下了光点：穿过它，下一下更安心，还能回点活力");
+                yield return new WaitForSeconds(1.6f);   // 12-04 (WP-2C): keep the first hint readable even at 2×.
+            }
             if (g.b.over != null) { End(); yield break; }
             if (Gale.AllCalm(g)) { BeginCircle(); yield break; }
             yield return WildTurn();
@@ -466,7 +531,13 @@ namespace Lingmu.UI
 
         IEnumerator Replay(GaleShot shot, GaleArena.PetView mover, GaleArena.PetView[] others, bool mine)
         {
-            float t = 0, hold = 0; int next = 0; int n = shot.path.Count;
+            float t = 0, hold = 0; int next = 0, nextTake = 0; int n = shot.path.Count;
+            // 12-04 (WP-2C): one fast frame can cross both a pickup and the bump it helps.
+            var takes = mine && shot.orbsTaken.Count > 0 ? shot.orbsTaken.OrderBy(o => o.t).ToArray() : Array.Empty<GaleOrbTake>();
+            void TakesThrough(float until)
+            {
+                while (nextTake < takes.Length && takes[nextTake].t <= until) BurstOrb(takes[nextTake++], mover);
+            }
             while (true)
             {
                 float dt = Time.deltaTime * Speed;
@@ -481,8 +552,13 @@ namespace Lingmu.UI
                     var ov = (shot.others[k][i] - shot.others[k][j]) * (1f / Mathf.Max(Gale.Dt, (i - j) * Gale.Dt));
                     arena.Move(others[k], shot.others[k][i], ov.Len, ov.Len > .3f ? -ov : new GV(0, 0));
                 }
-                while (next < shot.hits.Count && shot.hits[next].t <= t) { hold = Hit(shot.hits[next++], mover, others, mine); }
-                if (i >= n - 1) break;
+                while (next < shot.hits.Count && shot.hits[next].t <= t)
+                {
+                    var h = shot.hits[next++];
+                    TakesThrough(h.t); hold = Hit(h, mover, others, mine);
+                }
+                TakesThrough(t);
+                if (i >= n - 1 && nextTake == takes.Length) break;
                 yield return null;
             }
             GaleArena.Rest(mover); foreach (var o in others) if (o.holder.gameObject.activeSelf) GaleArena.Rest(o);
@@ -511,7 +587,8 @@ namespace Lingmu.UI
                     if (h.eff > 1.05f) { FloatText.Show(top + Vector3.up * y, $"克制 ×{Gale.SuperElementBonus:0.00}", Yellow, 3.6f); y += .46f; }
                     else if (h.eff < .95f) { FloatText.Show(top + Vector3.up * y, $"微弱 ×{Gale.WeakElementFactor:0.00}", new Color(.65f, .78f, .95f), 3.3f); y += .46f; }
                     if (h.banks > 0) { FloatText.Show(top + Vector3.up * y + Vector3.right * .7f, $"反弹 ×{1 + Gale.BankBonus * Mathf.Min(h.banks, Gale.BankCap):0.0}", new Color(1, .84f, .36f), 3.4f); y += .5f; usedBank = true; }
-                    if (h.downwind) { FloatText.Show(top + Vector3.up * y - Vector3.right * .7f, $"顺风 ×{Gale.DownwindBonus:0.0}", new Color(.55f, .82f, 1f), 3.4f); usedWind = true; }
+                    if (h.downwind) { FloatText.Show(top + Vector3.up * y - Vector3.right * .7f, $"顺风 ×{Gale.DownwindBonus:0.0}", new Color(.55f, .82f, 1f), 3.4f); y += .5f; usedWind = true; }
+                    if (h.orb > 0) FloatText.Show(top + Vector3.up * y, $"光点 +{h.orb}", Yellow, 3.4f);
                     if (h.heal > 0) FloatText.Show(mover.holder.position + Vector3.up * (mover.height + .3f), $"{h.skillNote} +{h.heal}", Grass, 3.4f);
                     GameAudio.Play(h.eff > 1.05f ? "hit_super" : "hit_weak", .82f); GameAudio.Play("happy", .55f);
                     GaleArena.Act(other, h.calmed ? "happy" : "hit");
@@ -591,6 +668,7 @@ namespace Lingmu.UI
             if (g.note == "restless") return $"{g.Foe.mon.name}有点想逃了，快让它安心";
             if (g.turn >= 1 && !usedWind) return "小窍门：顺着风弹（看草往哪边倒），安心涨得多";
             if (g.turn >= 2 && !usedBank) return "小窍门：先撞石头或石边再撞它，反弹越多安心越多";
+            if (g.orbs.Count > 0 && !usedOrb) return "小窍门：穿过石头边的光点，下一下更安心";
             if (g.Foe.temper == "bold" && g.Foe.calm < Gale.CalmFriendly) return $"好斗的{g.Foe.mon.name}会扑过来，小心活力";
             return "风向变了，看看草再弹";
         }

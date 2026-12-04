@@ -53,6 +53,71 @@ public class GaleTests
         c.Done();
     }
 
+    [Test] public void 光点_反弹留下_穿过回复并加安心()
+    {
+        var c = new Checks();
+        GaleState Bank()
+        {
+            var g = New(); g.field = Empty(new GV(0, 0));
+            g.me.p = new GV(-1.4f, 4.4f);
+            g.field.rocks.Add(new GaleRock { p = new GV(0, 4.4f), r = .6f });
+            return g;
+        }
+        var bank = Bank(); var across = new GV(1, 0);
+        var shot = Gale.Shoot(bank, across, .35f);
+        var rockHit = shot.hits.FirstOrDefault();
+        c.Eq("先撞到石头", rockHit?.kind, "rock");
+        c.Eq("一次反弹留一个光点", bank.orbs.Count, 1);
+        c.Ok("出手记下的就是场上的光点", shot.orbsMade.SequenceEqual(bank.orbs));
+        if (rockHit?.kind == "rock" && bank.orbs.Count == 1)
+        {
+            var rock = bank.field.rocks[rockHit.index]; var p = rock.p + rockHit.normal * (rock.r + Gale.OrbGap);
+            c.Ok("贴边反弹需要往里收一点", p.Len > Gale.Radius - .7f);
+            c.Near("光点沿法线落在石边以内", (bank.orbs[0].p - p.Norm * (Gale.Radius - .7f)).Len, 0, .0001f);
+        }
+        var twin = Bank(); Gale.Shoot(twin, across, .35f);
+        c.Ok("相同的出手留下相同的光点", bank.orbs.Select(o => o.p).SequenceEqual(twin.orbs.Select(o => o.p)));
+        var full = Bank();
+        full.orbs.Add(new GaleOrb { p = new GV(-1, -2) }); full.orbs.Add(new GaleOrb { p = new GV(1, -2) });
+        var capped = Gale.Shoot(full, across, .35f);
+        c.Eq("场上不超过光点上限", full.orbs.Count, Gale.OrbMax);
+        c.Eq("满场不再留新光点", capped.orbsMade.Count, 0);
+
+        // 12-04 (WP-2C): keep passive skill healing out of the comparison.
+        GaleState Lane()
+        {
+            var pet = Checks.Pet("fox", "me", 5); pet.skills = new List<string> { "tackle" };
+            var b = Battle.Create(new List<PetInstance> { pet }, new List<PetInstance> { Checks.Pet("acorn", "w", 5) },
+                new List<ItemStack>(), Checks.Const(.5));
+            var g = Gale.Create(b, 7); g.field = Empty(new GV(0, 0)); g.Pet.hp = g.Pet.maxHp / 2;
+            return g;
+        }
+        var lane = Lane(); var plain = Lane(); var forward = new GV(0, 1);
+        var orb = new GaleOrb { p = (lane.me.p + lane.Foe.body.p) * .5f }; lane.orbs.Add(orb);
+        int hp = lane.Pet.hp, heal = (int)System.Math.Round(lane.Pet.maxHp * Gale.OrbHeal);
+        var lit = Gale.Shoot(lane, forward, .8f); var unlit = Gale.Shoot(plain, forward, .8f);
+        var take = lit.orbsTaken.FirstOrDefault();
+        int i = lit.path.FindIndex(p => (p - orb.p).Len < Gale.PetR + Gale.OrbR);
+        c.Ok("只捡一次，场上拿走", lit.orbsTaken.Count == 1 && take?.orb == orb && lane.orbs.Count == 0);
+        // a float stored in the take vs the same product evaluated in the test can differ in the last bit
+        c.Ok("在第一次经过时捡到", i >= 0 && take != null && System.Math.Abs(take.t - i * Gale.Dt) < 1e-5f, $"i {i}, t {take?.t}");
+        c.Eq("光点记下回复量", take?.heal ?? -1, heal);
+        c.Eq("穿过光点回活力", lane.Pet.hp - hp, heal);
+        var bump = lit.hits.FirstOrDefault(h => h.kind == "body"); var bare = unlit.hits.FirstOrDefault(h => h.kind == "body");
+        c.Eq("下一撞用掉光点", bump?.orb ?? -1, Gale.OrbCalm);
+        c.Ok("这一撞刚好多一份安心", bump != null && bare != null && bump.calm == bare.calm + Gale.OrbCalm);
+        c.Eq("光点计入野生宠物的安心", lane.Foe.calm, plain.Foe.calm + Gale.OrbCalm);
+
+        var wild = New(foe: "fox"); wild.field = Empty(new GV(0, 0));
+        wild.Foe.body.p = new GV(0, -3); wild.me.p = new GV(0, 3);
+        wild.field.rocks.Add(new GaleRock { p = new GV(0, 0), r = .6f });
+        var waiting = new GaleOrb { p = wild.Foe.body.p }; wild.orbs.Add(waiting);
+        var charge = Gale.WildActs(wild)[0].shot;
+        c.Ok("野生宠物扑过光点撞石也不捡不留", charge != null && charge.hits.Any(h => h.kind == "rock") && charge.orbsTaken.Count == 0 && charge.orbsMade.Count == 0);
+        c.Ok("野生回合后光点还在原地", wild.orbs.Count == 1 && wild.orbs[0] == waiting && (waiting.p - new GV(0, -3)).Len2 == 0);
+        c.Done();
+    }
+
     [Test] public void 安心值_顺风与反弹加成()
     {
         var c = new Checks();
