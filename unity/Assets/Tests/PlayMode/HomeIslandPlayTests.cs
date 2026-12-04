@@ -145,6 +145,7 @@ public class HomeIslandPlayTests
         // 11-29 WP-2B: a tree round the home island takes three chops, gives 4 wood and leaves a stump
         {
             var hs = GameSession.I;
+            var backTo = hs.player.position;   // the pet line-up below frames its camera from the hero: come back after
             Inventory.AddItem(hs.S.inventory, "item_axe", 1, 99);
             Spot treeSpot = null;
             foreach (Transform t in GameObject.Find("Props").transform)
@@ -185,6 +186,7 @@ public class HomeIslandPlayTests
             yield return new WaitForSeconds(.9f);
             Assert.IsFalse(HomeWild.Standing(hs.S, treeSpot.key), "按住 1.5 秒：连砍 3 下，树倒了");
             Assert.AreEqual(woodHold + 4, Inventory.CountOf(hs.S.inventory, "item_wood"), "松手不会多砍一下");
+            Stand(backTo); yield return null;
         }
         cam.distance = 3.0f; cam.pitch = 0.16f;
         // the round-2 fox next to the hero

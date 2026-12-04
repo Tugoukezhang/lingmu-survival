@@ -7,15 +7,18 @@ Usage:
   blender -b --factory-startup -P tools/blender/resident_v3_rig.py -- <input_fbx> <output_fbx> <name>
 """
 import glob
+import filecmp
 import json
 import math
 import os
 import shutil
 import sys
+from pathlib import Path
 import numpy as np
 import bpy
 from mathutils import Matrix, Quaternion, Vector
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 FPS = 24.0
 HERO_FBX = r"C:/Users/1/Desktop/lingmu-survival/unity/Assets/Art/Characters/H01_hero/H01_hero.fbx"
 
@@ -278,7 +281,7 @@ def add_volume_helper_bones(arm):
     return [h[0] for h in helpers_spec]
 
 
-def reskin_resident(arm, m_obj, info, cfg):
+def _bind_for_clip_transfer(arm, m_obj, info, cfg):
     """Parameterized bone-driven reskin with smooth >=0.05H transitions, skirt/cape handling, and <=4 bones/vert."""
     me = m_obj.data
     co = info["co"]
@@ -784,6 +787,97 @@ def reskin_resident(arm, m_obj, info, cfg):
     print(f"RESKINNED {m_obj.name}: {n_verts} verts, max_bones/vert={int((W > 1e-4).sum(1).max())}", flush=True)
 
 
+def skirt_weights(weights, idx, info):
+    """Separate the hem from the legs by following mesh edges up from the soles."""
+    co, H = info["co"], info["H"]
+    x, y, z = co.T
+    ankle, knee, hip = info["ankle_z"], info["knee_z"], info["ul_z"]
+    cut = knee + 0.58 * (hip - knee)
+    below = z < cut
+    adj = [[] for _ in z]
+    for a, b in info["edges_arr"][below[info["edges_arr"]].all(axis=1)]:
+        adj[a].append(b)
+        adj[b].append(a)
+    leg = z < min(ankle, info["zmin"] + 0.10 * H)
+    stack = list(np.flatnonzero(leg))
+    while stack:
+        for n in adj[stack.pop()]:
+            if not leg[n]:
+                leg[n] = True
+                stack.append(n)
+    # A detached shoe or leg keeps its own joint chain all the way to its top.
+    detached = np.zeros(len(z), dtype=bool)
+    for comp in info["comps"][1:]:
+        if z[comp].min() < ankle and z[comp].max() < hip:
+            detached[comp] = True
+    waist = min(hip + 0.028 * H, info["hips_z"] + 0.015 * H)
+    cloth = (z < waist) & (~leg) & (~detached)
+    if not cloth.any():
+        return
+    hem = np.percentile(z[cloth], 2)
+    cos_angle = x / np.maximum(np.hypot(x, y - info["ul_y"]), 1e-8)
+    follow = 0.64 * (1.0 - soft_ramp(hem, waist, z))
+    left = follow * (0.5 + 0.28 * cos_angle)
+    # Where the legs meet the underside of a single joined skirt, fade into its lining.
+    mix = np.where(leg, smoothstep(cut - 0.065 * H, cut, z), 1.0)
+    mix *= (z < waist) & (~detached)
+    weights *= 1.0 - mix[:, None]
+    weights[:, idx["Hips"]] += mix * (1.0 - follow)
+    weights[:, idx["Left_UpperLeg"]] += mix * left
+    weights[:, idx["Right_UpperLeg"]] += mix * (follow - left)
+
+
+def reskin_resident(arm, m_obj, info, cfg):
+    """Refine the v3 bind after its mesh-dependent hip translations have been keyed."""
+    from mathutils.kdtree import KDTree
+    from rig_v4_weights import read_weights, refine_weights, write_weights
+    names = [b.name for b in arm.data.bones]
+    idx = {name: i for i, name in enumerate(names)}
+    weights = read_weights(m_obj, names)
+    co, H = info["co"], info["H"]
+    x, _, z = co.T
+    if cfg["has_skirt"]:
+        skirt_weights(weights, idx, info)
+    for side, suffix in (("Left_", ".L"), ("Right_", ".R")):
+        upper = idx[side + "UpperArm"]
+        shoulder = idx[side + "Shoulder"]
+        helper = idx["shoulder_vol" + suffix]
+        blend = 1.0 - smoothstep(info["ua_x"] + 0.035 * H, info["la_x"] + 0.025 * H, abs(x))
+        shared = 0.45 * weights[:, upper] * blend
+        weights[:, upper] -= shared
+        weights[:, helper] += 0.65 * shared
+        weights[:, shoulder] += 0.35 * shared
+        if cfg["has_cape"]:
+            # The poncho ends at the elbow. Hair already belongs to Head; the cuffs
+            # outside this band retain elbow, hand and finger motion.
+            cape = (1.0 - smoothstep(info["la_x"] - 0.02 * H, info["la_x"] + 0.035 * H, abs(x)))
+            cape *= 1.0 - smoothstep(info["ua_z"] + 0.012 * H, info["neck_z"] + 0.012 * H, z)
+            sources = [upper, helper, idx["elbow_vol" + suffix], idx[side + "LowerArm"]]
+            follow = weights[:, sources].sum(axis=1) * cape
+            weights[:, sources] *= 1.0 - cape[:, None]
+            weights[:, shoulder] += 0.50 * follow
+            weights[:, idx["Chest"]] += 0.32 * follow
+            weights[:, idx["Spine"]] += 0.18 * follow
+
+    # Small decorations can sit on separately modelled shoes or hair. Use the
+    # nearest substantial shell as their support, including detached body parts.
+    big = [c for c in info["comps"] if len(c) > 0.005 * len(co)]
+    body = np.concatenate(big)
+    tree = KDTree(len(body))
+    for i in body:
+        tree.insert(co[i], int(i))
+    tree.balance()
+    main = KDTree(len(big[0]))
+    for i in big[0]:
+        main.insert(co[i], i)
+    main.balance()
+    for comp in info["comps"][1:]:
+        if len(comp) <= 0.005 * len(co) and min(main.find(co[i])[2] for i in comp) > 0.04 * H:
+            weights[comp] = weights[[tree.find(co[i])[1] for i in comp]]
+    weights = refine_weights(arm, names, co, info["edges_arr"], weights, both=True)
+    write_weights(m_obj, names, weights)
+
+
 def measure_flatness_metrics(arm, m_obj, info, has_skirt):
     """Measure front-to-back depth / left-to-right width ratio across chest, waist, hip, and inner thigh."""
     co = info["co"]
@@ -1043,8 +1137,8 @@ def write_bone_curves(act, frame_nums, rot_dict, loc_dict=None, scale_dict=None)
                 add_curve(dp, idx, arr[:, idx])
 
 
-def transfer_and_bake_clips(arm, m_obj, helpers, info, cfg, src_rest_q, src_leg_len, clips):
-    """Transfer idle/happy/walk/run onto resident, soften granny's happy, bake volume helpers, strip drivers."""
+def transfer_clips(arm, m_obj, info, cfg, src_rest_q, src_leg_len, clips):
+    """Transfer the four hero clips and bake their original ground correction."""
     sc = bpy.context.scene
     dg = bpy.context.evaluated_depsgraph_get()
 
@@ -1220,6 +1314,12 @@ def transfer_and_bake_clips(arm, m_obj, helpers, info, cfg, src_rest_q, src_leg_
                 "stance_samples": len(dy_steps),
             }
 
+    return speeds
+
+
+def bake_volume_helpers(arm, helpers):
+    sc = bpy.context.scene
+    dg = bpy.context.evaluated_depsgraph_get()
     # Bake 8 volume helper bones into every frame of all 4 actions
     rest_rel = {
         h: (arm.data.bones[h].parent.matrix_local.inverted() @ arm.data.bones[h].matrix_local)
@@ -1260,7 +1360,6 @@ def transfer_and_bake_clips(arm, m_obj, helpers, info, cfg, src_rest_q, src_leg_
     if arm.animation_data and arm.animation_data.drivers:
         for d in list(arm.animation_data.drivers):
             arm.animation_data.drivers.remove(d)
-    return speeds
 
 
 def export_resident_fbx(arm, m_obj, input_fbx, output_fbx, res_name):
@@ -1301,6 +1400,66 @@ def export_resident_fbx(arm, m_obj, input_fbx, output_fbx, res_name):
     print(f"EXPORTED_RESIDENT: {output_fbx} (tex={tex_dest})", flush=True)
 
 
+def load_resident(path, animations):
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    bpy.ops.import_scene.fbx(filepath=str(path), use_image_search=True, use_anim=animations)
+    arm = next(o for o in bpy.data.objects if o.type == "ARMATURE")
+    mesh = max((o for o in bpy.data.objects if o.type == "MESH"), key=lambda o: len(o.data.vertices))
+    return arm, mesh
+
+
+def reskin_recorded_export(source, target, name, cfg):
+    """For the recorded Tripo inputs, keep every original animation curve verbatim."""
+    from rig_v4_fbx import skinned_fbx, write_skin
+    from rig_v4_weights import read_weights, write_weights
+    old = Path("D:/ClaudeTools/review/residents_v3") / name / (name + ".fbx")
+    record = old.with_name(name + "_rig_meta.json")
+    if not (old.is_file() and record.is_file()):
+        return False
+    meta = json.loads(record.read_text(encoding="utf-8"))
+    recorded_source = Path(meta["input_fbx"])
+    if recorded_source.resolve() != Path(source).resolve() and not (
+        recorded_source.is_file() and filecmp.cmp(source, recorded_source, shallow=False)
+    ):
+        return False
+
+    def corners(mesh):
+        return (np.array([p.loop_start for p in mesh.polygons]),
+                np.array([c.vertex_index for c in mesh.loops]),
+                np.array([c.uv[:] for c in mesh.uv_layers.active.data]))
+
+    arm, mesh = load_resident(old, True)
+    arm.animation_data.action = None
+    for pb in arm.pose.bones:
+        pb.matrix_basis = Matrix.Identity(4)
+    bpy.context.scene.frame_set(1)
+    info = measure_skeleton_and_body(arm, mesh)
+    original_corners = corners(mesh.data)
+    names = [b.name for b in arm.data.bones]
+    old_weights = read_weights(mesh, names)
+    reskin_resident(arm, mesh, info, cfg)
+    new_weights = read_weights(mesh, names)
+    output = Path(target).resolve()
+    fbx = skinned_fbx(old, output, names, old_weights, new_weights)
+
+    # The constructed bend tests need the live volume constraints on the original
+    # Tripo bind. Check the control-point order before transferring the new weights.
+    arm, mesh = load_resident(source, False)
+    add_volume_helper_bones(arm)
+    raw = measure_skeleton_and_body(arm, mesh)
+    if (set(names) != set(arm.data.bones.keys()) or raw["co"].shape != info["co"].shape
+        or not np.allclose(raw["co"], info["co"], rtol=0, atol=2e-6)
+        or not all(np.array_equal(a, b) for a, b in zip(original_corners, corners(mesh.data)))):
+        raise ValueError("The recorded FBX no longer matches the supplied Tripo bind")
+    write_weights(mesh, names, new_weights)
+    dump_test_npz(arm, mesh, str(output.with_name(name + "_deform_test.npz")))
+    write_skin(old, output, *fbx)
+    meta.update(input_fbx=source, output_fbx=target)
+    with open(output.with_name(name + "_rig_meta.json"), "w", encoding="utf-8") as f:
+        json.dump(meta, f, ensure_ascii=False, indent=2)
+    return True
+
+
 def main():
     argv = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
     if len(argv) < 3:
@@ -1309,13 +1468,12 @@ def main():
     cfg = RESIDENT_CFG.get(res_name, {"has_skirt": False, "has_cape": False, "gentle_happy": False, "game_height": 1.30})
     out_dir = os.path.dirname(output_fbx)
     os.makedirs(out_dir, exist_ok=True)
+    if reskin_recorded_export(input_fbx, output_fbx, res_name, cfg):
+        return
 
     src_rest_q, src_leg_len, clips = extract_hero_clips()
 
-    bpy.ops.wm.read_factory_settings(use_empty=True)
-    bpy.ops.import_scene.fbx(filepath=input_fbx, use_image_search=True, use_anim=False)
-    arm = next(o for o in bpy.data.objects if o.type == "ARMATURE")
-    m_obj = max((o for o in bpy.data.objects if o.type == "MESH"), key=lambda o: len(o.data.vertices))
+    arm, m_obj = load_resident(input_fbx, False)
     arm.name = "Armature"
     m_obj.name = res_name
     m_obj.data.name = res_name
@@ -1333,13 +1491,17 @@ def main():
 
     helpers = add_volume_helper_bones(arm)
     info = measure_skeleton_and_body(arm, m_obj)
+    # v3 computes root height from the posed mesh. Bake its original ground track
+    # before changing weights, so this pass cannot silently change the hero clips.
+    _bind_for_clip_transfer(arm, m_obj, info, cfg)
+    speeds = transfer_clips(arm, m_obj, info, cfg, src_rest_q, src_leg_len, clips)
     reskin_resident(arm, m_obj, info, cfg)
     flatness = measure_flatness_metrics(arm, m_obj, info, cfg["has_skirt"])
 
     test_npz = os.path.join(out_dir, f"{res_name}_deform_test.npz")
     dump_test_npz(arm, m_obj, test_npz)
 
-    speeds = transfer_and_bake_clips(arm, m_obj, helpers, info, cfg, src_rest_q, src_leg_len, clips)
+    bake_volume_helpers(arm, helpers)
     export_resident_fbx(arm, m_obj, input_fbx, output_fbx, res_name)
 
     meta = {
@@ -1366,4 +1528,5 @@ def main():
 
 
 if __name__ == "__main__":
+    sys.dont_write_bytecode = True
     main()
