@@ -370,20 +370,28 @@ namespace Lingmu.World
         }
 
         // path: predicted positions (Gale.Preview); cut: last index shown; power 0..1
-        public void ShowAim(PetView me, List<GV> path, int cut, float power, Vector3 pullWorld)
+        public void ShowAim(PetView me, List<GV> path, int cut, float power, Vector3 pullWorld, List<GV> partner = null, int bump = 0)
         {
-            float step = .3f, next = .55f, walked = 0; int used = 0;
-            for (int i = 1; i <= cut && used < dots.Count; i++)
+            int used = 0;
+            void Trail(List<GV> points, int start, int end, float limit, float alpha)
             {
-                walked += (path[i] - path[i - 1]).Len;
-                if (walked < next) continue;
-                next += step;
-                var r = dots[used++]; r.gameObject.SetActive(true);
-                r.transform.position = W(path[i], .06f);
-                float fade = 1 - (float)used / dots.Count * .55f;
-                r.transform.localScale = Vector3.one * (.16f * (.75f + .25f * fade));
-                PropFx.Tint(r, new Color(1, .98f, .9f, .92f * fade));
+                float next = .55f, walked = 0;
+                for (int i = start + 1; i <= end && used < dots.Count; i++)
+                {
+                    walked += (points[i] - points[i - 1]).Len;
+                    if (walked > limit) break;
+                    if (walked < next) continue;
+                    next += .3f;
+                    var r = dots[used++]; r.gameObject.SetActive(true);
+                    r.transform.position = W(points[i], .06f);
+                    float fade = 1 - (float)used / dots.Count * .55f;
+                    r.transform.localScale = Vector3.one * (.16f * (.75f + .25f * fade));
+                    PropFx.Tint(r, new Color(1, .98f, .9f, alpha * fade));
+                }
             }
+            Trail(path, 0, cut, float.PositiveInfinity, .92f);
+            // 12-04 (WP-2C): a short, fainter trail shares the existing mobile dot pool.
+            if (partner != null) Trail(partner, bump, partner.Count - 1, 1.5f, .45f);
             for (int i = used; i < dots.Count; i++) dots[i].gameObject.SetActive(false);
             band.enabled = true;
             var at = me.holder.position + Vector3.up * .25f; band.SetPosition(0, at); band.SetPosition(1, pullWorld + Vector3.up * .25f);

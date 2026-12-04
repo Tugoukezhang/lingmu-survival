@@ -22,7 +22,8 @@ namespace Lingmu.UI
     {
         GameSession session; BattleOutcomeView outcome;
         GaleState g; GaleArena arena;
-        GaleArena.PetView meView;
+        readonly List<GaleArena.PetView> teamViews = new List<GaleArena.PetView>();
+        GaleArena.PetView meView => teamViews[g.b.me.active];
         readonly List<GaleArena.PetView> foeViews = new List<GaleArena.PetView>();
         readonly Dictionary<GaleOrb, Transform> orbViews = new Dictionary<GaleOrb, Transform>();
         int targetIdx;
@@ -42,7 +43,7 @@ namespace Lingmu.UI
         bool dragging; Vector2 anchor; GV aimDir; float aimPower; bool aimOk;
         GV previewWind; int previewTurn;
         readonly List<GV> stroke = new List<GV>();
-        bool usedWind, usedBank, usedOrb, sawOrb, fast;
+        bool usedWind, usedBank, usedOrb, sawOrb, usedCombo, fast;
         float Speed => fast ? 2f : 1f;
         WaitForSeconds Wait(float sec) => new WaitForSeconds(sec / Speed);
 
@@ -66,7 +67,7 @@ namespace Lingmu.UI
             foeBadge = KitImage(foeCard, "el_normal", 40); foeBadge.TopL(18, 14, 40, 40);
             foeName = Single(Label(foeCard, "", FsBody, WoodDark, true, TextAlignmentOptions.Left)); foeName.TopL(68, 8, 310, 48);
             foeSwitchBtn = Button(foeCard, "1/2", CreamDark, WoodDark, FsMin, CycleTarget); foeSwitchBtn.TopR(12, 10, 84, 42);
-            foeSwitchText = foeSwitchBtn.GetComponentInChildren<TextMeshProUGUI>();
+            foeSwitchText = Single(foeSwitchBtn.GetComponentInChildren<TextMeshProUGUI>());
             foeSwitchBtn.gameObject.SetActive(false);
             KitImage(foeCard, "heart", 28).LowL(18, 20, 28, 28);
             calmBar = MakeBar(foeCard, "calm", Hex("f2a3b3")); calmBar.root.LowL(54, 24, 250, 20);
@@ -152,7 +153,8 @@ namespace Lingmu.UI
             foeName.text = $"{m.name}  <size=26>Lv.{m.level} · {(foe.temper == "bold" ? "好斗" : "胆小")}</size>";
             foeBadge.sprite = Kit(ElementBadge(m.element)); foeBadge.enabled = foeBadge.sprite;
             foeSwitchBtn.gameObject.SetActive(g.foes.Count(f => !f.fled) > 1);
-            if (foeSwitchBtn.gameObject.activeSelf) foeSwitchText.text = $"{targetIdx + 1}/{g.foes.Count} 切换";
+            // 12-04: "1/2 切换" wrapped onto two lines inside the 84 px chip; the arrow says "switch" on one line
+            if (foeSwitchBtn.gameObject.activeSelf) foeSwitchText.text = $"{targetIdx + 1}/{g.foes.Count} ›";
             SetBar(calmBar, foe.calm / (float)Gale.CalmMax, ""); calmText.text = $"安心 {foe.calm}";
             calmBar.fill.color = foe.Calm ? Yellow : Hex("f2a3b3");
             meName.text = $"{pet.name}  <size=26>Lv.{pet.level}</size>";
@@ -200,7 +202,7 @@ namespace Lingmu.UI
             session = s; outcome = result; StopAllCoroutines();
             g = Gale.Create(b, Gale.Seed(b.foe.mons[0].uid, s.S.day));
             ClearOrbViews();
-            usedWind = usedBank = usedOrb = sawOrb = fast = false; dragging = aimOk = false; targetIdx = 0;
+            usedWind = usedBank = usedOrb = sawOrb = usedCombo = fast = false; dragging = aimOk = false; targetIdx = 0;
             stroke.Clear(); ClearStroke();
             gameObject.SetActive(true); foreach (Transform part in hud) part.gameObject.SetActive(true);
             letGoBtn.gameObject.SetActive(false); snackPanel.gameObject.SetActive(false); fleeBtn.gameObject.SetActive(true);
@@ -209,7 +211,12 @@ namespace Lingmu.UI
             var origin = bd ? bd.centre + new Vector3(0, 1.5f, bd.islandRadius + 80) : (s.player ? s.player.position : Vector3.zero) + new Vector3(0, 1.5f, 140);
             arena = GaleArena.Build(origin, g);
             Backdrop.KeepClear = new Vector4(origin.x, origin.y, origin.z, 34);
-            meView = arena.Spawn(g.Pet.species, g.me.p, new GV(0, 1));
+            teamViews.Clear();
+            for (int i = 0; i < g.team.Count; i++)
+            {
+                var pet = g.team[i];
+                teamViews.Add(pet.r <= 0 ? null : arena.Spawn(b.me.mons[i].species, pet.p, pet == g.me ? new GV(0, 1) : g.Foe.body.p - pet.p));
+            }
             foeViews.Clear();
             foreach (var foe in g.foes) foeViews.Add(arena.Spawn(foe.mon.species, foe.body.p, g.me.p - foe.body.p));
             TakeCamera();
@@ -249,7 +256,7 @@ namespace Lingmu.UI
             if (g == null) return;
             StopAllCoroutines(); ClearOrbViews();
             if (arena) Destroy(arena.gameObject);
-            arena = null; meView = null; foeViews.Clear(); WindField.Clear(); Backdrop.KeepClear = null;
+            arena = null; teamViews.Clear(); foeViews.Clear(); WindField.Clear(); Backdrop.KeepClear = null;
             if (cam) cam.transform.SetPositionAndRotation(camPos, camRot);
             if (orbit) { orbit.enabled = orbitWas; orbit.Snap(); }
             ClearStroke(); g = null; phase = null;
@@ -297,7 +304,8 @@ namespace Lingmu.UI
                 if (!g.foes[i].fled)
                 {
                     arena.HideCalmRing(foeViews[i]);
-                    StartCoroutine(HopOff(foeViews[i], g.foes[i].body.p, (g.foes[i].body.p - g.me.p).Norm));
+                    var from = g.foes[i].body.p;
+                    StartCoroutine(HopOff(foeViews[i], from, (from - g.team[Gale.NearestPet(g, from)].p).Norm));
                 }
             End(1.1f);
         }
@@ -389,15 +397,19 @@ namespace Lingmu.UI
                 }
                 arena.CalmRing(fv, foe.calm);
                 arena.CircleHint(fv, phase == "circle" && foe.Calm);
-                if (phase is "aim" or "circle") GaleArena.Face(fv, g.me.p - foe.body.p);
+                if (phase is "aim" or "circle") GaleArena.Face(fv, g.team[Gale.NearestPet(g, foe.body.p)].p - foe.body.p);
             }
             if (phase == "aim") AimInput();
             else if (phase == "circle") CircleInput();
             if (phase is "aim" or "circle")
             {
-                GaleArena.Rest(meView);
                 var lookTarget = CurrentFoe()?.body.p ?? g.Foe.body.p;
-                GaleArena.Face(meView, phase == "aim" && dragging && aimOk ? aimDir : lookTarget - g.me.p);
+                for (int i = 0; i < teamViews.Count; i++)
+                {
+                    if (g.team[i].r <= 0) continue;
+                    GaleArena.Rest(teamViews[i]);
+                    GaleArena.Face(teamViews[i], i == g.b.me.active && phase == "aim" && dragging && aimOk ? aimDir : lookTarget - g.team[i].p);
+                }
             }
         }
 
@@ -442,7 +454,9 @@ namespace Lingmu.UI
                 previewTurn == g.turn && previewWind.x == wind.x && previewWind.y == wind.y) return;
             aimDir = dir; aimPower = power; aimOk = true; previewWind = wind; previewTurn = g.turn;
             var shot = Gale.Preview(g, aimDir, power);
-            arena.ShowAim(meView, shot.path, Gale.PreviewCut(shot), power, arena.W(g.me.p - aimDir * (.55f + power * 1.25f)));
+            var mate = shot.hits.Find(h => h.kind == "mate" && h.by == -1);
+            arena.ShowAim(meView, shot.path, Gale.PreviewCut(shot), power, arena.W(g.me.p - aimDir * (.55f + power * 1.25f)),
+                mate == null ? null : shot.partners[mate.index], mate == null ? 0 : Mathf.RoundToInt(mate.t / Gale.Dt));
         }
 
         public void Fire(GV dir, float power)
@@ -515,7 +529,7 @@ namespace Lingmu.UI
         IEnumerator MyShot(GaleShot shot)
         {
             GameAudio.Play("swish"); meView.squash = .3f;
-            yield return Replay(shot, meView, foeViews.ToArray(), true);
+            yield return Replay(shot, meView, foeViews, true);
             SyncOrbs();
             FocusFirstActive();
             Refresh();
@@ -529,7 +543,7 @@ namespace Lingmu.UI
             yield return WildTurn();
         }
 
-        IEnumerator Replay(GaleShot shot, GaleArena.PetView mover, GaleArena.PetView[] others, bool mine)
+        IEnumerator Replay(GaleShot shot, GaleArena.PetView mover, List<GaleArena.PetView> others, bool mine)
         {
             float t = 0, hold = 0; int next = 0, nextTake = 0; int n = shot.path.Count;
             // 12-04 (WP-2C): one fast frame can cross both a pickup and the bump it helps.
@@ -546,35 +560,47 @@ namespace Lingmu.UI
                 int i = Mathf.Min(n - 1, (int)(t / Gale.Dt)); int j = Mathf.Max(0, i - 2);
                 var v = (shot.path[i] - shot.path[j]) * (1f / Mathf.Max(Gale.Dt, (i - j) * Gale.Dt));
                 arena.Move(mover, shot.path[i], v.Len, v);
-                for (int k = 0; k < others.Length && k < shot.others.Count; k++)
+                void Slide(GaleArena.PetView pet, List<GV> path, bool partner)
                 {
-                    if (!others[k].holder.gameObject.activeSelf) continue;
-                    var ov = (shot.others[k][i] - shot.others[k][j]) * (1f / Mathf.Max(Gale.Dt, (i - j) * Gale.Dt));
-                    arena.Move(others[k], shot.others[k][i], ov.Len, ov.Len > .3f ? -ov : new GV(0, 0));
+                    if (pet == null || pet == mover || !pet.holder.gameObject.activeSelf) return;
+                    var ov = (path[i] - path[j]) * (1f / Mathf.Max(Gale.Dt, (i - j) * Gale.Dt));
+                    arena.Move(pet, path[i], ov.Len, partner ? ov : ov.Len > .3f ? -ov : new GV(0, 0));
                 }
+                for (int k = 0; k < others.Count; k++) Slide(others[k], shot.others[k], false);
+                for (int k = 0; k < shot.partners.Count; k++) Slide(teamViews[k], shot.partners[k], true);
                 while (next < shot.hits.Count && shot.hits[next].t <= t)
                 {
                     var h = shot.hits[next++];
                     TakesThrough(h.t); hold = Hit(h, mover, others, mine);
                 }
                 TakesThrough(t);
-                if (i >= n - 1 && nextTake == takes.Length) break;
+                if (i >= n - 1 && next == shot.hits.Count && nextTake == takes.Length) break;
                 yield return null;
             }
-            GaleArena.Rest(mover); foreach (var o in others) if (o.holder.gameObject.activeSelf) GaleArena.Rest(o);
+            GaleArena.Rest(mover); foreach (var o in others) if (o != null && o.holder.gameObject.activeSelf) GaleArena.Rest(o);
+            if (mine) foreach (var v in teamViews) if (v != null && v != mover && v.holder.gameObject.activeSelf) GaleArena.Rest(v);
         }
 
         // effects of one contact; returns a short hit-stop
-        float Hit(GaleHit h, GaleArena.PetView mover, GaleArena.PetView[] others, bool mine)
+        float Hit(GaleHit h, GaleArena.PetView mover, List<GaleArena.PetView> others, bool mine)
         {
-            mover.squash = .28f;
+            var hitter = h.by >= 0 ? teamViews[h.by] : mover;
+            hitter.squash = .28f;
+            if (h.kind == "mate")
+            {
+                var mate = teamViews[h.index]; mate.squash = .22f;
+                var at = mate.holder.position + Vector3.up * (mate.height + .2f);
+                FloatText.Show(at, "连携！", Yellow, 4.4f); GameAudio.Play("happy", .45f);   // 12-04: 3.2 was lost on the grass
+                PropFx.Bits(at, "star", PropFx.Gold, PropFx.Cream, 4, .65f, .1f, .08f, .6f);
+                return 0;
+            }
             if (h.kind != "body")
             {
                 Impact.Puff(arena.W(h.at, .28f), "stone", .12f); GameAudio.Play("hit_weak", .55f);
                 if (mine) usedBank = true;
                 return 0;
             }
-            var other = others[Mathf.Clamp(h.index, 0, others.Length - 1)];
+            var other = others[h.index];
             other.squash = .22f;
             if (mine)
             {
@@ -584,12 +610,17 @@ namespace Lingmu.UI
                     PropFx.Bits(top, "heart", new Color(1, .42f, .56f), new Color(1, .76f, .8f), 7 + h.calm / 8, .8f, -.03f, .13f, 1f, .12f);
                     FloatText.Show(top + Vector3.up * .25f, $"安心 +{h.calm}", new Color(1, .52f, .64f), 4.6f);
                     float y = .72f;
+                    if (h.combo)
+                    {
+                        FloatText.Show(hitter.holder.position + Vector3.up * (hitter.height + y), "连携 ×1.25", Yellow, 3.6f);
+                        usedCombo = true;
+                    }
                     if (h.eff > 1.05f) { FloatText.Show(top + Vector3.up * y, $"克制 ×{Gale.SuperElementBonus:0.00}", Yellow, 3.6f); y += .46f; }
                     else if (h.eff < .95f) { FloatText.Show(top + Vector3.up * y, $"微弱 ×{Gale.WeakElementFactor:0.00}", new Color(.65f, .78f, .95f), 3.3f); y += .46f; }
                     if (h.banks > 0) { FloatText.Show(top + Vector3.up * y + Vector3.right * .7f, $"反弹 ×{1 + Gale.BankBonus * Mathf.Min(h.banks, Gale.BankCap):0.0}", new Color(1, .84f, .36f), 3.4f); y += .5f; usedBank = true; }
                     if (h.downwind) { FloatText.Show(top + Vector3.up * y - Vector3.right * .7f, $"顺风 ×{Gale.DownwindBonus:0.0}", new Color(.55f, .82f, 1f), 3.4f); y += .5f; usedWind = true; }
                     if (h.orb > 0) FloatText.Show(top + Vector3.up * y, $"光点 +{h.orb}", Yellow, 3.4f);
-                    if (h.heal > 0) FloatText.Show(mover.holder.position + Vector3.up * (mover.height + .3f), $"{h.skillNote} +{h.heal}", Grass, 3.4f);
+                    if (h.heal > 0) FloatText.Show(hitter.holder.position + Vector3.up * (hitter.height + .3f), $"{h.skillNote} +{h.heal}", Grass, 3.4f);
                     GameAudio.Play(h.eff > 1.05f ? "hit_super" : "hit_weak", .82f); GameAudio.Play("happy", .55f);
                     GaleArena.Act(other, h.calmed ? "happy" : "hit");
                     if (h.calmed) { PropFx.Bits(top, "star", PropFx.Gold, PropFx.Cream, 16, 1.4f, .3f, .1f, .9f, .2f); GameAudio.Play("sparkle"); }
@@ -621,10 +652,11 @@ namespace Lingmu.UI
                 {
                     case "charge":
                         Say($"野生{a.foe.mon.name}扑过来了！");
-                        GaleArena.Face(fv, g.me.p - a.from, true); GaleArena.Act(fv, "attack");
+                        // 12-04 (WP-2C): a later charge may already have changed the active pet.
+                        GaleArena.Face(fv, a.shot.others[a.target][0] - a.from, true); GaleArena.Act(fv, "attack");
                         yield return Wait(.35f);
                         GaleArena.BackToMove(fv);
-                        yield return Replay(a.shot, fv, new[] { meView }, false);
+                        yield return Replay(a.shot, fv, teamViews, false);
                         break;
                     case "hop":
                         Say($"{a.foe.mon.name}有点害怕，跳开了");
@@ -633,7 +665,7 @@ namespace Lingmu.UI
                     case "run":
                         Say($"{a.foe.mon.name}吓跑了……下次悄悄靠近试试");
                         arena.HideCalmRing(fv);
-                        yield return HopOff(fv, a.from, (a.from - g.me.p).Norm);
+                        yield return HopOff(fv, a.from, (a.from - arena.F(teamViews[a.target].holder.position)).Norm);
                         break;
                     case "wait":
                         FloatText.Show(fv.holder.position + Vector3.up * (fv.height + .3f), "♪", new Color(1, .75f, .8f), 4f);
@@ -643,13 +675,14 @@ namespace Lingmu.UI
                         GaleArena.BackToMove(fv);
                         break;
                 }
-                if (a.swapped)
+                if (a.tired)
                 {
-                    Say($"伙伴玩累了，换{a.swapName}上场");
-                    Destroy(meView.holder.gameObject);
-                    meView = arena.Spawn(g.Pet.species, g.me.p, g.Foe.body.p - g.me.p);
-                    GameAudio.Play("send");
+                    var tired = teamViews[a.target];
+                    GaleArena.Act(tired, "faint");
+                    Say(a.swapped ? $"伙伴玩累了，接下来看{a.swapName}的" : $"{g.b.me.mons[a.target].name}玩累了，休息一下");
                     yield return Wait(.6f);
+                    tired.holder.gameObject.SetActive(false);
+                    if (a.swapped) GameAudio.Play("send");
                 }
             }
             FocusFirstActive();
@@ -665,6 +698,8 @@ namespace Lingmu.UI
 
         string TipLine()
         {
+            if (g.turn >= 2 && !usedCombo && g.team.Any(p => p != g.me && p.r > 0))
+                return "小窍门：撞一下队友，它会滑出去帮你撞野生宠物（连携 ×1.25）";
             if (g.note == "restless") return $"{g.Foe.mon.name}有点想逃了，快让它安心";
             if (g.turn >= 1 && !usedWind) return "小窍门：顺着风弹（看草往哪边倒），安心涨得多";
             if (g.turn >= 2 && !usedBank) return "小窍门：先撞石头或石边再撞它，反弹越多安心越多";

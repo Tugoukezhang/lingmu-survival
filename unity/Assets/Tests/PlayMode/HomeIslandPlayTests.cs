@@ -441,6 +441,38 @@ public class HomeIslandPlayTests
 
     // 「乘风」 (docs/23 phase 1): the arena over the cloud sea, the aiming line, shots that calm the wild pet, the circle that
     // takes it home, the same summary card, and the camera and the island back as they were
+    // 12-04 (WP-2C): the whole party stands on the arena; a shot into a teammate sends it sliding (伙伴连携)
+    [UnityTest] public IEnumerator 乘风_伙伴同场连携()
+    {
+        var st = SaveRules.NewGameState(starter: "fox");
+        st.day = 5;
+        foreach (var sp in new[] { "acorn", "pup" })
+        {
+            var pet = PetMath.CreateStarter(sp, 5, "pet-" + sp);
+            st.pets.Add(pet); st.party.Add(pet.uid);
+        }
+        Travel.Depart(st, "new");
+        GameSession.UseState(st);
+        yield return Load("Expedition");
+        var s = GameSession.I; var ex = (ExpeditionArea)s.Area;
+        foreach (var w in Object.FindObjectsByType<WildPet>(FindObjectsSortMode.None)) w.cooldown = Time.time + 999;
+        var wild = Object.FindObjectsByType<WildPet>(FindObjectsSortMode.None).OrderBy(w => w.level).ThenBy(w => w.transform.position.x).ThenBy(w => w.transform.position.z).First();
+        Assert.IsTrue(ex.Encounter(wild, false), "带三只伙伴遇到野生宠物");
+        yield return new WaitForSeconds(0.6f);
+        var gale = Object.FindAnyObjectByType<GaleView>();
+        var g = gale.State;
+        Assert.AreEqual(3, g.team.Count, "三只伙伴都在场上");
+        Assert.IsTrue(g.team.All(b => b.r > 0), "三只都站着");
+        Shot("gale_team");
+        var mate = g.team.First(b => b != g.me); var mateStart = mate.p;
+        gale.Aim(mate.p - g.me.p, .85f); yield return null; Shot("gale_team_aim");
+        gale.Fire(mate.p - g.me.p, .85f);
+        yield return new WaitForSeconds(0.45f); Shot("gale_team_combo");
+        for (int i = 0; i < 40 && gale.Phase == "moving"; i++) yield return new WaitForSeconds(0.1f);
+        Assert.AreNotEqual("moving", gale.Phase, "连携这一下放完了");
+        Assert.Greater((mate.p - mateStart).Len, .2f, "队友被撞出去，滑开了");
+    }
+
     [UnityTest] public IEnumerator 远征岛_乘风对战()
     {
         var st = SaveRules.NewGameState(starter: "fox");

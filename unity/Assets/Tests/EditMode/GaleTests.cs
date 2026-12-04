@@ -375,4 +375,194 @@ public class GaleTests
         c.Ok("好感 100 被扑致死时撑住 1 血", survived);
         c.Done();
     }
+
+    [Test] public void 单宠五回合逐步对照旧弹道与结算()
+    {
+        var c = new Checks(); var g = New(foe: "fox", seed: 11);
+        int Bits(float v) => System.BitConverter.SingleToInt32Bits(v);
+        (int, int) Point(GV p) => (Bits(p.x), Bits(p.y));
+        var rng = new Lingmu.Core.Mulberry32(11);
+        float angle = (float)(rng.Next() * System.Math.PI * 2);
+        var field = Empty(new GV(1, 0).Rotate(angle) * (Gale.WindMin + (float)rng.Next() * (Gale.WindMax - Gale.WindMin)));
+        rng.Next();
+        // 12-04 (WP-2C): the old seed accepted these four draws; use local trig for exact comparisons on each platform.
+        for (int i = 0; i <= 46; i++)
+        {
+            float r = .42f + (float)rng.Next() * .3f;
+            float a = (float)(rng.Next() * System.Math.PI * 2), d = (float)System.Math.Sqrt(rng.Next()) * (Gale.Radius - r - 1f);
+            if (i is 3 or 7 or 8 or 46) field.rocks.Add(new GaleRock { p = new GV(0, d).Rotate(a), r = r });
+        }
+        c.Ok("旧种子的风和每块石头完全相同", Point(field.wind) == Point(g.field.wind)
+            && field.rocks.Select(r => (Point(r.p), Bits(r.r))).SequenceEqual(g.field.rocks.Select(r => (Point(r.p), Bits(r.r)))));
+        var me = new GaleBody { p = new GV(0, -Gale.Radius * .58f), r = Gale.PetR };
+        var foe = new GaleBody { p = new GV(0, Gale.Radius * .34f), r = Gale.FoeR, mass = Gale.FoeMass };
+        var dirs = new[] { new GV(0, 1), new GV(1, 0), new GV(-1, 1), new GV(0, -1), new GV(1, 1) };
+        int[] calm = { 27, 27, 71, 71, 71 };
+        void SameShot(GaleShot live, GaleShot old)
+        {
+            c.Ok("主线和被撞者的每一步完全相同", live.path.Select(Point).SequenceEqual(old.path.Select(Point))
+                && live.others[0].Select(Point).SequenceEqual(old.others[0].Select(Point)));
+            c.Ok("每次碰撞的顺序、位置与力度完全相同",
+                live.hits.Select(h => (h.kind, h.index, Bits(h.t), Point(h.at), Point(h.normal), Bits(h.speed), h.banks, h.downwind))
+                    .SequenceEqual(old.hits.Select(h => (h.kind, h.index, Bits(h.t), Point(h.at), Point(h.normal), Bits(h.speed), h.banks, h.downwind))));
+        }
+        for (int i = 0; i < dirs.Length; i++)
+        {
+            var old = Gale.Simulate(field, me, new[] { foe }, Gale.LaunchVelocity(dirs[i], .8f));
+            SameShot(Gale.Shoot(g, dirs[i], .8f), old);
+            me.p = old.end; foe.p = old.others[0].Last();
+            var act = Gale.WildActs(g)[0];
+            if (i < 2)
+            {
+                var aim = (me.p - foe.p).Rotate(((float)rng.Next() - .5f) * .18f);
+                var charge = Gale.Simulate(field, foe, new[] { me }, aim.Norm * Gale.ChargeSpeed, 2.2f);
+                c.Eq("旧回合会扑过来", act.act, "charge");
+                if (act.shot != null) SameShot(act.shot, charge);
+                foe.p = charge.end; me.p = charge.others[0].Last();
+            }
+            else c.Eq("安心后会等一等", act.act, "wait");
+            float a = ((float)rng.Next() - .5f) * 2 * Gale.WindTurn;
+            float speed = field.wind.Len + ((float)rng.Next() - .5f) * .8f;
+            field.wind = field.wind.Norm.Rotate(a) * System.Math.Max(Gale.WindMin, System.Math.Min(Gale.WindMax, speed));
+            c.Ok($"第 {i + 1} 回合的位置和风完全相同", Point(me.p) == Point(g.me.p) && Point(foe.p) == Point(g.Foe.body.p) && Point(field.wind) == Point(g.field.wind));
+            c.Eq("旧回合的安心", g.Foe.calm, calm[i]);
+            c.Eq("旧回合的活力", g.Pet.hp, 45);
+        }
+        c.Eq("下一次随机数也相同", g.rng.Next(), rng.Next());
+        c.Done();
+    }
+
+    static GaleState Party(int active = 0, string foe = "acorn", int seed = 11)
+    {
+        var party = new List<PetInstance> { Checks.Pet("pup", "a", 3), Checks.Pet("fox", "b", 8), Checks.Pet("acorn", "c", 5) };
+        var b = Battle.Create(party, new List<PetInstance> { Checks.Pet(foe, "w", 5) }, new List<ItemStack>(), Checks.Const(.5));
+        b.me.active = active;
+        return Gale.Create(b, seed);
+    }
+
+    [Test] public void 三只伙伴按队序站在主宠两侧()
+    {
+        var c = new Checks();
+        for (int active = 0; active < 3; active++)
+            for (int seed = 1; seed <= 20; seed++)
+            {
+                var g = Party(active, seed: seed);
+                c.Eq("每只宠物都有自己的位置", g.team.Count, 3);
+                c.Ok("主宠就是队伍里的同一个身体", g.me == g.team[active]);
+                c.Eq("主宠仍在原起点", g.me.p, new GV(0, -Gale.Radius * .58f));
+                float offset = -1.5f;
+                for (int k = 0; k < g.team.Count; k++)
+                {
+                    if (k == active) continue;
+                    var mate = g.team[k]; var spot = g.me.p + new GV(offset, 0); offset = 1.5f;
+                    c.Ok("起点空着就站在原位", g.field.rocks.Any(r => (spot - r.p).Len < r.r + Gale.PetR + .1f) || mate.p.Equals(spot));
+                    c.Ok("伙伴站在场内，避开石头和其他宠物", mate.r == Gale.PetR && mate.p.Len < g.field.radius - mate.r
+                        && g.field.rocks.All(r => (mate.p - r.p).Len >= mate.r + r.r)
+                        && g.foes.All(f => (mate.p - f.body.p).Len >= mate.r + f.body.r)
+                        && g.team.All(p => p == mate || (mate.p - p.p).Len >= mate.r + p.r));
+                }
+            }
+        var tired = Checks.Pet("pup", "a"); tired.hp = 0;
+        var b = Battle.Create(new List<PetInstance> { tired, Checks.Pet("fox", "b"), Checks.Pet("acorn", "c") },
+            new List<PetInstance> { Checks.Pet("acorn", "w") }, new List<ItemStack>(), Checks.Const(.5));
+        var start = Gale.Create(b, 11);
+        c.Ok("开局就玩累的队员保留槽位，下一只领头", start.team.Count == 3 && start.team[0].r == 0 && start.me == start.team[1]);
+        c.Done();
+    }
+
+    static GaleState ComboLane()
+    {
+        var g = Party(2); g.field = Empty(new GV(0, 2));
+        g.me.p = new GV(0, -3.2f); g.team[0].p = new GV(-3, 0); g.team[1].p = new GV(0, -1.4f);
+        g.Foe.body.p = new GV(0, 1.3f);
+        var mate = g.b.me.mons[1]; mate.skills = new List<string> { "blaze", "heal" }; mate.hp -= 5;
+        return g;
+    }
+
+    [Test] public void 伙伴接力用自己的速度属性与技能()
+    {
+        var c = new Checks(); var g = ComboLane(); var mate = g.b.me.mons[1];
+        var orb = new GaleOrb { p = g.Foe.body.p }; g.orbs.Add(orb);
+        var start = g.team[1].p; int hp = mate.hp;
+        var shot = Gale.Shoot(g, new GV(0, 1), 1);
+        c.Ok("主宠先把队友撞出去", shot.hits.Any(h => h.kind == "mate" && h.by == -1 && h.index == 1));
+        c.Ok("逐步记录队友，直到它停下", shot.partners[1].Count == shot.path.Count && shot.partners[1].First().Equals(start)
+            && shot.partners[1].Last().Equals(g.team[1].p) && (g.team[1].p - start).Len > 1);
+        var hit = shot.hits.FirstOrDefault(h => h.kind == "body");
+        c.Ok("野生宠物被这位队友连携撞到", hit != null && hit.by == 1 && hit.combo && hit.downwind && hit.banks == 0);
+        if (hit != null)
+        {
+            var (mult, heal, _, _) = Gale.SkillBonuses(mate, g.Foe.mon.element);
+            int plain = Gale.CalmGain(hit.speed, 0, true, mate.level, g.Foe.mon.level, Gale.SuperElementBonus, mult);
+            c.Eq("按伙伴的属性技能加成后，连携乘 1.25 并取整", hit.calm, (int)System.Math.Round(plain * 1.25f));
+            c.Eq("安心加在撞到的野生宠物身上", g.Foe.calm, System.Math.Min(Gale.CalmMax, shot.hits.Sum(h => h.calm)));
+            c.Eq("治疗回到出力的伙伴身上", mate.hp - hp, System.Math.Min(heal, 5));
+        }
+        c.Ok("只有队友经过的光点还在", g.orbs.Contains(orb) && shot.orbsTaken.Count == 0);
+        c.Done();
+    }
+
+    [Test] public void 连撞两位伙伴后反弹算在最后出力的伙伴身上()
+    {
+        var c = new Checks(); var g = Party(2); g.field = Empty(new GV(0, 0));
+        g.me.p = new GV(0, -4); g.team[0].p = new GV(0, -2.5f); g.team[1].p = new GV(0, -1);
+        g.field.rocks.Add(new GaleRock { p = new GV(.82f, 1.2f), r = .6f }); g.Foe.body.p = new GV(-2, .52f);
+        var shot = Gale.Shoot(g, new GV(0, 1), 1);
+        c.Ok("第二次接力来自第一位伙伴", shot.hits.Any(h => h.kind == "mate" && h.by == 0 && h.index == 1));
+        c.Ok("第二位伙伴先撞石头", shot.hits.Any(h => h.kind == "rock" && h.by == 1 && h.banks == 0));
+        c.Ok("它再次撞到野生宠物时已有一次反弹", shot.hits.Any(h => h.kind == "body" && h.by == 1 && h.combo && h.banks == 1 && h.calm > 0));
+        c.Done();
+    }
+
+    static GaleState ChargeLane()
+    {
+        var g = Party(foe: "fox"); g.field = Empty(new GV(0, 0));
+        g.me.p = new GV(3, -2); g.team[1].p = new GV(0, 1.4f); g.team[2].p = new GV(-3, -2);
+        g.Foe.body.p = new GV(0, 0);
+        return g;
+    }
+
+    [Test] public void 野生宠物扑向最近的健康伙伴()
+    {
+        var c = new Checks(); var g = ChargeLane();
+        var hp = g.b.me.mons.Select(m => m.hp).ToArray();
+        var act = Gale.WildActs(g)[0];
+        c.Ok("冲撞瞄准队友", act.act == "charge" && act.target == 1);
+        c.Ok("只有最近的队友扣活力", g.Pet.hp == hp[0] && g.b.me.mons[1].hp < hp[1] && g.b.me.mons[2].hp == hp[2]);
+        var swap = ChargeLane(); swap.b.me.active = 1; swap.Pet.hp = 1;
+        var next = swap.team[0]; var pos = next.p;
+        var change = Gale.WildActs(swap)[0];
+        c.Ok("主宠累了，下一只在自己原来的位置接手", change.swapped && swap.me == next && swap.me.p.Equals(pos) && swap.team[1].r == 0);
+        var shy = ChargeLane(); shy.Foe.temper = "shy";
+        var hop = Gale.WildActs(shy)[0];
+        c.Ok("胆小的会背向最近的队友跳，落点避开整队", hop.act == "hop" && hop.to.y < 0
+            && shy.team.All(p => (p.p - hop.to).Len >= p.r + shy.Foe.body.r + .8f));
+        c.Done();
+    }
+
+    [Test] public void 玩累的伙伴离场后不再被撞()
+    {
+        var c = new Checks(); var g = ChargeLane(); g.b.me.mons[1].hp = 1;
+        var act = Gale.WildActs(g)[0]; var retired = g.team[1]; var pos = retired.p;
+        c.Ok("队友玩累了，主宠继续出手", act.target == 1 && !act.swapped && retired.r == 0 && g.b.me.active == 0);
+        g.field.wind = new GV(0, 0); g.me.p = pos - new GV(0, 2); g.Foe.body.p = new GV(3, -1);
+        var shot = Gale.Shoot(g, new GV(0, 1), 1);
+        c.Ok("主宠穿过它原来的位置", shot.path.Any(p => (p - pos).Len < .25f));
+        c.Ok("离场的队友不再参与碰撞", shot.hits.All(h => h.by != 1 && !(h.kind == "mate" && h.index == 1)) && retired.p.Equals(pos));
+        c.Ok("下次冲撞也会换目标", Gale.WildActs(g)[0].target != 1);
+        c.Done();
+    }
+
+    [Test] public void 连携预览与两次实弹逐步相同()
+    {
+        var c = new Checks(); var a = ComboLane(); var b = ComboLane(); var dir = new GV(0, 1);
+        var preview = Gale.Preview(a, dir, 1); var shot = Gale.Shoot(a, dir, 1); var twin = Gale.Shoot(b, dir, 1);
+        for (int i = 0; i < a.team.Count; i++)
+        {
+            c.Ok($"队员 {i} 的每一步都相同", preview.partners[i].SequenceEqual(shot.partners[i]) && shot.partners[i].SequenceEqual(twin.partners[i]));
+            c.Eq($"队员 {i} 的落点相同", a.team[i].p, b.team[i].p);
+        }
+        c.Ok("野生宠物的落点与安心相同", a.Foe.body.p.Equals(b.Foe.body.p) && a.Foe.calm == b.Foe.calm);
+        c.Done();
+    }
 }
