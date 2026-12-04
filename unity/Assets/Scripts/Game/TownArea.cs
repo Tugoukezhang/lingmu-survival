@@ -2,7 +2,9 @@
 // a fountain and four street lamps on the plaza, the rope bridge home on the east edge, the broken bridge north.
 // 11-29 (WP-2A): the scenery that was only to look at now does something - Granny's produce crates buy one crop a day
 // at 1.3x, the fountain takes one wish a day, Ali's workbench shows the town works, Lumi's telescope opens the dex.
+using System.Collections;
 using System.Collections.Generic;
+using System.Linq;
 using Lingmu.Rules;
 using Lingmu.World;
 using UnityEngine;
@@ -26,6 +28,10 @@ namespace Lingmu.Game
         public IslandWalkMap walk;
         readonly List<Spot> spots = new List<Spot>();
         Vector2Int bridgeTile, northTile;
+        Spot lighthouse;
+        Renderer lantern;
+        int shownStep = -1;
+        bool telling, windowLit;
 
         public static bool Land(int x, int y) { float cx = W / 2f, cy = H / 2f; return x >= 0 && y >= 0 && x < W && y < H && Mathf.Pow((x + 0.5f - cx) / 15.6f, 2) + Mathf.Pow((y + 0.5f - cy) / 9.6f, 2) < 1; }
 
@@ -59,6 +65,7 @@ namespace Lingmu.Game
                 spots.Add(new Spot { kind = "npc", key = h.npc, verb = "聊天", label = $"{n.name} · {n.role}", pos = HomeIslandLayout.TileToWorld(h.sx, h.sy) });
             }
             spots.Add(new Spot { kind = "north", verb = "修桥", label = "断桥 · 需要修理", pos = HomeIslandLayout.TileToWorld(northTile.x, northTile.y) });
+            lighthouse = new Spot { kind = "lighthouse", pos = HomeIslandLayout.TileToWorld(northTile.x, northTile.y - 1.5f) };
             // the crates right of Granny's door, the workbench right of Ali's, the telescope on Lumi's porch (models' own props)
             var g = Houses[0]; var a = Houses[1]; var l = Houses[2];
             spots.Add(new Spot { kind = "basket", verb = "卖菜", label = "果蔬筐", pos = HomeIslandLayout.TileToWorld(g.sx + 1.4f, g.sy - .6f) });
@@ -70,7 +77,54 @@ namespace Lingmu.Game
         public override bool CanStand(Vector3 p) => !walk || walk.FootFits(p);
         public override Vector3 ArrivePoint(GameState s) => HomeIslandLayout.TileToWorld(bridgeTile.x - 1.35f, bridgeTile.y);
 
-        public override IEnumerable<Spot> MapSpots() => spots;
+        public override IEnumerable<Spot> MapSpots()
+        {
+            foreach (var s in spots) yield return s;
+            if (Progress.Of(S).bridge) yield return LighthouseSpot();
+        }
+
+        void Start()
+        {
+            Session.Changed += RefreshTower; RefreshTower();
+        }
+
+        void OnDestroy() { if (Session) Session.Changed -= RefreshTower; }
+
+        void RefreshTower()
+        {
+            var w = Progress.Of(S);
+            if (!w.bridge || (lantern && windowLit == w.lighthouseLit)) return;
+            if (!lantern)
+            {
+                var tower = PropFx.Child(transform, "雾林灯塔", transform.InverseTransformPoint(lighthouse.pos));
+                PropFx.Piece(tower, "塔基", Vector3.up * .12f, new Vector3(1.1f, .14f, 1.1f), new Color(.55f, .58f, .57f), PrimitiveType.Cylinder);
+                PropFx.Piece(tower, "塔身", Vector3.up * .94f, new Vector3(.78f, .78f, .78f), new Color(.85f, .80f, .68f), PrimitiveType.Cylinder);
+                lantern = PropFx.Piece(tower, "灯窗", Vector3.up * 1.92f, new Vector3(.6f, .23f, .6f), Color.white, PrimitiveType.Cylinder).GetComponent<Renderer>();
+                PropFx.Piece(tower, "塔顶", Vector3.up * 2.20f, new Vector3(.9f, .07f, .9f), new Color(.48f, .38f, .32f), PrimitiveType.Cylinder);
+            }
+            windowLit = w.lighthouseLit;
+            if (windowLit) lantern.sharedMaterial = PropFx.Ink("white");
+            PropFx.Tint(lantern, windowLit ? PropFx.Gold : new Color(.48f, .52f, .51f));
+        }
+
+        Spot LighthouseSpot()
+        {
+            var w = Progress.Of(S);
+            if (shownStep != w.lighthouseStep)
+            {
+                shownStep = w.lighthouseStep;
+                if (!w.lighthouseLit) lighthouse.label = "雾林灯塔 · " + Lighthouse.Text.repair_steps[shownStep].title;
+            }
+            if (w.lighthouseBossDone) { lighthouse.label = "灯塔 · 灯光温暖"; lighthouse.verb = "等待"; }
+            else if (w.lighthouseLit)
+            {
+                bool night = Lighthouse.CanStart(S);
+                lighthouse.label = night ? "雾林灯塔 · 灯塔破雾" : "等天黑再来，灯光才看得见";
+                lighthouse.verb = night && !telling ? "驱散浓雾" : "等待";
+            }
+            else lighthouse.verb = telling ? "等待" : "修灯塔";
+            return lighthouse;
+        }
 
         public override Spot CurrentSpot(Vector3 p)
         {
@@ -83,6 +137,10 @@ namespace Lingmu.Game
                 if (d < bestD) { bestD = d; best = s; }
             }
             if (best?.kind == "north" && (S.world?.bridge ?? false)) { best.verb = "祈愿"; best.label = "星光之桥 · 每天一次祈愿"; }
+            // 12-05 (WP-3B): the walk mesh ends at the shore. The tower is in reach only on the north lip of the wish spot.
+            if (Progress.Of(S).bridge && (best == null || best.kind == "north") &&
+                Vector2.Distance(new Vector2(p.x, p.z), new Vector2(lighthouse.pos.x, lighthouse.pos.z)) < InteractRange)
+                return LighthouseSpot();
             if (best?.kind == "basket")
             {
                 string crop = Errands.BasketCrop(S); int left = Errands.BasketLeft(S);
@@ -99,6 +157,16 @@ namespace Lingmu.Game
             {
                 case "home": Session.GoTo("home"); return null;
                 case "npc": return "talk:" + s.key;
+                case "lighthouse":
+                {
+                    var w = Progress.Of(S);
+                    if (telling || !w.bridge || w.lighthouseBossDone) return null;
+                    if (w.lighthouseLit) { if (Lighthouse.CanStart(S)) Session.StartBossBattle(); return null; }
+                    bool delivered = Lighthouse.TryDeliver(S, out var line);
+                    if (delivered) { Session.Save(); UI.GameAudio.Play(w.lighthouseLit ? "sparkle" : "craft"); }
+                    if (line != null) StartCoroutine(Tell(delivered && w.lighthouseLit ? new[] { line }.Concat(Lighthouse.Text.intro) : new[] { line }));
+                    return null;
+                }
                 case "north":
                     if (!(S.world?.bridge ?? false)) return "repair";
                     var gift = Progress.ClaimBridgeGift(S);
@@ -127,6 +195,33 @@ namespace Lingmu.Game
                 case "telescope": return "dex";
             }
             return null;
+        }
+
+        public void ShowEnding(bool stone)
+        {
+            string reward = stone ? $"{GameData.Item(Lighthouse.RewardItem).name} ×1" : $"背包已满，只领到四叶草 ×{Lighthouse.RewardClover}";
+            StartCoroutine(Tell(new[] { reward }.Concat(Lighthouse.Text.boss_calm).Concat(Lighthouse.Text.epilogue)));
+        }
+
+        IEnumerator Tell(IEnumerable<string> lines)
+        {
+            telling = true;
+            yield return null;   // 12-05 (WP-3B): let action notifications and the result card finish before the story.
+            foreach (var line in lines)
+            {
+                for (int start = 0; start < line.Length;)
+                {
+                    while (Session.Clock.Paused) yield return null;
+                    // 12-05 (WP-3B): the shared toast fits one line. Keep every word, breaking at punctuation if possible.
+                    int count = System.Math.Min(20, line.Length - start);
+                    if (start + count < line.Length)
+                        for (int i = count - 1; i >= 6; i--)
+                            if ("，。！？；：、".Contains(line[start + i])) { count = i + 1; break; }
+                    Session.Say(line.Substring(start, count)); start += count;
+                    yield return new WaitForSecondsRealtime(1.95f);
+                }
+            }
+            telling = false;
         }
     }
 }

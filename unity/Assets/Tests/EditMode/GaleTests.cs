@@ -18,6 +18,168 @@ public class GaleTests
     // a field with nothing on it but the rim
     static GaleField Empty(GV wind) => new GaleField { radius = Gale.Radius, wind = wind };
 
+    static GaleState Boss(int seed = 7, bool party = false)
+    {
+        var b = party ? Party(seed: seed).b : New(seed: seed, inv: Checks.Inv(("item_net_grass", 1), ("item_net_vine", 1), ("item_berry", 2))).b;
+        return Gale.CreateBoss(b, seed);
+    }
+
+    [Test] public void 雾林之主独自守塔_满级队伍仍高三级_普通星熊照旧()
+    {
+        var b = Party(active: 1).b; b.me.mons[2].level = PetMath.MaxLevel; b.ambush = true;
+        var g = Gale.CreateBoss(b, 11); var foe = g.Foe;
+        Assert.AreEqual(1, g.foes.Count); Assert.AreSame(foe.mon, Battle.Active(b, "foe"));
+        Assert.AreEqual(("starbear", PetMath.MaxLevel + 3, "boss", 0), (foe.mon.species, foe.mon.level, foe.temper, foe.calm));
+        Assert.AreEqual((1.15f, 4f, new GV(0, Gale.Radius * .30f)), (foe.body.r, foe.body.mass, foe.body.p));
+        Assert.AreEqual(3, g.fog.Count); Assert.IsNotEmpty(g.field.rocks);
+        foreach (var f in g.fog)
+        {
+            Assert.AreEqual(("fog", .55f, 99f), (f.kind, f.r, f.mass));
+            Assert.AreEqual(1.9f, (f.p - foe.body.p).Len, .0001);
+            Assert.IsTrue(g.field.rocks.All(k => (k.p - f.p).Len >= k.r + f.r));
+            Assert.IsTrue(g.fog.Where(other => other != f).All(other => System.Math.Abs((other.p - f.p).Len - 1.9 * System.Math.Sqrt(3)) < .0001));
+        }
+        var wild = New(foe: "starbear", inv: Checks.Inv(("item_net_grass", 1)));
+        Assert.IsFalse(wild.Boss); Assert.AreEqual("shy", wild.Foe.temper); Assert.AreEqual(Gale.FoeR, wild.Foe.body.r);
+        Assert.AreEqual("hop", Gale.WildActs(wild)[0].act); Assert.AreEqual("item_net_grass", Gale.NetFor(wild));
+    }
+
+    [Test] public void 三团雾也给反弹石留下位置()
+    {
+        for (int seed = 1; seed <= 400; seed++)
+        {
+            var g = Boss(seed);
+            Assert.That(g.field.rocks.Count, Is.InRange(3, 4), $"种子 {seed}");
+            Assert.IsTrue(g.field.rocks.All(k => g.fog.All(f => (k.p - f.p).Len >= k.r + f.r)));
+        }
+    }
+
+    [Test] public void 雾罩挡安心_没沾光会反弹_首领从不移动或逃走()
+    {
+        var g = Boss(); g.field.rocks.Clear(); g.field.wind = default;
+        var at = g.Foe.body.p; g.fog.RemoveRange(1, 2); var fog = g.fog[0]; fog.p = new GV(3, -1);
+        g.me.p = at - new GV(0, 2.4f);
+        var shot = Gale.Shoot(g, new GV(0, 1), .6f);
+        Assert.IsTrue(shot.hits.Any(h => h.kind == "body" && h.blocked && h.calm == 0));
+        Assert.IsTrue(shot.others[0].All(p => p.Equals(at))); Assert.AreEqual(0, g.Foe.calm);
+        g.me.p = new GV(3, -3); shot = Gale.Shoot(g, new GV(0, 1), .35f);
+        var bank = shot.hits.First(h => h.kind == "fog"); Assert.AreEqual(0, bank.banks);
+        Assert.IsTrue(shot.end.y < fog.p.y - fog.r); Assert.AreEqual(1, g.fog.Count);
+        for (int i = 0; i < Gale.ShyPatience + 3; i++)
+        { g.turn++; Assert.IsTrue(Gale.WildActs(g).All(a => a.act == "sit")); }
+        Assert.AreEqual(at, g.Foe.body.p); Assert.IsFalse(g.Foe.fled); Assert.IsNull(g.b.over);
+    }
+
+    [Test] public void 光束驱雾_预览不改场面_每步可重放_光只留一发()
+    {
+        var dir = Gale.BeamDir;
+        GaleState Lane()
+        {
+            var g = Boss(); g.field.rocks.Clear(); g.field.wind = default;
+            g.me.p = Gale.BeamApex + dir; g.fog[0].p = Gale.BeamApex + dir * 4.1f;
+            return g;
+        }
+        var a = Lane(); var b = Lane();
+        var preview = Gale.Preview(a, dir, .8f); Assert.AreEqual(3, a.fog.Count);
+        var live = Gale.Shoot(a, dir, .8f); var twin = Gale.Shoot(b, dir, .8f);
+        Assert.IsTrue(live.hits.Any(h => h.kind == "fogbreak")); Assert.AreEqual(0f, live.litAt[0]);
+        CollectionAssert.AreEqual(preview.path, live.path); CollectionAssert.AreEqual(live.path, twin.path);
+        CollectionAssert.AreEqual(live.hits.Select(h => (h.t, h.kind, h.calm, h.at)), twin.hits.Select(h => (h.t, h.kind, h.calm, h.at)));
+        Assert.AreEqual(2, a.fog.Count); Assert.AreEqual(a.rng.Next(), b.rng.Next());
+        a.me.p = new GV(3, -3); a.fog[0].p = new GV(3, -1);
+        Assert.AreEqual("fog", Gale.Shoot(a, new GV(0, 1), .4f).hits[0].kind);
+    }
+
+    [Test] public void 光点属于穿过它的队友_风轨也会沾光驱雾()
+    {
+        var g = Boss(party: true); g.field.rocks.Clear(); g.field.wind = default;
+        g.me.p = new GV(0, -4); g.team[1].p = new GV(0, -2.3f); g.team[2].p = new GV(3, -2);
+        g.fog.RemoveRange(1, 2); g.fog[0].p = new GV(0, .45f);
+        g.orbs.Add(new GaleOrb { p = new GV(0, -.95f) });
+        var shot = Gale.Shoot(g, new GV(0, 1), 1);
+        Assert.IsTrue(shot.orbsTaken.Any(o => o.by == 1)); Assert.AreEqual(-1f, shot.litAt[0]);
+        Assert.IsTrue(shot.hits.Any(h => h.kind == "fogbreak" && h.by == 1)); Assert.IsEmpty(g.fog);
+        var combo = shot.hits.First(h => h.combo && h.calm > 0); var mate = g.b.me.mons[combo.by]; var target = g.Foe.mon;
+        int gain = Gale.CalmGain(combo.speed, combo.banks, combo.downwind, mate.level, target.level,
+            Gale.ElementFactor(mate.element, target.element), Gale.SkillBonuses(mate, target.element).calmMult);
+        Assert.AreEqual(System.Math.Round((System.Math.Round(gain * Gale.ComboBonus) + Gale.OrbCalm) * Gale.BossCalmFactor), combo.calm);
+        var rail = Boss(); rail.bond = Gale.BondMax; rail.fog.RemoveRange(1, 2);
+        rail.fog[0].p = new GV(0, -.5f); rail.orbs.Add(new GaleOrb { p = rail.me.p });
+        shot = Gale.RideRail(rail, new[] { rail.me.p, rail.Foe.body.p });
+        Assert.IsTrue(shot.hits.Any(h => h.kind == "fogbreak"));
+        var hit = shot.hits.Single(h => h.kind == "body"); var pet = rail.Pet; var foe = rail.Foe.mon;
+        var plain = Gale.CalmGain(hit.speed, 0, false, pet.level, foe.level, Gale.ElementFactor(pet.element, foe.element), Gale.SkillBonuses(pet, foe.element).calmMult);
+        Assert.AreEqual(System.Math.Round((System.Math.Round(plain * Gale.RailBonus) + Gale.OrbCalm) * Gale.BossCalmFactor), hit.calm);
+        Assert.IsNull(rail.b.over); Assert.IsEmpty(rail.fog); Assert.AreEqual(0, rail.bond);
+        rail.me.p = new GV(2, -2); Gale.WildActs(rail);
+        Assert.AreEqual((rail.Foe.body.p - rail.me.p).Norm * Gale.WindMax, rail.field.wind);
+    }
+
+    [Test] public void 风轨穿过扇形才沾光_没光撞雾会折返并记一跳反弹()
+    {
+        var g = Boss(); g.bond = Gale.BondMax; g.field.rocks.Clear(); g.field.wind = default;
+        var start = g.me.p;
+        foreach (var (degrees, length, inside) in new[] { (-24f, 3.19f, true), (24f, 3.19f, true), (26f, 2f, false), (-26f, 2f, false), (0f, 3.21f, false) })
+        {
+            g.me.p = Gale.BeamApex + Gale.BeamDir.Rotate(degrees * (float)System.Math.PI / 180) * length;
+            Assert.AreEqual(inside, Gale.Preview(g, Gale.BeamDir, .3f).litAt[0] == 0);
+        }
+        g.me.p = start;
+        g.fog.RemoveRange(1, 2); g.fog[0].p = new GV(-1, .3f);
+        var through = Gale.RideRail(g, new[] { g.me.p, Gale.BeamApex + Gale.BeamDir * 2, g.fog[0].p });
+        Assert.IsTrue(through.litAt[0] > 0 && through.litAt[0] < through.hits.Single(h => h.kind == "fogbreak").t);
+        Assert.IsEmpty(g.fog); Assert.IsEmpty(through.orbsTaken);
+        g = Boss(); g.bond = Gale.BondMax; g.field.rocks.Clear(); g.field.wind = default;
+        g.me.p = new GV(2.8f, -2.8f); g.fog.RemoveRange(1, 2); g.fog[0].p = new GV(2.8f, -.6f);
+        g.orbs.Add(new GaleOrb { p = new GV(2.8f, .8f) });
+        var bounce = Gale.RideRail(g, new[] { g.me.p, new GV(2.8f, 2) });
+        var bank = bounce.hits.First(h => h.kind == "fog");
+        Assert.IsTrue(bounce.hits.Any(h => h.t > bank.t && h.kind == "rim" && h.banks == 1));
+        Assert.AreEqual(1, g.fog.Count); Assert.AreEqual(1, g.orbs.Count);
+    }
+
+    [Test] public void 同一发先撞首领再破最后的雾_不会补算安心()
+    {
+        var g = Boss(); g.bond = Gale.BondMax; g.fog.RemoveRange(1, 2); g.fog[0].p = new GV(3, 1.5f);
+        g.orbs.Add(new GaleOrb { p = g.me.p });
+        var shot = Gale.RideRail(g, new[] { g.me.p, g.Foe.body.p, g.fog[0].p });
+        var hit = shot.hits.Single(h => h.kind == "body"); var broken = shot.hits.Single(h => h.kind == "fogbreak");
+        Assert.IsTrue(hit.t < broken.t && hit.blocked); Assert.IsEmpty(g.fog); Assert.AreEqual(0, g.Foe.calm);
+    }
+
+    [Test] public void 首领只能画圈安抚_网和零食均不消耗()
+    {
+        var g = Boss(); g.fog.Clear(); g.field.rocks.Clear(); g.field.wind = default;
+        g.Foe.calm = Gale.CalmMax - 1;
+        Assert.IsNull(Gale.NetFor(g)); Assert.IsFalse(Gale.ThrowVineNet(g, g.Foe));
+        Assert.IsFalse(Gale.FeedSnack(g, g.Foe, "item_berry").ok); Assert.IsFalse(Gale.QuickCalm(g));
+        var shot = Gale.Shoot(g, g.Foe.body.p - g.me.p, 1);
+        Assert.IsTrue(shot.hits.Any(h => h.calmed)); Assert.IsTrue(Gale.AllCalm(g)); Assert.IsNull(g.b.over);
+        Assert.IsFalse(Gale.TakeHome(g, g.Foe)); Assert.IsFalse(Gale.LetGo(g));
+        var circle = Enumerable.Range(0, 33).Select(i => new GV(2, 0).Rotate(i * (float)System.Math.PI / 16)).ToList();
+        Assert.IsFalse(Gale.CloseCircle(g, g.Foe, circle, new GV(5, 0), 1));
+        Assert.IsTrue(Gale.CloseCircle(g, g.Foe, circle, default, 1));
+        Assert.AreEqual("win", g.b.over); Assert.IsNull(g.b.caughtUid); Assert.IsEmpty(g.b.used); Assert.AreEqual(0, g.b.clover);
+    }
+
+    [Test] public void 第八夜从真实开局破雾到画圈_空背包也能完章()
+    {
+        var party = new List<PetInstance> { PetMath.CreateStarter("fox", 5, "p0") };
+        var boss = Gale.BossPet(5);
+        var b = Battle.Create(party, new List<PetInstance> { boss }, new List<ItemStack>());
+        var g = Gale.CreateBoss(b, Gale.Seed(boss.uid, 8));
+        // 12-05 (WP-3B): replay five full pulls on the seeded field, including its real wind, rocks and orb pickups.
+        foreach (int bearing in new[] { 32, 32, 19, 30, 16 })
+        {
+            Gale.Shoot(g, new GV(1, 0).Rotate(bearing * (float)(2 * System.Math.PI / 48)), 1);
+            if (!Gale.AllCalm(g)) Gale.WildActs(g);
+        }
+        Assert.IsEmpty(g.fog); Assert.AreEqual(Gale.CalmMax, g.Foe.calm); Assert.IsNull(b.over);
+        var loop = Enumerable.Range(0, 33).Select(i => new GV(1, 0).Rotate(i * (float)System.Math.PI / 16)).ToList();
+        Assert.IsTrue(Gale.CloseCircle(g, g.Foe, loop, default, .5f)); Assert.AreEqual("win", b.over);
+        Assert.IsNull(b.caughtUid); Assert.IsEmpty(b.used);
+    }
+
     [Test] public void 风把弹道吹弯()
     {
         var c = new Checks();

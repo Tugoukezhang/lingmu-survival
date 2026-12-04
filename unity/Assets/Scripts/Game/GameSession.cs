@@ -550,6 +550,13 @@ namespace Lingmu.Game
             battleStore = Store; battleStore.Block(BattleSaveLock);
             Clock.Pause("battle"); PlayerMoverEnabled(false); BattleStarted?.Invoke(Battle); return true;
         }
+        public bool StartBossBattle()
+        {
+            if (!(Area is TownArea) || !Lighthouse.CanStart(S)) return false;
+            int level = S.party.Select(S.Pet).Where(p => p != null).Select(p => p.level).DefaultIfEmpty().Max();
+            // 12-05 (WP-3B): a null island id keeps the town guardian out of expedition collection records.
+            return StartBattle(new List<PetInstance> { Gale.BossPet(level) }, null, false);
+        }
         void ReleaseBattleSaveLock()
         {
             // audit #06: an unloading session may only release its own lock.
@@ -559,11 +566,17 @@ namespace Lingmu.Game
         public BattleSummary FinishBattle()
         {
             if (Battle == null) return null;
+            bool boss = Gale.IsBossBattle(Battle);
             var summary = Rules.Battle.Finish(S, Battle, battleWild); Battle = null;
             // audit #02: commit now, but keep the island paused until the result card closes.
             resultOpen = true; Clock.Pause("battle-result");
             ReleaseBattleSaveLock(); Clock.Resume("battle");
             Area?.OnBattleEnded(battleWild, summary.result);
+            if (boss && Lighthouse.Complete(S, summary.result, out bool stone))
+            {
+                summary.clover += Lighthouse.RewardClover;
+                if (Area is TownArea town) town.ShowEnding(stone);
+            }
             Save(); AfterAction(); BattleFinished?.Invoke(summary); return summary;
         }
         public void CloseBattleResult()

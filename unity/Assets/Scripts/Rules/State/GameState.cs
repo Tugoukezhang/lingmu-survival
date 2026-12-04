@@ -74,7 +74,12 @@ namespace Lingmu.Rules
         public int basketDay, basketSold, wishDay;
     }
 
-    public class WorldState { public bool expanded, bridge; public int bridgeGiftDay; }
+    public class WorldState
+    {
+        public bool expanded, bridge; public int bridgeGiftDay;
+        // 12-05 (WP-3B): absent fields in an old save start the lighthouse at its first repair.
+        public int lighthouseStep; public bool lighthouseLit, lighthouseBossDone;
+    }
     public class HouseItem { public string id; public int x, y, rot; }
     public class HouseState { public List<HouseItem> items = new List<HouseItem>(); }
 

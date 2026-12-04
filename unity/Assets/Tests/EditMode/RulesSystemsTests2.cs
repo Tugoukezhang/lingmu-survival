@@ -17,6 +17,58 @@ public class RulesSystemsTests2
     static bool Valid(GameState s) => SaveCodec.Validate(s).Count == 0;
     static string Errs(GameState s) => string.Join(",", SaveCodec.Validate(s));
 
+    [Test] public void 灯塔交付_缺料不扣_三次点亮后只在夜晚开放()
+    {
+        var s = New(); s.inventory.Clear();
+        var costs = new[] { ("item_wood", 20, "item_stone", 15), ("item_crystal", 5, "item_cloth", 2),
+            ("item_foxwick", 3, "item_fish_roast", 2) };
+        Inventory.AddItem(s.inventory, "item_wood", 20); Inventory.AddItem(s.inventory, "item_stone", 15);
+        Assert.IsFalse(Lighthouse.TryDeliver(s, out _)); Assert.AreEqual(0, Progress.Of(s).lighthouseStep);
+        Assert.AreEqual(20, Checks.Count(s.inventory, "item_wood")); Assert.AreEqual(15, Checks.Count(s.inventory, "item_stone"));
+        s.inventory.Clear();
+        Assert.IsFalse(Lighthouse.CanStart(s));
+        Progress.Of(s).bridge = true;
+        for (int i = 0; i < costs.Length; i++)
+        {
+            var (a, na, b, nb) = costs[i]; var line = Lighthouse.Text.repair_steps[i];
+            Inventory.AddItem(s.inventory, a, na + 1); Inventory.AddItem(s.inventory, b, nb - 1);
+            Assert.IsFalse(Lighthouse.TryDeliver(s, out var ask));
+            StringAssert.Contains(line.ask, ask); StringAssert.Contains(GameData.Item(b).name + " ×1", ask);
+            Assert.AreEqual(na + 1, Checks.Count(s.inventory, a)); Assert.AreEqual(i, s.world.lighthouseStep);
+            Inventory.AddItem(s.inventory, b);
+            Assert.IsTrue(Lighthouse.TryDeliver(s, out var done)); Assert.AreEqual(line.done, done);
+            Assert.AreEqual(1, Checks.Count(s.inventory, a)); Assert.AreEqual(0, Checks.Count(s.inventory, b));
+            s = SaveCodec.Decode(SaveCodec.Encode(s)).state;
+            Assert.IsTrue(Valid(s)); Assert.AreEqual(i + 1, s.world.lighthouseStep); Assert.AreEqual(i == 2, s.world.lighthouseLit);
+            s.clock = H(19); Assert.AreEqual(i == 2, Lighthouse.CanStart(s));
+        }
+        Assert.IsFalse(Lighthouse.TryDeliver(s, out _));
+        foreach (var (time, open) in new[] { (H(18, 59), false), (H(19), true), (H(23, 59), true), (H(24), false), (H(0), false) })
+        { s.clock = time; Assert.AreEqual(open, Lighthouse.CanStart(s)); }
+    }
+
+    [Test] public void 灯塔结局_溜走可重来_胜利只领一次_满包仍能完章()
+    {
+        foreach (bool full in new[] { false, true })
+        {
+            var s = New(); var w = Progress.Of(s); w.bridge = w.lighthouseLit = true; w.lighthouseStep = 3; s.clock = H(21);
+            if (full) s.inventory = GameData.Items.Keys.Where(id => id != "item_evo_light" && id != "item_bigbag")
+                .Take(Crafting.BagSlots(s)).Select(id => new ItemStack(id, 1)).ToList();
+            int clover = s.clover;
+            foreach (string result in new[] { "flee", "lose", "caught" }) Assert.IsFalse(Lighthouse.Complete(s, result, out _));
+            Assert.IsTrue(Lighthouse.CanStart(s)); Assert.AreEqual(clover, s.clover);
+            Assert.IsTrue(Lighthouse.Complete(s, "win", out bool stone)); Assert.AreEqual(!full, stone);
+            s = SaveCodec.Decode(SaveCodec.Encode(s)).state;
+            Assert.IsTrue(Valid(s) && s.world.lighthouseBossDone); Assert.IsFalse(Lighthouse.CanStart(s));
+            Assert.IsFalse(Lighthouse.Complete(s, "win", out _)); Assert.AreEqual(clover + 300, s.clover);
+            Assert.AreEqual(full ? 0 : 1, Checks.Count(s.inventory, "item_evo_light"));
+        }
+        var old = Checks.AsJson(New()); old["world"] = new JObject { ["bridge"] = true };
+        var loaded = SaveCodec.Decode(Checks.Raw(old)).state;
+        Assert.IsTrue(Valid(loaded)); Assert.AreEqual(0, loaded.world.lighthouseStep);
+        Assert.IsFalse(loaded.world.lighthouseLit || loaded.world.lighthouseBossDone);
+    }
+
     [Test] public void 夜晚_雾怪与光()
     {
         var c = new Checks();

@@ -33,10 +33,10 @@ namespace Lingmu.Rules
 
     public class GaleRock { public GV p; public float r; }
     public class GaleOrb { public GV p; }
-    public class GaleOrbTake { public float t; public GaleOrb orb; public int heal; }
+    public class GaleOrbTake { public float t; public GaleOrb orb; public int heal, by = -1; }
 
     // something that moves on the arena floor: my pet or a wild pet
-    public class GaleBody { public GV p, v; public float r, mass = 1; }
+    public class GaleBody { public GV p, v; public float r, mass = 1; public string kind; }
 
     public class GaleField
     {
@@ -47,7 +47,7 @@ namespace Lingmu.Rules
 
     public class GaleFoe
     {
-        public Mon mon; public GaleBody body; public string temper;   // bold | shy (Stealth.Temper)
+        public Mon mon; public GaleBody body; public string temper;   // bold | shy (Stealth.Temper) | boss
         public int calm; public bool rewarded, fled, snacked;
         public bool Calm => calm >= Gale.CalmMax;
         public bool Done => Calm || fled;
@@ -71,6 +71,7 @@ namespace Lingmu.Rules
         public int by = -1;                                    // 12-04 (WP-2C): a partner's contacts keep its party slot.
         public bool combo;
         public bool rail;                                      // 12-05 (WP-2C): only the rider earns the rail multiplier.
+        public GaleBody fog; public bool blocked;              // 12-05 (WP-3B): replay the shield as it was at contact.
     }
 
     public class GaleShot
@@ -82,6 +83,7 @@ namespace Lingmu.Rules
         public List<GaleHit> hits = new List<GaleHit>();
         public List<GaleOrbTake> orbsTaken = new List<GaleOrbTake>();
         public List<GaleOrb> orbsMade = new List<GaleOrb>();
+        public float[] litAt;                                  // 12-05 (WP-3B): light belongs to a party slot for this shot.
         public float duration;
         public GV end;
     }
@@ -94,6 +96,8 @@ namespace Lingmu.Rules
         public GaleBody me => team[b.me.active];
         public List<GaleFoe> foes = new List<GaleFoe>();
         public List<GaleOrb> orbs = new List<GaleOrb>();
+        public List<GaleBody> fog;
+        public bool Boss => fog != null;
         public int turn;                                       // my shots so far
         public int bond;
         public int seed;
@@ -120,6 +124,10 @@ namespace Lingmu.Rules
 
         // ---- calm 【建议】: a typical clever shot (downwind, one bank) gives ~45, a plain straight bump ~20 ----
         public const int CalmMax = 100;
+        public const float BossR = 1.15f, BossCalmFactor = .6f;
+        public const float BeamLength = 3.2f, BeamAngle = 50f;
+        public static readonly GV BeamDir = new GV(1, 1).Norm, BeamApex = -BeamDir * Radius;
+        const string BossUid = "lighthouse-starbear";
         public const float CalmBase = 18;
         public const float BankBonus = .4f; public const int BankCap = 3;
         public const float DownwindBonus = 1.3f;
@@ -148,7 +156,27 @@ namespace Lingmu.Rules
 
         // a battle made from the ordinary BattleState (party, the wild group, the bag), so finishing it goes through
         // Battle.Finish like before: exp, clover, the caught pet joining, the island remembering the pet is gone
-        public static GaleState Create(BattleState b, int seed)
+        public static GaleState Create(BattleState b, int seed) => CreateField(b, seed, false);
+
+        public static PetInstance BossPet(int partyLevel)
+        {
+            var pet = PetMath.CreateStarter("starbear", partyLevel + 3, BossUid);
+            pet.level = partyLevel + 3;   // 12-05 (WP-3B): a level-30 party still meets a level-33 guardian.
+            return pet;
+        }
+
+        public static bool IsBossBattle(BattleState b) => b?.foe?.mons?.Count == 1 && b.foe.mons[0].uid == BossUid;
+
+        public static GaleState CreateBoss(BattleState b, int seed)
+        {
+            int level = b.me.mons.Max(m => m.level);
+            if (!IsBossBattle(b) || b.foe.mons[0].level != level + 3 || b.foe.mons[0].species != "starbear")
+                b.foe = Battle.Create(new List<PetInstance>(), new List<PetInstance> { BossPet(level) }, new List<ItemStack>()).foe;
+            b.foe.active = 0; b.foe.mons[0].name = "雾林之主"; b.ambush = false;
+            return CreateField(b, seed, true);
+        }
+
+        static GaleState CreateField(BattleState b, int seed, bool boss)
         {
             var rng = new Mulberry32(seed);
             var g = new GaleState { b = b, seed = seed, rng = rng, field = new GaleField { radius = Radius } };
@@ -171,6 +199,14 @@ namespace Lingmu.Rules
                 g.foes.Add(new GaleFoe { mon = mon, temper = Stealth.TemperOf(mon.species), calm = b.ambush ? AmbushCalm : 0,
                     body = new GaleBody { p = pos, r = FoeR, mass = FoeMass } });
             }
+            if (boss)
+            {
+                var foe = g.foes[0]; foe.temper = "boss";
+                foe.body.p = new GV(0, Radius * .30f); foe.body.r = BossR; foe.body.mass = 4;
+                b.rng = rng.Next; g.fog = new List<GaleBody>();
+                for (int i = 0; i < 3; i++)
+                    g.fog.Add(new GaleBody { kind = "fog", p = foe.body.p + new GV(0, 1.9f).Rotate(i * (float)(Math.PI * 2 / 3)), r = .55f, mass = 99 });
+            }
             PlaceRocks(g);
             // 12-04 (WP-2C): fitting partners around the finished field keeps every rock draw intact.
             foreach (var mate in g.team)
@@ -189,6 +225,7 @@ namespace Lingmu.Rules
                 var p = new GV(0, dist).Rotate(ang);
                 if ((p - g.me.p).Len < r + PetR + 1.3f) continue;
                 if (g.foes.Any(f => (p - f.body.p).Len < r + FoeR + 1.2f)) continue;
+                if (g.Boss && g.fog.Any(f => (p - f.p).Len < r + f.r + .1f)) continue;
                 if (g.field.rocks.Any(o => (p - o.p).Len < r + o.r + 1.25f)) continue;
                 // keep the straight lane from my pet to each wild pet open on the first turn
                 if (g.foes.Any(f =>
@@ -281,10 +318,10 @@ namespace Lingmu.Rules
         public static GaleShot Simulate(GaleField f, GaleBody mover, IList<GaleBody> others, IList<GaleBody> team, GV launch, float maxTime = MaxTime) =>
             SimulateParty(f, mover, others, team, launch, maxTime, null);
 
-        static GaleShot SimulateParty(GaleField f, GaleBody mover, IList<GaleBody> others, IList<GaleBody> team, GV launch, float maxTime, List<GV> rail)
+        static GaleShot SimulateParty(GaleField f, GaleBody mover, IList<GaleBody> others, IList<GaleBody> team, GV launch, float maxTime, List<GV> rail, GaleState boss = null)
         {
             int active = team.IndexOf(mover);
-            if (rail == null && (team.Count == 0 || (team.Count == 1 && active == 0)))
+            if (boss == null && rail == null && (team.Count == 0 || (team.Count == 1 && active == 0)))
             {
                 var solo = Simulate(f, mover, others, launch, maxTime);
                 if (active == 0) solo.partners.Add(solo.path);
@@ -306,6 +343,10 @@ namespace Lingmu.Rules
             int nextRail = 1;
             var launched = rail == null ? null : new bool[pets.Count];
             var brushed = rail == null ? null : new bool[foes.Length];
+            bool riding = rail != null;
+            // 12-05 (WP-3B): previews can break several clouds without spending anything in the live field.
+            var fog = boss?.fog.ToList(); var orbs = boss?.orbs.ToList();
+            if (boss != null) shot.litAt = Enumerable.Repeat(-1f, pets.Count).ToArray();
             void Record()
             {
                 shot.path.Add(m.p);
@@ -313,26 +354,38 @@ namespace Lingmu.Rules
                 for (int i = 0; i < foes.Length; i++) shot.others[i].Add(foes[i].p);
             }
             float t = 0; Record();
+            if (boss != null) LightAlong(active, m.p, default, 0);
             while (t < maxTime)
             {
                 t = rail == null ? t + Dt : shot.path.Count * Dt;
                 for (int i = 0; i < pets.Count; i++)
-                    if ((rail == null || i != active) && pets[i].r > 0 && pets[i].v.Len2 > 0)
-                        RollPet(f, pets[i], shot, t, i == active ? -1 : i, ref banks[i]);
+                    if ((!riding || i != active) && pets[i].r > 0 && pets[i].v.Len2 > 0)
+                    {
+                        var pet = pets[i]; var from = pet.p;
+                        RollPet(f, pet, shot, t, i == active ? -1 : i, ref banks[i]);
+                        if (boss != null)
+                        {
+                            var d = pet.p - from; var dir = d.Norm; float travel = d.Len;
+                            var cloud = FirstFog(i, from, dir, ref travel);
+                            LightAlong(i, from, dir, travel);
+                            if (cloud != null && !TouchFog(i, cloud, from + dir * travel, dir))
+                                LightAlong(i, from + dir * travel, dir, d.Len - travel);
+                        }
+                    }
                 foreach (var o in foes)
                 {
                     if (o.r <= 0 || o.v.Len2 < 1e-4f) { o.v = default; continue; }
                     o.v = o.v * (float)Math.Max(0, 1 - 5.5 * Dt); o.p += o.v * Dt;
                     KeepInside(f, o);
                 }
-                if (rail != null && nextRail < rail.Count) RideStep();
+                if (riding && nextRail < rail.Count) RideStep();
                 // 12-04 (WP-2C): solve a pair once; the pet moving into the contact gets the credit.
                 for (int i = 0; i < pets.Count; i++)
                 {
-                    if (pets[i].r <= 0 || (rail != null && i == active)) continue;
+                    if (pets[i].r <= 0 || (riding && i == active)) continue;
                     for (int j = i + 1; j < pets.Count; j++)
                     {
-                        if (pets[j].r <= 0 || (rail != null && j == active)) continue;
+                        if (pets[j].r <= 0 || (riding && j == active)) continue;
                         var toward = pets[j].p - pets[i].p;
                         bool fromJ = GV.Dot(pets[j].v, -toward) > GV.Dot(pets[i].v, toward);
                         int from = fromJ ? j : i, to = fromJ ? i : j;
@@ -342,7 +395,7 @@ namespace Lingmu.Rules
                 bool moving = rail != null && (nextRail < rail.Count || foes.Any(o => o.v.Len >= StopSpeed));
                 for (int i = 0; i < pets.Count; i++)
                 {
-                    var pet = pets[i]; if (pet.r <= 0 || (rail != null && i == active)) continue;
+                    var pet = pets[i]; if (pet.r <= 0 || (riding && i == active)) continue;
                     for (int j = 0; j < foes.Length; j++)
                         if (foes[j].r > 0) Bump(pet, foes[j], "body", j, i == active ? -1 : i, banks[i], ref lastTouch[i, pets.Count + j]);
                     if ((rail != null || t > .15f) && pet.v.Len < StopSpeed) pet.v = default;
@@ -363,9 +416,17 @@ namespace Lingmu.Rules
                     var target = rail[nextRail]; var d = target - m.p; float len = d.Len; var dir = d.Norm;
                     bool reached = len <= left + RailEpsilon;
                     float travel = reached ? len : left;
+                    var cloud = boss == null ? null : FirstFog(active, m.p, dir, ref travel);
+                    if (boss != null) LightAlong(active, m.p, dir, travel);
                     for (int i = 0; i < pets.Count; i++)
                         if (i != active) RailContact(m, pets[i], dir, travel, true, i, launched, shot, t);
-                    for (int i = 0; i < foes.Length; i++) RailContact(m, foes[i], dir, travel, false, i, brushed, shot, t);
+                    for (int i = 0; i < foes.Length; i++) RailContact(m, foes[i], dir, travel, false, i, brushed, shot, t, boss != null, fog?.Count > 0);
+                    if (cloud != null)
+                    {
+                        m.p += dir * travel; m.v = dir * RailSpeed; left -= travel;
+                        if (TouchFog(active, cloud, m.p, dir)) { riding = false; nextRail = rail.Count; return; }
+                        continue;
+                    }
                     m.p = reached ? target : m.p + dir * travel;
                     if (reached) nextRail++;
                     m.v = nextRail < rail.Count ? dir * RailSpeed : default;
@@ -373,12 +434,52 @@ namespace Lingmu.Rules
                 }
             }
 
+            GaleBody FirstFog(int slot, GV from, GV dir, ref float travel)
+            {
+                GaleBody first = null;
+                foreach (var cloud in fog)
+                {
+                    var offset = from - cloud.p;
+                    if (shot.litAt[slot] < 0 && offset.Len2 > 0 && GV.Dot(offset, dir) >= 0) continue;
+                    float entry = CircleEntry(offset, dir, pets[slot].r + cloud.r);
+                    if (entry <= travel) { first = cloud; travel = entry; }
+                }
+                return first;
+            }
+
+            void LightAlong(int slot, GV from, GV dir, float travel)
+            {
+                if (shot.litAt[slot] < 0 && CrossesBeam(from, dir, travel)) shot.litAt[slot] = t;
+                for (int k = 0; k < orbs.Count;)
+                {
+                    var orb = orbs[k];
+                    if (CircleEntry(from - orb.p, dir, pets[slot].r + OrbR) > travel) { k++; continue; }
+                    if (shot.litAt[slot] < 0) shot.litAt[slot] = t;
+                    shot.orbsTaken.Add(new GaleOrbTake { t = t, orb = orb, by = slot == active ? -1 : slot });
+                    orbs.RemoveAt(k);
+                }
+            }
+
+            bool TouchFog(int slot, GaleBody cloud, GV at, GV dir)
+            {
+                var pet = pets[slot]; var n = (at - cloud.p).Norm; if (n.Len2 == 0) n = -dir;
+                bool lit = shot.litAt[slot] >= 0; float vn = GV.Dot(pet.v, n);
+                if (!lit && vn >= 0) return false;
+                shot.hits.Add(new GaleHit { t = t, kind = lit ? "fogbreak" : "fog", fog = cloud, by = slot == active ? -1 : slot,
+                    at = cloud.p + n * cloud.r, normal = n, speed = Math.Abs(vn), banks = banks[slot] });
+                if (lit) { fog.Remove(cloud); return false; }
+                pet.p = cloud.p + n * (cloud.r + pet.r); pet.v -= n * ((1 + RockBounce) * vn); banks[slot]++;
+                return true;
+            }
+
             void Bump(GaleBody pet, GaleBody other, string kind, int index, int by, int count, ref float last)
             {
                 var d = pet.p - other.p; float min = pet.r + other.r;
                 if (d.Len2 >= min * min) return;
                 var n = d.Norm; float push = min - d.Len;
-                pet.p += n * (push * other.mass / (other.mass + pet.mass)); other.p -= n * (push * pet.mass / (other.mass + pet.mass));
+                bool anchored = boss != null && kind == "body";
+                if (anchored) { if (n.Len2 == 0) n = -pet.v.Norm; pet.p += n * push; }
+                else { pet.p += n * (push * other.mass / (other.mass + pet.mass)); other.p -= n * (push * pet.mass / (other.mass + pet.mass)); }
                 float vn = GV.Dot(pet.v - other.v, n);
                 if (vn >= 0 || (last > 0 && t - last < .12f)) return;
                 last = t;
@@ -387,35 +488,55 @@ namespace Lingmu.Rules
                 {
                     bool down = f.wind.Len2 > .09f && GV.Dot(pet.v.Norm, windDir) > .3f;
                     shot.hits.Add(new GaleHit { t = t, kind = kind, index = index, by = by, at = other.p + n * other.r, normal = n,
-                        speed = -vn, banks = count, downwind = down });
+                        speed = -vn, banks = count, downwind = down, blocked = anchored && fog.Count > 0 });
                 }
                 float impulse = BodyImpulse(pet, other, vn);
-                pet.v += n * (impulse / pet.mass); other.v -= n * (impulse / other.mass);
+                pet.v += n * (impulse / pet.mass); if (!anchored) other.v -= n * (impulse / other.mass);
             }
         }
 
         static float BodyImpulse(GaleBody pet, GaleBody other, float vn) => -(1 + BodyBounce) * vn / (1 / pet.mass + 1 / other.mass);
 
         // 12-05 (WP-2C): sweep the short segment so even a grazing touch between replay frames counts once.
-        static void RailContact(GaleBody rider, GaleBody other, GV dir, float travel, bool mate, int index, bool[] touched, GaleShot shot, float t)
+        static void RailContact(GaleBody rider, GaleBody other, GV dir, float travel, bool mate, int index, bool[] touched, GaleShot shot, float t, bool anchored = false, bool blocked = false)
         {
             if (touched[index] || other.r <= 0) return;
-            var offset = rider.p - other.p; float radius = rider.r + other.r;
-            float gap = offset.Len2 - radius * radius, contact = 0;
-            if (gap > 0)
-            {
-                float along = -GV.Dot(offset, dir), disc = along * along - gap;
-                if (along < 0 || disc < 0) return;
-                contact = along - (float)Math.Sqrt(disc);
-                if (contact > travel) return;
-            }
+            var offset = rider.p - other.p; float contact = CircleEntry(offset, dir, rider.r + other.r);
+            if (contact > travel) return;
             touched[index] = true;
             var n = (offset + dir * contact).Norm; if (n.Len2 == 0) n = -dir;
             shot.hits.Add(new GaleHit { t = t, kind = mate ? "mate" : "body", index = index, rail = !mate,
-                at = other.p + n * other.r, normal = n, speed = RailSpeed });
+                at = other.p + n * other.r, normal = n, speed = RailSpeed, blocked = blocked });
             if (mate) { other.v = dir * RailMateSpeed; return; }
+            if (anchored) return;
             float vn = GV.Dot(dir * RailSpeed - other.v, n);
             if (vn < 0) other.v -= n * (BodyImpulse(rider, other, vn) / other.mass);
+        }
+
+        static float CircleEntry(GV offset, GV dir, float radius)
+        {
+            float gap = offset.Len2 - radius * radius;
+            if (gap <= 0) return 0;
+            float along = -GV.Dot(offset, dir), disc = along * along - gap;
+            return along < 0 || disc < 0 ? float.PositiveInfinity : along - (float)Math.Sqrt(disc);
+        }
+
+        static readonly GV beamRight = BeamDir.Rotate(-BeamAngle * (float)Math.PI / 360);
+        static readonly GV beamLeft = BeamDir.Rotate(BeamAngle * (float)Math.PI / 360);
+        // 12-05 (WP-3B): clip the travelled segment to both edges so a grazing rail lights up between ticks.
+        static bool CrossesBeam(GV from, GV dir, float travel)
+        {
+            var d = from - BeamApex; float lo = 0, hi = travel;
+            bool Clip(float start, float rate)
+            {
+                if (rate == 0) return start >= 0;
+                float crossing = -start / rate;
+                if (rate > 0) lo = Math.Max(lo, crossing); else hi = Math.Min(hi, crossing);
+                return lo <= hi;
+            }
+            if (!Clip(GV.Cross(beamRight, d), GV.Cross(beamRight, dir)) || !Clip(GV.Cross(d, beamLeft), GV.Cross(dir, beamLeft))) return false;
+            float nearest = Math.Max(lo, Math.Min(hi, -GV.Dot(d, dir)));
+            return (d + dir * nearest).Len2 <= BeamLength * BeamLength;
         }
 
         static void RollPet(GaleField f, GaleBody pet, GaleShot shot, float t, int by, ref int banks)
@@ -502,7 +623,7 @@ namespace Lingmu.Rules
 
         // what the aiming line shows: the path up to the first thing it touches, and a little after (to show the bounce)
         public static GaleShot Preview(GaleState g, GV dir, float power) =>
-            Simulate(g.field, g.me, g.foes.Select(f => f.body).ToList(), g.team, LaunchVelocity(dir, power));
+            SimulateParty(g.field, g.me, g.foes.Select(f => f.body).ToList(), g.team, LaunchVelocity(dir, power), MaxTime, null, g.Boss ? g : null);
 
         public static int PreviewCut(GaleShot s, float after = .22f)
         {
@@ -547,7 +668,7 @@ namespace Lingmu.Rules
             if (g == null || g.b.over != null || g.bond != BondMax || g.me.r <= 0) return null;
             var path = new List<GV>(); TraceRail(g, stroke, path);
             if (path.Count < 2) return null;
-            var shot = SimulateParty(g.field, g.me, g.foes.Select(f => f.body).ToList(), g.team, default, MaxTime + RailLength / RailSpeed, path);
+            var shot = SimulateParty(g.field, g.me, g.foes.Select(f => f.body).ToList(), g.team, default, MaxTime + RailLength / RailSpeed, path, g.Boss ? g : null);
             FinishShot(g, shot);
             g.bond = 0;
             return shot;
@@ -567,24 +688,41 @@ namespace Lingmu.Rules
         {
             shot.mine = true;
             var healed = new bool[g.team.Count];
-            TakeOrbs(g, shot, g.Pet);
+            if (g.Boss)
+            {
+                foreach (var take in shot.orbsTaken)
+                {
+                    take.heal = HealOrb(g.b.me.mons[take.by < 0 ? g.b.me.active : take.by]);
+                    g.orbs.Remove(take.orb);
+                }
+                foreach (var h in shot.hits) if (h.kind == "fogbreak") g.fog.Remove(h.fog);
+            }
+            else TakeOrbs(g, shot, g.Pet);
             float spentThrough = -1;
+            var spentBy = g.Boss ? Enumerable.Repeat(-1f, g.team.Count).ToArray() : null;
             foreach (var h in shot.hits.Where(h => h.kind == "body"))
             {
                 h.combo = h.by >= 0;
-                var foe = g.foes[h.index]; if (foe.fled || foe.Calm) continue;
+                var foe = g.foes[h.index]; if (h.blocked || foe.fled || foe.Calm) continue;
                 int slot = h.combo ? h.by : g.b.me.active; var pet = g.b.me.mons[slot];
                 h.eff = ElementFactor(pet.element, foe.mon.element);
                 var (skillMult, healOnHit, _, skillNote) = SkillBonuses(pet, foe.mon.element);
                 h.calm = CalmGain(h.speed, h.banks, h.downwind, pet.level, foe.mon.level, h.eff, skillMult);
                 if (h.combo) h.calm = (int)Math.Round(h.calm * ComboBonus);
-                else
+                else if (h.rail) h.calm = (int)Math.Round(h.calm * RailBonus);
+                if (!h.combo || g.Boss)
                 {
-                    if (h.rail) h.calm = (int)Math.Round(h.calm * RailBonus);
                     // 12-04 (WP-2C): a partner cannot spend the mover's light.
+                    float since = g.Boss ? spentBy[slot] : spentThrough;
                     foreach (var take in shot.orbsTaken)
-                        if (take.t > spentThrough && take.t <= h.t) h.orb += OrbCalm;
-                    spentThrough = h.t; h.calm += h.orb;
+                        if (take.by == h.by && take.t > since && take.t <= h.t) h.orb += OrbCalm;
+                    if (g.Boss) spentBy[slot] = h.t; else spentThrough = h.t;
+                    h.calm += h.orb;
+                }
+                if (g.Boss)
+                {
+                    h.calm = (int)Math.Round(h.calm * BossCalmFactor);
+                    h.orb = (int)Math.Round(h.orb * BossCalmFactor);
                 }
                 foe.calm = Math.Min(CalmMax, foe.calm + h.calm);
                 if (!healed[slot] && healOnHit > 0 && pet.hp < pet.maxHp)
@@ -594,7 +732,7 @@ namespace Lingmu.Rules
                     pet.hp += h.heal;
                 }
                 if (skillMult > 1.001f || h.heal > 0) h.skillNote = skillNote;
-                if (foe.Calm) { h.calmed = true; Reward(g, foe, pet); }
+                if (foe.Calm) { h.calmed = true; if (!g.Boss) Reward(g, foe, pet); }
             }
             for (int i = 0; i < g.team.Count; i++)
                 if (g.team[i].r > 0) g.team[i].p = shot.partners[i][shot.path.Count - 1];
@@ -602,6 +740,7 @@ namespace Lingmu.Rules
             for (int i = 0; i < g.foes.Count; i++)
                 if (!g.foes[i].fled) g.foes[i].body.p = shot.others[i][shot.others[i].Count - 1];
             g.turn++;
+            if (g.Boss && g.fog.Count == 0) Tailwind(g);
         }
 
         // 12-04 (WP-2C): field order decides which pickup gets the last few missing HP.
@@ -612,11 +751,16 @@ namespace Lingmu.Rules
                 var orb = g.orbs[k];
                 int i = shot.path.FindIndex(p => (p - orb.p).Len < PetR + OrbR);
                 if (i < 0) { k++; continue; }
-                int heal = Math.Max(0, Math.Min((int)Math.Round(pet.maxHp * OrbHeal), pet.maxHp - pet.hp));
-                pet.hp += heal;
+                int heal = HealOrb(pet);
                 shot.orbsTaken.Add(new GaleOrbTake { t = i * Dt, orb = orb, heal = heal });
                 g.orbs.RemoveAt(k);
             }
+        }
+
+        static int HealOrb(Mon pet)
+        {
+            int heal = Math.Max(0, Math.Min((int)Math.Round(pet.maxHp * OrbHeal), pet.maxHp - pet.hp));
+            pet.hp += heal; return heal;
         }
 
         // 12-04 (WP-2C): leave a target for later, not a free pickup under the resting pet.
@@ -639,7 +783,7 @@ namespace Lingmu.Rules
         // feed a snack in the arena: +25 calm (+45 if favourite), sets bait bonus for initial affection 20 on catch
         public static SnackResult FeedSnack(GaleState g, GaleFoe target, string itemId)
         {
-            if (g == null || g.b.over != null || target == null || target.fled || target.Calm) return new SnackResult { reason = "invalid" };
+            if (g == null || g.Boss || g.b.over != null || target == null || target.fled || target.Calm) return new SnackResult { reason = "invalid" };
             if (target.snacked) return new SnackResult { reason = "already" };
             if (string.IsNullOrEmpty(itemId) || !PetCare.IsPetFood(itemId) || Inventory.CountOf(g.b.inventory, itemId) <= 0)
                 return new SnackResult { reason = "no-item" };
@@ -669,7 +813,7 @@ namespace Lingmu.Rules
         public static bool AllCalm(GaleState g) => g.foes.Any(f => !f.fled) && g.foes.Where(f => !f.fled).All(f => f.Calm);
 
         public static bool CanQuickCalm(GaleState g) =>
-            g != null && g.b.over == null && g.Pet != null
+            g != null && !g.Boss && g.b.over == null && g.Pet != null
             && g.foes.Any(f => !f.fled && !f.Calm)
             && g.foes.Where(f => !f.fled).All(f => g.Pet.level - f.mon.level >= Battle.QuickGap);
 
@@ -701,6 +845,13 @@ namespace Lingmu.Rules
             var list = new List<WildTurn>();
             g.note = null;
             if (g.b.over != null) return list;
+            if (g.Boss)
+            {
+                var foe = g.Foe;
+                list.Add(new WildTurn { foe = foe, act = "sit", from = foe.body.p, to = foe.body.p });
+                if (g.fog.Count == 0) Tailwind(g); else Veer(g);
+                return list;
+            }
             int patience = ShyPatience + (g.foes.Count - 1) * 3;
             foreach (var foe in g.foes)
             {
@@ -768,6 +919,7 @@ namespace Lingmu.Rules
 
         static bool Overlaps(GaleState g, GV p, float r, GaleBody self) =>
             g.field.rocks.Any(k => (p - k.p).Len < k.r + r + .1f) || g.foes.Any(f => !f.fled && (p - f.body.p).Len < f.body.r + r + .1f)
+            || (g.Boss && g.fog.Any(f => (p - f.p).Len < f.r + r + .1f))
             || g.team.Any(pet => pet != self && pet.r > 0 && (p - pet.p).Len < pet.r + r + .1f);
 
         static GV FreeSpot(GaleState g, GV near, float r, GaleBody self)
@@ -808,8 +960,16 @@ namespace Lingmu.Rules
             g.field.wind = g.field.wind.Norm.Rotate(a) * s;
         }
 
+        static void Tailwind(GaleState g)
+        {
+            var dir = (g.Foe.body.p - g.me.p).Norm;
+            // 12-05 (WP-3B): a rail may end exactly on the guardian. Keep a full wind there too.
+            if (dir.Len2 == 0) dir = g.field.wind.Len2 > 0 ? g.field.wind.Norm : new GV(0, 1);
+            g.field.wind = dir * WindMax;
+        }
+
         // ---- endings ----
-        public static string NetFor(GaleState g) => Stealth.PickNet(g.b.inventory);
+        public static string NetFor(GaleState g) => g.Boss ? null : Stealth.PickNet(g.b.inventory);
 
         static bool IsFavouriteBait(GaleState g, GaleFoe foe) =>
             g.b.bait.TryGetValue(foe.mon.uid, out var bm) && bm >= 1.49;
@@ -829,7 +989,7 @@ namespace Lingmu.Rules
         // a vine net can catch a friendly wild pet directly once calm >= 60 (CalmFriendly)
         public static bool ThrowVineNet(GaleState g, GaleFoe foe)
         {
-            if (g == null || g.b.over != null || foe == null || foe.fled || foe.calm < CalmFriendly) return false;
+            if (g == null || g.Boss || g.b.over != null || foe == null || foe.fled || foe.calm < CalmFriendly) return false;
             if (Inventory.CountOf(g.b.inventory, "item_net_vine") <= 0) return false;
             g.b.used["item_net_vine"] = (g.b.used.TryGetValue("item_net_vine", out var u) ? u : 0) + 1;
             Inventory.RemoveItem(g.b.inventory, "item_net_vine", 1);
@@ -839,10 +999,17 @@ namespace Lingmu.Rules
         }
 
         // let a calm pet go home on its own: a win (exp and clover), no new pet
-        public static bool LetGo(GaleState g) { if (g.b.over != null || !AllCalm(g)) return false; g.b.over = "win"; return true; }
+        public static bool LetGo(GaleState g) { if (g.Boss || g.b.over != null || !AllCalm(g)) return false; g.b.over = "win"; return true; }
         public static void Flee(GaleState g) { if (g.b.over == null) g.b.over = "flee"; }
 
         // ---- the circle gesture ----
+        public static bool CloseCircle(GaleState g, GaleFoe foe, IList<GV> pts, GV centre, float minRadius)
+        {
+            if (g == null || g.b.over != null || foe == null || !foe.Calm || foe.fled || !g.foes.Contains(foe) || !Encircles(pts, centre, minRadius)) return false;
+            if (!g.Boss) return TakeHome(g, foe);
+            g.b.over = "win"; return true;
+        }
+
         // Screen points of a finger stroke. True when the stroke winds (almost) all the way round `centre` and keeps at least
         // `minRadius` away from it on average: a loop round the pet, not a scribble on it or a line past it.
         public static bool Encircles(IList<GV> pts, GV centre, float minRadius)

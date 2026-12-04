@@ -17,11 +17,14 @@ namespace Lingmu.World
         public class PetView
         {
             public Transform holder, model; public Animator anim; public string species; public float height;
-            public bool speedParam; public float squash; public Vector3 lastPos;
+            public bool speedParam; public float squash, circleScale = 1; public Vector3 lastPos;
         }
 
         IslandTerrain terrain;
         ParticleSystem streaks, leaves;
+        ParticleSystem fogRing, litStars;
+        readonly Dictionary<GaleBody, Transform> fogViews = new Dictionary<GaleBody, Transform>();
+        public int FogCount => fogViews.Count;
         readonly List<Renderer> dots = new List<Renderer>();
         readonly List<(Transform t, float phase, float size)> puffs = new List<(Transform, float, float)>();
         readonly List<(Transform t, float baseYaw)> flags = new List<(Transform, float)>();
@@ -169,7 +172,54 @@ namespace Lingmu.World
                 rock.name = "rock " + i;
                 ContactShadow.AddStatic(rock, .85f);
             }
+            if (g.Boss) BuildLighthouse(g);
             BuildWind(); BuildAim(); SetWind(g.field.wind);
+        }
+
+        void BuildLighthouse(GaleState g)
+        {
+            // 12-05 (WP-3B): the painted fan shares its apex, heading and reach with the rules.
+            var beam = PropFx.Child(transform, "灯塔光束", new Vector3(Gale.BeamApex.x, .055f, Gale.BeamApex.y));
+            beam.localRotation = Quaternion.Euler(90, 0, 0);
+            float heading = Mathf.Atan2(Gale.BeamDir.x, Gale.BeamDir.y) / (2 * Mathf.PI), half = Gale.BeamAngle / 720f;
+            var fan = Arc(null, heading - half, heading + half, 0, Gale.BeamLength);
+            arenaOwned.Add(fan); beam.gameObject.AddComponent<MeshFilter>().sharedMesh = fan;
+            var floor = beam.gameObject.AddComponent<MeshRenderer>(); floor.sharedMaterial = Solid;
+            floor.shadowCastingMode = ShadowCastingMode.Off; floor.receiveShadows = false;
+            PropFx.Tint(floor, new Color(1, .81f, .43f, .48f));
+
+            foreach (var cloud in g.fog)
+            {
+                var root = PropFx.Child(transform, "雾团", new Vector3(cloud.p.x, .43f, cloud.p.y)); fogViews.Add(cloud, root);
+                for (int i = 0; i < 3; i++)
+                {
+                    var offset = Quaternion.Euler(0, i * 120f, 0) * Vector3.forward * .19f;
+                    var puff = PropFx.Piece(root, "雾", offset, new Vector3(.78f, .78f + .07f * i, .74f), Color.white, PrimitiveType.Sphere);
+                    var r = puff.GetComponent<Renderer>(); r.sharedMaterial = PropFx.Ink("mist");
+                    r.shadowCastingMode = ShadowCastingMode.Off; r.receiveShadows = false;
+                    PropFx.Tint(r, new Color(.74f, .79f, .85f, .83f));
+                }
+            }
+            fogRing = Emitter("守护雾环", PropFx.Ink("mist"), 10);
+            fogRing.transform.position = W(g.Foe.body.p, .58f);
+            var main = fogRing.main; main.startSize = .85f; main.startLifetime = 2; main.startColor = new Color(.7f, .75f, .82f, .62f);
+            var shape = fogRing.shape; shape.shapeType = ParticleSystemShapeType.Circle; shape.radius = Gale.BossR;
+            shape.scale = Vector3.one; shape.radiusThickness = .08f; shape.rotation = new Vector3(90, 0, 0);
+            var emission = fogRing.emission; emission.rateOverTime = 4;
+            fogRing.Play();
+            litStars = PropFx.Emitter(transform, "star", .04f);
+        }
+
+        public void BreakFog(GaleBody cloud)
+        {
+            if (!fogViews.TryGetValue(cloud, out var root)) return;
+            fogViews.Remove(cloud); Destroy(root.gameObject);
+            if (FogCount == 0) fogRing.Stop(true, ParticleSystemStopBehavior.StopEmitting);
+        }
+
+        public void LitTrail(PetView pet)
+        {
+            PropFx.Emit(litStars, pet.holder.position + Vector3.up * .38f, Vector3.up * .32f, PropFx.Gold, .16f, .52f);
         }
 
         void BuildWindRibbon(float radius)
@@ -292,16 +342,23 @@ namespace Lingmu.World
             }
             for (int i = 0; i < flags.Count; i++)
                 if (flags[i].t) flags[i].t.localRotation = Quaternion.Euler(0, flags[i].baseYaw + Mathf.Sin(t * 5.2f + i * 1.4f) * 9f, 0);
+            foreach (var cloud in fogViews.Values) cloud.Rotate(0, 24f * Time.deltaTime, 0);
         }
 
         // ---- pets ----
-        public PetView Spawn(string species, GV at, GV facing)
+        public PetView Spawn(string species, GV at, GV facing, bool boss = false)
         {
             var holder = new GameObject("pet " + species).transform; holder.SetParent(transform, false);
             holder.position = W(at);
             float h = PetHeight * (species is "starbear" or "shark" ? 1.1f : 1f);
+            if (boss) h *= Gale.BossR / Gale.PetR;
             var model = ModelLibrary.Place("pet_" + species, holder, holder.position, h, true, 0).transform;
             var v = new PetView { holder = holder, model = model, species = species, height = h, anim = model.GetComponentInChildren<Animator>(), lastPos = holder.position };
+            if (boss)
+            {
+                v.circleScale = 1.45f;
+                foreach (var r in model.GetComponentsInChildren<SkinnedMeshRenderer>()) PropFx.Tint(r, new Color(.69f, .76f, .86f));
+            }
             if (v.anim && v.anim.runtimeAnimatorController)
             {
                 v.anim.applyRootMotion = false;
@@ -493,7 +550,7 @@ namespace Lingmu.World
             if (!on) return;
             hintPulse += Time.deltaTime;
             hint.position = foe.holder.position + Vector3.up * .05f;
-            hint.localScale = Vector3.one * (1 + .06f * Mathf.Sin(hintPulse * 4));
+            hint.localScale = Vector3.one * (1 + .06f * Mathf.Sin(hintPulse * 4)) * foe.circleScale;
             hint.Rotate(0, Time.deltaTime * 40, 0, Space.World);
         }
 

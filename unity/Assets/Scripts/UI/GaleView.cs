@@ -27,7 +27,7 @@ namespace Lingmu.UI
         readonly List<GaleArena.PetView> foeViews = new List<GaleArena.PetView>();
         readonly Dictionary<GaleOrb, Transform> orbViews = new Dictionary<GaleOrb, Transform>();
         int targetIdx;
-        string phase;                       // aim | rail | moving | wild | circle | done
+        string phase;                       // intro | aim | rail | moving | wild | circle | done
 
         // camera handed back when the battle ends
         Camera cam; OrbitCamera orbit; bool orbitWas; Vector3 camPos; Quaternion camRot;
@@ -166,12 +166,13 @@ namespace Lingmu.UI
         {
             if (g == null) return;
             var foe = CurrentFoe(); var m = foe.mon; var pet = g.Pet;
-            foeName.text = $"{m.name}  <size=26>Lv.{m.level} · {(foe.temper == "bold" ? "好斗" : "胆小")}</size>";
+            foeName.text = $"{m.name}  <size=26>Lv.{m.level} · {(g.Boss ? "灯塔破雾" : foe.temper == "bold" ? "好斗" : "胆小")}</size>";
             foeBadge.sprite = Kit(ElementBadge(m.element)); foeBadge.enabled = foeBadge.sprite;
             foeSwitchBtn.gameObject.SetActive(g.foes.Count(f => !f.fled) > 1);
             // 12-04: "1/2 切换" wrapped onto two lines inside the 84 px chip; the arrow says "switch" on one line
             if (foeSwitchBtn.gameObject.activeSelf) foeSwitchText.text = $"{targetIdx + 1}/{g.foes.Count} ›";
             SetBar(calmBar, foe.calm / (float)Gale.CalmMax, ""); calmText.text = $"安心 {foe.calm}";
+            if (g.Boss && arena.FogCount > 0) calmText.text = $"雾罩 ×{arena.FogCount}";
             calmBar.fill.color = foe.Calm ? Yellow : Hex("f2a3b3");
             meName.text = $"{pet.name}  <size=26>Lv.{pet.level}</size>";
             meBadge.sprite = Kit(ElementBadge(pet.element)); meBadge.enabled = meBadge.sprite;
@@ -187,7 +188,7 @@ namespace Lingmu.UI
 
             bool aimPhase = phase == "aim";
             bool hasFood = g.b.inventory.Any(st => st.count > 0 && PetCare.IsPetFood(st.id));
-            snackBtn.gameObject.SetActive(aimPhase);
+            snackBtn.gameObject.SetActive(aimPhase && !g.Boss);
             snackBtn.interactable = !foe.Calm && !foe.snacked && hasFood;
             snackBtn.image.color = snackBtn.interactable ? Cream : CreamDark;
 
@@ -198,9 +199,9 @@ namespace Lingmu.UI
             if (railBtn.gameObject.activeSelf)
             {
                 railText.text = drawingRail ? "取消" : "风轨";
-                railBtn.LowR(vines > 0 ? 566 : 386, 24, 156, TouchMin);
+                railBtn.LowR(g.Boss ? 198 : vines > 0 ? 566 : 386, 24, 156, TouchMin);
             }
-            netBtn.gameObject.SetActive(aimPhase && vines > 0);
+            netBtn.gameObject.SetActive(aimPhase && !g.Boss && vines > 0);
             if (netBtn.gameObject.activeSelf)
             {
                 bool ready = foe.calm >= Gale.CalmFriendly;
@@ -225,7 +226,8 @@ namespace Lingmu.UI
         public void Show(GameSession s, BattleState b, BattleOutcomeView result)
         {
             session = s; outcome = result; StopAllCoroutines();
-            g = Gale.Create(b, Gale.Seed(b.foe.mons[0].uid, s.S.day));
+            int seed = Gale.Seed(b.foe.mons[0].uid, s.S.day);
+            g = Gale.IsBossBattle(b) ? Gale.CreateBoss(b, seed) : Gale.Create(b, seed);
             ClearOrbViews();
             usedWind = usedBank = usedOrb = sawOrb = usedCombo = sawFullBond = fast = false; dragging = aimOk = false; targetIdx = 0;
             stroke.Clear(); ClearStroke();
@@ -243,15 +245,27 @@ namespace Lingmu.UI
                 teamViews.Add(pet.r <= 0 ? null : arena.Spawn(b.me.mons[i].species, pet.p, pet == g.me ? new GV(0, 1) : g.Foe.body.p - pet.p));
             }
             foeViews.Clear();
-            foreach (var foe in g.foes) foeViews.Add(arena.Spawn(foe.mon.species, foe.body.p, g.me.p - foe.body.p));
+            foreach (var foe in g.foes) foeViews.Add(arena.Spawn(foe.mon.species, foe.body.p, g.me.p - foe.body.p, g.Boss));
             TakeCamera();
-            phase = "aim";
+            phase = g.Boss ? "intro" : "aim";
+            foeName.TopL(68, 8, g.Boss ? 390 : 310, 48);
             Refresh();
-            Say(b.ambush ? $"你悄悄靠近了野生{(g.foes.Count > 1 ? $"{g.Foe.mon.name}等 {g.foes.Count} 只" : g.Foe.mon.name)}，它们开局就安心了一些。按住屏幕往后拉，松手！"
+            if (g.Boss) StartCoroutine(BossIntro());
+            else Say(b.ambush ? $"你悄悄靠近了野生{(g.foes.Count > 1 ? $"{g.Foe.mon.name}等 {g.foes.Count} 只" : g.Foe.mon.name)}，它们开局就安心了一些。按住屏幕往后拉，松手！"
                 : g.foes.Count > 1 ? $"前方有 {g.foes.Count} 只野生宠物！按住屏幕往后拉，松手——顺风弹出"
                 : "按住屏幕往后拉，松手——顺着风把伙伴弹过去");
             UiMotion.PopIn(foeCard); UiMotion.PopIn(meCard);
             GameAudio.Play("send");
+        }
+
+        IEnumerator BossIntro()
+        {
+            foreach (string line in Lighthouse.Text.boss_intro)
+            {
+                Say(line); yield return new WaitForSecondsRealtime(3.8f);
+                if (phase != "intro") yield break;
+            }
+            phase = "aim"; Refresh(); Say(TipLine());
         }
 
         void TakeCamera()
@@ -602,7 +616,9 @@ namespace Lingmu.UI
             SyncOrbs();
             FocusFirstActive();
             Refresh();
-            if (!sawOrb && orbViews.Count > 0)
+            if (g.Boss && shot.hits.Any(h => h.blocked || (h.kind == "fogbreak" && arena.FogCount == 0)))
+                yield return new WaitForSecondsRealtime(1.6f);
+            else if (!g.Boss && !sawOrb && orbViews.Count > 0)
             {
                 sawOrb = true; Say("撞石头留下了光点：穿过它，下一下更安心，还能回点活力");
                 yield return new WaitForSeconds(1.6f);   // 12-04 (WP-2C): keep the first hint readable even at 2×.
@@ -614,12 +630,15 @@ namespace Lingmu.UI
 
         IEnumerator Replay(GaleShot shot, GaleArena.PetView mover, List<GaleArena.PetView> others, bool mine)
         {
-            float t = 0, hold = 0; int next = 0, nextTake = 0; int n = shot.path.Count;
+            float t = 0, hold = 0, nextStar = 0; int next = 0, nextTake = 0; int n = shot.path.Count;
             // 12-04 (WP-2C): one fast frame can cross both a pickup and the bump it helps.
             var takes = mine && shot.orbsTaken.Count > 0 ? shot.orbsTaken.OrderBy(o => o.t).ToArray() : Array.Empty<GaleOrbTake>();
             void TakesThrough(float until)
             {
-                while (nextTake < takes.Length && takes[nextTake].t <= until) BurstOrb(takes[nextTake++], mover);
+                while (nextTake < takes.Length && takes[nextTake].t <= until)
+                {
+                    var take = takes[nextTake++]; BurstOrb(take, take.by < 0 ? mover : teamViews[take.by]);
+                }
             }
             while (true)
             {
@@ -637,6 +656,13 @@ namespace Lingmu.UI
                 }
                 for (int k = 0; k < others.Count; k++) Slide(others[k], shot.others[k], false);
                 for (int k = 0; k < shot.partners.Count; k++) Slide(teamViews[k], shot.partners[k], true);
+                if (shot.litAt != null && t >= nextStar)
+                {
+                    for (int k = 0; k < shot.litAt.Length; k++)
+                        if (shot.litAt[k] >= 0 && shot.litAt[k] <= t && (shot.partners[k][i] - shot.partners[k][j]).Len2 > .00001f)
+                            arena.LitTrail(teamViews[k]);
+                    nextStar = t + .16f;
+                }
                 while (next < shot.hits.Count && shot.hits[next].t <= t)
                 {
                     var h = shot.hits[next++];
@@ -655,6 +681,21 @@ namespace Lingmu.UI
         {
             var hitter = h.by >= 0 ? teamViews[h.by] : mover;
             hitter.squash = .28f;
+            if (h.kind == "fogbreak")
+            {
+                arena.BreakFog(h.fog);
+                var puff = arena.W(h.fog.p, .55f);
+                PropFx.Bits(puff, "star", Color.white, PropFx.Gold, 7, .95f, .05f, .14f, .65f);
+                FloatText.Show(puff + Vector3.up * .4f, "雾散了！", Yellow, 4f); GameAudio.Play("sparkle", .55f);
+                if (arena.FogCount == 0) { arena.SetWind(g.field.wind); Say("雾散了，风在帮你"); }
+                Refresh(); return .04f;
+            }
+            if (h.kind == "fog")
+            {
+                usedBank = true;
+                PropFx.Bits(arena.W(h.at, .35f), "mist", Color.white, PropFx.Cream, 3, .45f, 0, .22f, .45f);
+                GameAudio.Play("hit_weak", .4f); return 0;
+            }
             if (h.kind == "mate")
             {
                 var mate = teamViews[h.index]; mate.squash = .22f;
@@ -671,6 +712,7 @@ namespace Lingmu.UI
             }
             var other = others[h.index];
             other.squash = .22f;
+            if (h.blocked) { Say("浓雾挡住了，先驱散它"); GameAudio.Play("hit_weak", .5f); return .04f; }
             if (mine)
             {
                 var top = other.holder.position + Vector3.up * (other.height + .1f);
@@ -770,6 +812,7 @@ namespace Lingmu.UI
 
         string TipLine()
         {
+            if (g.Boss) return g.fog.Count > 0 ? "穿过金色灯光或光点，再用发亮的伙伴撞散雾团" : "雾散了，风在帮你";
             if (g.turn >= 2 && !usedCombo && g.team.Any(p => p != g.me && p.r > 0))
                 return "小窍门：撞一下队友，它会滑出去帮你撞野生宠物（连携 ×1.25）";
             if (g.note == "restless") return $"{g.Foe.mon.name}有点想逃了，快让它安心";
@@ -811,8 +854,9 @@ namespace Lingmu.UI
             phase = "circle";
             for (int i = 0; i < g.foes.Count && i < foeViews.Count; i++)
                 if (!g.foes[i].fled) GaleArena.Act(foeViews[i], "happy");
-            letGoBtn.gameObject.SetActive(true);
+            letGoBtn.gameObject.SetActive(!g.Boss);
             Refresh();
+            if (g.Boss) { Say("它安心了！用手指围着雾林之主画一个圈"); GameAudio.Play("sparkle"); return; }
             bool net = Gale.NetFor(g) != null;
             int calmCount = g.foes.Count(f => !f.fled && f.Calm);
             Say(net ? (calmCount > 1 ? "全部安心了！用手指画圈选一只带回家，或点「让它回去」" : $"{g.Foe.mon.name}安心了！用手指画个圈把它圈住，带它回家")
@@ -822,7 +866,7 @@ namespace Lingmu.UI
 
         void CircleInput()
         {
-            if (Gale.NetFor(g) == null) return;
+            if (!g.Boss && Gale.NetFor(g) == null) return;
             var ptr = UnityEngine.InputSystem.Pointer.current; if (ptr == null) return;
             var pos = ptr.position.ReadValue();
             if (ptr.press.wasPressedThisFrame && !OverButton(pos)) { dragging = true; stroke.Clear(); ClearStroke(); }
@@ -844,8 +888,12 @@ namespace Lingmu.UI
                 var foe = g.foes[i]; if (foe.fled || !foe.Calm) continue;
                 var fv = foeViews[i];
                 Vector2 c = cam.WorldToScreenPoint(fv.holder.position + Vector3.up * fv.height * .45f);
-                if (!Gale.Encircles(pts, new GV(c.x, c.y), Screen.height * .045f)) continue;
-                if (!Gale.TakeHome(g, foe)) return false;
+                if (!Gale.CloseCircle(g, foe, pts, new GV(c.x, c.y), Screen.height * .045f)) continue;
+                if (g.Boss)
+                {
+                    // 12-05 (WP-3B): closing the same gesture leaves the guardian at its lighthouse.
+                    GaleArena.Act(fv, "happy"); GameAudio.Play("happy"); End(); return true;
+                }
                 StartCoroutine(NetClose(fv, foe));
                 return true;
             }

@@ -443,6 +443,28 @@ public class HomeIslandPlayTests
 
     // 「乘风」 (docs/23 phase 1): the arena over the cloud sea, the aiming line, shots that calm the wild pet, the circle that
     // takes it home, the same summary card, and the camera and the island back as they were
+    // 12-05 (WP-3B): the lit lighthouse at night: 雾林之主 behind three fog clumps, the warm beam fan, a first shot
+    [UnityTest] public IEnumerator 小镇_灯塔与雾林之主()
+    {
+        var st = SaveRules.NewGameState(starter: "fox");
+        st.day = 9; st.clock = 21 * 60;
+        Progress.Of(st).bridge = true; Progress.Of(st).lighthouseStep = 3; Progress.Of(st).lighthouseLit = true;
+        GameSession.UseState(st);
+        yield return Load("HomeIsland");
+        GameSession.I.GoTo("town"); yield return WaitArea("town");
+        var s = GameSession.I;
+        Assert.IsTrue(s.StartBossBattle(), "夜里灯塔点亮后能挑战雾林之主");
+        yield return new WaitForSeconds(0.8f);
+        var gale = Object.FindAnyObjectByType<GaleView>(); var g = gale.State;
+        Assert.IsTrue(g.Boss && g.fog.Count == 3, "三团雾护着它");
+        Shot("boss_fog");
+        // straight at it: the fog shields it (no calm yet)
+        gale.Fire(g.Foe.body.p - g.me.p, .9f);
+        for (int i = 0; i < 60 && gale.Phase != "aim" && s.Battle != null; i++) yield return new WaitForSeconds(0.1f);
+        Assert.AreEqual(0, g.Foe.calm, "雾没散之前撞它没有安心");
+        Shot("boss_after_shot");
+    }
+
     // 12-05 (WP-3C): fishing at the home dock on a rainy day - cast, wait for the bite, reel in on the "!"
     [UnityTest] public IEnumerator 家园_雨天钓鱼()
     {
@@ -463,7 +485,9 @@ public class HomeIslandPlayTests
         int before = s.S.inventory.Sum(x => x.count);
         s.Act(fish); yield return null;
         Assert.AreEqual("收竿", s.CurrentSpot()?.verb, "甩竿后按钮变成收竿");
-        yield return new WaitForSeconds(.24f + Fishing.BiteDelay(s.S, s.S.fishingAttempts) + .15f);
+        // the bite and the 0.7 s reel window run on unscaled time; game time is capped per frame and falls behind in a
+        // slow batch run, so wait in real time
+        yield return new WaitForSecondsRealtime(.24f + Fishing.BiteDelay(s.S, s.S.fishingAttempts) + .15f);
         Assert.AreEqual("!", s.CurrentSpot()?.label, "鱼咬钩了，出现叹号");
         Shot("fish_bite");
         s.Act(s.CurrentSpot()); yield return new WaitForSeconds(.5f); Shot("fish_catch");
