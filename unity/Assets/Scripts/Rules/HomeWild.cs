@@ -39,7 +39,8 @@ namespace Lingmu.Rules
             r.gains[tree ? "item_wood" : "item_stone"] = last ? 2 : 1;
             if (last && !tree)
             {
-                var rng = new Mulberry32((long)s.seed * 71 + (long)s.day * 4099 + key.GetHashCode() % 997);
+                int kh = 0; foreach (char ch in key) kh = unchecked(kh * 31 + ch);   // not string.GetHashCode: it differs between runtimes
+                var rng = new Mulberry32((long)s.seed * 71 + (long)s.day * 4099 + (kh & 0x7fffffff) % 997);
                 if (rng.Next() < CrystalChance) r.gains["item_crystal"] = 1;
             }
             // all or nothing: a full bag doesn't count the chop

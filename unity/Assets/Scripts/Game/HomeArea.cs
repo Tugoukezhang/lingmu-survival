@@ -20,7 +20,7 @@ namespace Lingmu.Game
         // 11-29 WP-2B: the trees and rocks round the island (placed by Editor/HomeIslandBuilder); kept out of MapSpots so
         // fifty trees don't crowd the map, and checked after the facilities so a tree never steals the tent's prompt
         readonly List<Spot> wildSpots = new List<Spot>();
-        readonly Dictionary<string, GameObject> wild = new Dictionary<string, GameObject>();
+        readonly Dictionary<string, GameObject> wild = new Dictionary<string, GameObject>(), stumps = new Dictionary<string, GameObject>();
         bool lotBlocked;
 
         void Awake()
@@ -62,10 +62,24 @@ namespace Lingmu.Game
                 string key = HomeWild.Key(tree, tx, ty);
                 if (wild.ContainsKey(key)) continue;
                 wild[key] = t.gameObject;
+                if (!t.GetComponent<Regrows>()) t.gameObject.AddComponent<Regrows>();
                 wildSpots.Add(new Spot { kind = "wild", key = key, verb = tree ? "砍树" : "敲石头", pos = HomeIslandLayout.TileToWorld(tx, ty) });
                 if (HomeWild.Standing(S, key)) continue;
                 t.gameObject.SetActive(false);
-                if (tree) Stump(HomeIslandLayout.TileToWorld(tx, ty)); else if (walk) walk.Unblock(tx, ty);
+                if (tree) stumps[key] = Stump(HomeIslandLayout.TileToWorld(tx, ty)); else if (walk) walk.Unblock(tx, ty);
+            }
+        }
+        // 12-04: what was felled three nights ago stands again in the morning, also when the hero never left the island
+        // (before, the rules said it stood while the scene still showed the stump, and offered an invisible tree)
+        public override void OnDayEnded()
+        {
+            foreach (var kv in wild)
+            {
+                if (!kv.Value || kv.Value.activeSelf || !HomeWild.Standing(S, kv.Key)) continue;
+                kv.Value.SetActive(true);
+                if (stumps.TryGetValue(kv.Key, out var st)) { if (st) Destroy(st); stumps.Remove(kv.Key); }
+                var xy = kv.Key.Substring(5).Split(',');
+                if (kv.Key.StartsWith("rock:") && walk) walk.Block(int.Parse(xy[0]), int.Parse(xy[1]));
             }
         }
         // what a felled tree leaves: a low bark cylinder with pale rings on top (flat colours, no texture)
@@ -156,7 +170,7 @@ namespace Lingmu.Game
             {
                 foreach (var s in wildSpots)
                 {
-                    if (!HomeWild.Standing(S, s.key)) continue;
+                    if (!HomeWild.Standing(S, s.key) || !wild.TryGetValue(s.key, out var view) || !view || !view.activeSelf) continue;
                     float d = Vector2.Distance(new Vector2(p.x, p.z), new Vector2(s.pos.x, s.pos.z));
                     if (d < bd) { bd = d; best = s; }
                 }
@@ -191,7 +205,7 @@ namespace Lingmu.Game
                 if (r.felled)
                 {
                     var xy = s.key.Substring(5).Split(',');
-                    if (s.key.StartsWith("tree:")) Stump(s.pos); else if (walk) walk.Unblock(int.Parse(xy[0]), int.Parse(xy[1]));
+                    if (s.key.StartsWith("tree:")) stumps[s.key] = Stump(s.pos); else if (walk) walk.Unblock(int.Parse(xy[0]), int.Parse(xy[1]));
                     if (r.gains.ContainsKey("item_crystal")) Session.Say("石头里藏着一块雾晶！");
                 }
                 Session.Save();

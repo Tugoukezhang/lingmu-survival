@@ -133,6 +133,10 @@ namespace Lingmu.World
     // times (it used to wobble ±5° four times a second); the crown drops its leaves a beat (0.05 s) after the chips; a
     // felled tree falls away in 0.55 s, slow first then fast (t^2.3), bounces once, bursts into leaves and dust and fades
     // out where it lies (it used to sink into the ground).
+    // 12-04: a tree or rock that grows back (home island, Rules/HomeWild) is hidden and set back to its pose when it
+    // breaks instead of destroyed, so the area can show it again on the morning it stands again
+    public class Regrows : MonoBehaviour { }
+
     public class HitReaction : MonoBehaviour
     {
         string kind; bool breaks, started, secondary, faded;
@@ -141,6 +145,12 @@ namespace Lingmu.World
         Quaternion rot; Vector3 pos, scale, axis, away;
         const float FallDelay = .08f, FallTime = .55f, BounceTime = .12f, FadeFrom = .30f, FadeTime = .38f;
         public void CrownLeaves(Vector3 at, float radius) { leavesPos = at; leavesR = radius; leavesAt = .05f; }
+        void Finish()
+        {
+            if (!GetComponent<Regrows>()) { Destroy(gameObject); return; }
+            transform.SetPositionAndRotation(pos, rot); transform.localScale = scale;
+            gameObject.SetActive(false); Destroy(this);
+        }
         public void Init(string k, bool b, Vector3 hero)
         {
             if (!started) { rot = transform.rotation; pos = transform.position; scale = transform.localScale; started = true; }
@@ -163,7 +173,7 @@ namespace Lingmu.World
                 transform.localScale = Vector3.Scale(scale, new Vector3(1 + .18f * wave, 1 - .27f * wave, 1 + .18f * wave)) * s;
                 transform.position = pos + Vector3.up * (pull * .09f);
                 transform.rotation = Quaternion.AngleAxis(7 * wave, axis) * rot;
-                if (breaks && age >= .58f) { Destroy(gameObject); return; }
+                if (breaks && age >= .58f) { Finish(); return; }
             }
             else if (breaks && kind == "wood")
             {
@@ -184,7 +194,7 @@ namespace Lingmu.World
                     float k = Mathf.SmoothStep(0, 1, (landed - FadeFrom) / FadeTime);
                     transform.localScale = scale * (1 - .999f * k);
                 }
-                if (landed >= FadeFrom + FadeTime + .02f) Destroy(gameObject);
+                if (landed >= FadeFrom + FadeTime + .02f) Finish();
                 return;
             }
             else if (breaks)
@@ -198,7 +208,7 @@ namespace Lingmu.World
                     PropFx.Bits(at, "mist", new Color(.63f, .59f, .55f, .65f), new Color(.84f, .82f, .77f, .56f), 9, .58f, .055f, .26f, .55f, .19f);
                     Impact.Puff(at, kind, .19f); Lingmu.UI.GameAudio.Play(kind == "crystal" ? "sparkle" : "crumble");
                 }
-                if (age >= .32f) Destroy(gameObject);
+                if (age >= .32f) Finish();
                 return;
             }
             else if (kind == "wood")

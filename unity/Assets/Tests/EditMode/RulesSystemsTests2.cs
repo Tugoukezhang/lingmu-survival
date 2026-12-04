@@ -274,6 +274,16 @@ public class RulesSystemsTests2
         var d1 = New(); d1.day = 1;
         c.Ok("第 1 天的小委托不要还拿不到的东西（雾晶、布、狐火）", new[] { "granny", "ali", "lumi" }.All(n => !new[] { "item_crystal", "item_cloth", "item_foxwick", "item_pumpkin" }.Contains(Errands.Today(d1, n).item)));
         c.Ok("小委托后存档合法", Valid(er));
+        // 12-04: lines and measure words (Resources/Data/town_lines.json)
+        c.Eq("鱼的量词是条", TownLines.Unit("item_fish"), "条");
+        c.Eq("没写量词的东西用个", TownLines.Unit("item_unknown_thing"), "个");
+        foreach (var npc in new[] { "granny", "ali", "lumi" })
+        {
+            var ask = TownLines.Fill(TownLines.Pick(er, $"errands.{npc}.ask", "?"), "item_fish", 3);
+            c.Ok($"{npc} 的委托台词填好了数量和量词", ask.Contains("3条鱼") && !ask.Contains("{"), ask);
+        }
+        var d5 = New(); d5.day = 5; var d6 = New(); d6.day = 6;
+        c.Ok("台词按天换", TownLines.Pick(d5, "errands.ali.ask", "?") != TownLines.Pick(d6, "errands.ali.ask", "?"));
         var bk = New(); bk.day = 4;
         string crop = Errands.BasketCrop(bk);
         c.Ok("果蔬筐每天收一种作物", crop != null && GameData.Crops.Values.Any(cd => cd.crop == crop));

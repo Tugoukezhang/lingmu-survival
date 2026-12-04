@@ -108,8 +108,9 @@ namespace Lingmu.Game
                 {
                     var r = Errands.SellToBasket(S);
                     string name = r.crop != null ? GameData.Item(r.crop).name : "作物";
-                    if (r.ok) { Session.Say($"铃奶奶收下了 {r.n} 个{name}：四叶草 +{r.clover}"); UI.GameAudio.Play("coin"); Session.Save(); }
-                    else Session.Say(r.reason == "full" ? "今天的果蔬筐收满啦，明天再来" : $"今天收{name}，背包里还没有哦");
+                    if (r.ok) { Session.Say("铃奶奶：" + TownLines.Fill(TownLines.Pick(S, "basket.sold", "收下 {n}{unit}{item}：四叶草 +{clover}"), r.crop, r.n, r.clover)); UI.GameAudio.Play("coin"); Session.Save(); }
+                    else Session.Say(r.reason == "full" ? TownLines.Pick(S, "basket.full", "今天的果蔬筐收满啦，明天再来")
+                        : TownLines.Fill(TownLines.Pick(S, "basket.none", "今天收{item}，背包里还没有哦"), r.crop));
                     return null;
                 }
                 case "fountain":
@@ -117,7 +118,8 @@ namespace Lingmu.Game
                     var w = Errands.MakeWish(S);
                     if (w == null) { Session.Say("今天已经许过愿了，明天再来吧"); return null; }
                     UI.GameAudio.Play("sparkle"); Impact.Puff(s.pos + Vector3.up * .9f, "crystal", .35f);
-                    Session.Say("你往喷泉里许了个愿……" + (w.item != null ? $"{GameData.Item(w.item).name} ×{w.n}" : $"四叶草 +{w.clover}"));
+                    Session.Say(w.item != null ? TownLines.Fill(TownLines.Pick(S, "wish.item", "你许了个愿……{item} ×{n}"), w.item, w.n)
+                        : TownLines.Fill(TownLines.Pick(S, "wish.clover", "你许了个愿……四叶草 +{n}"), null, w.clover));
                     Session.Save();
                     return null;
                 }

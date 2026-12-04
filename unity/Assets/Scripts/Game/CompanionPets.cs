@@ -150,6 +150,7 @@ namespace Lingmu.Game
 
         public void Stop(float dt) => Walk(transform.position, 0, dt);
 
+        public bool Asleep => asleep;
         public void Sleep(bool on)
         {
             if (asleep == on) return;
@@ -243,8 +244,8 @@ namespace Lingmu.Game
         GameSession session;
         Player.PlayerMover mover;
         Vector3 lastHero, interestAt;
-        float nextBind, idleAt, nextScan, stuck, lookUntil, signalAt, heroSpeed;
-        bool dirty = true;
+        float nextBind, idleAt, nextScan, stuck, lookUntil, signalAt, heroSpeed, lastMoveAt;
+        bool dirty = true, napping;
         string signal;
         public void Init(GameSession g)
         {
@@ -272,6 +273,15 @@ namespace Lingmu.Game
             }
             else Actor.Bind(p);
         }
+        const float PetBedCushion = .26f;
+        Vector3? Bed()
+        {
+            if (!(session.Area is HouseArea)) return null;
+            var it = House.Of(session.S).items.Find(i => i.id == "item_furn_petbed");
+            if (it == null) return null;
+            var (w, h) = House.Footprint(it.id, it.rot);
+            return HouseArea.Cell(it.x + (w - 1) / 2f, it.y + (h - 1) / 2f);
+        }
         Vector3 Slot()
         {
             var f = mover ? mover.Facing : session.player.forward;
@@ -289,6 +299,30 @@ namespace Lingmu.Game
             if (session.Clock.Paused || session.Battle != null || dt <= 0) { lastHero = hero; Actor.Stop(dt); return; }
             float displacement = Vector3.Distance(hero, lastHero);
             heroSpeed = Mathf.Lerp(heroSpeed, Mathf.Min(5, displacement / dt), 1 - Mathf.Exp(-12 * dt));
+            // WP-2B: in the cottage, once the hero has stood still for 4 s, the lead pet goes and curls up in its pet bed;
+            // it wakes and follows again as soon as the hero walks off
+            if (heroSpeed > .3f || (mover && mover.Acting)) lastMoveAt = Time.time;
+            var bed = Time.time - lastMoveAt > 4f ? Bed() : null;
+            if (bed != null)
+            {
+                var to = bed.Value; var d = to - Actor.transform.position; d.y = 0;
+                if (napping) Actor.Stop(dt);
+                else if (d.magnitude < 1.25f)
+                {
+                    // onto the cushion, not the floor under it: the cushion top is 59% of the bed's height (measured on the
+                    // model), ~.27 m at the 1.05 m fit (FurnitureKit); at floor height the pet vanished inside the rim
+                    Actor.Warp(new Vector3(to.x, hero.y + PetBedCushion, to.z));
+                    Actor.Sleep(true); napping = true;
+                }
+                else Actor.Walk(Actor.SafeNear(to, to), 1.3f, dt);
+                lastHero = hero; return;
+            }
+            if (napping)
+            {
+                napping = false; Actor.Sleep(false);
+                var at = Actor.transform.position; at.y = hero.y;   // back down to the floor beside the bed
+                Actor.Warp(Actor.SafeNear(at, hero));
+            }
             var goal = Actor.SafeNear(Slot(), hero);
             float gap = Vector3.Distance(Actor.transform.position, goal);
             if (gap > 8 || displacement > 5 || stuck > 1.9f) { Actor.Warp(goal); stuck = 0; }

@@ -3,6 +3,8 @@
 #   python tools/ai/gpt.py review <prompt.txt> <out.md> <image> [image…]        ask gpt-6.2-astra about pictures
 #   python tools/ai/gpt.py edit <prompt.txt> <out.png> <image> [mask.png]       repaint / enhance one picture
 #   python tools/ai/gpt.py make <prompt.txt> <out.png> [WxH] [transparent]      a new picture (optionally with a see-through background)
+#   python tools/ai/gpt.py code <brief.txt> <edits.json> <file> [file…]         GPT writes a code package as exact find/replace edits
+#   python tools/ai/gpt.py apply <edits.json> <repo>                            apply them only if every "find" matches exactly once
 import sys, os, json, base64, mimetypes, urllib.request, uuid
 
 CHAT_MODEL = 'gpt-6.2-astra'
@@ -38,14 +40,14 @@ def post_form(path, fields, files, timeout=900):
 
 def data_url(p): return f'data:{mimetypes.guess_type(p)[0] or "image/png"};base64,' + base64.b64encode(open(p, 'rb').read()).decode()
 
-def review(prompt, images):
+def review(prompt, images, timeout=240):
     content = [{'type': 'input_text', 'text': prompt}] + [{'type': 'input_image', 'image_url': data_url(p)} for p in images]
     req = urllib.request.Request('https://api.openai.com/v1/responses',
         data=json.dumps({'model': CHAT_MODEL, 'reasoning': {'effort': 'max'}, 'stream': True, 'input': [{'role': 'user', 'content': content}]}).encode(),
         method='POST', headers={'Authorization': 'Bearer ' + key(), 'Content-Type': 'application/json', 'Accept': 'text/event-stream'})
     out, usage = [], {}
     try:
-        with urllib.request.urlopen(req, timeout=240) as resp:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
             for raw in resp:
                 line = raw.decode('utf-8', 'replace').strip()
                 if not line.startswith('data:'): continue
@@ -62,14 +64,64 @@ def review(prompt, images):
     except urllib.error.HTTPError as e: sys.exit(f'HTTP {e.code}: {e.read().decode()[:600]}')
     return ''.join(out), usage
 
+# 12-04 (owner: "重量级工作全给gpt"): GPT gets the brief and the whole source files, and answers with edits I can review
+# and apply mechanically. Each edit replaces one exact, unique snippet; a new file is an edit with "find": "".
+CODE_CONTRACT = """
+## Output contract (strict)
+Answer with ONE JSON object and nothing else (no Markdown fences, no prose outside JSON):
+{"edits": [{"file": "<repo-relative path>", "find": "<exact text copied from the file, unique in it>", "replace": "<new text>"}],
+ "notes": "<short summary of what you changed and why>"}
+- "find" must be copied character for character from the file shown below (same indentation, same line breaks) and must
+  occur exactly once in that file. Keep each "find" short but unique (a few whole lines).
+- To create a new file use "find": "" and put the whole file in "replace".
+- Edits to the same file are applied in order, each on the result of the previous one.
+- Only edit the files the brief allows.
+"""
+
+def code(brief, files, root):
+    parts = [brief, CODE_CONTRACT, '\n## Files\n']
+    for f in files:
+        rel = os.path.relpath(f, root).replace(os.sep, '/')
+        parts.append(f'\n===== FILE: {rel} =====\n' + open(f, encoding='utf-8').read())
+    text, usage = review(''.join(parts), [], timeout=1800)
+    t = text.strip()
+    if t.startswith('```'): t = t.split('\n', 1)[1].rsplit('```', 1)[0]
+    return t, usage
+
+def apply(edits_path, root):
+    data = json.load(open(edits_path, encoding='utf-8'))
+    staged = {}
+    for i, e in enumerate(data['edits']):
+        path = os.path.join(root, e['file'])
+        if e['find'] == '':
+            staged[path] = e['replace']; continue
+        cur = staged.get(path)
+        if cur is None: cur = open(path, encoding='utf-8').read()
+        n = cur.count(e['find'])
+        if n != 1: sys.exit(f'edit {i} in {e["file"]}: "find" matches {n} times - nothing applied')
+        staged[path] = cur.replace(e['find'], e['replace'], 1)
+    for path, text in staged.items():
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        open(path, 'w', encoding='utf-8', newline='').write(text)
+    print(f'applied {len(data["edits"])} edits to {len(staged)} files'); print('notes:', data.get('notes', ''))
+
 def save_image(r, out):
     d = r['data'][0]
     open(out, 'wb').write(base64.b64decode(d['b64_json']))
     return r.get('usage', {})
 
 if __name__ == '__main__':
+    if sys.argv[1] == 'apply':
+        apply(sys.argv[2], sys.argv[3]); sys.exit(0)
     cmd, prompt_file, out = sys.argv[1:4]
     prompt = open(prompt_file, encoding='utf-8').read()
+    if cmd == 'code':
+        root = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..'))
+        text, usage = code(prompt, sys.argv[4:], root)
+        open(out, 'w', encoding='utf-8').write(text)
+        try: json.loads(text); print('edits written', out, usage)
+        except ValueError as e: print('reply is not valid JSON:', e, '- raw reply written to', out, usage)
+        sys.exit(0)
     if cmd == 'review':
         text, usage = review(prompt, sys.argv[4:])
         open(out, 'w', encoding='utf-8').write(text); print('review written', out, usage)

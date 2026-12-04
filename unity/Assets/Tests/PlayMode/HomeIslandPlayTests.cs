@@ -11,6 +11,7 @@ using Lingmu.UI;
 using Lingmu.World;
 using NUnit.Framework;
 using UnityEngine;
+using UnityEngine.EventSystems;
 using UnityEngine.SceneManagement;
 using UnityEngine.TestTools;
 using UnityEngine.UI;
@@ -166,6 +167,24 @@ public class HomeIslandPlayTests
             Assert.IsNull(hs.Area.ViewOf(treeSpot), "倒下的树不再能砍");
             yield return new WaitForSeconds(.5f); Shot("home_felled");
             Assert.IsTrue(GameObject.Find("stump"), "留下树桩");
+            // 12-04: three nights later it stands again even if the hero never left the island (it used to stay a stump
+            // while the rules offered an invisible tree to chop)
+            yield return new WaitForSeconds(1.5f);   // the fall and fade finish (~1.7 s after the chop)
+            hs.S.day += HomeWild.RegrowDays; hs.Area.OnDayEnded(); yield return null;
+            Assert.IsNotNull(hs.Area.ViewOf(treeSpot), "三天后树长回来，又能砍");
+            Assert.IsTrue(hs.Area.ViewOf(treeSpot).activeInHierarchy, "长回来的树看得见");
+            // 12-04 (docs/28 #1): holding the action button keeps chopping - the first swing on touch-down, then one every
+            // 0.66 s while the swing before is still playing; letting go must not add one more (it was never tested)
+            Assert.AreEqual(treeSpot.key, hs.CurrentSpot()?.key, "还站在这棵树旁");
+            int woodHold = Inventory.CountOf(hs.S.inventory, "item_wood");
+            var holdGo = Object.FindAnyObjectByType<HoldButton>().gameObject;
+            ExecuteEvents.Execute(holdGo, new PointerEventData(EventSystem.current), ExecuteEvents.pointerDownHandler);
+            yield return new WaitForSeconds(1.55f);
+            ExecuteEvents.Execute(holdGo, new PointerEventData(EventSystem.current), ExecuteEvents.pointerUpHandler);
+            ExecuteEvents.Execute(holdGo, new PointerEventData(EventSystem.current), ExecuteEvents.pointerClickHandler);
+            yield return new WaitForSeconds(.9f);
+            Assert.IsFalse(HomeWild.Standing(hs.S, treeSpot.key), "按住 1.5 秒：连砍 3 下，树倒了");
+            Assert.AreEqual(woodHold + 4, Inventory.CountOf(hs.S.inventory, "item_wood"), "松手不会多砍一下");
         }
         cam.distance = 3.0f; cam.pitch = 0.16f;
         // the round-2 fox next to the hero
@@ -552,5 +571,18 @@ public class HomeIslandPlayTests
         var hui = Object.FindAnyObjectByType<GameUI>();
         hui.Open("decorate"); yield return new WaitForSecondsRealtime(0.3f); Shot("decorate");
         Click("已摆好  3"); yield return null; Shot("decorate_placed"); hui.Close();
+        // WP-2B: with a pet bed in the cottage, the lead pet curls up in it while the hero stands still
+        Inventory.AddItem(s.S.inventory, "item_furn_petbed", 1, 99);
+        foreach (var (cx, cy) in new[] { (3f, 4f), (8f, 5.5f), (3f, 2f), (9f, 2f), (5.5f, 3f) })
+        {
+            if (House.Of(s.S).items.Any(i => i.id == "item_furn_petbed")) break;
+            Stand(HouseArea.Cell(cx, cy)); yield return null; room.PlaceInFront("item_furn_petbed");
+        }
+        Assert.IsTrue(House.Of(s.S).items.Any(i => i.id == "item_furn_petbed"), "宠物窝摆好了");
+        yield return new WaitForSeconds(7f);
+        var lead = s.GetComponent<LeadPetFollower>();
+        Assert.IsTrue(lead && lead.Actor && lead.Actor.Asleep, "主角站着不动时，伙伴去宠物窝里睡觉");
+        Assert.Greater(lead.Actor.transform.position.y, s.player.position.y + .2f, "趴在垫子上，不是陷在窝底");
+        Shot("house_petbed");
     }
 }

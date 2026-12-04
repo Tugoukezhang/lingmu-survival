@@ -195,14 +195,10 @@ namespace Lingmu.UI
             }
             if (list.childCount == 0) Hint(bx, "现在没有委托，过几天再来看看吧", Vector2.one * .5f, Vector2.zero, new Vector2(720, 64));
         }
-        // 11-29 (WP-2A): the resident's small request of the day, on top of the story quests; new every morning
-        static string ErrandAsk(string npc, int need, string item) => npc switch
-        {
-            "granny" => $"今天想做点心，还差 {need} 个{item}。",
-            "ali" => $"工坊今天缺{item}，{need} 个就够啦。",
-            "lumi" => $"研究要用 {need} 个{item}，拜托啦！",
-            _ => $"今天想要 {need} 个{item}。"
-        };
+        // 11-29 (WP-2A): the resident's small request of the day, on top of the story quests; new every morning.
+        // 12-04: the lines and measure words come from Resources/Data/town_lines.json (Rules/TownLines)
+        string ErrandAsk(string npc, Errands.Errand e) =>
+            TownLines.Fill(TownLines.Pick(session.S, $"errands.{npc}.ask", "今天想要 {n}{unit}{item}。", npc.Length), e.item, e.n);
         void ErrandCard(RectTransform list, GameState s, string npc, NpcDef n)
         {
             var e = Errands.Today(s, npc);
@@ -211,15 +207,17 @@ namespace Lingmu.UI
             var c = SubPanel(list, "errand " + npc).rectTransform; c.sizeDelta = new Vector2(0, 220);
             KitImage(c, e.done ? "star" : "clover", 40).TopL(14, 18, 40, 40);
             Single(Label(c, e.done ? "今日小委托 · 完成啦" : "今日小委托", FsBody, WoodDark, true, TextAlignmentOptions.Left)).TopL(68, 10, 564, 50);
-            Label(c, e.done ? "谢谢你！明天还会有新的小委托。" : ErrandAsk(npc, e.n, Name(e.item)), FsMin, Ink, false, TextAlignmentOptions.Left).TopL(68, 60, 564, 46);
+            Label(c, e.done ? TownLines.Pick(s, $"errands.{npc}.done", "谢谢你！明天还会有新的小委托。", npc.Length) : ErrandAsk(npc, e),
+                FsMin, Ink, false, TextAlignmentOptions.Left).TopL(68, 60, 564, 46);
             KitGlyph(c, "need", Icon(e.item)).TopL(68, 112, 48, 48);
             Label(c, e.done ? $"{e.n}/{e.n}" : $"{have}/{e.n}", FsMin, e.done || have >= e.n ? Ink : Red, true, TextAlignmentOptions.Left).TopL(120, 115, 120, 42);
             Single(Label(c, $"奖励　四叶草 {e.clover}　好感 +{e.friend}", FsMin, Muted, false, TextAlignmentOptions.Left)).LowL(68, 10, 740, 40);
             var bt = Button(c, e.done ? "明天再来" : "交付", e.done ? CreamDark : Yellow, Ink, FsSub, () =>
             {
                 var r = Errands.Fulfil(s, npc);
-                if (r.ok) { GameAudio.Play("quest"); talkLine = "太好了，帮大忙了！"; session.Save(); }
-                session.Say(r.ok ? $"{n.name}：谢谢！四叶草 +{r.errand.clover}" : r.reason == "done" ? "今天的小委托已经完成啦" : "东西还不够");
+                string thanks = TownLines.Pick(s, $"errands.{npc}.thanks", "太好了，帮大忙了！", npc.Length);
+                if (r.ok) { GameAudio.Play("quest"); talkLine = thanks; session.Save(); }
+                session.Say(r.ok ? $"{n.name}：{thanks}（四叶草 +{r.errand.clover}）" : r.reason == "done" ? "今天的小委托已经完成啦" : "东西还不够");
                 session.AfterAction();
             });
             bt.Dock(1, .5f, 1, .5f, -16, 0, 168, TouchMin); bt.interactable = !e.done && have >= e.n;

@@ -36,7 +36,7 @@ def main():
     ap.add_argument("--cwd", default=".")
     ap.add_argument("--img", nargs="*", default=[])
     ap.add_argument("--model", default="gpt-6.2-astra")
-    ap.add_argument("--effort", default="high")
+    ap.add_argument("--effort", default="max")   # 12-04 owner: astra at the highest effort for every job
     ap.add_argument("--out")
     ap.add_argument("--raw", action="store_true", help="send the prompt without the art preamble")
     ap.add_argument("--write", action="store_true")
