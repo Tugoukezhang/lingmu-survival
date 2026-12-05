@@ -46,7 +46,15 @@ Shader "Lingmu/Sky"
                 Light sun = GetMainLight();
                 float s = saturate(dot(d, sun.direction));
                 sky += sun.color * (pow(s, 520) * 2.2 + pow(s, 36) * 0.38 + pow(s, 5) * 0.14) * _SunGlow;
-                sky *= _Tint.rgb * 2.0 * _Exposure;
+                // 12-05 (R4): a 0.5 grey colour property reaches the shader in linear space as 0.214, so the old "* 2"
+                // drew the whole sky at 43%: grey instead of blue, and darker than the fogged cloud sea right under it
+                // (the straight seam both reviews saw). Unity's own skyboxes double it with unity_ColorSpaceDouble.
+                #ifdef UNITY_COLORSPACE_GAMMA
+                    half3 tint = _Tint.rgb * 2.0;
+                #else
+                    half3 tint = _Tint.rgb * 4.5947938;
+                #endif
+                sky *= tint * _Exposure;
                 return half4(sky, 1);
             }
             ENDHLSL
