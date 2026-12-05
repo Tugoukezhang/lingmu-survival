@@ -141,6 +141,11 @@ namespace Lingmu.World
         // cards over every clump: positions on (and a little inside) the sphere, more on the upper and outer side
         public static Mesh Build(Spec spec, int seed) => Build(spec, seed, Form.Round, Vector3.zero);
 
+#if UNITY_ANDROID || UNITY_IOS
+        const int PineCards = 36;   // 12-05 P13b (建议): pines were 2.2k triangles each, ~18 in a busy expedition view
+#else
+        const int PineCards = 54;
+#endif
         static Mesh Build(Spec spec, int seed, Form form, Vector3 path)
         {
             var rnd = new System.Random(seed);
@@ -204,7 +209,7 @@ namespace Lingmu.World
                 }
                 // ~30 big cards on a clump of 0.17 (the round tree's), more on bigger clumps; each card about as wide as the clump
                 // itself, so the painted clumps overlap into one soft mass (first try with radius-sized cards read as loose blobs)
-                int n = twig ? 5 : Mathf.Clamp(Mathf.RoundToInt((pine ? 54 : 30) * (radius / .17f) * (radius / .17f)), 14, 72);
+                int n = twig ? 5 : Mathf.Clamp(Mathf.RoundToInt((pine ? PineCards : 30) * (radius / .17f) * (radius / .17f)), 14, 72);
                 float pathSide = Vector3.Dot(new Vector3(c.x, 0, c.z).normalized, path);
                 var stem = c; int stemCards = 0;
                 if (broad && !twig)
