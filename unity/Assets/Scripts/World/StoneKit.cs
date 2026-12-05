@@ -36,6 +36,70 @@ namespace Lingmu.World
         }
         static Material Tpl(string n) => Resources.Load<Material>("Materials/" + n);
 
+        // An exposed shelf of bedrock, built into the cliff draw so it shares the strata, light and cloud fade.
+        static readonly Vector2[] Shelf = { new Vector2(-.94f,-.48f), new Vector2(.36f,-.58f),
+            new Vector2(.96f,-.18f), new Vector2(.72f,.57f), new Vector2(.18f,.96f),
+            new Vector2(-.52f,.75f), new Vector2(-1f,.17f) };
+
+        internal static void CliffOutcrop(List<Vector3> v, List<Vector2> uv, List<int> tri,
+            Vector2 rim, Vector2 outward, float span, float reach, float depth, float skew)
+        {
+            var along = new Vector2(outward.y, -outward.x);
+            int first = v.Count, n = Shelf.Length;
+            for (int band = 0; band < 3; ++band)
+                for (int i = 0; i < n; ++i)
+                {
+                    var s = Shelf[i];
+                    float width = band == 0 ? .82f : band == 1 ? 1 : .68f;
+                    float nose = s.y * reach * width - (band == 2 ? reach * .47f : 0);
+                    var q = rim + along * (s.x * span * width + skew * (s.y + band * .14f)) + outward * nose;
+                    float top = .04f + (.07f * s.x - .09f * s.y) * span;
+                    float y = top - (band == 0 ? 0 : band == 1 ? .32f + s.y * .10f : 1.08f - .19f * s.x) * depth;
+                    v.Add(new Vector3(q.x, y, -q.y));
+                    uv.Add(new Vector2(.41f + s.x * .34f + s.y * .17f, .75f - y + s.y * .16f));
+                }
+            for (int i = 1; i < n - 1; ++i)
+            {
+                tri.AddRange(new[] { first, first + i, first + i + 1,
+                    first + 2*n, first + 2*n + i + 1, first + 2*n + i });
+            }
+            for (int band = 0; band < 2; ++band)
+                for (int i = 0; i < n; ++i)
+                {
+                    int a = first + band * n + i, b = first + band * n + (i + 1) % n;
+                    tri.AddRange(new[] { a, a + n, b, b, a + n, b + n });
+                }
+        }
+
+        internal static void CliffRoot(List<Vector3> v, List<Vector2> uv, List<int> tri,
+            Vector2 rim, Vector2 outward, float size, float curl)
+        {
+            var side = new Vector3(outward.y, 0, outward.x);
+            var out3 = new Vector3(outward.x, 0, -outward.y);
+            var at = new Vector3(rim.x, 0, -rim.y);
+            Vector3 At(float across, float outboard, float y) =>
+                at + size * (side * (across * curl) + out3 * outboard + Vector3.up * y);
+            var spine = new[] { At(-.32f,-.46f,-.025f), At(-.17f,-.15f,.071f), At(.04f,.16f,.015f),
+                At(.12f,.24f,-.28f), At(.025f,.21f,-.64f), At(.21f,.035f,-1.06f) };
+            float[] radii = { .066f, .091f, .083f, .068f, .044f, .009f };
+            const int sides = 5;
+            int first = v.Count;
+            for (int j = 0; j < spine.Length; ++j)
+            {
+                var d = (spine[Mathf.Min(j + 1, spine.Length - 1)] - spine[Mathf.Max(0, j - 1)]).normalized;
+                var b = Vector3.Cross(d, side).normalized; var a = Vector3.Cross(b, d);
+                for (int i = 0; i < sides; ++i)
+                {
+                    float angle = i * (2 * Mathf.PI / sides);
+                    v.Add(spine[j] + (a * Mathf.Cos(angle) + b * Mathf.Sin(angle)) * (radii[j] * size));
+                    uv.Add(new Vector2(.45f + .36f * Mathf.Cos(angle), -1f - j * .1f));
+                    if (j == 0) continue;
+                    int lo = first + (j - 1) * sides, k = (i + 1) % sides;
+                    tri.AddRange(new[] { lo + i, lo + k, lo + k + sides, lo + i, lo + k + sides, lo + i + sides });
+                }
+            }
+        }
+
         public static GameObject Rock(Transform parent, Vector3 at, int seed, float size = 0.9f)
         {
             if (!stone) stone = Tpl("Stone");

@@ -3,7 +3,7 @@
 // from the clumps where the old leaves were (Resources/Trees/<key>_canopy.json: centres and radii in the model's own space).
 // Every clump gets painted leaf-clump cards (Shaders/LingmuLeaves: billboards, alpha cut, a 2×2 atlas) scattered over its
 // surface, more on top and on the outside, a few inside to close the gaps. The normal of each card is the crown's, so the
-// whole crown takes the light like one soft mass. One mesh per tree kind, shared by every tree of that kind.
+// whole crown takes the light like one soft mass. Broadleaf trees share meshes by silhouette and nearest path direction.
 using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.Rendering;
@@ -15,18 +15,36 @@ namespace Lingmu.World
         [System.Serializable] public class Clump { public float[] c; public float r; }
         [System.Serializable] public class Spec { public string key; public float height; public Clump[] clusters; public string texture; }
 
-        static readonly Dictionary<string, (Mesh mesh, Material mat)> built = new Dictionary<string, (Mesh, Material)>();
+        enum Form { Round, Leaning, Forked }
+
+        static readonly Dictionary<string, Spec> specs = new Dictionary<string, Spec>();
+        static readonly Dictionary<string, Material> materials = new Dictionary<string, Material>();
+        static readonly Dictionary<(string, Form, int), Mesh> meshes = new Dictionary<(string, Form, int), Mesh>();
+
+        // Ends of the seven main branches and the three short exposed twigs on T01_tree_trunk, in upright crown space.
+        static readonly Vector3[] branchTips = {
+            new Vector3(-.2733f, .4111f, -.0755f), new Vector3(.3496f, .4273f, -.2997f),
+            new Vector3(-.1521f, .4448f, -.427f), new Vector3(.060f, .6828f, .2849f),
+            new Vector3(-.2655f, .6767f, .1364f), new Vector3(.2278f, .5859f, -.2341f),
+            new Vector3(-.0202f, .7398f, -.0079f)
+        };
+        static readonly Vector3[] twigTips = {
+            new Vector3(-.0848f, .456f, -.1483f), new Vector3(.1973f, .4164f, -.2218f),
+            new Vector3(.3089f, .4208f, -.3762f)
+        };
 
         public static Spec Load(string key)
         {
+            if (specs.TryGetValue(key, out var spec)) return spec;
             var ta = Resources.Load<TextAsset>("Trees/" + key + "_canopy");
-            return ta ? JsonUtility.FromJson<Spec>(ta.text) : null;
+            if (!ta) return null;
+            return specs[key] = JsonUtility.FromJson<Spec>(ta.text);
         }
 
         // The round tree (and the bush) in a scene or placed at runtime: every mesh of the original Tripo model becomes the trunk
         // without leaves (ModelLibrary "tree_trunk", the same mesh space) or, for the bush, is hidden; the crown grows in that
-        // mesh's space. Called by Foliage.Apply, which reaches every tree; a second call does nothing.
-        public static void Upgrade(GameObject root, string kind)
+        // mesh's space. A later scene pass can reuse the crown if a tree was placed before the terrain was ready.
+        public static void Upgrade(GameObject root, string kind, IslandTerrain terrain = null)
         {
             if (!root || (kind != "tree" && kind != "bush" && kind != "pine")) return;
             var lib = ModelLibrary.Get; var orig = lib ? lib.Find(kind)?.model : null;
@@ -38,112 +56,208 @@ namespace Lingmu.World
             var srcNode = orig.GetComponentInChildren<MeshFilter>(true); var importTurn = srcNode ? srcNode.transform.localRotation : Quaternion.identity;
             foreach (var mf in root.GetComponentsInChildren<MeshFilter>(true))
             {
-                if (!mf.sharedMesh || !originals.Contains(mf.sharedMesh) || mf.transform.Find("crown")) continue;
+                if (!mf.sharedMesh || (!originals.Contains(mf.sharedMesh) && (!trunk || mf.sharedMesh != trunk.sharedMesh))) continue;
+                if (!trunk && kind != "bush") continue;
+                if (!Grow(mf.gameObject, kind, importTurn, terrain)) continue;
                 var mr = mf.GetComponent<MeshRenderer>();
-                if (trunk)
+                if (trunk && mf.sharedMesh != trunk.sharedMesh)
                 {
                     mf.sharedMesh = trunk.sharedMesh;
                     if (mr) mr.sharedMaterials = trunk.GetComponent<MeshRenderer>().sharedMaterials;
                 }
-                else if (kind != "bush") continue;   // no trunk model: keep the old tree whole rather than a crown without a trunk
-                else if (mr) mr.enabled = false;
-                Grow(mf.gameObject, kind, importTurn);
+                else if (!trunk && mr) mr.enabled = false;
             }
         }
 
         // the crown as a child of the placed trunk model (so it takes the model's fit scale and turn)
-        public static GameObject Grow(GameObject model, string key, Quaternion importTurn = default)
+        public static GameObject Grow(GameObject model, string key, Quaternion importTurn = default, IslandTerrain terrain = null)
         {
             var spec = Load(key); if (spec == null || spec.clusters == null || spec.clusters.Length == 0) return null;
-            if (!built.TryGetValue(key, out var b) || !b.mesh)
+            if (!materials.TryGetValue(key, out var mat) || !mat)
             {
                 var tex = Resources.Load<Texture2D>("Trees/" + (!string.IsNullOrEmpty(spec.texture) ? spec.texture : key == "bush" ? "leaves_bush" : key == "pine" ? "leaves_pine" : "leaves_broad"));
                 var tpl = Resources.Load<Material>("Materials/Leaves");   // keeps Shaders/LingmuLeaves in the build
                 if (!tpl) return null;
-                var mat = new Material(tpl) { name = key + " crown", enableInstancing = true };
+                mat = new Material(tpl) { name = key + " crown", enableInstancing = true };
                 if (tex) mat.SetTexture("_BaseMap", tex);
                 if (key == "pine")   // a deeper, bluer green than the round trees, still warm on the sunlit side
                 {
                     mat.SetColor("_LitColor", new Color(.58f, .78f, .42f)); mat.SetColor("_MidColor", new Color(.32f, .56f, .36f));
                     mat.SetColor("_ShadeColor", new Color(.18f, .37f, .31f)); mat.SetColor("_DeepColor", new Color(.11f, .23f, .21f));
                 }
-                b = (Build(spec, key.GetHashCode()), mat); built[key] = b;
+                if (key == "tree")
+                {
+                    mat.SetColor("_LitColor", new Color(.80f, .86f, .49f));
+                    mat.SetColor("_ShadeColor", new Color(.27f, .43f, .32f));
+                }
+                materials[key] = mat;
+            }
+
+            // Undo the FBX mesh's X turn only. Path pruning uses the remaining placed yaw, just like the clump centres.
+            var upright = importTurn == default ? Quaternion.identity : Quaternion.Inverse(importTurn);
+            var form = Form.Round;
+            int sector = -1;
+            if (key == "tree")
+            {
+                var position = model.transform.position;
+                var tile = IslandWalkMap.TileAt(position);
+                int seed = terrain ? (terrain.shape?.seed ?? terrain.seed) : 0;
+                unchecked
+                {
+                    uint hash = (uint)seed ^ (uint)tile.x * 0x8da6b343u ^ (uint)tile.y * 0xd8163841u;
+                    hash ^= hash >> 16; hash *= 0x7feb352du; hash ^= hash >> 15;
+                    form = (Form)(hash % 3);
+                }
+                var path = terrain ? terrain.DirectionToNearestPath(position) : Vector3.zero;
+                var local = Quaternion.Inverse(model.transform.rotation * upright) * path;
+                if (local.sqrMagnitude > .001f)
+                    sector = Mathf.RoundToInt(Mathf.Atan2(local.z, local.x) / (Mathf.PI * .25f)) & 7;
+            }
+            var meshKey = (key, form, sector);
+            if (!meshes.TryGetValue(meshKey, out var mesh) || !mesh)
+            {
+                float angle = sector * (Mathf.PI * .25f);
+                var path = sector < 0 ? Vector3.zero : new Vector3(Mathf.Cos(angle), 0, Mathf.Sin(angle));
+                mesh = Build(spec, key == "tree" ? 6181 + (int)form * 701 : key.GetHashCode(), form, path);
+                meshes[meshKey] = mesh;
+            }
+            var existing = model.transform.Find("crown");
+            if (existing)
+            {
+                var filter = existing.GetComponent<MeshFilter>();
+                if (!filter) return null;
+                if (filter.sharedMesh != mesh) filter.sharedMesh = mesh;
+                return existing.gameObject;
             }
             var go = new GameObject("crown");
             go.transform.SetParent(model.transform, false);
-            // the clumps are upright (Y up) from the mesh node's origin; a Tripo mesh node carries its import turn (90° about X,
-            // a Z-up mesh), so undo that turn only: the placed yaw and the fit scale stay
-            go.transform.localRotation = importTurn == default ? Quaternion.identity : Quaternion.Inverse(importTurn);
-            go.AddComponent<MeshFilter>().sharedMesh = b.mesh;
-            var r = go.AddComponent<MeshRenderer>(); r.sharedMaterial = b.mat;
+            go.transform.localRotation = upright;
+            go.AddComponent<MeshFilter>().sharedMesh = mesh;
+            var r = go.AddComponent<MeshRenderer>(); r.sharedMaterial = mat;
             r.shadowCastingMode = ShadowCastingMode.On; r.receiveShadows = true;
             return go;
         }
 
         // cards over every clump: positions on (and a little inside) the sphere, more on the upper and outer side
-        public static Mesh Build(Spec spec, int seed)
+        public static Mesh Build(Spec spec, int seed) => Build(spec, seed, Form.Round, Vector3.zero);
+
+        static Mesh Build(Spec spec, int seed, Form form, Vector3 path)
         {
             var rnd = new System.Random(seed);
             float R() => (float)rnd.NextDouble();
-            var crownCentre = Vector3.zero; float total = 0;
-            foreach (var k in spec.clusters) { var c = new Vector3(k.c[0], k.c[1], k.c[2]); crownCentre += c * k.r; total += k.r; }
-            crownCentre /= Mathf.Max(1e-4f, total);
-            float crownR = 0; foreach (var k in spec.clusters) crownR = Mathf.Max(crownR, (new Vector3(k.c[0], k.c[1], k.c[2]) - crownCentre).magnitude + k.r);
-
-            var pos = new List<Vector3>(); var nrm = new List<Vector3>(); var uv = new List<Vector2>(); var corner = new List<Vector2>();
-            var col = new List<Color>(); var tri = new List<int>();
-            // a pine's tiers widen towards the ground and narrow to a point: spread each tier out from the trunk by its height
+            bool pine = spec.key == "pine", broad = spec.key == "tree";
+            var clumps = new List<(Vector3 centre, float radius)>(spec.clusters.Length + twigTips.Length);
             float lowY = float.MaxValue, highY = float.MinValue;
-            foreach (var k in spec.clusters) { lowY = Mathf.Min(lowY, k.c[1]); highY = Mathf.Max(highY, k.c[1]); }
-            if (spec.key == "pine")
-            {
-                // the trunk's tip (88 % of the height) stood out above the top tier: a small clump on it closes the point
-                var top = System.Array.Find(spec.clusters, k => k.c[1] >= highY);
-                var tip = new Clump { c = new[] { top.c[0] * .3f, Mathf.Max(highY + .08f, spec.height * .86f), top.c[2] * .3f }, r = .12f };
-                spec.clusters = new List<Clump>(spec.clusters) { tip }.ToArray();
-                highY = tip.c[1];
-            }
+            var top = Vector3.zero;
             foreach (var k in spec.clusters)
             {
                 var c = new Vector3(k.c[0], k.c[1], k.c[2]);
-                if (spec.key == "pine")
+                clumps.Add((c, k.r));
+                lowY = Mathf.Min(lowY, c.y);
+                if (c.y > highY) { highY = c.y; top = c; }
+            }
+            if (broad && form != Form.Round)
+            {
+                // Grow along the opposing upper limbs. Lower branches stay attached; the split has two raised shoulders.
+                var limb = new Vector3(.8f, 0, -.6f);
+                for (int i = 0; i < clumps.Count; ++i)
+                {
+                    var (c, radius) = clumps[i];
+                    float up = Mathf.InverseLerp(lowY, highY, c.y);
+                    if (form == Form.Leaning)
+                    {
+                        c += limb * (.23f * spec.height * up * up);
+                        c.y += .045f * spec.height * up;
+                    }
+                    else if (form == Form.Forked)
+                    {
+                        float side = Mathf.Sign(Vector3.Dot(c, limb));
+                        c += limb * (side * .205f * spec.height * up);
+                        c.y += (side > 0 ? -.06f : .105f) * spec.height * up;
+                        radius *= Mathf.Lerp(1, .81f, up);
+                    }
+                    clumps[i] = (c, radius);
+                }
+            }
+            var crownCentre = Vector3.zero; float total = 0, crownR = 0;
+            foreach (var (c, radius) in clumps) { crownCentre += c * radius; total += radius; }
+            crownCentre /= Mathf.Max(.0001f, total);
+            foreach (var (c, radius) in clumps) crownR = Mathf.Max(crownR, (c - crownCentre).magnitude + radius);
+            if (pine)
+            {
+                highY = Mathf.Max(highY + .08f, spec.height * .86f);
+                clumps.Add((new Vector3(top.x * .3f, highY, top.z * .3f), .12f));
+            }
+            if (broad)
+                foreach (var tip in twigTips) clumps.Add((tip * spec.height, .062f * spec.height));
+            var pos = new List<Vector3>(); var nrm = new List<Vector3>(); var uv = new List<Vector2>(); var corner = new List<Vector2>();
+            var col = new List<Color>(); var tri = new List<int>();
+            for (int j = 0; j < clumps.Count; ++j)
+            {
+                var (c, radius) = clumps[j];
+                bool twig = broad && j >= spec.clusters.Length;
+                if (pine)
                 {
                     float up = Mathf.InverseLerp(lowY, highY, c.y), spread = Mathf.Lerp(1.55f, .55f, up);
                     c = new Vector3(c.x * spread, c.y, c.z * spread);
-                    k.r *= Mathf.Lerp(1.15f, .75f, up);
+                    radius *= Mathf.Lerp(1.15f, .75f, up);
                 }
                 // ~30 big cards on a clump of 0.17 (the round tree's), more on bigger clumps; each card about as wide as the clump
                 // itself, so the painted clumps overlap into one soft mass (first try with radius-sized cards read as loose blobs)
-                int n = Mathf.Clamp(Mathf.RoundToInt((spec.key == "pine" ? 54 : 30) * (k.r / .17f) * (k.r / .17f)), 14, 72);   // pines: denser, the trunk showed through (54 since the 11-29 review, M-10)
+                int n = twig ? 5 : Mathf.Clamp(Mathf.RoundToInt((pine ? 54 : 30) * (radius / .17f) * (radius / .17f)), 14, 72);
+                float pathSide = Vector3.Dot(new Vector3(c.x, 0, c.z).normalized, path);
+                var stem = c; int stemCards = 0;
+                if (broad && !twig)
+                {
+                    float opening = Mathf.SmoothStep(0, 1, Mathf.InverseLerp(.1f, .85f, pathSide));
+                    n = Mathf.RoundToInt(n * (1 - .47f * opening));
+                    radius *= 1 - .15f * opening;
+                    // Keep this lobe on its original limb when the growing tip leans or forks.
+                    var src = spec.clusters[j].c; var original = new Vector3(src[0], src[1], src[2]);
+                    float nearest = float.MaxValue;
+                    foreach (var tip in branchTips)
+                    {
+                        var end = tip * spec.height; float gap = (end - original).sqrMagnitude;
+                        if (gap < nearest) { nearest = gap; stem = end; }
+                    }
+                    stemCards = Mathf.Min(n, Mathf.Clamp(Mathf.CeilToInt((c - stem).magnitude / Mathf.Max(.001f, .04f * spec.height)), 3, 9));
+                }
                 for (int i = 0; i < n; i++)
                 {
                     // a direction biased up and away from the crown's centre (where the light and the eye are); a pine instead
                     // hangs its sprays round the outer, lower edge of each tier, so the crown reads as stacked skirts with
                     // a little air between them, not one round mass (first render: an oval bush)
                     var d = Random(rnd);
-                    if (spec.key == "pine")
+                    if (pine)
                     {
                         float a = R() * Mathf.PI * 2;
                         d = new Vector3(Mathf.Cos(a), -.45f + .65f * R(), Mathf.Sin(a)).normalized;
                     }
                     var outward = (c - crownCentre).sqrMagnitude > 1e-4f ? (c - crownCentre).normalized : Vector3.up;
-                    if (spec.key != "pine" && Vector3.Dot(d, Vector3.up) < -.35f && R() < .6f) d = Vector3.Reflect(d, Vector3.up);
-                    if (spec.key != "pine" && Vector3.Dot(d, outward) < 0 && R() < .5f) d = Vector3.Reflect(d, outward);
-                    bool pine = spec.key == "pine";
+                    if (!pine && Vector3.Dot(d, Vector3.up) < -.35f && R() < .6f) d = Vector3.Reflect(d, Vector3.up);
+                    if (!pine && Vector3.Dot(d, outward) < 0 && R() < .5f) d = Vector3.Reflect(d, outward);
                     bool inner = R() < (pine ? .3f : .18f);
                     // 12-05 (WP-2D): tuck wide cards into the crown so they don't look detached up close.
-                    var p = c + d * k.r * (inner ? .3f + .3f * R() : pine ? .78f + .25f * R() : .55f + .25f * R());
-                    if (!pine)
+                    var p = c + d * radius * (inner ? .3f + .3f * R() : pine ? .78f + .25f * R() : .55f + .25f * R());
+                    float alongStem = i < stemCards ? i / (float)stemCards : 0;
+                    if (i < stemCards) p = Vector3.Lerp(stem, c, alongStem) + d * (.14f * radius * alongStem);
+                    else if (twig) p = c + d * (i == 0 ? 0 : .42f * radius);
+                    else if (!pine)
                     {
                         var offset = p - crownCentre;
-                        float radius = offset.magnitude, limit = .92f * crownR;
-                        if (radius > limit) p = crownCentre + offset * (limit / radius);
+                        float distance = offset.magnitude, limit = .92f * crownR;
+                        if (distance > limit) p = crownCentre + offset * (limit / distance);
                     }
                     // the crown's normal: the clump's own, leaned towards the whole crown's (one soft mass)
                     var n0 = Vector3.Lerp(d, (p - crownCentre).normalized, .55f).normalized;
                     float open = Mathf.Clamp01((p - crownCentre).magnitude / Mathf.Max(.01f, crownR)) * (inner ? .4f : 1);
-                    float size = k.r * (spec.key == "bush" ? 1.5f : pine ? 1.7f : 2.1f) * (.8f + .45f * R());
-                    int cell = rnd.Next(4); var o = new Vector2(cell % 2, cell / 2) * .5f;
+                    if (broad) open *= (inner ? .66f : 1) * (1 - .19f * Mathf.Max(0, -pathSide));
+                    float size = radius * (spec.key == "bush" ? 1.5f : pine ? 1.7f : 2.1f) * (.8f + .45f * R());
+                    if (i < stemCards) size *= Mathf.Lerp(.52f, .98f, alongStem);
+                    else if (twig) size *= 1.16f;
+                    int cell = rnd.Next(4);
+                    if (broad && i == 0 && cell == 1) cell = 2;  // atlas cell 1 has a hole exactly over the twig end
+                    var o = new Vector2(cell % 2, cell / 2) * .5f;
                     // pine needle sprays hang from a stem at the top: keep them upright; leaf clumps can turn any way
                     float roll = spec.key == "pine" ? (R() - .5f) * .5f : R() * Mathf.PI * 2; float cs = Mathf.Cos(roll), sn = Mathf.Sin(roll);
                     int b0 = pos.Count;

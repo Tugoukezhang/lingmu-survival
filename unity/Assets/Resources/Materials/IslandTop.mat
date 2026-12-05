@@ -146,6 +146,7 @@ Material:
     - _Glossiness: 0
     - _GlossyReflections: 0
     - _GrassBump: 0.35
+    - _GroundZones: 0
     - _MacroMix: 0.42
     - _MacroTint: 0.09
     - _Metallic: 0

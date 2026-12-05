@@ -39,7 +39,8 @@ public static class HomeIslandBuilder
         Place(props, Props + "C07_tent", L.Tent.x, L.Tent.y - .15f, 2.25f, Fit.Width, 90); walk.Block(L.Tent.x, L.Tent.y);
         var fire = Place(props, Props + "C15_campfire_lit", L.Campfire.x, L.Campfire.y, 1, Fit.Width, 0);
         walk.Block(L.Campfire.x, L.Campfire.y); SceneKit.AddFire(fire);
-        Place(props, Props + "C10_storage", L.Storage.x + .35f, L.Storage.y - .35f, .62f, Fit.Width, FrontSouth); walk.Block(L.Storage.x, L.Storage.y);
+        var chest = IslandShape.HomeChestCentre(L);
+        Place(props, Props + "C10_storage", chest.x - .5f, chest.y - .5f, .62f, Fit.Width, FrontSouth); walk.Block(L.Storage.x, L.Storage.y);
         Place(props, Props + "C11_shipbox", L.ShipBox.x, L.ShipBox.y, .82f, Fit.Width, FrontSouth); walk.Block(L.ShipBox.x, L.ShipBox.y);
         Place(props, Props + "C12_seedstand", L.SeedStand.x, L.SeedStand.y, 1.5f, Fit.Width, FrontSouth); walk.Block(L.SeedStand.x, L.SeedStand.y);
         Place(props, Props + "C13_dock", L.DockTile.x, L.DockTile.y + 1.9f, 3.2f, Fit.Width, 90);

@@ -1,6 +1,6 @@
 // Hand-painted gouache terrain shader for island tops (Home, Expedition, Town, Gale):
 // - Samples _BaseMap (IslandGround: island contour alpha clip, pond water floor & foam lace, also read by LingmuGrass)
-//   and _SplatMap (R=path, G=soil/stone, B=sand+water, A=meadow) to blend 5 seamless world-space gouache textures.
+//   and _SplatMap (R=wear, G=soil/stone, B=sand+water, A=tall grass or the inlaid fountain course).
 // - Dual-frequency world-space macro variation breaks tile repetition; height-based border blending carves crisp edges.
 // - Gouache Half-Lambert lighting with cool sky shadow tint aligned to Lingmu/Toon, plus cloud-shadow cookies & fog.
 // - Mobile budget: 9 material texture samples per pixel in ForwardLit, half precision, no loops/dynamic branches, SRP Batcher ready.
@@ -12,6 +12,7 @@ Shader "Lingmu/IslandTop"
         _SplatMap ("Splat Mask (R=Path G=Soil/Stone B=Sand/Water A=Meadow)", 2D) = "black" {}
         _BaseColor ("Tint", Color) = (1, 1, 1, 1)
         _Cutoff ("Alpha Cutoff", Range(0, 1)) = 0.5
+        [HideInInspector] _GroundZones ("Chapter Ground Zones", Float) = 0
 
         _GrassMap ("Grass Base (RGB=Albedo, A=Height)", 2D) = "white" {}
         _GrassNormal ("Grass Normal", 2D) = "bump" {}
@@ -61,6 +62,7 @@ Shader "Lingmu/IslandTop"
                 half4 _ShadowTint;
                 half4 _DeepTint;
                 half _Cutoff;
+                half _GroundZones;
                 float _SandTile;
                 half _GrassBump;
                 half _SlotGBump;
@@ -157,34 +159,43 @@ Shader "Lingmu/IslandTop"
                 half4 splat = SAMPLE_TEXTURE2D(_SplatMap, sampler_SplatMap, i.uv);
 
                 float2 wxz = i.positionWS.xz;
+                half m1 = VNoise(half2(wxz * 0.095f));
+                half m2 = VNoise(half2(wxz * 0.041f + 7.3f));
+                half macro = m1 * 0.62h + m2 * 0.38h;
+                float2 lawnUV = wxz + (float2(m2, m1) - 0.5f) * (2.8f * _GroundZones);
+                float2 meadowUV = lerp(wxz, float2(lawnUV.x * 0.83f - lawnUV.y * 0.55f,
+                    lawnUV.x * 0.55f + lawnUV.y * 0.83f), _GroundZones);
                 // 3-7: world-space tiled gouache layers (RGB=albedo, A=height)
-                half4 grassTex  = SAMPLE_TEXTURE2D(_GrassMap,  sampler_GrassMap, wxz * _TileScales.x);
-                half4 meadowTex = SAMPLE_TEXTURE2D(_MeadowMap, sampler_GrassMap, wxz * _TileScales.y);
+                half4 grassTex  = SAMPLE_TEXTURE2D(_GrassMap,  sampler_GrassMap, lawnUV * _TileScales.x);
+                half4 meadowTex = SAMPLE_TEXTURE2D(_MeadowMap, sampler_GrassMap, meadowUV * _TileScales.y);
                 half4 pathTex   = SAMPLE_TEXTURE2D(_PathMap,   sampler_GrassMap, wxz * _TileScales.z);
                 half4 slotGTex  = SAMPLE_TEXTURE2D(_SlotGMap,  sampler_GrassMap, wxz * _TileScales.w);
                 half4 sandTex   = SAMPLE_TEXTURE2D(_SandMap,   sampler_GrassMap, wxz * _SandTile);
                 // 8-9: grass & soil/stone tangent-space normals
-                half3 grassN = UnpackNormalScale(SAMPLE_TEXTURE2D(_GrassNormal, sampler_GrassMap, wxz * _TileScales.x), _GrassBump);
+                half3 grassN = UnpackNormalScale(SAMPLE_TEXTURE2D(_GrassNormal, sampler_GrassMap, lawnUV * _TileScales.x), _GrassBump);
                 half3 slotGN = UnpackNormalScale(SAMPLE_TEXTURE2D(_SlotGNormal, sampler_GrassMap, wxz * _TileScales.w), _SlotGBump);
 
-                // Dual-frequency procedural macro noise to break tile repetition
-                half m1 = VNoise(half2(wxz * 0.095f));
-                half m2 = VNoise(half2(wxz * 0.041f + 7.3f));
-                half macro = m1 * 0.62h + m2 * 0.38h;
-
-                half meadowW = saturate(splat.a + (macro - 0.5h) * _MacroMix);
-                half3 grassCol = lerp(grassTex.rgb, meadowTex.rgb, meadowW);
+                half variation = (macro - 0.5h) * _MacroMix;
+                half meadowW = saturate(lerp(splat.a + variation, splat.a * (1.0h + variation), _GroundZones))
+                    * (1.0h - splat.g * _GroundZones);
+                half3 meadowTint = lerp(half3(1, 1, 1), half3(0.76h, 0.88h, 0.78h), _GroundZones);
+                half3 grassCol = lerp(grassTex.rgb, meadowTex.rgb * meadowTint, meadowW);
+                grassCol = lerp(grassCol, baseMap.rgb, (0.12h + 0.08h * meadowW) * _GroundZones);
                 half grassH = lerp(grassTex.a, meadowTex.a, meadowW);
                 half3 macroShift = lerp(half3(0.94h, 0.97h, 1.00h), half3(1.06h, 1.04h, 0.94h), macro);
                 grassCol *= lerp(half3(1.0h, 1.0h, 1.0h), macroShift, _MacroTint * 5.0h);
 
                 // Height-eroded transitions: path -> grass, slotG (farm soil / town plaza) -> grass+path, sand -> shoreline
-                half pathW = HeightMask(splat.r, grassH, pathTex.a, _BlendDepth);
-                half3 albedo = lerp(grassCol, pathTex.rgb * (0.96h + 0.08h * m1), pathW);
+                half pathW = lerp(HeightMask(splat.r, grassH, pathTex.a, _BlendDepth), splat.r, 0.54h * _GroundZones);
+                half3 packedDirt = lerp(pathTex.rgb * (0.96h - 0.05h * _GroundZones + 0.08h * m1),
+                    baseMap.rgb, 0.48h * _GroundZones);
+                half3 albedo = lerp(grassCol, packedDirt, pathW);
                 half curH = lerp(grassH, pathTex.a, pathW);
 
                 half slotGW = HeightMask(splat.g, curH, slotGTex.a, _BlendDepth * 0.85h);
-                albedo = lerp(albedo, slotGTex.rgb, slotGW);
+                half fountainCourse = _GroundZones * smoothstep(0.50h, 0.90h, min(splat.g, splat.a));
+                half3 paving = lerp(slotGTex.rgb, baseMap.rgb, fountainCourse);
+                albedo = lerp(albedo, paving, slotGW);
                 curH = lerp(curH, slotGTex.a, slotGW);
 
                 half sandRaw = saturate(splat.b * 2.0h);
@@ -196,6 +207,7 @@ Shader "Lingmu/IslandTop"
                 albedo = lerp(albedo, baseMap.rgb, waterW) * _BaseColor.rgb;
 
                 // Blend normals and transform to world space
+                slotGN.xy *= 1.0h - 0.78h * fountainCourse;
                 half3 nTS = normalize(lerp(grassN * (1.0h - pathW * 0.5h), slotGN, slotGW));
                 nTS = lerp(nTS, half3(0.0h, 0.0h, 1.0h), saturate(sandW + waterW));
                 half3 nWS = normalize(i.normalWS + i.tangentWS * nTS.x + i.bitangentWS * nTS.y);

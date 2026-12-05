@@ -13,8 +13,19 @@ namespace Lingmu.World
             new List<(Vector2, Vector2, float, float)>();
         public RectInt? field;
         public Vector2? meadow;
+        public Vector2? dock;
+        internal HomeIslandLayout home;
         // Geometry reservations, not navigation obstacles.
         public List<RectInt> levelGround = new List<RectInt>();
+
+        public static Vector2 HomeChestCentre(HomeIslandLayout layout) =>
+            new Vector2(layout.Storage.x + .68f, layout.Storage.y - .35f);
+
+        public static Vector2 HomeBowlCentre(HomeIslandLayout layout)
+        {
+            var lot = layout.ExpandRect;
+            return new Vector2(lot.x + lot.w * .5f + .62f, lot.y + lot.h + .33f);
+        }
 
         public static IslandShape Home(HomeIslandLayout L)
         {
@@ -23,9 +34,10 @@ namespace Lingmu.World
             var e = L.ExpandRect;
             var s = new IslandShape
             {
-                cols = HomeIslandLayout.Cols, rows = HomeIslandLayout.Rows, seed = L.Seed,
+                cols = HomeIslandLayout.Cols, rows = HomeIslandLayout.Rows, seed = L.Seed, home = L,
                 land = (x, y) => L.IsLand(x, y), field = new RectInt(f.x, f.y, f.w, f.h),
-                meadow = new Vector2(L.Meadow.x, L.Meadow.y)
+                meadow = new Vector2(L.Meadow.x, L.Meadow.y),
+                dock = new Vector2(L.DockTile.x + .5f, L.DockTile.y + .5f)
             };
             s.levelGround.Add(new RectInt(c.x, c.y, c.w, c.h));
             s.levelGround.Add(new RectInt(e.x, e.y, e.w, e.h));
@@ -92,18 +104,21 @@ namespace Lingmu.World
         const float Step = 1f / Sub, Tau = 2 * Mathf.PI;
         float[] mask, depths, heights;
         int mw, mh, dw, dh, nx, ny, gw, gh;
-        byte[] grassMap, vergeMap;
+        byte[] grassMap, vergeMap, wearMap, growthMap;
         bool[] pathFlat;
         float ox, oy;
 
         Texture2D ground, splatMap;
-        Mesh top, cliff, water;
+        Mesh top, cliff, water, campDetails;
+        Texture2D campPalette;
+        Material campMat;
         Material topMat, cliffMat, waterMat;
 
         public int Cols => S?.cols ?? 0;
         public int Rows => S?.rows ?? 0;
         public Vector2? Meadow => S?.meadow;
         public Texture2D Ground => ground;
+        internal bool UsesGroundZones => wearMap != null;
 
         static Color Ink(int rgb) => new Color(((rgb >> 16) & 255) / 255f, ((rgb >> 8) & 255) / 255f, (rgb & 255) / 255f);
         static float Fade(float a, float b, float x)
@@ -111,7 +126,7 @@ namespace Lingmu.World
             float t = Mathf.InverseLerp(a, b, x);
             return t * t * (3 - 2 * t);
         }
-        static float Hash(int x, int y, int salt)
+        internal static float Hash(int x, int y, int salt)
         {
             unchecked
             {
@@ -133,21 +148,30 @@ namespace Lingmu.World
         {
             Drop(ground); Drop(splatMap);
             Drop(top); Drop(cliff); Drop(water); Drop(topMat); Drop(cliffMat); Drop(waterMat);
+            Drop(campDetails); Drop(campPalette); Drop(campMat);
+            campDetails = null; campPalette = null; campMat = null;
             Drop(stoneMesh); Drop(stoneMat); stoneMesh = null; stoneMat = null;
             ground = splatMap = null; top = cliff = water = null;
             topMat = cliffMat = waterMat = null;
-            grassMap = vergeMap = null; depths = mask = heights = null; pathFlat = null;
+            grassMap = vergeMap = wearMap = growthMap = null; depths = mask = heights = null; pathFlat = null;
+            pathGeometry.Clear();
         }
 
         public void Build()
         {
             Release();
             S = shape ?? (preset == "town" ? Lingmu.Game.TownArea.Shape() : IslandShape.Home(HomeIslandLayout.Generate(seed)));
+            // ExpeditionArea has assigned Island before activating this terrain, even on a return visit.
+            var expedition = S.water == null ? null : FindAnyObjectByType<Lingmu.Game.ExpeditionArea>()?.Island;
+            if (expedition != null && (expedition.seed != S.seed || expedition.cols != S.cols || expedition.rows != S.rows)) expedition = null;
+            if (expedition != null) S.dock = new Vector2(expedition.airship.tx + .5f, expedition.airship.ty + .5f);
             ox = (S.seed & 1023) * .337f; oy = ((S.seed >> 5) & 1023) * .231f;
-            BuildMask(); BuildDepths();
-            ground = PaintGround();
+            BuildMask();
+            cliff = CliffMesh(); // The small bite in the dock's outer turf lip must also reach the ground alpha.
+            BuildDepths();
+            ground = PaintGround(expedition);
             BakeHeights(GetComponent<IslandWalkMap>());
-            top = TopMesh(); cliff = CliffMesh();
+            top = TopMesh();
 
             Material Clone(string key)
             {
@@ -156,6 +180,7 @@ namespace Lingmu.World
                 m.name = key; m.hideFlags = HideFlags.DontSave; return m;
             }
             topMat = Clone("IslandTop");
+            if (topMat.HasProperty("_GroundZones")) topMat.SetFloat("_GroundZones", UsesGroundZones ? 1 : 0);
             topMat.SetColor("_BaseColor", Color.white); topMat.SetTexture("_BaseMap", ground);
             if (splatMap && topMat.HasProperty("_SplatMap")) topMat.SetTexture("_SplatMap", splatMap);
             if (topMat.HasProperty("_Cutoff")) topMat.SetFloat("_Cutoff", .5f);
@@ -173,8 +198,19 @@ namespace Lingmu.World
             }
             topMat.SetOverrideTag("RenderType", "TransparentCutout"); topMat.renderQueue = 2450;
             cliffMat = Clone("IslandCliff");
+            if (cliffMat.HasProperty("_CoastalCooling"))
+                cliffMat.SetFloat("_CoastalCooling", S.dock.HasValue ? (S.home != null ? 1f : .62f) : 0f);
             BuildStones();
             Show("Top", top, topMat); Show("Cliff", cliff, cliffMat);
+            if (S.home != null)
+            {
+                campDetails = HomeCampMesh(S.home);
+                campMat = Clone("Toon");
+                campMat.SetTexture("_BaseMap", campPalette);
+                campMat.SetColor("_BaseColor", Color.white);
+                campMat.SetShaderPassEnabled("SRPDefaultUnlit", false);
+                Show("Camp details", campDetails, campMat);
+            }
             var wt = Resources.Load<Material>("Materials/Water");
             if (S.water != null && wt)
             {
@@ -268,16 +304,42 @@ namespace Lingmu.World
 
         struct Segment
         {
-            public Vector2 a, d; public float invLen2, half;
+            public Vector2 a, d; public float invLen2, half, visibleHalf;
+            public Vector2 TowardsAxis(Vector2 p) => a + d * Mathf.Clamp01(Vector2.Dot(p - a, d) * invLen2) - p;
             public float Distance(Vector2 p)
             {
                 var v = p - a;
                 return (v - d * Mathf.Clamp01(Vector2.Dot(v, d) * invLen2)).magnitude - half;
             }
         }
+        readonly List<Segment> pathGeometry = new List<Segment>();
+
+        public Vector3 DirectionToNearestPath(Vector3 worldPosition)
+        {
+            var local = transform.InverseTransformPoint(worldPosition);
+            var p = new Vector2(local.x, -local.z);
+            float best = float.MaxValue;
+            var delta = Vector2.zero;
+            foreach (var segment in pathGeometry)
+            {
+                var toAxis = segment.TowardsAxis(p);
+                float length = toAxis.magnitude, clearance = length - segment.visibleHalf;
+                if (clearance >= best) continue;
+                best = clearance;
+                delta = length > .0001f ? toAxis * (clearance / length) : Vector2.zero;
+            }
+            if (delta.sqrMagnitude < .000001f) return Vector3.zero;
+            var world = transform.TransformVector(new Vector3(delta.x, 0, -delta.y));
+            world.y = 0;
+            return world.normalized;
+        }
         struct Slab
         {
             public Vector2 p, axis; public float length, width, skew, tone;
+            public float Exposure => tone < .32f ? .66f : tone < .72f ? .84f : 1f;
+            public float Lift => tone < .32f ? -.008f : tone < .72f ? .002f : .013f;
+            public float ChippedEdge(float angle) =>
+                1 - .22f * Fade(.55f, .95f, Mathf.Cos(angle - skew * 5 - tone * Tau));
             // outline in (u, v) slab space, the same shape the ground seat is painted from
             // 11-28 owner: the path stones looked "像痘一样" (pale round bumps). Now a flagstone: a rounded polygon of 5-7
             // corners (70 % polygon, 30 % circle), laid flush with the ground.
@@ -305,6 +367,7 @@ namespace Lingmu.World
         void PreparePaths(List<Segment>[] roads, List<Slab>[] stones)
         {
             pathFlat = new bool[roads.Length];
+            pathGeometry.Clear();
             slabs.Clear();
             var rnd = new System.Random(S.seed ^ 16457);
             float R() => (float)rnd.NextDouble();
@@ -320,7 +383,9 @@ namespace Lingmu.World
                     var d = p - prev;
                     float len = d.magnitude;
                     if (len < .0001f) continue;
-                    var seg = new Segment { a = prev, d = d, invLen2 = 1 / d.sqrMagnitude, half = width / 2 };
+                    var seg = new Segment { a = prev, d = d, invLen2 = 1 / d.sqrMagnitude, half = width / 2,
+                        visibleHalf = width * Mathf.Lerp(.38f, .50f, Mathf.InverseLerp(.7f, 1f, width)) };
+                    pathGeometry.Add(seg);
                     var pad = Vector2.one * (seg.half + .85f);
                     Bin(roads, seg, Vector2.Min(p, prev) - pad, Vector2.Max(p, prev) + pad);
                     var forward = d / len; var side = new Vector2(-forward.y, forward.x);
@@ -367,34 +432,16 @@ namespace Lingmu.World
             float u = Vector2.Dot(d, s.axis) / s.length;
             float v = (d.y * s.axis.x - d.x * s.axis.y) / s.width;
             u += s.skew * v * v;
-            float r = Mathf.Sqrt(u * u + v * v) / s.Radius(Mathf.Atan2(v, u));
+            float angle = Mathf.Atan2(v, u), r = Mathf.Sqrt(u * u + v * v) / s.Radius(angle);
+            // Preserve the planted candidate footprint independently of how much of the slab shows.
             coverage = 1 - Fade(.98f, 1.04f, r);
-            float seat = 1 - Fade(.96f, 1.12f, r);
+            float seat = 1 - Fade(.90f, 1.20f, r / (s.Exposure * s.ChippedEdge(angle)));
             if (seat <= 0) return under;
             return Color.Lerp(under, Ink(0xa27e58), seat * .38f);
         }
 
-        Mesh stoneMesh; Material stoneMat; static Texture2D speckle;
-
-        // pale, slightly cool flagstone with soft mottling and a few darker flecks - reads clearly on the warm path
-        static Texture2D StoneSpeckle()
-        {
-            if (speckle) return speckle;
-            const int n = 128; var px = new Color32[n * n];
-            // 11-28: warm grey-beige close to the path's dirt so the slabs read as paving, not white pebbles (the stone
-            // material ignores vertex colours, so the colour lives here)
-            var light = Ink(0xcdbfa9); var mid = Ink(0xa99b86); var dark = Ink(0x7d705f);
-            for (int j = 0; j < n; ++j) for (int i = 0; i < n; ++i)
-            {
-                float u = i / (float)n, v = j / (float)n;
-                float blot = Mathf.PerlinNoise(u * 4 + 3.1f, v * 4 + 7.7f), fine = Mathf.PerlinNoise(u * 19 + 1, v * 19 + 5);
-                var c = Color.Lerp(mid, light, Fade(.25f, .8f, blot)) * (.92f + .12f * fine);
-                if (Hash(i, j, 71) > .985f) c = Color.Lerp(c, dark, .6f);
-                c.a = 1; px[j * n + i] = c;
-            }
-            speckle = new Texture2D(n, n, TextureFormat.RGBA32, true) { name = "StoneSpeckle", wrapMode = TextureWrapMode.Repeat, hideFlags = HideFlags.DontSave };
-            speckle.SetPixels32(px); speckle.Apply(true); return speckle;
-        }
+        Mesh stoneMesh; Material stoneMat;
+        static readonly float[] SlabRadii = { .72f, .96f, 1f };
 
         // One mesh for every stepping stone on the island: a slightly domed top with a rounded bevel and a skirt that
         // sinks into the ground. UVs sit in the bare-stone half of Art/Stone/stone.png (the moss half is for boulders).
@@ -404,35 +451,36 @@ namespace Lingmu.World
             var old = transform.Find("Stepping stones");
             if (slabs.Count == 0 || heights == null) { if (old) old.gameObject.SetActive(false); return; }
             var v = new List<Vector3>(); var uv = new List<Vector2>(); var col = new List<Color>(); var tri = new List<int>();
-            const int N = 16;
+            const int N = 12;
             foreach (var s in slabs)
             {
                 var perp = new Vector2(-s.axis.y, s.axis.x);
                 float baseY = SurfaceHeightAt(s.p.x, s.p.y);
-                float lift = .010f + .006f * s.tone;
+                float lift = s.Lift;
                 Vector3 At(float ang, float scale, float y)
                 {
-                    float rr = s.Radius(ang) * scale, cu = Mathf.Cos(ang) * rr, cv = Mathf.Sin(ang) * rr;
+                    float rr = s.Radius(ang) * s.ChippedEdge(ang) * s.Exposure * scale;
+                    float cu = Mathf.Cos(ang) * rr, cv = Mathf.Sin(ang) * rr;
                     cu -= s.skew * cv * cv;
                     var q = s.p + s.axis * (cu * s.length) + perp * (cv * s.width);
                     return new Vector3(q.x, baseY + y, -q.y);
                 }
-                Vector2 Uv(Vector3 w) => new Vector2(w.x * .55f + s.tone * .73f, w.z * .55f + s.skew * .61f);
+                Vector2 Uv(Vector3 w) => new Vector2((w.x - s.p.x) * .41f + s.tone * .83f,
+                    .22f + .24f * s.tone + (w.z + s.p.y) * .26f);
                 var tint = Color.Lerp(new Color(.88f, .84f, .78f), new Color(.98f, .96f, .93f), s.tone);
                 int centre = v.Count;
-                var c0 = At(0, 0, lift + .007f); v.Add(c0); uv.Add(Uv(c0)); col.Add(tint);
-                // rings: top (0.78), bevel shoulder (0.94), edge (1.0), sunk skirt (1.05)
-                float[] scale = { .86f, .97f, 1f, 1.03f }, height = { lift + .002f, lift - .002f, lift - .007f, -.02f };
+                var c0 = At(0, 0, lift + .014f); v.Add(c0); uv.Add(Uv(c0)); col.Add(tint);
                 int first = v.Count;
-                for (int ring = 0; ring < scale.Length; ++ring)
+                for (int ring = 0; ring < SlabRadii.Length; ++ring)
                     for (int i = 0; i < N; ++i)
                     {
-                        var w = At(i * Tau / N, scale[ring], height[ring]);
+                        float topY = ring == 0 ? lift + .009f : ring == 1 ? lift - .002f : -.03f;
+                        var w = At(i * Tau / N, SlabRadii[ring], topY);
                         v.Add(w); uv.Add(Uv(w)); col.Add(ring >= 2 ? tint * .82f : tint);
                     }
                 // the tile -> world flip (z = -y) mirrors the outline, so the fan runs the other way round to face up
                 for (int i = 0; i < N; ++i) Tri(tri, centre, first + i, first + (i + 1) % N);
-                for (int ring = 0; ring < scale.Length - 1; ++ring)
+                for (int ring = 0; ring < SlabRadii.Length - 1; ++ring)
                     for (int i = 0; i < N; ++i)
                     {
                         int a = first + ring * N + i, b = first + ring * N + (i + 1) % N;
@@ -447,15 +495,8 @@ namespace Lingmu.World
                 var tpl = Resources.Load<Material>("Materials/Stone");
                 stoneMat = tpl ? new Material(tpl) : new Material(Shader.Find("Universal Render Pipeline/Lit"));
                 stoneMat.name = "Stepping stone"; stoneMat.hideFlags = HideFlags.DontSave;
-                var plazaTex = topMat && topMat.HasProperty("_PlazaTex") ? topMat.GetTexture("_PlazaTex") : null;
-                var plazaNrm = topMat && topMat.HasProperty("_PlazaNormal") ? topMat.GetTexture("_PlazaNormal") : null;
-                stoneMat.SetTexture("_BaseMap", plazaTex ? plazaTex : StoneSpeckle());
-                if (plazaNrm)
-                {
-                    stoneMat.SetTexture("_BumpMap", plazaNrm);
-                    stoneMat.EnableKeyword("_NORMALMAP");
-                    if (stoneMat.HasProperty("_BumpScale")) stoneMat.SetFloat("_BumpScale", .8f);
-                }
+                if (!tpl && topMat && topMat.HasProperty("_PathMap")) stoneMat.SetTexture("_BaseMap", topMat.GetTexture("_PathMap"));
+                if (stoneMat.HasProperty("_BumpScale")) stoneMat.SetFloat("_BumpScale", .40f);
                 stoneMat.SetColor("_BaseColor", Color.white);
                 if (stoneMat.HasProperty("_Smoothness")) stoneMat.SetFloat("_Smoothness", .10f);
             }
@@ -473,6 +514,16 @@ namespace Lingmu.World
         {
             // Reserve the last course for a narrow dressed kerb. Joints have a width in metres, not in UV.
             float rr = r + (noise - .5f) * .017f;
+            // One course of radially cut grey-green stone between amber lips around the fountain basin.
+            if (rr >= 1.09f && rr <= 1.72f)
+            {
+                float wedge = Mathf.Repeat(Mathf.Atan2(q.y, q.x) / Tau + .013f, 1) * 20;
+                float part = wedge - Mathf.Floor(wedge), border = Mathf.Min(rr - 1.09f, 1.72f - rr);
+                float seam = Mathf.Min(border, Mathf.Min(part, 1 - part) * Tau * rr / 20);
+                var inset = Color.Lerp(Ink(0x909d92), Ink(0xc0c0a4), Hash((int)wedge, 17, S.seed));
+                inset = Color.Lerp(Ink(0xcda674), inset, Fade(.045f, .085f, border));
+                return Color.Lerp(Ink(0x897e69), inset, Fade(.003f, .036f, seam)) * (.96f + .08f * noise);
+            }
             if (rr < .62f) return Color.Lerp(CreamStone, Ink(0xd9b78c), noise);
             int ring = Mathf.Clamp(Mathf.FloorToInt((rr - .62f) / .46f), 0, 6);
             float inner = .62f + ring * .46f, outer = ring == 6 ? 3.60f : inner + .46f;
@@ -497,7 +548,143 @@ namespace Lingmu.World
             return Vector2.Max(q, Vector2.zero).magnitude + Mathf.Min(Mathf.Max(q.x, q.y), 0);
         }
 
-        Texture2D PaintGround()
+        // These two byte fields share the 8 samples/metre coastline grid. Only the existing splat and base
+        // textures are uploaded. Grass uses the same metre-space patches as the ground under its roots.
+        void PrepareGroundZones(List<Segment>[] roads, Lingmu.Rules.IslandMap expedition)
+        {
+            wearMap = new byte[mask.Length]; growthMap = new byte[mask.Length];
+            void Stamp(byte[] map, float cx, float cy, float rx, float ry, bool hollow = false, float minY = 0)
+            {
+                int x0 = Mathf.Max(0, Mathf.FloorToInt((cx - rx) * MaskPerTile));
+                int x1 = Mathf.Min(mw - 1, Mathf.CeilToInt((cx + rx) * MaskPerTile));
+                int y0 = Mathf.Max(0, Mathf.FloorToInt(Mathf.Max(cy - ry, minY) * MaskPerTile));
+                int y1 = Mathf.Min(mh - 1, Mathf.CeilToInt((cy + ry) * MaskPerTile));
+                for (int j = y0; j <= y1; ++j) for (int i = x0; i <= x1; ++i)
+                {
+                    float u = ((i + .5f) / MaskPerTile - cx) / rx, v = ((j + .5f) / MaskPerTile - cy) / ry;
+                    float rr = u * u + v * v, w = 1 - Fade(.30f, 1, rr);
+                    if (hollow) w *= Fade(.09f, .34f, rr);
+                    int k = j * mw + i;
+                    map[k] = (byte)Mathf.Max(map[k], Mathf.RoundToInt(w * 255));
+                }
+            }
+            void Foot(float x, float y, float rx, float ry) => Stamp(wearMap, x, y, rx, ry);
+            void Corner(float x, float y) => Stamp(growthMap, x, y, 1.05f, .87f);
+            void Canopy(float x, float y) => Stamp(growthMap, x, y, 1.85f, 1.53f, true);
+
+            foreach (var curve in S.curves) { Corner(curve.a.x, curve.a.y); Corner(curve.b.x, curve.b.y); }
+            var home = S.home;
+            if (home != null)
+            {
+                var f = home.FarmRect; var e = home.ExpandRect; var c = home.CottageRect;
+                Foot(home.Tent.x + .5f, home.Tent.y + .98f, 1.12f, .84f);
+                var chest = IslandShape.HomeChestCentre(home);
+                Foot(chest.x, chest.y + .11f, .64f, .58f);
+                Foot(home.Campfire.x + .5f, home.Campfire.y + .52f, 1.13f, .91f);
+                Foot(c.x + c.w * .5f, c.y + c.h + .48f, 1.16f, .90f);
+                Foot(c.x + c.w - .5f, c.y + c.h + .52f, .65f, .54f);
+                Foot(home.ShipBox.x + .5f, home.ShipBox.y + .65f, .80f, .69f);
+                Foot(home.SeedStand.x + .5f, home.SeedStand.y + .73f, .89f, .77f);
+                var bowl = IslandShape.HomeBowlCentre(home);
+                Stamp(wearMap, bowl.x, bowl.y + .08f, .42f, .40f, minY: e.y + e.h);
+                for (int i = 0; i < 3; ++i)
+                    Stamp(wearMap, bowl.x - .78f + i * .28f, bowl.y + .81f - i * .27f, .37f, .33f, minY: e.y + e.h);
+                for (int x = e.x; x <= e.x + e.w; x++)
+                {
+                    Corner(x, e.y);
+                    if (Mathf.Abs(x - (e.x + e.w * .5f)) > 1f) Corner(x, e.y + e.h);
+                }
+                for (int y = e.y; y <= e.y + e.h; y++) { Corner(e.x, y); Corner(e.x + e.w, y); }
+                Corner(f.x, f.y); Corner(f.x, f.y + f.h); Corner(f.x + f.w, f.y + f.h);
+                foreach (var tree in home.Trees)
+                {
+                    var p = new Vector2(tree.x + .5f, tree.y + .5f);
+                    bool onPath = false;
+                    // The editor's tree builder also excludes trees within 0.9 m of the original path.
+                    foreach (var seg in pathGeometry) if (seg.Distance(p) <= .9f) { onPath = true; break; }
+                    if (!onPath) Canopy(p.x, p.y);
+                }
+            }
+            if (preset == "town")
+                foreach (var h in Lingmu.Game.TownArea.Houses)
+                {
+                    float face = h.y < S.rows / 2 ? 1 : -1;
+                    Foot(h.sx + .5f, h.sy + .5f, 1.26f, .87f);
+                    Foot(h.sx + .5f + face * 1.20f, h.sy + .5f - face * .62f, .77f, .66f);
+                    Corner(h.x, h.y); Corner(h.x + h.w, h.y);
+                    Corner(h.x, h.y + h.h); Corner(h.x + h.w, h.y + h.h);
+                }
+            if (expedition != null)
+            {
+                Foot(expedition.landing.tx + .5f, expedition.landing.ty + .65f, 1.32f, .90f);
+                foreach (var camp in expedition.camps) Foot(camp.tx + .5f, camp.ty + .5f, .98f, .87f);
+                foreach (var chest in expedition.chests) Foot(chest.tx + .5f, chest.ty + .59f, .70f, .66f);
+                foreach (var prop in expedition.resources) if (prop.type == "tree") Canopy(prop.tx + .5f, prop.ty + .5f);
+            }
+            var centre = new Vector2(S.cols * .5f, S.rows * .5f);
+            const int reach = MaskPerTile + 2;
+            for (int j = 0; j < mh; ++j) for (int i = 0; i < mw; ++i)
+            {
+                int k = j * mw + i;
+                if (mask[k] < .5f) { growthMap[k] = 0; continue; }
+                float rim = 1 - Mathf.Min(Mathf.Min(mask[j * mw + Mathf.Max(0, i - reach)], mask[j * mw + Mathf.Min(mw - 1, i + reach)]),
+                    Mathf.Min(mask[Mathf.Max(0, j - reach) * mw + i], mask[Mathf.Min(mh - 1, j + reach) * mw + i]));
+                float habitat = Mathf.Max(growthMap[k] / 255f, rim);
+                if (habitat <= 0) continue;
+                var p = new Vector2((i + .5f) / MaskPerTile, (j + .5f) / MaskPerTile);
+                var near = roads[(int)p.y * S.cols + (int)p.x];
+                if (near != null)
+                {
+                    float d = 99;
+                    foreach (var seg in near) d = Mathf.Min(d, seg.Distance(p));
+                    habitat *= Fade(.18f, .58f, d);
+                }
+                if (preset == "town") habitat *= Fade(3.85f, 4.25f, (p - centre).magnitude);
+                if (S.field is RectInt field) habitat *= Fade(.08f, .30f, RectDistance(p, field));
+                if (home != null)
+                {
+                    var e = home.ExpandRect;
+                    if (p.x >= e.x && p.x < e.x + e.w && p.y >= e.y && p.y < e.y + e.h) habitat = 0;
+                }
+                float patch = Mathf.PerlinNoise(ox + .73f * p.x + .27f * p.y, oy + .58f * p.y);
+                growthMap[k] = (byte)(255 * habitat * Fade(.28f, .63f, patch) * (1 - wearMap[k] / 255f));
+            }
+        }
+
+        float ZoneAt(byte[] map, float x, float y)
+        {
+            if (map == null) return 0;
+            x = Mathf.Clamp(x * MaskPerTile - .5f, 0, mw - 1); y = Mathf.Clamp(y * MaskPerTile - .5f, 0, mh - 1);
+            int i = (int)x, j = (int)y, a = j * mw + i, b = Mathf.Min(j + 1, mh - 1) * mw + i;
+            int next = i + 1 < mw ? 1 : 0;
+            return Mathf.Lerp(Mathf.Lerp(map[a], map[a + next], x - i), Mathf.Lerp(map[b], map[b + next], x - i), y - j) / 255f;
+        }
+        internal float LongGrassAt(float x, float y) => ZoneAt(growthMap, x, y);
+        internal float GrassHeadingAt(float x, float y, float regionalYaw)
+        {
+            int i = Mathf.Clamp((int)(x * MaskPerTile), 1, mw - 2), j = Mathf.Clamp((int)(y * MaskPerTile), 1, mh - 2);
+            int k = j * mw + i, dx = growthMap[k + 1] - growthMap[k - 1], dy = growthMap[k + mw] - growthMap[k - mw];
+            float slope = Mathf.Abs(dx) + Mathf.Abs(dy);
+            if (slope < 8) return regionalYaw;
+            // Follow the contour around a fence foot or canopy, choosing the tangent closest to the regional slant.
+            float tangent = Mathf.Atan2(dy, dx) * Mathf.Rad2Deg;
+            if (Mathf.Abs(Mathf.DeltaAngle(regionalYaw, tangent)) > 90) tangent += 180;
+            return Mathf.LerpAngle(regionalYaw, tangent, Fade(8, 80, slope));
+        }
+
+        bool InsideExpansion(float x, float y)
+        {
+            if (S.home == null) return false;
+            var e = S.home.ExpandRect;
+            return x >= e.x && x < e.x + e.w && y >= e.y && y < e.y + e.h;
+        }
+
+        internal float PlantCoverAt(float x, float y)
+        {
+            return InsideExpansion(x, y) ? 0 : 1 - ZoneAt(wearMap, x, y);
+        }
+
+        Texture2D PaintGround(Lingmu.Rules.IslandMap expedition)
         {
             gw = S.cols * PixPerTile; gh = S.rows * PixPerTile;
             var px = new Color32[gw * gh]; var splatPx = new Color32[px.Length];
@@ -506,6 +693,8 @@ namespace Lingmu.World
             PreparePaths(roads, stones);
             var centre = new Vector2(S.cols * .5f, S.rows * .5f);
             bool town = preset == "town";
+            bool zones = S.home != null || town || expedition != null;
+            if (zones) PrepareGroundZones(roads, expedition);
             var drySoil = Ink(0xb58052); var moistSoil = Ink(0x93613f);
             var sand = Ink(0xe5d29c); var aqua = Ink(0x81cbd0); var deep = Ink(0x509ab8);
             for (int j = 0; j < gh; ++j)
@@ -530,32 +719,49 @@ namespace Lingmu.World
                     var c = Color.Lerp(Sage, Grass, .50f + .50f * Fade(.25f, .6f, mid));
                     c = Color.Lerp(c, Sun, .20f + sun * .78f);
                     c = Color.Lerp(c, Fresh, .22f * Fade(.55f, .77f, stroke) * (1 - sun));
-                    float gold = .50f * Fade(.55f, .78f, mid * .76f + stroke * .24f);
-                    float meadowW = Fade(.40f, .78f, big * .68f + mid * .32f) * .62f;
-                    if (S.meadow is Vector2 m)
+                    float meadowW, wear = 0;
+                    if (zones)
                     {
-                        float mx = (x - m.x - .5f) / 3.8f, my = (y - m.y - .5f) / 2.6f;
-                        float mw0 = 1 - Fade(.05f, 1, mx * mx + my * my);
-                        gold += .42f * mw0;
-                        meadowW = Mathf.Max(meadowW, mw0 * .92f);
+                        meadowW = LongGrassAt(x, y); wear = ZoneAt(wearMap, x, y);
+                        if (InsideExpansion(x, y)) { wear = 0; meadowW = 0; }
+                        c = Color.Lerp(c, Color.Lerp(Sage, Fresh, mid), meadowW * .69f) * (.972f + fine * .055f);
+                        c = Color.Lerp(c, Color.Lerp(Loam, PathDeep, fine * .42f), wear * .72f);
                     }
-                    c = Color.Lerp(c, Pollen, gold) * (.972f + fine * .055f);
+                    else
+                    {
+                        float gold = .50f * Fade(.55f, .78f, mid * .76f + stroke * .24f);
+                        meadowW = Fade(.40f, .78f, big * .68f + mid * .32f) * .62f;
+                        if (S.meadow is Vector2 m)
+                        {
+                            float mx = (x - m.x - .5f) / 3.8f, my = (y - m.y - .5f) / 2.6f;
+                            float mw0 = 1 - Fade(.05f, 1, mx * mx + my * my);
+                            gold += .42f * mw0; meadowW = Mathf.Max(meadowW, mw0 * .92f);
+                        }
+                        c = Color.Lerp(c, Pollen, gold) * (.972f + fine * .055f);
+                    }
                     float g = 1, verge = 0;
-                    float rPath = 0, gSlot = 0, bSandWater = 0;
+                    float rPath = wear * .66f, gSlot = 0, bSandWater = 0;
                     int bin = (int)y * S.cols + (int)x;
                     float d = 99;
                     if (roads[bin] != null)
                     {
-                        foreach (var seg in roads[bin]) d = Mathf.Min(d, seg.Distance(p));
+                        float visible = 99;
+                        foreach (var seg in roads[bin])
+                        {
+                            float edge = seg.Distance(p);
+                            d = Mathf.Min(d, edge);
+                            visible = Mathf.Min(visible, edge + seg.half - seg.visibleHalf);
+                        }
                         float crumb = Mathf.PerlinNoise(x * 9.3f + 5, y * 9.1f + 11);
+                        // Keep the seeded candidate/clearance mask fixed. Visible shoulders can retreat into it.
                         d += (stroke - .5f) * .16f + (fine - .5f) * .07f + (crumb - .5f) * .06f;
-                        c = Color.Lerp(c, Color.Lerp(c, Loam, .45f) * .92f, .5f * (1 - Fade(0f, .15f, d)));
+                        visible += (mid - .5f) * .22f + (stroke - .5f) * .30f + (fine - .5f) * .10f + (crumb - .5f) * .12f;
                         float mott = Mathf.PerlinNoise(x * 2.3f + 41, y * 2.1f + 7);
-                        var dirt = Color.Lerp(Path, PathDeep, .5f * Fade(.38f, .78f, mott)) * (.95f + fine * .08f + (crumb - .5f) * .07f);
-                        float inside = 1 - Fade(-.05f, .02f, d);
+                        float packed = 1 - Fade(-.32f, -.04f, visible);
+                        var dirt = Color.Lerp(PathRim, Path, .19f + .73f * packed) * (.95f + fine * .07f + (mott - .5f) * .08f);
+                        float inside = 1 - Fade(-.16f, .20f, visible);
                         c = Color.Lerp(c, dirt, inside);
-                        c = Color.Lerp(c, PathRim, .34f * (1 - Fade(0f, .075f, Mathf.Abs(d + .05f))) * inside);
-                        rPath = 1 - Fade(-.06f, .14f, d);
+                        rPath = Mathf.Max(rPath, 1 - Fade(-.24f, .24f, visible));
                         g = Fade(.015f, .17f, d);
                         verge = Fade(.01f, .18f, d) * (1 - Fade(.30f, .64f, d));
                     }
@@ -576,6 +782,8 @@ namespace Lingmu.World
                             float plazaW = 1 - Fade(3.52f, 3.74f, r);
                             gSlot = Mathf.Max(gSlot, plazaW);
                             rPath *= 1 - plazaW;
+                            float fountainCourse = Fade(1.06f, 1.11f, r) * (1 - Fade(1.70f, 1.75f, r));
+                            meadowW = Mathf.Lerp(meadowW, fountainCourse, plazaW);
                             verge = Mathf.Max(verge, Fade(3.60f, 3.70f, r) * (1 - Fade(3.77f, 3.96f, r)));
                         }
                     }
@@ -591,6 +799,7 @@ namespace Lingmu.World
                             float soilW = 1 - Fade(-.06f, .24f, fd + (fine - .5f) * .038f);
                             gSlot = Mathf.Max(gSlot, soilW);
                             rPath *= 1 - soilW * .9f;
+                            meadowW *= 1 - soilW;
                             g *= Fade(.11f, .28f, fd);
                         }
                     }
@@ -746,11 +955,116 @@ namespace Lingmu.World
             m.RecalculateNormals(); m.RecalculateBounds(); return m;
         }
 
+        // Both camp corners share one little opaque mesh. The palette is eight texels, sampled at face centres.
+        Mesh HomeCampMesh(HomeIslandLayout layout)
+        {
+            var vertices = new List<Vector3>(); var uvs = new List<Vector2>(); var triangles = new List<int>();
+            var colours = new[] { Ink(0x795039), Ink(0x986540), Ink(0xd4a46c), Ink(0x608d89),
+                Ink(0xe8d7ad), Ink(0x76503a), Ink(0xbf8651), Ink(0x937453) };
+            campPalette = new Texture2D(colours.Length, 1, TextureFormat.RGBA32, false)
+                { name = "Camp pigments", filterMode = FilterMode.Point, wrapMode = TextureWrapMode.Clamp, hideFlags = HideFlags.DontSave };
+            campPalette.SetPixels(colours); campPalette.Apply(false, true);
+
+            Vector3 GroundPoint(Vector2 p) => new Vector3(p.x, SurfaceHeightAt(p.x, p.y), -p.y);
+            Vector3[] Ring(Vector3 centre, Vector3 a, Vector3 b, int sides)
+            {
+                var points = new Vector3[sides];
+                for (int i = 0; i < sides; ++i)
+                {
+                    float angle = i * Tau / sides;
+                    points[i] = centre + a * Mathf.Cos(angle) + b * Mathf.Sin(angle);
+                }
+                return points;
+            }
+            void Face(int pigment, params Vector3[] points)
+            {
+                int first = vertices.Count;
+                var uv = new Vector2((pigment + .5f) / colours.Length, .5f);
+                foreach (var p in points) { vertices.Add(p); uvs.Add(uv); }
+                for (int i = 2; i < points.Length; ++i) Tri(triangles, first, first + i - 1, first + i);
+            }
+            void Join(Vector3[] a, Vector3[] b, int pigment)
+            {
+                for (int i = 0; i < a.Length; ++i)
+                {
+                    int j = (i + 1) % a.Length;
+                    Face(pigment, a[i], a[j], b[j], b[i]);
+                }
+            }
+
+            var fire = GroundPoint(new Vector2(layout.Campfire.x - .26f, layout.Campfire.y + .24f));
+            var grain = new Vector3(.27f, 0, -.96f).normalized;
+            var side = Vector3.Cross(Vector3.up, grain);
+            for (int i = 0; i < 4; ++i) // three billets on the soil, one left on the second row
+            {
+                float r = i == 1 ? .093f : .103f;
+                var middle = fire + side * (i == 3 ? -.10f : (i - 1) * .19f)
+                    + Vector3.up * (i == 3 ? .256f : r * .9f);
+                var back = Ring(middle - grain * (.28f + .018f * i), side * r, Vector3.up * r, 7);
+                var cut = Ring(middle + grain * (.30f - .023f * i), side * r, Vector3.up * r, 7);
+                Join(back, cut, i % 2); Face(2, cut);
+                System.Array.Reverse(back); Face(2, back);
+            }
+
+            var bowl = GroundPoint(IslandShape.HomeBowlCentre(layout));
+            Vector3[] BowlRing(float radius, float h) => Ring(bowl + Vector3.up * h,
+                Vector3.right * radius, Vector3.back * radius * .91f, 14);
+            var foot = BowlRing(.18f, -.005f); var outside = BowlRing(.247f, .118f);
+            var lip = BowlRing(.205f, .131f); var inside = BowlRing(.151f, .053f);
+            Join(foot, outside, 3); Join(outside, lip, 4); Join(lip, inside, 3); Face(5, inside);
+            for (int i = 0; i < 5; ++i)
+            {
+                float angle = i * 2.4f;
+                var at = bowl + new Vector3(Mathf.Cos(angle) * .079f, .066f, Mathf.Sin(angle) * .077f);
+                var crumb = Ring(at, Vector3.right * .044f, Vector3.back * .035f, 5);
+                for (int k = 0; k < crumb.Length; ++k) Face(6, crumb[k], crumb[(k + 1) % crumb.Length], at + Vector3.up * .038f);
+            }
+
+            var toward = new Vector3(.68f, 0, .73f).normalized;
+            var across = Vector3.Cross(Vector3.up, toward);
+            for (int step = 0; step < 4; ++step)
+            {
+                var paw = bowl - toward * (1.16f - step * .26f) + across * (step % 2 == 0 ? -.055f : .055f);
+                paw.y = SurfaceHeightAt(paw.x, -paw.z) + .006f;
+                Face(7, Ring(paw, across * .057f, -toward * .045f, 8));
+                for (int toe = -1; toe <= 1; ++toe)
+                {
+                    var tip = paw + toward * (.077f - .015f * Mathf.Abs(toe)) + across * (toe * .049f);
+                    Face(7, Ring(tip, across * .022f, -toward * .027f, 7));
+                }
+            }
+            var mesh = NewMesh("Firewood, feeding bowl and tracks");
+            mesh.SetVertices(vertices); mesh.SetUVs(0, uvs); mesh.SetTriangles(triangles, 0);
+            mesh.RecalculateNormals(); mesh.RecalculateBounds(); return mesh;
+        }
+
         static readonly Vector2[] Rings =
         {
             new Vector2(-.006f,.045f), new Vector2(-.23f,-.11f), new Vector2(-.72f,-.06f),
             new Vector2(-1.55f,.16f), new Vector2(-2.95f,.72f), new Vector2(-4.85f,1.8f), new Vector2(-6.9f,3.5f)
         };
+
+        // Only trim the turf apron that extends over empty tiles. The deeper bite is in the rock beneath it.
+        void CutDockLip(Vector2 at, Vector2 outward, float size)
+        {
+            var along = new Vector2(outward.y, -outward.x);
+            for (int j = Mathf.Max(0, (int)((at.y - 1.3f) * MaskPerTile)); j < Mathf.Min(mh, (at.y + 1.3f) * MaskPerTile); ++j)
+                for (int i = Mathf.Max(0, (int)((at.x - 1.3f) * MaskPerTile)); i < Mathf.Min(mw, (at.x + 1.3f) * MaskPerTile); ++i)
+                {
+                    // Preserve the bilinear samples of every land tile, including grass candidates at its edge.
+                    bool supportsLand = false;
+                    for (int y = Mathf.Max(0, j - 1) / MaskPerTile; y <= Mathf.Min(mh - 1, j + 1) / MaskPerTile; ++y)
+                        for (int x = Mathf.Max(0, i - 1) / MaskPerTile; x <= Mathf.Min(mw - 1, i + 1) / MaskPerTile; ++x)
+                            supportsLand |= S.land(x, y);
+                    if (supportsLand) continue;
+                    var d = new Vector2((i + .5f) / MaskPerTile, (j + .5f) / MaskPerTile) - at;
+                    float bite = 1 - Fade(.06f, .94f * size, Mathf.Abs(Vector2.Dot(d, along)));
+                    if (bite <= 0 || Mathf.Abs(Vector2.Dot(d, outward)) > .8f) continue;
+                    float cover = 1 - Fade(-.11f, .11f, Vector2.Dot(d, outward) + bite * .44f * size);
+                    int k = j * mw + i;
+                    mask[k] = Mathf.Min(mask[k], cover);
+                }
+        }
 
         Mesh CliffMesh()
         {
@@ -806,22 +1120,57 @@ namespace Lingmu.World
             var ringDist = new float[Rings.Length];
             for (int k = 1; k < Rings.Length; ++k) ringDist[k] = ringDist[k - 1] + Vector2.Distance(Rings[k - 1], Rings[k]);
 
+            int dockSegment = -1; float dockT = 0;
+            if (S.dock is Vector2 dock)
+            {
+                float best = float.MaxValue;
+                for (int i = 0; i < segs.Count; ++i)
+                {
+                    var (p, q) = segs[i]; var d = q - p;
+                    float t = Mathf.Clamp01(Vector2.Dot(dock - p, d) / d.sqrMagnitude);
+                    float dist = (p + t * d - dock).sqrMagnitude;
+                    if (dist < best) { best = dist; dockSegment = i; dockT = t; }
+                }
+            }
+            Vector2 notch = default, notchNormal = default;
+            float strength = 0;
             Vector3 Wall(Vector2 p, int ring)
             {
                 var inward = (centre - p).normalized;
                 float wob = ring < 2 ? 0 : .14f * Mathf.Sin(p.x * 1.3f + ring) + .09f * Mathf.Sin(p.y * 1.7f - ring);
                 var q = p + inward * (Rings[ring].y + wob);
+                if (strength > 0 && (p - notch).sqrMagnitude < 1.45f)
+                {
+                    if (ring == 0 && MaskAt(p.x, p.y) < .49f)
+                    {
+                        float lo = 0, hi = .54f * strength;
+                        for (int k = 0; k < 6; ++k)
+                        {
+                            float mid = (lo + hi) * .5f; var probe = p - mid * notchNormal;
+                            if (MaskAt(probe.x, probe.y) < .5f) lo = mid; else hi = mid;
+                        }
+                        q -= notchNormal * hi;
+                    }
+                    else if (ring > 0)
+                    {
+                        float weight = (1 - Fade(.06f, 1.19f, (p - notch).magnitude)) * strength;
+                        float inset = ring == 1 ? .34f : ring == 2 ? .77f : ring == 3 ? 1.02f : ring == 4 ? .45f : 0;
+                        q -= notchNormal * (inset * weight);
+                    }
+                }
                 return new Vector3(q.x, Rings[ring].x, -q.y);
             }
             void EmitEdge(Vector2 p, Vector2 q, float u0, float u1)
             {
-                int first = verts.Count;
                 for (int k = 0; k < Rings.Length; ++k)
                 {
+                    // At docked islands the deep, cloud-covered slope uses one strip for its last two courses.
+                    if (k == 5 && dockSegment >= 0) continue;
+                    int b = verts.Count - 2;
                     verts.Add(Wall(p, k)); verts.Add(Wall(q, k));
                     uv.Add(new Vector2(u0, ringDist[k])); uv.Add(new Vector2(u1, ringDist[k]));
                     if (k == 0) continue;
-                    int b = first + 2 * (k - 1); Tri(tri, b, b + 2, b + 1); Tri(tri, b + 1, b + 2, b + 3);
+                    Tri(tri, b, b + 2, b + 1); Tri(tri, b + 1, b + 2, b + 3);
                 }
             }
 
@@ -832,15 +1181,54 @@ namespace Lingmu.World
                 if (used[start]) continue;
                 loop.Clear();
                 int cur = start;
-                float totalLen = 0;
+                float totalLen = 0, dockArc = -1;
                 while (cur >= 0 && !used[cur])
                 {
                     used[cur] = true; loop.Add(cur);
-                    totalLen += Vector2.Distance(segs[cur].p, segs[cur].q);
+                    float length = Vector2.Distance(segs[cur].p, segs[cur].q);
+                    if (cur == dockSegment) dockArc = totalLen + dockT * length;
+                    totalLen += length;
                     int next = -1;
                     if (byStart.TryGetValue(Key(segs[cur].q), out var cands))
                         foreach (int idx in cands) if (!used[idx]) { next = idx; break; }
                     cur = next;
+                }
+                strength = 0;
+                if (dockArc >= 0 && totalLen > 8f)
+                {
+                    // Follow the same continuous shoreline as the dock, including concave expedition bays.
+                    (Vector2 p, Vector2 outward) Bank(float offset)
+                    {
+                        float left = Mathf.Repeat(dockArc + offset, totalLen);
+                        foreach (int idx in loop)
+                        {
+                            var (p, q) = segs[idx]; var delta = q - p; float length = delta.magnitude;
+                            if (left > length) { left -= length; continue; }
+                            var at = p + delta * (left / length);
+                            var n = new Vector2(MaskAt(at.x - .16f, at.y) - MaskAt(at.x + .16f, at.y),
+                                MaskAt(at.x, at.y - .16f) - MaskAt(at.x, at.y + .16f));
+                            return (at, n.sqrMagnitude > .01f ? n.normalized : new Vector2(delta.y, -delta.x) / length);
+                        }
+                        var first = segs[loop[0]];
+                        return (first.p, new Vector2(first.q.y - first.p.y, first.p.x - first.q.x).normalized);
+                    }
+                    bool home = S.home != null;
+                    strength = home ? 1f : .64f;
+                    float west = home ? 3.9f : 4.8f, other = home ? -3.35f : 1.45f;
+                    var a = Bank(west); var b = Bank(other);
+                    (notch, notchNormal) = Bank(home ? 1.85f : 3.05f);
+                    StoneKit.CliffOutcrop(verts, uv, tri, a.p, a.outward, 1.21f * strength, 1.12f * strength, 1.46f * strength, .16f);
+                    StoneKit.CliffOutcrop(verts, uv, tri, b.p, b.outward, .94f * strength, .92f * strength, 1.13f * strength, -.18f);
+                    var root = Bank(west + 1.08f);
+                    StoneKit.CliffRoot(verts, uv, tri, root.p, root.outward, strength, 1);
+                    root = Bank(other - .91f);
+                    StoneKit.CliffRoot(verts, uv, tri, root.p, root.outward, .85f * strength, -1);
+                    if (home)
+                    {
+                        root = Bank(west + 1.44f);
+                        StoneKit.CliffRoot(verts, uv, tri, root.p, root.outward, .63f, -1);
+                    }
+                    CutDockLip(notch, notchNormal, strength);
                 }
                 float repeats = Mathf.Max(1, Mathf.RoundToInt(totalLen / 4.3f));
                 float scale = totalLen > 1e-4f ? repeats / totalLen : 1f / 4.3f;

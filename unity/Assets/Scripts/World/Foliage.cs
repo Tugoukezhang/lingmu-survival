@@ -27,6 +27,7 @@ namespace Lingmu.World
         };
 
         static Material template;
+        static IslandTerrain terrain;
         static readonly Dictionary<(Material, string), Material> made = new Dictionary<(Material, string), Material>();
         static readonly int BaseMap = Shader.PropertyToID("_BaseMap"), MainTex = Shader.PropertyToID("_MainTex"), BaseColor = Shader.PropertyToID("_BaseColor"), Color = Shader.PropertyToID("_Color");
 
@@ -34,7 +35,8 @@ namespace Lingmu.World
 
         public static void ApplyScene()
         {
-            foreach (var t in Object.FindObjectsByType<Transform>(FindObjectsInactive.Exclude, FindObjectsSortMode.None))
+            // Felled home trees can already be inactive when Start runs. They use the same crown when they regrow.
+            foreach (var t in Object.FindObjectsByType<Transform>(FindObjectsInactive.Include, FindObjectsSortMode.None))
             {
                 var kind = KindOf(t.name);
                 if (kind != null) Apply(t.gameObject, kind);
@@ -44,10 +46,16 @@ namespace Lingmu.World
         public static void Apply(GameObject root, string kind)
         {
             if (!root || kind == null || !Kinds.TryGetValue(kind, out var k)) return;
-            TreeCanopy.Upgrade(root, kind);   // Ghibli crowns on the round trees and bushes (11-28)
+            if (kind == "tree" && (!terrain || terrain.gameObject.scene != root.scene))
+            {
+                terrain = null;
+                foreach (var island in Object.FindObjectsByType<IslandTerrain>(FindObjectsSortMode.None))
+                    if (island.gameObject.scene == root.scene) { terrain = island; break; }
+            }
+            TreeCanopy.Upgrade(root, kind, kind == "tree" ? terrain : null);
             if (!template) template = Resources.Load<Material>("Materials/Foliage");
             if (!template) return;
-            foreach (var r in root.GetComponentsInChildren<MeshRenderer>())
+            foreach (var r in root.GetComponentsInChildren<MeshRenderer>(true))
             {
                 if (r.name == "contact shadow" || r.name == "crown") continue;
                 var mats = r.sharedMaterials;

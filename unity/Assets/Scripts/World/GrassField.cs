@@ -89,8 +89,12 @@ namespace Lingmu.World
             groundProps.SetVector("_GroundST", new Vector4(1 / sx, 1 / sz, -tr.position.x / sx, 1 - tr.position.z / sz));
             groundProps.SetFloat("_GroundMix", .68f);
             var meadow = terrain.Meadow;
+            bool zones = terrain.UsesGroundZones;
             var rnd = new System.Random(seed ^ 0x4825);
             float R() => (float)rnd.NextDouble();
+            // Filter at emission, after the original candidate has consumed its random values. Every
+            // accepted matrix belongs to the original same-seed population of the same mesh.
+            float KeepRoll(float x, float y) => IslandTerrain.Hash(Mathf.FloorToInt(x * 64), Mathf.FloorToInt(y * 64), seed);
             bool Free(float x, float y) => x >= 0 && y >= 0 && x < terrain.Cols && y < terrain.Rows &&
                 (!mapped || walk.IsFree((int)x, (int)y));
             bool Blocked(int x, int y) => mapped && x >= 0 && y >= 0 && x < terrain.Cols && y < terrain.Rows &&
@@ -106,15 +110,27 @@ namespace Lingmu.World
                 int xmax = Mathf.Min(cx + Chunk, terrain.Cols), ymax = Mathf.Min(cy + Chunk, terrain.Rows);
                 void AddBlade(List<Matrix4x4> target, float x, float y, float h, float w, float yaw, float lean)
                 {
+                    if (zones && target == reeds && terrain.PlantCoverAt(x, y) < .60f) return;
                     var p = new Vector3(x, terrain.SurfaceHeightAt(x, y) - .007f, -y);
                     target.Add(world * Matrix4x4.TRS(p, Quaternion.Euler(0, yaw, 0) * Quaternion.Euler(lean, 0, 0), new Vector3(w, h, w)));
                 }
-                void Leaf(float x, float y, float h, float w, float yaw, float lean) => AddBlade(leaves, x, y, h, w, yaw, lean);
+                void Leaf(float x, float y, float h, float w, float yaw, float lean)
+                {
+                    if (!zones) { AddBlade(leaves, x, y, h, w, yaw, lean); return; }
+                    float growth = terrain.LongGrassAt(x, y), cover = terrain.PlantCoverAt(x, y);
+                    if (cover < .14f || KeepRoll(x, y) > cover * Mathf.Lerp(.10f, 1f, growth)) return;
+                    float flow = Mathf.PerlinNoise(x * .29f + (seed & 63), y * .29f + 7) * 245f;
+                    flow = terrain.GrassHeadingAt(x, y, flow);
+                    float size = Mathf.Lerp(.40f, 1.18f, growth);
+                    AddBlade(leaves, x, y, h * size, w * Mathf.Lerp(.53f, 1.08f, growth),
+                        Mathf.LerpAngle(flow, yaw, .24f), lean * Mathf.Lerp(.55f, 1.18f, growth));
+                }
                 void Colony(float x, float y, int count, float spread)
                 {
                     if (heads.Length == 0 || !Free(x, y) || terrain.GrassAt(x, y) < .44f) return;
                     int accent = heads.Length <= 2 ? heads.Length - 1 : 2 + rnd.Next(heads.Length - 2);
                     float size = .102f + .042f * R(), turn = R() * 6.283f;
+                    bool bloom = !zones || (terrain.LongGrassAt(x, y) > .43f && terrain.PlantCoverAt(x, y) > .82f);
                     // Daisy, buttercup, then a cool (occasionally pink) accent; satellites echo the dominant colour.
                     for (int j = 0; j < count; ++j)
                     {
@@ -126,7 +142,8 @@ namespace Lingmu.World
                         float stem = .095f + .073f * R() + (j == 0 ? .045f : 0);
                         var p = new Vector3(px, terrain.SurfaceHeightAt(px, py) + stem, -py);
                         var rot = Quaternion.Euler(0, R() * 360, 0) * Quaternion.Euler(53 + 24 * R(), 0, 0);
-                        heads[kind].Add(world * Matrix4x4.TRS(p, rot, Vector3.one * s));
+                        if (bloom && (!zones || (terrain.LongGrassAt(px, py) > .27f && terrain.PlantCoverAt(px, py) > .82f)))
+                            heads[kind].Add(world * Matrix4x4.TRS(p, rot, Vector3.one * s));
                     }
                     Leaf(x, y, .16f + R() * .04f, .20f, R() * 360, 4);
                 }
@@ -145,13 +162,19 @@ namespace Lingmu.World
                             float x = tx + R(), y = ty + R(), g = terrain.GrassAt(x, y);
                             if (g < .16f || R() > g * 1.25f || !Free(x, y)) continue;
                             // mixed heights and widths, so neighbouring cards never line up into flat-topped blocks
-                            float r = R();
+                            float r = R(), width = .7f + .5f * R();
                             float h = (.07f + .11f * r * r + .08f * tall) * Mathf.Lerp(.65f, 1f, Mathf.InverseLerp(.16f, .6f, g));
+                            if (zones)
+                            {
+                                float growth = terrain.LongGrassAt(x, y), cover = terrain.PlantCoverAt(x, y);
+                                if (cover < .13f || KeepRoll(x, y) > cover * Mathf.Lerp(.65f, 1f, growth)) continue;
+                                h *= Mathf.Lerp(.50f, 1.07f, growth);
+                            }
                             // the card is twice as tall and half under the ground (LawnBury): the strip's solid lower half never
                             // shows, only the blades of its upper half stand out of the ground
                             var p = new Vector3(x, terrain.SurfaceHeightAt(x, y) - h * LawnBury / (1 - LawnBury), -y);
                             float full = h / (1 - LawnBury);
-                            lawn.Add(world * Matrix4x4.TRS(p, Quaternion.identity, new Vector3(h * (.7f + .5f * R()) / (1 - LawnBury), full, 1)));
+                            lawn.Add(world * Matrix4x4.TRS(p, Quaternion.identity, new Vector3(h * width / (1 - LawnBury), full, 1)));
                         }
                     }
                     int count = Count(rnd, TuftShare * tuftsPerTile * (.38f + 1.32f * patch + .53f * tall) / 3.4f);

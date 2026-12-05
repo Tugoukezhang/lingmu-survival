@@ -20,22 +20,21 @@ namespace Lingmu.World
             public Transform t;
             public MeshRenderer r;
             public Color ink;
-            public float angle, radius, y, speed, phase, width, opacity, bob, haze;
-            public bool shore, sky, hasHaze;
+            public float angle, radius, y, speed, phase, width, halfDiagonal, opacity, bob, haze;
+            public bool sky, hasHaze;
         }
 
         readonly List<Cloud> clouds = new List<Cloud>();
         readonly List<(Transform t, MeshRenderer r, float phase)> beams = new List<(Transform, MeshRenderer, float)>();
         readonly List<Object> owned = new List<Object>();
         static readonly int Base = Shader.PropertyToID("_BaseColor"), Map = Shader.PropertyToID("_BaseMap"), Haze = Shader.PropertyToID("_Haze");
-        Material sea, layer, card, mist, ridge, sky, oldSky, wisps;
+        const float HorizonDrift = .035f;   // degrees per second, shared by the far cumulus and high streaks
+        Material sea, layer, ridge, sky, oldSky, wisps;
         Color seaInk, layerInk;
-        float initialTurn;
+        float initialTurn, cloudStart;
         Transform root;
         Mesh[] quads;
         MaterialPropertyBlock block;
-        bool mistBuilt;
-        Vector3 mistCentre;
 
         static float E(float lo, float hi, float x)
         {
@@ -80,20 +79,17 @@ namespace Lingmu.World
 
         void Start()
         {
+            cloudStart = Time.time;
             root = new GameObject("cloud banks").transform; root.SetParent(transform, false);
             block = new MaterialPropertyBlock();
             quads = new Mesh[5];
             for (int k = 0; k < quads.Length; ++k) quads[k] = MakeQuad(k);
             sea = Template("CloudSea"); layer = Template("CloudLayer");
-            card = Template("CloudCard"); mist = Template("MistCard");
-            if (card)   // same picture and tint, on the shader that can melt into the sea (CloudCard below)
-            {
-                var melt = CloudCard(card.GetTexture(Map));
-                if (melt.shader.name == "Lingmu/SkyCard") { melt.SetColor(Base, card.GetColor(Base)); card = melt; }
-            }
-            if (!card)
-            {
-                var atlas = Picture("pearl cloud atlas", 256, 256, (u, v) =>
+            var mistSource = Resources.Load<Material>("Materials/MistCard");
+            if (!mistSource) mistSource = Resources.Load<Material>("Materials/CloudCard");
+            Texture mistTexture = mistSource ? mistSource.GetTexture(Map) : null;
+            if (!mistTexture)
+                mistTexture = Picture("pearl cloud atlas", 256, 256, (u, v) =>
                 {
                     float x = Mathf.Repeat(u * 2, 1) * 2 - 1, y = Mathf.Repeat(v * 2, 1) * 2 - 1;
                     float n = Mathf.PerlinNoise(u * 21, v * 21);
@@ -101,15 +97,14 @@ namespace Lingmu.World
                     var c = Color.Lerp(new Color(.78f, .83f, .91f), new Color(1, .97f, .87f), E(-.6f, .5f, y + n * .35f));
                     c.a = 1 - E(.40f, .91f, d + .21f * (n - .5f)); return c;
                 });
-                card = CloudCard(atlas);
-            }
-            if (!mist) mist = card;
+            var veil = CloudCard(mistTexture);
+            if (mistSource) veil.SetColor(Base, mistSource.GetColor(Base));
             if (sea) { seaInk = sea.GetColor(Base); Plane("cloud sea", seaHeight, sea); }
             if (layer)
             {
                 // 11-28 review: draw below the sky cards (2950) so the grazing plane's tiled alpha cannot stripe the painted clouds.
                 layer.renderQueue = 2949;
-                layerInk = layer.GetColor(Base); Plane("cloud layer", seaHeight + 2.4f, layer);
+                layerInk = layer.GetColor(Base); Plane("cloud layer", seaHeight + 1f, layer);
             }
 
             var cumTex = Resources.Load<Texture2D>("Sky/cumulus_sheet");
@@ -121,53 +116,41 @@ namespace Lingmu.World
                 m.SetTexture(Map, tex); Melt(m); return m;
             }
             var cumulus = Sheet(cumTex); var isles = Sheet(isleTex);
-            if (cumulus) cumulus.SetFloat("_Billow", 1f);   // the painted clouds churn slowly; the islands keep still (Shaders/LingmuSkyCard)
-            var rnd = new System.Random(seed ^ 27011);
+            if (!cumulus) cumulus = Own(new Material(veil));
+            cumulus.renderQueue = 2950;
+            if (cumulus.HasProperty("_Billow")) cumulus.SetFloat("_Billow", .65f);
+            if (cumulus.HasProperty("_UseFog")) cumulus.SetFloat("_UseFog", 0);
+            if (isles) isles.renderQueue = 2951;
+            var rnd = new System.Random(seed ^ 27011 ^ (Mathf.RoundToInt(centre.x) * 397) ^ Mathf.RoundToInt(centre.z));
             float R() => (float)rnd.NextDouble();
 
             BuildRidge();
-            // A continuous underlying swell, then three interleaved banks in front of it.
-            // Equal angular spacing and a common drift per course preserve coverage as time advances.
-            for (int tier = 0; tier < 3; ++tier)
+            float mid = Mathf.Max(64, LandRadius() + 36), bearing = 56 + R() * 15;
+            // Every fourth wisp begins in front of a neighbour. Its narrow painted centre crosses the rock
+            // below the grass shelf. The world-space radii also give parallax when the player walks.
+            for (int i = 0; i < 12; ++i)
             {
-                int count = tier == 0 ? 18 : tier == 1 ? 22 : 24;
-                for (int i = 0; i < count; ++i)
-                {
-                    float angle = (i + tier * .39f + .36f * R()) * 360 / count;
-                    float r = tier == 0 ? 55 + R() * 34 : tier == 1 ? 94 + R() * 43 : 143 + R() * 32;
-                    float y = tier == 0 ? -13 + 4 * R() : tier == 1 ? -9 + 4.7f * R() : -5.7f + 3.7f * R();
-                    float width = r * 2 * Mathf.PI / count * (1.63f + .33f * R());
-                    bool painted = tier == 2 && cumulus && i % 3 != 1;
-                    Add("rolling cloud bank", painted ? cumulus : card, angle, r, y, width, width * (.38f + .13f * R()),
-                        .08f + tier * .035f, R(), painted ? 1 : .92f, .7f + R(), false, painted, .16f);
-                }
+                float angle = bearing + i * 30 + (i % 4 == 0 ? 0 : (R() - .5f) * 9);
+                Add("cliff mist", veil, i % 4, angle, mid + R() * 4, seaHeight + 9.5f + (R() - .5f),
+                    28 + R() * 8, 8 + R() * 2, .12f, R(), .46f, .22f, false, .56f);
             }
-            for (int i = 0; i < 17; ++i)
-                Add("cloud", card, (i + R() * .7f) * 360 / 17, islandRadius + 9 + R() * 30,
-                    seaHeight + .5f + R() * 4, 18 + R() * 15, 8 + R() * 7, .24f, R(), .85f, .44f, false, false, 0);
-            for (int i = 0; i < 24; ++i)
-            {
-                bool far = i >= 10;
-                float w = far ? 98 + R() * 64 : 44 + R() * 28;
-                Add("sky card", cumulus ? cumulus : card, far ? (i - 10 + .42f * R()) * 25.7f : (i + .48f * R()) * 36f,
-                    far ? 210 + 85 * R() : 112 + 46 * R(), far ? -4 + R() * 19 : 2 + R() * 16,
-                    w, w * (far ? .82f : .88f), far ? .083f : .26f, R(), 1, .42f, false, true, far ? .26f : .10f);
-            }
+            for (int i = 0; i < 10; ++i)
+                Add("horizon cloud", cumulus, i % 4, bearing + 18 + i * 36 + (R() - .5f) * 11,
+                    mid + 172 + R() * 14, seaHeight + 16 + R() * 12, 63 + R() * 26, 39 + R() * 13,
+                    HorizonDrift, R(), .74f, .45f, true, .40f);
             if (isles)
             {
-                for (int tier = 0; tier < 3; ++tier)
+                for (int i = 0; i < 3; ++i)
                 {
-                    int n = 4 + tier;
-                    for (int i = 0; i < n; ++i)
-                    {
-                        float w = 22 + tier * 8 + R() * 12;
-                        Add("distant floating island", isles, (i + R() * .32f) * 360 / n + tier * 39,
-                            92 + tier * 58 + R() * 34, -6 + tier * 4 + R() * (7 + 2 * tier),
-                            w, w, .034f + tier * .009f, R(), 1, .46f + R() * .42f, false, true, .14f + tier * .12f);
-                    }
+                    float w = 27 + R() * 4;
+                    Add("neighbour island", isles, i == 2 ? 3 : i, bearing + i * 120, mid + 31 + R() * 5,
+                        seaHeight + 12.5f, w, w, 0, 0, .94f, 0, true, .20f);
                 }
+                // Cell 2 is the windmill. It stays fixed in a break between neighbouring islands.
+                Add("windmill island", isles, 2, bearing + 52, mid + 122, seaHeight + 16,
+                    44, 44, 0, 0, .93f, 0, true, .32f);
             }
-            BuildWisps();
+            BuildWisps(mid + 186);
             var cam = Camera.main; if (cam) cam.farClipPlane = Mathf.Max(600, cam.farClipPlane);
             oldSky = RenderSettings.skybox;
             if (oldSky && oldSky.HasProperty("_Rotation"))
@@ -230,12 +213,13 @@ namespace Lingmu.World
             m.triangles = new[] { 0, 2, 1, 0, 3, 2 }; m.RecalculateBounds(); return m;
         }
 
-        // High thin streaks round the whole sky, behind every card (Shaders/LingmuSkyWisps): they tie the separate clouds
-        // together and show the wind. An open cylinder 330 m out, from just above the horizon to about 25 degrees up.
-        void BuildWisps()
+        // High streaks on the outer edge of the distant cloud layer, up to about 25 degrees above the horizon.
+        void BuildWisps(float r)
         {
             wisps = Template("SkyWisps"); if (!wisps) return;
-            const int seg = 72; const float r = 330, y0 = 14, y1 = 160;
+            wisps.SetFloat("_Drift", HorizonDrift * (20f / 360f));   // LingmuSkyWisps wraps 20 noise cells round the sky
+            const int seg = 72;
+            float y0 = r * (14f / 330f), y1 = r * (160f / 330f);
             var v = new Vector3[(seg + 1) * 2]; var uv = new Vector2[v.Length]; var tri = new int[seg * 6];
             for (int i = 0; i <= seg; i++)
             {
@@ -253,44 +237,26 @@ namespace Lingmu.World
             var mr = go.AddComponent<MeshRenderer>(); mr.sharedMaterial = wisps; Unshadow(mr);
         }
 
-        void Add(string label, Material mat, float angle, float radius, float y, float width, float height,
-            float speed, float phase, float opacity, float bob, bool shore, bool skyCard, float haze)
+        float LandRadius()
+        {
+            if (!outline) outline = FindAnyObjectByType<IslandWalkMap>();
+            if (!outline || outline.Cols == 0 || outline.Rows == 0) return islandRadius;
+            float dx = Mathf.Max(Mathf.Abs(centre.x), Mathf.Abs(outline.Cols * HomeIslandLayout.TileSize - centre.x));
+            float dz = Mathf.Max(Mathf.Abs(centre.z), Mathf.Abs(-outline.Rows * HomeIslandLayout.TileSize - centre.z));
+            return Mathf.Max(islandRadius, new Vector2(dx, dz).magnitude);
+        }
+
+        void Add(string label, Material mat, int tile, float angle, float radius, float y, float width, float height,
+            float speed, float phase, float opacity, float bob, bool skyCard, float haze)
         {
             var go = new GameObject(label); go.transform.SetParent(root, false);
-            go.AddComponent<MeshFilter>().sharedMesh = quads[clouds.Count % 4];
+            go.AddComponent<MeshFilter>().sharedMesh = quads[tile];
             var r = go.AddComponent<MeshRenderer>(); r.sharedMaterial = mat; Unshadow(r);
             go.transform.localScale = new Vector3(width, height, 1);
             clouds.Add(new Cloud { t = go.transform, r = r, angle = angle, radius = radius, y = y, width = width,
-                speed = speed, phase = phase * 6.28318f, opacity = opacity, bob = bob, shore = shore, sky = skyCard,
+                speed = speed, phase = phase * 6.28318f, opacity = opacity, bob = bob, sky = skyCard,
+                halfDiagonal = .5f * Mathf.Sqrt(width * width + height * height),
                 haze = haze, hasHaze = mat.HasProperty(Haze), ink = mat.HasProperty(Base) ? mat.GetColor(Base) : Color.white });
-        }
-
-        void BuildMist()
-        {
-            if (!outline) outline = FindAnyObjectByType<IslandWalkMap>();
-            if (!outline || outline.Cols == 0) return;
-            var edge = new List<Vector3>();
-            for (int y = 0; y < outline.Rows; ++y) for (int x = 0; x < outline.Cols; ++x)
-                if (outline.IsLand(x, y) && (!outline.IsLand(x - 1, y) || !outline.IsLand(x + 1, y) ||
-                    !outline.IsLand(x, y - 1) || !outline.IsLand(x, y + 1))) edge.Add(HomeIslandLayout.TileToWorld(x, y));
-            if (edge.Count == 0) return;
-            mistBuilt = true; mistCentre = Vector3.zero;
-            foreach (var e in edge) mistCentre += e;
-            mistCentre /= edge.Count; mistCentre.y = 0;
-            float Angle(Vector3 p) => Mathf.Atan2(p.z - mistCentre.z, p.x - mistCentre.x);
-            edge.Sort((a, b) => Angle(a).CompareTo(Angle(b)));
-            var rnd = new System.Random(seed * 7 + edge.Count);
-            float R() => (float)rnd.NextDouble();
-            int count = Mathf.Clamp(edge.Count * 2 / 3 + 14, 40, 100);
-            for (int i = 0; i < count; ++i)
-            {
-                var e = edge[Mathf.Min(edge.Count - 1, (int)((i + R()) * edge.Count / count))];
-                bool high = i % 3 == 0;
-                float width = high ? 5.5f + 5 * R() : 9 + 7 * R();
-                Add("mist", mist, Angle(e) * Mathf.Rad2Deg, (e - mistCentre).magnitude + (high ? 2 : 3.7f) + R() * 2,
-                    high ? -1.65f + R() : -4.6f + 2.1f * R(), width, width * (high ? .43f : .59f),
-                    .25f + .2f * R(), R(), high ? .58f : .84f, .28f + R() * .23f, true, false, 0);
-            }
         }
 
         void BuildSunbeams()
@@ -315,8 +281,7 @@ namespace Lingmu.World
         void LateUpdate()
         {
             if (!root) return;
-            if (!mistBuilt) BuildMist();
-            float t = Time.time;
+            float t = Time.time, drift = t - cloudStart;
             if (sea) sea.SetTextureOffset(Map, new Vector2(t * .0016f, t * .0009f));
             if (layer) layer.SetTextureOffset(Map, new Vector2(-t * .0026f, t * .0011f));
             if (sky) sky.SetFloat("_Rotation", initialTurn + t * .25f);
@@ -342,17 +307,20 @@ namespace Lingmu.World
             var cam = Camera.main; var cp = cam ? cam.transform.position : centre;
             foreach (var c in clouds)
             {
-                // Shore wisps oscillate at their assigned edge; they never orbit off a peninsula and into a house.
-                float a = (c.angle + (c.shore ? 1.35f * Mathf.Sin(t * c.speed + c.phase) : t * c.speed)) * Mathf.Deg2Rad;
-                var p = (c.shore ? mistCentre : centre) + new Vector3(Mathf.Cos(a) * c.radius,
-                    c.y + c.bob * Mathf.Sin(t * (c.shore ? .31f : .16f) + c.phase), Mathf.Sin(a) * c.radius);
+                float a = (c.angle + drift * c.speed) * Mathf.Deg2Rad;
+                var p = new Vector3(centre.x + Mathf.Cos(a) * c.radius,
+                    c.y + c.bob * Mathf.Sin(drift * .16f + c.phase), centre.z + Mathf.Sin(a) * c.radius);
                 c.t.position = p;
                 var delta = p - cp; float range = delta.magnitude; delta.y = 0;
                 if (cam && delta.sqrMagnitude > .001f) c.t.rotation = Quaternion.LookRotation(delta);
                 var ink = c.ink * (c.sky ? Color.Lerp(Color.white, tint, .87f) : tint);
-                ink.a *= c.opacity * (c.shore ? .89f + .11f * Mathf.Sin(t * .42f + c.phase) : 1);
+                ink.a *= c.opacity;
                 if (!c.sky && cam) ink.a *= E(c.width * .33f, c.width * .94f, range);
-                if (KeepClear is Vector4 kc && (p - (Vector3)kc).sqrMagnitude < kc.w * kc.w) ink.a = 0;
+                if (KeepClear is Vector4 kc)
+                {
+                    float clear = kc.w + c.halfDiagonal;
+                    if ((p - (Vector3)kc).sqrMagnitude < clear * clear) ink.a = 0;
+                }
                 c.r.enabled = ink.a > .009f;
                 if (!c.r.enabled) continue;
                 block.Clear(); block.SetColor(Base, ink); if (c.hasHaze) block.SetFloat(Haze, c.haze);

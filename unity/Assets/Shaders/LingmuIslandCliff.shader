@@ -28,6 +28,7 @@ Shader "Lingmu/IslandCliff"
         _HazeStartDepth ("Cloud Sea Haze Start (m)", Float) = 5.6
         _HazeEndDepth ("Cloud Sea Haze End (m)", Float) = 7.5
         _HazeColor ("Cloud Sea Haze Color", Color) = (0.72, 0.80, 0.89, 1)
+        _CoastalCooling ("Dock bedrock cooling", Range(0, 1)) = 0
         _MacroTint ("Macro Rock Color Drift", Range(0, 0.3)) = 0.11
 
         _ShadowTint ("Shadow Tone (Cool Sky)", Color) = (0.70, 0.72, 0.85, 1)
@@ -65,6 +66,7 @@ Shader "Lingmu/IslandCliff"
                 float _HazeStartDepth;
                 float _HazeEndDepth;
                 half _MacroTint;
+                half _CoastalCooling;
                 half _Ambient;
             CBUFFER_END
         ENDHLSL
@@ -163,11 +165,18 @@ Shader "Lingmu/IslandCliff"
                 half3 stoneDrift = lerp(half3(0.93h, 0.91h, 0.96h), half3(1.07h, 1.03h, 0.94h), macro);
                 stoneRGB *= lerp(half3(1.0h, 1.0h, 1.0h), stoneDrift, _MacroTint * 5.0h);
 
-                // Top overhanging grass verge mask (vanishes cleanly below _VergeHeight)
+                half cool = smoothstep(0.38h, half(_BaseEndDepth), half(depth)) * _CoastalCooling;
+                half grey = dot(stoneRGB, half3(0.30h, 0.59h, 0.11h));
+                stoneRGB = lerp(stoneRGB, grey * half3(0.78h, 0.91h, 1.06h), cool * 0.83h);
+
+                // Roots share the wall mesh. Negative V marks bark; U varies across its lit ridges.
+                half root = step(half(i.uv.y), -0.1h);
                 half vergeMask = vergeCol.a * saturate(half((_VergeHeight - i.uv.y - vergeWave) * 5.0f));
-                half3 albedo = lerp(stoneRGB, vergeCol.rgb, vergeMask) * _BaseColor.rgb;
+                half3 bark = lerp(half3(.115h,.064h,.038h), half3(.31h,.185h,.09h), saturate(half(i.uv.x)));
+                half3 albedo = lerp(lerp(stoneRGB, vergeCol.rgb, vergeMask), bark, root) * _BaseColor.rgb;
 
                 half3 nTS = normalize(lerp(lerp(rockN, baseN, rockToBase), half3(0.0h, 0.0h, 1.0h), vergeMask * (1.0h - _VergeBump)));
+                nTS = lerp(nTS, half3(0, 0, 1), root);
                 half3 nWS = normalize(i.normalWS + i.tangentWS * nTS.x + i.bitangentWS * nTS.y);
 
                 // Gouache Half-Lambert lighting aligned with Lingmu/Toon
@@ -195,7 +204,10 @@ Shader "Lingmu/IslandCliff"
 
                 // Gentle cloud-sea aerial fade near island keel
                 half haze = smoothstep(_HazeStartDepth, _HazeEndDepth, half(depth));
-                col = lerp(col, _HazeColor.rgb, haze * 0.44h);
+                half seaMist = smoothstep(1.65h, half(_HazeEndDepth) - 0.8h, half(depth));
+                // The existing outdoor fog changes with the hour. Let the lower cliff meet that same colour at dusk.
+                half3 seaColor = lerp(_HazeColor.rgb, unity_FogColor.rgb, _CoastalCooling * 0.83h);
+                col = lerp(col, seaColor, lerp(haze * 0.44h, seaMist * 0.57h, _CoastalCooling));
                 return half4(MixFog(col, i.fog), 1.0h);
             }
             ENDHLSL
