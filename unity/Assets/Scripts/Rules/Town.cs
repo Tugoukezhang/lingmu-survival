@@ -367,7 +367,7 @@ namespace Lingmu.Rules
             var seen = new Dictionary<string, int>(); int c = 0;
             foreach (var it in House.Of(s).items)
             {
-                if (!Points.TryGetValue(it.id, out var p)) continue;
+                if (it.smallWelcome || !Points.TryGetValue(it.id, out var p)) continue;   // Granny's spare pieces
                 seen.TryGetValue(it.id, out var n);
                 c += n == 0 ? p : p / 2; seen[it.id] = n + 1;
             }

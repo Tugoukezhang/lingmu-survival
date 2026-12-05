@@ -42,6 +42,10 @@ namespace Lingmu.Game
             if (walk && walk.transform.Find("cottage rug") is Transform bakedRug) bakedRug.gameObject.SetActive(false);
             WallShade();
             if (!S.cottageWelcomed) StartCoroutine(WelcomeNotice(Cottage.Welcome(S)));
+            if (walk && (House.Of(S).items.Exists(it => it.smallWelcome && it.id == "item_furn_shelf") ||
+                         S.storedWelcomeFurniture?.Contains("item_furn_shelf") == true))
+                foreach (Transform part in walk.transform)
+                    if (part.name.StartsWith("wall shelf ")) part.gameObject.SetActive(false);
             // Audit #03: restore the saved furniture blockers before GameSession.Start checks the hero's feet.
             Refresh();
         }
@@ -176,7 +180,7 @@ namespace Lingmu.Game
             var (fx, fy) = FrontCell();
             foreach (var (dx, dy) in Near)
             {
-                var r = House.Place(S, id, fx + dx, fy + dy, underfoot: Underfoot);
+                var r = Cottage.Place(S, id, fx + dx, fy + dy, Underfoot);
                 if (r.ok) { Session.Say($"摆好了{GameData.Item(id).name}"); Refresh(); Session.Save(); Session.AfterAction(); return; }
             }
             Session.Say("面前放不下，换个空一点的地方再试");
@@ -196,7 +200,7 @@ namespace Lingmu.Game
             if (!r.ok) { Session.Say(r.reason == "underfoot" ? "请先站开，再转动家具" : "转过来会碰到别的东西"); return; }
             Refresh(); HighlightPlaced(index); Session.Save(); Session.AfterAction();
         }
-        public void PickUp(int index) { var r = House.PickUp(S, index); if (!r.ok) Session.Say("背包满了"); Refresh(); HighlightPlaced(-1); Session.Save(); Session.AfterAction(); }
+        public void PickUp(int index) { var r = Cottage.PickUp(S, index); if (!r.ok) Session.Say("背包满了"); Refresh(); HighlightPlaced(-1); Session.Save(); Session.AfterAction(); }
 
         public void HighlightPlaced(int index)
         {
@@ -291,7 +295,7 @@ namespace Lingmu.Game
                 var (w, h) = House.Footprint(it.id, it.rot);
                 var def = House.Furniture[it.id];
                 var centre = Cell(it.x + w / 2f - 0.5f, it.y + h / 2f - 0.5f);
-                var go = FurnitureKit.Build(furn, it.id, centre, it.rot);
+                var go = it.smallWelcome && it.id != "item_furn_table" ? BuildSmallWelcome(it, centre) : FurnitureKit.Build(furn, it.id, centre, it.rot);
                 if (!def.floor && walk) foreach (var c in Cells(it, w, h)) walk.Block(OX + c.x, OY + c.y);
                 if (def.light)
                 {
@@ -303,6 +307,41 @@ namespace Lingmu.Game
                     spots.Add(new Spot { kind = "petbed", verb = "陪它休息", label = "宠物窝 · 陪它休息", pos = centre });
             }
             RefreshGift();
+        }
+
+        GameObject BuildSmallWelcome(HouseItem it, Vector3 centre)
+        {
+            var root = PropFx.Child(furn, it.id, Vector3.zero);
+            root.position = centre; root.rotation = Quaternion.Euler(0, it.rot * 90, 0);
+            var oak = new Color(.68f, .45f, .26f);
+            var honey = new Color(.85f, .65f, .40f);
+            if (it.id == "item_furn_chair")
+            {
+                for (int i = 0; i < 3; i++)
+                {
+                    var leg = PropFx.Piece(root, "stool leg", Vector3.zero, new Vector3(.075f, .40f, .075f), oak).transform;
+                    leg.localRotation = Quaternion.Euler(0, 120 * i, 0) * Quaternion.Euler(-10, 0, 0);
+                    leg.localPosition = Quaternion.Euler(0, 120 * i, 0) * new Vector3(0, .20f, .16f);
+                }
+                PropFx.Piece(root, "round seat", Vector3.up * .42f, new Vector3(.54f, .045f, .54f), honey, PrimitiveType.Cylinder);
+                ContactShadow.AddStatic(root.gameObject, .65f);
+                return root.gameObject;
+            }
+            // The shelf hangs flush against a parallel wall. Moved into the room it stands on short legs.
+            bool wall = it.rot == 0 ? it.y == 0 || it.y == House.RoomH - 1 : it.x == 0 || it.x == House.RoomW - 1;
+            if (wall && (it.rot == 0 ? it.y > 0 : it.x == 0)) root.Rotate(0, 180, 0);
+            var plank = new Vector3(0, wall ? 1.12f : .52f, wall ? .32f : 0);
+            PropFx.Piece(root, "shelf plank", plank, new Vector3(1.22f, .065f, .32f), honey);
+            foreach (float x in new[] { -.46f, .46f })
+            {
+                float h = wall ? .23f : plank.y;
+                PropFx.Piece(root, "shelf support", plank + new Vector3(x, -h / 2, 0), new Vector3(.075f, h, .24f), oak);
+            }
+            PropFx.Piece(root, "sage book", plank + new Vector3(-.28f, .17f, 0), new Vector3(.11f, .28f, .19f), new Color(.45f, .61f, .46f));
+            PropFx.Piece(root, "rose book", plank + new Vector3(-.15f, .15f, 0), new Vector3(.12f, .24f, .18f), new Color(.73f, .39f, .33f));
+            PropFx.Piece(root, "pot", plank + new Vector3(.32f, .11f, 0), new Vector3(.19f, .08f, .19f), oak, PrimitiveType.Cylinder);
+            PropFx.Piece(root, "herb", plank + new Vector3(.32f, .23f, 0), new Vector3(.20f, .14f, .18f), new Color(.49f, .64f, .36f), PrimitiveType.Sphere);
+            return root.gameObject;
         }
 
         static IEnumerable<Vector2Int> Cells(HouseItem it, int w, int h) { for (int dy = 0; dy < h; dy++) for (int dx = 0; dx < w; dx++) yield return new Vector2Int(it.x + dx, it.y + dy); }

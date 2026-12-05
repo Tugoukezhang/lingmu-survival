@@ -27,7 +27,11 @@ namespace Lingmu.Game
 
         void Start()
         {
-            soilDry = Tpl("SoilDry"); soilWet = Tpl("SoilWet"); leafBroad = Tpl("CropLeaf"); leafThin = Tpl("CropLeafThin");
+            soilDry = Tpl("SoilDry");
+            soilWet = new Material(Tpl("SoilWet")) { name = "Watered furrows", hideFlags = HideFlags.DontSave };
+            soilWet.SetColor("_BaseColor", new Color(.57f, .49f, .43f));
+            soilWet.SetFloat("_Smoothness", .34f);
+            leafBroad = Tpl("CropLeaf"); leafThin = Tpl("CropLeafThin");
             head = Tpl("CropHead"); ear = Tpl("CropEar"); produceMat = Tpl("Produce");
             mpb = new MaterialPropertyBlock();
             soilMesh = SoilMesh();
@@ -59,6 +63,7 @@ namespace Lingmu.Game
         }
 
         void Update() { if (Time.time >= next) { next = Time.time + 0.25f; Refresh(); } }
+        void OnDestroy() { if (soilWet) Destroy(soilWet); }
 
         void Refresh()
         {
@@ -68,7 +73,8 @@ namespace Lingmu.Game
                 var p = Farm.PlotOf(s, kv.Key); var v = kv.Value;
                 v.soil.gameObject.SetActive(p.tilled);
                 if (!p.tilled) { v.leaves.gameObject.SetActive(false); v.produce.gameObject.SetActive(false); v.shown = "?"; continue; }
-                v.soil.sharedMaterial = p.watered ? soilWet : soilDry;
+                var soil = p.watered ? soilWet : soilDry;
+                if (v.soil.sharedMaterial != soil) v.soil.sharedMaterial = soil;
                 string key = null; bool ripe = false;
                 if (p.crop != null)
                 {

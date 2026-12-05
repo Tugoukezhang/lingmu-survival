@@ -990,7 +990,10 @@ public class RulesSystemsTests2
         var bag = Checks.J(s.inventory);
         Assert.IsTrue(Cottage.Welcome(s));
         var items = House.Of(s).items;
-        CollectionAssert.AreEquivalent(new[] { "item_furn_rug", "item_furn_lamp", "item_furn_plant" }, items.Select(it => it.id));
+        // 12-05 (P11): the welcome set grew to six pieces; the spare table, stool and shelf add no comfort.
+        CollectionAssert.AreEquivalent(new[] { "item_furn_rug", "item_furn_lamp", "item_furn_plant",
+            "item_furn_table", "item_furn_chair", "item_furn_shelf" }, items.Select(it => it.id));
+        Assert.AreEqual(9, Comfort.Of(s), "迎新一套仍是温馨（9）");
         Assert.AreEqual(bag, Checks.J(s.inventory), "铃奶奶带来自己的家具");
         for (int i = 0; i < items.Count; i++)
         {
@@ -1230,5 +1233,137 @@ public class RulesSystemsTests2
         Expect("basket", "果蔬筐今天收" + GameData.Item(Errands.BasketCrop(s)).name);
         t.basketDay = s.day; t.basketSold = Errands.BasketCap;
         Assert.AreEqual("guide:depart", Goals.Pick(s, null).id);
+    }
+
+    [Test] public void P11_土堆从空格抽取_旧档当天可挖_重读不补发()
+    {
+        var old = Checks.AsJson(New());
+        old.Remove("digSpotsDay"); old.Remove("digTiles");
+        var s = SaveCodec.Decode(Checks.Raw(old)).state;
+        bool Free(int x, int y) => y == 2 && x >= 1 && x <= 3;
+        var tiles = DigSpots.ForDay(s, 6, 5, Free).ToArray();
+        Assert.That(tiles.Length, Is.InRange(2, 3));
+        Assert.AreEqual(tiles.Length, tiles.Distinct().Count());
+        Assert.IsTrue(tiles.All(t => Free(t % 6, t / 6)));
+        Assert.IsNull(DigSpots.Dig(s, s.day, 0).reward);
+        foreach (int t in tiles)
+        {
+            Assert.IsNotNull(DigSpots.Dig(s, s.day, t).reward);
+            Assert.IsNull(DigSpots.Dig(s, s.day, t).reward);
+        }
+        s = SaveCodec.Decode(SaveCodec.Encode(s)).state;
+        Assert.IsEmpty(DigSpots.ForDay(s, 6, 5, Free));
+        int yesterday = s.day++;
+        var today = DigSpots.ForDay(s, 6, 5, Free);
+        Assert.That(today.Count, Is.InRange(2, 3));
+        Assert.IsNull(DigSpots.Dig(s, yesterday, today[0]).reward, "隔夜的按钮不能领取今天的土堆");
+        s.day++;
+        CollectionAssert.AreEqual(new[] { 7 }, DigSpots.ForDay(s, 6, 5, (x, y) => x == 1 && y == 1));
+    }
+
+    [Test] public void P11_土堆奖励随格固定_满包与缺锄可重试()
+    {
+        var s = SaveRules.NewGameState(1, starter: "fox");
+        var tile = DigSpots.ForDay(s, 4, 3, (x, y) => true)[0];
+        var copy = s.Clone();
+        var expected = DigSpots.Dig(copy, copy.day, tile).reward;
+        s.inventory.Clear();
+        Assert.AreEqual("no-hoe", DigSpots.Dig(s, s.day, tile).reason);
+        s.inventory = GameData.Items.Keys.Where(id => id != expected.id && id != "item_hoe" && id != "item_bigbag")
+            .Take(Inventory.BagSlots - 1).Select(id => new ItemStack(id, 1)).ToList();
+        Inventory.AddItem(s.inventory, "item_hoe");
+        var before = Checks.J(s.inventory);
+        Assert.AreEqual("full", DigSpots.Dig(s, s.day, tile).reason);
+        Assert.AreEqual(before, Checks.J(s.inventory));
+        s = SaveCodec.Decode(SaveCodec.Encode(s)).state;
+        Assert.Contains(tile, s.digTiles);
+        s.inventory[0] = new ItemStack(expected.id, 1);
+        var actual = DigSpots.Dig(s, s.day, tile).reward;
+        Assert.AreEqual(Checks.J(expected), Checks.J(actual));
+        Assert.AreEqual(1 + actual.count, Inventory.CountOf(s.inventory, actual.id), "满包仍能叠到已有物品上");
+    }
+
+    [Test] public void P11_土堆位置与奖励可重现_不改变天气和钓鱼()
+    {
+        var seen = new HashSet<string>(); var layouts = new HashSet<string>(); var counts = new HashSet<int>();
+        for (int day = 1; day <= 64; day++)
+        {
+            var s = New(); s.day = day; Inventory.AddItem(s.inventory, "item_rod");
+            var control = s.Clone(); var reverse = s.Clone();
+            var tiles = DigSpots.ForDay(s, 8, 8, (x, y) => true).ToArray();
+            CollectionAssert.AreEqual(tiles, DigSpots.ForDay(reverse, 8, 8, (x, y) => true));
+            layouts.Add(string.Join(",", tiles)); counts.Add(tiles.Length);
+            var rewards = tiles.Reverse().ToDictionary(t => t, t => DigSpots.Dig(reverse, day, t).reward);
+            foreach (int tile in tiles)
+            {
+                var item = DigSpots.Dig(s, day, tile).reward;
+                Assert.AreEqual(Checks.J(rewards[tile]), Checks.J(item));
+                Assert.IsNotNull(GameData.Item(item.id));
+                string kind = GameData.CropBySeed(item.id) == null ? item.id : "seed";
+                Assert.AreEqual(kind == "item_berry" ? 2 : 1, item.count);
+                seen.Add(kind);
+            }
+            Assert.AreEqual(control.fishingAttempts, s.fishingAttempts);
+            Assert.AreEqual(Weather.Of(control, day), Weather.Of(s, day));
+            Assert.AreEqual(Fishing.BiteDelay(control, 1), Fishing.BiteDelay(s, 1));
+            Assert.AreEqual(Fishing.Catch(control, "home", 1).item, Fishing.Catch(s, "home", 1).item);
+        }
+        CollectionAssert.AreEquivalent(new[] { "seed", "item_berry", "item_bottle" }, seen);
+        CollectionAssert.AreEquivalent(new[] { 2, 3 }, counts);
+        Assert.Greater(layouts.Count, 1);
+    }
+
+    [Test] public void P11_小屋窗下有桌凳_墙边有架_中间留空()
+    {
+        var s = New(); var bag = Checks.J(s.inventory);
+        Assert.IsTrue(Cottage.Welcome(s));
+        var items = House.Of(s).items;
+        CollectionAssert.AreEquivalent(new[] { "item_furn_table", "item_furn_chair", "item_furn_shelf",
+            "item_furn_rug", "item_furn_plant", "item_furn_lamp" }, items.Select(it => it.id));
+        Assert.AreEqual(bag, Checks.J(s.inventory));
+        var table = items.Single(it => it.id == "item_furn_table");
+        var chair = items.Single(it => it.id == "item_furn_chair");
+        var shelf = items.Single(it => it.id == "item_furn_shelf");
+        Assert.IsTrue(table.x == 3 && table.y == 0 && chair.y == 1 && chair.x >= table.x && chair.x <= table.x + 1);
+        Assert.IsTrue(shelf.x == House.RoomW - 1 && shelf.rot == 1);
+        for (int y = 3; y <= 5; y++) for (int x = 4; x <= 7; x++)
+            Assert.AreEqual(-1, House.ItemAt(s, x, y), "中央装饰格 " + (x, y));
+        Assert.IsTrue(House.Move(s, items.IndexOf(chair), 6, 3).ok);
+        Assert.IsTrue(Cottage.PickUp(s, items.IndexOf(chair)).ok);
+        s = SaveCodec.Decode(SaveCodec.Encode(s)).state;
+        Assert.IsFalse(Cottage.Welcome(s));
+        Assert.IsTrue(Cottage.Place(s, chair.id, 8, 3).ok);
+        Assert.IsTrue(s.house.items.Last().smallWelcome, "收起、读档再摆，仍是迎新小凳");
+        int rack = s.house.items.FindIndex(it => it.id == shelf.id);
+        Assert.IsTrue(House.Move(s, rack, 8, 4).ok && Cottage.PickUp(s, rack).ok);
+        Assert.IsTrue(Cottage.Place(s, shelf.id, 5, 4).ok && s.house.items.Last().smallWelcome);
+        Inventory.AddItem(s.inventory, shelf.id);
+        Assert.IsTrue(Cottage.Place(s, shelf.id, 8, 5).ok);
+        Assert.IsFalse(s.house.items.Last().smallWelcome, "普通书架仍用自己的模型");
+    }
+
+    [TestCase("item_furn_table"), TestCase("item_furn_chair"), TestCase("item_furn_shelf")]
+    public void P11_旧屋已有桌凳架之一_只补其余几件(string id)
+    {
+        var s = New(); Inventory.AddItem(s.inventory, id);
+        Assert.IsTrue(House.Place(s, id, 3, 0).ok);
+        Assert.IsTrue(Cottage.Welcome(s));
+        var items = House.Of(s).items;
+        Assert.AreEqual(1, items.Count(it => it.id == id), "同类已有就不再送");
+        Assert.IsFalse(items.Single(it => it.id == id).smallWelcome);
+        Assert.IsTrue(items.Exists(it => it.id == "item_furn_rug") && items.Exists(it => it.id == "item_furn_lamp"));
+        Assert.IsTrue(s.cottageWelcomed && Valid(s), Errs(s));
+    }
+
+    [Test] public void P11_迎新加宠物窝是舒适_不会直接超舒适()
+    {
+        var s = New();
+        Assert.IsTrue(Cottage.Welcome(s));
+        Inventory.AddItem(s.inventory, "item_furn_petbed");
+        for (int y = House.RoomH - 1; y >= 0 && !s.house.items.Exists(it => it.id == "item_furn_petbed"); y--)
+            for (int x = 0; x < House.RoomW; x++)
+                if (House.Place(s, "item_furn_petbed", x, y).ok) break;
+        Assert.AreEqual(13, Comfort.Of(s));
+        Assert.AreEqual("舒适", Comfort.Level(Comfort.Of(s)).name);
     }
 }

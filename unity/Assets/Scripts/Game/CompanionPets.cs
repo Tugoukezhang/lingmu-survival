@@ -276,6 +276,7 @@ namespace Lingmu.Game
             else Actor.Bind(p);
         }
         const float PetBedCushion = .26f;   // 12-05 (polish): measured cushion top at the furniture model's fitted size.
+        const float SeatGap = .72f;         // 12-05 review: where the hero sits, measured from the bed centre
         public void ToggleRest(Spot bed)
         {
             if (RestingAt != null) { EndRest(); return; }
@@ -304,8 +305,12 @@ namespace Lingmu.Game
             if (!Actor.Asleep)
             {
                 // 12-05 (polish): approach from the player's side and stop at the first blocked footstep.
-                var next = Vector3.MoveTowards(hero, to, mover.speed * dt);
-                if (next != hero && session.Area.CanStand(next)) { session.player.position = next; return; }
+                // 12-05 review: the bed does not block walking, so the hero used to sit down inside it on top of the
+                // pet - aim for a seat SeatGap from its centre on the player's side (bed radius ~.4 m + knees ~.3 m).
+                var side = hero - to; side.y = 0;
+                var seat = to + (side.sqrMagnitude > .0001f ? side.normalized : Vector3.back) * SeatGap;
+                var next = Vector3.MoveTowards(hero, seat, mover.speed * dt);
+                if (next != hero && session.Area.CanStand(next)) { session.player.position = next; mover.FaceTowards(to); return; }
                 if (!mover.PlayAction("sit_idle", 0, float.PositiveInfinity) && !mover.PlayAction("sit", 0, float.PositiveInfinity)) { EndRest(); return; }
                 Actor.Warp(to + Vector3.up * PetBedCushion); Actor.Sleep(true);
             }

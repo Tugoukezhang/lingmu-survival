@@ -18,7 +18,32 @@ namespace Lingmu.Game
         public string PickedSeed { get; set; }
         public IslandWalkMap walk;
         public HomeIslandLayout Layout { get; private set; }
-        Spot dockFishing;
+        Spot dockFishing, tipFishing, boarding;
+        Vector3 pierCentre, plankApproach;
+        PlayerMover mover;
+        IslandShape shape;
+        IslandTerrain terrain;
+        readonly Dictionary<Spot, GameObject> mounds = new Dictionary<Spot, GameObject>();
+        sealed class YardPet
+        {
+            public CompanionActor actor;
+            public Vector3 den, seat, goal;
+            public Core.Mulberry32 rng;
+            public int day;
+            public bool night, worked;
+            public float chooseAt, greetAt, bestDistance, stalled;
+        }
+        // The shared model and particle helpers use Unity's global random state, also used for field catches.
+        readonly struct PetVisualRandom : IDisposable
+        {
+            readonly UnityEngine.Random.State previous;
+            public PetVisualRandom(int seed) { previous = UnityEngine.Random.state; UnityEngine.Random.InitState(seed); }
+            public void Dispose() => UnityEngine.Random.state = previous;
+        }
+        readonly Dictionary<string, YardPet> yard = new Dictionary<string, YardPet>();
+        readonly Dictionary<string, (int? fed, int? petted)> lastCare = new Dictionary<string, (int?, int?)>();
+        GameSession yardSession;
+        LeadPetFollower lead;
         readonly List<Spot> spots = new List<Spot>();
         // 11-29 WP-2B: the trees and rocks round the island (placed by Editor/HomeIslandBuilder); kept out of MapSpots so
         // fifty trees don't crowd the map, and checked after the facilities so a tree never steals the tent's prompt
@@ -29,18 +54,27 @@ namespace Lingmu.Game
         void Awake()
         {
             Layout = HomeIslandLayout.Generate(); var L = Layout;
+            shape = IslandShape.Home(L);
             void Add(string kind, string verb, string label, float x, float y) =>
                 spots.Add(new Spot { kind = kind, verb = verb, label = label, pos = HomeIslandLayout.TileToWorld(x, y) });
             Add("tent", "睡觉", "帐篷 · 点互动睡觉", L.Tent.x, L.Tent.y - .15f);
             Add("ship", "出货", "出货箱 · 放进去明早换四叶草", L.ShipBox.x, L.ShipBox.y);
             Add("seeds", "买种子", "种子摊 · 买种子", L.SeedStand.x, L.SeedStand.y);
             Add("storage", "仓库", "仓库 · 点互动打开", L.Storage.x + .35f, L.Storage.y - .35f);
-            Add("dock", "出发", "飞艇码头 · 坐飞艇去远征岛", L.DockTile.x, L.DockTile.y + .5f);
+            pierCentre = HomeIslandLayout.TileToWorld(L.DockTile.x, L.DockTile.y);
+            var fishingFeet = pierCentre + new Vector3(-.22f, 0, -.36f);
+            plankApproach = pierCentre + new Vector3(.26f, 0, .18f);
+            boarding = new Spot { kind = "dock", verb = "出发", label = "飞艇码头 · 登艇",
+                pos = plankApproach };
+            spots.Add(boarding);
             // 12-05 (WP-3C): the cloud sea lies below the pier, and the airship is moored on its east side.
             var sea = FindAnyObjectByType<Backdrop>();
             var water = HomeIslandLayout.TileToWorld(L.DockTile.x - 1.5f, L.DockTile.y + 1.65f);
             water.y = sea ? sea.seaHeight : -.38f;
-            dockFishing = FishingLine.SpotAt(water);
+            // Keep the fishing label on the planks. Only the float belongs out over the cloud sea.
+            dockFishing = FishingLine.SpotAt(fishingFeet);
+            dockFishing.key = "pier"; dockFishing.data = water;
+            OpenPier(water.y);
             Add("door", "进屋", "小屋 · 进屋", L.CottageRect.x + L.CottageRect.w / 2f - .5f, L.CottageRect.y + L.CottageRect.h);
             // 12-05 (WP-3C): the reserved tile beside the cottage steps leaves the doorway clear.
             int mailX = L.CottageRect.x + L.CottageRect.w - 1, mailY = L.CottageRect.y + L.CottageRect.h;
@@ -62,17 +96,90 @@ namespace Lingmu.Game
                 GameSession.Store.Save(S);
             }
         }
+
+        void OpenPier(float seaHeight)
+        {
+            var deck = GameObject.Find("Props/C13_dock");
+            if (!deck || !walk) return;
+            var dock = Layout.DockTile;
+            // The baked 3.2 m C13 deck starts .3 m beyond the last land centre.
+            // Its boards measure .58–.64 m above the bottom of the pilings; seat them level with the shore.
+            deck.transform.position += Vector3.down * .61f;
+            int cols = walk.Cols, rows = walk.Rows;
+            var land = new bool[rows, cols];
+            var blocked = new List<Vector2Int>();
+            for (int y = 0; y < rows; y++) for (int x = 0; x < cols; x++)
+            {
+                land[y, x] = walk.IsLand(x, y);
+                if (land[y, x] && !walk.IsFree(x, y)) blocked.Add(new Vector2Int(x, y));
+            }
+            // Extend only the scene's foot map. Keep the generated land, shoreline and every existing blocker.
+            walk.Init(cols, rows, (x, y) => land[y, x] || (x == dock.x && y > dock.y && y <= dock.y + 3));
+            foreach (var cell in blocked) walk.Block(cell.x, cell.y);
+            boarding.pos = pierCentre + new Vector3(.25f, 0, -1.9f);
+            tipFishing = FishingLine.SpotAt(pierCentre + new Vector3(-.18f, 0, -3.18f));
+            tipFishing.key = "pier tip";
+            tipFishing.data = new Vector3(tipFishing.pos.x - .7f, seaHeight, tipFishing.pos.z - 1.15f);
+
+            // A short west ledge gives the original south-facing fishing tile a visible edge of its own.
+            var ledge = PropFx.Child(transform, "shore fishing ledge", Vector3.zero); ledge.position = dockFishing.pos;
+            for (int i = -1; i <= 1; i++)
+                PropFx.Piece(ledge, "cedar plank", new Vector3(-.1f, .026f, i * .17f),
+                    new Vector3(.76f, .052f, .158f), new Color(.53f + i * .025f, .35f, .22f));
+        }
         void Start()
         {
+            mover = Session.player ? Session.player.GetComponent<PlayerMover>() : null;
+            terrain = walk ? walk.GetComponent<IslandTerrain>() : null;
             bool expanded = S.world?.expanded ?? false;
             if (walk && !expanded) { walk.Block(Layout.ExpandRect); lotBlocked = true; }
             if (expanded) ClearExpansionLot();
             if (Session.player)
             {
-                var roamer = GetComponent<HomePetRoamer>() ?? gameObject.AddComponent<HomePetRoamer>();
-                roamer.Init(this, Session);
+                yardSession = Session;
+                lead = Session.GetComponent<LeadPetFollower>();
+                yardSession.Changed += SyncYard;
+                SyncYard();
             }
             FindWild();
+            ShowDigSpots();
+        }
+
+        bool FreeDigTile(int x, int y)
+        {
+            var l = Layout;
+            if (!l.IsLand(x, y) || !l.IsLand(x - 1, y) || !l.IsLand(x + 1, y) ||
+                !l.IsLand(x, y - 1) || !l.IsLand(x, y + 1) || (walk && !walk.IsFree(x, y))) return false;
+            var cell = new Vector2Int(x, y);
+            if (shape.field.Value.Contains(cell) || shape.levelGround.Exists(r => r.Contains(cell))) return false;
+            var at = HomeIslandLayout.TileToWorld(x, y);
+            // Keep the whole mound off paths and clear of doors, the bowl and both ends of the pier.
+            var ground = new Vector2(at.x, -at.z);
+            if ((ground - IslandShape.HomeBowlCentre(l)).sqrMagnitude < 1f || shape.PathClearance(ground) < .8f) return false;
+            foreach (var facility in spots)
+                if ((facility.pos - at).sqrMagnitude < InteractRange * InteractRange) return false;
+            return true;
+        }
+
+        void ShowDigSpots()
+        {
+            foreach (var mound in mounds.Values) { mound.SetActive(false); Destroy(mound); }
+            mounds.Clear();
+            foreach (int tile in DigSpots.ForDay(S, HomeIslandLayout.Cols, HomeIslandLayout.Rows, FreeDigTile))
+            {
+                var at = HomeIslandLayout.TileToWorld(tile % HomeIslandLayout.Cols, tile / HomeIslandLayout.Cols);
+                if (terrain) at.y = terrain.SurfaceHeightAt(at.x, -at.z);
+                var spot = new Spot { kind = "dig", verb = "开垦", label = "闪光土堆 · 用锄头挖一挖", pos = at, data = (S.day, tile) };
+                var root = PropFx.Child(transform, "glint mound " + tile, Vector3.zero); root.position = at;
+                PropFx.Piece(root, "loose earth", Vector3.up * .055f, new Vector3(.59f, .23f, .47f), new Color(.51f, .33f, .21f), PrimitiveType.Sphere);
+                PropFx.Piece(root, "earth clod", new Vector3(.18f, .045f, -.12f), new Vector3(.26f, .14f, .19f), new Color(.61f, .42f, .26f), PrimitiveType.Sphere);
+                var glint = PropFx.Emitter(root, "star", 0); glint.transform.localPosition = Vector3.up * .26f;
+                var main = glint.main; main.maxParticles = 2; main.startLifetime = .9f; main.startSpeed = 0;
+                main.startColor = PropFx.Gold; main.startSize = .24f;
+                var emission = glint.emission; emission.enabled = true; emission.rateOverTime = 1.35f;
+                glint.Emit(1);
+                mounds.Add(spot, root.gameObject);
+            }
         }
         void FindWild()
         {
@@ -105,6 +212,7 @@ namespace Lingmu.Game
                 var xy = kv.Key.Substring(5).Split(',');
                 if (kv.Key.StartsWith("rock:") && walk) walk.Block(int.Parse(xy[0]), int.Parse(xy[1]));
             }
+            ShowDigSpots();
         }
         // what a felled tree leaves: a low bark cylinder with pale rings on top (flat colours, no texture)
         GameObject Stump(Vector3 at)
@@ -119,6 +227,7 @@ namespace Lingmu.Game
             s?.kind == "wild" && s.key != null && HomeWild.Standing(S, s.key) && wild.TryGetValue(s.key, out var g) && g && g.activeSelf ? g : null;
         void Update()
         {
+            if (yard.Count > 0 && !Session.Clock.Paused && Session.Battle == null) WalkYard();
             if (!lotBlocked || !(S.world?.expanded ?? false)) return;
             var r = Layout.ExpandRect;
             for (int y = r.y; y < r.y + r.h; y++) for (int x = r.x; x < r.x + r.w; x++) walk.Unblock(x, y);
@@ -149,7 +258,13 @@ namespace Lingmu.Game
             bool In(TileRect r) => tx >= r.x && tx < r.x + r.w && ty >= r.y && ty < r.y + r.h;
             return In(Layout.FarmRect) || ((S.world?.expanded ?? false) && In(Layout.ExpandRect));
         }
-        public override IEnumerable<Spot> MapSpots() => spots;
+        public override IEnumerable<Spot> MapSpots()
+        {
+            foreach (var spot in spots) yield return spot;
+            if (!mover) yield break;
+            var range = PierRange(mover.transform.position);
+            if (range.fish != null && range.plank) yield return range.fish;
+        }
         public override Vector3? FindPlace(string place, Vector3 from)
         {
             if (!place.StartsWith("plot")) return base.FindPlace(place, from);
@@ -170,14 +285,8 @@ namespace Lingmu.Game
         public override Spot CurrentSpot(Vector3 p)
         {
             int tx = Mathf.FloorToInt(p.x / HomeIslandLayout.TileSize), ty = Mathf.FloorToInt(-p.z / HomeIslandLayout.TileSize);
-            var dock = Layout.DockTile;
-            if (tx == dock.x && ty == dock.y && Session.player)
-            {
-                var mover = Session.player.GetComponent<PlayerMover>();
-                var edge = HomeIslandLayout.TileToWorld(dock.x, dock.y);
-                if (p.z <= edge.z && mover && mover.Facing.z < -.45f)
-                    return dockFishing;
-            }
+            var pier = PierSpot(p);
+            if (pier != null) return pier;
             if (IsPlot(tx, ty))
             {
                 var key = Farm.PlotKey(tx, ty); var plot = Farm.PlotOf(S, key);
@@ -193,9 +302,19 @@ namespace Lingmu.Game
             Spot best = null; float bd = InteractRange;
             foreach (var s in spots)
             {
-                if (s.kind == "expand" && (S.world?.expanded ?? false)) continue;
+                if (s == boarding || (s.kind == "expand" && (S.world?.expanded ?? false))) continue;
                 float d = Vector2.Distance(new Vector2(p.x, p.z), new Vector2(s.pos.x, s.pos.z));
                 if (d < bd) { bd = d; best = s; }
+            }
+            if (best == null)
+            {
+                float nearest = 1.05f * 1.05f;
+                foreach (var mound in mounds.Keys)
+                {
+                    var offset = mound.pos - p;
+                    float d = offset.x * offset.x + offset.z * offset.z;
+                    if (d < nearest) { nearest = d; best = mound; }
+                }
             }
             // Strict tiers, not distance weighting: neither a greeter nor the leader can steal a facility prompt.
             if (best == null)
@@ -214,7 +333,39 @@ namespace Lingmu.Game
                         : tree ? " · 用石斧砍 3 下，三天后长回来" : " · 用石镐敲 2 下，三天后长回来");
                 }
             }
-            return best ?? HomePetRoamer.NearestInteractable(p, InteractRange);
+            return best ?? NearestPet(p);
+        }
+
+        (Spot fish, bool plank, float distance) PierRange(Vector3 p)
+        {
+            p.y = 0;
+            float toPlank = Mathf.Min(Vector3.Distance(p, boarding.pos), Vector3.Distance(p, plankApproach));
+            var dock = Layout.DockTile;
+            var tile = IslandWalkMap.TileAt(p);
+            float south = pierCentre.z - p.z;
+            bool column = tile.x == dock.x;
+            var fish = column && tile.y == dock.y && south >= 0 ? dockFishing :
+                column && south >= 2.7f && south <= 3.5f ? tipFishing : null;
+            bool deck = column && south >= 0 && south <= (tipFishing != null ? 3.5f : .5f);
+            bool onPlank = toPlank < InteractRange && (south <= 0 || (deck && p.x >= pierCentre.x - .25f));
+            return (fish, onPlank, toPlank);
+        }
+
+        Spot PierSpot(Vector3 p)
+        {
+            var (fish, plank, distance) = PierRange(p);
+            boarding.label = fish != null && plank ? "登艇 · 朝海可钓鱼" : "飞艇码头 · 登艇";
+            if (fish != null && mover)
+            {
+                fish.label = plank ? "钓鱼 · 朝艇可登艇" : "钓鱼 · 看到叹号就收竿";
+                var facing = mover.Facing;
+                // South looks out to sea, east towards the moored airship. At a diagonal the nearer mark wins.
+                p.y = 0;
+                float toSea = Vector3.Distance(p, fish.pos);
+                if (facing.z < -.45f && (!plank || toSea + facing.z < distance - facing.x))
+                    return fish;
+            }
+            return plank ? boarding : null;
         }
 
         public List<ItemStack> AvailableSeeds() =>
@@ -245,13 +396,27 @@ namespace Lingmu.Game
             }
             switch (s.kind)
             {
+                case "dig":
+                    if (!mounds.TryGetValue(s, out var mound)) { ok = false; break; }
+                    var (issuedDay, tile) = ((int, int))s.data;
+                    var (reward, reason) = DigSpots.Dig(S, issuedDay, tile);
+                    ok = reward != null;
+                    if (!ok) { Session.Say(reason == "full" ? "背包满了，土堆还在" : reason == "no-hoe" ? "需要一把锄头" : null); break; }
+                    mounds.Remove(s);
+                    // Match the existing hoe's impact beat; a second press already sees the spot as spent.
+                    Destroy(mound, GameSession.ActionClip(s.verb).impact);
+                    Session.Gained(reward.id, s.pos, reward.count);
+                    Session.Say($"挖到了{GameData.Item(reward.id).name} ×{reward.count}"); Session.Save();
+                    break;
                 case "tent": Session.EndDay(true); break;
                 case "plot": ok = FarmAt(s); break;
                 case "ship": return "ship";
                 case "seeds": return "seeds";
                 case "storage": return "storage";
                 case "campfire": return "craft";
-                case "dock": return "dock";
+                case "dock":
+                    if (Session.player && PierSpot(Session.player.position) == boarding) return "dock";
+                    ok = false; break;
                 case "mail":
                     string mail = Mailbox.Read(S, IslandNotes.Letters);
                     if (mail == null) { Session.Say("今天的信已经看过了"); break; }
@@ -264,9 +429,152 @@ namespace Lingmu.Game
                 case "expand": return "expand";
                 case "door": Session.GoTo("house"); break;
                 case "bridge": Session.GoTo("town"); break;
-                case "companion": ok = HomePetRoamer.Interact(s); break;
+                case "companion":
+                    var now = NearestPet(Session.player.position);
+                    ok = now != null && now.key == s.key && now.verb == s.verb &&
+                        (now.verb == "摸摸" ? Session.PetPet(now.key) : Session.Feed(now.key, (string)now.data));
+                    break;
             }
             return null;
+        }
+
+        void OnDestroy() { if (yardSession) yardSession.Changed -= SyncYard; }
+
+        void SyncYard()
+        {
+            string leader = S.party.Count > 0 ? S.party[0] : null;
+            foreach (string uid in yard.Keys.Where(id => id == leader || S.Pet(id) == null).ToArray())
+            {
+                var actor = yard[uid].actor.gameObject;
+                actor.SetActive(false); Destroy(actor); yard.Remove(uid);
+            }
+            var l = Layout;
+            var bowl = IslandShape.HomeBowlCentre(l);
+            var tent = HomeIslandLayout.TileToWorld(l.Tent.x, l.Tent.y);
+            var fire = HomeIslandLayout.TileToWorld(l.Campfire.x, l.Campfire.y);
+            for (int i = 0; i < S.pets.Count; i++)
+            {
+                var pet = S.pets[i];
+                int seed = unchecked(S.seed * 31 + S.day * 1000003 + i * 7919 + 33107);
+                CompanionActor actor = lead ? lead.Actor : null;
+                if (pet.uid != leader)
+                {
+                    if (!yard.TryGetValue(pet.uid, out var r))
+                    {
+                        var home = Vector3.Lerp(tent, new Vector3(bowl.x, 0, -bowl.y), i % 2 == 0 ? .25f : .78f) + Vector3.back * 1.12f;
+                        using (new PetVisualRandom(seed))
+                            actor = CompanionActor.Make(Session, transform, pet, Session.player.position);
+                        var dir = Quaternion.Euler(0, i * 137.5f, 0) * Vector3.forward;
+                        r = new YardPet { actor = actor, den = actor.SafeNear(home + dir * .38f, Session.player.position) };
+                        r.seat = actor.SafeNear(fire + dir * (1.45f + .55f * (i / 8)), r.den);
+                        r.goal = r.den;
+                        actor.Warp(GameTime.PhaseAt(S.clock) == "night" ? r.seat : r.den);
+                        yard.Add(pet.uid, r);
+                    }
+                    else { actor = r.actor; actor.Bind(pet); }
+                    if (r.rng == null || r.day != S.day)
+                    {
+                        r.day = S.day;
+                        r.rng = new Core.Mulberry32(seed);
+                        r.chooseAt = 0;
+                    }
+                }
+                // Care can also come from the party panel. Play the same reaction once for either entry point.
+                if (lastCare.TryGetValue(pet.uid, out var prev) && actor && actor.Uid == pet.uid &&
+                    ((pet.fedDay == S.day && prev.fed != pet.fedDay) || (pet.pettedDay == S.day && prev.petted != pet.pettedDay)))
+                {
+                    using (new PetVisualRandom(seed + (pet.fedDay == S.day ? 1 : 2))) actor.Love();
+                    if (yard.TryGetValue(pet.uid, out var r)) r.chooseAt = Time.time + 1.5f;
+                }
+                lastCare[pet.uid] = (pet.fedDay, pet.pettedDay);
+            }
+        }
+
+        void WalkYard()
+        {
+            bool night = GameTime.PhaseAt(S.clock) == "night";
+            float dt = Mathf.Min(Time.deltaTime, .08f);
+            var hero = Session.player.position;
+            var fire = HomeIslandLayout.TileToWorld(Layout.Campfire.x, Layout.Campfire.y);
+            foreach (var r in yard.Values)
+            {
+                var a = r.actor;
+                if (r.night != night)
+                {
+                    a.Sleep(false); r.night = night; r.chooseAt = r.stalled = 0; r.bestDistance = float.MaxValue;
+                    r.goal = night ? r.seat : r.den;
+                }
+                float toHero = Vector3.Distance(a.transform.position, hero);
+                if (!night && Time.time >= r.chooseAt)
+                {
+                    r.worked = false;
+                    if (a.Pet.affection >= 40 && toHero < 3.6f && Time.time >= r.greetAt)
+                    {
+                        var away = Vector3.ProjectOnPlane(a.transform.position - hero, Vector3.up).normalized;
+                        r.goal = a.SafeNear(hero + away * .8f, r.den);
+                        a.Gesture("hop"); a.Mark("♪", PropFx.Cream, 1.2f); r.greetAt = Time.time + 13;
+                    }
+                    else
+                    {
+                        float angle = (float)r.rng.Next() * 2 * Mathf.PI;
+                        var offset = new Vector3(Mathf.Cos(angle), 0, Mathf.Sin(angle)) * (.65f + (float)r.rng.Next() * .80f);
+                        r.goal = a.SafeNear(r.den + offset, r.den);
+                    }
+                    r.chooseAt = Time.time + 2.4f + 2f * (float)r.rng.Next();
+                }
+                float distance = Vector3.Distance(a.transform.position, r.goal);
+                if (distance > .16f)
+                {
+                    a.Walk(r.goal, night ? 1.12f : .72f, dt);
+                    // The fenced lot can interrupt a direct route at dusk. Recover only after forward progress stops.
+                    if (night)
+                    {
+                        if (distance < r.bestDistance - .06f) { r.bestDistance = distance; r.stalled = 0; }
+                        else if ((r.stalled += dt) > 2.5f) { a.Warp(a.SafeNear(r.goal, a.transform.position)); r.stalled = 0; }
+                    }
+                    continue;
+                }
+                a.Stop(dt);
+                if (night)
+                {
+                    a.Face(fire, dt, 3); if (Time.time >= r.chooseAt) a.Sleep(true);
+                }
+                else if (a.Pet.job && !r.worked)
+                {
+                    r.worked = true; a.Gesture("work", 1.35f);
+                    using (new PetVisualRandom((int)(r.rng.Next() * int.MaxValue)))
+                        PropFx.Bits(a.transform.position + Vector3.up * .25f, "leaf", PropFx.Green, PropFx.Cream, 6, .55f, .3f, .06f, .7f);
+                }
+                else if (toHero < 1.6f) a.Face(hero, dt);
+            }
+        }
+
+        Spot NearestPet(Vector3 p)
+        {
+            if (!yardSession || Session.Battle != null) return null;
+            Spot best = null; float nearest = InteractRange * InteractRange;
+            void Check(CompanionActor actor)
+            {
+                if (!actor) return;
+                var offset = actor.transform.position - p;
+                float d = offset.x * offset.x + offset.z * offset.z;
+                if (d > nearest) return;
+                var pet = actor.Pet;
+                string food = null, verb = "摸摸";
+                if (pet.pettedDay == S.day)
+                {
+                    if (pet.fedDay == S.day) return;
+                    food = S.inventory.Find(it => it.count > 0 && GameData.Item(it.id)?.food != null)?.id;
+                    if (food == null) return;
+                    verb = "喂食";
+                }
+                nearest = d;
+                best = new Spot { kind = "companion", key = pet.uid, verb = verb, pos = actor.transform.position,
+                    label = PetMath.DisplayName(pet) + " · " + verb, data = food };
+            }
+            foreach (var r in yard.Values) Check(r.actor);
+            if (lead && lead.Actor && S.party.Count > 0 && lead.Actor.Uid == S.party[0]) Check(lead.Actor);
+            return best;
         }
         // WP-2B copper tools: the plots on either side of the one in front, across the hero's facing, if they want the same
         int Row(Spot s, string action, Func<string, bool> act, string puff)
@@ -499,13 +807,14 @@ namespace Lingmu.Game
             string blocked = Fishing.Blocked(s, session.Area.Id);
             if (blocked != null) { session.Say(blocked); return; }
             day = s.day; attempt = ++s.fishingAttempts; feet = session.player.position;
+            var water = spot.data is Vector3 castAt ? castAt : spot.pos;
             splashAt = Time.unscaledTime + .24f;
             float wait = Fishing.BiteDelay(s, attempt);
             biteAt = splashAt + wait;
             reelUntil = 0;
             if (mover)
             {
-                mover.FaceTowards(spot.pos, true);
+                mover.FaceTowards(water, true);
                 float total = .24f + wait + Fishing.ReelWindow;
                 if (!mover.PlayAction("fish_cast", .35f, .65f, "fish_wait", 0, Mathf.Max(.3f, total - .65f), "tool_net"))
                     mover.PlayAction("water", 0, total, tool: "tool_net");
@@ -513,7 +822,7 @@ namespace Lingmu.Game
             rig = PropFx.Child(session.transform, "fishing tackle", Vector3.zero);
             bobber = PropFx.Piece(rig, "float", Vector3.zero, Vector3.one * .19f, new Color(1f, .40f, .22f), PrimitiveType.Sphere).transform;
             line = PropFx.Piece(rig, "line", Vector3.zero, Vector3.one, PropFx.Cream).transform;
-            Prompt = new Spot { kind = "fish", verb = "收竿", label = "等鱼咬钩", pos = spot.pos };
+            Prompt = new Spot { kind = "fish", key = spot.key, verb = "收竿", label = "等鱼咬钩", pos = water };
             session.StartCoroutine(Bob(Prompt));
         }
 

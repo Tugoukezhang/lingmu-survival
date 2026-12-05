@@ -80,7 +80,11 @@ namespace Lingmu.Rules
         // 12-05 (WP-3B): absent fields in an old save start the lighthouse at its first repair.
         public int lighthouseStep; public bool lighthouseLit, lighthouseBossDone;
     }
-    public class HouseItem { public string id; public int x, y, rot; public bool lampOn; }
+    public class HouseItem
+    {
+        public string id; public int x, y, rot; public bool lampOn;
+        [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)] public bool smallWelcome;
+    }
     public class HouseState { public List<HouseItem> items = new List<HouseItem>(); }
 
     public class IslandChanges
@@ -143,5 +147,9 @@ namespace Lingmu.Rules
         public string ToJson() => JsonConvert.SerializeObject(this, Formatting.None, Json);
         public static GameState FromJson(string json) => JsonConvert.DeserializeObject<GameState>(json);
         public GameState Clone() => FromJson(ToJson());
+
+        [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)] public int digSpotsDay;
+        public List<int> digTiles;
+        public List<string> storedWelcomeFurniture;
     }
 }
