@@ -1,7 +1,7 @@
 # Small OpenAI helper for art work (review pictures, make / enhance images). The key is read from the environment
 # variable OPENAI_API_KEY (or, on Windows, the user's saved environment in the registry) and never printed or stored.
 #   python tools/ai/gpt.py review <prompt.txt> <out.md> <image> [image…]        ask gpt-6.2-astra about pictures
-#   python tools/ai/gpt.py edit <prompt.txt> <out.png> <image> [mask.png]       repaint / enhance one picture
+#   python tools/ai/gpt.py edit <prompt.txt> <out.png> <image> [mask.png] [transparent]   repaint / enhance one picture
 #   python tools/ai/gpt.py make <prompt.txt> <out.png> [WxH] [transparent]      a new picture (optionally with a see-through background)
 #   python tools/ai/gpt.py code <brief.txt> <edits.json> <file> [file…]         GPT writes a code package as exact find/replace edits
 #   python tools/ai/gpt.py apply <edits.json> <repo>                            apply them only if every "find" matches exactly once
@@ -155,8 +155,12 @@ if __name__ == '__main__':
         open(out, 'w', encoding='utf-8').write(text); print('review written', out, usage)
         ledger(cmd, CHAT_MODEL, usage, out)
     elif cmd == 'edit':
-        img = sys.argv[4]; files = [('image', img)] + ([('mask', sys.argv[5])] if len(sys.argv) > 5 else [])
-        usage = save_image(post_form('/v1/images/edits', {'model': IMAGE_MODEL, 'prompt': prompt, 'quality': 'high', 'size': 'auto'}, files), out)
+        # 12-05: a trailing word "transparent" keeps a see-through background (leaf atlases, cut-outs)
+        extra = sys.argv[5:]; clear = 'transparent' in extra; extra = [a for a in extra if a != 'transparent']
+        img = sys.argv[4]; files = [('image', img)] + ([('mask', extra[0])] if extra else [])
+        fields = {'model': IMAGE_MODEL, 'prompt': prompt, 'quality': 'high', 'size': 'auto'}
+        if clear: fields.update(background='transparent', output_format='png')
+        usage = save_image(post_form('/v1/images/edits', fields, files), out)
         print('image written', out, usage); ledger(cmd, IMAGE_MODEL, usage, out)
     elif cmd == 'make':
         size = sys.argv[4] if len(sys.argv) > 4 else '1024x1024'

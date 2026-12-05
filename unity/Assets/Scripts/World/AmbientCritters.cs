@@ -16,9 +16,11 @@ namespace Lingmu.World
         const float Tau = 2f * Mathf.PI;
         const float PhoneShare = 2f / 3f, PhasePeriod = 0.5f, FadeTime = 1.5f, VisibleScale = 0.5f; // 建议
         const int GrassTries = 200, GrassSites = 16, SitesPerCrown = 2, ParticleCap = 40; // 建议
-        const float CrownRadius = 2.5f, GlowLow = 0.3f, GlowHigh = 1.6f, GlowDrift = 0.09f; // 建议
+        // 12-05 (round-3 review: "fireflies float up in the sky like white noise"): keep them grass to low-branch high
+        const float CrownRadius = 2.5f, GlowLow = 0.25f, GlowHigh = 1.15f, GlowDrift = 0.09f; // 建议
         // one wing is a square quad, like its texture (Textures/Critters/butterfly_wing: hinge on the left edge)
-        const float HalfSpan = 0.15f, HalfChord = HalfSpan * .5f; // 建议：翼展 0.3 米（比真蝴蝶大，手机上才看得见）
+        // 12-05 (round-3 review: "the butterflies are near invisible"): 0.3 m still lost itself in the flowers
+        const float HalfSpan = 0.2f, HalfChord = HalfSpan * .5f; // 建议：翼展 0.4 米（比真蝴蝶大得多，手机上才看得见）
         const float RoamRadius = 3f, CruiseSpeed = 0.6f, LowY = 0.35f, HighY = 1.3f; // 建议
         const float ShyRange = 1.6f, ShyTime = 2f, ShySpeed = 1.6f, ShyHeight = 2f, ShyLead = 1.5f; // 建议
         const float PlanPeriod = 0.2f, NoiseRate = 0.27f, SeekGain = 1.6f, TurnGain = 5f; // 建议
@@ -353,7 +355,7 @@ namespace Lingmu.World
             m.startLifetime = new ParticleSystem.MinMaxCurve(4f, 7f); // 建议
             // 12-05 review: at the game camera's 7 m the first 6–10 cm dots were faint white specks
             m.startSize = new ParticleSystem.MinMaxCurve(0.11f, 0.17f); // 建议
-            m.startColor = new Color(1f, 0.96f, 0.5f); // 建议：暖黄绿，加色叠加下更亮
+            m.startColor = new Color(.82f, 1f, .38f); // 建议：黄绿（12-05 复查：原来的淡黄叠在亮处发白）
             var em = swarm.emission; em.enabled = false;
             var shape = swarm.shape; shape.enabled = false;
             var noise = swarm.noise;

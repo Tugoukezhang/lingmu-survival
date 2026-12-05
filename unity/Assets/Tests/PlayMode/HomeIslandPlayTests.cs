@@ -713,7 +713,7 @@ public class HomeIslandPlayTests
                 if (!ex.CanStand(at) || !ex.CanStand(at + Vector3.forward * 2) || !ex.CanStand(at + Vector3.forward * 5)) continue;
                 pet.transform.position = at + Vector3.forward * 30;   // nothing else to pick up or open here, so the pet is the prompt
                 if (ex.CurrentSpot(at) != null) continue;
-                Stand(at); orbit.Snap(); pet.transform.position = at + Vector3.forward * 2; Physics.SyncTransforms();
+                Stand(at); orbit.Snap(); pet.transform.position = at + NearPet; Physics.SyncTransforms();
                 yield return Frames(2);   // the orbit's LateUpdate refreshes its occluder list after the first frame
                 open = !orbit.HidesAnchor(pet.transform.Find("tag").position);
             }
@@ -733,7 +733,7 @@ public class HomeIslandPlayTests
             Is.EqualTo(Stealth.Radius / GameSession.PxPerMeter).Within(.001));
         var ink = new MaterialPropertyBlock(); ring.GetPropertyBlock(ink);
         float outerOpacity = ink.GetVector("_RingStyle").x;
-        pet.transform.position = g.player.position + Vector3.forward * 2;
+        pet.transform.position = g.player.position + NearPet;
         yield return new WaitForSecondsRealtime(.6f);
         Assert.AreEqual(name + " zzz", Caption());
         pet.Noticed(); yield return Frames(2);
@@ -751,6 +751,9 @@ public class HomeIslandPlayTests
         g.ResumeFor("p10"); Assert.IsTrue(ex.Encounter(pet, true));
         yield return Frames(2); Assert.IsFalse(ring.enabled);
     }
+
+    // 2 m from the hero, ahead and to the right: straight ahead it stood behind the hero's back in the shot (round-3 review)
+    static readonly Vector3 NearPet = new Vector3(1.2f, 0, 1.6f);
 
     [UnityTest] public IEnumerator P10_LandingWildlife()
     {

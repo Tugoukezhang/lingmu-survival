@@ -85,6 +85,8 @@ namespace Lingmu.Game
             PropFx.Piece(mailbox, "box", Vector3.up * .72f, new Vector3(.49f, .32f, .38f), new Color(.77f, .47f, .27f));
             PropFx.Piece(mailbox, "letter slot", new Vector3(0, .76f, -.194f), new Vector3(.32f, .035f, .014f), new Color(.31f, .19f, .13f));
             SolidBody.Add(mailbox.gameObject, .22f);
+            DressFarmCorners();
+            CloseCottageWalls();
             Add("bridge", "过桥", "吊桥 · 去风铃小镇（10 分钟）", L.BridgeTile.x, L.BridgeTile.y + .5f);
             Add("campfire", "制作", "营火 · 在这儿制作工具和食物", L.Campfire.x, L.Campfire.y);
             Add("expand", "扩建", "扩建用地 · 买下变成第二块农田", L.ExpandRect.x + L.ExpandRect.w / 2f - .5f, L.ExpandRect.y + L.ExpandRect.h);
@@ -127,6 +129,51 @@ namespace Lingmu.Game
                 PropFx.Piece(ledge, "cedar plank", new Vector3(-.1f, .026f, i * .17f),
                     new Vector3(.76f, .052f, .158f), new Color(.53f + i * .025f, .35f, .22f));
         }
+        // 12-05 (round-3 review: "a grey ball sticks out of the farm's corner"): where the raised bed's logs meet, a short
+        // cedar post, as on a real raised bed, instead of the squashed river stone that read as a pale disc.
+        static void DressFarmCorners()
+        {
+            var edging = GameObject.Find("farm edging");
+            if (!edging) return;
+            var cobbles = new List<Transform>();
+            Material bark = null;
+            foreach (Transform t in edging.transform)
+            {
+                if (t.name == "corner cobble") cobbles.Add(t);
+                else if (t.name == "corner shingle") t.gameObject.SetActive(false);   // the pale chip at the post's foot read as part of the "ball"
+                else if (!bark && t.name == "raised bed log" && t.TryGetComponent<MeshRenderer>(out var log)) bark = log.sharedMaterial;
+            }
+            foreach (var cobble in cobbles)
+            {
+                // 22 cm tall, 17 cm across: a hand's width over the 11–14 cm logs   建议
+                var post = PropFx.Piece(edging.transform, "corner post", Vector3.zero, new Vector3(.17f, .11f, .17f),
+                    new Color(.60f, .42f, .26f), PrimitiveType.Cylinder);
+                post.transform.position = new Vector3(cobble.position.x, .11f, cobble.position.z);
+                post.transform.rotation = Quaternion.Euler(0, cobble.eulerAngles.y, 0);
+                if (bark) post.GetComponent<MeshRenderer>().sharedMaterial = bark;
+                cobble.gameObject.SetActive(false);
+            }
+        }
+
+        // 12-05 (round-3 review: "light shows through the cottage's side wall between two logs"): the Tripo shell has slits
+        // between log courses. A dark core inside the walls closes them all: through a slit one now sees shadowed wood.
+        static void CloseCottageWalls()
+        {
+            var cottage = GameObject.Find("Props")?.transform.Find("C01_bld_cottage");
+            var shell = cottage ? cottage.GetComponentInChildren<MeshRenderer>() : null;
+            if (!shell) return;
+            var b = shell.bounds; bool alongX = b.size.x >= b.size.z;
+            // The walls' share of the model's box, measured in Blender: their faces sit at ±.44 of the long side and
+            // ±.29–.31 of the short one, the roof starts at 40 % of the height. The core stays ~8 cm inside the faces so it
+            // can't show at a recessed door or window.   建议
+            const float Long = .68f, Short = .50f, Top = .38f;
+            var size = new Vector3(b.size.x * (alongX ? Long : Short), b.size.y * Top, b.size.z * (alongX ? Short : Long));
+            var core = PropFx.Piece(cottage.parent, "cottage wall core", Vector3.zero, size, new Color(.33f, .23f, .16f));
+            core.transform.position = new Vector3(b.center.x, b.min.y + b.size.y * (Top * .5f + .02f), b.center.z);
+            var r = core.GetComponent<MeshRenderer>();
+            r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off; r.receiveShadows = false;
+        }
+
         void Start()
         {
             mover = Session.player ? Session.player.GetComponent<PlayerMover>() : null;

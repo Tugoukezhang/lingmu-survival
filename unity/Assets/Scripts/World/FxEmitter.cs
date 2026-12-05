@@ -76,9 +76,12 @@ namespace Lingmu.World
             if (!motes) return;
             var s = Game.GameSession.I;
             if (s == null || s.S == null) return;
-            int c = s.S.clock;
+            int c = (s.S.clock % 1440 + 1440) % 1440;
             float evening = c >= 16 * 60 && c < 20 * 60 ? 1 : 0;   // golden hour: more specks; in the fog the expedition's own effects take over
-            var em = motes.emission; em.rateOverTime = Mathf.Lerp(7, 16, evening);
+            // 12-05 (round-3 review: "white specks float up in the night sky like noise"): at night the cream specks up to
+            // 3 m high read as noise over the dark sky; the fireflies low in the grass take their place.
+            bool night = c >= 20 * 60 || c < 5 * 60;
+            var em = motes.emission; em.rateOverTime = night ? 1.5f : Mathf.Lerp(7, 16, evening);   // 建议
         }
 
         // ---------- fire ----------
