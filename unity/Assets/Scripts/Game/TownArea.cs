@@ -94,7 +94,9 @@ namespace Lingmu.Game
                 new(h.sx - 1.35f, h.sy, "porch", 112), new(h.sx + .45f, h.sy + .68f, "basket", 37),
                 new(11.5f, 10), new(14.45f, 10.65f, "fountain", 86) };
             if (h.npc == "ali") return new Waypoint[] {
-                new(h.sx + 2.4f, h.sy + .5f, "works", -43), new(24, 9.8f), new(19.2f, 9.5f, "plaza", -111),
+                // 12-05 R9 (review: "Ali stands with his back to us, nose to his door"): at his post he faces down the path the
+                // visitors come up, a little to the right: face to the camera, smiling at whoever arrives.
+                new(h.sx + 2.4f, h.sy + .5f, "works", 160), new(24, 9.8f), new(19.2f, 9.5f, "plaza", -111),   // 建议
                 new(19, 7), new(northTile.x + 1.5f, northTile.y + 1.2f, "north", -51) };
             return new Waypoint[] {
                 new(h.sx + 1.45f, h.sy + .15f, "porch", -20), new(h.sx - 2, h.sy + .5f, "telescope", 107),

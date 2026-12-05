@@ -50,6 +50,7 @@ namespace Lingmu.World
         public int FogCount { get; private set; }
         readonly List<Renderer> dots = new List<Renderer>();
         readonly Transform[] cloudBands = new Transform[3];
+        GaleCloudFloor cloudFloor;
         Vector3 windDrift;
         readonly List<(Transform t, float baseYaw)> flags = new List<(Transform, float)>();
         readonly List<Object> arenaOwned = new List<Object>();
@@ -192,6 +193,8 @@ namespace Lingmu.World
                 Stamp(bank, "wash", PropFx.Ink("mist"), bankColor, new Vector3(10 + i, 1.2f, 1));
                 Stamp(bank, "curl", PropFx.Ink("mist"), bankColor, new Vector3(6, 1.65f, 1)).transform.localPosition = new Vector3(1.6f, .28f, .05f);
             }
+            // 12-05 R5: and far below them, two drifting layers of painted cloud instead of a flat grey
+            cloudFloor = GaleCloudFloor.Build(transform);
 
             for (int i = 0; i < g.field.rocks.Count; i++)
             {
@@ -441,6 +444,7 @@ namespace Lingmu.World
         {
             var d = wind.Norm; float s = wind.Len;
             windDrift = new Vector3(wind.x, 0, wind.y);
+            if (cloudFloor) cloudFloor.SetWind(new Vector2(d.x, d.y));
             var worldWind = transform.TransformDirection(new Vector3(d.x, 0, d.y));
             WindField.Set(new Vector2(worldWind.x, worldWind.z), .05f + .03f * s, 1.6f + .5f * s);
             float flagYaw = Mathf.Atan2(d.x, d.y) * Mathf.Rad2Deg;

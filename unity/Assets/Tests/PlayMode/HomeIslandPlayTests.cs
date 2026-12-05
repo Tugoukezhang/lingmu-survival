@@ -26,6 +26,7 @@ public class HomeIslandPlayTests
 
     [SetUp] public void UseTempSave()
     {
+        PhoneScreen();
         saveDir = Path.Combine(Path.GetTempPath(), "lingmu-playtest-" + System.Guid.NewGuid().ToString("N"));
         GameSession.SaveDirOverride = saveDir;
         GameSession.ForgetState();
@@ -36,6 +37,20 @@ public class HomeIslandPlayTests
         GameSession.SaveDirOverride = null;
         GameSession.ForgetState();
         try { Directory.Delete(saveDir, true); } catch { }
+    }
+
+    // 12-05: batch runs have no game window and play on a 640x480 (4:3) screen, so the UI laid out for 4:3 and the 16:9
+    // shots re-drew it on a shorter canvas: everything placed over the world (labels, the quest marker, speech bubbles)
+    // slid up and sideways off its target (阿栗's name floated ~250 px over him). Play on a 16:9 phone-shaped screen
+    // instead, the same size as the shots. Editor-only API, reached by name since this assembly also builds for players.
+    static bool phoneScreen;
+    static void PhoneScreen()
+    {
+        if (phoneScreen || !Application.isEditor) return;
+        phoneScreen = true;
+        var set = System.Type.GetType("UnityEditor.PlayModeWindow, UnityEditor.CoreModule")?.GetMethod("SetCustomRenderingResolution");
+        try { set?.Invoke(null, new object[] { 1600u, 900u, "lingmu shots" }); }
+        catch (System.Exception e) { Debug.LogWarning($"shots: could not set the play screen to 1600x900 ({e.InnerException?.Message ?? e.Message})"); }
     }
 
     // The game draws its UI as an overlay after the camera's colour grading. Rendering the canvas through the 3D camera
