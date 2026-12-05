@@ -108,29 +108,284 @@ public static class LingmuScenes
             npc.AddComponent<NpcIdle>(); walk.Block(h.sx, h.sy);
         }
         var fountain = Place(props, Props + "C06_fountain", plaza.x - .5f, plaza.y - .5f, 2.2f, Fit.Width, 0);
-        var fb = Bounds(fountain);
-        var spray = new GameObject("fountain water").AddComponent<FxEmitter>(); spray.transform.SetParent(fountain.transform, true);
-        spray.transform.position = new Vector3(fb.center.x, fb.min.y + .29f * fb.size.y, fb.center.z);
-        spray.kind = "fountain"; spray.size = .42f * Mathf.Max(fb.size.x, fb.size.z); spray.spout = .6f * fb.size.y;
-        var pool = new GameObject("fountain pool").AddComponent<WaterDisc>(); pool.transform.SetParent(fountain.transform, true);
-        pool.transform.position = new Vector3(fb.center.x, fb.min.y + .3f * fb.size.y, fb.center.z);
-        pool.radius = .43f * Mathf.Max(fb.size.x, fb.size.z); pool.enabled = false; pool.enabled = true;
+        BuildTownFountain(fountain);
         foreach (var (x, y) in new[] { (-1, -1), (0, -1), (-1, 0), (0, 0) }) walk.Block((int)plaza.x + x, (int)plaza.y + y);
         foreach (var (dx, dy) in new[] { (-5.5f, -3f), (5.5f, -3f), (-5.5f, 3f), (5.5f, 3f) })
         {
             float x = plaza.x + dx - .5f, y = plaza.y + dy - .5f;
-            var lamp = Place(props, Props + "C14_lamp", x, y, 1.8f, Fit.Height, 0);
-            var l = new GameObject("lamp light").AddComponent<Light>(); l.transform.SetParent(lamp.transform, false);
-            l.transform.position = HomeIslandLayout.TileToWorld(x, y) + Vector3.up * 1.6f; l.type = LightType.Point;
-            l.color = new Color(1, .8f, .5f); l.range = 5; l.intensity = 1.2f; l.shadows = LightShadows.None;
+            OutdoorFixture.Attach(Place(props, Props + "C14_lamp", x, y, 1.8f, Fit.Height, 0), OutdoorFixture.Surface.Lamp);
             walk.Block(Mathf.FloorToInt(x + .5f), Mathf.FloorToInt(y + .5f));
         }
         RopeBridge(props, east.x + .5f, east.y, 1); RopeBridge(props, north.x, north.y - .5f, 0, broken: true);
         ground.SetActive(true);
         var (player, mover) = MakePlayer(HomeIslandLayout.TileToWorld(east.x - 1, east.y), walk);
-        MakeCamera(player, mover); Grading(gen);
+        var orbit = MakeCamera(player, mover).GetComponent<Lingmu.Player.OrbitCamera>();
+        orbit.yaw = 42 * Mathf.Deg2Rad; orbit.Snap();
+        Grading(gen);
         var area = new GameObject("Town").AddComponent<TownArea>(); area.walk = walk;
+        BuildTownStreet(props, ground.GetComponent<IslandTerrain>(), north, area);
         AddGame(player, sun); AssetDatabase.SaveAssets(); SaveScene(scene, "Town");
+    }
+
+    static void BuildTownFountain(GameObject fountain)
+    {
+        var bounds = Bounds(fountain);
+        float waterY = bounds.min.y + .302f * bounds.size.y;
+        // The imported FBX includes a painted, solid jet. Clip it in both the colour and shadow passes.
+        var stoneShader = Shader.Find("Lingmu/FountainBase");
+        foreach (var renderer in fountain.GetComponentsInChildren<MeshRenderer>())
+        {
+            var materials = renderer.sharedMaterials;
+            for (int i = 0; i < materials.Length; i++)
+            {
+                var source = materials[i];
+                var stone = new Material(stoneShader) { name = "Fountain basin" };
+                stone.SetTexture("_BaseMap", source.mainTexture);
+                stone.SetTextureScale("_BaseMap", source.mainTextureScale);
+                stone.SetTextureOffset("_BaseMap", source.mainTextureOffset);
+                stone.SetFloat("_ClipY", bounds.min.y + .348f * bounds.size.y);
+                stone.SetFloat("_WaterY", waterY);
+                materials[i] = stone;
+            }
+            renderer.sharedMaterials = materials;
+            PrefabUtility.RecordPrefabInstancePropertyModifications(renderer);
+        }
+        var surface = new GameObject("fountain pool");
+        surface.SetActive(false);
+        surface.transform.position = new Vector3(bounds.center.x, waterY, bounds.center.z);
+        surface.transform.SetParent(fountain.transform, true); // preserve world metres under the fitted FBX
+        var stoneLip = Resources.Load<Material>("Materials/Stone");
+        LingmuDressKit.Form(surface.transform, "喷口底座", PrimitiveType.Cylinder, surface.transform.position + Vector3.up * .04f,
+            I, new Vector3(.23f, .042f, .23f), stoneLip);
+        LingmuDressKit.Form(surface.transform, "喷口", PrimitiveType.Cylinder, surface.transform.position + Vector3.up * .095f,
+            I, new Vector3(.15f, .031f, .15f), stoneLip);
+        var water = surface.AddComponent<WaterDisc>();
+        water.radius = .43f * Mathf.Max(bounds.size.x, bounds.size.z);
+        water.spoutHeight = .37f * bounds.size.y;
+        water.streamMaterial = new Material(Shader.Find("Lingmu/FountainWater")) { name = "Fountain threads" };
+        surface.SetActive(true);
+    }
+
+    // Bake each group by material. The generated meshes belong to this scene. The player loads
+    // ordinary renderers, with no colliders, loose paving objects or runtime mesh combining.
+    sealed class TownStreetMesh
+    {
+        public readonly Transform root;
+        readonly System.Collections.Generic.Dictionary<Material, System.Collections.Generic.List<CombineInstance>> parts = new();
+        public TownStreetMesh(Transform root) { this.root = root; }
+
+        public void Put(Mesh mesh, Material material, Vector3 position, Vector3 size, Vector3 tilt = default)
+        {
+            if (!parts.TryGetValue(material, out var list)) parts.Add(material, list = new());
+            list.Add(new CombineInstance { mesh = mesh, transform = Matrix4x4.TRS(position, Quaternion.Euler(tilt), size) });
+        }
+
+        public void Bake()
+        {
+            foreach (var pair in parts)
+            {
+                var mesh = new Mesh { name = root.name + " · " + pair.Key.name };
+                mesh.CombineMeshes(pair.Value.ToArray());
+                var piece = PropFx.Child(root, pair.Key.name, Vector3.zero).gameObject;
+                piece.AddComponent<MeshFilter>().sharedMesh = mesh;
+                piece.AddComponent<MeshRenderer>().sharedMaterial = pair.Key;
+            }
+        }
+    }
+
+    static void BuildTownStreet(Transform props, IslandTerrain terrain, Vector2Int north, TownArea area)
+    {
+        var street = PropFx.Child(props, "示范街", Vector3.zero);
+        var groups = new System.Collections.Generic.List<TownStreetMesh>();
+        TownStreetMesh Group(Transform parent, string label, Vector3 local, float yaw = 0)
+        {
+            var t = PropFx.Child(parent, label, local);
+            t.localRotation = Quaternion.Euler(0, yaw, 0);
+            var batch = new TownStreetMesh(t); groups.Add(batch); return batch;
+        }
+        TownStreetMesh Plot(string label, float tx, float ty, float yaw = 0)
+        {
+            var at = HomeIslandLayout.TileToWorld(tx, ty);
+            at.y = terrain.SurfaceHeightAt(at.x, -at.z);
+            return Group(street, label, at, yaw);
+        }
+        Material Trim(string name) => AssetDatabase.LoadAssetAtPath<Material>($"{LingmuDressKit.Shared}/{name}.mat");
+        Material Paint(string name, Material fallback) => AssetDatabase.LoadAssetAtPath<Material>($"{HouseDir}/{name}.mat") ?? fallback;
+        var cube = Resources.GetBuiltinResource<Mesh>("Cube.fbx");
+        var cylinder = Resources.GetBuiltinResource<Mesh>("Cylinder.fbx");
+        var card = Resources.GetBuiltinResource<Mesh>("Quad.fbx");
+        var pebble = AssetDatabase.LoadAssetAtPath<Mesh>(LingmuDressKit.Shared + "/TumbledStone.asset");
+        var wood = Trim("Bridge cedar"); var bark = Trim("Cedar bark"); var stone = Trim("Dressed sandstone");
+        var slate = Trim("River slate"); var moss = Trim("Islet moss"); var green = Trim("Islet meadow");
+        var cream = Trim("Sign cream"); var brass = Paint("Brushed brass", Trim("Cedar end grain"));
+        var red = Paint("Book rose", bark); var clay = Paint("Terracotta", wood);
+        var soil = Resources.Load<Material>("Materials/SoilDry");
+        var leaf = Resources.Load<Material>("Materials/CropLeaf");
+        var daisy = Resources.Load<Material>("Materials/FlowerDaisy");
+        var pink = Resources.Load<Material>("Materials/FlowerPink");
+        var lampGlass = new Material(Resources.Load<Material>("Materials/LitEmissive")) { name = "广场灯玻璃" };
+        lampGlass.SetColor("_BaseColor", new Color(1f, .86f, .57f));
+        lampGlass.SetColor("_EmissionColor", new Color(.52f, .29f, .11f));
+
+        var paving = Group(street, "引路铺石", Vector3.zero);
+        var centre = new Vector2(TownArea.W * .5f, TownArea.H * .5f);
+        int row = 0;
+        foreach (var (start, end, width) in TownArea.Shape().PathSegments())
+        {
+            if (width != TownArea.StreetWidth) continue;
+            // Let the plaza's radial stone course take over exactly at its outer kerb.
+            float ra = Vector2.Distance(centre, start), rb = Vector2.Distance(centre, end);
+            if (rb <= 3.58f) continue;
+            var a = Vector2.Lerp(start, end, Mathf.InverseLerp(ra, rb, 3.58f));
+            var d = end - a; float length = d.magnitude;
+            if (length < .045f) continue;
+            var along = new Vector3(d.x, 0, -d.y).normalized;
+            var side = Vector3.Cross(Vector3.up, along);
+            var mid = new Vector3((a.x + end.x) / 2, 0, -(a.y + end.y) / 2);
+            mid.y = terrain.SurfaceHeightAt(mid.x, -mid.z);
+            var turn = new Vector3(0, Mathf.Atan2(along.x, along.z) * Mathf.Rad2Deg, 0);
+            int count = 2 + row % 2;
+            float cell = 1.72f / count;
+            for (int i = 0; i < count; i++)
+                paving.Put(cube, (row + i) % 4 == 0 ? slate : stone, mid + side * ((i + .5f) * cell - .86f),
+                    new(cell - .025f, .048f, length - .021f), turn);
+            for (int edge = -1; edge <= 1; edge += 2)
+                paving.Put(cube, slate, mid + side * (edge * .98f) + Vector3.up * (.004f * (row % 3)),
+                    new(.19f, .066f, length - .031f), turn);
+            row++;
+        }
+        var threshold = Plot("店前落脚石", 9, 7.45f);
+        for (int i = -1; i <= 1; i++)
+            threshold.Put(cube, stone, new(i * .52f, .008f, 0), new(.49f, .052f, 1.12f));
+
+        var gate = Plot("北桥风铃门", north.x, north.y + .48f);
+        for (int s = -1; s <= 1; s += 2)
+        {
+            gate.Put(cube, slate, new(s * 1.34f, .15f, 0), new(.42f, .34f, .44f));
+            gate.Put(cube, bark, new(s * 1.34f, 1.60f, 0), new(.19f, 2.83f, .22f));
+            gate.Put(cube, wood, new(s * 1.10f, 2.61f, 0), new(.12f, .70f, .17f), new(0, 0, -s * 40));
+            gate.Put(cube, brass, new(s * 1.34f, .88f, 0), new(.218f, .13f, .245f));
+        }
+        gate.Put(cube, wood, new(0, 2.97f, 0), new(3.24f, .20f, .32f));
+        gate.Put(cube, moss, new(0, 3.11f, 0), new(3.43f, .09f, .40f));
+        var bells = Group(gate.root, "桥头大风铃", new(0, 2.87f, 0));
+        area.bridgeChime = bells.root;
+        bells.Put(cylinder, brass, new(0, -.08f, 0), new(.58f, .06f, .38f));
+        for (int i = -1; i <= 1; i++)
+        {
+            float h = .40f + .09f * (i + 1);
+            bells.Put(cylinder, brass, new(i * .17f, -.15f - h / 2, 0), new(.09f, h / 2, .09f));
+        }
+        bells.Put(cube, cream, new(0, -.67f, 0), new(.024f, .34f, .024f));
+        bells.Put(cube, red, new(0, -.91f, 0), new(.17f, .27f, .035f), new(0, 0, -7));
+
+        void Flowers(TownStreetMesh g, Vector3 at, float spread, Material petals)
+        {
+            for (int i = 0; i < 7; i++)
+            {
+                float a = i * 2.40f, r = spread * Mathf.Sqrt(i / 6f);
+                var p = at + new Vector3(Mathf.Cos(a) * r, .04f * Mathf.Sin(a), Mathf.Sin(a) * r * .70f);
+                g.Put(card, leaf, p + Vector3.up * .10f, new(.33f, .28f, 1), new(0, i * 49, -12));
+                g.Put(card, petals, p + Vector3.up * .24f, new(.19f, .19f, 1), new(52, i * 34, 0));
+            }
+        }
+        void Bench(string label, float x, float y, float yaw, int lampSide)
+        {
+            var g = Plot(label, x, y, yaw);
+            for (int s = -1; s <= 1; s += 2)
+            {
+                g.Put(cube, slate, new(s * .53f, .21f, 0), new(.19f, .42f, .43f));
+                g.Put(cube, bark, new(s * .53f, .61f, .18f), new(.09f, .46f, .09f));
+            }
+            for (int i = -1; i <= 1; i++) g.Put(cube, wood, new(0, .44f, i * .15f), new(1.60f, .095f, .13f));
+            g.Put(cube, wood, new(0, .78f, .19f), new(1.62f, .21f, .08f), new(-8, 0, 0));
+            float lx = lampSide * 1.18f;
+            g.Put(cube, slate, new(lx, .12f, .05f), new(.28f, .24f, .28f));
+            g.Put(cube, bark, new(lx, .83f, .05f), new(.11f, 1.46f, .11f));
+            g.Put(cube, brass, new(lx, 1.56f, .05f), new(.32f, .08f, .32f));
+            g.Put(cube, lampGlass, new(lx, 1.73f, .05f), new(.24f, .28f, .24f));
+            for (int sx = -1; sx <= 1; sx += 2) for (int sz = -1; sz <= 1; sz += 2)
+                g.Put(cube, brass, new(lx + sx * .121f, 1.73f, .05f + sz * .121f), new(.027f, .29f, .027f));
+            g.Put(pebble, moss, new(lx, 1.92f, .05f), new(.46f, .18f, .46f));
+            float tub = -lampSide * 1.16f;
+            g.Put(cylinder, clay, new(tub, .19f, 0), new(.55f, .20f, .55f));
+            g.Put(cylinder, wood, new(tub, .34f, 0), new(.59f, .042f, .59f));
+            Flowers(g, new(tub, .35f, 0), .20f, pink);
+        }
+        Bench("广场北长椅", 13.65f, 7.7f, -28, -1);
+        Bench("广场南长椅", 19.45f, 12.85f, 145, -1);
+
+        var board = Plot("小镇重建告示板", 20.70f, 8.05f, -23);
+        area.noticeBoard = board.root;
+        for (int s = -1; s <= 1; s += 2)
+            board.Put(cube, bark, new(s * .58f, .69f, 0), new(.12f, 1.42f, .15f));
+        board.Put(cube, wood, new(0, 1.01f, 0), new(1.34f, .79f, .14f));
+        board.Put(card, Paint("BoardMat", cream), new(0, 1.01f, -.077f), new(1.24f, .68f, 1));
+        board.Put(cube, moss, new(0, 1.48f, 0), new(1.56f, .11f, .39f), new(-8, 0, 0));
+        for (int i = 0; i < 2; i++)
+        {
+            var flag = Group(board.root, i == 0 ? "桥旗" : "灯塔旗", new(.48f - i * .29f, 1.43f, -.19f));
+            flag.Put(cube, i == 0 ? red : brass, new(0, -.14f, 0), new(.21f, .27f, .025f), new(0, 0, i * 8 - 4));
+            flag.root.gameObject.SetActive(false);
+        }
+
+        var stall = Plot("杂货铺遮阳货摊", 11.78f, 6.40f, -6);
+        for (int s = -1; s <= 1; s += 2)
+            stall.Put(cube, bark, new(s * .79f, .88f, .22f), new(.08f, 1.76f, .09f));
+        stall.Put(cube, wood, new(0, 1.67f, .21f), new(1.80f, .09f, .12f));
+        for (int i = -2; i <= 2; i++)
+        {
+            var cloth = (i & 1) == 0 ? red : cream;
+            stall.Put(cube, cloth, new(i * .36f, 1.59f, -.04f), new(.36f, .055f, .92f), new(-13, 0, 0));
+            stall.Put(cube, cloth, new(i * .36f, 1.44f, -.48f), new(.351f, .135f, .035f));
+        }
+        for (int s = -1; s <= 1; s += 2)
+        {
+            var at = new Vector3(s * .41f, 0, -.18f);
+            stall.Put(cube, bark, at + Vector3.up * .18f, new(.73f, .35f, .52f));
+            for (int k = 0; k < 2; k++)
+                stall.Put(cube, wood, at + new Vector3(0, .13f + k * .15f, -.264f), new(.76f, .096f, .045f));
+            for (int k = 0; k < 5; k++)
+                stall.Put(pebble, s < 0 ? clay : green, at + new Vector3((k % 3 - 1) * .205f, .38f, (k / 3 - .5f) * .19f),
+                    new(.20f, .21f + k % 2 * .035f, .19f), new(0, k * 37, 0));
+        }
+        var sign = Plot("杂货木牌", 12.20f, 7.58f, -23);
+        for (int s = -1; s <= 1; s += 2)
+            sign.Put(cube, wood, new(0, .40f, s * .11f), new(.54f, .80f, .075f), new(s * 12, 0, 0));
+        sign.Put(cube, moss, new(0, .45f, -.144f), new(.46f, .54f, .035f), new(-12, 0, 0));
+        sign.Put(pebble, brass, new(0, .44f, -.19f), new(.24f, .24f, .045f));
+        sign.Put(card, leaf, new(.04f, .57f, -.16f), new(.20f, .16f, 1));
+
+        void FenceRail(TownStreetMesh g, float span, float z)
+        {
+            for (int i = -1; i <= 1; i++) g.Put(cube, wood, new(i * span / 2, .28f, z), new(.105f, .58f, .12f));
+            for (int i = 0; i < 2; i++) g.Put(cube, wood, new(0, .18f + i * .23f, z), new(span, .083f, .075f));
+        }
+        void Bed(string name, float x, float y, float yaw, Material petals)
+        {
+            var g = Plot(name, x, y, yaw);
+            FenceRail(g, 2.36f, .41f);
+            for (int i = 0; i < 3; i++)
+                g.Put(pebble, i == 1 ? green : moss, new(-.79f + i * .67f, .25f - i * .035f, .09f),
+                    new(1.13f - i * .10f, .65f - i * .09f, .87f), new(0, i * 51, 0));
+            Flowers(g, new(.52f, .04f, -.41f), .60f, petals);
+        }
+        Bed("西草坪花篱", 7, 12.20f, -19, pink);
+        Bed("东草坪花篱", 25.5f, 13.65f, 31, daisy);
+        Bed("桥边矮花床", 13.1f, 4.50f, -67, daisy);
+        var patch = Plot("奶奶的菜畦", 5.70f, 7.80f, -8);
+        FenceRail(patch, 1.85f, .76f);
+        for (int i = -1; i <= 1; i++)
+        {
+            patch.Put(cube, soil, new(i * .51f, .057f, 0), new(.44f, .15f, 1.43f));
+            for (int j = -1; j <= 1; j++)
+            {
+                var plant = new Vector3(i * .51f, .21f, j * .44f);
+                patch.Put(pebble, green, plant, new(.29f, .23f, .30f), new(0, i * 31 + j * 23, 0));
+                patch.Put(card, leaf, plant + Vector3.up * .08f, new(.39f, .32f, 1), new(30, 38 + j * 33, 0));
+            }
+        }
+        foreach (var group in groups) group.Bake();
     }
 
     static bool Current(string path)
@@ -584,6 +839,8 @@ public static class LingmuScenes
             bb = Bounds(g);
             var p = At(a, yOff, s);
             g.transform.position += new Vector3(p.x - bb.center.x, p.y - bb.min.y, p.z - bb.center.z);
+            if (folder == "C14_lamp")
+                OutdoorFixture.Attach(g, OutdoorFixture.Surface.Lamp).lampGroundNormal = (Vector3.up - .10f * side - .15f * along).normalized;
         }
         FarProp("C38-C40_tree_round", 3.6f, -2.2f, 3.3f, Fit.Height, yaw + 35);
         FarProp("C39_tree_b", 4.6f, 1.4f, 3.9f, Fit.Height, yaw + 110);
@@ -591,7 +848,7 @@ public static class LingmuScenes
         FarProp("C41_bush", 1.9f, -1.75f, 1.1f, Fit.Width, yaw + 45);
         FarProp("C40_shrub_leafy", 2.2f, 1.95f, .95f, Fit.Width, yaw + 160);
         FarProp("C41_bush", 4.4f, -.35f, 1.15f, Fit.Width, yaw + 280, -.02f);
-        FarProp("C14_lamp", 1.05f, -1.15f, 1.65f, Fit.Height, yaw, -.04f);
+        FarProp("C14_lamp", 1.05f, -1.15f, 1.65f, Fit.Height, yaw, .079f); // top of the sloping bridgehead crown
 
         for (int j = -1; j <= 1; ++j)
             LingmuDressKit.Form(landing, "bridge bearing stone", PrimitiveType.Cube, At(.26f,-.123f,j*.53f), rot,

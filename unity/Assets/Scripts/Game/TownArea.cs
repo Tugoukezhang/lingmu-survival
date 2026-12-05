@@ -16,6 +16,7 @@ namespace Lingmu.Game
     {
         public override string Id => "town";
         public const int W = 34, H = 22;
+        public const float StreetWidth = 2.5f;
         const float InteractRange = 70f / GameSession.PxPerMeter;
 
         public struct House { public string npc, model, sign; public int x, y, w, h, sx, sy; public float yaw; }
@@ -27,6 +28,8 @@ namespace Lingmu.Game
         };
 
         public IslandWalkMap walk;
+        public Transform bridgeChime, noticeBoard;
+        Transform bridgePennant, lighthousePennant;
         readonly List<Spot> spots = new List<Spot>();
         readonly List<Transform> chimes = new List<Transform>(8);
         static readonly ConditionalWeakTable<GameState, Dictionary<string, float>> cooldowns = new();
@@ -48,8 +51,13 @@ namespace Lingmu.Game
             var shape = new IslandShape { cols = W, rows = H, seed = 777, land = Land, meadow = plaza - new Vector2(0.5f, 0.5f) };
             shape.curves.Add((new Vector2(east.x + 0.5f, east.y + 0.5f), plaza, 0.04f, 1.0f));
             shape.curves.Add((plaza + new Vector2(-2.2f, 0), plaza + new Vector2(2.2f, 0), 0, -3.6f));
-            shape.curves.Add((plaza, new Vector2(north.x + 0.5f, north.y + 0.5f), 0, 0.9f));
-            foreach (var h in Houses) shape.curves.Add((plaza, new Vector2(h.sx + 0.5f, h.sy + 0.5f), 0.1f, 0.9f));
+            shape.curves.Add((plaza, new Vector2(north.x + .5f, north.y + .5f), 0, StreetWidth));
+            foreach (var h in Houses)
+            {
+                // Swing south of the lamp tile (11,8) on the approach to Granny's door.
+                bool shop = h.npc == "granny";
+                shape.curves.Add((plaza, new Vector2(h.sx + .5f, h.sy + .5f), shop ? -.15f : .1f, shop ? StreetWidth : .9f));
+            }
             return shape;
         }
 
@@ -116,6 +124,12 @@ namespace Lingmu.Game
             spots.Add(new Spot { kind = "fountain", verb = "许愿", label = "喷泉 · 每天许一个愿", pos = HomeIslandLayout.TileToWorld(W / 2f - .5f, H / 2f - .5f) });
             spots.Add(new Spot { kind = "works", verb = "看工程", label = "阿栗的工作台 · 小镇工程和工具升级", pos = HomeIslandLayout.TileToWorld(a.sx + 1.4f, a.sy - .6f) });
             spots.Add(new Spot { kind = "telescope", verb = "观察", label = "露米的望远镜 · 宠物图鉴", pos = HomeIslandLayout.TileToWorld(l.sx - 1f, l.sy + .8f) });
+            if (noticeBoard)
+            {
+                spots.Add(new Spot { kind = "notice", verb = "看工程", label = "广场告示板 · 小镇重建", pos = noticeBoard.position });
+                bridgePennant = noticeBoard.Find("桥旗");
+                lighthousePennant = noticeBoard.Find("灯塔旗");
+            }
         }
 
         public override bool CanStand(Vector3 p) => !walk || walk.FootFits(p);
@@ -150,6 +164,7 @@ namespace Lingmu.Game
                 PropFx.Piece(transform, "风铃挂臂", transform.InverseTransformPoint(post + arm * .5f), new Vector3(.35f, .05f, .06f), new Color(.56f, .38f, .24f));
                 AddChime(post + arm);
             }
+            if (bridgeChime) chimes.Add(bridgeChime);
         }
 
         void AddChime(Vector3 hook)
@@ -205,6 +220,8 @@ namespace Lingmu.Game
         void RefreshTower()
         {
             var w = Progress.Of(S);
+            if (bridgePennant) bridgePennant.gameObject.SetActive(w.bridge);
+            if (lighthousePennant) lighthousePennant.gameObject.SetActive(w.lighthouseLit);
             if (!w.bridge || (lantern && windowLit == w.lighthouseLit)) return;
             if (!lantern)
             {
@@ -303,6 +320,7 @@ namespace Lingmu.Game
                     Session.Save();
                     return null;
                 }
+                case "notice":
                 case "works": return "works";
                 case "telescope": return "dex";
             }

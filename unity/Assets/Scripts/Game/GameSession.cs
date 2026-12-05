@@ -164,7 +164,9 @@ namespace Lingmu.Game
         string BattleSaveLock => "battle:" + GetInstanceID();
         bool resultOpen;
         Color sunColor, ambient, equator, groundAmb, fogColor;
-        float sunIntensity, skyExposure; Vector3 sunEuler; Material sky;
+        float sunIntensity, skyExposure; Material sky;
+        World.OutdoorWeather outdoor;
+        float wetness, targetWetness;
         int ticksSinceSave, framesHere;
         bool leaving;
         Spot actingSpot;
@@ -184,7 +186,12 @@ namespace Lingmu.Game
         {
             ReleaseBattleSaveLock();
             CloseBattleResult();
-            if (I == this) { Player.PlayerMover.SpeedMultiplier = 1f; I = null; }
+            if (I == this)
+            {
+                Shader.SetGlobalFloat("_LingmuWetness", 0);
+                Shader.SetGlobalFloat("_LingmuLamplight", 0);
+                Player.PlayerMover.SpeedMultiplier = 1f; I = null;
+            }
             if (sky) Destroy(sky);
         }
 
@@ -201,8 +208,11 @@ namespace Lingmu.Game
                 if (Area.Id == "expedition" && S.expedition == null) S.expedition = new ExpeditionState { seed = Travel.NewIslandSeed(S) };
                 S.player.area = Area.Id; S.player.x = S.player.y = null;
             }
-            if (sun) { sunColor = sun.color; sunIntensity = sun.intensity; sunEuler = sun.transform.eulerAngles; }
+            if (sun) { sunColor = sun.color; sunIntensity = sun.intensity; }
             if (sun && !indoor) World.CloudShadows.Attach(sun);
+            Shader.SetGlobalFloat("_LingmuWetness", 0);
+            Shader.SetGlobalFloat("_LingmuLamplight", 0);
+            if (!indoor) outdoor = gameObject.AddComponent<World.OutdoorWeather>();
             ambient = RenderSettings.ambientSkyColor; equator = RenderSettings.ambientEquatorColor;
             groundAmb = RenderSettings.ambientGroundColor; fogColor = RenderSettings.fogColor;
             if (RenderSettings.skybox)
@@ -304,6 +314,12 @@ namespace Lingmu.Game
             }
             // docs/28 #8: the light follows the clock minute by minute (it used to step every 10-minute tick)
             if (!leaving && S.clock != litClock) ApplyLight();
+            if (!leaving && wetness != targetWetness)
+            {
+                wetness = Mathf.MoveTowards(wetness, targetWetness, Time.deltaTime * (targetWetness > 0 ? .55f : .35f));
+                Shader.SetGlobalFloat("_LingmuWetness", wetness);
+                OutdoorLight();
+            }
         }
         int litClock = -1;
         ParticleSystem rain;
@@ -330,22 +346,22 @@ namespace Lingmu.Game
             // 12-05 (polish): this runs on arrival and on each clock change, including travel time.
             Player.PlayerMover.SpeedMultiplier = Cottage.DreamMultiplier(S);
             litClock = S.clock;
+            if (!indoor)
+            {
+                bool raining = (Area is HomeArea || Area is ExpeditionArea) && Weather.Of(S, S.day) == "rain";
+                targetWetness = raining ? 1 : 0;
+                IslandRain.Show(ref rain, raining);
+                if (rain && outdoor) outdoor.BindSplashes(rain);
+                OutdoorLight();
+                return;
+            }
             var (rgb, dark) = GameTime.TintAt(S.clock);
             var tint = new Color(((rgb >> 16) & 255) / 255f, ((rgb >> 8) & 255) / 255f, (rgb & 255) / 255f);
             float d = (float)dark;
-            if (indoor && d > 0) { tint = Color.Lerp(tint, new Color(1, .89f, .73f), .65f); d *= .4f; }
+            if (d > 0) { tint = Color.Lerp(tint, new Color(1, .89f, .73f), .65f); d *= .4f; }
             float k = Mathf.Clamp01(d * 1.35f);
-            bool raining = !indoor && (Area is HomeArea || Area is ExpeditionArea) && Weather.Of(S, S.day) == "rain";
-            IslandRain.Show(ref rain, raining);
-            float weatherLight = raining ? .86f : 1;
-            if (sun) { sun.color = sunColor * tint; sun.intensity = sunIntensity * Mathf.Lerp(1, .12f, k) * weatherLight; }
-            if (sun && !indoor)
-            {
-                float h = S.clock / 60f, dayT = Mathf.InverseLerp(6, 19, h); bool night = h < 5.5f || h > 19.5f;
-                float low = night ? 0 : Mathf.Pow(Mathf.Abs(dayT * 2 - 1), 1.5f);
-                sun.transform.rotation = Quaternion.Euler(Mathf.Lerp(sunEuler.x, 24, low), sunEuler.y + (night ? 0 : (dayT - .5f) * 70), sunEuler.z);
-            }
-            var amb = Color.Lerp(tint, Color.white, .2f) * (Mathf.Lerp(1, .38f, k) * weatherLight);
+            if (sun) { sun.color = sunColor * tint; sun.intensity = sunIntensity * Mathf.Lerp(1, .12f, k); }
+            var amb = Color.Lerp(tint, Color.white, .2f) * Mathf.Lerp(1, .38f, k);
             RenderSettings.ambientSkyColor = ambient * amb; RenderSettings.ambientEquatorColor = equator * amb;
             RenderSettings.ambientGroundColor = groundAmb * amb;
             RenderSettings.fogColor = Color.Lerp(fogColor * tint, new Color(.16f, .19f, .32f), k * .85f);
@@ -359,6 +375,61 @@ namespace Lingmu.Game
                     sky.SetColor("_Tint", Color.Lerp(Color.Lerp(grey, grey * tint, .7f), new Color(.22f, .26f, .45f), k));
                 }
             }
+        }
+
+        // 建议 · 晴 / 暮 / 夜。颜色为 sRGB；俯角、方位为 Unity 方向光的 X/Y 欧拉角。
+        static readonly (int zenith, int horizon, int skyFill, int sideFill, int bounce, int sun,
+            float intensity, float pitch, float yaw, float lamps)[] OutdoorKeys = {
+            (0x3987ce, 0xc7e2ea, 0xb5cee2, 0x99acaa, 0x656e54, 0xffefd2, 1.65f, 49, -32, 0),
+            (0x596fa7, 0xedb58e, 0x96a4cc, 0x7b8eae, 0x53586e, 0xffb476, 1.25f, 18, 104, .36f),
+            (0x202e51, 0x46597b, 0x495d80, 0x364761, 0x262e43, 0xa8bfed,  .24f, 37, 136, 1)
+        };
+        static Color Rgb(int rgb) => new Color32((byte)(rgb >> 16), (byte)(rgb >> 8), (byte)rgb, 255);
+
+        void OutdoorLight()
+        {
+            float hour = Mathf.Repeat(S.clock, 1440) / 60f;
+            int from, to; float t;
+            if (hour < 7)         { from = 2; to = 0; t = Mathf.InverseLerp(4.5f, 7, hour); }
+            else if (hour < 18 + 2f / 3)
+                                  { from = 0; to = 1; t = Mathf.InverseLerp(16, 18 + 2f / 3, hour); }
+            else                  { from = 1; to = 2; t = Mathf.InverseLerp(18 + 2f / 3, 21, hour); }
+            t = Mathf.SmoothStep(0, 1, t);
+            var a = OutdoorKeys[from]; var b = OutdoorKeys[to];
+            Color Blend(int first, int last) => Color.Lerp(Rgb(first), Rgb(last), t);
+            var zenith = Blend(a.zenith, b.zenith); var horizon = Blend(a.horizon, b.horizon);
+            var rainSky = Color.Lerp(zenith, new Color(.44f, .52f, .59f), .46f);
+            zenith = Color.Lerp(zenith, rainSky, wetness);
+            horizon = Color.Lerp(horizon, Color.Lerp(zenith, horizon, .4f), wetness * .72f);
+            float fill = 1 - .12f * wetness;
+            RenderSettings.ambientSkyColor = Blend(a.skyFill, b.skyFill) * fill;
+            RenderSettings.ambientEquatorColor = Blend(a.sideFill, b.sideFill) * fill;
+            RenderSettings.ambientGroundColor = Blend(a.bounce, b.bounce) * fill;
+            RenderSettings.fogColor = horizon;
+            if (sun)
+            {
+                sun.color = Blend(a.sun, b.sun);
+                sun.intensity = Mathf.Lerp(a.intensity, b.intensity, t) * (1 - .29f * wetness);
+                sun.transform.rotation = Quaternion.Euler(Mathf.Lerp(a.pitch, b.pitch, t), Mathf.LerpAngle(a.yaw, b.yaw, t), 0);
+            }
+            // Backdrop owns a second sky instance after Start. Write the one the camera actually draws.
+            var visibleSky = RenderSettings.skybox;
+            if (visibleSky && visibleSky.HasProperty("_Zenith"))
+            {
+                visibleSky.SetColor("_Zenith", zenith);
+                visibleSky.SetColor("_MidSky", Color.Lerp(zenith, horizon, .46f));
+                visibleSky.SetColor("_Horizon", horizon); visibleSky.SetColor("_Below", horizon);
+                visibleSky.SetColor("_Warm", Color.Lerp(horizon, Blend(a.sun, b.sun), .23f));
+            }
+            else if (visibleSky && visibleSky.HasProperty("_SkyTint"))
+            {
+                visibleSky.SetColor("_SkyTint", zenith); visibleSky.SetColor("_GroundColor", horizon);
+                visibleSky.SetFloat("_Exposure", Mathf.Lerp(1.1f, .36f, Mathf.Lerp(a.lamps, b.lamps, t)));
+            }
+            float lamps = Mathf.Lerp(a.lamps, b.lamps, t);
+            // Keep a low amber light in wet daylight without pushing the tree crowns into their night palette.
+            Shader.SetGlobalFloat("_LingmuLamplight", Mathf.Lerp(lamps, 1, .34f * wetness));
+            if (outdoor) outdoor.SetLight(wetness, lamps);
         }
 
         public void AfterAction()

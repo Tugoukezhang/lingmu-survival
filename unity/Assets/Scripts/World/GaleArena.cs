@@ -28,9 +28,23 @@ namespace Lingmu.World
 
         IslandTerrain terrain;
         ParticleSystem streaks, petals, litStars;
-        readonly Dictionary<GaleBody, MeshRenderer> fogViews = new Dictionary<GaleBody, MeshRenderer>();
-        static readonly Color FogInk = new Color(.70f, .78f, .86f, .73f);
-        public int FogCount => fogViews.Count;
+        // Billboard-plane centres and full sizes, in units of the rules body's radius.
+        static readonly (float x, float y, float width, float height)[] FogPuffs = {
+            (0f, 0f, 3.4f, 2.1f), (-1.4f, .24f, 3.2f, 1.92f), (1.32f, -.10f, 2.95f, 1.64f),
+            (-1.12f, 1.18f, 3.4f, 1.95f), (.58f, -.78f, 2.61f, 1.52f)
+        };
+        static readonly Color FogInk = new Color(.78f, .75f, .84f, .37f);
+        const float FogBreakDuration = .6f;
+        class FogView
+        {
+            public GaleBody body;
+            public MeshRenderer renderer;
+            public Mesh mesh;
+            public readonly Vector3[] vertices = new Vector3[4 * FogPuffs.Length];
+            public float phase, brokenAt = -1f;
+        }
+        readonly List<FogView> fogViews = new List<FogView>();
+        public int FogCount { get; private set; }
         readonly List<Renderer> dots = new List<Renderer>();
         readonly Transform[] cloudBands = new Transform[3];
         Vector3 windDrift;
@@ -220,22 +234,13 @@ namespace Lingmu.World
             beamRenderer = beam.gameObject.AddComponent<MeshRenderer>(); beamRenderer.sharedMaterial = LampInk();
             beamRenderer.shadowCastingMode = ShadowCastingMode.Off; beamRenderer.receiveShadows = false;
 
-            var wreath = Arc(0, 1, .53f, 1.35f);
-            var rim = wreath.vertices;
-            for (int i = 0; i < rim.Length; i++)
-            {
-                float a = Mathf.Atan2(rim[i].x, rim[i].y);
-                rim[i] *= 1 + .105f * Mathf.Sin(3 * a) + .06f * Mathf.Cos(5 * a);
-                rim[i].z = .13f * Mathf.Sin(2 * a);
-            }
-            wreath.vertices = rim; wreath.RecalculateBounds();
-            foreach (var cloud in g.fog)
-            {
-                var r = Stamp(transform, "fog wreath", Soft, FogInk, Vector3.one * cloud.r, wreath);
-                r.transform.position = W(cloud.p, .38f);
-                r.transform.localRotation = Quaternion.Euler(72, fogViews.Count * 107f, 0);
-                fogViews.Add(cloud, r);
-            }
+            var mist = PropFx.Ink("mist");
+            var pool = Stamp(transform, "lantern pool", mist, new Color(1f, .73f, .39f, .28f),
+                new Vector3(.38f * Gale.BeamLength, .76f * Gale.BeamLength, 1));
+            pool.transform.position = W(Gale.BeamApex + Gale.BeamDir * (.59f * Gale.BeamLength), .025f);
+            pool.transform.localRotation = Quaternion.Euler(90, heading * 360f, 0);
+
+            foreach (var cloud in g.fog) AddFog(cloud, mist);
             litStars = PropFx.Emitter(transform, "star", .04f);
         }
 
@@ -266,24 +271,86 @@ namespace Lingmu.World
             return mat;
         }
 
-        public void BreakFog(GaleBody cloud)
+        void AddFog(GaleBody cloud, Material mist)
         {
-            if (!fogViews.TryGetValue(cloud, out var wreath)) return;
-            fogViews.Remove(cloud);
-            StartCoroutine(Disperse(wreath));
+            var mesh = new Mesh { name = "fog puffs" };
+            mesh.MarkDynamic();
+            arenaOwned.Add(mesh);
+            var fog = new FogView { body = cloud, mesh = mesh, phase = fogViews.Count * 2.17f };
+            ShapeFog(fog, Time.time, 0);
+            var uv = new Vector2[fog.vertices.Length];
+            var triangles = new int[6 * FogPuffs.Length];
+            for (int i = 0; i < FogPuffs.Length; i++)
+            {
+                int v = 4 * i, k = 6 * i;
+                uv[v] = Vector2.zero; uv[v + 1] = Vector2.up; uv[v + 2] = Vector2.one; uv[v + 3] = Vector2.right;
+                triangles[k] = v; triangles[k + 1] = v + 1; triangles[k + 2] = v + 2;
+                triangles[k + 3] = v; triangles[k + 4] = v + 2; triangles[k + 5] = v + 3;
+            }
+            mesh.uv = uv; mesh.triangles = triangles;
+            // The battle scene checks locate this renderer by its original name and field position.
+            fog.renderer = Stamp(transform, "fog wreath", mist, FogInk, Vector3.one * cloud.r, mesh);
+            fog.renderer.transform.position = W(cloud.p, .94f);
+            fogViews.Add(fog);
+            FogCount++;
         }
 
-        IEnumerator Disperse(Renderer wreath)
+        static void ShapeFog(FogView fog, float time, float spread)
         {
-            var size = wreath.transform.localScale;
-            for (float t = 0; t < 1; t += Time.deltaTime / .5f)
+            // Drift the five density peaks inside the mesh so the renderer stays on its hit centre.
+            float side = fog.body.p.x < 0 ? -1f : 1f;
+            for (int i = 0; i < FogPuffs.Length; i++)
             {
-                var ink = FogInk; ink.a *= 1 - t;
-                PropFx.Tint(wreath, ink);
-                wreath.transform.localScale = size * (1 + .55f * t);
-                yield return null;
+                var puff = FogPuffs[i];
+                float phase = fog.phase + i * 2.4f;
+                float breath = 1 + .06f * Mathf.Sin(time * .84f + phase);
+                float x = side * (puff.x * (1 + spread) + .16f * Mathf.Sin(time * .55f + phase));
+                float y = puff.y * (1 - .22f * spread) + .10f * Mathf.Cos(time * .68f + phase);
+                float w = .5f * puff.width * breath * (1 + .4f * spread);
+                float h = .5f * puff.height * breath * (1 - .28f * spread);
+                int v = i * 4;
+                fog.vertices[v]     = new Vector3(x - w, y - h, 0);
+                fog.vertices[v + 1] = new Vector3(x - w, y + h, 0);
+                fog.vertices[v + 2] = new Vector3(x + w, y + h, 0);
+                fog.vertices[v + 3] = new Vector3(x + w, y - h, 0);
             }
-            Destroy(wreath.gameObject);
+            fog.mesh.vertices = fog.vertices;
+            fog.mesh.RecalculateBounds();
+        }
+
+        public void BreakFog(GaleBody cloud)
+        {
+            foreach (var fog in fogViews)
+                if (fog.body == cloud && fog.brokenAt < 0)
+                {
+                    fog.brokenAt = Time.time;
+                    FogCount--;
+                    return;
+                }
+        }
+
+        void UpdateFog(Camera cam, float time)
+        {
+            for (int i = fogViews.Count - 1; i >= 0; i--)
+            {
+                var fog = fogViews[i];
+                float spread = 0;
+                if (fog.brokenAt >= 0)
+                {
+                    spread = (time - fog.brokenAt) / FogBreakDuration;
+                    if (spread >= 1)
+                    {
+                        Destroy(fog.renderer.gameObject);
+                        fogViews.RemoveAt(i);
+                        continue;
+                    }
+                    var ink = FogInk;
+                    ink.a *= Mathf.SmoothStep(1, 0, spread);
+                    PropFx.Tint(fog.renderer, ink);
+                }
+                if (cam) fog.renderer.transform.rotation = cam.transform.rotation;
+                ShapeFog(fog, time, spread);
+            }
         }
 
         public void LitTrail(PetView pet)
@@ -403,8 +470,10 @@ namespace Lingmu.World
         // the cloud rim breathes a little and always faces the camera
         void LateUpdate()
         {
-            var cam = Camera.main; if (!cam) return;
+            var cam = Camera.main;
             float t = Time.time;
+            UpdateFog(cam, t);
+            if (!cam) return;
             // Replay moves holders after Update. Project the rings onto the turf after those movements, including hops.
             foreach (var pair in calmUis)
             {
@@ -421,7 +490,6 @@ namespace Lingmu.World
             }
             for (int i = 0; i < flags.Count; i++)
                 if (flags[i].t) flags[i].t.localRotation = Quaternion.Euler(0, flags[i].baseYaw + Mathf.Sin(t * 5.2f + i * 1.4f) * 9f, 0);
-            foreach (var cloud in fogViews.Values) cloud.transform.Rotate(Vector3.up, 12f * Time.deltaTime, Space.World);
         }
 
         // ---- pets ----

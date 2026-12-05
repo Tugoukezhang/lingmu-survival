@@ -133,7 +133,7 @@ namespace Lingmu.Game
             var libDock = ModelLibrary.Get ? ModelLibrary.Get.Find("dock") : null;
             if (libDock != null && libDock.model)
             {
-                ModelLibrary.Place("dock", props, dockAt, 3.1f, false, 90);
+                OutdoorFixture.Attach(ModelLibrary.Place("dock", props, dockAt, 3.1f, false, 90), OutdoorFixture.Surface.Dock);
                 return;
             }
             if (dockPrefab)
@@ -146,6 +146,7 @@ namespace Lingmu.Game
                 d.transform.localScale = dockPrefab.transform.localScale * (3.1f / now);
                 b = ModelLibrary.Bounds(d);
                 d.transform.position += new Vector3(dockAt.x - b.center.x, dockAt.y - b.min.y, dockAt.z - b.center.z);
+                OutdoorFixture.Attach(d, OutdoorFixture.Surface.Dock);
                 return;
             }
             // Fallback timber pier + mooring posts + lantern if neither library entry nor prefab is bound
@@ -161,7 +162,14 @@ namespace Lingmu.Game
                 PropFx.Piece(pier, "stringer", new Vector3(sx, -0.08f, -1.4f), new Vector3(0.14f, 0.12f, 2.4f), postCol);
                 PropFx.Piece(pier, "mooring post", new Vector3(sx, 0.22f, -2.35f), new Vector3(0.18f, 0.95f, 0.18f), postCol, PrimitiveType.Cylinder);
             }
-            ModelLibrary.Place("lamp", pier, pier.position + new Vector3(-0.7f, 0, -2.35f), 1.45f, true, 0);
+            var lamp = ModelLibrary.Place("lamp", pier, pier.position + new Vector3(-.68f, .024f, -2.35f), 1.45f, true, 0);
+            if (!lamp.GetComponentInChildren<MeshRenderer>())
+            {
+                var head = PropFx.Piece(lamp.transform, "lantern glass", Vector3.up * .76f, new Vector3(.14f, .20f, .14f), Color.white);
+                head.GetComponent<MeshRenderer>().shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            }
+            var fixture = OutdoorFixture.Attach(lamp, OutdoorFixture.Surface.Lamp);
+            fixture.Deck = new Bounds(pier.position + new Vector3(0, .02f, -1.4f), new Vector3(1.55f, .04f, 2.46f));
         }
 
         void RefreshBlocking()

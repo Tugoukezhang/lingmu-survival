@@ -2,22 +2,29 @@
 // meets the grass so objects feel planted on the island. Dynamic characters keep LateUpdate enabled; static props build
 // their blob once in Start() at runtime (avoiding unsaved Editor material references) and then disable Update.
 using UnityEngine;
+using Lingmu.Game;
 
 namespace Lingmu.World
 {
+    [DefaultExecutionOrder(180)]
     public class ContactShadow : MonoBehaviour
     {
-        static Texture2D tex;
-        static Material mat;
+        static Material roundShadow, boxShadow;
 
         public bool staticProp;
         public float scaleMult = 0.85f;
-        Transform quad;
+        Transform quad, feet;
+        static IslandTerrain island;
+        OutdoorWeather weather;
         float lift;
 
         public static ContactShadow Add(GameObject model)
         {
             if (!model) return null;
+            // SwapHero places a rig inside a player that already owns a foot shadow.
+            var mover = model.GetComponentInParent<Player.PlayerMover>();
+            if (mover && mover.gameObject != model && mover.TryGetComponent<ContactShadow>(out var playerShadow))
+                return playerShadow;
             var cs = model.GetComponent<ContactShadow>() ?? model.AddComponent<ContactShadow>();
             cs.staticProp = false; cs.scaleMult = 0.85f;
             if (Application.isPlaying) cs.EnsureQuad();
@@ -38,35 +45,54 @@ namespace Lingmu.World
         void EnsureQuad()
         {
             if (quad) return;
-            var b = ModelLibrary.Bounds(gameObject);
+            var session = GameSession.I;
+            if (session && !session.indoor && session.gameObject.scene == gameObject.scene)
+            {
+                weather = session.GetComponent<OutdoorWeather>();
+                if (!island || island.gameObject.scene != gameObject.scene) island = FindAnyObjectByType<IslandTerrain>();
+            }
+            var b = new Bounds(); bool found = false;
+            foreach (var r in GetComponentsInChildren<Renderer>())
+            {
+                if (!(r is MeshRenderer || r is SkinnedMeshRenderer) || r.name == "contact shadow" ||
+                    r.GetComponentInParent<FxEmitter>() || r.GetComponentInParent<WorldTag>()) continue;
+                if (found) b.Encapsulate(r.bounds); else { b = r.bounds; found = true; }
+            }
             float wx = b.size.x * scaleMult, wz = b.size.z * scaleMult;
             if (wx < 0.05f || wz < 0.05f) { enabled = false; return; }
-            var q = GameObject.CreatePrimitive(PrimitiveType.Quad);
-            Destroy(q.GetComponent<Collider>());
-            q.name = "contact shadow";
-            var r = q.GetComponent<Renderer>();
-            r.sharedMaterial = Shared();
-            r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
-            r.receiveShadows = false;
-            quad = q.transform;
             if (staticProp)
             {
-                quad.position = new Vector3(b.center.x, 0.015f, b.center.z);
-                quad.rotation = Quaternion.Euler(90, 0, 0);
-                quad.localScale = new Vector3(wx, wz, 1);
-                quad.SetParent(transform, true);
+                var centre = b.center; centre.y = b.min.y;
+                float spread = weather ? 1.48f : 1;
+                quad = OutdoorFixture.GroundQuad(transform, "contact shadow", Ground(centre),
+                    new Vector2(wx * spread, wz * spread),
+                    Shared(name is "C07_tent" or "C10_storage" or "tent" or "chest")).transform;
                 enabled = false;   // zero per-frame cost on non-moving scenery
             }
             else
             {
-                float w = Mathf.Max(wx, wz);
-                quad.SetParent(transform, true);
-                quad.rotation = Quaternion.Euler(90, 0, 0);
-                float s = transform.lossyScale.x;
-                quad.localScale = new Vector3(w, w * 0.8f, 1) / Mathf.Max(s, 1e-4f);
-                lift = b.min.y - transform.position.y + 0.012f;
+                var pet = GetComponentInParent<CompanionActor>();
+                var wild = GetComponentInParent<WildPet>();
+                feet = pet ? pet.transform : wild ? wild.transform : transform;
+                lift = pet || wild || GetComponent<Player.PlayerMover>() ? 0 : b.min.y - feet.position.y;
+                float shortSide = Mathf.Clamp(Mathf.Min(wx,wz), b.size.y * .32f, b.size.y * .67f);
+                float longSide = Mathf.Clamp(Mathf.Max(wx,wz), shortSide, shortSide * 1.4f);
+                quad = OutdoorFixture.GroundQuad(transform, "contact shadow", Ground(feet.position + Vector3.up * lift),
+                    new Vector2(shortSide, longSide), Shared(false)).transform;
                 LateUpdate();
             }
+        }
+
+        Vector3 Ground(Vector3 p)
+        {
+            if (weather && Mathf.Abs(p.y) < .45f)
+            {
+                if (weather.OnDeck(p, out var deckY)) p.y = deckY;
+                else if (island && p.x >= 0 && p.x < island.Cols && -p.z >= 0 && -p.z < island.Rows)
+                    p.y = island.SurfaceHeightAt(p.x, -p.z);
+            }
+            p.y += .013f;
+            return p;
         }
 
         public void Remove() { if (quad) { quad.gameObject.SetActive(false); Destroy(quad.gameObject); } Destroy(this); }
@@ -74,32 +100,34 @@ namespace Lingmu.World
         void LateUpdate()
         {
             if (!quad || staticProp) return;
-            var p = transform.position;
-            quad.position = new Vector3(p.x, p.y + lift, p.z);
-            quad.rotation = Quaternion.Euler(90, transform.eulerAngles.y, 0);
+            quad.SetPositionAndRotation(Ground(feet.position + Vector3.up * lift), Quaternion.Euler(90, feet.eulerAngles.y, 0));
         }
 
-        static Material Shared()
+        static Material Shared(bool box)
         {
-            if (mat && tex) return mat;
-            if (!tex)
+            var mat = box ? boxShadow : roundShadow;
+            if (mat) return mat;
+            const int n = 64;
+            var tex = new Texture2D(n, n, TextureFormat.RGBA32, false) { wrapMode = TextureWrapMode.Clamp, name = "contact shadow" };
+            var px = new Color32[n * n];
+            for (int y = 0; y < n; y++)
             {
-                const int n = 64;
-                tex = new Texture2D(n, n, TextureFormat.RGBA32, false) { wrapMode = TextureWrapMode.Clamp, name = "contact shadow" };
-                var px = new Color32[n * n];
-                for (int y = 0; y < n; y++)
-                    for (int x = 0; x < n; x++)
-                    {
-                        float dx = (x + 0.5f) / n * 2 - 1, dy = (y + 0.5f) / n * 2 - 1, d = Mathf.Sqrt(dx * dx + dy * dy);
-                        float a = Mathf.Clamp01(1 - d); a = a * a * (3 - 2 * a);
-                        px[y * n + x] = new Color32(255, 255, 255, (byte)(a * 255));
-                    }
-                tex.SetPixels32(px); tex.Apply();
+                for (int x = 0; x < n; x++)
+                {
+                    float dx = (x + .5f) / n * 2 - 1, dy = (y + .5f) / n * 2 - 1;
+                    float d = Mathf.Sqrt(dx * dx + dy * dy);
+                    // The four tent poles and the chest corners stand outside an inscribed ellipse.
+                    if (box) d = Mathf.Lerp(Mathf.Max(Mathf.Abs(dx), Mathf.Abs(dy)), d, .16f);
+                    float a = 1 - Mathf.SmoothStep(0, 1, Mathf.InverseLerp(box ? .53f : .18f, 1, d));
+                    px[y * n + x] = new Color32(255, 255, 255, (byte)(a * 255));
+                }
             }
+            tex.SetPixels32(px); tex.Apply(false, true);
             var tpl = Resources.Load<Material>("Materials/TransparentUnlit");
             mat = tpl ? new Material(tpl) : new Material(Shader.Find("Universal Render Pipeline/Unlit"));
             mat.name = "Contact shadow";
-            mat.SetTexture("_BaseMap", tex); mat.SetColor("_BaseColor", new Color(0.16f, 0.12f, 0.08f, 0.34f));
+            mat.SetTexture("_BaseMap", tex); mat.SetColor("_BaseColor", new Color(.12f,.115f,.13f,.52f));
+            if (box) boxShadow = mat; else roundShadow = mat;
             return mat;
         }
     }

@@ -1,6 +1,5 @@
 // Particle effects built when the game starts, so a scene only stores this small component:
-//   fire      flames licking up from the base, embers drifting up, a little smoke, and a flickering light
-//             (its own, or a light already under it; when that light is switched off the fire stops)
+//   fire      a wide flame bed, a narrow tongue, embers and smoke; an expedition fire follows its existing fuel light
 //   fountain  water thrown up from the spout and falling back into the basin, splashes on the water, spreading ripples
 //   motes     tiny glowing specks drifting in the air around the player (docs/参考资料/拆解/负责人参考3: 光点), a few more
 //             in the evening; the emitter follows its parent (the player), the specks stay where they are
@@ -15,11 +14,14 @@ namespace Lingmu.World
         public string kind = "fire";
         public float size = 0.5f;        // fire: flame height (m); fountain: basin radius (m)
         public float spout = 1f;         // fountain: spout height above the water (m)
-        public bool addLight = true;     // fire: make a flickering light (otherwise flicker the one already under it)
+        public bool addLight = true;     // serialized by the builders: permanent home hearth, or a fuel-controlled camp
 
         Light lit; float baseIntensity, seed;
         ParticleSystem[] fireSystems = new ParticleSystem[0];
-        Transform[] flameCards = new Transform[0];   // painted flame cards over the particles (owner 11-23: the fire looked crude)
+        Transform[] flameCards = new Transform[0];
+        Material flamePaint;
+        OutdoorFixture hearth;
+        bool? wasBurning;
 
         void Start()
         {
@@ -83,28 +85,15 @@ namespace Lingmu.World
         void Fire()
         {
             float s = size;
-            var flames = Make("flames", Mat("FxFlame"), Vector3.zero);
-            var m = flames.main;
-            m.startLifetime = new ParticleSystem.MinMaxCurve(0.4f, 0.7f); m.startSpeed = new ParticleSystem.MinMaxCurve(0.55f * s, 1.0f * s);
-            m.startSize3D = true; m.startSizeX = new ParticleSystem.MinMaxCurve(0.22f * s, 0.38f * s); m.startSizeY = new ParticleSystem.MinMaxCurve(0.42f * s, 0.7f * s); m.startSizeZ = 1;
-            m.startRotation = new ParticleSystem.MinMaxCurve(-0.12f, 0.12f); m.maxParticles = 80;
-            var em = flames.emission; em.rateOverTime = 34;
-            var sh = flames.shape; sh.shapeType = ParticleSystemShapeType.Cone; sh.angle = 5; sh.radius = 0.16f * s; sh.rotation = new Vector3(-90, 0, 0);
-            var col = flames.colorOverLifetime; col.enabled = true;
-            col.color = Fade((0, new Color(1f, 0.9f, 0.55f, 0.0f)), (0.12f, new Color(1f, 0.82f, 0.4f, 0.95f)), (0.55f, new Color(1f, 0.45f, 0.12f, 0.7f)), (1, new Color(0.7f, 0.12f, 0.05f, 0)));
-            var sz = flames.sizeOverLifetime; sz.enabled = true; sz.size = Shrink(1f, 0.35f);
-            var nz = flames.noise; nz.enabled = true; nz.strength = 0.3f * s; nz.frequency = 1.6f; nz.scrollSpeed = 1.2f;
-            var r = flames.GetComponent<ParticleSystemRenderer>(); r.renderMode = ParticleSystemRenderMode.Billboard;
-
-            var embers = Make("embers", Mat("FxAdd"), new Vector3(0, 0.15f * s, 0));
-            m = embers.main;
+            var embers = Make("embers", Mat("FxAdd"), new Vector3(0, .42f * s, 0));
+            var m = embers.main;
             m.startLifetime = new ParticleSystem.MinMaxCurve(1.0f, 1.9f); m.startSpeed = new ParticleSystem.MinMaxCurve(0.5f * s, 1.3f * s);
-            m.startSize = new ParticleSystem.MinMaxCurve(0.025f * s, 0.06f * s); m.maxParticles = 40;
-            em = embers.emission; em.rateOverTime = 8;
-            sh = embers.shape; sh.shapeType = ParticleSystemShapeType.Cone; sh.angle = 18; sh.radius = 0.15f * s; sh.rotation = new Vector3(-90, 0, 0);
-            col = embers.colorOverLifetime; col.enabled = true;
+            m.startSize = new ParticleSystem.MinMaxCurve(.032f * s, .074f * s); m.maxParticles = 10;
+            var em = embers.emission; em.rateOverTime = 4;
+            var sh = embers.shape; sh.shapeType = ParticleSystemShapeType.Cone; sh.angle = 18; sh.radius = 0.15f * s; sh.rotation = new Vector3(-90, 0, 0);
+            var col = embers.colorOverLifetime; col.enabled = true;
             col.color = Fade((0, new Color(1f, 0.8f, 0.35f, 1)), (0.6f, new Color(1f, 0.45f, 0.1f, 0.8f)), (1, new Color(0.8f, 0.2f, 0.05f, 0)));
-            nz = embers.noise; nz.enabled = true; nz.strength = 0.6f * s; nz.frequency = 0.9f;
+            var nz = embers.noise; nz.enabled = true; nz.strength = 0.6f * s; nz.frequency = 0.9f;
 
             var smoke = Make("smoke", Mat("FxAlpha"), new Vector3(0, 0.75f * s, 0));
             m = smoke.main;
@@ -114,39 +103,34 @@ namespace Lingmu.World
             sh = smoke.shape; sh.shapeType = ParticleSystemShapeType.Cone; sh.angle = 8; sh.radius = 0.08f * s; sh.rotation = new Vector3(-90, 0, 0);
             col = smoke.colorOverLifetime; col.enabled = true;
             col.color = Fade((0, new Color(0.45f, 0.42f, 0.4f, 0)), (0.2f, new Color(0.42f, 0.4f, 0.38f, 0.22f)), (1, new Color(0.6f, 0.6f, 0.62f, 0)));
-            sz = smoke.sizeOverLifetime; sz.enabled = true; sz.size = Shrink(0.6f, 2.2f);
+            var sz = smoke.sizeOverLifetime; sz.enabled = true; sz.size = Shrink(0.6f, 2.2f);
             var rot = smoke.rotationOverLifetime; rot.enabled = true; rot.z = new ParticleSystem.MinMaxCurve(-0.4f, 0.4f);
 
-            fireSystems = new[] { flames, embers, smoke };
-            foreach (var ps in fireSystems) ps.Play();
-            // a painted flame (GPT, Resources/UI/Fx/flame.png): one big card facing the camera and two smaller ones behind it,
-            // each flickering and swaying on its own rhythm; the particles stay for embers, sparks and smoke
+            fireSystems = new[] { embers, smoke };
             var ftex = Resources.Load<Texture2D>("UI/Fx/flame");
             var fmat = Mat("FxAdd");
             if (ftex && fmat)
             {
-                var cm = new Material(fmat) { name = "flame card" }; cm.SetTexture("_BaseMap", ftex); cm.mainTexture = ftex;
-                if (cm.HasProperty("_BaseColor")) cm.SetColor("_BaseColor", new Color(1f, 0.85f, 0.7f, 0.9f));
-                var cards = new System.Collections.Generic.List<Transform>();
-                foreach (var (x, z, k) in new[] { (0f, 0f, 1f), (-0.12f, 0.06f, 0.72f), (0.13f, 0.08f, 0.66f) })
+                flamePaint = new Material(fmat) { name = "painted fire" }; flamePaint.SetTexture("_BaseMap", ftex);
+                flamePaint.SetColor("_BaseColor", new Color(1f,.82f,.62f,.87f));
+                flameCards = new Transform[2];
+                for (int i = 0; i < flameCards.Length; i++)
                 {
-                    var q = GameObject.CreatePrimitive(PrimitiveType.Quad); Destroy(q.GetComponent<Collider>());
-                    q.name = "flame card"; q.transform.SetParent(transform, false); q.transform.localPosition = new Vector3(x * s, 0.42f * s * k, z * s);
-                    q.transform.localScale = new Vector3(0.7f * s * k, 0.85f * s * k, 1);
-                    var cr = q.GetComponent<Renderer>(); cr.sharedMaterial = cm; cr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off; cr.receiveShadows = false;
-                    q.AddComponent<FaceCamera>(); cards.Add(q.transform);
+                    var q = GameObject.CreatePrimitive(PrimitiveType.Quad);
+                    var collider = q.GetComponent<Collider>(); collider.enabled = false; Destroy(collider);
+                    q.name = i == 0 ? "flame bed" : "flame tongue"; q.transform.SetParent(transform, false);
+                    var cr = q.GetComponent<Renderer>(); cr.sharedMaterial = flamePaint;
+                    cr.shadowCastingMode = ShadowCastingMode.Off; cr.receiveShadows = false;
+                    q.AddComponent<FaceCamera>(); flameCards[i] = q.transform;
                 }
-                flameCards = cards.ToArray();
             }
-
-            lit = GetComponentInChildren<Light>();
-            if (!lit && addLight)
+            if (transform.parent)
             {
-                lit = new GameObject("fire light").AddComponent<Light>(); lit.transform.SetParent(transform, false); lit.transform.localPosition = new Vector3(0, 0.6f * s, 0);
-                lit.type = LightType.Point; lit.color = new Color(1f, 0.62f, 0.3f); lit.range = 7f * s; lit.intensity = 1.6f; lit.shadows = LightShadows.None;
+                hearth = OutdoorFixture.Attach(transform.parent.gameObject, OutdoorFixture.Surface.Fire);
+                lit = transform.parent.GetComponentInChildren<Light>(true);
             }
             if (lit) baseIntensity = lit.intensity;
-            AnimateProp(1, 1.1f);
+            UpdateFire();
         }
 
         // 11-28 owner: "喷泉和火焰现在看起来都是不动的". The Tripo fountain and campfire carry their water jet and flames as
@@ -174,6 +158,7 @@ namespace Lingmu.World
         }
         void OnDestroy()
         {
+            if (flamePaint) Destroy(flamePaint);
             if (overlay) Destroy(overlay);
             foreach (var o in fountainOwned) if (o) Destroy(o);
             fountainOwned.Clear();
@@ -181,18 +166,29 @@ namespace Lingmu.World
 
         void Update()
         {
-            if (kind != "fire" || !lit) return;
-            bool burning = lit.enabled;
-            if (burning) lit.intensity = baseIntensity * (0.62f + 0.38f * Mathf.PerlinNoise(Time.time * 6.5f, seed) + 0.22f * (Mathf.PerlinNoise(Time.time * 2.1f, seed + 7) - 0.5f));
-            foreach (var ps in fireSystems) { var e = ps.emission; if (e.enabled != burning) e.enabled = burning; }
+            if (kind == "fire") UpdateFire();
+        }
+        void UpdateFire()
+        {
+            bool burning = lit ? lit.enabled : addLight;
+            if (burning != wasBurning)
+            {
+                wasBurning = burning;
+                if (hearth) hearth.SetBurning(burning);
+                foreach (var ps in fireSystems)
+                    if (burning) ps.Play(); else ps.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
+                foreach (var card in flameCards) card.gameObject.SetActive(burning);
+            }
+            if (!burning) return;
+            if (lit) lit.intensity = baseIntensity * (.83f + .17f * Mathf.PerlinNoise(Time.time * 4.6f, seed));
             for (int i = 0; i < flameCards.Length; i++)
             {
-                var c = flameCards[i]; if (!c) continue;
-                if (c.gameObject.activeSelf != burning) c.gameObject.SetActive(burning);
-                float k = i == 0 ? 1f : 0.7f - 0.04f * i, t = Time.time * (5.5f + i * 1.3f) + seed * 3 + i * 7;
-                float fy = 1 + 0.16f * (Mathf.PerlinNoise(t, i) - 0.5f) * 2, fx = 1 + 0.08f * (Mathf.PerlinNoise(i, t * 0.8f) - 0.5f) * 2;
-                c.localScale = new Vector3(0.7f * size * k * fx, 0.85f * size * k * fy, 1);
-                c.localPosition = new Vector3(c.localPosition.x, 0.42f * size * k * fy, c.localPosition.z);
+                bool baseLayer = i == 0;
+                float sway = Mathf.Sin(Time.time * (baseLayer ? 4.1f : 5.7f) + seed + i);
+                float height = (baseLayer ? .70f : 1.02f) * size * (1 + .075f * sway);
+                flameCards[i].localScale = new Vector3((baseLayer ? 1.35f : .63f) * size, height, 1);
+                flameCards[i].localPosition = new Vector3((baseLayer ? 0 : .08f * sway) * size,
+                    height * .5f + (baseLayer ? .06f : .30f) * size, 0);
             }
         }
 
