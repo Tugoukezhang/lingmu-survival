@@ -96,8 +96,13 @@ namespace Lingmu.Game
             }
             foreach (var c in chestPlacements)
             {
-                var go = ModelLibrary.Place("chest", props, W(c.tx, c.ty), c.bonus ? 1.05f : .85f, false, 90);
-                var chest = go.GetComponent<ChestProp>() ?? go.AddComponent<ChestProp>();
+                var model = ModelLibrary.Place("chest", props, W(c.tx, c.ty), c.bonus ? 1.05f : .85f, false, 90);
+                // 12-05 (R8 review: "a board stands beside the chest"): the imported root carries the FBX axis turn (X 90)
+                // and ChestProp splits and hinges along its own up, so it lives on an upright holder with the model inside.
+                var go = new GameObject("chest"); go.transform.SetParent(props, false);
+                go.transform.SetPositionAndRotation(W(c.tx, c.ty), Quaternion.Euler(0, 90, 0));
+                model.transform.SetParent(go.transform, true);
+                var chest = go.AddComponent<ChestProp>();
                 things[c.id] = go;
                 if (S.expedition.changes.chests.Contains(c.id)) chest.SetOpened();
             }
