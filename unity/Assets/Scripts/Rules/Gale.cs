@@ -125,7 +125,7 @@ namespace Lingmu.Rules
         // ---- calm 【建议】: a typical clever shot (downwind, one bank) gives ~45, a plain straight bump ~20 ----
         public const int CalmMax = 100;
         public const float BossR = 1.15f, BossCalmFactor = .6f;
-        public const float BeamLength = 3.2f, BeamAngle = 50f;
+        public const float BeamLength = 4.2f, BeamAngle = 50f;   // 12-05: 3.2 m never reached the centre lane - 12/2160 straight-shot wins (GaleBalanceTests)
         public static readonly GV BeamDir = new GV(1, 1).Norm, BeamApex = -BeamDir * Radius;
         const string BossUid = "lighthouse-starbear";
         public const float CalmBase = 18;
@@ -984,6 +984,13 @@ namespace Lingmu.Rules
             Reward(g, foe);
             g.b.caughtUid = foe.mon.uid; g.b.caughtFavourite = IsFavouriteBait(g, foe); g.b.over = "caught";
             return true;
+        }
+
+        // ThrowVineNet is deterministic. Favourite food changes affection on capture, not these odds.
+        public static int VineNetPercent(GaleState g, GaleFoe foe)
+        {
+            if (g == null || g.Boss || g.b.over != null || foe == null || foe.fled || foe.calm < CalmFriendly) return 0;
+            return Inventory.CountOf(g.b.inventory, "item_net_vine") > 0 ? 100 : 0;
         }
 
         // a vine net can catch a friendly wild pet directly once calm >= 60 (CalmFriendly)

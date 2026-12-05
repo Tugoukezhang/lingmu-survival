@@ -80,7 +80,7 @@ namespace Lingmu.Rules
         // 12-05 (WP-3B): absent fields in an old save start the lighthouse at its first repair.
         public int lighthouseStep; public bool lighthouseLit, lighthouseBossDone;
     }
-    public class HouseItem { public string id; public int x, y, rot; }
+    public class HouseItem { public string id; public int x, y, rot; public bool lampOn; }
     public class HouseState { public List<HouseItem> items = new List<HouseItem>(); }
 
     public class IslandChanges
@@ -113,6 +113,11 @@ namespace Lingmu.Rules
         public int fishingDay, homeCatches, expeditionCatches, fishingAttempts, bottlesOpened;
         public int lastMailDay;
         public List<ItemStack> mailGifts;
+        // 12-05 (polish): re-entering a room or reloading a morning must keep its gifts and switches.
+        public bool cottageWelcomed;
+        public int teaDay, dreamDay, dreamUntil;
+        public float dreamSpeed = 1f;
+        public ItemStack bedsideGift;
         public PlayerState player = new PlayerState();
         public List<ItemStack> inventory = new List<ItemStack>();
         public List<ItemStack> storage;                                // home storage (pet work, overflow)

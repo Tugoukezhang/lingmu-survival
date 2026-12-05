@@ -53,7 +53,39 @@ namespace Lingmu.Rules
         public static GoalView Pick(GameState s, string chosenId)
         {
             var all = All(s);
-            return all.FirstOrDefault(x => x.id == chosenId) ?? all.FirstOrDefault();
+            var chosen = all.FirstOrDefault(x => x.id == chosenId);
+            if (chosen != null) return chosen;
+            // 12-05 (polish): a visitor looking for something to do should see what's within walking distance.
+            return (s.player?.area == "town" ? HereInTown(s) : null) ?? all.FirstOrDefault();
+        }
+
+        static GoalView HereInTown(GameState s)
+        {
+            GoalView Here(string place, string text) => new GoalView { id = "town:" + place, line = "town", area = "town", place = place, text = text };
+            var ready = GameData.Quests.FirstOrDefault(q => CanHandIn(s, q));
+            string who = ready?.npc ?? GameData.NpcIds.FirstOrDefault(n => Town.Offers(s, n).Count > 0)
+                ?? GameData.NpcIds.FirstOrDefault(n => Errands.Today(s, n)?.done == false);
+            if (who != null) return Here("npc:" + who, $"和{GameData.Npcs[who].name}聊聊（有委托）");
+
+            var w = s.world;
+            if (w != null && w.bridge && !w.lighthouseBossDone)
+            {
+                if (w.lighthouseLit) return Here("lighthouse", Lighthouse.CanStart(s) ? "去灯塔驱散浓雾" : "天黑后去灯塔驱散浓雾");
+                var steps = Lighthouse.Text.repair_steps;
+                if (w.lighthouseStep >= 0 && w.lighthouseStep < steps.Length) return Here("lighthouse", steps[w.lighthouseStep].title);
+            }
+            if (!Errands.WishedToday(s)) return Here("fountain", "去喷泉许个愿");
+            var crop = Errands.BasketLeft(s) > 0 ? Errands.BasketCrop(s) : null;
+            return crop == null ? null : Here("basket", "果蔬筐今天收" + GameData.Item(crop).name);
+        }
+
+        static bool CanHandIn(GameState s, QuestDef q)
+        {
+            if (Town.QuestState(s, q.id) != "active" || Town.Missing(s, q.id).Count > 0) return false;
+            // 12-05 (polish): the note must leave room for the reward, including slots the delivery frees.
+            int fresh = q.reward.items?.Keys.Count(id => Inventory.CountOf(s.inventory, id) == 0) ?? 0;
+            int freed = q.need.Count(kv => kv.Key != "party" && Inventory.CountOf(s.inventory, kv.Key) == (int)kv.Value);
+            return s.inventory.Count + fresh - freed <= Crafting.BagSlots(s);
         }
 
         // post-guide main progression: town greeting → active/available resident quests → farm expansion → town bridge → exploration & pet growth

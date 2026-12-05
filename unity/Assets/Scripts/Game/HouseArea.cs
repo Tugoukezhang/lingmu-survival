@@ -1,6 +1,5 @@
 // Inside the cottage (web scenes/play/house.js): a 12×8 room with the bed top left and the door at the bottom middle.
-// Furniture from the save is shown standing on its cells (TEMPORARY: the item art on a stand-up card, until the
-// furniture models arrive); 布置 places, moves, turns and puts away pieces in front of the player.
+// 12-05 (polish): the save owns the furniture so Granny's gifts use the same drawer as player-made pieces.
 using System.Collections.Generic;
 using Lingmu.Rules;
 using Lingmu.World;
@@ -18,8 +17,10 @@ namespace Lingmu.Game
 
         public IslandWalkMap walk;
         Transform furn;
-        GameObject selTile;
+        GameObject selTile, giftView;
+        LeadPetFollower lead;
         readonly List<Spot> spots = new List<Spot>();
+        readonly Dictionary<Spot, GameObject> lamps = new Dictionary<Spot, GameObject>();
 
         public static Vector3 Cell(float x, float y) => HomeIslandLayout.TileToWorld(OX + x, OY + y);
 
@@ -30,10 +31,34 @@ namespace Lingmu.Game
             spots.Add(new Spot { kind = "bed", verb = "睡觉", label = "床 · 睡觉开始新的一天", pos = Cell(0.75f, 1.8f) });
             spots.Add(new Spot { kind = "door", verb = "出门", label = "门 · 回到家园", pos = Cell(5.5f, House.RoomH - 1.25f) });
             spots.Add(new Spot { kind = "decorate", verb = "布置", label = "布置板 · 摆放家具", pos = Cell(7.5f, 0.2f) });
+            // 12-05 (polish): the board has room for two prompts. Keep its right edge for decorating.
+            spots.Add(new Spot { kind = "journal", verb = "看手记", label = "软木板 · 看手记",
+                pos = PropSpot("decorate board", Cell(7, -.4f), .5f) });
+            spots.Add(new Spot { kind = "tea", verb = "喝茶", label = "床头茶杯 · 喝茶",
+                pos = PropSpot("nightstand mug", Cell(-.2f, 1.12f), .45f) });
             furn = new GameObject("Furniture").transform;
+            furn.SetParent(transform, false);
+            // 12-05 (polish): picking up the real rug should reveal floor, not the baked copy underneath.
+            if (walk && walk.transform.Find("cottage rug") is Transform bakedRug) bakedRug.gameObject.SetActive(false);
             WallShade();
+            if (!S.cottageWelcomed) StartCoroutine(WelcomeNotice(Cottage.Welcome(S)));
             // Audit #03: restore the saved furniture blockers before GameSession.Start checks the hero's feet.
             Refresh();
+        }
+
+        Vector3 PropSpot(string name, Vector3 fallback, float reach)
+        {
+            var prop = walk ? walk.transform.Find(name) : null;
+            var at = prop ? prop.position : fallback;
+            return new Vector3(at.x, 0, at.z - reach);
+        }
+
+        System.Collections.IEnumerator WelcomeNotice(bool placed)
+        {
+            // 12-05 (polish): save the restored feet and let the HUD subscribe before the welcome toast.
+            yield return null;
+            Session.Save();
+            if (placed) Session.Say("铃奶奶帮你布置了一点小东西");
         }
 
         // soft darkening where the floor meets the west, north and east walls (11-27 review: the floor ran flat right into
@@ -76,6 +101,7 @@ namespace Lingmu.Game
 
         public override Spot CurrentSpot(Vector3 p)
         {
+            if (lead && lead.RestingAt != null) return lead.RestingAt;
             Spot best = null; float bestD = InteractRange;
             foreach (var s in spots)
             {
@@ -89,9 +115,36 @@ namespace Lingmu.Game
         {
             switch (s.kind)
             {
-                case "bed": Session.EndDay(true); return null;
+                case "bed": Session.EndDay(true, cottageBed: true); return null;
                 case "door": Session.GoTo("home"); return null;
                 case "decorate": return "decorate";
+                case "journal": return "goals";
+                case "tea":
+                    Session.player.GetComponent<Player.PlayerMover>()?.FaceTowards(s.pos);
+                    Session.HeroAction("pick_up", .43f, 1.15f);
+                    FloatText.Show(Session.player.position + Vector3.up, "♪", UI.UiKit.Cream);
+                    int before = S.player.hunger;
+                    if (Cottage.DrinkTea(S))
+                    {
+                        int gained = S.player.hunger - before;
+                        Session.Say(gained > 0 ? $"喝了口热茶，饱食 +{gained}" : "喝了口热茶，身上暖暖的"); Session.Save();
+                    }
+                    return null;
+                case "lamp":
+                    if (lamps.TryGetValue(s, out var lamp))
+                    {
+                        var it = (HouseItem)s.data; it.lampOn = !it.lampOn;
+                        SetLamp(s, lamp, it.lampOn); Session.Save();
+                    }
+                    return null;
+                case "petbed":
+                    lead = Session.GetComponent<LeadPetFollower>();
+                    if (lead && lead.Actor) lead.ToggleRest(s); else Session.Say("带一只伙伴来窝边休息吧");
+                    return null;
+                case "bedsideGift":
+                    var gift = Cottage.TakeGift(S);
+                    if (gift != null) Session.Gained(gift.id, s.pos, gift.count); else Session.Say("背包满了，放不下这份礼物");
+                    RefreshGift(); Session.Save(); return null;
             }
             return null;
         }
@@ -177,18 +230,61 @@ namespace Lingmu.Game
                 lampPool = new Material(tpl) { name = "Lamp pool", hideFlags = HideFlags.DontSave };
                 lampPool.SetTexture("_BaseMap", UI.UiKit.SoftBlob.texture);
                 lampPool.SetColor("_BaseColor", new Color(1f, .84f, .52f, .22f));
+                lampPool.SetFloat("_DstBlend", (float)UnityEngine.Rendering.BlendMode.One);
             }
             var q = GameObject.CreatePrimitive(PrimitiveType.Quad); q.name = "lamp pool";
             var col = q.GetComponent<Collider>(); col.enabled = false; Destroy(col);
-            q.transform.SetParent(lamp, false); q.transform.localPosition = Vector3.up * .01f;
+            q.transform.SetParent(lamp, false); q.transform.localPosition = Vector3.up * .032f;
             q.transform.localRotation = Quaternion.Euler(90, 0, 0); q.transform.localScale = new Vector3(2.2f, 2.2f, 1);
             var r = q.GetComponent<MeshRenderer>(); r.sharedMaterial = lampPool;
             r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off; r.receiveShadows = false;
         }
 
+        static void SetLamp(Spot spot, GameObject lamp, bool on)
+        {
+            spot.verb = on ? "关灯" : "开灯"; spot.label = "台灯 · " + spot.verb;
+            var pool = lamp.transform.Find("lamp pool");
+            if (pool) pool.gameObject.SetActive(on);
+            // 12-05 (polish): tint just this instance, including imported lamps with a shared painted material.
+            var block = new MaterialPropertyBlock();
+            foreach (var r in lamp.GetComponentsInChildren<Renderer>())
+            {
+                if (r.transform == pool || r.name == "contact shadow") continue;
+                var materials = r.sharedMaterials;
+                for (int i = 0; i < materials.Length; i++)
+                {
+                    var mat = materials[i]; if (!mat) continue;
+                    string color = mat.HasProperty("_BaseColor") ? "_BaseColor" : "_Color";
+                    if (!mat.HasProperty(color)) continue;
+                    r.GetPropertyBlock(block, i);
+                    block.SetColor(color, mat.GetColor(color) * (on ? new Color(1.5f, 1.28f, .97f) : new Color(.8f, .8f, .8f)));
+                    if (mat.HasProperty("_EmissionColor")) block.SetColor("_EmissionColor", on ? new Color(.48f, .28f, .09f) : Color.black);
+                    r.SetPropertyBlock(block, i);
+                }
+            }
+        }
+
+        public override void OnDayEnded() { if (lead) lead.EndRest(); }
+
+        public void RefreshGift()
+        {
+            spots.RemoveAll(s => s.kind == "bedsideGift");
+            if (giftView) { giftView.SetActive(false); Destroy(giftView); }
+            if (S.dreamDay != S.day || S.bedsideGift == null) return;
+            var at = Cell(1.35f, 1.55f);
+            spots.Add(new Spot { kind = "bedsideGift", verb = "收下礼物", label = "床边的小礼物", pos = at });
+            giftView = new GameObject("bedside gift"); giftView.transform.SetParent(transform, false);
+            giftView.transform.position = at + Vector3.up * .52f;
+            var icon = giftView.AddComponent<SpriteRenderer>(); icon.sprite = UI.UiKit.Icon(S.bedsideGift.id);
+            if (icon.sprite) giftView.transform.localScale = Vector3.one * (.44f / Mathf.Max(.01f, icon.sprite.bounds.size.y));
+            giftView.AddComponent<FaceCamera>();
+        }
+
         public void Refresh()
         {
-            foreach (Transform c in furn) Destroy(c.gameObject);
+            if (lead) lead.EndRest();
+            spots.RemoveAll(s => s.kind is "lamp" or "petbed"); lamps.Clear();
+            foreach (Transform c in furn) { c.gameObject.SetActive(false); Destroy(c.gameObject); }
             if (walk) { for (int y = 0; y < House.RoomH; y++) for (int x = 0; x < House.RoomW; x++) walk.Unblock(OX + x, OY + y); walk.Block(OX, OY); walk.Block(OX + 1, OY); walk.Block(OX, OY + 1); walk.Block(OX + 1, OY + 1); }
             foreach (var it in House.Of(S).items)
             {
@@ -199,11 +295,14 @@ namespace Lingmu.Game
                 if (!def.floor && walk) foreach (var c in Cells(it, w, h)) walk.Block(OX + c.x, OY + c.y);
                 if (def.light)
                 {
-                    var l = new GameObject("lamp light").AddComponent<Light>(); l.transform.SetParent(go.transform, false); l.transform.position = centre + Vector3.up * 1.25f; l.type = LightType.Point; l.color = new Color(1f, 0.86f, 0.62f); l.range = 5.2f; l.intensity = 1.65f; l.shadows = LightShadows.None;
-                    // 11-28 review: attach the floor glow to the lamp so it follows placement and pickup.
-                    AddLampPool(go.transform);
+                    var spot = new Spot { kind = "lamp", pos = centre, data = it };
+                    spots.Add(spot); lamps.Add(spot, go);
+                    AddLampPool(go.transform); SetLamp(spot, go, it.lampOn);
                 }
+                if (it.id == "item_furn_petbed")
+                    spots.Add(new Spot { kind = "petbed", verb = "陪它休息", label = "宠物窝 · 陪它休息", pos = centre });
             }
+            RefreshGift();
         }
 
         static IEnumerable<Vector2Int> Cells(HouseItem it, int w, int h) { for (int dy = 0; dy < h; dy++) for (int dx = 0; dx < w; dx++) yield return new Vector2Int(it.x + dx, it.y + dy); }

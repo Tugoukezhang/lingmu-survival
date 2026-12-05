@@ -12,6 +12,7 @@ namespace Lingmu.Player
         public float speed = 170f / 48f;
         public static Vector2 Stick;
         public static float LastPush;
+        public static float SpeedMultiplier = 1f;
         public float walkRef = .66f, runRef = 1.8f, maxPlayback = 2.1f;
         public Vector3 Facing => Quaternion.Euler(0, yaw, 0) * Vector3.forward;
         public bool Acting => Time.time < actionUntil;
@@ -190,7 +191,9 @@ namespace Lingmu.Player
             }
             var fwd = cameraTransform ? Vector3.ProjectOnPlane(cameraTransform.forward, Vector3.up).normalized : Vector3.forward;
             if (fwd.sqrMagnitude < .0001f) fwd = Vector3.forward;
-            var move = (fwd * input.y + Vector3.Cross(Vector3.up, fwd) * input.x) * (speed * dt);
+            // 12-05 (polish): the morning bonus changes ground speed and stride together.
+            float groundSpeed = speed * SpeedMultiplier;
+            var move = (fwd * input.y + Vector3.Cross(Vector3.up, fwd) * input.x) * (groundSpeed * dt);
             var p = transform.position;
             if (map)
             {
@@ -212,7 +215,7 @@ namespace Lingmu.Player
             float h = Mathf.Min(dt, .05f) * .5f;
             for (int i = 0; i < 2; i++) { springV += (-150 * spring - 14 * springV) * h; spring += springV * h; }
             if (!dust) dust = FootDust.Add(transform);
-            dust.Set(walk * speed > 2 && actionUntil < 0);
+            dust.Set(walk * groundSpeed > 2 && actionUntil < 0);
             if (!model) return;
             bob += dt * 11 * walk;
             float squash = Mathf.Clamp(spring * .18f, -.033f, .033f);
@@ -220,7 +223,7 @@ namespace Lingmu.Player
             model.localPosition = bindPos + Vector3.up * (animator ? 0 : Mathf.Abs(Mathf.Sin(bob)) * .07f * walk);
             model.localRotation = Quaternion.Euler(0, yaw, 0) * Quaternion.Euler(spring * 15 + (animator ? 0 : 6 * walk), 0, bank) * baseRotation;
             if (!animator || actionUntil >= 0) { idleFor = 0; fidgeting = false; return; }
-            float v = walk * speed;
+            float v = walk * groundSpeed;
             if (push > .06f || v > .08f)
             {
                 idleFor = 0;

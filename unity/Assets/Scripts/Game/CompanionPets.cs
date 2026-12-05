@@ -244,8 +244,10 @@ namespace Lingmu.Game
         GameSession session;
         Player.PlayerMover mover;
         Vector3 lastHero, interestAt;
-        float nextBind, idleAt, nextScan, stuck, lookUntil, signalAt, heroSpeed, lastMoveAt;
-        bool dirty = true, napping;
+        float nextBind, idleAt, nextScan, stuck, lookUntil, signalAt, heroSpeed;
+        bool dirty = true;
+        public Spot RestingAt { get; private set; }
+        Animator sitAnimator;
         string signal;
         public void Init(GameSession g)
         {
@@ -273,14 +275,43 @@ namespace Lingmu.Game
             }
             else Actor.Bind(p);
         }
-        const float PetBedCushion = .26f;
-        Vector3? Bed()
+        const float PetBedCushion = .26f;   // 12-05 (polish): measured cushion top at the furniture model's fitted size.
+        public void ToggleRest(Spot bed)
         {
-            if (!(session.Area is HouseArea)) return null;
-            var it = House.Of(session.S).items.Find(i => i.id == "item_furn_petbed");
-            if (it == null) return null;
-            var (w, h) = House.Footprint(it.id, it.rot);
-            return HouseArea.Cell(it.x + (w - 1) / 2f, it.y + (h - 1) / 2f);
+            if (RestingAt != null) { EndRest(); return; }
+            if (!Actor || !mover || !mover.model) return;
+            sitAnimator = mover.model.GetComponentInChildren<Animator>();
+            if (!sitAnimator || !mover.PlayAction("Move", 0, float.PositiveInfinity)) return;
+            RestingAt = bed; bed.verb = "起身"; bed.label = "宠物窝 · 一起休息中";
+            mover.FaceTowards(bed.pos); sitAnimator.SetFloat("Speed", .72f);
+        }
+
+        public void EndRest()
+        {
+            if (RestingAt == null) return;
+            RestingAt.verb = "陪它休息"; RestingAt.label = "宠物窝 · 陪它休息"; RestingAt = null;
+            if (mover) mover.PlayAction("Move", 0, 0);
+            if (Actor && Actor.Asleep)
+            {
+                Actor.Sleep(false);
+                Actor.Warp(Actor.SafeNear(Slot(), session.player.position));
+            }
+        }
+
+        void RestAtBed(Vector3 hero, float dt)
+        {
+            var to = RestingAt.pos; to.y = hero.y;
+            if (!Actor.Asleep)
+            {
+                // 12-05 (polish): approach from the player's side and stop at the first blocked footstep.
+                var next = Vector3.MoveTowards(hero, to, mover.speed * dt);
+                if (next != hero && session.Area.CanStand(next)) { session.player.position = next; return; }
+                if (!mover.PlayAction("sit_idle", 0, float.PositiveInfinity) && !mover.PlayAction("sit", 0, float.PositiveInfinity)) { EndRest(); return; }
+                Actor.Warp(to + Vector3.up * PetBedCushion); Actor.Sleep(true);
+            }
+            // 12-05 (polish): the sit clip stands back up at its exit; hold the seated part until input.
+            var pose = sitAnimator.GetCurrentAnimatorStateInfo(0);
+            if (pose.IsName("sit") && pose.normalizedTime >= .45f) sitAnimator.speed = 0;
         }
         Vector3 Slot()
         {
@@ -293,35 +324,17 @@ namespace Lingmu.Game
             var party = session.S.party;
             if (dirty || Time.time >= nextBind || (party.Count > 0 && (!Actor || Actor.Uid != party[0])) ||
                 (Actor && party.Count == 0)) Sync();
-            if (!Actor) return;
+            if (!Actor) { EndRest(); return; }
             var hero = session.player.position;
             float dt = Mathf.Min(.06f, Time.deltaTime);
             if (session.Clock.Paused || session.Battle != null || dt <= 0) { lastHero = hero; Actor.Stop(dt); return; }
             float displacement = Vector3.Distance(hero, lastHero);
             heroSpeed = Mathf.Lerp(heroSpeed, Mathf.Min(5, displacement / dt), 1 - Mathf.Exp(-12 * dt));
-            // WP-2B: in the cottage, once the hero has stood still for 4 s, the lead pet goes and curls up in its pet bed;
-            // it wakes and follows again as soon as the hero walks off
-            if (heroSpeed > .3f || (mover && mover.Acting)) lastMoveAt = Time.time;
-            var bed = Time.time - lastMoveAt > 4f ? Bed() : null;
-            if (bed != null)
+            if (RestingAt != null)
             {
-                var to = bed.Value; var d = to - Actor.transform.position; d.y = 0;
-                if (napping) Actor.Stop(dt);
-                else if (d.magnitude < 1.25f)
-                {
-                    // onto the cushion, not the floor under it: the cushion top is 59% of the bed's height (measured on the
-                    // model), ~.27 m at the 1.05 m fit (FurnitureKit); at floor height the pet vanished inside the rim
-                    Actor.Warp(new Vector3(to.x, hero.y + PetBedCushion, to.z));
-                    Actor.Sleep(true); napping = true;
-                }
-                else Actor.Walk(Actor.SafeNear(to, to), 1.3f, dt);
-                lastHero = hero; return;
-            }
-            if (napping)
-            {
-                napping = false; Actor.Sleep(false);
-                var at = Actor.transform.position; at.y = hero.y;   // back down to the floor beside the bed
-                Actor.Warp(Actor.SafeNear(at, hero));
+                var pad = UnityEngine.InputSystem.Gamepad.current;
+                if (!mover.Acting || Player.PlayerMover.Stick != Vector2.zero || (pad != null && pad.leftStick.ReadValue() != Vector2.zero)) EndRest();
+                else { RestAtBed(hero, dt); lastHero = session.player.position; return; }
             }
             var goal = Actor.SafeNear(Slot(), hero);
             float gap = Vector3.Distance(Actor.transform.position, goal);

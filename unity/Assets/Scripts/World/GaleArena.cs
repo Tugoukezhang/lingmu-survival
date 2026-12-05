@@ -2,6 +2,7 @@
 // as the real islands, with a rim of stones to bounce off, a few rocks, and the battle's wind shown three ways: the grass
 // leans with it (WindField), streaks of air and a few leaves drift along it, and the aiming line bends with it.
 // Field coordinates (Rules/Gale.cs): x to the right of the screen, y away from the camera; the islet's centre is (0, 0).
+using System.Collections;
 using System.Collections.Generic;
 using Lingmu.Rules;
 using UnityEngine;
@@ -18,29 +19,51 @@ namespace Lingmu.World
         {
             public Transform holder, model; public Animator anim; public string species; public float height;
             public bool speedParam; public float squash, circleScale = 1; public Vector3 lastPos;
+            internal Renderer aimMark;
+            internal int revealedCalm;
+            internal Coroutine reaction;
+            internal Vector3 modelScale;
+            internal int pose;
         }
 
         IslandTerrain terrain;
-        ParticleSystem streaks, leaves;
-        ParticleSystem fogRing, litStars;
-        readonly Dictionary<GaleBody, Transform> fogViews = new Dictionary<GaleBody, Transform>();
+        ParticleSystem streaks, petals, litStars;
+        readonly Dictionary<GaleBody, MeshRenderer> fogViews = new Dictionary<GaleBody, MeshRenderer>();
+        static readonly Color FogInk = new Color(.70f, .78f, .86f, .73f);
         public int FogCount => fogViews.Count;
         readonly List<Renderer> dots = new List<Renderer>();
-        readonly List<(Transform t, float phase, float size)> puffs = new List<(Transform, float, float)>();
+        readonly Transform[] cloudBands = new Transform[3];
+        Vector3 windDrift;
         readonly List<(Transform t, float baseYaw)> flags = new List<(Transform, float)>();
         readonly List<Object> arenaOwned = new List<Object>();
-        MeshRenderer ribbonRenderer;
+        MeshRenderer ribbonRenderer, beamRenderer;
         Material ribbonMat;
-        class CalmUi { public Transform root; public MeshFilter fill; public Renderer renderer; public float shown = -1; }
-        Transform aimRoot, powerRing;
-        MeshFilter powerFill;
-        Renderer powerRenderer;
+        class CalmUi { public Transform root; public Mesh fill; public Renderer renderer; public float shown; public int segments, drawn = -1; }
+        Transform aimRoot, shooterRing, landing;
+        readonly List<Renderer> activeMarks = new List<Renderer>();
+        readonly Renderer[] orbMarks = new Renderer[Gale.OrbMax];
+        Mesh linkLoop;
         LineRenderer band, railGlow;
         readonly Dictionary<PetView, CalmUi> calmUis = new Dictionary<PetView, CalmUi>();
         readonly Dictionary<PetView, Transform> circleHints = new Dictionary<PetView, Transform>();
         float hintPulse;
         static Material Soft => PropFx.Ink("dot");
         static Material Solid => PropFx.Ink("white");
+
+        static MeshRenderer Stamp(Transform parent, string name, Material ink, Color color, Vector3 size, Mesh mesh = null)
+        {
+            MeshRenderer r;
+            if (mesh)
+            {
+                var t = PropFx.Child(parent, name, Vector3.zero); t.localScale = size;
+                t.gameObject.AddComponent<MeshFilter>().sharedMesh = mesh;
+                r = t.gameObject.AddComponent<MeshRenderer>();
+            }
+            else r = PropFx.Piece(parent, name, Vector3.zero, size, color, PrimitiveType.Quad).GetComponent<MeshRenderer>();
+            r.sharedMaterial = ink; r.shadowCastingMode = ShadowCastingMode.Off; r.receiveShadows = false;
+            PropFx.Tint(r, color);
+            return r;
+        }
 
         public Vector3 W(GV p, float up = 0) => transform.TransformPoint(new Vector3(p.x, up, p.y));
         public GV F(Vector3 world) { var l = transform.InverseTransformPoint(world); return new GV(l.x, l.z); }
@@ -139,30 +162,16 @@ namespace Lingmu.World
                     ModelLibrary.Place("bush", transform, wp + new Vector3(.1f, .14f, -.05f), .72f, true, i * 110f);
             }
 
-            // Sparse, soft low-alpha drifting wisps under the cliff rim + lower cloud shelf cards for aerial depth
-            for (int i = 0; i < 14; i++)
+            // Broad banks below the playing surface. Keep their value close to the sky, especially at night.
+            var bankColor = Color.Lerp(RenderSettings.fogColor, new Color(.87f, .90f, .92f), .32f);
+            bankColor.a = .34f;
+            for (int i = 0; i < cloudBands.Length; i++)
             {
-                float ang = (i + (float)rnd.NextDouble() * .5f) / 14f * Mathf.PI * 2f;
-                var p = new GV(Mathf.Cos(ang), Mathf.Sin(ang)) * (g.field.radius + .75f + (float)rnd.NextDouble() * .6f);
-                var q = PropFx.Piece(transform, "rim wisp", Vector3.zero, Vector3.one, Color.white, PrimitiveType.Quad);
-                var r = q.GetComponent<Renderer>(); r.sharedMaterial = PropFx.Ink("mist");
-                r.shadowCastingMode = ShadowCastingMode.Off; r.receiveShadows = false;
-                float size = 1.25f + .65f * (float)rnd.NextDouble();
-                q.transform.position = W(p, -.28f + (float)rnd.NextDouble() * .28f);
-                PropFx.Tint(r, new Color(1, .98f, .94f, .28f + .10f * (float)rnd.NextDouble()));
-                puffs.Add((q.transform, (float)rnd.NextDouble() * 6.3f, size));
-            }
-            for (int i = 0; i < 8; i++)
-            {
-                float ang = (i + (float)rnd.NextDouble() * .4f) / 8f * Mathf.PI * 2f;
-                var p = new GV(Mathf.Cos(ang), Mathf.Sin(ang)) * (7.2f + (float)rnd.NextDouble() * 3.4f);
-                var q = PropFx.Piece(transform, "deep cloud", Vector3.zero, Vector3.one, Color.white, PrimitiveType.Quad);
-                var r = q.GetComponent<Renderer>(); r.sharedMaterial = PropFx.Ink("mist");
-                r.shadowCastingMode = ShadowCastingMode.Off; r.receiveShadows = false;
-                float size = 4.6f + (float)rnd.NextDouble() * 2.6f;
-                q.transform.position = W(p, -1.7f - (float)rnd.NextDouble() * 1.9f);
-                PropFx.Tint(r, new Color(.91f, .95f, 1f, .52f));
-                puffs.Add((q.transform, (float)rnd.NextDouble() * 6.3f, size));
+                float a = (i + .12f) * Mathf.PI * 2 / cloudBands.Length;
+                var bank = PropFx.Child(transform, "cloud band", new Vector3(9 * Mathf.Cos(a), -1.5f - i * .45f, 9 * Mathf.Sin(a)));
+                cloudBands[i] = bank;
+                Stamp(bank, "wash", PropFx.Ink("mist"), bankColor, new Vector3(10 + i, 1.2f, 1));
+                Stamp(bank, "curl", PropFx.Ink("mist"), bankColor, new Vector3(6, 1.65f, 1)).transform.localPosition = new Vector3(1.6f, .28f, .05f);
             }
 
             for (int i = 0; i < g.field.rocks.Count; i++)
@@ -178,43 +187,103 @@ namespace Lingmu.World
 
         void BuildLighthouse(GaleState g)
         {
-            // 12-05 (WP-3B): the painted fan shares its apex, heading and reach with the rules.
+            const float lensHeight = 1.12f;
+            var post = PropFx.Child(transform, "lighthouse lantern", new Vector3(Gale.BeamApex.x, 0, Gale.BeamApex.y));
+            var wood = new Color(.48f, .31f, .21f);
+            PropFx.Piece(post, "stone foot", Vector3.up * .12f, new Vector3(.55f, .12f, .55f), new Color(.65f, .59f, .49f), PrimitiveType.Cylinder);
+            PropFx.Piece(post, "cedar post", Vector3.up * .53f, new Vector3(.18f, .42f, .18f), wood, PrimitiveType.Cylinder);
+            var lamp = PropFx.Piece(post, "paper lantern", Vector3.up * lensHeight, new Vector3(.40f, .23f, .40f), new Color(1, .83f, .46f), PrimitiveType.Cylinder);
+            lamp.GetComponent<Renderer>().sharedMaterial = Solid;
+            foreach (float y in new[] { lensHeight - .23f, lensHeight + .23f })
+                PropFx.Piece(post, "lantern eave", Vector3.up * y, new Vector3(.53f, .055f, .53f), wood, PrimitiveType.Cylinder);
+            for (int i = 0; i < 4; i++)
+            {
+                var corner = Quaternion.Euler(0, 45 + i * 90, 0) * Vector3.forward * .20f;
+                PropFx.Piece(post, "lantern rib", lamp.transform.localPosition + corner, new Vector3(.035f, .46f, .035f), wood);
+            }
+
+            // The fan slopes from the paper lens to the turf; its footprint uses the exact rules sector.
             var beam = PropFx.Child(transform, "灯塔光束", new Vector3(Gale.BeamApex.x, .055f, Gale.BeamApex.y));
             beam.localRotation = Quaternion.Euler(90, 0, 0);
             float heading = Mathf.Atan2(Gale.BeamDir.x, Gale.BeamDir.y) / (2 * Mathf.PI), half = Gale.BeamAngle / 720f;
-            var fan = Arc(null, heading - half, heading + half, 0, Gale.BeamLength);
-            arenaOwned.Add(fan); beam.gameObject.AddComponent<MeshFilter>().sharedMesh = fan;
-            var floor = beam.gameObject.AddComponent<MeshRenderer>(); floor.sharedMaterial = Solid;
-            floor.shadowCastingMode = ShadowCastingMode.Off; floor.receiveShadows = false;
-            PropFx.Tint(floor, new Color(1, .81f, .43f, .48f));
+            var fan = Arc(heading - half, heading + half, 0, Gale.BeamLength);
+            // 12-05: both sides map to U=0 so the feather ends exactly at the rules boundary.
+            var uv = new Vector2[fan.vertexCount]; int slices = uv.Length / 2 - 1;
+            var vertices = fan.vertices;
+            for (int i = 0; i <= slices; i++)
+            {
+                vertices[i * 2].z = .055f - lensHeight;
+                uv[i * 2 + 1] = new Vector2(1 - Mathf.Abs(2f * i / slices - 1), 1);
+            }
+            fan.vertices = vertices; fan.uv = uv; fan.RecalculateBounds();
+            beam.gameObject.AddComponent<MeshFilter>().sharedMesh = fan;
+            beamRenderer = beam.gameObject.AddComponent<MeshRenderer>(); beamRenderer.sharedMaterial = LampInk();
+            beamRenderer.shadowCastingMode = ShadowCastingMode.Off; beamRenderer.receiveShadows = false;
 
+            var wreath = Arc(0, 1, .53f, 1.35f);
+            var rim = wreath.vertices;
+            for (int i = 0; i < rim.Length; i++)
+            {
+                float a = Mathf.Atan2(rim[i].x, rim[i].y);
+                rim[i] *= 1 + .105f * Mathf.Sin(3 * a) + .06f * Mathf.Cos(5 * a);
+                rim[i].z = .13f * Mathf.Sin(2 * a);
+            }
+            wreath.vertices = rim; wreath.RecalculateBounds();
             foreach (var cloud in g.fog)
             {
-                var root = PropFx.Child(transform, "雾团", new Vector3(cloud.p.x, .43f, cloud.p.y)); fogViews.Add(cloud, root);
-                for (int i = 0; i < 3; i++)
+                var r = Stamp(transform, "fog wreath", Soft, FogInk, Vector3.one * cloud.r, wreath);
+                r.transform.position = W(cloud.p, .38f);
+                r.transform.localRotation = Quaternion.Euler(72, fogViews.Count * 107f, 0);
+                fogViews.Add(cloud, r);
+            }
+            litStars = PropFx.Emitter(transform, "star", .04f);
+        }
+
+        Material LampInk()
+        {
+            const int n = 48;
+            var tex = new Texture2D(n, n, TextureFormat.RGBA32, false) {
+                name = "lighthouse wash", wrapMode = TextureWrapMode.Clamp, filterMode = FilterMode.Bilinear
+            };
+            var pixels = new Color32[n * n];
+            // 12-05: U and V grow together from the apex, so U/V feathers the angle independently of distance.
+            for (int y = 0; y < n; y++)
+            {
+                float depth = y / (n - 1f), along = .68f * Mathf.SmoothStep(1, 0, depth);
+                var gold = Color.Lerp(PropFx.Gold, PropFx.Cream, .4f * depth);
+                for (int x = 0; x < n; x++)
                 {
-                    var offset = Quaternion.Euler(0, i * 120f, 0) * Vector3.forward * .19f;
-                    var puff = PropFx.Piece(root, "雾", offset, new Vector3(.78f, .78f + .07f * i, .74f), Color.white, PrimitiveType.Sphere);
-                    var r = puff.GetComponent<Renderer>(); r.sharedMaterial = PropFx.Ink("mist");
-                    r.shadowCastingMode = ShadowCastingMode.Off; r.receiveShadows = false;
-                    PropFx.Tint(r, new Color(.74f, .79f, .85f, .83f));
+                    gold.a = y == 0 ? 0 : along * Mathf.SmoothStep(0, 1, x / (float)y);
+                    pixels[y * n + x] = gold;
                 }
             }
-            fogRing = Emitter("守护雾环", PropFx.Ink("mist"), 10);
-            fogRing.transform.position = W(g.Foe.body.p, .58f);
-            var main = fogRing.main; main.startSize = .85f; main.startLifetime = 2; main.startColor = new Color(.7f, .75f, .82f, .62f);
-            var shape = fogRing.shape; shape.shapeType = ParticleSystemShapeType.Circle; shape.radius = Gale.BossR;
-            shape.scale = Vector3.one; shape.radiusThickness = .08f; shape.rotation = new Vector3(90, 0, 0);
-            var emission = fogRing.emission; emission.rateOverTime = 4;
-            fogRing.Play();
-            litStars = PropFx.Emitter(transform, "star", .04f);
+            tex.SetPixels32(pixels); tex.Apply(false, true);
+            var mat = new Material(Solid) { name = "lighthouse ink" };
+            if (mat.HasProperty("_BaseMap")) mat.SetTexture("_BaseMap", tex);
+            if (mat.HasProperty("_MainTex")) mat.SetTexture("_MainTex", tex);
+            if (mat.HasProperty("_DstBlend")) mat.SetFloat("_DstBlend", (float)BlendMode.One);
+            arenaOwned.Add(tex); arenaOwned.Add(mat);
+            return mat;
         }
 
         public void BreakFog(GaleBody cloud)
         {
-            if (!fogViews.TryGetValue(cloud, out var root)) return;
-            fogViews.Remove(cloud); Destroy(root.gameObject);
-            if (FogCount == 0) fogRing.Stop(true, ParticleSystemStopBehavior.StopEmitting);
+            if (!fogViews.TryGetValue(cloud, out var wreath)) return;
+            fogViews.Remove(cloud);
+            StartCoroutine(Disperse(wreath));
+        }
+
+        IEnumerator Disperse(Renderer wreath)
+        {
+            var size = wreath.transform.localScale;
+            for (float t = 0; t < 1; t += Time.deltaTime / .5f)
+            {
+                var ink = FogInk; ink.a *= 1 - t;
+                PropFx.Tint(wreath, ink);
+                wreath.transform.localScale = size * (1 + .55f * t);
+                yield return null;
+            }
+            Destroy(wreath.gameObject);
         }
 
         public void LitTrail(PetView pet)
@@ -268,17 +337,17 @@ namespace Lingmu.World
         // ---- wind ----
         void BuildWind()
         {
-            streaks = Emitter("wind streaks", Soft, 70);
+            streaks = Emitter("wind streaks", Soft, 18);
             var r = streaks.GetComponent<ParticleSystemRenderer>();
             r.renderMode = ParticleSystemRenderMode.Stretch; r.velocityScale = .0f; r.lengthScale = 9f;
-            var main = streaks.main; main.startLifetime = 1.5f; main.startSize = .07f; main.startColor = new Color(1, 1, 1, .5f);
-            var em = streaks.emission; em.enabled = true; em.rateOverTime = 16;
-            leaves = Emitter("wind leaves", PropFx.Ink("leaf"), 30);
-            var lm = leaves.main; lm.startLifetime = 2.6f; lm.startSize = new ParticleSystem.MinMaxCurve(.09f, .15f);
-            lm.startColor = new ParticleSystem.MinMaxGradient(new Color(.55f, .78f, .35f), new Color(.95f, .86f, .45f));
+            var main = streaks.main; main.startLifetime = 1.5f; main.startSize = .05f; main.startColor = new Color(1, 1, 1, .23f);
+            var em = streaks.emission; em.enabled = true; em.rateOverTime = 5;
+            petals = Emitter("wind petals", PropFx.Ink("leaf"), 12);
+            var lm = petals.main; lm.startLifetime = 2.8f; lm.startSize = new ParticleSystem.MinMaxCurve(.13f, .19f);
+            lm.startColor = new ParticleSystem.MinMaxGradient(new Color(.94f, .65f, .67f), new Color(1, .86f, .66f));
             lm.startRotation = new ParticleSystem.MinMaxCurve(0, Mathf.PI * 2);
-            var le = leaves.emission; le.enabled = true; le.rateOverTime = 2.2f;
-            var rot = leaves.rotationOverLifetime; rot.enabled = true; rot.z = new ParticleSystem.MinMaxCurve(-3, 3);
+            var le = petals.emission; le.enabled = true; le.rateOverTime = 2.2f;
+            var rot = petals.rotationOverLifetime; rot.enabled = true; rot.z = new ParticleSystem.MinMaxCurve(-2, 2);
         }
 
         ParticleSystem Emitter(string name, Material mat, int max)
@@ -302,6 +371,7 @@ namespace Lingmu.World
         public void SetWind(GV wind)
         {
             var d = wind.Norm; float s = wind.Len;
+            windDrift = new Vector3(wind.x, 0, wind.y);
             WindField.Set(new Vector2(d.x, d.y), .05f + .03f * s, 1.6f + .5f * s);
             float flagYaw = Mathf.Atan2(d.x, d.y) * Mathf.Rad2Deg;
             for (int i = 0; i < flags.Count; i++)
@@ -310,12 +380,12 @@ namespace Lingmu.World
                 flags[i] = (flags[i].t, y);
                 if (flags[i].t) flags[i].t.localRotation = Quaternion.Euler(0, y, 0);
             }
-            foreach (var ps in new[] { streaks, leaves })
+            foreach (var ps in new[] { streaks, petals })
             {
                 if (!ps) continue;
                 var v = ps.velocityOverLifetime; v.enabled = true; v.space = ParticleSystemSimulationSpace.World;
                 float k = ps == streaks ? 1.7f * s : 1.0f * s;
-                v.x = new ParticleSystem.MinMaxCurve(d.x * k); v.y = new ParticleSystem.MinMaxCurve(ps == leaves ? -.05f : 0);
+                v.x = new ParticleSystem.MinMaxCurve(d.x * k); v.y = new ParticleSystem.MinMaxCurve(ps == petals ? -.05f : 0);
                 v.z = new ParticleSystem.MinMaxCurve(d.y * k);
                 // emit upwind so the air crosses the whole islet
                 ps.transform.position = W(-d * 2.5f, .45f);
@@ -335,14 +405,23 @@ namespace Lingmu.World
         {
             var cam = Camera.main; if (!cam) return;
             float t = Time.time;
-            foreach (var (pt, ph, size) in puffs)
+            // Replay moves holders after Update. Project the rings onto the turf after those movements, including hops.
+            foreach (var pair in calmUis)
             {
-                pt.rotation = Quaternion.LookRotation(pt.position - cam.transform.position, Vector3.up);
-                pt.localScale = Vector3.one * size * (1 + .05f * Mathf.Sin(t * 1.3f + ph));
+                var at = pair.Key.holder.position; at.y = transform.position.y + .103f;
+                pair.Value.root.position = at;
+            }
+            if (beamRenderer) PropFx.Tint(beamRenderer, new Color(1, 1, 1, .925f + .075f * Mathf.Sin(t * (2f * Mathf.PI / 3f))));
+            for (int i = 0; i < cloudBands.Length; i++)
+            {
+                var cloud = cloudBands[i];
+                var p = cloud.localPosition + windDrift * ((.06f + i * .025f) * Time.deltaTime);
+                p.x = Mathf.Repeat(p.x + 18, 36) - 18; p.z = Mathf.Repeat(p.z + 18, 36) - 18;
+                cloud.localPosition = p; cloud.rotation = cam.transform.rotation;
             }
             for (int i = 0; i < flags.Count; i++)
                 if (flags[i].t) flags[i].t.localRotation = Quaternion.Euler(0, flags[i].baseYaw + Mathf.Sin(t * 5.2f + i * 1.4f) * 9f, 0);
-            foreach (var cloud in fogViews.Values) cloud.Rotate(0, 24f * Time.deltaTime, 0);
+            foreach (var cloud in fogViews.Values) cloud.transform.Rotate(Vector3.up, 12f * Time.deltaTime, Space.World);
         }
 
         // ---- pets ----
@@ -354,10 +433,22 @@ namespace Lingmu.World
             if (boss) h *= Gale.BossR / Gale.PetR;
             var model = ModelLibrary.Place("pet_" + species, holder, holder.position, h, true, 0).transform;
             var v = new PetView { holder = holder, model = model, species = species, height = h, anim = model.GetComponentInChildren<Animator>(), lastPos = holder.position };
+            v.modelScale = model.localScale;
             if (boss)
             {
                 v.circleScale = 1.45f;
-                foreach (var r in model.GetComponentsInChildren<SkinnedMeshRenderer>()) PropFx.Tint(r, new Color(.69f, .76f, .86f));
+                // One baked-in probe for the guardian. Its lamp-facing normals pick up amber even on the night rig.
+                var probe = RenderSettings.ambientProbe;
+                probe.AddDirectionalLight((W(Gale.BeamApex, 1.12f) - W(at, h * .5f)).normalized, new Color(1, .63f, .31f), 1.35f);
+                var probes = new[] { probe }; var paint = new MaterialPropertyBlock();
+                foreach (var r in model.GetComponentsInChildren<SkinnedMeshRenderer>())
+                {
+                    r.lightProbeUsage = LightProbeUsage.CustomProvided;
+                    r.GetPropertyBlock(paint); paint.CopySHCoefficientArraysFrom(probes);
+                    paint.SetColor("_RimColor", new Color(1, .76f, .47f)); paint.SetFloat("_Rim", .60f);
+                    paint.SetColor("_EmissiveRim", new Color(.11f, .065f, .028f)); paint.SetFloat("_AlwaysRim", .55f);
+                    r.SetPropertyBlock(paint);
+                }
             }
             if (v.anim && v.anim.runtimeAnimatorController)
             {
@@ -380,7 +471,7 @@ namespace Lingmu.World
         {
             v.holder.position = W(p);
             if (speed > .2f) Face(v, dir);
-            if (v.speedParam)
+            if (v.speedParam && v.reaction == null)
             {
                 var (param, rate) = PetClips.Stride(v.species, Mathf.Min(speed, 6f), v.height);
                 v.anim.SetFloat("Speed", param); v.anim.speed = rate;
@@ -397,7 +488,33 @@ namespace Lingmu.World
             v.holder.localScale = Vector3.one;
         }
 
-        public static void Act(PetView v, string act) { if (v.anim) PetClips.Play(v.anim, act, .12f); }
+        public static void Act(PetView v, string act) { v.pose++; if (v.anim) PetClips.Play(v.anim, act, .12f); }
+
+        public void Soothe(PetView pet, float speed)
+        {
+            if (pet.reaction != null) StopCoroutine(pet.reaction);
+            Act(pet, "hit");
+            pet.reaction = StartCoroutine(Settle(pet, speed, pet.pose));
+        }
+
+        IEnumerator Settle(PetView pet, float speed, int pose)
+        {
+            bool relaxed = false;
+            for (float t = 0; t < .66f && pet.pose == pose; t += Time.deltaTime * speed)
+            {
+                if (!relaxed && t >= .13f)
+                {
+                    PetClips.Play(pet.anim, "eat", .16f); // head dips and tail settles; the biped rigs sit
+                    relaxed = true;
+                }
+                // Also readable on rigs without either clip. Only scale the artwork, never its floor ring.
+                float squash = t < .13f ? -.10f * Mathf.Sin(Mathf.PI * t / .13f) : .14f * Mathf.Sin(Mathf.PI * (t - .13f) / .53f);
+                pet.model.localScale = Vector3.Scale(pet.modelScale, new Vector3(1 + squash * .5f, 1 - squash, 1 + squash * .5f));
+                yield return null;
+            }
+            pet.model.localScale = pet.modelScale; pet.reaction = null;
+            if (pet.pose == pose) BackToMove(pet);
+        }
 
         public static void BackToMove(PetView v)
         {
@@ -405,56 +522,134 @@ namespace Lingmu.World
             { v.anim.speed = 1; v.anim.CrossFadeInFixedTime("Move", .2f, 0); }
         }
 
-        // ---- aiming: a dotted line along the predicted path, the pull band and a power ring under the pet ----
+        // ---- shot preview ----
         void BuildAim()
         {
-            aimRoot = new GameObject("aim").transform; aimRoot.SetParent(transform, false);
-            for (int i = 0; i < 46; i++)
+            aimRoot = PropFx.Child(transform, "aim", Vector3.zero);
+            var dash = new Mesh { name = "tapered brush dash" };
+            dash.vertices = new[] { new Vector3(-.34f,-.50f), new Vector3(-.50f,.03f), new Vector3(0,.50f),
+                new Vector3(.50f,.03f), new Vector3(.34f,-.50f), new Vector3(-.25f,-.32f,-.01f),
+                new Vector3(0,.35f,-.01f), new Vector3(.25f,-.32f,-.01f) };
+            dash.triangles = new[] { 0,1,2, 0,2,4, 4,2,3, 5,6,7 };
+            Color edge = new Color(.29f, .47f, .41f);
+            dash.colors = new[] { edge, edge, edge, edge, edge, PropFx.Cream, Color.white, PropFx.Cream };
+            dash.RecalculateBounds(); arenaOwned.Add(dash);
+            for (int i = 0; i < 48; i++)
             {
-                var q = PropFx.Piece(aimRoot, "dot", Vector3.zero, Vector3.one * .15f, Color.white, PrimitiveType.Quad);
-                var r = q.GetComponent<Renderer>(); r.sharedMaterial = Soft; r.shadowCastingMode = ShadowCastingMode.Off; r.receiveShadows = false;
-                q.transform.localRotation = Quaternion.Euler(90, 0, 0); q.SetActive(false); dots.Add(r);
+                var r = Stamp(aimRoot, "dot", Solid, Color.white, Vector3.one, dash);
+                r.gameObject.SetActive(false); dots.Add(r);
             }
             band = new GameObject("pull band").AddComponent<LineRenderer>(); band.transform.SetParent(aimRoot, false);
             band.sharedMaterial = Solid; band.widthMultiplier = .07f; band.numCapVertices = 4;
             band.shadowCastingMode = ShadowCastingMode.Off; band.receiveShadows = false; band.enabled = false;
             SetPullBand();
-            powerRing = new GameObject("power ring").transform; powerRing.SetParent(aimRoot, false);
-            powerRing.localRotation = Quaternion.Euler(90, 0, 0);
-            powerFill = powerRing.gameObject.AddComponent<MeshFilter>();
-            powerRenderer = powerRing.gameObject.AddComponent<MeshRenderer>(); powerRenderer.sharedMaterial = Solid;
-            powerRenderer.shadowCastingMode = ShadowCastingMode.Off; powerRing.gameObject.SetActive(false);
+
+            shooterRing = Stamp(transform, "shooter ring", Solid, new Color(.62f, .38f, .20f), Vector3.one, Arc(0, 1, .66f, .84f)).transform;
+            Stamp(shooterRing, "warm band", Solid, new Color(1, .81f, .44f), Vector3.one, Arc(0, 1, .69f, .81f)).transform.localPosition = Vector3.back * .006f;
+            shooterRing.gameObject.SetActive(false);
+            landing = Stamp(aimRoot, "wind landing", Soft, new Color(1, .84f, .57f, .58f), Vector3.one * 1.08f).transform;
+            landing.localRotation = Quaternion.Euler(90, 0, 0);
+            Stamp(landing, "landing edge", Soft, new Color(.32f, .53f, .47f, .73f), Vector3.one, Arc(0, 1, .32f, .49f)).transform.localPosition = Vector3.back * .006f;
+            landing.gameObject.SetActive(false);
         }
 
-        // path: predicted positions (Gale.Preview); cut: last index shown; power 0..1
-        public void ShowAim(PetView me, List<GV> path, int cut, float power, Vector3 pullWorld, List<GV> partner = null, int bump = 0)
+        public void SetShooter(PetView me)
         {
-            int used = 0;
-            void Trail(List<GV> points, int start, int end, float limit, float alpha)
+            if (shooterRing.parent == me.holder) return;
+            shooterRing.SetParent(me.holder, false); shooterRing.localPosition = Vector3.up * .10f;
+            shooterRing.localRotation = Quaternion.Euler(90, 0, 0); shooterRing.gameObject.SetActive(true);
+        }
+
+        void DrawDashes(List<GV> path, int budget, bool partner, ref int used)
+        {
+            float total = 0;
+            for (int i = 1; i < path.Count; i++) total += (path[i] - path[i - 1]).Len;
+            float walked = 0, next = partner ? .30f : .77f;
+            float spacing = Mathf.Max(.39f, (total - next) / Mathf.Max(1, budget - 1));
+            int limit = Mathf.Min(dots.Count, used + budget);
+            for (int i = 1; i < path.Count && used < limit; i++)
             {
-                float next = .55f, walked = 0;
-                for (int i = start + 1; i <= end && used < dots.Count; i++)
+                var step = path[i] - path[i - 1]; float length = step.Len;
+                walked += length;
+                if (walked < next || length < .0001f) continue;
+                var at = path[i] - step * ((walked - next) / length);
+                next += spacing;
+                var r = dots[used++]; r.gameObject.SetActive(true);
+                r.transform.SetPositionAndRotation(W(at, .12f), Quaternion.Euler(90, Mathf.Atan2(step.x, step.y) * Mathf.Rad2Deg, 0));
+                float taper = Mathf.Lerp(1, .7f, i / (float)(path.Count - 1));
+                r.transform.localScale = new Vector3(.175f * taper, .29f * taper, 1);
+                PropFx.Tint(r, new Color(1, 1, 1, partner ? .70f : 1));
+            }
+        }
+
+        void Mark(ref Renderer mark, string shape, Vector3 at, Color ink)
+        {
+            if (!mark)
+            {
+                bool link = shape == "link";
+                if (link && !linkLoop) linkLoop = Arc(0, 1, .30f, .51f);
+                mark = Stamp(aimRoot, shape + " aim mark", link ? Solid : PropFx.Ink(shape), ink, Vector3.one * .62f);
+                if (link)
                 {
-                    walked += (points[i] - points[i - 1]).Len;
-                    if (walked > limit) break;
-                    if (walked < next) continue;
-                    next += .3f;
-                    var r = dots[used++]; r.gameObject.SetActive(true);
-                    r.transform.position = W(points[i], .06f);
-                    float fade = 1 - (float)used / dots.Count * .55f;
-                    r.transform.localScale = Vector3.one * (.16f * (.75f + .25f * fade));
-                    PropFx.Tint(r, new Color(1, .98f, .9f, alpha * fade));
+                    // Two interlocking loops on a single dark backing.
+                    var loops = mark.transform;
+                    var first = Stamp(loops, "link", Solid, ink, new Vector3(.54f, .32f, 1), linkLoop);
+                    var second = Stamp(loops, "link", Solid, ink, first.transform.localScale, linkLoop);
+                    first.transform.localPosition = new Vector3(-.14f, -.07f, -.01f);
+                    second.transform.localPosition = new Vector3(.14f, .07f, -.01f);
+                    first.transform.localRotation = second.transform.localRotation = Quaternion.Euler(0, 0, 28);
+                    first.sortingOrder = second.sortingOrder = 4; mark.enabled = false;
+                }
+                var back = Stamp(mark.transform, "ink backing", Soft, new Color(.23f, .21f, .26f, .92f), Vector3.one * 1.46f);
+                back.transform.localPosition = Vector3.forward * .02f; back.sortingOrder = 2;
+                mark.sortingOrder = 3;
+            }
+            if (!activeMarks.Contains(mark))
+            {
+                activeMarks.Add(mark); mark.gameObject.SetActive(true);
+                mark.transform.position = at; mark.transform.rotation = Camera.main.transform.rotation;
+                PropFx.Tint(mark, ink);
+            }
+            else if (ink == PropFx.Gold) PropFx.Tint(mark, ink);
+        }
+
+        public void ShowAim(GaleState g, GaleShot shot, List<PetView> team, List<PetView> foes, Vector3 pullWorld)
+        {
+            foreach (var mark in activeMarks) mark.gameObject.SetActive(false);
+            activeMarks.Clear();
+            int used = 0;
+            // Leave enough strokes for both relay paths, even on a long tailwind shot.
+            int reserve = shot.hits.Exists(h => h.kind == "mate") ? (team.Count - 1) * 8 : 0;
+            DrawDashes(shot.path, dots.Count - reserve, false, ref used);
+            foreach (var h in shot.hits)
+            {
+                if (h.kind == "body" && !g.foes[h.index].fled)
+                {
+                    var pet = foes[h.index]; var hitter = g.b.me.mons[h.by < 0 ? g.b.me.active : h.by];
+                    bool strong = !h.blocked && Gale.ElementFactor(hitter.element, g.foes[h.index].mon.element) > 1;
+                    Mark(ref pet.aimMark, "heart", pet.holder.position + Vector3.up * (pet.height + .31f),
+                        strong ? PropFx.Gold : new Color(1, .64f, .72f));
                 }
             }
-            Trail(path, 0, cut, float.PositiveInfinity, .92f);
-            // 12-04 (WP-2C): a short, fainter trail shares the existing mobile dot pool.
-            if (partner != null) Trail(partner, bump, partner.Count - 1, 1.5f, .45f);
+            for (int slot = 0; slot < team.Count; slot++)
+            {
+                if (slot == g.b.me.active || !shot.hits.Exists(h => h.kind == "mate" && (h.index == slot || h.by == slot))) continue;
+                var pet = team[slot];
+                DrawDashes(shot.partners[slot], 8, true, ref used);
+                Mark(ref pet.aimMark, "link", pet.holder.position + Vector3.up * (pet.height + .31f), new Color(.72f, 1, .89f));
+            }
+            for (int i = 0; i < g.orbs.Count; i++)
+            {
+                var orb = g.orbs[i];
+                // Boss light is swept per party member. In ordinary battles TakeOrbs samples only the shooter's path.
+                bool picked = g.Boss ? shot.orbsTaken.Exists(t => t.orb == orb) : shot.path.Exists(p => (p - orb.p).Len < Gale.PetR + Gale.OrbR);
+                if (picked) Mark(ref orbMarks[i], "star", W(orb.p, 1.02f), PropFx.Gold);
+            }
             for (int i = used; i < dots.Count; i++) dots[i].gameObject.SetActive(false);
+            landing.position = W(shot.end, .10f); landing.gameObject.SetActive(true);
             band.enabled = true;
-            var at = me.holder.position + Vector3.up * .25f; band.SetPosition(0, at); band.SetPosition(1, pullWorld + Vector3.up * .25f);
-            powerRing.gameObject.SetActive(true); powerRing.position = me.holder.position + Vector3.up * .04f;
-            powerFill.sharedMesh = Arc(powerFill.sharedMesh, 0, Mathf.Max(.02f, power), .62f, .74f);
-            PropFx.Tint(powerRenderer, Color.Lerp(new Color(1, .96f, .84f, .8f), new Color(1, .8f, .32f, .95f), power));
+            band.SetPosition(0, team[g.b.me.active].holder.position + Vector3.up * .25f);
+            band.SetPosition(1, pullWorld + Vector3.up * .25f);
         }
 
         void SetPullBand()
@@ -489,38 +684,34 @@ namespace Lingmu.World
         {
             foreach (var d in dots) d.gameObject.SetActive(false);
             if (railGlow && railGlow.enabled) { railGlow.enabled = false; SetPullBand(); }
-            band.enabled = false; powerRing.gameObject.SetActive(false);
+            foreach (var mark in activeMarks) mark.gameObject.SetActive(false);
+            activeMarks.Clear();
+            band.enabled = false; landing.gameObject.SetActive(false);
         }
 
-        // ---- calm: a ring over each wild pet's head that fills as it calms down, with a heart in it ----
+        // One fixed mesh per fill: reveal triangle pairs without allocating geometry as the ring grows.
         public void CalmRing(PetView foe, int calm)
         {
             if (foe == null || !foe.holder) return;
             if (!calmUis.TryGetValue(foe, out var ui))
             {
-                var root = new GameObject("calm ring").transform; root.SetParent(transform, false);
-                var back = new GameObject("track").AddComponent<MeshFilter>(); back.transform.SetParent(root, false);
-                back.sharedMesh = Arc(null, 0, 1, .2f, .29f);
-                var br = back.gameObject.AddComponent<MeshRenderer>(); br.sharedMaterial = Solid; br.shadowCastingMode = ShadowCastingMode.Off;
-                PropFx.Tint(br, new Color(.24f, .2f, .17f, .45f));
-                var fill = new GameObject("fill").AddComponent<MeshFilter>(); fill.transform.SetParent(root, false);
-                fill.transform.localPosition = new Vector3(0, 0, -.005f);
-                var ren = fill.gameObject.AddComponent<MeshRenderer>(); ren.sharedMaterial = Solid; ren.shadowCastingMode = ShadowCastingMode.Off;
-                var heart = new GameObject("heart").AddComponent<SpriteRenderer>(); heart.transform.SetParent(root, false);
-                heart.sprite = UI.UiKit.Kit("heart"); heart.transform.localPosition = new Vector3(0, 0, -.01f);
-                if (heart.sprite) heart.transform.localScale = Vector3.one * (.26f / Mathf.Max(.01f, heart.sprite.bounds.size.x));
-                ui = new CalmUi { root = root, fill = fill, renderer = ren, shown = -1 };
-                calmUis[foe] = ui;
+                var root = PropFx.Child(transform, "calm ring", Vector3.zero);
+                root.rotation = Quaternion.Euler(90, 0, 0); root.localScale = Vector3.one * foe.circleScale;
+                Stamp(root, "track", Solid, new Color(.36f, .24f, .27f, .72f), Vector3.one, Arc(0, 1, .66f, .81f));
+                var mesh = Arc(0, 1, .676f, .796f);
+                var fill = Stamp(root, "fill", Solid, Color.white, Vector3.one, mesh);
+                fill.transform.localPosition = Vector3.back * .008f;
+                ui = new CalmUi { root = root, fill = mesh, renderer = fill, segments = (int)mesh.GetIndexCount(0) / 6, shown = calm };
+                calmUis.Add(foe, ui);
             }
             ui.root.gameObject.SetActive(true);
-            ui.root.position = foe.holder.position + Vector3.up * (foe.height + .42f);
-            var cam = Camera.main; if (cam) ui.root.rotation = Quaternion.LookRotation(ui.root.position - cam.transform.position, cam.transform.up);
-            if (ui.shown != calm)
-            {
-                ui.shown = calm; float f = Mathf.Clamp01(calm / (float)Gale.CalmMax);
-                ui.fill.sharedMesh = Arc(ui.fill.sharedMesh, 0, Mathf.Max(.001f, f), .2f, .29f, true);
-                PropFx.Tint(ui.renderer, f >= 1 ? new Color(1, .82f, .3f) : Color.Lerp(new Color(1, .62f, .7f), new Color(1, .78f, .45f), f));
-            }
+            ui.shown = Mathf.MoveTowards(ui.shown, calm, Time.deltaTime * 105);
+            int drawn = Mathf.RoundToInt(ui.shown * ui.segments / Gale.CalmMax);
+            if (drawn == ui.drawn) return;
+            ui.drawn = drawn; ui.renderer.enabled = drawn > 0;
+            var part = ui.fill.GetSubMesh(0); part.indexCount = drawn * 6;
+            ui.fill.SetSubMesh(0, part, MeshUpdateFlags.DontRecalculateBounds);
+            PropFx.Tint(ui.renderer, drawn == ui.segments ? new Color(1, .76f, .79f) : new Color(1, .57f, .66f));
         }
 
         public void HideCalmRing(PetView foe)
@@ -538,7 +729,7 @@ namespace Lingmu.World
                 for (int i = 0; i < 14; i++)
                 {
                     var seg = new GameObject("dash").AddComponent<MeshFilter>(); seg.transform.SetParent(hint, false);
-                    seg.sharedMesh = Arc(null, i / 14f, i / 14f + .045f, 1.02f, 1.12f, true);
+                    seg.sharedMesh = Arc(i / 14f, i / 14f + .045f, 1.02f, 1.12f);
                     seg.transform.localRotation = Quaternion.Euler(90, 0, 0);
                     var r = seg.gameObject.AddComponent<MeshRenderer>(); r.sharedMaterial = Solid; r.shadowCastingMode = ShadowCastingMode.Off;
                     PropFx.Tint(r, new Color(1, .93f, .62f, .9f));
@@ -555,21 +746,22 @@ namespace Lingmu.World
         }
 
         // a flat ring from `from` to `to` (0..1 of a turn, starting at the top and going clockwise as seen from the front)
-        static Mesh Arc(Mesh m, float from, float to, float inner, float outer, bool clockwise = true)
+        Mesh Arc(float from, float to, float inner, float outer)
         {
-            if (!m) m = new Mesh { name = "arc", hideFlags = HideFlags.DontSave };
+            var m = new Mesh { name = "arc", hideFlags = HideFlags.DontSave }; arenaOwned.Add(m);
             int seg = Mathf.Max(2, Mathf.CeilToInt((to - from) * 64));
-            var v = new Vector3[(seg + 1) * 2]; var tri = new int[seg * 6];
+            var v = new Vector3[(seg + 1) * 2]; var uv = new Vector2[v.Length]; var tri = new int[seg * 6];
             for (int i = 0; i <= seg; i++)
             {
                 float t = Mathf.Lerp(from, to, i / (float)seg) * Mathf.PI * 2;
-                var d = new Vector3(Mathf.Sin(t) * (clockwise ? 1 : -1), Mathf.Cos(t), 0);
+                var d = new Vector3(Mathf.Sin(t), Mathf.Cos(t), 0);
                 v[i * 2] = d * inner; v[i * 2 + 1] = d * outer;
+                uv[i * 2] = new Vector2(0, .5f); uv[i * 2 + 1] = new Vector2(1, .5f);
                 if (i == seg) break;
                 int k = i * 6, a = i * 2;
                 tri[k] = a; tri[k + 1] = a + 1; tri[k + 2] = a + 2; tri[k + 3] = a + 1; tri[k + 4] = a + 3; tri[k + 5] = a + 2;
             }
-            m.Clear(); m.vertices = v; m.triangles = tri; m.RecalculateBounds();
+            m.vertices = v; m.uv = uv; m.triangles = tri; m.RecalculateBounds();
             return m;
         }
     }

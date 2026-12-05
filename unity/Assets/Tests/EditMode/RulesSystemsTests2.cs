@@ -982,4 +982,253 @@ public class RulesSystemsTests2
         c.Ok("钓鱼、雨水和信箱进度可正常存读", Valid(s) && Valid(full) && SaveCodec.Decode(SaveCodec.Encode(s)).state.lastMailDay == s.day);
         c.Done();
     }
+
+    [Test] public void 小屋初访_礼物合法可收回_读档不再布置()
+    {
+        var s = New();
+        Inventory.AddItem(s.inventory, "item_furn_lamp", 2);
+        var bag = Checks.J(s.inventory);
+        Assert.IsTrue(Cottage.Welcome(s));
+        var items = House.Of(s).items;
+        CollectionAssert.AreEquivalent(new[] { "item_furn_rug", "item_furn_lamp", "item_furn_plant" }, items.Select(it => it.id));
+        Assert.AreEqual(bag, Checks.J(s.inventory), "铃奶奶带来自己的家具");
+        for (int i = 0; i < items.Count; i++)
+        {
+            var it = items[i];
+            Assert.IsTrue(House.CanPlace(s, it.id, it.x, it.y, it.rot, i).ok);
+        }
+        Assert.IsTrue(House.Move(s, 0, 3, 3).ok && House.Rotate(s, 0).ok);
+        while (items.Count > 0) Assert.IsTrue(House.PickUp(s, 0).ok);
+        s = SaveCodec.Decode(SaveCodec.Encode(s)).state;
+        Assert.IsTrue(s.cottageWelcomed && Valid(s));
+        Assert.IsFalse(Cottage.Welcome(s));
+        Assert.IsEmpty(House.Of(s).items, "玩家收起家具后不再补发");
+    }
+
+    [TestCase("item_furn_rug"), TestCase("item_furn_lamp"), TestCase("item_furn_plant")]
+    public void 小屋初访_已有任一迎新家具就保留原样(string id)
+    {
+        var s = New(); Inventory.AddItem(s.inventory, id);
+        Assert.IsTrue(House.Place(s, id, 4, 3).ok);
+        var room = Checks.J(s.house);
+        Assert.IsFalse(Cottage.Welcome(s));
+        Assert.AreEqual(room, Checks.J(s.house));
+        Assert.IsTrue(s.cottageWelcomed);
+    }
+
+    [Test] public void 小屋初访_摆不下的礼物不占背包()
+    {
+        var s = New();
+        for (int y = 0; y < House.RoomH; y++)
+            for (int x = 0; x < House.RoomW; x++)
+                if (House.CanPlace(s, "item_furn_chair", x, y).ok)
+                    House.Of(s).items.Add(new HouseItem { id = "item_furn_chair", x = x, y = y });
+        var bag = Checks.J(s.inventory);
+        Assert.IsTrue(Cottage.Welcome(s));
+        Assert.AreEqual(1, s.house.items.Count(it => it.id == "item_furn_rug"), "地毯可铺在椅子下面");
+        Assert.IsFalse(s.house.items.Any(it => it.id is "item_furn_lamp" or "item_furn_plant"));
+        Assert.AreEqual(bag, Checks.J(s.inventory));
+        Assert.IsTrue(Valid(s), Errs(s));
+    }
+
+    [Test] public void 小屋初访_床边有椅子就换灯位_灯随家具存读()
+    {
+        var s = New(); Inventory.AddItem(s.inventory, "item_furn_chair");
+        Assert.IsTrue(House.Place(s, "item_furn_chair", 2, 0).ok);
+        Assert.IsTrue(Cottage.Welcome(s)); var items = House.Of(s).items;
+        int lamp = items.FindIndex(it => it.id == "item_furn_lamp");
+        Assert.AreNotEqual((2, 0), (items[lamp].x, items[lamp].y));
+        Inventory.AddItem(s.inventory, "item_furn_lamp");
+        Assert.IsTrue(House.Place(s, "item_furn_lamp", 9, 3).ok);
+        items[lamp].lampOn = true;
+        Assert.IsTrue(House.Move(s, lamp, 3, 2).ok && House.Rotate(s, lamp).ok);
+        Assert.IsTrue(House.PickUp(s, 0).ok);
+        s = SaveCodec.Decode(SaveCodec.Encode(s)).state;
+        Assert.IsTrue(s.house.items[lamp - 1].lampOn);
+        Assert.IsFalse(s.house.items.Last().lampOn);
+        Assert.IsTrue(Valid(s), Errs(s));
+    }
+
+    // 12-05 (polish): each row is a real room at the first point of its reward tier.
+    static GameState DreamRoom(int tier)
+    {
+        var s = New(); s.player.hunger = 40;
+        string[] ids = { "item_furn_chair", "item_furn_table", "item_furn_rug", "item_furn_lamp", "item_furn_plant", "item_furn_petbed" };
+        int count = new[] { 0, 2, 4, 6 }[tier];
+        for (int i = 0; i < count; i++)
+        {
+            Inventory.AddItem(s.inventory, ids[i]);
+            Assert.IsTrue(House.Place(s, ids[i], 2 + i % 4 * 2, 2 + i / 4 * 2).ok);
+        }
+        return s;
+    }
+
+    [TestCase(0, 0, 1f, 0), TestCase(1, 5, 1f, 0), TestCase(2, 10, 1.1f, 720), TestCase(3, 15, 1.15f, 840)]
+    public void 好梦_各档奖励与到点失效(int tier, int hunger, float speed, int until)
+    {
+        var s = DreamRoom(tier);
+        foreach (var p in s.pets) p.affection = 12;
+        s.Pet(s.party[0]).affection = 100;
+        var line = Comfort.AfterSleep(s);
+        Assert.AreEqual(tier == 0, line == null);
+        if (tier == 2) Assert.AreEqual("睡得很香（舒适）：今天上午走路更轻快", line);
+        Assert.AreEqual(40 + hunger, s.player.hunger);
+        foreach (var p in s.pets)
+            Assert.AreEqual(p.uid == s.party[0] ? 100 : tier == 1 && s.party.Contains(p.uid) ? 13 : 12, p.affection);
+        Assert.AreEqual(until, s.dreamUntil);
+        Assert.AreEqual(tier == 3, s.bedsideGift != null);
+        s = SaveCodec.Decode(SaveCodec.Encode(s)).state;
+        Assert.AreEqual(speed, Cottage.DreamMultiplier(s));
+        Assert.IsNull(Comfort.AfterSleep(s), "同一早晨不能重复领奖");
+        Assert.AreEqual(40 + hunger, s.player.hunger);
+        if (until > 0)
+        {
+            var tomorrow = s.Clone(); tomorrow.day++;
+            Assert.AreEqual(1f, Cottage.DreamMultiplier(tomorrow));
+            s.clock = until - 1; Assert.AreEqual(speed, Cottage.DreamMultiplier(s));
+            s.clock++; Assert.AreEqual(1f, Cottage.DreamMultiplier(s));
+            Assert.AreEqual(0, s.dreamUntil); Assert.AreEqual(1f, s.dreamSpeed);
+        }
+        Assert.IsTrue(Valid(s), Errs(s));
+    }
+
+    [Test] public void 好梦_床边礼物随种子和日期复现_满包跳过()
+    {
+        var s = DreamRoom(3); var seen = new HashSet<string>();
+        for (int day = 2; day <= 25; day++)
+        {
+            s.day = day; var copy = s.Clone(); Comfort.AfterSleep(s); Comfort.AfterSleep(copy);
+            var gift = s.bedsideGift;
+            Assert.AreEqual(Checks.J(gift), Checks.J(copy.bedsideGift));
+            Assert.IsTrue(gift.id == "item_berry" ? gift.count == 3 : GameData.CropBySeed(gift.id) != null && gift.count == 1);
+            seen.Add(gift.id); int before = Inventory.CountOf(s.inventory, gift.id);
+            s = SaveCodec.Decode(SaveCodec.Encode(s)).state;
+            Assert.IsNotNull(Cottage.TakeGift(s)); Assert.IsNull(Cottage.TakeGift(s));
+            Assert.AreEqual(before + gift.count, Inventory.CountOf(s.inventory, gift.id));
+        }
+        Assert.IsTrue(seen.Contains("item_berry") && seen.Count > 1);
+        s.day++;
+        s.inventory = GameData.Items.Keys.Where(id => id != "item_berry" && id != "item_bigbag" && GameData.CropBySeed(id) == null)
+            .Take(Crafting.BagSlots(s)).Select(id => new ItemStack(id, 1)).ToList();
+        var bag = Checks.J(s.inventory); Comfort.AfterSleep(s);
+        Assert.IsNull(s.bedsideGift); Assert.AreEqual(bag, Checks.J(s.inventory)); Assert.IsTrue(Valid(s));
+    }
+
+    [Test] public void 小屋茶_旧档从无加速开始_同天限一次()
+    {
+        var old = Checks.AsJson(New());
+        foreach (var key in new[] { "cottageWelcomed", "teaDay", "dreamDay", "dreamUntil", "dreamSpeed", "bedsideGift" }) old.Remove(key);
+        var s = SaveCodec.Decode(Checks.Raw(old)).state;
+        Assert.AreEqual(1f, Cottage.DreamMultiplier(s)); Assert.IsFalse(s.cottageWelcomed);
+        s.player.hunger = s.player.hungerMax - 1;
+        Assert.IsTrue(Cottage.DrinkTea(s)); Assert.AreEqual(s.player.hungerMax, s.player.hunger);
+        s = SaveCodec.Decode(SaveCodec.Encode(s)).state; s.player.hunger = 50;
+        Assert.IsFalse(Cottage.DrinkTea(s)); Assert.AreEqual(50, s.player.hunger);
+        s.day++; Assert.IsTrue(Cottage.DrinkTea(s)); Assert.AreEqual(53, s.player.hunger);
+        Assert.IsTrue(Valid(s), Errs(s));
+    }
+
+    [Test] public void 好梦_同一天不同种子也有不同晨礼()
+    {
+        var room = DreamRoom(3); var gifts = new HashSet<string>();
+        for (int seed = 1; seed <= 16; seed++)
+        {
+            var s = room.Clone(); s.seed = seed; Comfort.AfterSleep(s);
+            gifts.Add(s.bedsideGift.id);
+        }
+        Assert.Greater(gifts.Count, 1);
+    }
+
+    // 12-05 (polish): arriving after midnight or jumping the clock must select the same stop as walking there.
+    [TestCase(359, "porch", "porch", "porch")]
+    [TestCase(360, "basket", "works", "fountain")]
+    [TestCase(719, "basket", "works", "fountain")]
+    [TestCase(720, "porch", "north", "porch")]
+    [TestCase(1079, "porch", "north", "porch")]
+    [TestCase(1080, "fountain", "plaza", "telescope")]
+    [TestCase(1199, "fountain", "plaza", "telescope")]
+    [TestCase(1200, "porch", "porch", "porch")]
+    [TestCase(1500, "porch", "porch", "porch")]
+    public void 小镇作息按钟点换地方(int clock, string granny, string ali, string lumi)
+    {
+        Assert.AreEqual(granny, Lingmu.Game.TownArea.ScheduledPlace("granny", clock));
+        Assert.AreEqual(ali, Lingmu.Game.TownArea.ScheduledPlace("ali", clock));
+        Assert.AreEqual(lumi, Lingmu.Game.TownArea.ScheduledPlace("lumi", clock));
+    }
+
+    [Test] public void 路过问候取本人的台词_下雨盖过时段()
+    {
+        var s = New();
+        foreach (var npc in new[] { "granny", "ali", "lumi" })
+        {
+            s.day = 1;
+            foreach (var (hour, period) in new[] { (9, "morning"), (15, "day"), (18, "evening"), (22, "evening") })
+            {
+                s.clock = H(hour);
+                var line = TownLines.Pick(s, $"greetings.{npc}.{period}", "");
+                Assert.IsNotEmpty(line);
+                Assert.AreEqual(line, TownLines.Greeting(s, npc));
+            }
+            s.day = Enumerable.Range(3, 100).First(d => Weather.Of(s, d) == "rain");
+            s.clock = H(9);
+            var rain = TownLines.Pick(s, $"greetings.{npc}.rain", "");
+            Assert.IsNotEmpty(rain);
+            Assert.AreEqual(rain, TownLines.Greeting(s, npc));
+        }
+        s.day = 1;
+        Assert.AreEqual("早呀！", TownLines.Greeting(s, "visitor"));
+    }
+
+    [Test] public void 小镇便签_委托灯塔许愿果蔬筐依次出现()
+    {
+        var s = New();
+        foreach (var area in new[] { "home", "house", "expedition" })
+        {
+            s.player.area = area;
+            var all = Goals.All(s);
+            Assert.AreEqual(all.First().id, Goals.Pick(s, null).id);
+            Assert.AreEqual(all.Last().id, Goals.Pick(s, all.Last().id).id);
+        }
+        s.player.area = "town";
+        var t = Town.Of(s); var w = Progress.Of(s);
+        w.bridge = true;
+        void Expect(string place, string text)
+        {
+            var g = Goals.Pick(s, null);
+            Assert.AreEqual("town", g.area); Assert.AreEqual(place, g.place); Assert.AreEqual(text, g.text);
+        }
+        Expect("npc:granny", "和铃奶奶聊聊（有委托）");
+        foreach (var q in GameData.Quests) t.quests[q.id] = "done";
+        t.quests["ali_wood"] = "active";
+        t.errandDay = GameData.NpcIds.ToDictionary(n => n, n => s.day);
+        Inventory.AddItem(s.inventory, "item_wood", 20);
+        Expect("npc:ali", "和阿栗聊聊（有委托）");
+        Inventory.RemoveItem(s.inventory, "item_wood", Inventory.CountOf(s.inventory, "item_wood"));
+        t.errandDay["lumi"] = s.day - 1;
+        Expect("npc:lumi", "和露米聊聊（有委托）");
+        t.errandDay["lumi"] = s.day;
+        t.quests["lumi_shadecat"] = "active";
+        s.party = s.pets.Where(p => p.species == "shadecat").Select(p => p.uid).ToList();
+        s.inventory = GameData.Items.Keys.Where(id => id != "item_book_shadow" && id != "item_bigbag")
+            .Take(Inventory.BagSlots).Select(id => new ItemStack(id, 1)).ToList();
+        Assert.AreEqual("full", Town.Complete(s, "lumi_shadecat").reason);
+        Expect("lighthouse", Lighthouse.Text.repair_steps[0].title);
+        s.inventory.RemoveAt(0);
+        Expect("npc:lumi", "和露米聊聊（有委托）");
+        t.quests["lumi_shadecat"] = "done";
+        for (int i = 0; i < Lighthouse.Text.repair_steps.Length; i++)
+        {
+            w.lighthouseStep = i;
+            Expect("lighthouse", Lighthouse.Text.repair_steps[i].title);
+        }
+        w.lighthouseLit = true; w.lighthouseStep++; s.clock = H(15);
+        Expect("lighthouse", "天黑后去灯塔驱散浓雾");
+        s.clock = H(19); Expect("lighthouse", "去灯塔驱散浓雾");
+        w.lighthouseBossDone = true;
+        Expect("fountain", "去喷泉许个愿");
+        t.wishDay = s.day;
+        Expect("basket", "果蔬筐今天收" + GameData.Item(Errands.BasketCrop(s)).name);
+        t.basketDay = s.day; t.basketSold = Errands.BasketCap;
+        Assert.AreEqual("guide:depart", Goals.Pick(s, null).id);
+    }
 }

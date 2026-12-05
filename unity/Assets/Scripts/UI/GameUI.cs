@@ -28,6 +28,8 @@ namespace Lingmu.UI
         Material mapPaint;
         float nextMini, nextHud;
         TextMeshProUGUI dayText, clockText, phaseText, goalText, cloverText, spotText, actionText;
+        RectTransform dreamChip;
+        TextMeshProUGUI dreamText;
         Image phaseIcon, actionIcon, spotIcon, joyBaseImg;
         Outline joyRing;
         string shownVerb = "?", shownSpot;
@@ -140,6 +142,9 @@ namespace Lingmu.UI
                 var peek = Panel(bar.root, "reading", Color.white, DarkGlass, false).Dock(.5f, 0, .5f, 1, 0, -6, 128, 38);
                 bar.value.rectTransform.SetParent(peek, false); bar.value.rectTransform.Fill(); bar.value.color = WoodDark;
             }
+            // 12-05 (polish): stay under the clock when it slides left indoors, below the bar readings.
+            dreamChip = Chip(status, "好梦", Cream, 238, 38).TopL(0, 130, 238, 38);
+            dreamText = dreamChip.GetComponentInChildren<TextMeshProUGUI>(); dreamChip.gameObject.SetActive(false);
 
             goalCard = Panel(hudRoot, "goal", Color.white, GoalWash, true).TopL(28, 197, 506, 64);
             KitImage(goalCard, "quest_mark", 38).TopL(12, 13, 38, 38);
@@ -252,15 +257,18 @@ namespace Lingmu.UI
                 var vp = cam.WorldToViewportPoint(spot.pos + Vector3.up * lift);
                 if (vp.z >= cam.nearClipPlane && vp.z <= cam.farClipPlane && vp.x >= .04f && vp.x <= .96f && vp.y >= .05f && vp.y <= .92f)
                 {
-                    float vx = Mathf.Clamp(vp.x, .09f, .91f), vy = Mathf.Clamp(vp.y, .08f, .88f);
+                    // 12-05: keep the whole chip on screen - a long label centred near the edge was cut off ("钓鱼 · 看到叹号就收竿")
+                    float half = hudRoot.rect.width > 1 ? (spotChip.sizeDelta.x * .5f + 24) / hudRoot.rect.width : .09f;
+                    float vx = Mathf.Clamp(vp.x, Mathf.Max(.09f, half), Mathf.Min(.91f, 1 - half)), vy = Mathf.Clamp(vp.y, .08f, .88f);
                     spotChip.anchorMin = spotChip.anchorMax = new Vector2(vx, vy);
                     spotChip.pivot = new Vector2(.5f, 0);
                     spotChip.anchoredPosition = new Vector2(0, 8);
                     return;
                 }
             }
-            spotChip.anchorMin = spotChip.anchorMax = new Vector2(1, 0); spotChip.pivot = new Vector2(.5f, 0);
-            spotChip.anchoredPosition = new Vector2(-150, 242);
+            // above the action button, right-aligned so a long label grows to the left instead of off the screen
+            spotChip.anchorMin = spotChip.anchorMax = new Vector2(1, 0); spotChip.pivot = new Vector2(1, 0);
+            spotChip.anchoredPosition = new Vector2(-40, 242);
         }
 
         bool OverUi(Vector2 screen)
@@ -409,6 +417,10 @@ namespace Lingmu.UI
             var s = session.S; var phase = GameTime.PhaseAt(s.clock);
             dayText.text = $"第 {s.day} 天"; clockText.text = GameTime.Format(s.clock); phaseText.text = GameTime.PhaseNames[phase];
             phaseIcon.sprite = Kit(phase == "night" ? "moon" : "sun"); phaseIcon.enabled = phaseIcon.sprite;
+            float speed = PlayerMover.SpeedMultiplier;
+            bool dream = speed > 1f;
+            dreamChip.gameObject.SetActive(dream);
+            if (dream) dreamText.text = $"好梦 · 走路 +{Mathf.RoundToInt((speed - 1f) * 100)}%";
         }
         RectTransform MenuCell(RectTransform tray, string icon, string caption, Action act, int i)
         {

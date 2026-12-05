@@ -345,28 +345,84 @@ namespace Lingmu.Game
         }
     }
 
-    // 12-05 (WP-3C): a few drops in front of the camera cover the view at any zoom on either island.
+    // 12-05: camera pitch and zoom should move the splash patch across the ground, never lift it.
+    [DefaultExecutionOrder(200)]
+    sealed class RainSplashPlane : MonoBehaviour
+    {
+        Transform eye;
+        void Awake() => eye = GetComponentInParent<Camera>().transform;
+        void OnEnable() => LateUpdate();
+        void LateUpdate()
+        {
+            var at = eye.position; var dir = eye.forward;
+            at += dir * (at.y > 0 && dir.y < -.01f ? -at.y / dir.y : 6f);
+            at.y = 0;
+            transform.SetPositionAndRotation(at, Quaternion.Euler(90, eye.eulerAngles.y, 0));
+        }
+    }
+
+    // 12-05 (WP-3C): a camera-sized shower covers either island without simulating rain across the whole map.
     static class IslandRain
     {
+        static Texture2D ring;
+
+        static Texture2D RingStamp()
+        {
+            if (ring) return ring;
+            const int n = 32;
+            ring = new Texture2D(n, n, TextureFormat.RGBA32, false) {
+                name = "rain ripple", wrapMode = TextureWrapMode.Clamp, filterMode = FilterMode.Bilinear
+            };
+            var pixels = new Color32[n * n];
+            for (int y = 0; y < n; y++) for (int x = 0; x < n; x++)
+            {
+                float u = (x + .5f) * 2 / n - 1, v = (y + .5f) * 2 / n - 1;
+                float r = Mathf.Sqrt(u * u + 1.9f * v * v);
+                pixels[y * n + x] = new Color(1, 1, 1, 1 - Mathf.SmoothStep(0, 1, Mathf.Abs(r - .81f) / .17f));
+            }
+            ring.SetPixels32(pixels); ring.Apply(false, true);
+            return ring;
+        }
+
+        static void AddSplashes(Transform parent)
+        {
+            var rings = PropFx.Emitter(parent, "white", 0);
+            rings.gameObject.name = "rain splashes"; rings.gameObject.AddComponent<RainSplashPlane>();
+            var main = rings.main; main.maxParticles = 25; main.startLifetime = .35f; main.startSpeed = 0;
+            main.startSize = .18f; main.startColor = new Color(.85f, .94f, 1, .66f);
+            var shape = rings.shape; shape.enabled = true; shape.shapeType = ParticleSystemShapeType.Rectangle;
+            shape.scale = new Vector3(8, 5, 1);
+            // 12-05: keep the ink emitter's alpha fade, but let the ripple spread instead of shrinking.
+            var size = rings.sizeOverLifetime; size.size = new ParticleSystem.MinMaxCurve(1, AnimationCurve.EaseInOut(0, .05f / .18f, 1, 1));
+            var emission = rings.emission; emission.enabled = true; emission.rateOverTime = 70;
+            var r = rings.GetComponent<ParticleSystemRenderer>(); r.renderMode = ParticleSystemRenderMode.HorizontalBillboard;
+            var ink = new MaterialPropertyBlock(); var stamp = RingStamp();
+            ink.SetTexture("_BaseMap", stamp); ink.SetTexture("_MainTex", stamp); r.SetPropertyBlock(ink);
+        }
+
         public static void Show(ref ParticleSystem rain, bool raining)
         {
             if (raining && !rain)
             {
                 var camera = Camera.main; if (!camera) return;
-                rain = PropFx.Emitter(camera.transform, "mist", 0);
+                rain = PropFx.Emitter(camera.transform, "dot", 0);
                 rain.transform.localPosition = new Vector3(0, 2, 6);
-                var main = rain.main; main.maxParticles = 24; main.startLifetime = .9f; main.startSpeed = 0;
-                main.startSize = .042f; main.startColor = new Color(.76f, .87f, 1, .62f);
+                var main = rain.main; main.maxParticles = 110; main.startLifetime = .8f; main.startSpeed = 0;
+                main.startSize = .064f; main.startColor = new Color(.84f, .92f, 1, .45f);
+                var size = rain.sizeOverLifetime; size.enabled = false;
                 var shape = rain.shape; shape.enabled = true; shape.shapeType = ParticleSystemShapeType.Box; shape.scale = new Vector3(10, 3, 6);
                 var velocity = rain.velocityOverLifetime; velocity.enabled = true; velocity.space = ParticleSystemSimulationSpace.World;
-                velocity.x = .4f; velocity.y = -5f;
-                var emission = rain.emission; emission.enabled = true; emission.rateOverTime = 24;
-                var drops = rain.GetComponent<ParticleSystemRenderer>(); drops.renderMode = ParticleSystemRenderMode.Stretch; drops.velocityScale = .04f;
+                velocity.x = .6f; velocity.y = -9f;
+                var emission = rain.emission; emission.enabled = true; emission.rateOverTime = 110;
+                var drops = rain.GetComponent<ParticleSystemRenderer>(); drops.renderMode = ParticleSystemRenderMode.Stretch;
+                drops.lengthScale = 8f; drops.velocityScale = .025f;
+                AddSplashes(rain.transform);
             }
             if (rain && rain.gameObject.activeSelf != raining)
             {
+                if (!raining) rain.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
                 rain.gameObject.SetActive(raining);
-                if (raining) rain.Play();
+                if (raining) rain.Play(true);
             }
         }
     }
@@ -413,7 +469,7 @@ namespace Lingmu.Game
             var s = session.S;
             if (Prompt != null)
             {
-                string message = "鱼跑了";
+                string message = "鱼跑了"; bool reeled = false;
                 if (StillHere && reelUntil > 0 && Time.unscaledTime < reelUntil)
                 {
                     var catchResult = Fishing.Catch(s, session.Area.Id, attempt);
@@ -430,9 +486,10 @@ namespace Lingmu.Game
                         }
                         session.Gained(catchResult.item, at, 1);
                         session.Save(); session.AfterAction();
+                        reeled = true;
                     }
                 }
-                Finish(); session.Say(message);
+                Finish(reeled); session.Say(message);
                 return;
             }
             // 12-05 (WP-3C): a late tap on the old reel prompt cannot start another cast.
@@ -449,7 +506,9 @@ namespace Lingmu.Game
             if (mover)
             {
                 mover.FaceTowards(spot.pos, true);
-                mover.PlayAction("water", 0, .24f + wait + Fishing.ReelWindow, tool: "tool_net");
+                float total = .24f + wait + Fishing.ReelWindow;
+                if (!mover.PlayAction("fish_cast", .35f, .65f, "fish_wait", 0, Mathf.Max(.3f, total - .65f), "tool_net"))
+                    mover.PlayAction("water", 0, total, tool: "tool_net");
             }
             rig = PropFx.Child(session.transform, "fishing tackle", Vector3.zero);
             bobber = PropFx.Piece(rig, "float", Vector3.zero, Vector3.one * .19f, new Color(1f, .40f, .22f), PrimitiveType.Sphere).transform;
@@ -486,10 +545,11 @@ namespace Lingmu.Game
             }
         }
 
-        void Finish()
+        void Finish(bool reeled = false)
         {
             Prompt = null;
             if (rig) { rig.gameObject.SetActive(false); UnityEngine.Object.Destroy(rig.gameObject); }
+            if (mover && reeled && mover.PlayAction("fish_reel", 0, .8f, tool: "tool_net")) return;
             if (mover && mover.HeldTool == "tool_net") mover.PlayAction("Move", 0, .1f);
         }
     }

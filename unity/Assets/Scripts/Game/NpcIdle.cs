@@ -1,51 +1,122 @@
-// A town resident: applies unified Ghibli gouache shading + blinking, plays its idle clip from its own phase,
-// turns smoothly toward an approaching player, and plays a warm greeting wave when the player steps up.
+// 12-05 (polish): a resident's feet, conversation marker and greeting all travel together.
+using Lingmu.Rules;
+using Lingmu.World;
 using UnityEngine;
 
 namespace Lingmu.Game
 {
+    [DefaultExecutionOrder(-10)]
     public class NpcIdle : MonoBehaviour
     {
-        public float notice = 3.6f;
-        Quaternion home;
+        const float Pace = .82f;
+        static readonly int Speed = Animator.StringToHash("Speed");
+        TownArea.Waypoint[] path;
+        TownArea town;
+        Spot talk;
         Animator anim;
-        bool greeted;
-        float nextGreet;
+        WorldTag bubble;
+        int corner, destination, lastClock, move, wave, fidget;
+        float nextFidget, gestureUntil;
+        bool nearby, greeting;
+
+        internal void SetRoute(Spot spot, TownArea area, TownArea.Waypoint[] waypoints)
+        {
+            talk = spot; town = area; path = waypoints;
+        }
+
+        int Stop(int clock)
+        {
+            lastClock = clock;
+            string place = TownArea.ScheduledPlace(talk.key, clock);
+            for (int i = 0; i < path.Length; i++) if (path[i].place == place) return i;
+            return 0;   // 12-05 (polish): Ali's workbench is on his porch, the first point of his path.
+        }
 
         void Start()
         {
-            home = transform.rotation;
-            Lingmu.World.SolidBody.Add(gameObject, 0.32f);
-            Lingmu.World.Toon.Apply(gameObject, "npc_" + name);
+            if (talk == null || !town.walk) { enabled = false; return; }
+            SolidBody.Add(gameObject, .32f);
+            Toon.Apply(gameObject, "npc_" + talk.key);
             anim = GetComponentInChildren<Animator>();
-            if (anim && anim.runtimeAnimatorController)
-                anim.Play(0, 0, Mathf.Repeat(transform.position.x * 0.37f + transform.position.z * 0.11f, 1f));
+            if (anim && !anim.runtimeAnimatorController) anim = null;
+            move = State("Move"); wave = State("greet_01", "happy", "wave"); fidget = State("look_around", "look_around_01", "idle_02");
+            corner = destination = Stop(GameSession.I.S.clock);
+            var at = path[corner];
+            // 12-05 (polish): on entry they're already at today's post. Only a clock change sends them walking.
+            if (town.walk.FootFits(at.pos)) transform.SetPositionAndRotation(at.pos, at.facing);
+            talk.pos = transform.position;
+            if (move != 0) anim.Play(move, 0, Mathf.Repeat(talk.pos.x * .37f + talk.pos.z * .11f, 1));
+            nextFidget = Time.time + Random.Range(7f, 14f);
+        }
+
+        int State(params string[] names)
+        {
+            if (anim)
+                foreach (var clip in names)
+                {
+                    int id = Animator.StringToHash(anim.GetLayerName(0) + "." + clip);
+                    if (anim.HasState(0, id)) return id;
+                }
+            return 0;
         }
 
         void Update()
         {
-            var s = GameSession.I;
-            var want = home;
-            if (s && s.player)
+            var session = GameSession.I;
+            if (!session || !session.player) return;
+            if (lastClock != session.S.clock) destination = Stop(session.S.clock);
+            var toward = session.player.position - transform.position; toward.y = 0;
+            bool close = toward.sqrMagnitude <= 9f, paused = session.Clock.Paused;
+            if (gestureUntil > 0 && (paused || Time.time >= gestureUntil)) EndGesture();
+            if (!paused && close && !nearby && town.TryCue(talk.key, 40f))
             {
-                var d = s.player.position - transform.position; d.y = 0;
-                float dist = d.magnitude;
-                if (dist < notice && d.sqrMagnitude > 0.01f)
-                {
-                    want = Quaternion.LookRotation(d) * Quaternion.Inverse(Quaternion.LookRotation(home * Vector3.forward)) * home;
-                    if (!greeted && Time.time >= nextGreet && anim && anim.runtimeAnimatorController && anim.HasState(0, Animator.StringToHash("happy")))
-                    {
-                        greeted = true;
-                        nextGreet = Time.time + 8f;
-                        anim.CrossFadeInFixedTime("happy", 0.18f, 0);
-                    }
-                }
-                else if (dist > notice + 0.8f)
-                {
-                    greeted = false;
-                }
+                gestureUntil = Time.time + 2.6f; greeting = true;
+                if (!bubble) bubble = WorldTag.Bubble(transform, 1.30f);
+                bubble.SetMood(TownLines.Greeting(session.S, talk.key), PropFx.Cream);
+                if (wave != 0) anim.CrossFadeInFixedTime(wave, .16f, 0, 0);
             }
-            transform.rotation = Quaternion.Slerp(transform.rotation, want, 1 - Mathf.Exp(-Time.deltaTime * 4.5f));
+            nearby = close;
+            bool moving = false;
+            if (greeting || (paused && close && Player.OrbitCamera.Close))
+            {
+                if (toward.sqrMagnitude > .001f) Turn(Quaternion.LookRotation(toward));
+            }
+            else if (!paused) moving = Walk();
+            if (anim) anim.SetFloat(Speed, moving ? 1f : 0f);
+            talk.pos = transform.position;
         }
+
+        bool Walk()
+        {
+            var here = transform.position;
+            if (here == path[corner].pos && corner != destination) corner += corner < destination ? 1 : -1;
+            var stop = path[corner];
+            if (here == stop.pos)
+            {
+                Turn(stop.facing);
+                if (fidget != 0 && gestureUntil == 0 && Time.time >= nextFidget)
+                {
+                    anim.CrossFadeInFixedTime(fidget, .25f, 0, 0);
+                    gestureUntil = Time.time + 1.8f; nextFidget = Time.time + Random.Range(14f, 24f);
+                }
+                return false;
+            }
+            if (gestureUntil > 0) EndGesture();
+            var next = Vector3.MoveTowards(here, stop.pos, Pace * Time.deltaTime);
+            if (!town.walk.FootFits(next)) return false;
+            Turn(Quaternion.LookRotation(stop.pos - here));
+            transform.position = next;
+            return true;
+        }
+
+        void EndGesture()
+        {
+            if (greeting && bubble) bubble.SetMood(null, PropFx.Cream);
+            greeting = false; gestureUntil = 0;
+            if (move != 0 && anim.GetCurrentAnimatorStateInfo(0).fullPathHash != move)
+                anim.CrossFadeInFixedTime(move, .18f, 0);
+        }
+
+        void Turn(Quaternion want) => transform.rotation = Quaternion.Slerp(transform.rotation, want, 1 - Mathf.Exp(-Time.deltaTime * 5f));
     }
 }

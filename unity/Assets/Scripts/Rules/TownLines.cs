@@ -22,6 +22,21 @@ namespace Lingmu.Rules
 
         public static string Unit(string itemId) => (string)D["units"]?[itemId] ?? "个";
 
+        // 12-05 (polish): the porch, the plaza and the greeting should agree about when evening starts.
+        public static string Period(int clock) => GameTime.PhaseAt(clock) switch
+        {
+            "night" => "night", "dusk" => "evening",
+            _ => (clock % GameTime.Bedtime + GameTime.Bedtime) % GameTime.Bedtime < 12 * 60 ? "morning" : "day"
+        };
+
+        public static string Greeting(GameState s, string npc)
+        {
+            string period = Weather.Of(s, s.day) == "rain" ? "rain" : Period(s.clock);
+            if (period == "night") period = "evening";
+            string fallback = period switch { "morning" => "早呀！", "evening" => "晚上好呀！", "rain" => "雨天路滑，小心走！", _ => "你好呀！" };
+            return Pick(s, $"greetings.{npc}.{period}", fallback);
+        }
+
         // one of the lines under path (e.g. "errands.ali.ask"), or the fallback when the table has none
         public static string Pick(GameState s, string path, string fallback, int salt = 0)
         {

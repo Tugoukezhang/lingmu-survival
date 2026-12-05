@@ -523,8 +523,7 @@ def sfx_all():
     for i, nn in enumerate(['E5', 'D5', 'C5', 'A4']): place(lose, kalimba(note_hz(nn), 0.9, 0.8), i * 0.22 * SR)
     S['lose'] = lose
     sfx_feel(S)
-    only = set(a[4:] for a in sys.argv[1:] if a.startswith('sfx:'))   # e.g. "sfx:pickup" writes just those
-    only = set(n for a in only for n in a.split(',') if n)
+    only = selected('sfx')
     for k, v in S.items():
         if only and k not in only: continue
         x = fade(v, 0.001, 0.02)
@@ -532,6 +531,7 @@ def sfx_all():
             x = reverb(np.concatenate([x, np.zeros(int(0.35 * SR))]), 0.12, 0.6).mean(axis=1)
         x = fade(x, 0.0, 0.08)
         write('Sfx', k, normalize(x, -3 if k not in ('click', 'open', 'close') else -6))
+    if not only or 'chime' in only: write('Sfx', 'chime', wind_chime())
 
 def sfx_feel(S):
     # 11-29 (docs/28 #7, Luma Island study): layered work sounds and the pickup note. Kept after the older sounds so
@@ -566,13 +566,35 @@ def music_all():
     write('Music', 'battle', battle_theme())
 
 def ambience_all():
-    write('Ambience', 'day', amb_day())
-    write('Ambience', 'night', amb_night())
-    write('Ambience', 'wind', amb_wind())
-    write('Ambience', 'fog', amb_fog())
+    only = selected('ambience')
+    for name, make in (('day', amb_day), ('night', amb_night), ('wind', amb_wind), ('fog', amb_fog), ('town', amb_town)):
+        if not only or name in only: write('Ambience', name, make())
+
+# 12-05 (polish): render just the new pair with "sfx:chime ambience:town", preserving the older recordings.
+def selected(group):
+    return {name for arg in sys.argv[1:] if arg.startswith(group + ':') for name in arg.split(':', 1)[1].split(',') if name}
+
+def wind_chime(tuning=1.0):
+    x = np.zeros(int(1.2 * SR))
+    for at, note, gain in ((0, 'E6', .8), (.14, 'B5', .55), (.39, 'G6', .37)):
+        tube = bell(note_hz(note) * tuning, 1.2 - at, gain)
+        place(x, tube * expdec(len(tube), .32), at * SR)
+    ring = reverb(lowpass(x, 4400), wet=.18, size=.75).mean(axis=1)
+    return normalize(fade(ring, .006, .16), -9)
+
+def amb_town(dur=32):
+    t = t_of(dur + 2)
+    # 12-05 (polish): a seed of its own keeps the town breeze identical in a single-file or full render.
+    breeze = lowpass(np.random.default_rng(1205).standard_normal(len(t)), 480)
+    breeze *= .46 + .12 * np.sin(2 * np.pi * t / 8) + .08 * np.sin(2 * np.pi * t / 16)
+    left, right = breeze.copy(), np.roll(breeze, 571)
+    for at, tuning, pan in ((4.6, .86, .34), (16.8, 1.06, .66), (27.3, .94, .42)):
+        distant = lowpass(wind_chime(tuning), 2400) * .23
+        place(left, distant * (1 - pan), at * SR); place(right, distant * pan, at * SR)
+    return normalize(loop_xfade(reverb(np.stack([left, right], axis=1), wet=.14)), -14)
 
 if __name__ == '__main__':
     which = sys.argv[1:] or ['sfx', 'music', 'ambience']
     if 'sfx' in which or any(a.startswith('sfx:') for a in which): sfx_all()
     if 'music' in which: music_all()
-    if 'ambience' in which: ambience_all()
+    if 'ambience' in which or any(a.startswith('ambience:') for a in which): ambience_all()

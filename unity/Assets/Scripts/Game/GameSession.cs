@@ -184,7 +184,7 @@ namespace Lingmu.Game
         {
             ReleaseBattleSaveLock();
             CloseBattleResult();
-            if (I == this) I = null;
+            if (I == this) { Player.PlayerMover.SpeedMultiplier = 1f; I = null; }
             if (sky) Destroy(sky);
         }
 
@@ -327,6 +327,8 @@ namespace Lingmu.Game
         }
         public void ApplyLight()
         {
+            // 12-05 (polish): this runs on arrival and on each clock change, including travel time.
+            Player.PlayerMover.SpeedMultiplier = Cottage.DreamMultiplier(S);
             litClock = S.clock;
             var (rgb, dark) = GameTime.TintAt(S.clock);
             var tint = new Color(((rgb >> 16) & 255) / 255f, ((rgb >> 8) & 255) / 255f, (rgb & 255) / 255f);
@@ -469,14 +471,20 @@ namespace Lingmu.Game
             return panel;
         }
 
-        public void EndDay(bool slept)
+        public void EndDay(bool slept) => EndDay(slept, cottageBed: false);
+        internal void EndDay(bool slept, bool cottageBed)
         {
             var report = Settlement.Run(S, slept);
             // 12-05 (WP-3C): rain waters the new day's crops after the shared overnight steps.
             Weather.AfterSettlement(S, report);
             Fishing.NewDay(S);
             Clock.Pause("report"); Area?.OnDayEnded();
-            if (slept && Area != null && Area.Id == "house") { var cosy = Comfort.AfterSleep(S); if (cosy != null) report.lines.Add(cosy); }   // WP-2B
+            if (slept && cottageBed && Area is HouseArea)
+            {
+                var cosy = Comfort.AfterSleep(S); if (cosy != null) report.lines.Add(cosy);
+            }
+            Player.PlayerMover.SpeedMultiplier = Cottage.DreamMultiplier(S);
+            if (Area is HouseArea room) room.RefreshGift();
             // Audit #09: place the hero before saving so background saves and dismissing the diary agree.
             if (player && Area != null) { var at = Standable(Area.ArrivePoint(S)); player.position = new Vector3(at.x, player.position.y, at.z); }
             Save(); AfterAction(); DayEnded?.Invoke(report);
@@ -594,6 +602,7 @@ namespace Lingmu.Game
         public bool Eat(string itemId)
         {
             var r = Survival.Eat(S, itemId); if (r.ok) Sfx("eat");
+            if (r.ok && Battle == null && player && !player.GetComponent<Player.PlayerMover>().Acting) HeroAction("eat", 0, 1.2f);
             Say(r.ok ? $"吃了{GameData.Item(itemId).name}：饱食 +{r.hunger}" + (r.hp > 0 ? $"，生命 +{r.hp}" : "") :
                 r.reason == "full" ? "已经吃饱了" : r.reason == "not-food" ? "这个不能吃" : "没有了");
             AfterAction(); return r.ok;

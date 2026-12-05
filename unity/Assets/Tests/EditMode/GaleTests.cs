@@ -119,7 +119,8 @@ public class GaleTests
     {
         var g = Boss(); g.bond = Gale.BondMax; g.field.rocks.Clear(); g.field.wind = default;
         var start = g.me.p;
-        foreach (var (degrees, length, inside) in new[] { (-24f, 3.19f, true), (24f, 3.19f, true), (26f, 2f, false), (-26f, 2f, false), (0f, 3.21f, false) })
+        float L = Gale.BeamLength;   // 12-05: follows the beam length (3.2 -> 4.2 m after the balance study)
+        foreach (var (degrees, length, inside) in new[] { (-24f, L - .01f, true), (24f, L - .01f, true), (26f, 2f, false), (-26f, 2f, false), (0f, L + .01f, false) })
         {
             g.me.p = Gale.BeamApex + Gale.BeamDir.Rotate(degrees * (float)System.Math.PI / 180) * length;
             Assert.AreEqual(inside, Gale.Preview(g, Gale.BeamDir, .3f).litAt[0] == 0);
@@ -857,5 +858,27 @@ public class GaleTests
             c.Eq("只有使用风轨才会花掉三格", a.bond, rail ? 0 : 3);
         }
         c.Done();
+    }
+
+    [TestCase(59, 1, false, false, false, 0)]
+    [TestCase(60, 1, false, false, false, 100)]
+    [TestCase(100, 1, false, false, false, 100)]
+    [TestCase(80, 0, false, false, false, 0)]
+    [TestCase(80, 1, true, false, false, 0)]
+    [TestCase(80, 1, false, true, false, 0)]
+    [TestCase(80, 1, false, false, true, 0)]
+    public void 藤网预估与实际捕获一致_查看不消耗(int calm, int nets, bool boss, bool fled, bool over, int percent)
+    {
+        var g = boss ? Boss() : New(inv: Checks.Inv(("item_net_vine", nets)));
+        var foe = g.Foe;
+        foe.calm = calm; foe.fled = fled;
+        if (over) g.b.over = "flee";
+        int count = Inventory.CountOf(g.b.inventory, "item_net_vine");
+        Assert.AreEqual(percent, Gale.VineNetPercent(g, foe));
+        Assert.AreEqual(percent, Gale.VineNetPercent(g, foe));
+        Assert.AreEqual(count, Inventory.CountOf(g.b.inventory, "item_net_vine"));
+        Assert.AreEqual(calm, foe.calm);
+        Assert.AreEqual(over ? "flee" : null, g.b.over);
+        Assert.AreEqual(percent == 100, Gale.ThrowVineNet(g, foe));
     }
 }

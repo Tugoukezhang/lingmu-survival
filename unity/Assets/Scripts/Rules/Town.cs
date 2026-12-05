@@ -374,13 +374,26 @@ namespace Lingmu.Rules
             return Math.Min(Max, c);
         }
         public static (string name, int hunger) Level(int c) => c >= 18 ? ("超舒适", 15) : c >= 11 ? ("舒适", 10) : c >= 5 ? ("温馨", 5) : ("简朴", 0);
+        public static string RewardText(int hunger) => hunger switch {
+            5 => "睡醒饱食 +5\n全队好感 +1", 10 => "睡醒饱食 +10\n走路 +10% 至 12:00",
+            15 => "睡醒饱食 +15 · 床边礼物\n走路 +15% 至 14:00", _ => "多摆家具更舒适"
+        };
         public static string AfterSleep(GameState s)
         {
             var (name, hunger) = Level(Of(s));
-            if (hunger <= 0) return null;
-            int before = s.player.hunger;
+            if (hunger == 0 || s.dreamDay == s.day) return null;
+            // 12-05 (polish): record the waking day so loading or dismissing the diary cannot pay twice.
+            s.dreamDay = s.day;
             s.player.hunger = Math.Min(s.player.hungerMax, s.player.hunger + hunger);
-            return s.player.hunger > before ? $"小屋很{name}，睡得特别香：饱食 +{s.player.hunger - before}" : null;
+            s.dreamUntil = hunger == 15 ? 14 * 60 : hunger == 10 ? 12 * 60 : 0;
+            s.dreamSpeed = hunger == 15 ? 1.15f : hunger == 10 ? 1.1f : 1f;
+            s.bedsideGift = hunger == 15 ? Cottage.MorningGift(s) : null;
+            if (hunger == 5)
+                foreach (var p in s.pets)
+                    if (s.party.Contains(p.uid)) p.affection = Math.Min(PetCare.AffectionMax, p.affection + 1);
+            string morning = hunger == 5 ? "队伍里的伙伴好感 +1" : hunger == 10 ? "今天上午走路更轻快" :
+                "今天走路更轻快，到下午两点" + (s.bedsideGift != null ? "，床边有份小礼物" : "");
+            return $"睡得很香（{name}）：{morning}";
         }
     }
 

@@ -118,7 +118,8 @@ namespace Lingmu.UI
                 string area = g.Area ? g.Area.Id : "home";
                 if (g.Battle != null && g.Battle.over == null) { m = "battle"; a = null; }
                 else if (area == "expedition") { m = "explore"; a = night ? "fog" : "wind"; mg = night ? 0.6f : 1; }
-                else { m = "home"; a = night ? "night" : "day"; ag = area == "house" ? 0.35f : 1; mg = night ? 0.7f : 1; }
+                // 12-05 (polish): the daytime breeze carries the eave bells across the plaza.
+                else { m = "home"; a = night ? "night" : area == "town" ? "town" : "day"; ag = area == "house" ? 0.35f : 1; mg = night ? 0.7f : 1; }
             }
             SetMusic(m); SetAmbience(a);
             if (ag != ambGain || mg != musicGain) { ambGain = ag; musicGain = mg; ApplyVolumes(); }

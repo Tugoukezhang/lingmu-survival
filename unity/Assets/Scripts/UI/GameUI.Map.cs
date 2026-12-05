@@ -266,13 +266,14 @@ namespace Lingmu.UI
                 KitClick(hit, () => { decoTab = key; selectedFurn = null; selectedPlaced = -1; Fill("decorate"); });
                 var face = Panel(hit.transform, "face", decoTab == key ? Yellow : Hex("e5dcc9"), FlatSmall, false).Middle(0, 0, 68, 68);
                 KitImage(face, icon, 44).Middle(0, 0, 44, 44);
+                Single(Label(hit.transform, key == "bag" ? "背包里" : "已摆好", FsMin, WoodDark, true)).LowL(0, -7, 88, 30);
             }
             Tab("bag", $"背包里  {bag.Sum(x => x.count)}", "hud_bag", 0);
             Tab("placed", $"已摆好  {placed.Count}", "act_build", 1);
-            // WP-2B: how comfortable the cottage is, and what a night in its bed gives
+            // 12-05 (polish): show what this room will give on waking while there is still time to rearrange it.
             int comfort = Comfort.Of(s); var (cosy, bonus) = Comfort.Level(comfort);
-            Label(b, $"舒适度 {comfort} · {cosy}" + (bonus > 0 ? $"\n睡床：明早饱食 +{bonus}" : "\n多摆家具更舒适"), FsMin, Muted,
-                false, TextAlignmentOptions.Right).TopR(36, 92, 260, 80);
+            Label(b, $"舒适度 {comfort} · {cosy}\n{Comfort.RewardText(bonus)}", FsMin, Muted,
+                false, TextAlignmentOptions.Right).TopR(32, 85, 300, 100);
             var grid = SlotGrid(b, "deco " + decoTab, new Vector2(38, -185), new Vector2(474, 438), Vector2.one * 102, 9, 4);   // four rows fit (were clipped by the hint card)
             if (decoTab == "bag")
             {
@@ -294,8 +295,8 @@ namespace Lingmu.UI
             string pick = decoTab == "bag" ? selectedFurn : selectedPlaced >= 0 ? placed[selectedPlaced].id : null;
             if (pick == null)
             {
-                Hint(info, decoTab == "bag" ? "还没有家具：在工作台制作，或去小镇杂货铺买" : "还没有摆家具",
-                    Vector2.one * .5f, Vector2.zero, new Vector2(428, 112)); return;
+                Hint(info, decoTab == "bag" ? "背包里还没有家具：在营火边制作，或去小镇杂货铺看看；已摆好的家具在「已摆好」里调整" : "还没有摆家具",
+                    Vector2.one * .5f, Vector2.zero, new Vector2(432, 170)); return;
             }
             KitGlyph(info, "art", Icon(pick)).TopL(14, 17, 84, 84);
             Single(Label(info, Name(pick), FsBody, Ink, true, TextAlignmentOptions.Left)).TopL(111, 16, 236, 50);

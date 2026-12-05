@@ -1,10 +1,11 @@
-// 风铃小镇 (web scenes/play/town.js): an oval island 34×22 tiles, three houses with their residents in front,
+// 风铃小镇 (web scenes/play/town.js): an oval island 34×22 tiles, three residents and their houses,
 // a fountain and four street lamps on the plaza, the rope bridge home on the east edge, the broken bridge north.
 // 11-29 (WP-2A): the scenery that was only to look at now does something - Granny's produce crates buy one crop a day
 // at 1.3x, the fountain takes one wish a day, Ali's workbench shows the town works, Lumi's telescope opens the dex.
 using System.Collections;
 using System.Collections.Generic;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using Lingmu.Rules;
 using Lingmu.World;
 using UnityEngine;
@@ -27,6 +28,10 @@ namespace Lingmu.Game
 
         public IslandWalkMap walk;
         readonly List<Spot> spots = new List<Spot>();
+        readonly List<Transform> chimes = new List<Transform>(8);
+        static readonly ConditionalWeakTable<GameState, Dictionary<string, float>> cooldowns = new();
+        int nearChimes = -1, windDay;
+        float sway;
         Vector2Int bridgeTile, northTile;
         Spot lighthouse;
         Renderer lantern;
@@ -55,14 +60,53 @@ namespace Lingmu.Game
             return (new Vector2Int(ex, row), new Vector2Int(bx, by));
         }
 
+        public static string ScheduledPlace(string npc, int clock) => (npc, TownLines.Period(clock)) switch
+        {
+            ("granny", "morning") => "basket", ("granny", "evening") => "fountain",
+            ("ali", "morning") => "works", ("ali", "day") => "north", ("ali", "evening") => "plaza",
+            ("lumi", "morning") => "fountain", ("lumi", "evening") => "telescope", _ => "porch"
+        };
+
+        internal readonly struct Waypoint
+        {
+            public readonly string place;
+            public readonly Vector3 pos;
+            public readonly Quaternion facing;
+            public Waypoint(float x, float y, string place = null, float yaw = 0)
+            {
+                pos = HomeIslandLayout.TileToWorld(x, y); this.place = place; facing = Quaternion.Euler(0, yaw, 0);
+            }
+        }
+
+        // 12-05 (polish): adjoining points share a clear stretch of path. Leave room beside each prop for its own action.
+        Waypoint[] Route(House h)
+        {
+            if (h.npc == "granny") return new Waypoint[] {
+                new(h.sx - 1.35f, h.sy, "porch", 112), new(h.sx + .45f, h.sy + .68f, "basket", 37),
+                new(11.5f, 10), new(14.45f, 10.65f, "fountain", 86) };
+            if (h.npc == "ali") return new Waypoint[] {
+                new(h.sx + 2.4f, h.sy + .5f, "works", -43), new(24, 9.8f), new(19.2f, 9.5f, "plaza", -111),
+                new(19, 7), new(northTile.x + 1.5f, northTile.y + 1.2f, "north", -51) };
+            return new Waypoint[] {
+                new(h.sx + 1.45f, h.sy + .15f, "porch", -20), new(h.sx - 2, h.sy + .5f, "telescope", 107),
+                new(14.75f, 11.4f, "fountain", 62) };
+        }
+
         void Awake()
         {
             (bridgeTile, northTile) = Bridges();
             spots.Add(new Spot { kind = "home", verb = "回家", label = "吊桥 · 过桥回家", pos = HomeIslandLayout.TileToWorld(bridgeTile.x + 0.55f, bridgeTile.y) });
+            var people = FindObjectsByType<NpcIdle>(FindObjectsSortMode.None);
             foreach (var h in Houses)
             {
                 var n = GameData.Npcs[h.npc];
-                spots.Add(new Spot { kind = "npc", key = h.npc, verb = "聊天", label = $"{n.name} · {n.role}", pos = HomeIslandLayout.TileToWorld(h.sx, h.sy) });
+                var spot = new Spot { kind = "npc", key = h.npc, verb = "聊天", label = $"{n.name} · {n.role}", pos = HomeIslandLayout.TileToWorld(h.sx, h.sy) };
+                spots.Add(spot);
+                var actor = System.Array.Find(people, p => p.gameObject.scene == gameObject.scene && p.name.EndsWith("_" + h.npc, System.StringComparison.Ordinal));
+                if (!actor || !walk) continue;
+                // 12-05 (polish): the baked obstacle was the stationary resident. SolidBody now follows their feet.
+                walk.Unblock(h.sx, h.sy);
+                actor.SetRoute(spot, this, Route(h));
             }
             spots.Add(new Spot { kind = "north", verb = "修桥", label = "断桥 · 需要修理", pos = HomeIslandLayout.TileToWorld(northTile.x, northTile.y) });
             lighthouse = new Spot { kind = "lighthouse", pos = HomeIslandLayout.TileToWorld(northTile.x, northTile.y - 1.5f) };
@@ -86,6 +130,74 @@ namespace Lingmu.Game
         void Start()
         {
             Session.Changed += RefreshTower; RefreshTower();
+            HangChimes();
+        }
+
+        void HangChimes()
+        {
+            foreach (var h in Houses)
+                foreach (int side in new[] { -1, 1 })
+                {
+                    // 12-05 (polish): the three models have different overhangs; the lab faces north.
+                    float depth = h.npc switch { "granny" => 1.91f, "ali" => 1.36f, _ => side < 0 ? -1.56f : -1.05f };
+                    float height = h.npc switch { "granny" => 2.05f, "ali" => 2.78f, _ => 1.91f };
+                    AddChime(HomeIslandLayout.TileToWorld(h.sx + side * 1.05f, h.y + (h.h - 1) * .5f + depth) + Vector3.up * height);
+                }
+            foreach (int side in new[] { -1, 1 })
+            {
+                var post = HomeIslandLayout.TileToWorld(W / 2f - .5f + side * 5.5f, H / 2f - .5f - side * 3) + Vector3.up * 1.48f;
+                var arm = Vector3.right * (-side * .30f);
+                PropFx.Piece(transform, "风铃挂臂", transform.InverseTransformPoint(post + arm * .5f), new Vector3(.35f, .05f, .06f), new Color(.56f, .38f, .24f));
+                AddChime(post + arm);
+            }
+        }
+
+        void AddChime(Vector3 hook)
+        {
+            var pivot = PropFx.Child(transform, "风铃", transform.InverseTransformPoint(hook));
+            chimes.Add(pivot);
+            var brass = new Color(.86f, .67f, .34f);
+            PropFx.Piece(pivot, "吊线", Vector3.down * .25f, new Vector3(.014f, .50f, .014f), PropFx.Cream);
+            PropFx.Piece(pivot, "木盖", Vector3.down * .12f, new Vector3(.30f, .035f, .24f), new Color(.65f, .43f, .25f), PrimitiveType.Cylinder);
+            for (int i = 0; i < 4; i++)
+            {
+                float angle = .4f + i * Mathf.PI * .5f, length = .21f + i * .036f;
+                var at = new Vector3(.104f * Mathf.Cos(angle), -.15f - length * .5f, .081f * Mathf.Sin(angle));
+                PropFx.Piece(pivot, "黄铜管", at, new Vector3(.037f, length * .5f, .037f), brass, PrimitiveType.Cylinder);
+            }
+            PropFx.Piece(pivot, "纸签", Vector3.down * .58f, new Vector3(.095f, .22f, .018f), PropFx.Cream);
+        }
+
+        void Update()
+        {
+            if (!Session || !Session.player) return;
+            if (windDay != S.day)
+            {
+                windDay = S.day;
+                sway = Weather.Of(S, windDay) switch { "rain" => 13f, "cloudy" => 9f, _ => 5f };
+            }
+            int nearby = 0;
+            var player = Session.player.position;
+            for (int i = 0; i < chimes.Count; i++)
+            {
+                var hinge = chimes[i];
+                float phase = Time.time * 1.7f + i * 1.39f;
+                hinge.localRotation = Quaternion.Euler(.35f * sway * Mathf.Cos(phase), 0, sway * Mathf.Sin(phase));
+                var d = player - hinge.position;
+                if (d.x * d.x + d.z * d.z <= 4f) nearby |= 1 << i;
+            }
+            // 12-05 (polish): one passing sound for the whole plaza; standing below a bell doesn't keep ringing it.
+            if ((nearby & ~nearChimes) != 0 && !Session.Clock.Paused && TryCue("chime", 6f)) UI.GameAudio.Play("chime", .35f);
+            nearChimes = nearby;
+        }
+
+        // 12-05 (polish): a quick trip over the bridge mustn't reset the bells or the residents' greetings.
+        internal bool TryCue(string key, float seconds)
+        {
+            var due = cooldowns.GetOrCreateValue(S);
+            if (due.TryGetValue(key, out float until) && Time.unscaledTime < until) return false;
+            due[key] = Time.unscaledTime + seconds;
+            return true;
         }
 
         void OnDestroy() { if (Session) Session.Changed -= RefreshTower; }

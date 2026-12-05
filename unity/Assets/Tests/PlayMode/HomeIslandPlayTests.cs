@@ -487,8 +487,9 @@ public class HomeIslandPlayTests
         Assert.AreEqual("收竿", s.CurrentSpot()?.verb, "甩竿后按钮变成收竿");
         // the bite and the 0.7 s reel window run on unscaled time; game time is capped per frame and falls behind in a
         // slow batch run, so wait in real time
-        yield return new WaitForSecondsRealtime(.24f + Fishing.BiteDelay(s.S, s.S.fishingAttempts) + .15f);
-        Assert.AreEqual("!", s.CurrentSpot()?.label, "鱼咬钩了，出现叹号");
+        float biteBy = Time.unscaledTime + .24f + Fishing.BiteDelay(s.S, s.S.fishingAttempts) + Fishing.ReelWindow;
+        while (s.CurrentSpot()?.label != "!" && Time.unscaledTime < biteBy) yield return null;
+        Assert.AreEqual("!", s.CurrentSpot()?.label, $"鱼咬钩了，出现叹号（按钮：{s.CurrentSpot()?.verb}）");
         Shot("fish_bite");
         s.Act(s.CurrentSpot()); yield return new WaitForSeconds(.5f); Shot("fish_catch");
         yield return new WaitForSeconds(1.2f);
@@ -653,16 +654,22 @@ public class HomeIslandPlayTests
         GameSession.I.GoTo("house"); yield return WaitArea("house");
         s = GameSession.I;
         var room = (HouseArea)s.Area;
-        room.PlaceInFront("item_furn_table"); room.PlaceInFront("item_furn_rug");
-        Stand(HouseArea.Cell(9, 4)); yield return null;
-        room.PlaceInFront("item_furn_lamp");
-        Assert.AreEqual(3, House.Of(s.S).items.Count, "摆了 3 件家具");
+        int welcome = House.Of(s.S).items.Count;
+        Assert.AreEqual(3, welcome, "第一次进小屋：已经摆好地毯、床边灯和盆栽");
+        Inventory.AddItem(s.S.inventory, "item_furn_table", 1, 99);
+        foreach (var (cx, cy) in new[] { (5.5f, 4f), (8f, 5.5f), (3f, 4f), (9f, 4f) })
+        {
+            if (House.Of(s.S).items.Count > welcome) break;
+            Stand(HouseArea.Cell(cx, cy)); yield return null; room.PlaceInFront("item_furn_table");
+        }
+        int placed = House.Of(s.S).items.Count;
+        Assert.AreEqual(welcome + 1, placed, "又摆了一张桌子");
         Stand(HouseArea.Cell(5.5f, 6.5f)); yield return Frames(3);
         Shot("house");
         var hui = Object.FindAnyObjectByType<GameUI>();
         hui.Open("decorate"); yield return new WaitForSecondsRealtime(0.3f); Shot("decorate");
-        Click("已摆好  3"); yield return null; Shot("decorate_placed"); hui.Close();
-        // WP-2B: with a pet bed in the cottage, the lead pet curls up in it while the hero stands still
+        Click($"已摆好  {placed}"); yield return null; Shot("decorate_placed"); hui.Close();
+        // WP-2B → 12-05: with a pet bed in the cottage, 「陪它休息」 sits the hero down and the lead pet curls up in it
         Inventory.AddItem(s.S.inventory, "item_furn_petbed", 1, 99);
         foreach (var (cx, cy) in new[] { (3f, 4f), (8f, 5.5f), (3f, 2f), (9f, 2f), (5.5f, 3f) })
         {
@@ -670,10 +677,327 @@ public class HomeIslandPlayTests
             Stand(HouseArea.Cell(cx, cy)); yield return null; room.PlaceInFront("item_furn_petbed");
         }
         Assert.IsTrue(House.Of(s.S).items.Any(i => i.id == "item_furn_petbed"), "宠物窝摆好了");
-        yield return new WaitForSeconds(7f);
+        s.Act(StandBy(room, "petbed")); yield return new WaitForSeconds(6f);
         var lead = s.GetComponent<LeadPetFollower>();
-        Assert.IsTrue(lead && lead.Actor && lead.Actor.Asleep, "主角站着不动时，伙伴去宠物窝里睡觉");
+        Assert.IsTrue(lead && lead.Actor && lead.Actor.Asleep, "陪它休息：伙伴在宠物窝里睡觉");
         Assert.Greater(lead.Actor.transform.position.y, s.player.position.y + .2f, "趴在垫子上，不是陷在窝底");
         Shot("house_petbed");
+    }
+
+    // 12-05 (polish): approach from a walkable side, as the on-screen action button does.
+    static Spot StandBy(HouseArea room, string kind)
+    {
+        var spot = room.MapSpots().First(s => s.kind == kind);
+        foreach (float radius in new[] { 1.2f, .85f, .55f, .3f })
+            for (int i = 0; i < 16; i++)
+            {
+                var at = spot.pos + Quaternion.Euler(0, i * 22.5f, 0) * Vector3.back * radius;
+                if (!room.CanStand(at) || room.CurrentSpot(at) != spot) continue;
+                Stand(at); return GameSession.I.CurrentSpot();
+            }
+        Assert.Fail("走不到交互点：" + spot.verb); return null;
+    }
+
+    static IEnumerator CottageShot(string name)
+    {
+        yield return Frames(2);
+        Shot(name);
+    }
+
+    [UnityTest] public IEnumerator 小屋初访_开灯喝茶看手记_主动陪伙伴休息()
+    {
+        GameSession.UseState(SaveRules.NewGameState(starter: "fox"));
+        yield return Load("HomeIsland");
+        GameSession.I.GoTo("house"); yield return WaitArea("house");
+        var g = GameSession.I; g.timeScale = 0;
+        var room = (HouseArea)g.Area; var items = House.Of(g.S).items;
+        Assert.AreEqual(3, items.Count);
+        yield return CottageShot("house_welcome");
+
+        var lamp = StandBy(room, "lamp"); var light = items.Single(it => it.id == "item_furn_lamp");
+        Assert.AreEqual("开灯", lamp.verb); g.Act(lamp); yield return Frames(2);
+        Assert.IsTrue(light.lampOn); Assert.AreEqual("关灯", g.CurrentSpot().verb);
+        var pool = GameObject.Find("lamp pool"); Assert.IsNotNull(pool, "开灯后地面出现暖光");
+        Assert.IsEmpty(pool.transform.parent.GetComponentsInChildren<Light>());
+        yield return CottageShot("house_lamp_on");
+        g.Act(g.CurrentSpot()); Assert.IsFalse(light.lampOn); Assert.IsFalse(pool.activeSelf);
+        var tea = StandBy(room, "tea"); g.S.player.hunger = 60;
+        g.Act(tea); g.Act(tea); Assert.AreEqual(63, g.S.player.hunger);
+        Assert.AreEqual("goals", g.Act(StandBy(room, "journal")));
+        Assert.AreEqual("decorate", g.Act(StandBy(room, "decorate")));
+
+        Inventory.AddItem(g.S.inventory, "item_furn_petbed");
+        Assert.IsTrue(House.Place(g.S, "item_furn_petbed", 6, 4).ok); room.Refresh();
+        var rest = StandBy(room, "petbed"); var lead = g.GetComponent<LeadPetFollower>();
+        var mover = g.player.GetComponent<Lingmu.Player.PlayerMover>();
+        var animator = mover.model.GetComponentInChildren<Animator>();
+        yield return new WaitForSeconds(5f);
+        Assert.IsFalse(lead.Actor.Asleep, "停留在窝边仍可自由活动");
+        Assert.AreEqual("陪它休息", rest.verb);
+        g.Act(rest); yield return new WaitForSeconds(6f);
+        Assert.IsTrue(lead.Actor.Asleep); Assert.IsTrue(animator.GetCurrentAnimatorStateInfo(0).IsName("sit_idle"), "坐在地上陪它（P7 sit_idle）");
+        Assert.AreEqual(g.player.position.y + .26f, lead.Actor.transform.position.y, .01f);
+        Assert.IsTrue(room.CanStand(g.player.position));
+        yield return CottageShot("house_petbed_sit");
+        g.Act(g.CurrentSpot()); yield return new WaitForSeconds(.3f);
+        Assert.IsFalse(lead.Actor.Asleep); Assert.IsFalse(mover.Acting);
+        g.Act(StandBy(room, "petbed")); yield return new WaitForSeconds(1f);
+        Assert.IsTrue(lead.Actor.Asleep);
+        var ui = Object.FindAnyObjectByType<GameUI>();
+        // 12-05 (polish): hold a small thumb movement across a frame without the touch UI sampling it away.
+        ui.enabled = false;
+        try
+        {
+            Lingmu.Player.PlayerMover.Stick = new Vector2(.04f, 0); yield return Frames(2);
+            Assert.IsFalse(lead.Actor.Asleep); Assert.IsFalse(mover.Acting);
+            Assert.AreEqual(g.player.position.y, lead.Actor.transform.position.y, .01f);
+        }
+        finally { Lingmu.Player.PlayerMover.Stick = Vector2.zero; ui.enabled = true; }
+
+        string morning = null;
+        g.DayEnded += report => morning = report.lines.Find(line => line.Contains("睡得很香"));
+        g.Act(StandBy(room, "bed"));
+        Assert.AreEqual("睡得很香（舒适）：今天上午走路更轻快", morning);
+        ui.Close();
+        Assert.AreEqual(1.1f, Lingmu.Player.PlayerMover.SpeedMultiplier);
+        Assert.IsTrue(ui.GetComponentsInChildren<TMPro.TMP_Text>().Any(t => t.text == "好梦 · 走路 +10%"));
+        g.GoTo("home"); yield return WaitArea("home");
+        g = GameSession.I; g.timeScale = 0;
+        Assert.AreEqual(1.1f, Lingmu.Player.PlayerMover.SpeedMultiplier, "出门也带着好梦");
+        g.S.clock = 12 * 60; yield return new WaitForSecondsRealtime(.3f);
+        Assert.AreEqual(1f, Lingmu.Player.PlayerMover.SpeedMultiplier);
+        Assert.IsNull(GameObject.Find("chip 好梦"), "正午收起加速提示");
+    }
+
+    // 12-05 (polish): use the same view for both hours so changes of place are visible at a glance.
+    static void TownPhoto(string name, Vector3 focus, Vector3 cameraOffset)
+    {
+        const string dir = ShotDir;
+        if (!Directory.Exists(dir)) return;
+        var cam = Camera.main; var t = cam.transform;
+        var pos = t.position; var rotation = t.rotation;
+        var tex = new Texture2D(1600, 900, TextureFormat.RGB24, false);
+        try
+        {
+            t.position = focus + cameraOffset; t.LookAt(focus);
+            tex.SetPixels32(Grab(cam, tex.width, tex.height)); tex.Apply();
+            File.WriteAllBytes(Path.Combine(dir, name + ".png"), tex.EncodeToPNG());
+        }
+        finally { t.SetPositionAndRotation(pos, rotation); Object.Destroy(tex); }
+    }
+
+    [UnityTest] public IEnumerator 小镇_居民散步问候和风铃()
+    {
+        var st = SaveRules.NewGameState(starter: "fox"); st.clock = 9 * 60;
+        GameSession.UseState(st); yield return Load("Town");
+        var s = GameSession.I; s.timeScale = 0;
+        var town = (TownArea)s.Area;
+        var spots = town.MapSpots().Where(p => p.kind == "npc").ToArray();
+        Assert.AreEqual(3, spots.Length);
+        var people = Object.FindObjectsByType<NpcIdle>(FindObjectsSortMode.None);
+        var actors = spots.Select(p => people.Single(n => n.name.EndsWith("_" + p.key))).ToArray();
+        var anim = actors.Select(n => n.GetComponentInChildren<Animator>()).ToArray();
+        var morning = actors.Select(n => n.transform.position).ToArray();
+        var last = morning.ToArray(); var walked = new bool[3];
+        var plaza = HomeIslandLayout.TileToWorld(16.5f, 9) + Vector3.up * .65f;
+        var view = new Vector3(0, 11, -16);
+        void CheckFeet()
+        {
+            for (int i = 0; i < actors.Length; i++)
+            {
+                var at = actors[i].transform.position;
+                Assert.IsTrue(town.walk.FootFits(at), spots[i].key + " 的脚在路上");
+                Assert.Less(Vector3.Distance(at, spots[i].pos), .02f, "聊天标记跟着居民");
+                var tile = IslandWalkMap.TileAt(at);
+                Assert.IsFalse(TownArea.Houses.Any(h => tile.x >= h.x && tile.x < h.x + h.w &&
+                    tile.y >= h.y && tile.y < h.y + h.h), "居民不能站进房子");
+            }
+        }
+        CheckFeet(); TownPhoto("town_life_morning", plaza, view);
+        st.clock = 15 * 60;
+        float deadline = Time.time + 30;
+        do
+        {
+            yield return null; CheckFeet();
+            for (int i = 0; i < actors.Length; i++)
+            {
+                var at = actors[i].transform.position;
+                Assert.LessOrEqual(Vector3.Distance(last[i], at), 1.2f * Time.deltaTime + .01f, "换时段要走过去");
+                walked[i] |= anim[i].GetFloat("Speed") > .5f;
+                last[i] = at;
+            }
+            if (walked.All(w => w) && anim.All(a => a.GetFloat("Speed") < .02f)) break;
+        } while (Time.time < deadline);
+        for (int i = 0; i < actors.Length; i++)
+        {
+            Assert.IsTrue(walked[i], spots[i].key + " 用了走路动作");
+            Assert.Less(anim[i].GetFloat("Speed"), .02f, "到地方后站定");
+            Assert.Greater(Vector3.Distance(morning[i], spots[i].pos), 1f);
+        }
+        TownPhoto("town_life_day", plaza, view);
+        var sources = Object.FindAnyObjectByType<GameAudio>().GetComponents<AudioSource>();
+        Assert.IsTrue(sources.Any(a => a.loop && a.clip && a.clip.name == "town"), "白天听到小镇环境声");
+        var bells = town.GetComponentsInChildren<Transform>().Where(t => t.name == "风铃").ToArray();
+        Assert.That(bells.Length, Is.InRange(6, 8));
+        var bell = bells[0]; var tilt = bell.localRotation;
+        yield return new WaitForSeconds(.45f);
+        Assert.Greater(Quaternion.Angle(tilt, bell.localRotation), .01f);
+        Assert.IsEmpty(bell.GetComponentsInChildren<Light>());
+        TownPhoto("town_chimes", bell.position + Vector3.down * .35f, new Vector3(.6f, .15f, -2.1f));
+
+        var granny = actors[System.Array.FindIndex(spots, p => p.key == "granny")];
+        var ui = Object.FindAnyObjectByType<GameUI>();
+        var orbit = Object.FindAnyObjectByType<Lingmu.Player.OrbitCamera>();
+        Stand(granny.transform.position + Vector3.back * 3.8f); orbit.yaw = 0; orbit.Snap(); yield return Frames(2);
+        ui.enabled = false;
+        try
+        {
+            Lingmu.Player.PlayerMover.Stick = Vector2.up; deadline = Time.time + 5;
+            while (s.CurrentSpot()?.key != "granny" && Time.time < deadline) yield return null;
+        }
+        finally { Lingmu.Player.PlayerMover.Stick = Vector2.zero; ui.enabled = true; }
+        var words = granny.transform.Find("mood/text");
+        Assert.IsTrue(words && words.gameObject.activeInHierarchy, "走近时头顶有问候");
+        Assert.AreEqual(TownLines.Greeting(st, "granny"), words.GetComponent<TMPro.TextMeshPro>().text);
+        Assert.AreEqual(0, Town.FriendOf(st, "granny"), "路过招呼不会代替正式聊天");
+        Assert.AreEqual("granny", s.CurrentSpot()?.key);
+        yield return null; Click("互动"); yield return null;
+        Assert.IsNotNull(GameObject.Find("button 再见"), "聊天面板打开");
+        Assert.AreEqual(1, Town.FriendOf(st, "granny"));
+        var talkingAt = granny.transform.position;
+        st.clock = 18 * 60; yield return new WaitForSeconds(.8f);
+        Assert.AreEqual(talkingAt, granny.transform.position, "聊天中换时段也不走");
+        var towards = Vector3.ProjectOnPlane(s.player.position - talkingAt, Vector3.up);
+        Assert.Less(Vector3.Angle(granny.transform.forward, towards), 10);
+        Click("再见"); yield return new WaitForSeconds(.6f);
+        Assert.Greater(Vector3.Distance(talkingAt, granny.transform.position), .1f, "道别后继续走");
+        Stand(granny.transform.position + Vector3.back * 4); yield return Frames(2);
+        Stand(granny.transform.position + Vector3.back); yield return Frames(2);
+        Assert.IsFalse(words.gameObject.activeInHierarchy, "刚道别再经过不会连着问候");
+        st.clock = 21 * 60; yield return new WaitForSecondsRealtime(.65f);
+        Assert.IsTrue(sources.Any(a => a.loop && a.clip && a.clip.name == "night"), "夜里听到原来的夜声");
+    }
+
+    // Render the scene once and let the real canvas composite over it at landscape resolution.
+    // Grab works in batch PlayMode where the desktop framebuffer and WaitForEndOfFrame can be unavailable.
+    static void GaleFrame(string name, Canvas canvas)
+    {
+        const string directory = ShotDir;
+        if (!Directory.Exists(directory)) return;
+        const int width = 1600;
+        var world = Camera.main; int height = Mathf.RoundToInt(width / world.aspect);
+        var oldTarget = world.targetTexture; var oldActive = RenderTexture.active;
+        var frame = new Texture2D(width, height, TextureFormat.RGB24, false);
+        var paper = new GameObject("gale capture backdrop", typeof(RectTransform), typeof(RawImage));
+        var ui = new GameObject("gale capture camera").AddComponent<Camera>();
+        var mode = canvas.renderMode; var oldCamera = canvas.worldCamera; float distance = canvas.planeDistance;
+        try
+        {
+            frame.SetPixels32(Grab(world, width, height)); frame.Apply();
+            var image = paper.GetComponent<RawImage>(); image.texture = frame; image.raycastTarget = false;
+            paper.layer = canvas.gameObject.layer;
+            var rect = image.rectTransform; rect.SetParent(canvas.transform, false); rect.SetAsFirstSibling();
+            rect.anchorMin = Vector2.zero; rect.anchorMax = Vector2.one; rect.offsetMin = rect.offsetMax = Vector2.zero;
+            ui.enabled = false; ui.orthographic = true; ui.clearFlags = CameraClearFlags.SolidColor;
+            ui.cullingMask = 1 << paper.layer;
+            canvas.renderMode = RenderMode.ScreenSpaceCamera; canvas.worldCamera = ui; canvas.planeDistance = 1;
+            frame.SetPixels32(Grab(ui, width, height)); frame.Apply();
+            Directory.CreateDirectory(directory);
+            File.WriteAllBytes(Path.Combine(directory, name + ".png"), frame.EncodeToPNG());
+        }
+        finally
+        {
+            world.targetTexture = oldTarget; RenderTexture.active = oldActive;
+            canvas.worldCamera = oldCamera; canvas.planeDistance = distance; canvas.renderMode = mode;
+            Object.DestroyImmediate(paper); Object.DestroyImmediate(ui.gameObject); Object.DestroyImmediate(frame);
+        }
+    }
+
+    [UnityTest] public IEnumerator 雾林之主_灯源雾环与出场收字()
+    {
+        var st = SaveRules.NewGameState(starter: "fox"); st.day = 9; st.clock = 21 * 60;
+        var progress = Progress.Of(st); progress.bridge = progress.lighthouseLit = true; progress.lighthouseStep = 3;
+        GameSession.UseState(st);
+        yield return Load("HomeIsland");
+        GameSession.I.GoTo("town"); yield return WaitArea("town");
+        Assert.IsTrue(GameSession.I.StartBossBattle());
+        var gale = Object.FindAnyObjectByType<GaleView>();
+        var arena = Object.FindAnyObjectByType<GaleArena>();
+        var banner = gale.transform.Find("hint");
+        Assert.IsTrue(banner.gameObject.activeSelf && gale.Phase == "intro");
+        float deadline = Time.realtimeSinceStartup + 6;
+        while (gale.Phase == "intro" && Time.realtimeSinceStartup < deadline) yield return null;
+        Assert.AreEqual("aim", gale.Phase);
+        Assert.IsFalse(banner.gameObject.activeSelf, "登场文案整条收起");
+        var lamp = arena.transform.Find("lighthouse lantern");
+        var beam = arena.transform.Find("灯塔光束");
+        Assert.IsNotNull(lamp); Assert.IsNotNull(beam);
+        Assert.Less((arena.F(lamp.position) - Gale.BeamApex).Len, .001f);
+        Assert.Less((arena.F(lamp.position) - arena.F(beam.position)).Len, .001f);
+        var wreaths = arena.GetComponentsInChildren<MeshRenderer>().Where(r => r.name == "fog wreath").ToArray();
+        Assert.AreEqual(3, wreaths.Length);
+        foreach (var fog in gale.State.fog)
+            Assert.IsTrue(wreaths.Any(r => (arena.F(r.transform.position) - fog.p).Len < .01f));
+        GaleFrame("boss_v2", gale.GetComponentInParent<Canvas>().rootCanvas);
+    }
+
+    [UnityTest] public IEnumerator 乘风_落点连携拾光与安心回放()
+    {
+        var st = SaveRules.NewGameState(starter: "fox"); st.day = 5;
+        var mate = PetMath.CreateStarter("pup", 5, "p3-mate");
+        st.pets.Add(mate); st.party.Add(mate.uid);
+        var wild = PetMath.CreateStarter("acorn", 4, "p3-acorn-1");
+        Growth.DexCatch(st, wild); Inventory.AddItem(st.inventory, "item_net_vine", 1, 99);
+        GameSession.UseState(st); yield return Load("HomeIsland");
+        Assert.IsTrue(GameSession.I.StartBattle(new System.Collections.Generic.List<PetInstance> { wild }, null, false));
+        var gale = Object.FindAnyObjectByType<GaleView>();
+        var arena = Object.FindAnyObjectByType<GaleArena>();
+        var g = gale.State; var camera = Camera.main; var canvas = gale.GetComponentInParent<Canvas>().rootCanvas;
+
+        // A real bank makes the orb. On the next turn this seed passes the orb, touches the acorn, then the pup.
+        gale.Fire(g.field.rocks[0].p - g.me.p, 1);
+        float deadline = Time.time + 20;
+        while (gale.Phase != "aim" && Time.time < deadline) yield return null;
+        Assert.AreEqual("aim", gale.Phase); Assert.IsNotEmpty(g.orbs);
+        var dir = new GV(0, 1).Rotate(162 * Mathf.Deg2Rad);
+        var preview = Gale.Preview(g, dir, 1);
+        Assert.IsTrue(preview.hits.Exists(h => h.kind == "body" && h.by < 0));
+        Assert.IsTrue(preview.hits.Exists(h => h.kind == "mate" && h.index == 1));
+        Assert.IsTrue(g.orbs.Any(o => preview.path.Any(p => (p - o.p).Len < Gale.PetR + Gale.OrbR)));
+        var petRing = GameObject.Find("shooter ring");
+        Assert.IsNotNull(petRing); Assert.Less((arena.F(petRing.transform.position) - g.me.p).Len, .01f);
+        var eye = camera.transform.position; var angle = camera.transform.rotation; float fov = camera.fieldOfView;
+        gale.Aim(dir, 1); yield return null;
+        var heartMark = GameObject.Find("heart aim mark");
+        Assert.IsNotNull(heartMark); Assert.IsNotNull(GameObject.Find("link aim mark")); Assert.IsNotNull(GameObject.Find("star aim mark"));
+        var paint = new MaterialPropertyBlock(); heartMark.GetComponent<Renderer>().GetPropertyBlock(paint);
+        var tint = paint.GetColor("_BaseColor"); Assert.Greater(tint.g, tint.b, "狐狸克森，心形标记呈金色");
+        var landing = GameObject.Find("wind landing"); Assert.IsNotNull(landing);
+        Assert.Less((arena.F(landing.transform.position) - preview.end).Len, .002f);
+        string food = GameData.Item(GameData.Species(wild.species).food).name;
+        StringAssert.Contains(food, gale.transform.Find("button 喂零食/label").GetComponent<TMPro.TMP_Text>().text);
+        StringAssert.IsMatch("安心 \\d+/60|能收服", gale.transform.Find("button 藤网/label").GetComponent<TMPro.TMP_Text>().text);
+        GaleFrame("gale_aim_v2", canvas);
+
+        int before = g.Foe.calm;
+        var fill = arena.transform.Find("calm ring/fill").GetComponent<MeshFilter>().sharedMesh;
+        uint beforeIndices = fill.GetIndexCount(0);
+        var bar = (RectTransform)gale.transform.Find("foe card/calm/fill");
+        gale.Fire(dir, 1);
+        Assert.Greater(g.Foe.calm, before);
+        Assert.AreEqual(before / (float)Gale.CalmMax, bar.anchorMax.x, .001f, "松手时状态条仍显示接触前的安心");
+        Assert.IsFalse(heartMark.activeSelf); Assert.IsFalse(landing.activeSelf);
+        Assert.AreEqual(eye, camera.transform.position); Assert.AreEqual(angle, camera.transform.rotation); Assert.AreEqual(fov, camera.fieldOfView);
+        deadline = Time.time + 6;
+        Transform heart;
+        do
+        {
+            yield return null;
+            heart = gale.transform.Find("calm feedback/calm heart");
+        } while ((!heart || !heart.gameObject.activeSelf || heart.localScale.x > .94f ||
+            fill.GetIndexCount(0) <= beforeIndices) && Time.time < deadline);
+        Assert.IsTrue(heart && heart.gameObject.activeSelf, "一颗心正从被安抚者飞往状态条");
+        Assert.Greater(fill.GetIndexCount(0), beforeIndices, "脚下心环在接触后才增长");
+        GaleFrame("gale_hit_v2", canvas);
     }
 }
