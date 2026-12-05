@@ -116,7 +116,9 @@ namespace Lingmu.Game
                     if (isl.walk[y][x] && wd > .18f && wd < .44f && rng.NextDouble() < .34)
                     {
                         float ox = ((float)rng.NextDouble() - .5f) * .4f, oy = ((float)rng.NextDouble() - .5f) * .4f;
-                        StoneKit.ShoreStones(props, W(x + ox, y + oy), isl.seed * 73 + y * 97 + x);
+                        // 12-06: on the pond's sloping bank (IslandTerrain.PondBank), not at turf height above it
+                        var shore = W(x + ox, y + oy); shore.y = terrain.SurfaceHeightAt(x + ox + .5f, y + oy + .5f);
+                        StoneKit.ShoreStones(props, shore, isl.seed * 73 + y * 97 + x);
                     }
                     else if (lily && wd > .52f && rng.NextDouble() < .24)
                     {
@@ -124,7 +126,7 @@ namespace Lingmu.Game
                         q.name = "lily pad"; q.transform.SetParent(props, false);
                         float ox = ((float)rng.NextDouble() - .5f) * .35f, oy = ((float)rng.NextDouble() - .5f) * .35f;
                         float sz = .72f + (float)rng.NextDouble() * .34f;
-                        q.transform.position = W(x + ox, y + oy) + Vector3.up * .022f;
+                        var pad = W(x + ox, y + oy); pad.y = IslandTerrain.PondY + .006f; q.transform.position = pad;   // 12-06: on the lowered water
                         q.transform.rotation = Quaternion.Euler(90, (float)rng.NextDouble() * 360, 0); q.transform.localScale = new Vector3(sz, sz, 1);
                         var qr = q.GetComponent<Renderer>(); qr.sharedMaterial = lily; qr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
                     }
@@ -853,7 +855,7 @@ namespace Lingmu.Game
         }
         void Dissolve()
         {
-            foreach (var (_, go) in monsters) Destroy(go);
+            foreach (var (_, go) in monsters) World.FogSmoke.Retire(go);
             foreach (var (_, _, ring) in warnings) RetireMist(ring);
             foreach (var w in wicks) Destroy(w.view);
             wickBagFull = false;

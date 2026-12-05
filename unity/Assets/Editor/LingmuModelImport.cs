@@ -257,6 +257,17 @@ public class LingmuModelImport : AssetPostprocessor
             var ta = tr.GetPlatformTextureSettings("Android"); ta.overridden = true; ta.maxTextureSize = 1024; ta.format = TextureImporterFormat.ASTC_6x6; tr.SetPlatformTextureSettings(ta);
             return;
         }
+        // 12-06 (质感大修 2): particle sheets (the fog monster's smoke) keep soft alpha with the colour carried under it, in
+        // clamped cells; fur masks (tools/art/make_fur_masks.py) are plain data, not colour
+        if (assetPath.StartsWith("Assets/Resources/Textures/Fx/") || assetPath.StartsWith("Assets/Resources/Textures/Fur/"))
+        {
+            var fx = (TextureImporter)assetImporter;
+            bool mask = assetPath.Contains("/Fur/");
+            fx.textureType = TextureImporterType.Default; fx.sRGBTexture = !mask; fx.alphaIsTransparency = !mask;
+            fx.mipmapEnabled = true; fx.wrapMode = TextureWrapMode.Clamp; fx.maxTextureSize = 512;
+            fx.textureCompression = TextureImporterCompression.CompressedHQ;
+            return;
+        }
         if (assetPath.StartsWith("Assets/Furniture/") || assetPath.StartsWith("Assets/Resources/Furniture/"))
         {
             var fr = (TextureImporter)assetImporter;
@@ -319,6 +330,15 @@ public class LingmuModelImport : AssetPostprocessor
         ti.filterMode = FilterMode.Trilinear;
         ti.anisoLevel = 8;
         ti.sRGBTexture = true;
+        // 12-06 (QB-6, owner: "主角和宠物的贴图精度"): the hero's and the townsfolk's Tripo atlases are thousands of
+        // flat-coloured islands a few texels apart; from the second mip down neighbouring islands blend and the clothes
+        // go muddy at play distance. Sample them from a finer mip (they have little fine detail to shimmer). The pets'
+        // atlases are big painted islands: a smaller push.
+        if (assetPath.StartsWith("Assets/Art/Characters/"))
+        {
+            bool fragmented = assetPath.Contains("/H01_") || assetPath.Contains("/A01_player") || assetPath.Contains("_npc_");
+            ti.mipMapBias = fragmented ? -0.7f : -0.35f;   // 建议
+        }
         var android = ti.GetPlatformTextureSettings("Android");
         // 12-04 (owner: "贴图都是糊的"): characters are seen up close (dialogue, pets, the hero all the time), so on phones they
         // get ASTC 4x4 (8 bits/pixel, ~5 MB at 2048 with mips) instead of 6x6 (3.6 bits/pixel), which smeared faces and

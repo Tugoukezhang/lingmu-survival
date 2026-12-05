@@ -6,6 +6,10 @@
 //  - the sky reflected at a glancing angle (fresnel), a sharp sun glint and sparkles on the ripples
 //  - a soft foam line that laps at the shore
 // Receives the sun's shadows (trees), fog. One pass, cheap enough for phones.
+// 12-06 (质感大修 2, owner: "水的特效依旧还是可以真实一点，现在的感觉就是一滩"): the ponds now sit in a hollow
+// (IslandTerrain.PondBank) and meet the bank along a real shoreline at depth ~.28. The water is clearer and greener in
+// the shallows (the bed shows through), deep blue-green in the middle, mirrors the sky in the reflected direction
+// (Schlick fresnel, ambient probe), mirrors the grassy rim in a band along the shore, and laps a foam line at the shore.
 Shader "Lingmu/Water"
 {
     Properties
@@ -15,6 +19,7 @@ Shader "Lingmu/Water"
         _Deep ("Deep colour", Color) = (0.07, 0.38, 0.64, 1)
         _Sky ("Reflected sky", Color) = (0.62, 0.8, 0.96, 1)
         _Foam ("Foam colour", Color) = (1, 1, 1, 1)
+        _Bank ("Mirrored bank", Color) = (0.22, 0.34, 0.22, 1)
         _RippleScale ("Ripple size (tiles per metre)", Float) = 0.45
         _RippleSpeed ("Ripple drift", Float) = 0.05
         _RippleStrength ("Ripple strength", Range(0, 1.5)) = 0.7
@@ -46,7 +51,7 @@ Shader "Lingmu/Water"
             TEXTURE2D(_NormalMap); SAMPLER(sampler_NormalMap);
             CBUFFER_START(UnityPerMaterial)
                 float4 _NormalMap_ST;
-                half4 _Shallow, _Deep, _Sky, _Foam;
+                half4 _Shallow, _Deep, _Sky, _Foam, _Bank;
                 float _RippleScale, _RippleSpeed;
                 half _RippleStrength, _Rings, _Gloss, _Glint;
             CBUFFER_END
@@ -64,6 +69,9 @@ Shader "Lingmu/Water"
             {
                 Varyings o;
                 o.positionWS = TransformObjectToWorld(v.positionOS.xyz);
+                // a slow swell, none at the shore so the shoreline stays put
+                float t = _Time.y;
+                o.positionWS.y += (sin(o.positionWS.x * 1.7 + t * 1.3) + sin(o.positionWS.z * 2.3 - t * 1.1)) * 0.004 * saturate(v.color.r * 2 - 0.6);
                 o.positionCS = TransformWorldToHClip(o.positionWS);
                 o.depth = v.color.r;
                 o.fog = ComputeFogFactor(o.positionCS.z);
@@ -124,27 +132,34 @@ Shader "Lingmu/Water"
                 half3 V = normalize(GetWorldSpaceViewDir(i.positionWS));
                 half3 H = normalize(sun.direction + V);
 
-                // body colour: turquoise at the edge, blue in the middle, plus warm sunlit caustics dancing on the shallow bed
-                half3 body = lerp(_Shallow.rgb, _Deep.rgb, smoothstep(0.35, 0.8, d));
+                // body colour: clear green-teal in the shallows, deep blue-green in the middle; the sunlit caustics dance on the
+                // shallow bed only
+                half3 body = lerp(_Shallow.rgb, _Deep.rgb, smoothstep(0.34, 0.9, d));
                 half3 ambient = SampleSH(half3(0, 1, 0));
                 body *= (saturate(dot(n, sun.direction)) * 0.35 + 0.65) * sun.color * shadow + ambient * 0.35;
-                half caus = caustics(p + slope * 0.28, t) * smoothstep(0.16, 0.38, d) * (1 - smoothstep(0.66, 0.92, d));
-                body += sun.color * caus * 0.34 * sun.shadowAttenuation;
-                // the sky at a glancing angle
-                half fres = pow(1 - saturate(dot(n, V)), 4);
-                half3 col = lerp(body, _Sky.rgb * (sun.color * 0.5 + ambient * 0.6), saturate(fres * 0.55 + 0.04));
+                half caus = caustics(p + slope * 0.28, t) * smoothstep(0.27, 0.33, d) * (1 - smoothstep(0.5, 0.75, d));
+                body += sun.color * caus * 0.30 * sun.shadowAttenuation;
+                // the sky, as the ambient probe holds it, in the reflected direction; Schlick fresnel
+                half3 R = reflect(-V, n);
+                half3 skyRefl = lerp(_Sky.rgb, SampleSH(R) * 1.15, 0.55) * (sun.color * 0.35 + 0.75);
+                half fres = 0.04 + 0.96 * pow(1 - saturate(dot(n, V)), 5);
+                half3 col = lerp(body, skyRefl, saturate(fres * 1.25 + 0.06));
+                // the grassy rim mirrored in a band along the shore: frames the pond the way a painter would
+                half bank = (1 - smoothstep(0.30, 0.50, d + (n1.x - n2.y) * 0.03)) * (0.55 + 0.45 * fres);
+                col = lerp(col, _Bank.rgb * (sun.color * 0.45 * shadow + ambient * 0.55), bank * 0.42);
                 // sun glint and sparkles where the ripples catch the sun
                 half spec = pow(saturate(dot(n, H)), _Gloss) * _Glint;
                 half sparkle = step(0.985, saturate(dot(n, H))) * step(0.6, hash21(floor(p * 40) + floor(t * 6)));
                 col += sun.color * (spec + sparkle * 0.8) * sun.shadowAttenuation;
-                // foam lapping at the shore: a thin line near the edge that comes and goes, broken up by the ripples
-                half lap = sin(t * 1.3 + p.x * 0.9 + p.y * 0.7) * 0.03;
-                half edge = d - 0.4 - lap + (n1.x + n2.y) * 0.04;
+                // foam at the shoreline (where the bank meets the water, ~.28) and a second, fainter line that laps in and out
+                half lap = sin(t * 1.3 + p.x * 0.9 + p.y * 0.7) * 0.025;
                 half broken = saturate(0.55 + (n1.y - n2.x) * 2.5);
-                half foam = smoothstep(0.045, 0.01, abs(edge)) * broken * 0.75;
-                col = lerp(col, _Foam.rgb * (sun.color * shadow * 0.8 + ambient * 0.4), saturate(foam));
-                // see-through at the shore (the painted sand rim shows), solid towards the middle
-                half alpha = smoothstep(0.3, 0.46, d) * lerp(0.8, 0.95, d) + saturate(foam) * 0.5 + spec * 0.2;
+                half shore = smoothstep(0.035, 0.0, abs(d - 0.285 + (n1.x + n2.y) * 0.02)) * 0.85;
+                half wave = smoothstep(0.022, 0.0, abs(d - 0.34 - lap + (n1.x + n2.y) * 0.04)) * broken * 0.5;
+                half foam = saturate(shore + wave);
+                col = lerp(col, _Foam.rgb * (sun.color * shadow * 0.8 + ambient * 0.4), foam);
+                // see-through in the shallows (the bed shows), nearly solid in the middle
+                half alpha = lerp(0.42, 0.93, smoothstep(0.27, 0.72, d)) + foam * 0.5 + spec * 0.2 + fres * 0.2;
                 col = MixFog(col, i.fog);
                 return half4(col, saturate(alpha));
             }

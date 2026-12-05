@@ -19,7 +19,13 @@ namespace Lingmu.World
         public class PetView
         {
             public Transform holder, model; public Animator anim; public string species; public float height;
-            public bool speedParam; public float squash, circleScale = 1; public Vector3 lastPos;
+            public bool speedParam; public float circleScale = 1; public Vector3 lastPos;
+            // 12-06 (QB-3, owner: "软绵绵的回弹 弹性足"): the body is a soft toy on a spring. `jelly` sits between the
+            // holder and the artwork, at the feet; Wobble() rings its scale after every knock and adds the bounce, the
+            // twirl, the dizzy sway and the lean into speed (QB-4: "宠物动作多样化")
+            internal Transform jelly;
+            internal Vector3 squish, squishVel;   // compression along the holder's x / y / z (negative: stretched)
+            internal float stretch, lean, hop, hopVel, twirl, dizzy, twirlCool;
             internal Renderer aimMark;
             internal int revealedCalm;
             internal Coroutine reaction;
@@ -202,7 +208,9 @@ namespace Lingmu.World
                 var rock = StoneKit.Rock(transform, W(rk.p, -.05f), seed * 7 + i * 31, rk.r * 2.15f);
                 rock.name = "rock " + i;
                 ContactShadow.AddStatic(rock, .85f);
+                rockViews.Add((rock.transform, rock.transform.localScale));
             }
+            rockSquish = new float[rockViews.Count]; rockVel = new float[rockViews.Count];
             if (g.Boss) BuildLighthouse(g);
             BuildWind(); BuildAim(); SetWind(g.field.wind);
         }
@@ -518,6 +526,19 @@ namespace Lingmu.World
         {
             var cam = Camera.main;
             float t = Time.time;
+            float dt = Mathf.Min(Time.deltaTime, .05f);
+            pets.RemoveAll(p => p == null || !p.holder);
+            foreach (var p in pets) if (p.jelly) Wobble(p, dt);
+            for (int i = 0; i < rockViews.Count; i++)
+            {
+                if (!rockViews[i].t || (rockSquish[i] == 0 && rockVel[i] == 0)) continue;
+                float w = 2 * Mathf.PI * 5.5f;   // 建议: stone is stiffer than a pet
+                rockVel[i] += (-w * w * rockSquish[i] - 2 * .18f * w * rockVel[i]) * dt;
+                rockSquish[i] += rockVel[i] * dt;
+                if (Mathf.Abs(rockSquish[i]) < 1e-4f && Mathf.Abs(rockVel[i]) < 1e-3f) rockSquish[i] = rockVel[i] = 0;
+                float q = rockSquish[i];
+                rockViews[i].t.localScale = Vector3.Scale(rockViews[i].scale, new Vector3(1 + q * .5f, 1 - q, 1 + q * .5f));
+            }
             UpdateFog(cam, t);
             if (!cam) return;
             // Replay moves holders after Update. Project the rings onto the turf after those movements, including hops.
@@ -554,9 +575,12 @@ namespace Lingmu.World
             var model = ModelLibrary.Place(winged ? "boss_guardian" : "pet_" + species, holder, holder.position,
                 winged ? GuardianSpan : h, !winged, holder.eulerAngles.y).transform;
             if (winged) h = ModelLibrary.Bounds(model.gameObject).size.y;
-            var v = new PetView { holder = holder, model = model, species = species, height = h, boss = boss,
+            var jelly = new GameObject("jelly").transform; jelly.SetParent(holder, false);
+            model.SetParent(jelly, true);
+            var v = new PetView { holder = holder, model = model, species = species, height = h, boss = boss, jelly = jelly,
                 anim = model.GetComponentInChildren<Animator>(), lastPos = holder.position };
             v.modelScale = model.localScale;
+            pets.Add(v);
             if (boss)
             {
                 v.circleScale = 1.45f;
@@ -600,16 +624,91 @@ namespace Lingmu.World
                 var (param, rate) = PetClips.Stride(v.species, Mathf.Min(speed, 6f), v.height);
                 v.anim.SetFloat("Speed", param); v.anim.speed = rate;
             }
-            float stretch = Mathf.Clamp01(speed / 12f) * .16f;
-            v.squash = Mathf.MoveTowards(v.squash, 0, Time.deltaTime * 2.5f);
-            float sq = v.squash;
-            v.holder.localScale = new Vector3(1 - stretch * .45f + sq * .6f, 1 - stretch * .3f - sq, 1 + stretch - sq * .3f);
+            v.stretch = Mathf.Clamp01(speed / 12f) * .16f;
+            v.lean = Mathf.Clamp01(speed / 8f) * 7f;   // 建议: leans into a fast slide, degrees
         }
 
         public static void Rest(PetView v)
         {
             if (v.speedParam) { v.anim.SetFloat("Speed", 0); v.anim.speed = 1; }
-            v.holder.localScale = Vector3.one;
+            v.stretch = 0; v.lean = 0;   // the jelly keeps ringing until it settles by itself
+        }
+
+        // ---- QB-3 / QB-4: the soft body ----
+        readonly List<PetView> pets = new List<PetView>();
+        const float TwirlTime = .5f;
+
+        // A knock along a world direction: the body squashes along it and rings back. `amount` is the peak compression
+        // (.1 a tap, .3 a hard knock); `up` lifts the body off the ground for a small bounce, in metres.
+        public static void Bump(PetView v, Vector3 along, float amount, float up = 0)
+        {
+            if (v == null || !v.jelly) return;
+            float w = Omega(v);
+            if (v.boss) { amount *= .45f; up *= .3f; }
+            along.y = 0;
+            if (along.sqrMagnitude > 1e-6f)
+            {
+                var local = v.holder.InverseTransformDirection(along.normalized);
+                v.squishVel += new Vector3(local.x * local.x, 0, local.z * local.z) * (amount * w);
+            }
+            else v.squishVel.y += amount * w;
+            if (up > 0) v.hopVel = Mathf.Max(v.hopVel, Mathf.Sqrt(2 * HopGravity * up));
+        }
+
+        // stand tall first, then sink (a settling sigh); negative = squash first
+        public static void Sigh(PetView v, float amount) { if (v != null && v.jelly) v.squishVel.y -= amount * Omega(v); }
+
+        public static void Twirl(PetView v) { if (v != null && v.jelly && !v.boss && v.twirlCool <= 0) { v.twirl = TwirlTime; v.twirlCool = .9f; } }
+        public static void Dizzy(PetView v, float seconds) { if (v != null && v.jelly && !v.boss) v.dizzy = Mathf.Max(v.dizzy, seconds); }
+
+        // 建议: a pet rings at 4.2 Hz, the big guardian at 2.4 Hz
+        static float Omega(PetView v) => 2 * Mathf.PI * (v.boss ? 2.4f : 4.2f);
+        const float HopGravity = 22f;   // 建议: snappier than real gravity, so a bounce is quick and light
+
+        static void Wobble(PetView v, float dt)
+        {
+            float w = Omega(v), z = .15f;   // 建议 damping ratio: rings three or four times, settles within a second
+            for (int i = 0; i < 3; i++)
+            {
+                float h = dt / 3;
+                v.squishVel += (-w * w * v.squish - 2 * z * w * v.squishVel) * h;
+                v.squish += v.squishVel * h;
+            }
+            var j = v.squish; float st = v.stretch;
+            // a squeeze along one axis bulges the other two by half as much, so the body keeps its volume
+            var scale = new Vector3(1 - j.x + .5f * (j.y + j.z) - st * .45f, 1 - j.y + .5f * (j.x + j.z) - st * .3f, 1 - j.z + .5f * (j.x + j.y) + st);
+            v.jelly.localScale = Vector3.Max(scale, Vector3.one * .55f);
+
+            if (v.hop > 0 || v.hopVel > 0)
+            {
+                v.hopVel -= HopGravity * dt; v.hop += v.hopVel * dt;
+                if (v.hop <= 0) { if (v.hopVel < -.6f) v.squishVel.y += -v.hopVel * .55f; v.hop = 0; v.hopVel = 0; }   // lands with a squish
+            }
+            float yaw = 0, roll = 0, pitch = v.lean;
+            v.twirlCool -= dt;
+            if (v.twirl > 0)
+            {
+                v.twirl = Mathf.Max(0, v.twirl - dt);
+                float k = 1 - v.twirl / TwirlTime; k = 1 - (1 - k) * (1 - k) * (1 - k);
+                yaw = 360f * k;
+            }
+            if (v.dizzy > 0)
+            {
+                v.dizzy = Mathf.Max(0, v.dizzy - dt);
+                float fade = Mathf.Clamp01(v.dizzy / .6f), a = Time.time * 8.5f;
+                roll += Mathf.Sin(a) * 10 * fade; pitch += Mathf.Cos(a) * 5 * fade;   // 建议: a woozy circle, degrees
+            }
+            v.jelly.localPosition = Vector3.up * v.hop;
+            v.jelly.localRotation = Quaternion.Euler(pitch, yaw, roll);
+        }
+
+        // rocks give a little too when a pet bounces off them
+        readonly List<(Transform t, Vector3 scale)> rockViews = new List<(Transform, Vector3)>();
+        float[] rockSquish = new float[0], rockVel = new float[0];
+        public void KnockRock(int index, float amount)
+        {
+            if (index < 0 || index >= rockViews.Count || !rockViews[index].t) return;
+            rockVel[index] += amount * 2 * Mathf.PI * 5.5f;
         }
 
         public static void Act(PetView v, string act)
@@ -636,6 +735,7 @@ namespace Lingmu.World
                 yield break;
             }
             bool relaxed = false;
+            Sigh(pet, .12f);   // 12-06 (QB-3): stands tall, then sinks and rings soft; readable on rigs without either clip
             for (float t = 0; t < .66f && pet.pose == pose; t += Time.deltaTime * speed)
             {
                 if (!relaxed && t >= .13f)
@@ -643,12 +743,9 @@ namespace Lingmu.World
                     PetClips.Play(pet.anim, "eat", .16f); // head dips and tail settles; the biped rigs sit
                     relaxed = true;
                 }
-                // Also readable on rigs without either clip. Only scale the artwork, never its floor ring.
-                float squash = t < .13f ? -.10f * Mathf.Sin(Mathf.PI * t / .13f) : .14f * Mathf.Sin(Mathf.PI * (t - .13f) / .53f);
-                pet.model.localScale = Vector3.Scale(pet.modelScale, new Vector3(1 + squash * .5f, 1 - squash, 1 + squash * .5f));
                 yield return null;
             }
-            pet.model.localScale = pet.modelScale; pet.reaction = null;
+            pet.reaction = null;
             if (pet.pose == pose) BackToMove(pet);
         }
 

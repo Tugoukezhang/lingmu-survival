@@ -12,9 +12,11 @@ raw, out = sys.argv[1:3]
 N = 512
 img = np.asarray(Image.open(raw).convert('RGB').resize((N, N), Image.LANCZOS)).astype(np.float64) / 255
 h = N // 2
-TARGET = .66   # 建议: mean luminance of a stone face (the dirt path is ~.75)
-for cy in (0, h):
-    for cx in (0, h):
+TARGET = .70   # 建议: mean luminance of a stone face (the dirt path is ~.75)
+# 12-06 (2nd, owner: "像斑点一样的石板"): the paving now sits in dark soil joints (IslandTerrain.StoneSeat), so the stones no
+# longer need to be cold to read. Warm cream-grey like the town plaza, each cell a slightly different stone.
+CAST = [np.array([.030, .012, -.030]), np.array([.020, .010, -.016]), np.array([.024, .010, -.026]), np.array([.016, .016, -.020])]
+for ci, (cy, cx) in enumerate([(0, 0), (0, h), (h, 0), (h, h)]):
         c = img[cy:cy + h, cx:cx + h]
         lum = c @ np.array([.3, .59, .11])
         broad = gaussian_filter(lum, 40, mode='reflect')
@@ -22,13 +24,13 @@ for cy in (0, h):
         lum = c @ np.array([.3, .59, .11])
         detail = lum - lum.mean()
         c = c - lum.mean() + TARGET + detail[..., None] * .6           # mid value, details a little stronger
-        # half the colour out, then a faint cool cast: grey stone against the warm sand path
+        # most of the colour kept, then each cell's own warm (or one cooler) cast
         grey = (c @ np.array([.3, .59, .11]))[..., None]
-        c = grey + (c - grey) * .5 + np.array([-.012, 0, .02])         # 建议
+        c = grey + (c - grey) * .7 + CAST[ci]                          # 建议
         # dirt-tinted rim: each stone is mapped from its cell's centre, so the cell's outer ring lands on its edge
         yy, xx = np.mgrid[0:h, 0:h]
         rr = np.hypot(xx - (h - 1) / 2, yy - (h - 1) / 2) / (h / 2)
-        edge = np.clip((rr - .52) / .42, 0, 1) ** 1.3 * .5                    # 建议
+        edge = np.clip((rr - .52) / .42, 0, 1) ** 1.3 * .42                   # 建议
         c = c * (1 - edge[..., None]) + np.array([.47, .40, .31]) * edge[..., None]
         img[cy:cy + h, cx:cx + h] = c
 Image.fromarray((np.clip(img, 0, 1) * 255).astype(np.uint8), 'RGB').save(out)

@@ -41,6 +41,7 @@ namespace Lingmu.World
             if (key.StartsWith("pet_") && e.animator) SpringBones.Add(g);   // ears, tails and fur swing after the body (Tripo rigs)
             bool character = key.StartsWith("pet_") || key.StartsWith("npc_") || key is "boss_guardian" or "hero" or "player";
             if (character) Toon.Apply(g, key);
+            if (character) Fur.Apply(g, key);   // 12-06: fur shells on the furry pets and the boss, before blinking copies the materials
             if (blink && e.eyesClosed) Blink.Add(g, e.eyesClosed);   // after the toon materials: blinking swaps copies of them
             if (e.animator && character) { ContactShadow.Add(g); GroundContact.Add(g); }   // soft darkening where it stands, feet on the real ground
             else if (!e.animator && key != "airship" && !key.StartsWith("tool_") && at.y > -0.2f) ContactShadow.AddStatic(g, key == "tree" || key == "pine" ? 0.36f : 0.85f);

@@ -34,6 +34,11 @@ namespace Lingmu.Player
         float appear;
         Transform hand, handMid, handIndex, handLittle, forearm;
         ToolTrail trail;
+        // 12-06 (QB-11, owner: "主角动作"): the head turns toward whatever the hero could use next (the prompt's spot)
+        Transform headBone, neckBone;
+        Quaternion headLook = Quaternion.identity;
+        Vector3 lookAt; bool hasLook;
+        float lookWeight, nextLookScan;
         static readonly Dictionary<string, float> Length = new Dictionary<string, float> {
             // docs/28 #5: axe and pick ~25% bigger, hoe ~15% (Luma Island's chunky tools read at phone size)
             {"tool_axe",.55f}, {"tool_pickaxe",.57f}, {"tool_hoe",.9f}, {"tool_net",.66f}, {"tool_can",.34f}
@@ -138,7 +143,47 @@ namespace Lingmu.Player
                 Mathf.SmoothStep(1.12f, 1, (age - .105f) / .095f);
             held.transform.localScale = heldScale * pop;
         }
-        void LateUpdate() => PositionTool();
+        void LateUpdate() { LookAround(Mathf.Min(Time.deltaTime, .05f)); PositionTool(); }
+
+        // After the Animator has posed the body: neck and head share a turn toward the spot the hero can act on, within
+        // what a neck can do (55 degrees aside, 25 up / 30 down), eased in and out. Nothing to look at, or busy with a tool:
+        // the head goes back to the clip's own pose.
+        void LookAround(float dt)
+        {
+            if (!animator || !animator.isHuman || !model) return;
+            if (!headBone)
+            {
+                headBone = animator.GetBoneTransform(HumanBodyBones.Head);
+                neckBone = animator.GetBoneTransform(HumanBodyBones.Neck);
+                if (!headBone) return;
+            }
+            if (Time.time >= nextLookScan)
+            {
+                nextLookScan = Time.time + .2f;
+                var spot = Lingmu.Game.GameSession.I ? Lingmu.Game.GameSession.I.CurrentSpot() : null;
+                hasLook = false;
+                if (spot != null)
+                {
+                    var flat = spot.pos - transform.position; flat.y = 0;
+                    if (flat.sqrMagnitude > .35f * .35f) { lookAt = spot.pos + Vector3.up * .45f; hasLook = true; }   // 建议
+                }
+            }
+            var face = Quaternion.Euler(0, yaw, 0);
+            var target = Quaternion.identity;
+            if (hasLook)
+            {
+                var local = Quaternion.Inverse(face) * (lookAt - headBone.position);
+                float side = Mathf.Clamp(Mathf.Atan2(local.x, local.z) * Mathf.Rad2Deg, -55, 55);
+                float down = Mathf.Clamp(Mathf.Atan2(-local.y, new Vector2(local.x, local.z).magnitude) * Mathf.Rad2Deg, -25, 30);
+                target = Quaternion.Euler(down, side, 0);
+            }
+            lookWeight = Mathf.MoveTowards(lookWeight, hasLook && actionUntil < 0 ? 1 : 0, dt * 2.5f);
+            headLook = Quaternion.Slerp(headLook, Quaternion.Slerp(Quaternion.identity, target, lookWeight), 1 - Mathf.Exp(-dt * 7));
+            if (Quaternion.Angle(headLook, Quaternion.identity) < .2f) return;
+            var turn = face * headLook * Quaternion.Inverse(face);
+            if (neckBone) neckBone.rotation = Quaternion.Slerp(Quaternion.identity, turn, .4f) * neckBone.rotation;
+            headBone.rotation = Quaternion.Slerp(Quaternion.identity, turn, neckBone ? .6f : 1f) * headBone.rotation;
+        }
 
         public void StepTo(Vector3 at, float seconds = .22f)
         {
@@ -221,7 +266,8 @@ namespace Lingmu.Player
             float squash = Mathf.Clamp(spring * .18f, -.033f, .033f);
             model.localScale = Vector3.Scale(bindScale, new Vector3(1 + squash * .5f, 1 - squash, 1 + squash * .5f));
             model.localPosition = bindPos + Vector3.up * (animator ? 0 : Mathf.Abs(Mathf.Sin(bob)) * .07f * walk);
-            model.localRotation = Quaternion.Euler(0, yaw, 0) * Quaternion.Euler(spring * 15 + (animator ? 0 : 6 * walk), 0, bank) * baseRotation;
+            float runLean = Mathf.Clamp01((walk * groundSpeed - 2f) / 1.5f) * 4f;   // 12-06 (QB-11) 建议: leans into a run, degrees
+            model.localRotation = Quaternion.Euler(0, yaw, 0) * Quaternion.Euler(spring * 15 + runLean + (animator ? 0 : 6 * walk), 0, bank) * baseRotation;
             if (!animator || actionUntil >= 0) { idleFor = 0; fidgeting = false; return; }
             float v = walk * groundSpeed;
             if (push > .06f || v > .08f)

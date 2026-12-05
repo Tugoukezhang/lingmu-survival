@@ -76,64 +76,24 @@ namespace Lingmu.Game
             return root;
         }
 
-        // the fog monster (owner 11-23: "the ghosts have no model"): a GPT-painted fog spirit (Resources/UI/Fx/fog_spirit.png)
-        // on a card that always faces the camera, a soft violet glow and a thin trail of mist behind it
+        // 12-06 (质感大修 2, owner: "我看都是实体"): build the silhouette out of puffs; keep the card only for missing FX.
         public static GameObject FogMonster(Transform parent)
         {
             var root = new GameObject("fog monster"); root.transform.SetParent(parent, false);
-            var libEntry = World.ModelLibrary.Get ? World.ModelLibrary.Get.Find("fog_spirit") : null;
-            var tex = Resources.Load<Texture2D>("UI/Fx/fog_spirit");
-            var tpl = Resources.Load<Material>("Materials/TransparentUnlit");
-            if (libEntry != null && libEntry.model != null)
-            {
-                var m3d = World.ModelLibrary.Place("fog_spirit", root.transform, Vector3.zero, 1.15f, true, 0);
-                m3d.transform.localPosition = new Vector3(0, -0.55f, 0);
-                foreach (var c in m3d.GetComponentsInChildren<Collider>()) Object.Destroy(c);
-                var cs = m3d.GetComponent<World.ContactShadow>(); if (cs) cs.Remove();
-                // Ghostly cool-violet rim & soft ambient lift so fog spirits stay readable against dark night grass
-                if (!mats.TryGetValue("fog-spirit-toon", out var spiritMat) || !spiritMat)
-                {
-                    var toonTpl = Resources.Load<Material>("Materials/Toon");
-                    var firstR = m3d.GetComponentInChildren<Renderer>();
-                    var srcMat = firstR ? firstR.sharedMaterial : null;
-                    var tex3d = srcMat && srcMat.HasProperty("_BaseMap") ? srcMat.GetTexture("_BaseMap") : (srcMat ? srcMat.mainTexture : null);
-                    if (toonTpl)
-                    {
-                        spiritMat = new Material(toonTpl) { name = "fog spirit toon" };
-                        if (tex3d) spiritMat.SetTexture("_BaseMap", tex3d);
-                        spiritMat.SetColor("_BaseColor", new Color(0.95f, 0.94f, 1.05f, 1f));
-                        spiritMat.SetColor("_ShadowTint", new Color(0.55f, 0.54f, 0.84f, 1f));
-                        spiritMat.SetColor("_DeepTint", new Color(0.42f, 0.40f, 0.72f, 1f));
-                        spiritMat.SetColor("_RimColor", new Color(0.72f, 0.84f, 1.0f, 1f));
-                        spiritMat.SetColor("_EmissiveRim", new Color(0.46f, 0.56f, 0.95f, 1f));
-                        spiritMat.SetFloat("_Ambient", 0.68f);
-                        spiritMat.SetFloat("_Rim", 0.75f);
-                        spiritMat.SetFloat("_AlwaysRim", 0.72f);
-                        spiritMat.SetFloat("_SkyRim", 0.65f);
-                        spiritMat.SetFloat("_OutlineWidth", 0.0012f);
-                        spiritMat.SetColor("_OutlineColor", new Color(0.58f, 0.68f, 0.98f, 1f));
-                        mats["fog-spirit-toon"] = spiritMat;
-                    }
-                }
-                if (spiritMat)
-                    foreach (var r in m3d.GetComponentsInChildren<Renderer>())
-                    {
-                        var ms = r.sharedMaterials;
-                        for (int i = 0; i < ms.Length; i++) ms[i] = spiritMat;
-                        r.sharedMaterials = ms;
-                    }
-            }
+            var smoke = World.FogSmoke.Available;
+            var tex = smoke ? null : Resources.Load<Texture2D>("UI/Fx/fog_spirit");
+            var tpl = tex ? Resources.Load<Material>("Materials/TransparentUnlit") : null;
+            if (smoke) root.AddComponent<World.FogSmoke>().Build();
             else if (tex && tpl)
             {
-                var card = GameObject.CreatePrimitive(PrimitiveType.Quad); Object.Destroy(card.GetComponent<Collider>());
-                card.name = "spirit"; card.transform.SetParent(root.transform, false); card.transform.localScale = Vector3.one * 1.25f;
-                var m = new Material(tpl) { name = "fog spirit" }; m.SetTexture("_BaseMap", tex); m.SetColor("_BaseColor", new Color(1, 1, 1, 0.92f));
-                var r = card.GetComponent<Renderer>(); r.sharedMaterial = m; r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off; r.receiveShadows = false;
-                card.AddComponent<World.FaceCamera>();
-            }
-            else
-            {
-                var body = Prim(PrimitiveType.Capsule, root.transform, "body", Transparent(new Color(0.35f, 0.3f, 0.45f, 0.72f))); body.transform.localScale = new Vector3(0.9f, 0.7f, 0.9f);
+                if (!mats.TryGetValue("fog-spirit-card", out var cardMat) || !cardMat)
+                {
+                    cardMat = new Material(tpl) { name = "fog spirit" };
+                    cardMat.SetTexture("_BaseMap", tex); cardMat.SetColor("_BaseColor", new Color(1, 1, 1, 0.92f));
+                    mats["fog-spirit-card"] = cardMat;
+                }
+                var card = World.FogSmoke.Quad(root.transform, "spirit", cardMat);
+                card.transform.localScale = Vector3.one * 1.25f; card.gameObject.AddComponent<World.FaceCamera>();
             }
             // Lightweight ground aura decal (replaces per-monster realtime PointLight for mobile performance)
             var fxAdd = Resources.Load<Material>("Materials/FxAdd");
@@ -142,28 +102,14 @@ namespace Lingmu.Game
                 if (!mats.TryGetValue("fog-spirit-aura", out var auraMat) || !auraMat)
                 {
                     auraMat = new Material(fxAdd) { name = "fog spirit aura" };
-                    if (auraMat.HasProperty("_BaseColor")) auraMat.SetColor("_BaseColor", new Color(0.58f, 0.64f, 1f, 0.38f));
+                    if (auraMat.HasProperty("_BaseColor")) auraMat.SetColor("_BaseColor", new Color(0.46f, 0.50f, 0.92f, 0.30f));
                     mats["fog-spirit-aura"] = auraMat;
                 }
-                var aura = GameObject.CreatePrimitive(PrimitiveType.Quad); Object.Destroy(aura.GetComponent<Collider>());
-                aura.name = "spirit aura"; aura.transform.SetParent(root.transform, false);
+                var aura = World.FogSmoke.Quad(root.transform, "spirit aura", auraMat);
                 aura.transform.localPosition = new Vector3(0, -0.78f, 0);
                 aura.transform.localRotation = Quaternion.Euler(90, 0, 0);
                 aura.transform.localScale = new Vector3(1.9f, 1.9f, 1);
-                var ar = aura.GetComponent<Renderer>(); ar.sharedMaterial = auraMat;
-                ar.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off; ar.receiveShadows = false;
             }
-            // mist trail: soft violet puffs left behind as it drifts
-            var ps = new GameObject("mist").AddComponent<ParticleSystem>(); ps.transform.SetParent(root.transform, false); ps.transform.localPosition = new Vector3(0, -0.35f, 0);
-            ps.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
-            var pr = ps.GetComponent<ParticleSystemRenderer>(); pr.sharedMaterial = Resources.Load<Material>("Materials/FxAlpha"); pr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
-            var mm = ps.main; mm.loop = true; mm.simulationSpace = ParticleSystemSimulationSpace.World; mm.startLifetime = 1.1f; mm.startSpeed = 0.08f;
-            mm.startSize = new ParticleSystem.MinMaxCurve(0.25f, 0.45f); mm.startColor = new Color(0.78f, 0.72f, 0.95f, 0.35f); mm.maxParticles = 30; mm.gravityModifier = -0.02f;
-            var em = ps.emission; em.rateOverTime = 9;
-            var sz = ps.sizeOverLifetime; sz.enabled = true; sz.size = new ParticleSystem.MinMaxCurve(1, AnimationCurve.Linear(0, 0.7f, 1, 1.4f));
-            var col = ps.colorOverLifetime; col.enabled = true; var g = new Gradient();
-            g.SetKeys(new[] { new GradientColorKey(Color.white, 0), new GradientColorKey(Color.white, 1) }, new[] { new GradientAlphaKey(0.8f, 0), new GradientAlphaKey(0, 1) }); col.color = g;
-            ps.Play();
             return root;
         }
 

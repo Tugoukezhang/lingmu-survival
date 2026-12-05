@@ -37,9 +37,9 @@ Material:
     - _Step: 0.48
     m_Colors:
     - _BaseColor: {r: 1, g: 1, b: 1, a: 1}
-    - _DeepTint: {r: 0.54999995, g: 0.52, b: 0.72, a: 1}
+    - _DeepTint: {r: 0.62, g: 0.6, b: 0.8, a: 1}
     - _OutlineColor: {r: 0.41999996, g: 0.29999998, b: 0.25999996, a: 1}
     - _RimColor: {r: 1, g: 0.95, b: 0.85, a: 1}
-    - _ShadowTint: {r: 0.7, g: 0.74, b: 0.92, a: 1}
+    - _ShadowTint: {r: 0.76, g: 0.79, b: 0.96, a: 1}
   m_BuildTextureStacks: []
   m_AllowLocking: 1

@@ -415,7 +415,8 @@ namespace Lingmu.Game
             float intensity, float pitch, float yaw, float lamps)[] OutdoorKeys = {
             (0x3987ce, 0xc7e2ea, 0xb5cee2, 0x99acaa, 0x656e54, 0xffefd2, 1.65f, 49, -32, 0),
             (0x596fa7, 0xedb58e, 0x96a4cc, 0x7b8eae, 0x53586e, 0xffb476, 1.25f, 18, 104, .36f),
-            (0x202e51, 0x46597b, 0x495d80, 0x364761, 0x262e43, 0xa8bfed,  .24f, 37, 136, 1)
+            // 12-06 (质感大修 2, 星布谷地: 夜晚不压暗): night lifted about a third, kept blue so lamps and fires still glow warm
+            (0x283a66, 0x566c94, 0x6378a4, 0x4b5f84, 0x34405e, 0xb6cbf6,  .30f, 37, 136, 1)
         };
         static Color Rgb(int rgb) => new Color32((byte)(rgb >> 16), (byte)(rgb >> 8), (byte)rgb, 255);
 

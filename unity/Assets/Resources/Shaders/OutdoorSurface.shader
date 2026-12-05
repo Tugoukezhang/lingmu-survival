@@ -12,6 +12,7 @@ Shader "Lingmu/Outdoor Surface"
         [HideInInspector] _Foot("Foot centre", Vector) = (0,0,0,0)
         [HideInInspector] _InvSize("Inverse dimensions", Vector) = (1,1,1,0)
         [HideInInspector] _Burning("Fire lit", Float) = 1
+        [HideInInspector] _Cull("Cull", Float) = 2
     }
     SubShader
     {
@@ -42,6 +43,7 @@ Shader "Lingmu/Outdoor Surface"
         {
             Name "ForwardLit"
             Tags { "LightMode"="UniversalForwardOnly" }
+            Cull [_Cull]
             HLSLPROGRAM
             #pragma target 3.0
             #pragma vertex Vert
@@ -84,8 +86,16 @@ Shader "Lingmu/Outdoor Surface"
                     return FastLinearToSRGB(saturate(albedo));
                 #endif
             }
-            half4 Frag(Varyings i) : SV_Target
+            half4 Frag(Varyings i, bool front : SV_IsFrontFace) : SV_Target
             {
+                // 12-06 (QB-9, owner: "各个小屋的门都是碎的"): the Tripo houses are hollow shells with one-sided walls, so an
+                // open doorway showed the grass behind the house and the door leaf looked shattered. Buildings draw both
+                // sides (OutdoorFixture, Windows role): the inside of a wall is a dim, warm interior.
+                if (!front)
+                {
+                    half3 inside = SAMPLE_TEXTURE2D(_BaseMap, sampler_BaseMap, i.uv).rgb * _BaseColor.rgb;
+                    return half4(MixFog(inside * half3(0.30, 0.23, 0.17) + half3(0.035, 0.022, 0.012), i.fogAndLights.x), 1);
+                }
                 half3 n = normalize(i.normal);
                 #ifdef _NORMALMAP
                     half3 ts = UnpackNormalScale(SAMPLE_TEXTURE2D(_BumpMap, sampler_BumpMap, i.uv), _BumpScale);
@@ -163,9 +173,9 @@ Shader "Lingmu/Outdoor Surface"
                     // fill took over.
                     Light sun = GetMainLight(input.shadowCoord, i.ws, input.shadowMask);
                     half ndl = dot(n, half3(sun.direction)) * .5h + .5h;
-                    half lit = smoothstep(.24h, .68h, ndl) * lerp(.38h, 1.0h, smoothstep(.22h, .76h, half(sun.shadowAttenuation)));
+                    half lit = smoothstep(.24h, .68h, ndl) * lerp(.48h, 1.0h, smoothstep(.22h, .76h, half(sun.shadowAttenuation)));   // 12-06 (质感大修 2, 星布谷地: shadows never go dark) cast shadows keep about half the light, 建议
                     half deep = smoothstep(.42h, .08h, ndl);
-                    half3 tone = lerp(lerp(half3(.78h, .82h, .94h), half3(.68h, .72h, .86h), deep * .55h), half3(1.03h, 1.0h, .96h), lit);
+                    half3 tone = lerp(lerp(half3(.83h, .86h, .98h), half3(.74h, .77h, .92h), deep * .55h), half3(1.03h, 1.0h, .96h), lit);
                     half3 sunCol = half3(sun.color) / max(1.0h, max(half(sun.color.r), max(half(sun.color.g), half(sun.color.b))) * .9h);
                     rgb = s.albedo * (tone * sunCol + input.bakedGI * .36h) + s.emission;
                     // wet stone keeps a soft sun sheen, as the PBR smoothness gave it
@@ -184,6 +194,14 @@ Shader "Lingmu/Outdoor Surface"
                     #endif
                 }
                 else rgb = UniversalFragmentPBR(input,s).rgb;
+                // 12-06 (质感大修 2, 星布谷地 / Gemini: props share the ground's soft light, "接地柔影"): walls, posts and lamps
+                // darken softly over their bottom ~30 cm where they meet the turf, in the ground's own cool shadow tone, in place
+                // of screen-space AO. The ground sits at y ~ 0 on every island. Stones, boards and the fire bed lie flat: skipped.
+                if ((_Role > 1.5h && _Role < 3.5h) || _Role > 4.5h)
+                {
+                    half contact = 1 - smoothstep(0.0h, 0.32h, half(i.ws.y));
+                    rgb *= lerp(half3(1, 1, 1), half3(.70h, .73h, .86h), contact * contact * .55h);   // 建议
+                }
                 return half4(MixFog(rgb, i.fogAndLights.x),1);
             }
             ENDHLSL
@@ -211,6 +229,7 @@ Shader "Lingmu/Outdoor Surface"
             Name "DepthOnly"
             Tags { "LightMode"="DepthOnly" }
             ColorMask R
+            Cull [_Cull]
             HLSLPROGRAM
             #pragma vertex DepthVertex
             #pragma fragment Depth

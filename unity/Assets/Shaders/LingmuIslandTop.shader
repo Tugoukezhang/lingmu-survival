@@ -232,7 +232,7 @@ Shader "Lingmu/IslandTop"
                 half ndl = dot(nWS, half3(sun.direction)) * 0.5h + 0.5h;
                 half shade = smoothstep(0.24h, 0.68h, ndl);
                 half shadow = smoothstep(0.22h, 0.76h, half(sun.shadowAttenuation));
-                half lit = shade * lerp(0.38h, 1.0h, shadow);
+                half lit = shade * lerp(0.48h, 1.0h, shadow);   // 12-06 (质感大修 2, 星布谷地: shadows never go dark) cast shadows keep about half the light, 建议
                 half deep = smoothstep(0.42h, 0.08h, ndl);
                 half3 tone = lerp(lerp(_ShadowTint.rgb, _DeepTint.rgb, deep * 0.55h), half3(1.03h, 1.00h, 0.96h), lit);
                 half3 sunCol = half3(sun.color) / max(1.0h, max(half(sun.color.r), max(half(sun.color.g), half(sun.color.b))) * 0.90h);

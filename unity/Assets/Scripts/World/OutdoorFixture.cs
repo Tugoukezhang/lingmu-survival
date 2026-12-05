@@ -52,6 +52,8 @@ namespace Lingmu.World
             m.SetVector("_Foot", new Vector4(bounds.center.x, bounds.min.y, bounds.center.z, 0));
             m.SetVector("_InvSize", new Vector4(1/Mathf.Max(.01f,size.x), 1/Mathf.Max(.01f,size.y), 1/Mathf.Max(.01f,size.z), 0));
             m.SetFloat("_Role", (int)kind);
+            // 12-06 (QB-9): houses are hollow; both sides drawn, the inside dim (Shaders/OutdoorSurface.shader)
+            if (kind == Surface.Windows) m.SetFloat("_Cull", (float)UnityEngine.Rendering.CullMode.Off);
             return m;
         }
 

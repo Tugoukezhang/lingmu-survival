@@ -396,7 +396,7 @@ namespace Lingmu.UI
         IEnumerator Outro(float wait)
         {
             var over = g.b.over;
-            if (over is "win" or "caught") { GaleArena.Act(meView, "happy"); }
+            if (over is "win" or "caught") { GaleArena.Act(meView, "happy"); GaleArena.Bump(meView, Vector3.zero, -.14f, .4f); GaleArena.Twirl(meView); }
             if (g.Boss && over == "win")
             {
                 // 12-05 review: the writer's calm-down beat. The third boss_calm line is the guardian's own thanks; the town
@@ -708,8 +708,13 @@ namespace Lingmu.UI
         // ---------- playing a shot back ----------
         IEnumerator MyShot(GaleShot shot)
         {
-            GameAudio.Play("swish"); meView.squash = .3f;
-            if (shot.path.Count > 1) arena.LaunchFx(meView, shot.path[Mathf.Min(3, shot.path.Count - 1)] - shot.path[0]);
+            GameAudio.Play("swish");
+            if (shot.path.Count > 1)
+            {
+                var launch = shot.path[Mathf.Min(3, shot.path.Count - 1)] - shot.path[0];
+                arena.LaunchFx(meView, launch);
+                GaleArena.Bump(meView, arena.Dir(launch), .30f);   // 12-06 (QB-3): crouches into the kick, then springs out
+            }
             yield return Replay(shot, meView, foeViews, true);
             SyncOrbs();
             while (flyingHearts.Exists(heart => heart.gameObject.activeSelf)) yield return null;
@@ -786,7 +791,10 @@ namespace Lingmu.UI
         float Hit(GaleHit h, GaleArena.PetView mover, List<GaleArena.PetView> others, bool mine)
         {
             var hitter = h.by >= 0 ? teamViews[h.by] : mover;
-            hitter.squash = .28f;
+            // 12-06 (QB-3, owner: "软绵绵的回弹 弹性足"): every contact squashes the body along the contact and lets it
+            // ring back, harder the faster it came in; QB-4: fast bounces twirl, a charge leaves my pet dizzy
+            var along = arena.Dir(h.normal);
+            float hard = Mathf.Clamp01(h.speed / 6f);
             if (h.kind == "fogbreak")
             {
                 arena.BreakFog(h.fog);
@@ -800,12 +808,15 @@ namespace Lingmu.UI
             if (h.kind == "fog")
             {
                 usedBank = true;
+                GaleArena.Bump(hitter, along, .08f);
                 PropFx.Bits(arena.W(h.at, .35f), "mist", Color.white, PropFx.Cream, 3, .45f, 0, .22f, .45f);
                 GameAudio.Play("hit_weak", .4f); return 0;
             }
             if (h.kind == "mate")
             {
-                var mate = teamViews[h.index]; mate.squash = .22f;
+                var mate = teamViews[h.index];
+                GaleArena.Bump(hitter, along, .14f + .12f * hard);
+                GaleArena.Bump(mate, along, .22f, .28f); GaleArena.Twirl(mate);   // the partner pops up and spins: 连携!
                 var at = mate.holder.position + Vector3.up * (mate.height + .2f);
                 var link = FloatText.Show(at, "连携！", new Color(.79f, 1, .91f), 3.8f);
                 link.GetComponent<TextMeshPro>().outlineColor = new Color32(36, 69, 65, 255);
@@ -821,7 +832,10 @@ namespace Lingmu.UI
                 // off the surface and a kick that grows with the speed of the contact
                 if (h.kind is "rock" or "rim")
                 {
-                    float k = Mathf.Clamp01(h.speed / 6f);
+                    float k = hard;
+                    GaleArena.Bump(hitter, along, .10f + .22f * k, .04f + .10f * k);
+                    if (h.speed >= 4f) GaleArena.Twirl(hitter);                       // 建议: a hard bank spins it round
+                    if (h.kind == "rock") arena.KnockRock(h.index, .03f + .05f * k);
                     GaleFx.Ring(arena.W(h.at, .05f), new Color(1, 1, 1, .6f), .08f, .42f + .32f * k, .28f);   // 建议
                     GaleFx.Sparks(arena.W(h.at, .25f), arena.Dir(h.normal), PropFx.Cream, Color.white, 3 + (int)(5 * k), 1.3f + 1.7f * k);
                     GaleFx.Shake(.015f + .03f * k, .12f);
@@ -831,7 +845,8 @@ namespace Lingmu.UI
                 return 0;
             }
             var other = others[h.index];
-            other.squash = .22f;
+            GaleArena.Bump(hitter, along, .16f + .16f * hard);
+            GaleArena.Bump(other, along, .18f + .16f * hard, .05f + .08f * hard);
             if (h.blocked) { if (other.boss) arena.Soothe(other, Speed); Say("浓雾挡住了，先驱散它"); GameAudio.Play("hit_weak", .5f); return .04f; }
             if (mine)
             {
@@ -842,6 +857,7 @@ namespace Lingmu.UI
                     int gained = Mathf.Min(h.calm, Gale.CalmMax - other.revealedCalm);
                     other.revealedCalm += gained;
                     arena.Soothe(other, Speed);
+                    if (h.calmed) { GaleArena.Bump(other, Vector3.zero, -.12f, .32f); GaleArena.Twirl(other); }   // a happy hop and spin
                     SendHeart(top, other.revealedCalm);
                     // 12-06 (GaleFx): the gentle bump lands with a warm ring and sparks; a calming one hits harder
                     GaleFx.Ring(arena.W(h.at, .05f), new Color(1, .86f, .55f, .8f), .15f, h.calmed ? 1.5f : 1.0f, h.calmed ? .5f : .38f);
@@ -871,6 +887,8 @@ namespace Lingmu.UI
             }
             // a wild pet's charge reached my pet
             GaleArena.Act(other, "hit"); GameAudio.Play("hit");
+            GaleArena.Dizzy(other, h.bondSaved ? 1.6f : .6f + .7f * hard);   // 建议: seconds of woozy sway
+            PropFx.Bits(other.holder.position + Vector3.up * (other.height + .12f), "star", PropFx.Gold, PropFx.Cream, 4, .45f, -.02f, .11f, .9f, .22f);
             GaleFx.Ring(arena.W(h.at, .05f), new Color(1, .64f, .52f, .7f), .15f, 1.1f, .4f);   // 12-06 (GaleFx)
             GaleFx.Sparks(arena.W(h.at, .3f), arena.Dir(h.normal), new Color(1, .7f, .55f), Color.white, 7, 2f);
             GaleFx.Shake(.08f, .22f);
@@ -998,6 +1016,7 @@ namespace Lingmu.UI
                 yield return null;
             }
             arena.Move(v, to, 0, to - from); GaleArena.Rest(v); GaleArena.BackToMove(v);
+            GaleArena.Bump(v, Vector3.zero, .22f);   // 12-06 (QB-3): lands soft and squishes
         }
 
         IEnumerator HopOff(GaleArena.PetView v, GV from, GV dir)

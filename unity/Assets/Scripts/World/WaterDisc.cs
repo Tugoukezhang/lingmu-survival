@@ -1,5 +1,5 @@
-// The basin uses the same rippling material as the island ponds. Fountain threads, drops and
-// impact rings share meshes and loop in place. All distances are local metres from the waterline.
+// 12-06 (质感大修 2, owner: 喷泉 固定的蓝色水柱一下就穿帮)
+// Only the pond surface belongs in edit mode. In play, a thin moving core joins the spray to the nozzle.
 using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.Rendering;
@@ -14,13 +14,32 @@ namespace Lingmu.World
         public float spoutHeight;
         public Material streamMaterial;
 
-        const int Jets = 2, Beads = 3, Waves = 2;
-        static readonly Vector3[] Directions = { new(-.87f, 0, -.49f), new(.70f, 0, .71f) };
-        Mesh mesh, streams, bead;
+        // 建议：tune in local basin metres, seconds and particles/s, independent of the fitted FBX scale.
+        const float Gravity = 9.81f, NozzleY = .11f;
+        const float PlumeAngle = 5f, PlumeRadius = .015f, PlumeSpread = .06f, PlumeRate = 260f, PlumeGravity = 1f;
+        // 12-06 (2nd): finer and denser, crisp drops instead of soft blobs (the first shot read as cotton wool)
+        const float PlumeMinSize = .022f, PlumeMaxSize = .04f, PlumeFadeIn = .08f, PlumeStretch = .03f, StretchLength = 1f;
+        const int CoreSides = 10, CoreRings = 8;
+        const float CoreHeight = .82f, CoreBaseRadius = .034f, CoreTipRadius = .016f, CoreBoundsPad = .05f;
+        const float CrownHeight = .92f, CrownRadius = .035f, CrownRate = 16f, CrownGravity = .6f;
+        const float CrownMinLife = .30f, CrownMaxLife = .45f, CrownMinSpeed = .15f, CrownMaxSpeed = .35f;
+        const float CrownMinSize = .07f, CrownMaxSize = .13f, CrownGrowth = 1.4f;
+        const float SplashY = .01f, SplashRate = 40f, SplashBand = .35f, SplashScatter = .2f, SplashGravity = 1.3f;
+        const float SplashMinLife = .22f, SplashMaxLife = .40f, SplashMinSpeed = .45f, SplashMaxSpeed = .95f;
+        const float SplashMinSize = .025f, SplashMaxSize = .05f, SplashStretch = .05f;
+        const float RingY = .012f, RingRate = 7f, RingBand = .5f, RingMinLife = .9f, RingMaxLife = 1.3f;
+        const float RingMinSize = .10f, RingMaxSize = .18f, RingFrom = .4f, RingTo = 2.4f, RingPeak = .55f, RingPeakTime = .15f;
+        const float FootY = .015f, FootRate = 6f, FootMinLife = 1f, FootMaxLife = 1.4f;
+        const float FootMinSize = .22f, FootMaxSize = .32f, FootGrowth = 1.6f, FootSpin = .4f; // rad/s
+        static readonly Vector3 FaceUp = new(-90, 0, 0);
+        static readonly Color PlumeTint = new(.92f, .98f, 1, .86f), CrownTint = new(1, 1, 1, .55f);
+        static readonly Color SplashTint = new(.95f, .99f, 1, .8f), FootTint = new(1, 1, 1, .35f);
+
+        static Material mist, drop, ringMat;
+        Mesh mesh, core;
         Material mat;
         Transform effects;
-        readonly Transform[,] drops = new Transform[Jets, Beads];
-        readonly MeshRenderer[,] rings = new MeshRenderer[Jets, Waves];
+        float metre;
 
         void OnEnable()
         {
@@ -38,28 +57,54 @@ namespace Lingmu.World
             mat.SetFloat("_Rings", .12f);
             mat.SetFloat("_RippleStrength", .40f);
             mat.SetColor("_Foam", new Color(.72f, .88f, .85f));
+            // 12-06: a stone basin is shallow and clear, not a pond's deep green-blue (owner: the old basin read as flat blue)
+            mat.SetColor("_Deep", new Color(.22f, .50f, .55f)); mat.SetColor("_Shallow", new Color(.48f, .74f, .70f));   // 建议
+            if (!Application.isPlaying) return;
+
+            metre = Mathf.Abs(transform.lossyScale.y);
+            if (metre <= Mathf.Epsilon) return;
             effects = PropFx.Child(transform, "落水", Vector3.zero);
             effects.gameObject.hideFlags = HideFlags.DontSave;
-            streams = MakeStreams();
-            Part("细喷流", streams, streamMaterial);
-            bead = new Mesh { name = "水珠", hideFlags = HideFlags.DontSave };
-            bead.vertices = new[] { Vector3.up, Vector3.right, Vector3.forward, Vector3.left, Vector3.back, Vector3.down };
-            bead.triangles = new[] { 0,2,1, 0,3,2, 0,4,3, 0,1,4, 5,1,2, 5,2,3, 5,3,4, 5,4,1 };
-            bead.RecalculateNormals(); bead.RecalculateBounds();
-            var quad = Resources.GetBuiltinResource<Mesh>("Quad.fbx");
-            var ring = Resources.Load<Material>("Materials/FxRing");
-            for (int j = 0; j < Jets; j++)
-            {
-                for (int i = 0; i < Beads; i++) drops[j, i] = Part("水珠", bead, streamMaterial).transform;
-                for (int i = 0; i < Waves; i++)
-                {
-                    var r = Part("落点波纹", quad, ring);
-                    r.transform.localRotation = Quaternion.Euler(90, 0, 0);
-                    r.transform.localPosition = StreamPoint(j, 1) + Vector3.up * (.012f + .003f * i);
-                    rings[j, i] = r;
-                }
-            }
-            AnimateWater(0);
+            core = MakeCore();
+            Part("水芯", core, streamMaterial);
+            if (!mist) mist = PropFx.Ink("mist");
+            if (!drop) drop = PropFx.Ink("drop");   // a round drop with a soft rim
+            if (!ringMat) ringMat = Resources.Load<Material>("Materials/FxRing");
+
+            var v = Mathf.Sqrt(2f * Gravity * spoutHeight);
+            var life = FlightTime(v);
+            var landing = v * Mathf.Sin(PlumeAngle * Mathf.Deg2Rad) * life;
+            Plume(v); Crown(); Splashes(landing); LandingRings(landing); BaseFoam();
+        }
+
+        static float FlightTime(float v) => (v + Mathf.Sqrt(v * v + 2f * Gravity * NozzleY)) / Gravity;
+        static ParticleSystem.MinMaxCurve Between(float a, float b) => new ParticleSystem.MinMaxCurve(a, b);
+        ParticleSystem.MinMaxCurve Fitted(float a, float b) => Between(a * metre, b * metre);
+
+        ParticleSystem Source(string label, float y, float rate, ParticleSystem.MinMaxCurve life,
+            float minSpeed, float maxSpeed, float minSize, float maxSize, float gravity, Color tint,
+            Material material, ParticleSystemRenderMode mode = ParticleSystemRenderMode.Billboard, float stretch = 0)
+        {
+            var t = PropFx.Child(effects, label, Vector3.up * y);
+            t.gameObject.hideFlags = HideFlags.DontSave;
+            // Keep the origin on the fitted basin, but don't apply the fit twice to world-space particle lengths.
+            t.localScale = Vector3.one / metre;
+            var ps = t.gameObject.AddComponent<ParticleSystem>();
+            ps.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
+            var main = ps.main; main.playOnAwake = false;
+            main.loop = true; main.prewarm = true;
+            main.scalingMode = ParticleSystemScalingMode.Hierarchy; main.simulationSpace = ParticleSystemSimulationSpace.World;
+            main.startLifetime = life; main.startSpeed = Fitted(minSpeed, maxSpeed); main.startSize = Fitted(minSize, maxSize);
+            main.startColor = tint; main.gravityModifier = gravity;
+            // a phone-sized budget: just what the rate and lifetime keep alive, plus headroom
+            main.maxParticles = Mathf.CeilToInt(rate * Mathf.Max(life.constant, life.constantMax) * 1.4f) + 8;
+            var em = ps.emission; em.enabled = true; em.rateOverTime = rate;
+            var shape = ps.shape; shape.enabled = false;
+            var r = ps.GetComponent<ParticleSystemRenderer>(); r.renderMode = mode; r.sharedMaterial = material;
+            r.shadowCastingMode = ShadowCastingMode.Off; r.receiveShadows = false;
+            if (mode == ParticleSystemRenderMode.Stretch) { r.velocityScale = stretch; r.lengthScale = StretchLength; }
+            if (gravity > 0) BasinGravity(ps, gravity);
+            return ps;
         }
 
         MeshRenderer Part(string label, Mesh shape, Material material)
@@ -72,77 +117,125 @@ namespace Lingmu.World
             return r;
         }
 
-        Vector3 StreamPoint(int jet, float t)
+        void BasinGravity(ParticleSystem ps, float gravity)
         {
-            float reach = radius * (jet == 0 ? .53f : .62f);
-            float height = (.12f + 4f * spoutHeight * t) * (1 - t);
-            return Directions[jet] * (.035f + reach * t) + Vector3.up * height;
+            // Gravity needs the same length conversion as launch speed to keep flight times in basin seconds.
+            var extraY = (-Gravity * metre - Physics.gravity.y) * gravity;
+            if (!Mathf.Approximately(extraY, 0))
+            {
+                var f = ps.forceOverLifetime; f.space = ParticleSystemSimulationSpace.World; f.y = extraY; f.enabled = true;
+            }
+            // A waterline plane catches short flights without testing against town geometry.
+            var hit = ps.collision; hit.type = ParticleSystemCollisionType.Planes;
+            hit.AddPlane(transform); hit.radiusScale = 0; hit.lifetimeLoss = 1; hit.enabled = true;
         }
 
-        Mesh MakeStreams()
+        Mesh MakeCore()
         {
-            const int steps = 8, sides = 5;
+            var top = CoreHeight * spoutHeight;
             var v = new List<Vector3>(); var normals = new List<Vector3>();
             var uv = new List<Vector2>(); var tri = new List<int>();
-            for (int j = 0; j < Jets; j++)
+            for (int k = 0; k < CoreRings; k++)
             {
-                var side = Vector3.Cross(Vector3.up, Directions[j]).normalized;
-                int start = v.Count;
-                for (int k = 0; k <= steps; k++)
+                var t = k / (float)(CoreRings - 1);
+                var p = Vector3.up * Mathf.Lerp(NozzleY, top, t);
+                var r = Mathf.Lerp(CoreBaseRadius, CoreTipRadius, t);
+                for (int i = 0; i <= CoreSides; i++)
                 {
-                    float t = .73f * k / steps;
-                    var p = StreamPoint(j, t);
-                    var up = Vector3.Cross(side, StreamPoint(j, t + .001f) - p).normalized;
-                    for (int i = 0; i <= sides; i++)
-                    {
-                        float angle = 2 * Mathf.PI * i / sides;
-                        var n = side * Mathf.Cos(angle) + up * Mathf.Sin(angle);
-                        v.Add(p + n * Mathf.Lerp(.032f, .015f, t / .73f)); normals.Add(n); uv.Add(new(i / (float)sides, t));
-                        if (k == 0 || i == sides) continue;
-                        int a = start + (k - 1) * (sides + 1) + i, b = a + sides + 1;
-                        tri.AddRange(new[] { a, a + 1, b, b, a + 1, b + 1 });
-                    }
+                    var u = i / (float)CoreSides; var angle = 2f * Mathf.PI * u;
+                    var n = new Vector3(Mathf.Cos(angle), 0, Mathf.Sin(angle));
+                    v.Add(p + n * r); normals.Add(n); uv.Add(new(u, t));
+                    if (k == 0 || i == CoreSides) continue;
+                    int b = k * (CoreSides + 1) + i, a = b - CoreSides - 1;
+                    tri.AddRange(new[] { a, b, a + 1, a + 1, b, b + 1 });
                 }
             }
-            var m = new Mesh { name = "两股细水", hideFlags = HideFlags.DontSave };
+            var m = new Mesh { name = "水芯", hideFlags = HideFlags.DontSave };
             m.SetVertices(v); m.SetNormals(normals); m.SetUVs(0, uv); m.SetTriangles(tri, 0); m.RecalculateBounds();
+            var bounds = m.bounds; bounds.Expand(CoreBoundsPad); m.bounds = bounds; // Include the shader's moving silhouette.
             return m;
         }
 
-        void Update() { if (effects && Application.isPlaying) AnimateWater(Time.time); }
-
-        void AnimateWater(float seconds)
+        void Plume(float v)
         {
-            for (int j = 0; j < Jets; j++)
-            {
-                float clock = seconds * 1.15f + j * .39f;
-                var landing = StreamPoint(j, 1);
-                for (int i = 0; i < Beads - 1; i++)
-                {
-                    float t = Mathf.Repeat(clock + i * .5f, 1);
-                    var drop = drops[j, i];
-                    drop.localPosition = StreamPoint(j, Mathf.Lerp(.77f, 1f, t));
-                    drop.localScale = new Vector3(.021f, .039f, .021f);
-                }
-                float bounce = Mathf.Repeat(2 * clock, 1);
-                var splash = drops[j, Beads - 1];
-                splash.localPosition = landing + Directions[j] * (.08f * bounce)
-                    + Vector3.up * (.013f + .34f * bounce * (1 - bounce));
-                splash.localScale = Vector3.one * (.027f * (1 - bounce));
-                for (int i = 0; i < Waves; i++)
-                {
-                    float t = Mathf.Repeat(clock + i * .5f, 1);
-                    float size = radius * Mathf.Lerp(.07f, .50f, t);
-                    var r = rings[j, i]; r.transform.localScale = new Vector3(size, size, 1);
-                    PropFx.Tint(r, new Color(.77f, .94f, .94f, .58f * Mathf.Sin(Mathf.PI * t)));
-                }
-            }
+            var lo = v * (1f - PlumeSpread); var hi = v * (1f + PlumeSpread);
+            // Use the exact return time at the fast end as the cap: a nominal cap would pop fast drops in mid-air.
+            // The plane ends each actual (speed- and angle-dependent) flight at the waterline.
+            var ps = Source("喷柱", NozzleY, PlumeRate, FlightTime(hi), lo, hi, PlumeMinSize, PlumeMaxSize,
+                PlumeGravity, PlumeTint, drop, ParticleSystemRenderMode.Stretch, PlumeStretch);
+            var shape = ps.shape; shape.shapeType = ParticleSystemShapeType.Cone; shape.rotation = FaceUp;
+            shape.angle = PlumeAngle; shape.radius = PlumeRadius * metre; shape.radiusThickness = 0; shape.enabled = true;
+            Alpha(ps, new(0, 0), new(1, PlumeFadeIn), new(1, 1));
+            ps.Play();
+        }
+
+        void Crown()
+        {
+            var ps = Source("水花冠", CrownHeight * spoutHeight, CrownRate, Between(CrownMinLife, CrownMaxLife),
+                CrownMinSpeed, CrownMaxSpeed, CrownMinSize, CrownMaxSize, CrownGravity, CrownTint, mist);
+            var shape = ps.shape; shape.shapeType = ParticleSystemShapeType.Sphere; shape.radius = CrownRadius * metre; shape.enabled = true;
+            Grow(ps, 1, CrownGrowth); Alpha(ps, new(1, 0), new(0, 1));
+            ps.Play();
+        }
+
+        void Splashes(float landing)
+        {
+            // Circle emits radially in its plane. Give that scatter a small share of the speed and put the lift on Y.
+            var ps = Source("落水花", SplashY, SplashRate, Between(SplashMinLife, SplashMaxLife),
+                SplashMinSpeed * SplashScatter, SplashMaxSpeed * SplashScatter, SplashMinSize, SplashMaxSize,
+                SplashGravity, SplashTint, mist, ParticleSystemRenderMode.Stretch, SplashStretch);
+            Circle(ps, landing, SplashBand, SplashScatter);
+            var lift = Mathf.Sqrt(1f - SplashScatter * SplashScatter);
+            var vel = ps.velocityOverLifetime; vel.space = ParticleSystemSimulationSpace.World;
+            vel.x = vel.z = Between(0, 0); vel.y = Fitted(SplashMinSpeed * lift, SplashMaxSpeed * lift); vel.enabled = true;
+            ps.Play();
+        }
+
+        void Circle(ParticleSystem ps, float r, float thickness, float scatter = 0)
+        {
+            var shape = ps.shape; shape.shapeType = ParticleSystemShapeType.Circle; shape.rotation = FaceUp;
+            shape.radius = r * metre; shape.radiusThickness = thickness; shape.randomDirectionAmount = scatter; shape.enabled = true;
+        }
+
+        void LandingRings(float landing)
+        {
+            var ps = Source("落点波纹", RingY, RingRate, Between(RingMinLife, RingMaxLife),
+                0, 0, RingMinSize, RingMaxSize, 0, Color.white, ringMat, ParticleSystemRenderMode.HorizontalBillboard);
+            Circle(ps, landing, RingBand); Grow(ps, RingFrom, RingTo);
+            Alpha(ps, new(0, 0), new(RingPeak, RingPeakTime), new(0, 1));
+            ps.Play();
+        }
+
+        void BaseFoam()
+        {
+            var ps = Source("底沫", FootY, FootRate, Between(FootMinLife, FootMaxLife),
+                0, 0, FootMinSize, FootMaxSize, 0, FootTint, mist, ParticleSystemRenderMode.HorizontalBillboard);
+            var main = ps.main; main.startRotation = Between(0, 2f * Mathf.PI);
+            var spin = ps.rotationOverLifetime; spin.z = Between(-FootSpin, FootSpin); spin.enabled = true;
+            Grow(ps, 1, FootGrowth); Alpha(ps, new(1, 0), new(0, 1));
+            ps.Play();
+        }
+
+        static void Grow(ParticleSystem ps, float a, float b)
+        {
+            var size = ps.sizeOverLifetime; size.enabled = true;
+            size.size = new ParticleSystem.MinMaxCurve(1, AnimationCurve.Linear(0, a, 1, b));
+        }
+
+        static void Alpha(ParticleSystem ps, params GradientAlphaKey[] keys)
+        {
+            var gradient = new Gradient();
+            gradient.SetKeys(new[] { new GradientColorKey(Color.white, 0), new GradientColorKey(Color.white, 1) }, keys);
+            var col = ps.colorOverLifetime; col.color = gradient; col.enabled = true;
         }
 
         void OnDisable()
         {
             if (effects) { effects.gameObject.SetActive(false); Release(effects.gameObject); effects = null; }
-            Release(mesh); Release(mat); Release(streams); Release(bead);
+            var mf = GetComponent<MeshFilter>(); if (mf && mf.sharedMesh == mesh) mf.sharedMesh = null;
+            var mr = GetComponent<MeshRenderer>(); if (mr && mr.sharedMaterial == mat) mr.sharedMaterial = null;
+            Release(core); Release(mesh); Release(mat);
+            core = mesh = null; mat = null;
         }
 
         static void Release(Object o)
@@ -164,7 +257,8 @@ namespace Lingmu.World
                     float a = i * Mathf.PI * 2 / sides;
                     v.Add(new Vector3(Mathf.Cos(a) * r * f, 0, Mathf.Sin(a) * r * f));
                     // Only a few arcs of the rim enter the shader's foaming depth band (~.4).
-                    float edge = rim + .19f * (.5f + .5f * Mathf.Sin(3 * a + .7f * Mathf.Sin(a)));
+                    // 12-06: the water shader's shore foam moved from ~.40 to ~.28 (the sunken ponds); keep the basin's arcs in it
+                    float edge = rim - .12f + .19f * (.5f + .5f * Mathf.Sin(3 * a + .7f * Mathf.Sin(a)));
                     float d = Mathf.SmoothStep(1, edge, Mathf.InverseLerp(.62f, 1, f));
                     c.Add(new Color32((byte)(Mathf.Clamp01(d) * 255), 0, 0, 255));
                     int x = start + i, y = start + (i + 1) % sides;

@@ -94,7 +94,7 @@ Shader "Lingmu/Toon"
                 half ndl = dot(nl, sun.direction) * 0.5 + 0.5 + stroke * _Brush;
                 half shade = smoothstep(_Step - _Soft, _Step + _Soft, ndl);
                 half shadow = smoothstep(0.28, 0.72, sun.shadowAttenuation);
-                half lit = shade * lerp(0.35, 1.0, shadow);
+                half lit = shade * lerp(0.45, 1.0, shadow);   // 12-06 (质感大修 2, 星布谷地: shadows never go dark) cast shadows keep about half the light, 建议
                 half deep = smoothstep(_Step * 0.48 + _Soft, _Step * 0.48 - _Soft, ndl);
                 half3 tone = lerp(lerp(_ShadowTint.rgb, _DeepTint.rgb, deep * 0.65), half3(1.03, 1.00, 0.96), lit);
 

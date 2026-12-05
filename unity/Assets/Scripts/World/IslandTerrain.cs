@@ -345,6 +345,12 @@ namespace Lingmu.World
             float d = waterDist[y * S.cols + x];
             return d >= 1e4f ? float.MaxValue : d * HomeIslandLayout.TileSize;
         }
+        // 12-06 (质感大修 2, owner: "水……现在的感觉就是一滩"): the pond was a flat blue sheet lying level with the turf. Now
+        // it sits in a hollow: the ground slopes down a sandy bank and the water surface, 10 cm below the turf, meets that
+        // bank along a real shoreline (at a depth value of about .28), so the shallows show the bed and the rim casts a
+        // lip. Lily pads float on PondY.
+        public const float PondY = -.10f;
+        static float PondBank(float wd) => .17f * Fade(.08f, .44f, wd) + .25f * Fade(.38f, 1, wd);   // 建议
         public float WaterDepthAt(float tx, float ty) => depths == null ? 0 : Sample(depths, dw, dh, tx * MaskPerTile, ty * MaskPerTile);
 
         struct Segment
@@ -378,24 +384,26 @@ namespace Lingmu.World
             world.y = 0;
             return world.normalized;
         }
+        // 12-06 (质感大修 2, owner: "地面上的那些破石头，像斑点一样的石板"; 11-28: "不像铺好的石板"): stones dotted along a dirt
+        // track read as spots however they were drawn (round bumps, flush stickers, chunky ovals: three rounds of the same
+        // complaint). Home and town paths are now LAID: irregular flagstones fitted edge to edge across the track (a Voronoi
+        // cut of seeds set in rough courses), narrow soil joints, rounded corners, and a ragged edge where the outer stones
+        // meet the grass. Wild islands keep a bare trail.
         struct Slab
         {
-            public Vector2 p, axis; public float length, width, skew, tone;
-            public float Exposure => tone < .32f ? .66f : tone < .72f ? .84f : 1f;
-            public float Lift => tone < .32f ? -.008f : tone < .72f ? .002f : .013f;
-            // 12-06 (质感大修): a real stone stands 3-5.5 cm proud of the soil, the half-buried ones lowest
-            public float Top => .030f + .025f * (Exposure - .66f) / .34f;   // 建议
-            public float ChippedEdge(float angle) =>
-                1 - .22f * Fade(.55f, .95f, Mathf.Cos(angle - skew * 5 - tone * Tau));
-            // outline in (u, v) slab space, the same shape the ground seat is painted from
-            // 11-28 owner: the path stones looked "像痘一样" (pale round bumps). Now a flagstone: a rounded polygon of 5-7
-            // corners (70 % polygon, 30 % circle), laid flush with the ground.
-            public float Radius(float ang)
+            public Vector2 c;                  // centroid, tile coordinates
+            public Vector2[] poly;             // convex outline with rounded corners, positive winding in tile coordinates
+            public float top, tone, reach;     // height above the soil (m), 0..1 variety, farthest outline point from c
+            // signed distance to the outline in metres, negative inside (exact inside a convex outline, close enough outside)
+            public float Edge(Vector2 p)
             {
-                int n = 5 + (int)(tone * 2.99f); float seg = Mathf.PI * 2 / n;
-                float a = Mathf.Repeat(ang + skew * 4f, seg) - seg * .5f;
-                float poly = Mathf.Cos(seg * .5f) / Mathf.Cos(a);
-                return Mathf.Lerp(1, poly, .7f) * (1 + .03f * Mathf.Sin(ang * 3 + tone * 6.2f));
+                float best = float.MinValue;
+                for (int i = 0, n = poly.Length; i < n; ++i)
+                {
+                    Vector2 a = poly[i], e = poly[(i + 1) % n] - a;
+                    best = Mathf.Max(best, Vector2.Dot(p - a, new Vector2(e.y, -e.x).normalized));
+                }
+                return best;
             }
         }
         readonly List<Slab> slabs = new List<Slab>();
@@ -418,11 +426,12 @@ namespace Lingmu.World
             slabs.Clear();
             var rnd = new System.Random(S.seed ^ 16457);
             float R() => (float)rnd.NextDouble();
-            var placed = new List<Vector2>();
+            bool pave = S.home != null || preset == "town";
+            var seeds = new List<Vector2>();
             foreach (var (a, b, bend, w) in S.curves)
             {
                 int n = w < 0 ? 1 : 14;
-                float width = Mathf.Abs(w), arc = 0, next = .25f + R() * .48f;
+                float width = Mathf.Abs(w), arc = 0, next = .10f + R() * .12f;
                 var prev = a;
                 for (int i = 1; i <= n; ++i)
                 {
@@ -435,32 +444,25 @@ namespace Lingmu.World
                     pathGeometry.Add(seg);
                     var pad = Vector2.one * (seg.half + .85f);
                     Bin(roads, seg, Vector2.Min(p, prev) - pad, Vector2.Max(p, prev) + pad);
-                    var forward = d / len; var side = new Vector2(-forward.y, forward.x);
-                    while (next <= arc + len)
+                    if (pave && w > 0 && width < 2.5f)
                     {
-                        // 12-06 (GPT review: "a single file of pale oval buttons"): stepping stones zigzag across the track
-                        float lane = ((placed.Count & 1) == 0 ? -1 : 1) * (width >= .75f ? .22f : .13f) * width;   // 建议
-                        var cp = prev + forward * (next - arc) + side * (lane + (R() - .5f) * Mathf.Min(.14f, width * .16f));
-                        bool clear = width < 2.5f && !(preset == "town" && (cp - new Vector2(S.cols * .5f, S.rows * .5f)).magnitude < 4.3f);   // no slabs on the paved plaza
-                        for (int k = 0; clear && k < placed.Count; ++k) clear = (placed[k] - cp).sqrMagnitude > .27f;
-                        if (clear)
+                        // rough courses across the track: as many stones as fit at the paver pitch, each nudged along and across
+                        var forward = d / len; var side = new Vector2(-forward.y, forward.x);
+                        float half = seg.visibleHalf + .03f;
+                        int across = Mathf.Max(1, Mathf.RoundToInt(2 * half / PaverSize));
+                        float pitch = 2 * half / across;
+                        while (next <= arc + len)
                         {
-                            var stone = new Slab
-                            {
-                                p = cp, axis = (forward + side * ((R() - .5f) * 1.6f)).normalized,
-                                // 12-06 (质感大修, owner: "石板路……极其的丑"): chunky stones about 0.45-0.7 m across, not foot-sized chips,
-                                // some long and narrow, some nearly square
-                                length = .24f + .12f * R(), width = Mathf.Clamp(width * (width >= .75f ? .22f : .32f) + R() * .08f, .19f, .31f),   // 建议
-                                tone = R(), skew = (R() - .5f) * .52f
-                            };
-                            Bin(stones, stone, cp - Vector2.one * .48f, cp + Vector2.one * .48f);
-                            placed.Add(cp); slabs.Add(stone);
+                            var at = prev + forward * (next - arc);
+                            for (int k = 0; k < across; ++k)
+                                seeds.Add(at + forward * ((R() - .5f) * .15f) + side * (-half + pitch * (k + .5f) + (R() - .5f) * pitch * .42f));
+                            next += PaverSize * (.90f + .22f * R());   // 建议
                         }
-                        next += (width >= .75f ? .37f : .64f) + R() * .14f + (R() < .1f ? .3f : 0);   // 建议
                     }
                     arc += len; prev = p;
                 }
             }
+            if (pave) LayPavers(seeds, stones, R);
             for (int i = 0; i < roads.Length; ++i)
             {
                 if (roads[i] == null) continue;
@@ -469,49 +471,141 @@ namespace Lingmu.World
             }
         }
 
+        const float PaverSize = .34f, Joint = .035f, Bevel = .028f;   // 建议: stone pitch, soil joint, rounded lip (m)
+
+        // Fit one flagstone around every seed: the seed's Voronoi cell, shrunk by half a joint on each side, capped by a
+        // rough octagon so the outermost stones end in rounded shapes, with its corners rounded off.
+        void LayPavers(List<Vector2> raw, List<Slab>[] stones, System.Func<float> R)
+        {
+            var plaza = new Vector2(S.cols * .5f, S.rows * .5f);
+            var keep = new List<Vector2>();
+            var grid = new Dictionary<long, List<int>>();
+            long Key(int x, int y) => ((long)x << 32) ^ (uint)y;
+            foreach (var q in raw)
+            {
+                if (q.x < 0 || q.y < 0 || q.x >= S.cols || q.y >= S.rows || !S.land((int)q.x, (int)q.y)) continue;
+                if (preset == "town" && (q - plaza).magnitude < 4.3f) continue;   // the plaza has its own paving
+                bool clearing = false;   // the camp clearing stays bare soil; the paths start at its edge
+                foreach (var (a, b, bend, w) in S.curves)
+                    if (w < 0 && SegDistance(q, a, b) < -w * .5f - .05f) { clearing = true; break; }
+                if (clearing) continue;
+                int gx = Mathf.FloorToInt(q.x * 2), gy = Mathf.FloorToInt(q.y * 2);
+                bool near = false;   // two paths meeting: one stone where their seeds crowd
+                for (int y = gy - 1; y <= gy + 1 && !near; ++y)
+                    for (int x = gx - 1; x <= gx + 1 && !near; ++x)
+                        if (grid.TryGetValue(Key(x, y), out var cellList))
+                            foreach (int k in cellList) if ((keep[k] - q).sqrMagnitude < .045f) { near = true; break; }
+                if (near) continue;
+                if (!grid.TryGetValue(Key(gx, gy), out var list)) grid[Key(gx, gy)] = list = new List<int>();
+                list.Add(keep.Count); keep.Add(q);
+            }
+            var poly = new List<Vector2>(24); var tmp = new List<Vector2>(24);
+            for (int s = 0; s < keep.Count; ++s)
+            {
+                var q = keep[s];
+                poly.Clear();
+                float spin = R() * Tau, cap = PaverSize * (.60f + .14f * R());   // 12-06 (2nd): roomier, so neighbours, not the cap, shape most edges
+                for (int k = 0; k < 8; ++k)
+                {
+                    float ang = spin + k * Tau / 8;
+                    poly.Add(q + new Vector2(Mathf.Cos(ang), Mathf.Sin(ang)) * cap * (.90f + .20f * R()));
+                }
+                int gx = Mathf.FloorToInt(q.x * 2), gy = Mathf.FloorToInt(q.y * 2);
+                for (int y = gy - 2; y <= gy + 2 && poly.Count >= 3; ++y)
+                    for (int x = gx - 2; x <= gx + 2 && poly.Count >= 3; ++x)
+                        if (grid.TryGetValue(Key(x, y), out var cellList))
+                            foreach (int t in cellList)
+                            {
+                                if (t == s) continue;
+                                var dl = keep[t] - q; float dd = dl.magnitude;
+                                if (dd < 1e-4f || dd > PaverSize * 2.4f) continue;
+                                var nrm = dl / dd;
+                                ClipHalf(poly, tmp, nrm, Vector2.Dot(nrm, (q + keep[t]) * .5f) - Joint * .5f);
+                                if (poly.Count < 3) break;
+                            }
+                if (poly.Count < 3) continue;
+                tmp.Clear();   // drop the slivers clipping leaves behind
+                foreach (var v in poly) if (tmp.Count == 0 || (tmp[tmp.Count - 1] - v).sqrMagnitude > 1e-5f) tmp.Add(v);
+                if (tmp.Count > 1 && (tmp[0] - tmp[tmp.Count - 1]).sqrMagnitude <= 1e-5f) tmp.RemoveAt(tmp.Count - 1);
+                if (tmp.Count < 3) continue;
+                poly.Clear(); poly.AddRange(tmp); tmp.Clear();
+                for (int i = 0, c = poly.Count; i < c; ++i)   // round every corner (a short quadratic curve)
+                {
+                    Vector2 v = poly[i], pv = poly[(i + c - 1) % c], nv = poly[(i + 1) % c];
+                    float lp = (pv - v).magnitude, ln = (nv - v).magnitude;
+                    float cut = Mathf.Min(.022f, .18f * Mathf.Min(lp, ln));   // 建议 (12-06 2nd: .05 rounded every slab into a pebble)
+                    if (cut < .004f) { tmp.Add(v); continue; }
+                    Vector2 a1 = v + (pv - v) * (cut / lp), a2 = v + (nv - v) * (cut / ln);
+                    tmp.Add(a1); tmp.Add(.25f * a1 + .5f * v + .25f * a2); tmp.Add(a2);
+                }
+                float area = 0; var cen = Vector2.zero;
+                for (int i = 0, c = tmp.Count; i < c; ++i)
+                {
+                    Vector2 a = tmp[i], b = tmp[(i + 1) % c];
+                    float cr = a.x * b.y - b.x * a.y; area += cr; cen += (a + b) * cr;
+                }
+                area *= .5f;
+                if (Mathf.Abs(area) < .018f) continue;   // 建议: a gap shows soil rather than a pebble-sized chip
+                cen /= 6 * area;
+                if (area < 0) tmp.Reverse();
+                float reach = 0; foreach (var v in tmp) reach = Mathf.Max(reach, (v - cen).magnitude);
+                float tone = R();
+                var slab = new Slab { c = cen, poly = tmp.ToArray(), tone = tone, top = .016f + .012f * tone, reach = reach };   // 建议
+                Bin(stones, slab, cen - Vector2.one * (reach + .12f), cen + Vector2.one * (reach + .12f));
+                slabs.Add(slab);
+            }
+        }
+
+        static float SegDistance(Vector2 p, Vector2 a, Vector2 b)
+        {
+            var d = b - a; float t = Mathf.Clamp01(Vector2.Dot(p - a, d) / Mathf.Max(d.sqrMagnitude, 1e-6f));
+            return (a + d * t - p).magnitude;
+        }
+
+        // keep the part of a convex outline where dot(n, p) <= d
+        static void ClipHalf(List<Vector2> poly, List<Vector2> tmp, Vector2 n, float d)
+        {
+            tmp.Clear();
+            for (int i = 0, c = poly.Count; i < c; ++i)
+            {
+                Vector2 a = poly[i], b = poly[(i + 1) % c];
+                float da = Vector2.Dot(n, a) - d, db = Vector2.Dot(n, b) - d;
+                if (da <= 0) tmp.Add(a);
+                if ((da <= 0) != (db <= 0)) tmp.Add(a + (b - a) * (da / (da - db)));
+            }
+            poly.Clear(); poly.AddRange(tmp);
+        }
+
         static readonly Color Sage = Ink(0x3e733a), Grass = Ink(0x5e9b40), Sun = Ink(0x8ec449),
             Pollen = Ink(0xc0d95d), Fresh = Ink(0x81be68), Loam = Ink(0xb39b60), Path = Ink(0xe5bc86),
             Slate = Ink(0xaaaFA4), CreamStone = Ink(0xead7b8), Glint = Ink(0xffedcd),
             PathDeep = Ink(0xcd9c68), PathRim = Ink(0xa57b52);
 
-        // The stepping stones themselves are real low slabs (BuildStones); the ground only gets the seat they sit in:
-        // a darker, damp-looking ring of packed soil hugging the outline, so each stone reads as bedded in the path.
-        static Color StoneSeat(Color under, Slab s, Vector2 p, out float coverage)
+        // The ground under the paving: dark damp soil (a little moss) in the joints and hugging the outer stones, so each
+        // stone reads as bedded in, not laid on top.
+        static readonly Color JointSoil = Ink(0x6c583f), JointMoss = Ink(0x5d6a3b);
+        static Color StoneSeat(Color under, Slab s, Vector2 p, float fine, out float coverage)
         {
-            var d = p - s.p;
-            float u = Vector2.Dot(d, s.axis) / s.length;
-            float v = (d.y * s.axis.x - d.x * s.axis.y) / s.width;
-            u += s.skew * v * v;
-            float angle = Mathf.Atan2(v, u), r = Mathf.Sqrt(u * u + v * v) / s.Radius(angle);
-            // Preserve the planted candidate footprint independently of how much of the slab shows.
-            coverage = 1 - Fade(.98f, 1.04f, r);
-            float seat = 1 - Fade(.90f, 1.20f, r / (s.Exposure * s.ChippedEdge(angle)));
-            if (seat <= 0) return under;
-            return Color.Lerp(under, Ink(0xa27e58), seat * .38f);
+            float e = s.Edge(p);
+            coverage = 1 - Fade(-.012f, .004f, e);
+            // 12-06 (2nd): the dark seat reaches 9 cm out (a joint is 1-2 terrain texels): the gaps between slabs fill with
+            // damp soil and moss, so the path reads as one paved surface instead of light stones dotted on light dirt
+            float joint = 1 - Fade(.004f, .09f, e);
+            if (joint <= 0) return under;
+            return Color.Lerp(under, Color.Lerp(JointSoil, JointMoss, Fade(.40f, .75f, fine) * .7f), joint * joint * .9f);
         }
 
         Mesh stoneMesh; Material stoneMat;
         List<Slab>[] slabBins;
-        // 12-06 (质感大修): radius share and height share of Top for each ring: a domed face, a rounded bevel, then a
-        // skirt that dives under the soil, so every stone shows a lit rim and a shaded side instead of a flat sticker.
-        static readonly float[] SlabRadii = { .55f, .80f, .92f, 1f, 1.07f };
-        static readonly float[] SlabRise = { .97f, .90f, .72f, .38f, -1.2f };   // 建议
-
         // How far a stone lifts the feet at (x, y): GroundContact and the contact shadow step up onto stone tops.
         public float StoneTopAt(float x, float y)
         {
             if (slabBins == null || x < 0 || y < 0 || x >= S.cols || y >= S.rows) return 0;
             var list = slabBins[(int)y * S.cols + (int)x];
             if (list == null) return 0;
-            float best = 0;
+            float best = 0; var p = new Vector2(x, y);
             foreach (var s in list)
-            {
-                var d = new Vector2(x, y) - s.p;
-                float u = Vector2.Dot(d, s.axis) / s.length, v = (d.y * s.axis.x - d.x * s.axis.y) / s.width;
-                u += s.skew * v * v;
-                float ang = Mathf.Atan2(v, u), r = Mathf.Sqrt(u * u + v * v) / (s.Radius(ang) * s.ChippedEdge(ang) * s.Exposure);
-                best = Mathf.Max(best, s.Top * (1 - Fade(.80f, 1.02f, r)));
-            }
+                if ((p - s.c).sqrMagnitude < s.reach * s.reach) best = Mathf.Max(best, s.top * (1 - Fade(-.03f, 0, s.Edge(p))));
             return best;
         }
         public float FootHeightAt(float x, float y) => SurfaceHeightAt(x, y) + StoneTopAt(x, y);
@@ -540,48 +634,44 @@ namespace Lingmu.World
             var old = transform.Find("Stepping stones");
             if (slabs.Count == 0 || heights == null) { if (old) old.gameObject.SetActive(false); return; }
             var v = new List<Vector3>(); var uv = new List<Vector2>(); var tri = new List<int>();
-            const int N = 14;
             int index = 0;
             foreach (var s in slabs)
             {
-                var perp = new Vector2(-s.axis.y, s.axis.x);
-                float baseY = SurfaceHeightAt(s.p.x, s.p.y), top = s.Top + s.Lift * .5f;
-                Vector3 At(float ang, float scale, float y)
-                {
-                    float rr = s.Radius(ang) * s.ChippedEdge(ang) * s.Exposure * scale;
-                    float cu = Mathf.Cos(ang) * rr, cv = Mathf.Sin(ang) * rr;
-                    cu -= s.skew * cv * cv;
-                    var q = s.p + s.axis * (cu * s.length) + perp * (cv * s.width);
-                    return new Vector3(q.x, baseY + y, -q.y);
-                }
-                // 12-06: one of the four painted faces (Resources/Terrain/slab_faces.png, 2x2), turned at random,
-                // mapped flat from above at ~0.6 UV per metre so a stone fills its cell without crossing into the next
+                // one of the four painted faces (Resources/Terrain/slab_faces.png, 2x2), turned at random. The top maps
+                // inside the cell's clean middle; the lip ring maps onto the cell's painted soil rim, so every stone darkens
+                // into its joint along the whole outline.
+                int n = s.poly.Length;
                 float h1 = Hash(index, 71, S.seed), h2 = Hash(index, 13, S.seed);
                 var cell = new Vector2((int)(h1 * 4) % 2 * .5f + .25f, (int)(h1 * 4) / 2 * .5f + .25f);
-                float turn = h2 * Tau, cs = Mathf.Cos(turn), sn = Mathf.Sin(turn);
-                Vector2 Uv(Vector3 w)
-                {
-                    float dx = w.x - s.p.x, dz = -w.z - s.p.y;
-                    return cell + new Vector2(cs * dx - sn * dz, sn * dx + cs * dz) * .58f;   // 建议
-                }
+                float turn = h2 * Tau, cs = Mathf.Cos(turn), sn = Mathf.Sin(turn), k = .25f * .64f / Mathf.Max(s.reach, .05f);
+                Vector2 Turn(Vector2 q) => new Vector2(cs * q.x - sn * q.y, sn * q.x + cs * q.y);
+                Vector3 W(Vector2 q, float lift) => new Vector3(q.x, SurfaceHeightAt(q.x, q.y) + lift, -q.y);
                 int centre = v.Count;
-                var c0 = At(0, 0, top); v.Add(c0); uv.Add(Uv(c0));
-                int first = v.Count;
-                for (int ring = 0; ring < SlabRadii.Length; ++ring)
-                    for (int i = 0; i < N; ++i)
-                    {
-                        float y = ring == SlabRadii.Length - 1 ? -.035f : top * SlabRise[ring];
-                        var w = At(i * Tau / N, SlabRadii[ring], y);
-                        v.Add(w); uv.Add(Uv(w));
-                    }
-                // the tile -> world flip (z = -y) mirrors the outline, so the fan runs the other way round to face up
-                for (int i = 0; i < N; ++i) Tri(tri, centre, first + i, first + (i + 1) % N);
-                for (int ring = 0; ring < SlabRadii.Length - 1; ++ring)
-                    for (int i = 0; i < N; ++i)
-                    {
-                        int a = first + ring * N + i, b = first + ring * N + (i + 1) % N;
-                        Tri(tri, a, b + N, b); Tri(tri, a, a + N, b + N);
-                    }
+                v.Add(W(s.c, s.top)); uv.Add(cell);
+                int topRing = v.Count;
+                foreach (var q in s.poly)
+                {
+                    var d = q - s.c; var inner = s.c + d * Mathf.Max(0, 1 - Bevel / Mathf.Max(d.magnitude, 1e-4f));
+                    v.Add(W(inner, s.top)); uv.Add(cell + Turn(inner - s.c) * k);
+                }
+                int lip = v.Count;
+                foreach (var q in s.poly) { v.Add(W(q, s.top * .38f)); uv.Add(cell + Turn((q - s.c).normalized) * (.25f * .93f)); }
+                int skirt = v.Count;
+                foreach (var q in s.poly)
+                {
+                    var dir = (q - s.c).normalized;
+                    v.Add(W(q + dir * .012f, -.03f)); uv.Add(cell + Turn(dir) * (.25f * .97f));
+                }
+                // the tile -> world flip (z = -y) mirrors the outline: pick the winding that faces up
+                bool flip = Vector3.Cross(v[topRing] - v[centre], v[topRing + 1] - v[centre]).y < 0;
+                void T(int a, int b, int c) { if (flip) Tri(tri, a, c, b); else Tri(tri, a, b, c); }
+                for (int i = 0; i < n; ++i)
+                {
+                    int j = (i + 1) % n;
+                    T(centre, topRing + i, topRing + j);
+                    T(topRing + i, lip + i, lip + j); T(topRing + i, lip + j, topRing + j);
+                    T(lip + i, skirt + i, skirt + j); T(lip + i, skirt + j, lip + j);
+                }
                 index++;
             }
             stoneMesh = NewMesh("Stepping stones");
@@ -590,7 +680,7 @@ namespace Lingmu.World
             // 12-06: keep most of the real bevel normal (the old .55 lean toward up flattened every stone into a disc);
             // a little lean keeps the shaded side from going navy at dusk
             var ns = new List<Vector3>(); stoneMesh.GetNormals(ns);
-            for (int i = 0; i < ns.Count; i++) ns[i] = Vector3.Lerp(ns[i], Vector3.up, .18f).normalized;   // 建议
+            for (int i = 0; i < ns.Count; i++) ns[i] = Vector3.Lerp(ns[i], Vector3.up, .12f).normalized;   // 建议
             stoneMesh.SetNormals(ns);
             stoneMesh.RecalculateTangents(); stoneMesh.RecalculateBounds();
             if (!stoneMat)
@@ -807,7 +897,7 @@ namespace Lingmu.World
             bool zones = S.home != null || town || expedition != null;
             if (zones) PrepareGroundZones(roads, expedition);
             var drySoil = Ink(0xb58052); var moistSoil = Ink(0x93613f);
-            var sand = Ink(0xe5d29c); var aqua = Ink(0x81cbd0); var deep = Ink(0x509ab8);
+            var sand = Ink(0xe5d29c);
             for (int j = 0; j < gh; ++j)
             {
                 float y = (gh - j - .5f) / PixPerTile;
@@ -876,11 +966,13 @@ namespace Lingmu.World
                         g = Fade(.015f, .17f, d);
                         verge = Fade(.01f, .18f, d) * (1 - Fade(.30f, .64f, d));
                     }
+                    bool paved = false;
                     if (stones[bin] != null)
                         foreach (var s in stones[bin])
                         {
-                            c = StoneSeat(c, s, p, out float coverage);
-                            g *= 1 - coverage;
+                            if ((p - s.c).sqrMagnitude > (s.reach + .07f) * (s.reach + .07f)) continue;
+                            c = StoneSeat(c, s, p, fine, out float coverage);
+                            g *= 1 - coverage; paved |= coverage > .5f;
                         }
                     if (town)
                     {
@@ -919,14 +1011,13 @@ namespace Lingmu.World
                         float wd = WaterDepthAt(x, y);
                         if (wd > .01f)
                         {
-                            float sandF = Fade(.015f, .30f, wd);
+                            // dry sand up the bank, darker wet sand at the waterline (~.28), then the bed: olive silt going
+                            // dark green-brown in the middle. The water shader adds the colour of the water itself on top.
+                            float sandF = Fade(.015f, .22f, wd);
                             float waterF = Fade(.30f, .40f, wd);
                             c = Color.Lerp(c, sand * (.96f + .07f * fine), sandF);
-                            c = Color.Lerp(c, Color.Lerp(aqua, deep, Fade(.43f, .98f, wd)), Fade(.30f, .5f, wd));
-                            float line = wd + (stroke - .5f) * .044f;
-                            float lace = 1 - Fade(.005f, .024f, Mathf.Abs(line - .416f));
-                            float fleck = 1 - Fade(.003f, .016f, Mathf.Abs(line - .364f));
-                            c = Color.Lerp(c, Ink(0xf4f5d7), lace * (.47f + .41f * mid) + fleck * .34f * Fade(.42f, .7f, fine));
+                            c = Color.Lerp(c, Ink(0xb59c6c) * (.94f + .1f * fine), Fade(.20f, .29f, wd));
+                            c = Color.Lerp(c, Color.Lerp(Ink(0x7c7a52), Ink(0x34402f), Fade(.42f, .95f, wd)) * (.92f + .14f * mid), Fade(.30f, .46f, wd));
                             bSandWater = sandF * .5f + waterF * .5f;
                             rPath *= 1 - sandF; gSlot *= 1 - sandF; meadowW *= 1 - sandF;
                             g *= 1 - Fade(.03f, .22f, wd);
@@ -935,7 +1026,7 @@ namespace Lingmu.World
                     c.a = alpha; px[k] = c;
                     splatPx[k] = new Color(Mathf.Clamp01(rPath), Mathf.Clamp01(gSlot), Mathf.Clamp01(bSandWater), Mathf.Clamp01(meadowW));
                     if (i % KindStep == 0 && j % KindStep == 0)
-                        kinds[j / KindStep * kw + i / KindStep] = gSlot > .5f ? (town ? KindStone : KindDirt)
+                        kinds[j / KindStep * kw + i / KindStep] = paved || gSlot > .5f ? (paved || town ? KindStone : KindDirt)
                             : rPath > .5f || bSandWater > .2f ? KindDirt : KindGrass;
                     grassMap[k] = (byte)(255 * Mathf.Clamp01(g) * Fade(.80f, .98f, alpha));
                     vergeMap[k] = (byte)(255 * Mathf.Clamp01(verge));
@@ -1003,7 +1094,7 @@ namespace Lingmu.World
                 float clear = Fade(.85f, 2.45f, Sample(dist, w, h, x - .5f, y - .5f)) * Fade(.90f, 1, MaskAt(x, y));
                 float amp = .03f + .05f * Mathf.PerlinNoise(ox + x * .19f, oy + y * .19f);
                 float roll = 2 * Fade(.23f, .77f, Mathf.PerlinNoise(oy + x * .33f + 11, ox + y * .33f)) - 1;
-                heights[j * (nx + 1) + i] = clear * amp * roll - .32f * Fade(.3f, 1, WaterDepthAt(x, y));
+                heights[j * (nx + 1) + i] = clear * amp * roll - PondBank(WaterDepthAt(x, y));
             }
         }
 
@@ -1056,7 +1147,7 @@ namespace Lingmu.World
                 int k = j * (nx + 1) + i;
                 if (ids.TryGetValue(k, out int index)) return index;
                 ids[k] = index = v.Count;
-                v.Add(new Vector3(i * Step, -.04f, -j * Step));
+                v.Add(new Vector3(i * Step, PondY, -j * Step));
                 col.Add(new Color32((byte)(255 * WaterDepthAt(i * Step, j * Step)), 0, 0, 255)); return index;
             }
             for (int j = 0; j < ny; ++j) for (int i = 0; i < nx; ++i)

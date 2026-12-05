@@ -159,7 +159,8 @@ public class HomeIslandPlayTests
                 int steps = feet.Steps - before;
                 Debug.Log($"[P14] {mode}: {steps} steps over {(GameSession.I.player.position - start).magnitude:0.0} m in 1.5 s, last on {feet.LastGround}");
                 Assert.That(steps, Is.InRange(3, 12), $"{mode}: 走 1.5 秒大约 5–7 步");
-                Assert.IsTrue(feet.LastGround is "grass" or "dirt", $"家园上走的是草或土路，实际 {feet.LastGround}");
+                // 12-06 (QB-1): the home paths are paved now
+                Assert.IsTrue(feet.LastGround is "grass" or "dirt" or "stone", $"家园上走的是草、土路或石板路，实际 {feet.LastGround}");
                 yield return new WaitForSeconds(.4f);
             }
         }
@@ -203,6 +204,7 @@ public class HomeIslandPlayTests
         // an expedition pond
         GameSession.UseState(P10Trip(10)); yield return Load("Expedition");
         var trip = GameSession.I.Area; var terrain = Object.FindAnyObjectByType<IslandTerrain>();
+        foreach (var w in Object.FindObjectsByType<WildPet>(FindObjectsSortMode.None)) w.cooldown = Time.time + 999;   // a battle would mute the ambience
         tiles = WalkableTiles();
         var byPond = tiles.OrderBy(c => terrain.WaterDistance(c)).First();
         var dry = tiles.OrderByDescending(c => terrain.WaterDistance(c)).First();
@@ -416,12 +418,12 @@ public class HomeIslandPlayTests
         var gale = Object.FindAnyObjectByType<GaleView>();
         var arena = Object.FindAnyObjectByType<GaleArena>();
         Assert.AreEqual("starbear", gale.State.Foe.mon.species);
-        var art = arena.transform.Find("pet starbear/boss_guardian");
+        var art = arena.transform.Find("pet starbear/jelly/boss_guardian");   // 12-06 (QB-3): the artwork rides the spring body
 #if UNITY_EDITOR
         if (UnityEditor.AssetDatabase.LoadAssetAtPath<GameObject>("Assets/Art/Characters/B01_fog_guardian/B01_fog_guardian.fbx"))
             Assert.IsNotNull(art, "BuildAll 应登记并使用正式模型");
 #endif
-        Assert.IsTrue(art || arena.transform.Find("pet starbear/pet_starbear"));
+        Assert.IsTrue(art || arena.transform.Find("pet starbear/jelly/pet_starbear"));
         var lamp = arena.transform.Find("lighthouse lantern");
         Assert.Greater(lamp.position.z, arena.transform.position.z);
         Assert.Less((arena.F(lamp.position) - Gale.BeamApex).Len, .001f);
@@ -1329,7 +1331,18 @@ public class HomeIslandPlayTests
         var mate = g.team.First(b => b != g.me); var mateStart = mate.p;
         gale.Aim(mate.p - g.me.p, .85f); yield return null; Shot("gale_team_aim");
         gale.Fire(mate.p - g.me.p, .85f);
-        yield return new WaitForSeconds(0.45f); Shot("gale_team_combo");
+        // 12-06 (QB-3): every pet's body sits on a spring ("jelly" between the holder and the model); the kick-off and
+        // the bump squash it, and it rings back to its own shape once the shot is over
+        var jellies = Object.FindObjectsByType<Transform>(FindObjectsSortMode.None).Where(t => t.name == "jelly").ToArray();
+        Assert.GreaterOrEqual(jellies.Length, 4, "三只伙伴和野生宠物都有弹簧身体");
+        float squished = 0;
+        for (float t = 0; t < .45f; t += Time.deltaTime)
+        {
+            foreach (var j in jellies) if (j) squished = Mathf.Max(squished, (j.localScale - Vector3.one).magnitude);
+            yield return null;
+        }
+        Assert.Greater(squished, .05f, "出手和碰撞时身体被压扁、拉长");
+        Shot("gale_team_combo");
         for (int i = 0; i < 40 && gale.Phase == "moving"; i++) yield return new WaitForSeconds(0.1f);
         Assert.AreNotEqual("moving", gale.Phase, "连携这一下放完了");
         Assert.Greater((mate.p - mateStart).Len, .2f, "队友被撞出去，滑开了");
@@ -1338,6 +1351,13 @@ public class HomeIslandPlayTests
         yield return new WaitForSeconds(0.8f);
         Assert.That(g.bond, Is.InRange(0, Gale.BondMax), "羁绊在 0–3 之间");
         Shot("gale_team_bond");
+        for (int i = 0; i < 80 && gale.Phase != "aim"; i++) yield return new WaitForSeconds(0.1f);   // the wild turn may bump too
+        if (gale.Phase == "aim")
+        {
+            yield return new WaitForSeconds(1.2f);
+            foreach (var j in jellies) if (j && j.gameObject.activeInHierarchy)
+                Assert.Less((j.localScale - Vector3.one).magnitude, .03f, "停下以后身体弹回原样");
+        }
     }
 
     [UnityTest] public IEnumerator 远征岛_乘风对战()
@@ -1395,6 +1415,8 @@ public class HomeIslandPlayTests
         st.inventory.Add(new ItemStack("item_furn_table", 1)); st.inventory.Add(new ItemStack("item_furn_lamp", 1)); st.inventory.Add(new ItemStack("item_furn_rug", 1));
         GameSession.UseState(st);
         yield return Load("HomeIsland");
+        yield return new WaitForSeconds(.3f);
+        DoorShots("home");
         GameSession.I.GoTo("town");
         yield return WaitArea("town");
         var s = GameSession.I; var ui = Object.FindAnyObjectByType<GameUI>();
@@ -1407,6 +1429,7 @@ public class HomeIslandPlayTests
         cam.position = pool.transform.position + new Vector3(0, 2.6f, -3.6f); cam.LookAt(pool.transform.position + Vector3.up * 0.5f);
         Shot("town_fountain");
         cam.SetPositionAndRotation(camPos, camRot);
+        DoorShots("town");
         var granny = TownArea.Houses[0];
         Stand(HomeIslandLayout.TileToWorld(granny.sx, granny.sy + 2.5f)); yield return new WaitForSeconds(1.2f);   // she turns to look at the player
         Shot("town_granny");
@@ -1503,6 +1526,38 @@ public class HomeIslandPlayTests
                 Stand(at); return GameSession.I.CurrentSpot();
             }
         Assert.Fail("走不到交互点：" + spot.verb); return null;
+    }
+
+    // 12-06 (QB-9, owner: "各个小屋的门都是碎的"): every doorway seen straight on from a couple of metres
+    static void DoorShots(string prefix)
+    {
+        // doorways the player walks through have a DoorProp facing out; the townsfolk's houses (not enterable) are framed
+        // from the plaza side, where their fronts face
+        var fronts = Object.FindObjectsByType<Lingmu.World.DoorProp>(FindObjectsSortMode.None)
+            .Select(d => (at: d.transform.position, out_: d.transform.forward)).ToList();
+        var plaza = GameObject.Find("fountain pool");
+        if (plaza)
+            foreach (var b in Object.FindObjectsByType<Transform>(FindObjectsSortMode.None).Where(t => t.name.StartsWith("C0") && t.name.Contains("_bld_") && t.name != "C01_bld_cottage"))
+            {
+                var r = b.GetComponentsInChildren<Renderer>().Where(x => x.name != "contact shadow").ToArray();
+                if (r.Length == 0) continue;
+                var box = r[0].bounds; foreach (var x in r) box.Encapsulate(x.bounds);
+                var dir = plaza.transform.position - box.center; dir.y = 0; dir.Normalize();
+                float half = Mathf.Abs(Vector3.Dot(box.extents, new Vector3(Mathf.Abs(dir.x), 0, Mathf.Abs(dir.z))));
+                var foot = new Vector3(box.center.x, box.min.y, box.center.z) + dir * half;
+                fronts.Add((foot, dir));
+            }
+        Assert.IsNotEmpty(fronts, prefix + " 没有门");
+        fronts = fronts.OrderBy(f => f.at.x).ToList();
+        var cam = Camera.main.transform; var (camPos, camRot) = (cam.position, cam.rotation);
+        for (int i = 0; i < fronts.Count; i++)
+        {
+            var (at, out_) = fronts[i];
+            cam.position = at + out_ * 2.6f + Vector3.up * 1.35f;
+            cam.LookAt(at + Vector3.up * .95f);
+            Shot($"{prefix}_door_{i}");
+        }
+        cam.SetPositionAndRotation(camPos, camRot);
     }
 
     static IEnumerator CottageShot(string name)
@@ -1925,12 +1980,15 @@ public class HomeIslandPlayTests
         var pool = Object.FindAnyObjectByType<WaterDisc>();
         Assert.IsNotNull(pool);
         Assert.IsEmpty(street.GetComponentsInChildren<Light>(true));
-        Assert.IsEmpty(pool.GetComponentsInChildren<ParticleSystem>(true));
-        var wave = pool.transform.Find("落水/落点波纹");
+        // 12-06 (QB-8, owner: "固定的蓝色水柱一下就穿帮"): the jet, its crown, the splashes, the landing ripples and the
+        // foam are particles now, a small set with a bounded budget (World/WaterDisc.cs)
+        var water = pool.GetComponentsInChildren<ParticleSystem>(true);
+        Assert.That(water.Length, Is.InRange(3, 6), "喷泉是几组粒子");
+        Assert.LessOrEqual(water.Sum(p => p.main.maxParticles), 800, "喷泉粒子总量有上限");
+        var wave = pool.transform.Find("落水/落点波纹")?.GetComponent<ParticleSystem>();
         Assert.IsNotNull(wave);
-        var sizeBefore = wave.localScale;
         yield return new WaitForSeconds(.16f);
-        Assert.AreNotEqual(sizeBefore, wave.localScale, "落水点的波纹持续扩散");
+        Assert.Greater(wave.particleCount, 0, "落水点的波纹持续扩散");
 
         long Triangles(GameObject root) => root.GetComponentsInChildren<MeshFilter>(true)
             .Where(f => f.sharedMesh).Sum(f => Enumerable.Range(0, f.sharedMesh.subMeshCount)
