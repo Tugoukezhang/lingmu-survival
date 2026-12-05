@@ -102,9 +102,16 @@ public static class LingmuScenes
             for (int y = h.y; y < h.y + h.h; ++y) for (int x = h.x; x < h.x + h.w; ++x) walk.Block(x, y);
             string who = h.npc == "granny" ? "B01_npc_granny" : h.npc == "ali" ? "B02_npc_ali" : "B03_npc_lumi";
             float npcSy = h.sy + (h.y < H / 2 ? .28f : -.28f); // keep skirt/feet clear of shop porch fruit crates & planks
-            var npc = Place(props, Chars + who, h.sx, npcSy, 1.3f, Fit.Height, h.y < H / 2 ? 180 : 0);
-            var anim = npc.GetComponentInChildren<Animator>() ?? npc.AddComponent<Animator>();
+            // 12-05 review: the rig_pet.py residents face their root's -Z, and NpcIdle / the ending turn their own transform,
+            // so they greeted with their backs and walked backwards. A holder carries NpcIdle; the model inside is turned 180.
+            float facing = h.y < H / 2 ? 180 : 0;
+            var model = Place(props, Chars + who, h.sx, npcSy, 1.3f, Fit.Height, facing + 180);
+            var anim = model.GetComponentInChildren<Animator>() ?? model.AddComponent<Animator>();
             anim.runtimeAnimatorController = Locomotion(Chars + who); anim.applyRootMotion = false;
+            var npc = new GameObject(who);
+            npc.transform.SetParent(props, false);
+            npc.transform.SetPositionAndRotation(HomeIslandLayout.TileToWorld(h.sx, npcSy), Quaternion.Euler(0, facing, 0));
+            model.transform.SetParent(npc.transform, true); model.name = "model";
             npc.AddComponent<NpcIdle>(); walk.Block(h.sx, h.sy);
         }
         var fountain = Place(props, Props + "C06_fountain", plaza.x - .5f, plaza.y - .5f, 2.2f, Fit.Width, 0);

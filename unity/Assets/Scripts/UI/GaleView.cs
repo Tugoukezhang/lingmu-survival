@@ -192,7 +192,7 @@ namespace Lingmu.UI
             speedBtn.image.color = fast ? Yellow : CreamDark;
 
             bool aimPhase = phase == "aim";
-            if (aimPhase || phase == "intro" || phase == "rail") arena.SetShooter(meView);
+            if (aimPhase || phase == "rail") arena.SetShooter(meView);
             bool hasFood = g.b.inventory.Any(st => st.count > 0 && PetCare.IsPetFood(st.id));
             snackBtn.gameObject.SetActive(aimPhase && !g.Boss);
             snackBtn.interactable = !foe.Calm && !foe.snacked && hasFood;
@@ -286,10 +286,43 @@ namespace Lingmu.UI
 
         IEnumerator BossIntro()
         {
-            Say(Lighthouse.Text.boss_intro.FirstOrDefault());
+            var pet = foeViews[0]; var ground = pet.holder.position;
+            // 建议：先悬停半个身高，镜头对准身高 55% 处，取景仰偏比 0.28。
+            var high = ground + Vector3.up * pet.height * .5f;
+            var banner = hint.transform.parent;
+            var battleEye = cam.transform.position; var battleRot = cam.transform.rotation;
+            var focus = high + Vector3.up * (pet.height * .55f);
+            var eye = focus + (pet.holder.forward + Vector3.up * .28f) * (pet.height + GaleArena.GuardianSpan);
+            var rot = Quaternion.LookRotation(focus - eye);
+            pet.holder.position = high; cam.transform.SetPositionAndRotation(eye, rot);
+            arena.EntranceFog(high, cam.transform.forward, 0);
+            foreach (Transform part in hud) part.gameObject.SetActive(part == banner);
+            var plate = banner.GetComponent<Image>();
+            var oldPaper = plate.sprite; var oldColor = plate.color;
+            plate.sprite = FlatSmall; plate.color = Cream;
+            banner.localScale = Vector3.one; Say(Lighthouse.Text.boss_intro[0]);
             yield return new WaitForSecondsRealtime(2.8f);
+            // 建议：收字 0.25 秒，再用 1 秒落地；雾环这时才回到规则判定点。
+            for (float t = 0; t < .25f && phase == "intro"; t += Time.unscaledDeltaTime)
+            {
+                banner.localScale = new Vector3(1, 1 - Mathf.SmoothStep(0, 1, t / .25f), 1);
+                yield return null;
+            }
             if (phase != "intro") yield break;
-            Say(""); phase = "aim"; Refresh();
+            Say(""); banner.localScale = Vector3.one; plate.sprite = oldPaper; plate.color = oldColor;
+            for (float t = 0; t < 1 && phase == "intro"; t += Time.unscaledDeltaTime)
+            {
+                float k = Mathf.SmoothStep(0, 1, t);
+                pet.holder.position = Vector3.Lerp(high, ground, k);
+                cam.transform.SetPositionAndRotation(Vector3.Lerp(eye, battleEye, k), Quaternion.Slerp(rot, battleRot, k));
+                arena.EntranceFog(high, rot * Vector3.forward, k);
+                yield return null;
+            }
+            if (phase != "intro") yield break;
+            pet.holder.position = ground; cam.transform.SetPositionAndRotation(battleEye, battleRot);
+            arena.EntranceFog(high, cam.transform.forward, 1);
+            foreach (Transform part in hud) part.gameObject.SetActive(true);
+            letGoBtn.gameObject.SetActive(false); snackPanel.gameObject.SetActive(false); Say(""); phase = "aim"; Refresh();
         }
 
         void TakeCamera()
@@ -302,7 +335,7 @@ namespace Lingmu.UI
             // Look across the launch lane on wide screens. Fit the complete rim and headroom once before accepting input.
             float wide = Mathf.InverseLerp(1.1f, 1.8f, cam.aspect);
             float pitch = Mathf.Lerp(47, 32, wide) - 5 * Mathf.InverseLerp(1.8f, 2.35f, cam.aspect);
-            var rot = Quaternion.Euler(pitch, Mathf.Lerp(-20, -54, wide), 0);
+            var rot = arena.transform.rotation * Quaternion.Euler(pitch, Mathf.Lerp(-20, -54, wide), 0);
             var forward = rot * Vector3.forward;
             float near = g.Boss ? .55f : Mathf.Lerp(.6f, 1.45f, wide);
             var look = arena.transform.position + Vector3.up * .32f - new Vector3(forward.x, 0, forward.z) * near;
@@ -322,7 +355,7 @@ namespace Lingmu.UI
                 }
                 foreach (var pet in foeViews) fits &= Fits(pet.holder.position + Vector3.up * (pet.height + .62f));
                 foreach (var pet in teamViews) if (pet != null) fits &= Fits(pet.holder.position + Vector3.up * (pet.height + .62f));
-                if (g.Boss) fits &= Fits(arena.W(Gale.BeamApex, 1.45f));
+                if (g.Boss) fits &= Fits(arena.W(Gale.BeamApex, LighthouseView.ModelHeight));
                 if (fits) break;
             }
         }
@@ -364,7 +397,20 @@ namespace Lingmu.UI
         {
             var over = g.b.over;
             if (over is "win" or "caught") { GaleArena.Act(meView, "happy"); }
-            yield return Wait(wait);
+            if (g.Boss && over == "win")
+            {
+                // 12-05 review: the writer's calm-down beat. The third boss_calm line is the guardian's own thanks; the town
+                // ceremony gives it to the guardian's bubble. 建议：每句 2.2 秒。
+                GaleArena.Act(foeViews[0], "calm");
+                Say(Lighthouse.Text.boss_calm[0]);
+                yield return new WaitForSecondsRealtime(1.5f);
+                GaleArena.Act(foeViews[0], "sit_tame");
+                yield return new WaitForSecondsRealtime(.7f);
+                Say(Lighthouse.Text.boss_calm[1]);
+                yield return new WaitForSecondsRealtime(2.2f);
+                Say("");
+            }
+            else yield return Wait(wait);
             // hide the HUD's parts, not this object: disabling it tears the arena down (OnDisable), and the summary card
             // should sit over the arena until 继续
             foreach (Transform part in hud) part.gameObject.SetActive(false);
@@ -479,6 +525,7 @@ namespace Lingmu.UI
                     arena.HideCalmRing(fv); arena.CircleHint(fv, false);
                     continue;
                 }
+                if (phase == "intro") { arena.HideCalmRing(fv); continue; }
                 if (phase != "moving") fv.revealedCalm = foe.calm;
                 arena.CalmRing(fv, fv.revealedCalm);
                 arena.CircleHint(fv, phase == "circle" && foe.Calm);
@@ -766,7 +813,7 @@ namespace Lingmu.UI
             }
             var other = others[h.index];
             other.squash = .22f;
-            if (h.blocked) { Say("浓雾挡住了，先驱散它"); GameAudio.Play("hit_weak", .5f); return .04f; }
+            if (h.blocked) { if (other.boss) arena.Soothe(other, Speed); Say("浓雾挡住了，先驱散它"); GameAudio.Play("hit_weak", .5f); return .04f; }
             if (mine)
             {
                 var top = other.holder.position + Vector3.up * (other.height + .1f);
@@ -848,6 +895,11 @@ namespace Lingmu.UI
                 var fv = foeViews[Mathf.Clamp(idx, 0, foeViews.Count - 1)];
                 switch (a.act)
                 {
+                    case "sit" when g.Boss:
+                        GaleArena.Act(fv, "attack");
+                        yield return new WaitForSecondsRealtime(1.2f);
+                        GaleArena.BackToMove(fv);
+                        break;
                     case "charge":
                         Say($"野生{a.foe.mon.name}扑过来了！");
                         // 12-04 (WP-2C): a later charge may already have changed the active pet.
@@ -939,7 +991,7 @@ namespace Lingmu.UI
         {
             phase = "circle"; aimOk = dragging = false; arena.HideAim();
             for (int i = 0; i < g.foes.Count && i < foeViews.Count; i++)
-                if (!g.foes[i].fled) GaleArena.Act(foeViews[i], "happy");
+                if (!g.foes[i].fled && !g.Boss) GaleArena.Act(foeViews[i], "happy");
             letGoBtn.gameObject.SetActive(!g.Boss);
             Refresh();
             if (g.Boss) { Say("它安心了！用手指围着雾林之主画一个圈"); GameAudio.Play("sparkle"); return; }
@@ -978,7 +1030,7 @@ namespace Lingmu.UI
                 if (g.Boss)
                 {
                     // 12-05 (WP-3B): closing the same gesture leaves the guardian at its lighthouse.
-                    GaleArena.Act(fv, "happy"); GameAudio.Play("happy"); End(); return true;
+                    GameAudio.Play("happy"); End(); return true;
                 }
                 StartCoroutine(NetClose(fv, foe));
                 return true;

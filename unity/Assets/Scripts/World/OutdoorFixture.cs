@@ -7,7 +7,7 @@ namespace Lingmu.World
     // C13, C14 and the cottages each have one painted atlas. Light the glass on the original mesh.
     public sealed class OutdoorFixture : MonoBehaviour
     {
-        public enum Surface { Stone, Dock, Lamp, Windows, Fire }
+        public enum Surface { Stone, Dock, Lamp, Windows, Fire, Lighthouse }
         public Surface surface;
         [HideInInspector] public Vector3 lampGroundNormal = Vector3.up;
         readonly List<Material> owned = new List<Material>();
@@ -102,7 +102,7 @@ namespace Lingmu.World
                 p.y = Deck.center.y;
             }
             if (surface == Surface.Fire) diameter = Vector2.one * Mathf.Max(bounds.size.x, bounds.size.z) * 1.88f;
-            if (surface != Surface.Windows && surface != Surface.Stone)
+            if (surface is Surface.Dock or Surface.Lamp or Surface.Fire)
             {
                 var shader = Resources.Load<Shader>("Shaders/OutdoorGround");
                 if (shader)
@@ -150,7 +150,7 @@ namespace Lingmu.World
         internal void SetBurning(bool on)
         {
             burning = on;
-            if (!ready || surface != Surface.Fire) return;
+            if (!ready || (surface != Surface.Fire && surface != Surface.Lighthouse)) return;
             foreach (var m in owned) m.SetFloat("_Burning", on ? 1 : 0);
             if (pool) pool.enabled = on;
         }

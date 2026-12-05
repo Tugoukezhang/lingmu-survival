@@ -282,13 +282,24 @@ public static class SceneKit
         var fbx = $"{folder}/{Path.GetFileName(folder)}.fbx";
         var clips = AssetDatabase.LoadAllAssetsAtPath(fbx).OfType<AnimationClip>().Where(c => !c.name.StartsWith("__preview")).ToList();
         if (clips.Count == 0) return null;
+        var path = $"{Folder("Animators")}/{Path.GetFileName(folder)}.controller";
+        AssetDatabase.DeleteAsset(path);
+        var ctrl = AnimatorController.CreateAnimatorControllerAtPath(path);
+        if (folder == Chars + "B01_fog_guardian")
+        {
+            // Preserve all eight Generic takes, including the two distinct resting poses.
+            var poses = ctrl.layers[0].stateMachine;
+            foreach (var clip in clips)
+            {
+                var pose = poses.AddState(clip.name); pose.motion = clip;
+                if (clip.name == "hover") poses.defaultState = pose;
+            }
+            return ctrl;
+        }
         AnimationClip Find(params string[] keys) => clips.FirstOrDefault(c => keys.Any(k => c.name.ToLowerInvariant().Contains(k)));
         var walk = Find("walk") ?? Find("run", "跑") ?? clips[0];
         var run = Find("run", "跑");
         var idle = Find("idle", "breath", "look");
-        var path = $"{Folder("Animators")}/{Path.GetFileName(folder)}.controller";
-        AssetDatabase.DeleteAsset(path);
-        var ctrl = AnimatorController.CreateAnimatorControllerAtPath(path);
         ctrl.AddParameter("Speed", AnimatorControllerParameterType.Float);
         var state = ctrl.CreateBlendTreeInController("Move", out var tree);
         state.iKOnFeet = true;
@@ -424,6 +435,7 @@ public static class SceneKit
         // the shark and the star bear on a humanoid rig with the website's presets (box_01 / cast_a_spell / hit_to_body_01 / defeat_02 …)
         ("pet_fox", Chars + "P00_fox", true), ("pet_pup", Chars + "P02_pup", true), ("pet_acorn", Chars + "P03_acorn", true),
         ("pet_shark", Chars + "P04_shark", true), ("pet_starbear", Chars + "P05_starbear", true), ("pet_shadecat", Chars + "P06_shadecat", true),
+        ("boss_guardian", Chars + "B01_fog_guardian", true), ("lighthouse", Props + "A03_lighthouse", false),
         ("npc_granny", Chars + "B01_npc_granny", true), ("npc_ali", Chars + "B02_npc_ali", true), ("npc_lumi", Chars + "B03_npc_lumi", true), ("npc_innkeeper", Chars + "B11_npc_innkeeper", true),
         ("player", Chars + "A01_player_rig", true),
         ("hero", Chars + "H01_hero", true),   // round 2 (Tripo website, 11-22): replaces the player model when a scene starts (GameSession.SwapHero)

@@ -12,7 +12,7 @@ using UnityEngine;
 
 namespace Lingmu.Game
 {
-    public class TownArea : Area
+    public partial class TownArea : Area
     {
         public override string Id => "town";
         public const int W = 34, H = 22;
@@ -37,9 +37,10 @@ namespace Lingmu.Game
         float sway;
         Vector2Int bridgeTile, northTile;
         Spot lighthouse;
-        Renderer lantern;
+        LighthouseView tower;
         int shownStep = -1;
         bool telling, windowLit;
+        readonly Transform[] residents = new Transform[4];
 
         public static bool Land(int x, int y) { float cx = W / 2f, cy = H / 2f; return x >= 0 && y >= 0 && x < W && y < H && Mathf.Pow((x + 0.5f - cx) / 15.6f, 2) + Mathf.Pow((y + 0.5f - cy) / 9.6f, 2) < 1; }
 
@@ -111,6 +112,8 @@ namespace Lingmu.Game
                 var spot = new Spot { kind = "npc", key = h.npc, verb = "聊天", label = $"{n.name} · {n.role}", pos = HomeIslandLayout.TileToWorld(h.sx, h.sy) };
                 spots.Add(spot);
                 var actor = System.Array.Find(people, p => p.gameObject.scene == gameObject.scene && p.name.EndsWith("_" + h.npc, System.StringComparison.Ordinal));
+                int seat = System.Array.IndexOf(ResidentKeys, h.npc);
+                if (seat >= 0 && actor) residents[seat] = actor.transform;
                 if (!actor || !walk) continue;
                 // 12-05 (polish): the baked obstacle was the stationary resident. SolidBody now follows their feet.
                 walk.Unblock(h.sx, h.sy);
@@ -139,12 +142,14 @@ namespace Lingmu.Game
         {
             foreach (var s in spots) yield return s;
             if (Progress.Of(S).bridge) yield return LighthouseSpot();
+            if (guardian) yield return guardianSpot;
         }
 
         void Start()
         {
             Session.Changed += RefreshTower; RefreshTower();
             HangChimes();
+            if (S.world.lighthouseBossDone && S.world.endingPhotoDay > 0 && S.world.endingPhotoJpeg == null) ShowEnding(true);
         }
 
         void HangChimes()
@@ -186,6 +191,7 @@ namespace Lingmu.Game
         void Update()
         {
             if (!Session || !Session.player) return;
+            if (guardian && !posing) RestGuardian();
             if (windDay != S.day)
             {
                 windDay = S.day;
@@ -222,18 +228,15 @@ namespace Lingmu.Game
             var w = Progress.Of(S);
             if (bridgePennant) bridgePennant.gameObject.SetActive(w.bridge);
             if (lighthousePennant) lighthousePennant.gameObject.SetActive(w.lighthouseLit);
-            if (!w.bridge || (lantern && windowLit == w.lighthouseLit)) return;
-            if (!lantern)
+            if (!w.bridge && !w.lighthouseBossDone) return;
+            if (!tower)
             {
-                var tower = PropFx.Child(transform, "雾林灯塔", transform.InverseTransformPoint(lighthouse.pos));
-                PropFx.Piece(tower, "塔基", Vector3.up * .12f, new Vector3(1.1f, .14f, 1.1f), new Color(.55f, .58f, .57f), PrimitiveType.Cylinder);
-                PropFx.Piece(tower, "塔身", Vector3.up * .94f, new Vector3(.78f, .78f, .78f), new Color(.85f, .80f, .68f), PrimitiveType.Cylinder);
-                lantern = PropFx.Piece(tower, "灯窗", Vector3.up * 1.92f, new Vector3(.6f, .23f, .6f), Color.white, PrimitiveType.Cylinder).GetComponent<Renderer>();
-                PropFx.Piece(tower, "塔顶", Vector3.up * 2.20f, new Vector3(.9f, .07f, .9f), new Color(.48f, .38f, .32f), PrimitiveType.Cylinder);
+                var root = PropFx.Child(transform, "雾林灯塔", transform.InverseTransformPoint(lighthouse.pos));
+                tower = LighthouseView.Place(root, w.lighthouseLit);
             }
+            else if (windowLit != w.lighthouseLit) tower.SetLit(w.lighthouseLit);
             windowLit = w.lighthouseLit;
-            if (windowLit) lantern.sharedMaterial = PropFx.Ink("white");
-            PropFx.Tint(lantern, windowLit ? PropFx.Gold : new Color(.48f, .52f, .51f));
+            if (w.lighthouseBossDone && !guardian) PlaceGuardian();
         }
 
         Spot LighthouseSpot()
@@ -257,6 +260,8 @@ namespace Lingmu.Game
 
         public override Spot CurrentSpot(Vector3 p)
         {
+            if (guardian && Vector2.Distance(new Vector2(p.x, p.z), new Vector2(guardianSpot.pos.x, guardianSpot.pos.z)) < InteractRange &&
+                (p - guardianSpot.pos).sqrMagnitude < (p - lighthouse.pos).sqrMagnitude) return guardianSpot;
             Spot best = null; float bestD = InteractRange;
             foreach (var s in spots)
             {
@@ -286,6 +291,7 @@ namespace Lingmu.Game
             {
                 case "home": Session.GoTo("home"); return null;
                 case "npc": return "talk:" + s.key;
+                case "guardian": GreetGuardian(); return null;
                 case "lighthouse":
                 {
                     var w = Progress.Of(S);
@@ -325,12 +331,6 @@ namespace Lingmu.Game
                 case "telescope": return "dex";
             }
             return null;
-        }
-
-        public void ShowEnding(bool stone)
-        {
-            string reward = stone ? $"{GameData.Item(Lighthouse.RewardItem).name} ×1" : $"背包已满，只领到四叶草 ×{Lighthouse.RewardClover}";
-            StartCoroutine(Tell(new[] { reward }.Concat(Lighthouse.Text.boss_calm).Concat(Lighthouse.Text.epilogue)));
         }
 
         IEnumerator Tell(IEnumerable<string> lines)

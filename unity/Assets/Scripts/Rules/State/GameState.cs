@@ -79,6 +79,9 @@ namespace Lingmu.Rules
         public bool expanded, bridge; public int bridgeGiftDay;
         // 12-05 (WP-3B): absent fields in an old save start the lighthouse at its first repair.
         public int lighthouseStep; public bool lighthouseLit, lighthouseBossDone;
+        // Day zero means no photograph. A saved day without pixels resumes the sitting in town after interruption.
+        [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)] public int endingPhotoDay, lastBeamNight;
+        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public byte[] endingPhotoJpeg;
     }
     public class HouseItem
     {

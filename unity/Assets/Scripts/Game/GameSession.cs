@@ -159,10 +159,12 @@ namespace Lingmu.Game
         }
         public string LoadProblem { get; private set; }
         public BattleState Battle { get; private set; }
+        internal string EndingReward { get; private set; }
         string battleWild;
         SaveStore battleStore;
         string BattleSaveLock => "battle:" + GetInstanceID();
         bool resultOpen;
+        internal bool BattleResultOpen => resultOpen;
         Color sunColor, ambient, equator, groundAmb, fogColor;
         float sunIntensity, skyExposure; Material sky;
         World.OutdoorWeather outdoor;
@@ -443,7 +445,7 @@ namespace Lingmu.Game
         static void Sfx(string name) => Lingmu.UI.GameAudio.Play(name);
         public void Say(string text) { if (!string.IsNullOrEmpty(text)) Toast?.Invoke(text); }
         public void Save() => TrySave();
-        bool TrySave()
+        internal bool TrySave()
         {
             ticksSinceSave = 0;
             if (player && !leaving) { S.player.x = Math.Round(player.position.x * PxPerMeter); S.player.y = Math.Round(-player.position.z * PxPerMeter); }
@@ -656,12 +658,17 @@ namespace Lingmu.Game
             resultOpen = true; Clock.Pause("battle-result");
             ReleaseBattleSaveLock(); Clock.Resume("battle");
             Area?.OnBattleEnded(battleWild, summary.result);
+            EndingReward = null;
             if (boss && Lighthouse.Complete(S, summary.result, out bool stone))
             {
                 summary.clover += Lighthouse.RewardClover;
-                if (Area is TownArea town) town.ShowEnding(stone);
+                S.world.endingPhotoDay = S.day;
+                EndingReward = stone ? $"{GameData.Item(Lighthouse.RewardItem).name} ×1" : $"背包已满，只领到四叶草 ×{Lighthouse.RewardClover}";
             }
-            Save(); AfterAction(); BattleFinished?.Invoke(summary); return summary;
+            bool saved = TrySave();
+            AfterAction(); BattleFinished?.Invoke(summary);
+            if (EndingReward != null && Area is TownArea town) town.ShowEnding(saved);
+            return summary;
         }
         public void CloseBattleResult()
         {

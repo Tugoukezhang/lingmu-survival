@@ -87,6 +87,7 @@ namespace Lingmu.UI
 
         void OnDestroy()
         {
+            ReleaseEndingPrint();
             ReleaseWorldLabels();
             OrbitCamera.Close = false; SetTalkBlur(false);
             if (ring) Destroy(ring.gameObject);
@@ -219,6 +220,7 @@ namespace Lingmu.UI
             var a = lastSafe.width > 0 && lastSafe.height > 0 ? lastSafe : new UnityEngine.Rect(0, 0, w, h);
             safe.anchorMin = new Vector2(a.xMin / w, a.yMin / h); safe.anchorMax = new Vector2(a.xMax / w, a.yMax / h);
             safe.offsetMin = safe.offsetMax = Vector2.zero;
+            if (endingSafe) { endingSafe.anchorMin = safe.anchorMin; endingSafe.anchorMax = safe.anchorMax; }
             if (toastRoot) toastRoot.anchorMin = toastRoot.anchorMax = new Vector2(a.center.x / w, a.yMax / h);
         }
 
@@ -230,6 +232,7 @@ namespace Lingmu.UI
             if (openPanel == "map" && session.Area is ExpeditionArea mapIsland) UpdateMapClouds(mapIsland);
             if (openPanel == null)
             {
+                if (session.Area is TownArea town) ReadGuardianTap(town);
                 spot = session.CurrentSpot();
                 actionBtn.interactable = spot != null && spot.verb != "等待";
                 actionBtn.gameObject.SetActive(actionBtn.interactable);
@@ -251,7 +254,7 @@ namespace Lingmu.UI
             if (Time.unscaledTime >= nextHud)
             {
                 nextHud = Time.unscaledTime + .2f;
-                RefreshClock(); UpdateBarLabels(); RefreshGoal(); CheckFog();
+                RefreshClock(); UpdateBarLabels(); RefreshGoal(); CheckFog(); CheckNightBeam();
             }
             UpdateFlying();
             cloverIcon.localRotation = Quaternion.Euler(0, 0, Time.unscaledTime < wiggleUntil ?
@@ -483,7 +486,7 @@ namespace Lingmu.UI
             if (lastClover >= 0 && s.clover > lastClover) wiggleUntil = Time.unscaledTime + .35f;
             lastClover = s.clover; UpdateBarLabels();
             partyDot.SetActive(s.pets.Any(p => Attention(s, p))); RefreshGoal();
-            if (openPanel != null && openPanel != "report" && openPanel != "battle") Fill(openPanel);
+            if (openPanel != null && !(openPanel is "report" or "battle" or "ending" or "endingPhoto")) Fill(openPanel);
         }
 
         void ShowToast(string text)
@@ -521,7 +524,9 @@ namespace Lingmu.UI
 
         public void Open(string panel)
         {
-            if ((openPanel == "report" || openPanel == "battle") && openPanel != panel) return;
+            if ((openPanel is "report" or "battle" or "ending") && openPanel != panel) return;
+            if (panel == "endingPhoto" && session.S.world?.endingPhotoJpeg == null) return;
+            if (openPanel == "endingPhoto" && panel != openPanel) ReleaseEndingPrint();
             if (openPanel == null) GameAudio.Play("open", .7f);
             moreTray.gameObject.SetActive(false);
             if (panel != openPanel)
@@ -537,6 +542,8 @@ namespace Lingmu.UI
         public void Close()
         {
             if (openPanel == "battle") return;
+            if (openPanel == "ending") { endingTap?.Invoke(); return; }
+            if (openPanel == "endingPhoto") ReleaseEndingPrint();
             if (session.Area is HouseArea ha) ha.HighlightPlaced(-1);
             OrbitCamera.Close = false; SetTalkBlur(false); poppedFor = null; SetHud(true);
             bool report = openPanel == "report"; openPanel = null; modal.gameObject.SetActive(false);
@@ -586,6 +593,8 @@ namespace Lingmu.UI
             if (!panel.StartsWith("npc:")) { OrbitCamera.Close = false; SetTalkBlur(false); }
             switch (panel)
             {
+                case "ending": break; // TownArea owns the timed pages.
+                case "endingPhoto": ShowEndingPhoto(() => Open("goals"), true); break;
                 case "bag": FillBag(); break;
                 case "craft": FillCraft(); break;
                 case "seeds": FillStore("seeds"); break;

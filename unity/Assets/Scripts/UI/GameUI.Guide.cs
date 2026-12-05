@@ -167,8 +167,14 @@ namespace Lingmu.UI
             var s = session.S; var all = Goals.All(s);
             var cur = goal ?? Goals.Pick(s, followGoal);
             if (cur != null && !all.Exists(g => g.id == cur.id)) all.Insert(0, cur);
-            var b = NewBox("现在可以做", new Vector2(1180, Mathf.Min(916, 194 + Mathf.Max(1, all.Count) * 138)));
+            bool photo = s.world?.endingPhotoJpeg != null;
+            var b = NewBox("现在可以做", new Vector2(1180, Mathf.Min(916, 194 + Mathf.Max(1, all.Count) * 138 + (photo ? TouchMin : 0))));
             var list = List(b, 108);
+            if (photo)
+            {
+                var link = Button(list, EndingLines.Text.photo_card.title, Cream, WoodDark, FsBody, () => Open("endingPhoto"), FlatSmall);
+                ((RectTransform)link.transform).sizeDelta = new Vector2(0, TouchMin);
+            }
             if (all.Count == 0) { Label(list, "今天的事都做完了，随便逛逛吧", FsBody, Ink).rectTransform.sizeDelta = new Vector2(0, 100); return; }
             foreach (var g in all)
             {

@@ -13,6 +13,7 @@ namespace Lingmu.World
     public class GaleArena : MonoBehaviour
     {
         public const float PetHeight = 1.4f;    // pets stand taller here than on the islands so they read on a phone screen
+        public const float GuardianSpan = 4.4f; // 建议翼展，米。
         const int Tiles = 19;                   // the islet's terrain grid (1 m tiles)
 
         public class PetView
@@ -24,9 +25,11 @@ namespace Lingmu.World
             internal Coroutine reaction;
             internal Vector3 modelScale;
             internal int pose;
+            internal bool boss;
         }
 
         IslandTerrain terrain;
+        public float LampHeight { get; private set; }
         ParticleSystem streaks, petals, litStars;
         // Billboard-plane centres and full sizes, in units of the rules body's radius.
         static readonly (float x, float y, float width, float height)[] FogPuffs = {
@@ -85,6 +88,8 @@ namespace Lingmu.World
         public static GaleArena Build(Vector3 origin, GaleState g)
         {
             var go = new GameObject("gale arena"); go.transform.position = origin;
+            // Point the rules' immutable beam apex north in world space; W/F keep all field coordinates reciprocal.
+            if (g.Boss) go.transform.rotation = Quaternion.Inverse(Quaternion.LookRotation(new Vector3(Gale.BeamApex.x, 0, Gale.BeamApex.y)));
             var a = go.AddComponent<GaleArena>(); a.Make(g); return a;
         }
 
@@ -201,45 +206,28 @@ namespace Lingmu.World
 
         void BuildLighthouse(GaleState g)
         {
-            const float lensHeight = 1.12f;
             var post = PropFx.Child(transform, "lighthouse lantern", new Vector3(Gale.BeamApex.x, 0, Gale.BeamApex.y));
-            var wood = new Color(.48f, .31f, .21f);
-            PropFx.Piece(post, "stone foot", Vector3.up * .12f, new Vector3(.55f, .12f, .55f), new Color(.65f, .59f, .49f), PrimitiveType.Cylinder);
-            PropFx.Piece(post, "cedar post", Vector3.up * .53f, new Vector3(.18f, .42f, .18f), wood, PrimitiveType.Cylinder);
-            var lamp = PropFx.Piece(post, "paper lantern", Vector3.up * lensHeight, new Vector3(.40f, .23f, .40f), new Color(1, .83f, .46f), PrimitiveType.Cylinder);
-            lamp.GetComponent<Renderer>().sharedMaterial = Solid;
-            foreach (float y in new[] { lensHeight - .23f, lensHeight + .23f })
-                PropFx.Piece(post, "lantern eave", Vector3.up * y, new Vector3(.53f, .055f, .53f), wood, PrimitiveType.Cylinder);
-            for (int i = 0; i < 4; i++)
-            {
-                var corner = Quaternion.Euler(0, 45 + i * 90, 0) * Vector3.forward * .20f;
-                PropFx.Piece(post, "lantern rib", lamp.transform.localPosition + corner, new Vector3(.035f, .46f, .035f), wood);
-            }
+            LampHeight = LighthouseView.Place(post, true).LampHeight;
 
-            // The fan slopes from the paper lens to the turf; its footprint uses the exact rules sector.
-            var beam = PropFx.Child(transform, "灯塔光束", new Vector3(Gale.BeamApex.x, .055f, Gale.BeamApex.y));
-            beam.localRotation = Quaternion.Euler(90, 0, 0);
-            float heading = Mathf.Atan2(Gale.BeamDir.x, Gale.BeamDir.y) / (2 * Mathf.PI), half = Gale.BeamAngle / 720f;
-            var fan = Arc(heading - half, heading + half, 0, Gale.BeamLength);
-            // 12-05: both sides map to U=0 so the feather ends exactly at the rules boundary.
-            var uv = new Vector2[fan.vertexCount]; int slices = uv.Length / 2 - 1;
-            var vertices = fan.vertices;
-            for (int i = 0; i <= slices; i++)
+            // Four triangles share the physical lens. The first and last rails follow the rules' sector exactly.
+            var beam = PropFx.Child(transform, "灯塔光束", new Vector3(Gale.BeamApex.x, 0, Gale.BeamApex.y));
+            var fan = new Mesh { name = "lamp to turf" }; arenaOwned.Add(fan);
+            var vertices = new Vector3[6]; var uv = new Vector2[6];
+            vertices[0] = Vector3.up * LampHeight;
+            for (int i = 0; i <= 4; i++)
             {
-                vertices[i * 2].z = .055f - lensHeight;
-                uv[i * 2 + 1] = new Vector2(1 - Mathf.Abs(2f * i / slices - 1), 1);
+                float fraction = i / 4f;
+                var ray = Gale.BeamDir.Rotate((fraction - .5f) * Gale.BeamAngle * Mathf.Deg2Rad);
+                vertices[i + 1] = new Vector3(ray.x * Gale.BeamLength, .055f, ray.y * Gale.BeamLength);
+                uv[i + 1] = new Vector2(1 - Mathf.Abs(2 * fraction - 1), 1);
             }
-            fan.vertices = vertices; fan.uv = uv; fan.RecalculateBounds();
+            fan.vertices = vertices; fan.uv = uv;
+            fan.triangles = new[] { 0,1,2, 0,2,3, 0,3,4, 0,4,5 };
             beam.gameObject.AddComponent<MeshFilter>().sharedMesh = fan;
             beamRenderer = beam.gameObject.AddComponent<MeshRenderer>(); beamRenderer.sharedMaterial = LampInk();
             beamRenderer.shadowCastingMode = ShadowCastingMode.Off; beamRenderer.receiveShadows = false;
 
             var mist = PropFx.Ink("mist");
-            var pool = Stamp(transform, "lantern pool", mist, new Color(1f, .73f, .39f, .28f),
-                new Vector3(.38f * Gale.BeamLength, .76f * Gale.BeamLength, 1));
-            pool.transform.position = W(Gale.BeamApex + Gale.BeamDir * (.59f * Gale.BeamLength), .025f);
-            pool.transform.localRotation = Quaternion.Euler(90, heading * 360f, 0);
-
             foreach (var cloud in g.fog) AddFog(cloud, mist);
             litStars = PropFx.Emitter(transform, "star", .04f);
         }
@@ -267,6 +255,7 @@ namespace Lingmu.World
             if (mat.HasProperty("_BaseMap")) mat.SetTexture("_BaseMap", tex);
             if (mat.HasProperty("_MainTex")) mat.SetTexture("_MainTex", tex);
             if (mat.HasProperty("_DstBlend")) mat.SetFloat("_DstBlend", (float)BlendMode.One);
+            if (mat.HasProperty("_Cull")) mat.SetFloat("_Cull", (float)CullMode.Off);
             arenaOwned.Add(tex); arenaOwned.Add(mat);
             return mat;
         }
@@ -316,6 +305,19 @@ namespace Lingmu.World
             }
             fog.mesh.vertices = fog.vertices;
             fog.mesh.RecalculateBounds();
+        }
+
+        public void EntranceFog(Vector3 guardian, Vector3 cameraForward, float landed)
+        {
+            // 建议：入场雾退后 3 米，左右隔 2 米，落地时回到命中位置。
+            var behind = Vector3.ProjectOnPlane(cameraForward, Vector3.up).normalized;
+            var side = Vector3.Cross(Vector3.up, behind);
+            for (int i = 0; i < fogViews.Count; i++)
+            {
+                var fog = fogViews[i];
+                var bank = guardian + behind * 3 + side * ((i - 1) * 2f);
+                fog.renderer.transform.position = Vector3.Lerp(bank, W(fog.body.p, .94f), landed);
+            }
         }
 
         public void BreakFog(GaleBody cloud)
@@ -439,7 +441,8 @@ namespace Lingmu.World
         {
             var d = wind.Norm; float s = wind.Len;
             windDrift = new Vector3(wind.x, 0, wind.y);
-            WindField.Set(new Vector2(d.x, d.y), .05f + .03f * s, 1.6f + .5f * s);
+            var worldWind = transform.TransformDirection(new Vector3(d.x, 0, d.y));
+            WindField.Set(new Vector2(worldWind.x, worldWind.z), .05f + .03f * s, 1.6f + .5f * s);
             float flagYaw = Mathf.Atan2(d.x, d.y) * Mathf.Rad2Deg;
             for (int i = 0; i < flags.Count; i++)
             {
@@ -452,8 +455,8 @@ namespace Lingmu.World
                 if (!ps) continue;
                 var v = ps.velocityOverLifetime; v.enabled = true; v.space = ParticleSystemSimulationSpace.World;
                 float k = ps == streaks ? 1.7f * s : 1.0f * s;
-                v.x = new ParticleSystem.MinMaxCurve(d.x * k); v.y = new ParticleSystem.MinMaxCurve(ps == petals ? -.05f : 0);
-                v.z = new ParticleSystem.MinMaxCurve(d.y * k);
+                v.x = new ParticleSystem.MinMaxCurve(worldWind.x * k); v.y = new ParticleSystem.MinMaxCurve(ps == petals ? -.05f : 0);
+                v.z = new ParticleSystem.MinMaxCurve(worldWind.z * k);
                 // emit upwind so the air crosses the whole islet
                 ps.transform.position = W(-d * 2.5f, .45f);
                 if (!ps.isPlaying) ps.Play();
@@ -499,15 +502,20 @@ namespace Lingmu.World
             holder.position = W(at);
             float h = PetHeight * (species is "starbear" or "shark" ? 1.1f : 1f);
             if (boss) h *= Gale.BossR / Gale.PetR;
-            var model = ModelLibrary.Place("pet_" + species, holder, holder.position, h, true, 0).transform;
-            var v = new PetView { holder = holder, model = model, species = species, height = h, anim = model.GetComponentInChildren<Animator>(), lastPos = holder.position };
+            bool winged = boss && ModelLibrary.HasModel("boss_guardian");
+            // 建议：按 4.4 米翼展构图，头顶名牌仍取模型的实际高度。
+            var model = ModelLibrary.Place(winged ? "boss_guardian" : "pet_" + species, holder, holder.position,
+                winged ? GuardianSpan : h, !winged, holder.eulerAngles.y).transform;
+            if (winged) h = ModelLibrary.Bounds(model.gameObject).size.y;
+            var v = new PetView { holder = holder, model = model, species = species, height = h, boss = boss,
+                anim = model.GetComponentInChildren<Animator>(), lastPos = holder.position };
             v.modelScale = model.localScale;
             if (boss)
             {
                 v.circleScale = 1.45f;
                 // One baked-in probe for the guardian. Its lamp-facing normals pick up amber even on the night rig.
                 var probe = RenderSettings.ambientProbe;
-                probe.AddDirectionalLight((W(Gale.BeamApex, 1.12f) - W(at, h * .5f)).normalized, new Color(1, .63f, .31f), 1.35f);
+                probe.AddDirectionalLight((W(Gale.BeamApex, LampHeight) - W(at, h * .5f)).normalized, new Color(1, .63f, .31f), 1.35f);
                 var probes = new[] { probe }; var paint = new MaterialPropertyBlock();
                 foreach (var r in model.GetComponentsInChildren<SkinnedMeshRenderer>())
                 {
@@ -523,6 +531,7 @@ namespace Lingmu.World
                 v.anim.applyRootMotion = false;
                 foreach (var p in v.anim.parameters) if (p.name == "Speed" && p.type == AnimatorControllerParameterType.Float) v.speedParam = true;
             }
+            if (boss) PetClips.Guardian(v.anim, "hover");
             Face(v, facing, true);
             return v;
         }
@@ -556,7 +565,12 @@ namespace Lingmu.World
             v.holder.localScale = Vector3.one;
         }
 
-        public static void Act(PetView v, string act) { v.pose++; if (v.anim) PetClips.Play(v.anim, act, .12f); }
+        public static void Act(PetView v, string act)
+        {
+            v.pose++;
+            if (v.boss) PetClips.Guardian(v.anim, act switch { "hit" => "hurt", "attack" => "fog_cast", _ => act });
+            else if (v.anim) PetClips.Play(v.anim, act, .12f);
+        }
 
         public void Soothe(PetView pet, float speed)
         {
@@ -567,6 +581,13 @@ namespace Lingmu.World
 
         IEnumerator Settle(PetView pet, float speed, int pose)
         {
+            if (pet.boss)
+            {
+                yield return new WaitForSeconds(.5f);
+                pet.reaction = null;
+                if (pet.pose == pose) BackToMove(pet);
+                yield break;
+            }
             bool relaxed = false;
             for (float t = 0; t < .66f && pet.pose == pose; t += Time.deltaTime * speed)
             {
@@ -586,6 +607,7 @@ namespace Lingmu.World
 
         public static void BackToMove(PetView v)
         {
+            if (v.boss) { Act(v, "hover"); return; }
             if (v.anim && v.anim.runtimeAnimatorController && v.anim.HasState(0, Animator.StringToHash("Move")))
             { v.anim.speed = 1; v.anim.CrossFadeInFixedTime("Move", .2f, 0); }
         }
@@ -643,7 +665,7 @@ namespace Lingmu.World
                 var at = path[i] - step * ((walked - next) / length);
                 next += spacing;
                 var r = dots[used++]; r.gameObject.SetActive(true);
-                r.transform.SetPositionAndRotation(W(at, .12f), Quaternion.Euler(90, Mathf.Atan2(step.x, step.y) * Mathf.Rad2Deg, 0));
+                r.transform.SetPositionAndRotation(W(at, .12f), transform.rotation * Quaternion.Euler(90, Mathf.Atan2(step.x, step.y) * Mathf.Rad2Deg, 0));
                 float taper = Mathf.Lerp(1, .7f, i / (float)(path.Count - 1));
                 r.transform.localScale = new Vector3(.175f * taper, .29f * taper, 1);
                 PropFx.Tint(r, new Color(1, 1, 1, partner ? .70f : 1));

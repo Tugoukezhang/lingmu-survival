@@ -97,6 +97,223 @@ public class HomeIslandPlayTests
     static void Click(string label) { var b = Object.FindObjectsByType<Button>(FindObjectsSortMode.None).FirstOrDefault(x => x.name == "button " + label && x.isActiveAndEnabled); Assert.IsNotNull(b, "按钮 " + label); b.onClick.Invoke(); }
     static void Stand(Vector3 at) { var p = GameSession.I.player; p.position = new Vector3(at.x, p.position.y, at.z); }
 
+    // P12 建议：固定的日期、等待上限和取景仅用于复现；战斗条件、奖励和昼夜分界取自正式规则。
+    static GameState LighthouseNight(bool won = false)
+    {
+        var s = SaveRules.NewGameState(starter: "fox");
+        s.day = 9; s.clock = GameTime.NightStart;
+        var w = Progress.Of(s); w.bridge = w.lighthouseLit = true;
+        w.lighthouseStep = Lighthouse.Text.repair_steps.Length; w.lighthouseBossDone = won;
+        GameSession.UseState(s);
+        return s;
+    }
+
+    static IEnumerator UntilP12(System.Func<bool> ready, float seconds)
+    {
+        float until = Time.realtimeSinceStartup + seconds;
+        while (!ready() && Time.realtimeSinceStartup < until) yield return null;
+        Assert.IsTrue(ready(), "等候 P12 画面超时");
+    }
+
+    [UnityTest] public IEnumerator P12_BossEntryAndFight()
+    {
+        LighthouseNight(); yield return Load("Town");
+        var session = GameSession.I;
+        Assert.IsTrue(session.StartBossBattle());
+        var gale = Object.FindAnyObjectByType<GaleView>();
+        var arena = Object.FindAnyObjectByType<GaleArena>();
+        Assert.AreEqual("starbear", gale.State.Foe.mon.species);
+        var art = arena.transform.Find("pet starbear/boss_guardian");
+#if UNITY_EDITOR
+        if (UnityEditor.AssetDatabase.LoadAssetAtPath<GameObject>("Assets/Art/Characters/B01_fog_guardian/B01_fog_guardian.fbx"))
+            Assert.IsNotNull(art, "BuildAll 应登记并使用正式模型");
+#endif
+        Assert.IsTrue(art || arena.transform.Find("pet starbear/pet_starbear"));
+        var lamp = arena.transform.Find("lighthouse lantern");
+        Assert.Greater(lamp.position.z, arena.transform.position.z);
+        Assert.Less((arena.F(lamp.position) - Gale.BeamApex).Len, .001f);
+        var ray = arena.transform.Find("灯塔光束").GetComponent<MeshFilter>();
+        Assert.Less(Vector3.Distance(ray.transform.TransformPoint(ray.sharedMesh.vertices[0]),
+            arena.W(Gale.BeamApex, arena.LampHeight)), .001f);
+        if (ModelLibrary.HasModel("lighthouse")) Assert.IsNotNull(lamp.Find("lighthouse"));
+        Assert.AreEqual("intro", gale.Phase);
+        var foe = arena.transform.Find("pet starbear");
+        float entryHeight = foe.position.y;
+        Shot("p12_boss_entry");
+        yield return UntilP12(() => gale.Phase == "aim", 7);
+        Assert.Less(foe.position.y, entryHeight);
+        Assert.IsFalse(gale.transform.Find("hint").gameObject.activeSelf);
+        var an = art ? art.GetComponentInChildren<Animator>() : null;
+        if (art) Assert.IsTrue(an.GetCurrentAnimatorStateInfo(0).IsName("hover"));
+        gale.Fire(new GV(1, 0), .4f);
+        yield return UntilP12(() => gale.Phase == "wild" && (!art || an.GetCurrentAnimatorStateInfo(0).IsName("fog_cast")), 20);
+        Shot("p12_boss_fight");
+    }
+
+    static IEnumerator WinLighthouse()
+    {
+        var town = (TownArea)GameSession.I.Area;
+        var tower = town.MapSpots().Single(p => p.kind == "lighthouse");
+        Stand(tower.pos + Vector3.back * 1.4f);
+        Camera.main.GetComponent<Lingmu.Player.OrbitCamera>().Snap();
+        Assert.IsTrue(GameSession.I.StartBossBattle());
+        var gale = Object.FindAnyObjectByType<GaleView>();
+        yield return UntilP12(() => gale.Phase == "aim", 7);
+        // Start at the last shot. The hit, calm, circle, result button, reward and save all use normal game entry points.
+        var field = gale.State; var arena = Object.FindAnyObjectByType<GaleArena>();
+        foreach (var fog in field.fog) arena.BreakFog(fog);
+        field.fog.Clear(); field.field.rocks.Clear(); field.field.wind = default;
+        field.Foe.calm = Gale.CalmMax - 1;
+        gale.Fire(field.Foe.body.p - field.me.p, 1);
+        yield return UntilP12(() => gale.Phase == "circle", 20);
+        Assert.IsTrue(gale.TryCircle(gale.CircleAroundFoe()));
+        yield return UntilP12(() => GameObject.Find("button 继续"), 8);
+        Assert.AreEqual(GameSession.I.S.day, GameSession.Store.Load().state.world.endingPhotoDay);
+    }
+
+    [UnityTest] public IEnumerator P12_CeremonyPhotoAndJournal()
+    {
+        var s = LighthouseNight(); yield return Load("Town"); yield return WinLighthouse();
+        string stone = GameData.Item(Lighthouse.RewardItem).name + " ×1";
+        Assert.AreEqual(1, Object.FindObjectsByType<TMPro.TMP_Text>(FindObjectsSortMode.None).Count(t => t.text == stone));
+        var granny = GameObject.Find("B01_npc_granny").transform; var porch = granny.position;
+        Click("继续");
+        yield return UntilP12(() => GameObject.Find("ending captions"), 3);
+        var captions = GameObject.Find("ending captions");
+        Assert.IsTrue(captions.GetComponentsInChildren<TMPro.TMP_Text>().Any(t => EndingLines.Text.celebration.Contains(t.text)));
+        yield return UntilP12(() => GameObject.Find("resident bubble"), 20);
+        Assert.Greater(Vector3.Distance(granny.position, porch), 1);
+        Assert.IsTrue(GameObject.Find("resident bubble").GetComponentsInChildren<TMPro.TMP_Text>()
+            .Any(t => EndingLines.Text.residents["granny"].Contains(t.text)));
+        Shot("p12_ceremony");
+        yield return UntilP12(() => GameObject.Find("ending photo"), 36);
+        var card = GameObject.Find("ending photo");
+        Assert.IsTrue(card.GetComponentsInChildren<TMPro.TMP_Text>().Any(t => t.text.Contains($"第{s.day}天")));
+        var still = card.GetComponentInChildren<RawImage>();
+        Assert.IsNotNull(still.texture);
+        Shot("p12_photo_card");
+        var saved = GameSession.Store.Load().state;
+        Assert.IsTrue(saved.world.lighthouseBossDone && saved.world.endingPhotoJpeg.Length > 0);
+        var pixels = new Texture2D(2, 2);
+        try
+        {
+            Assert.IsTrue(pixels.LoadImage(saved.world.endingPhotoJpeg));
+            var colors = pixels.GetPixels32();
+            Assert.IsTrue(colors.Any(c => c.r > colors[0].r + 8 || c.r < colors[0].r - 8), "合影应有实景明暗细节");
+        }
+        finally { Object.Destroy(pixels); }
+        yield return UntilP12(() => GameObject.Find("ending chapter"), 8);
+        Shot("p12_chapter_end");
+        Click("回到小镇");
+        Assert.IsFalse(GameSession.I.Clock.Paused);
+        saved.day++; GameSession.UseState(saved); yield return Load("House");
+        var session = GameSession.I;
+        var journal = session.Area.MapSpots().Single(p => p.kind == "journal");
+        var ui = Object.FindAnyObjectByType<GameUI>(); ui.Open(session.Area.Act(journal));
+        Click("雾散灯明那天");
+        card = GameObject.Find("ending photo");
+        Assert.IsTrue(card.GetComponentsInChildren<TMPro.TMP_Text>().Any(t => t.text.Contains($"第{s.day}天")));
+        Assert.IsNotNull(card.GetComponentInChildren<RawImage>().texture);
+    }
+
+    [UnityTest] public IEnumerator P12_SkipKeepsRewardAndPhoto()
+    {
+        var s = LighthouseNight();
+        s.inventory.Clear();
+        foreach (var id in GameData.Items.Keys.Where(id => id != Lighthouse.RewardItem && id != "item_bigbag").Take(Crafting.BagSlots(s)))
+            s.inventory.Add(new ItemStack(id, 1));
+        yield return Load("Town"); yield return WinLighthouse();
+        Assert.AreEqual(1, Object.FindObjectsByType<TMPro.TMP_Text>(FindObjectsSortMode.None)
+            .Count(t => t.text == $"背包已满，只领到四叶草 ×{Lighthouse.RewardClover}"));
+        Click("继续"); yield return UntilP12(() => GameObject.Find("ending captions"), 3);
+        Click("跳过"); yield return UntilP12(() => GameObject.Find("ending chapter"), 2);
+        var w = GameSession.Store.Load().state.world;
+        Assert.AreEqual(s.day, w.endingPhotoDay); Assert.IsNotEmpty(w.endingPhotoJpeg);
+        Click("回到小镇");
+        Assert.IsFalse(GameSession.I.StartBossBattle());
+    }
+
+    [UnityTest] public IEnumerator P12_InterruptedPhotoResumesOnce()
+    {
+        LighthouseNight(); yield return Load("Town"); yield return WinLighthouse();
+        var before = GameSession.Store.Load().state;
+        Assert.IsNull(before.world.endingPhotoJpeg);
+        int clover = before.clover, stones = Inventory.CountOf(before.inventory, Lighthouse.RewardItem);
+        GameSession.UseState(before); yield return Load("Town");
+        yield return UntilP12(() => GameObject.Find("ending captions"), 4);
+        Click("跳过"); yield return UntilP12(() => GameObject.Find("ending chapter"), 3);
+        var saved = GameSession.Store.Load().state;
+        Assert.IsNotEmpty(saved.world.endingPhotoJpeg);
+        Assert.AreEqual(before.world.endingPhotoDay, saved.world.endingPhotoDay);
+        Assert.AreEqual(clover, saved.clover); Assert.AreEqual(stones, Inventory.CountOf(saved.inventory, Lighthouse.RewardItem));
+        GameSession.UseState(saved); yield return Load("Town");
+        Assert.IsNull(GameObject.Find("ending captions")); Assert.IsFalse(GameSession.I.Clock.Paused);
+    }
+
+    [UnityTest] public IEnumerator P12_GuardianPerchesAndSits()
+    {
+        var s = LighthouseNight(true); yield return Load("Town");
+        var bird = GameObject.Find("守灯伙伴");
+        Assert.IsNotNull(bird);
+        var anim = bird.GetComponentInChildren<Animator>();
+        bool original = bird.transform.Find("boss_guardian");
+        if (original) Assert.IsTrue(anim.GetCurrentAnimatorStateInfo(0).IsName("perch"));
+        var perch = bird.transform.position;
+        // 12-05 review: frame the tower from the south so the perch is actually in the shot.
+        Stand(GameSession.I.Area.MapSpots().Single(p => p.kind == "lighthouse").pos + Vector3.back * 4.5f);
+        var orbit = Camera.main.GetComponent<Lingmu.Player.OrbitCamera>();
+        orbit.yaw = 0; orbit.distance = 8; orbit.pitch = .3f; orbit.Snap();
+        yield return Frames(2);
+        var view = Camera.main.WorldToViewportPoint(perch);
+        Assert.IsTrue(view.z > 0 && view.x > 0 && view.x < 1 && view.y > 0 && view.y < 1, "塔上的守灯伙伴应在画面里");
+        Shot("p12_guardian_night");
+        s.clock = GameTime.DayStart;
+        yield return Frames(3);
+        Assert.Less(bird.transform.position.y, perch.y);
+        if (original) Assert.IsTrue(anim.GetCurrentAnimatorStateInfo(0).IsName("sit_tame"));
+        var spot = GameSession.I.Area.MapSpots().Single(p => p.kind == "guardian");
+        Assert.AreEqual("guardian", GameSession.I.Area.CurrentSpot(spot.pos).kind);
+        string said = null;
+        GameSession.I.Toast += line => said = line;
+        Physics.SyncTransforms();
+        var screen = Camera.main.WorldToScreenPoint(bird.GetComponent<BoxCollider>().bounds.center);
+        ((TownArea)GameSession.I.Area).TapGuardian(Camera.main.ScreenPointToRay(screen));
+        CollectionAssert.Contains(EndingLines.Text.guardian, said);
+        yield return null;
+        if (original) Assert.IsTrue(anim.GetCurrentAnimatorStateInfo(0).IsName("happy"));
+    }
+
+    [UnityTest] public IEnumerator P12_NightBeamAndChip()
+    {
+        var s = LighthouseNight(); yield return Load("HomeIsland");
+        Assert.IsNull(GameObject.Find("远方灯塔光"));
+        s.world.lighthouseBossDone = true; s.clock = GameTime.DayStart;
+        yield return Frames(2); Assert.IsNull(GameObject.Find("远方灯塔光"));
+        s.clock = GameTime.DuskStart;
+        yield return UntilP12(() => GameObject.Find("远方灯塔光") && s.world.lastBeamNight == s.day, 5);
+        Assert.IsTrue(Object.FindObjectsByType<TMPro.TMP_Text>(FindObjectsSortMode.None).Any(t => EndingLines.Text.night_beam.Contains(t.text)));
+        var beam = GameObject.Find("远方灯塔光");
+        Assert.AreEqual(4, beam.GetComponent<MeshFilter>().sharedMesh.triangles.Length / 3);
+        Assert.AreEqual(1, beam.GetComponentsInChildren<Renderer>().Length);
+        Assert.AreEqual(0, beam.GetComponentsInChildren<Light>().Length);
+        s.clock = GameTime.NightStart;
+        // 12-05 review: the bridge sits in the west woods; look west from inside the island, at the default pitch.
+        var bridge = ((HomeArea)GameSession.I.Area).Layout.BridgeTile;
+        Stand(HomeIslandLayout.TileToWorld(bridge.x + 10, bridge.y));
+        var orbit = Camera.main.GetComponent<Lingmu.Player.OrbitCamera>();
+        orbit.yaw = Mathf.PI / 2; orbit.pitch = .34f; orbit.distance = orbit.maxDistance; orbit.Snap();
+        var visible = Camera.main.WorldToViewportPoint(beam.transform.position);
+        Assert.IsTrue(visible.z > 0 && visible.x > 0 && visible.x < 1 && visible.y > 0 && visible.y < 1);
+        yield return Frames(2); Shot("p12_beam_home");
+        Assert.IsTrue(GameSession.Store.Load().state.world.lastBeamNight == s.day);
+        yield return Load("Expedition");
+        Assert.IsNotNull(GameObject.Find("远方灯塔光"));
+        Assert.IsFalse(Object.FindObjectsByType<TMPro.TMP_Text>(FindObjectsSortMode.None)
+            .Any(t => EndingLines.Text.night_beam.Contains(t.text)), "跨岛后同一晚不重播");
+        s.clock = GameTime.DawnLimit; yield return Frames(2);
+        Assert.IsNull(GameObject.Find("远方灯塔光"));
+    }
+
     // P10 建议：固定种子、钟点、背包和观察距离仅用于复现画面，判定值取自实际规则。
     static GameState P10Trip(int hour = 10)
     {

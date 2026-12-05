@@ -16,7 +16,7 @@ namespace Lingmu.World
             if (!root) return;
             if (!template) template = Resources.Load<Material>("Materials/Toon");
             if (!template) return;
-            bool pet = key.StartsWith("pet_");
+            bool pet = key.StartsWith("pet_") || key == "boss_guardian";
             foreach (var r in root.GetComponentsInChildren<Renderer>(true))
             {
                 if (r is ParticleSystemRenderer || r.name == "contact shadow") continue;

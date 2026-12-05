@@ -29,7 +29,7 @@ Shader "Lingmu/Outdoor Surface"
         float3 SurfacePosition(float3 p)
         {
             float3 ws = TransformObjectToWorld(p);
-            if (_Role > 3.5h)
+            if (_Role > 3.5h && _Role < 4.5h)
             {
                 float3 unit = (ws - _Foot.xyz) * _InvSize.xyz;
                 float inside = 1 - smoothstep(.32, .46, length(unit.xz));
@@ -126,7 +126,7 @@ Shader "Lingmu/Outdoor Surface"
                             smoothstep(.32h,.66h,paint.g) * smoothstep(.68h,.85h,paint.g / max(.01h,paint.r));
                     }
                 }
-                else
+                else if (_Role < 4.5h)
                 {
                     float radius = length(unit.xz);
                     half inward = saturate(dot(n.xz, -unit.xz / max(radius,.001)));
@@ -136,6 +136,13 @@ Shader "Lingmu/Outdoor Surface"
                     half flicker = .92h + .08h * sin(_Time.y * 5.6h);
                     s.emission = (bed * ember * half3(1.5,.26,.035) +
                         inward * smoothstep(.17,.32,radius) * (1-smoothstep(.38,.55,unit.y)) * half3(.64,.18,.04)) * _Burning * flicker;
+                }
+                else // A03 has one painted mesh. Its glass sits between the balcony and roof.
+                {
+                    half glass = smoothstep(.675,.70,unit.y) * (1-smoothstep(.78,.80,unit.y))
+                        * smoothstep(.55h,.78h,PaintedColor(s.albedo).g); // A03 atlas: wood green ~.46, lit panes ~.86
+                    s.albedo *= lerp(1,.23h,glass * (1-_Burning));
+                    s.emission = glass * _Burning * half3(2.8,1.32,.38);
                 }
                 s.emission += pane * _LingmuLamplight * half3(2.8,1.32,.38);
                 InputData input = (InputData)0;

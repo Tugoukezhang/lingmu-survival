@@ -133,6 +133,16 @@ MonoBehaviour:
     animator: {fileID: 9100000, guid: dd3113a6d3b9a6849b5af0a35e325276, type: 2}
     yaw: 0
     eyesClosed: {fileID: 2800000, guid: 9ca4a828216057c45a29b278c68db88f, type: 3}
+  - key: boss_guardian
+    model: {fileID: 919132149155446097, guid: c54b73ed02495254dad456c9ce7d2342, type: 3}
+    animator: {fileID: 9100000, guid: 4b38db43d57ef374cb9ce9a044cbf395, type: 2}
+    yaw: 0
+    eyesClosed: {fileID: 0}
+  - key: lighthouse
+    model: {fileID: 919132149155446097, guid: df04fd70ae0dc2b4c98eeaddd51adf0d, type: 3}
+    animator: {fileID: 0}
+    yaw: 0
+    eyesClosed: {fileID: 0}
   - key: npc_granny
     model: {fileID: 919132149155446097, guid: 33d758efdd3ecbd47b2355a801c22557, type: 3}
     animator: {fileID: 9100000, guid: b36400484a63d734da4a9fffb9113f46, type: 2}

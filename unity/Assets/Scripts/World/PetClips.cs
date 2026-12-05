@@ -57,6 +57,24 @@ namespace Lingmu.World
             return (param, v > .05f ? Mathf.Clamp(v / reference, .8f, MaxPlayback) : 1);
         }
 
+        // The guardian's controller exposes the eight authored takes directly. The star bear uses its own equivalents.
+        public static void Guardian(Animator an, string pose, float start = 0)
+        {
+            if (!an || !an.runtimeAnimatorController) return;
+            int state = Animator.StringToHash("Base Layer." + pose);
+            if (!an.HasState(0, state))
+            {
+                string act = pose switch {
+                    "fog_cast" => "skill", "hurt" => "hit", "happy" => "happy",
+                    "perch" or "sit_tame" or "calm" => "sleep", _ => null
+                };
+                state = Animator.StringToHash("Base Layer." + (State(an, act) ?? "Move"));
+                if (!an.HasState(0, state)) return;
+            }
+            an.speed = 1;
+            an.Play(state, 0, start);
+        }
+
         public static bool Play(Animator an, string act, float fade = 0.08f)
         {
             var s = State(an, act);

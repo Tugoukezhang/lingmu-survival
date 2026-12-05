@@ -34,6 +34,8 @@ namespace Lingmu.World
         float initialTurn, cloudStart;
         Transform root;
         Mesh[] quads;
+        Material beamWash;
+        MeshRenderer townBeam;
         MaterialPropertyBlock block;
 
         static float E(float lo, float hi, float x)
@@ -264,6 +266,7 @@ namespace Lingmu.World
             var mat = Template("FxAdd"); if (!mat) return;
             mat.SetTexture(Map, Picture("sunbeam", 64, 128, (u, v) =>
                 new Color(1, .94f, .79f, Mathf.Exp(-20 * (u - .5f) * (u - .5f)) * E(0, .3f, v) * (1 - E(.43f, 1, v)))));
+            beamWash = mat;
             var rnd = new System.Random(seed * 41 + 3);
             float R() => (float)rnd.NextDouble();
             for (int i = 0; i < 5; ++i)
@@ -276,6 +279,45 @@ namespace Lingmu.World
                 go.transform.localScale = new Vector3(4.5f + R() * 3.5f, 22 + R() * 6, 1);
                 beams.Add((go.transform, r, R() * 6.28f));
             }
+        }
+
+        void NightLighthouse(Game.GameSession session, Vector3 eye, float drift)
+        {
+            bool visible = session && session.S.world?.lighthouseBossDone == true && !KeepClear.HasValue &&
+                (session.Area is Game.HomeArea or Game.ExpeditionArea) && GameTime.PhaseAt(session.S.clock) != "day";
+            if (!visible)
+            {
+                if (townBeam && townBeam.gameObject.activeSelf) townBeam.gameObject.SetActive(false);
+                return;
+            }
+            if (!townBeam)
+            {
+                if (!beamWash) return;
+                var go = new GameObject("远方灯塔光"); go.transform.SetParent(root, false);
+                // The town bridge is west of home; expeditions depart from its southern dock.
+                // 建议：远征归航望西北；灯源距岛心 88 米、高 6 米，光柱 28 米、上仰 14 度，每 32 秒一圈。
+                // 12-05 review: at 2 m and level the sweep sat behind the home island's west woods; tilted up it clears them.
+                var bearing = session.Area is Game.HomeArea ? Vector3.left : (Vector3.left + Vector3.forward).normalized;
+                go.transform.position = centre + bearing * 88 + Vector3.up * 6;
+                var beam = Own(new Mesh { name = "lighthouse sweep" });
+                // 建议：灯端半宽 0.12 米，远端半宽 2 米。共用日光束的软边贴图。
+                beam.vertices = new Vector3[] {
+                    new(0,-.12f,0), new(0,.12f,0), new(0,2,28), new(0,-2,28),
+                    new(-.12f,0,0), new(.12f,0,0), new(2,0,28), new(-2,0,28) };
+                beam.uv = new[] { Vector2.zero, Vector2.right, Vector2.one, Vector2.up,
+                    Vector2.zero, Vector2.right, Vector2.one, Vector2.up };
+                beam.triangles = new[] { 0,1,2, 0,2,3, 4,5,6, 4,6,7 };
+                go.AddComponent<MeshFilter>().sharedMesh = beam;
+                var wash = Own(new Material(beamWash));
+                wash.SetFloat("_Cull", (float)CullMode.Off);
+                townBeam = go.AddComponent<MeshRenderer>(); townBeam.sharedMaterial = wash; Unshadow(townBeam);
+            }
+            if (!townBeam.gameObject.activeSelf) townBeam.gameObject.SetActive(true);
+            townBeam.transform.rotation = Quaternion.Euler(-14, drift * (360f / 32f), 0);
+            float range = Vector3.Distance(eye, townBeam.transform.position);
+            float fog = RenderSettings.fog ? Mathf.InverseLerp(RenderSettings.fogEndDistance, RenderSettings.fogStartDistance, range) : 1;
+            var gold = PropFx.Gold; gold.a = fog;
+            block.Clear(); block.SetColor(Base, gold); townBeam.SetPropertyBlock(block);
         }
 
         void LateUpdate()
@@ -305,6 +347,7 @@ namespace Lingmu.World
             if (ridge) ridge.SetColor(Base, tint);
             if (wisps) wisps.SetColor(Base, Color.Lerp(Color.white, tint, .87f));
             var cam = Camera.main; var cp = cam ? cam.transform.position : centre;
+            NightLighthouse(session, cp, drift);
             foreach (var c in clouds)
             {
                 float a = (c.angle + drift * c.speed) * Mathf.Deg2Rad;

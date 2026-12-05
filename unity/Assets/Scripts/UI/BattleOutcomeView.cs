@@ -76,6 +76,7 @@ namespace Lingmu.UI
             if (summary.levelUps.Count > 0) GameAudio.Play("levelup", .8f);
             float bodyH = summary.exp.Count * 94 + (summary.firstWin ? 66 : 0) + (summary.clover > 0 ? 68 : 0)
                 + (summary.caught != null ? 94 : 0) + (over == "lose" ? 70 : 0);
+            if (session.EndingReward != null) bodyH += 68;
             result = Framed(transform, "result").Middle(0, 0, 900, Mathf.Clamp(bodyH + 248, 414, 920));
             UiMotion.PopIn(result);
             KitHeading(result, over switch { "win" => "胜利！", "caught" => "抓到啦！", "flee" => "溜走了", _ => "伙伴们累倒了" }, 900);
@@ -117,6 +118,8 @@ namespace Lingmu.UI
                 var row = Row(68); Clover(row, 42).TopL(20, 8, 42, 42);
                 Label(row, $"四叶草 +{summary.clover}", FsBody, Ink, true, TextAlignmentOptions.Left).Pad(98, 0, 12, 0);
             }
+            if (session.EndingReward != null)
+                Label(Row(68), session.EndingReward, FsBody, WoodDark, true, TextAlignmentOptions.Left).Pad(20, 0, 12, 0);
             if (summary.caught != null)
             {
                 var row = Row(94); var caught = s.Pet(summary.caught.uid) ?? s.pets.LastOrDefault(p => PetMath.DisplayName(p) == summary.caught.name);

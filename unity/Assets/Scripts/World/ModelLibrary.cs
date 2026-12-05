@@ -16,6 +16,7 @@ namespace Lingmu.World
         public static ModelLibrary Get => lib ? lib : lib = Resources.Load<ModelLibrary>("ModelLibrary");
 
         public Entry Find(string key) => entries.Find(e => e.key == key);
+        public static bool HasModel(string key) => Get && Get.Find(key)?.model;
 
         // a model standing on the ground at `at`, its height (or width) `size` metres, turned by `yaw` on top of its import turn
         public static GameObject Place(string key, Transform parent, Vector3 at, float size, bool fitHeight, float yaw) =>
@@ -37,9 +38,10 @@ namespace Lingmu.World
             if (e.animator) { var an = g.GetComponentInChildren<Animator>(); if (an) { an.runtimeAnimatorController = e.animator; an.applyRootMotion = false; } }
             Foliage.Apply(g, Foliage.KindOf(key));   // trees and bushes sway in the wind
             if (key.StartsWith("pet_") && e.animator) SpringBones.Add(g);   // ears, tails and fur swing after the body (Tripo rigs)
-            if (key.StartsWith("pet_") || key.StartsWith("npc_") || key == "hero" || key == "player") Toon.Apply(g, key);  // Ghibli gouache shading across all characters & pets
+            bool character = key.StartsWith("pet_") || key.StartsWith("npc_") || key is "boss_guardian" or "hero" or "player";
+            if (character) Toon.Apply(g, key);
             if (blink && e.eyesClosed) Blink.Add(g, e.eyesClosed);   // after the toon materials: blinking swaps copies of them
-            if (e.animator && (key.StartsWith("pet_") || key.StartsWith("npc_") || key == "hero" || key == "player")) ContactShadow.Add(g);   // soft darkening where it stands
+            if (e.animator && character) ContactShadow.Add(g);   // soft darkening where it stands
             else if (!e.animator && key != "airship" && !key.StartsWith("tool_") && at.y > -0.2f) ContactShadow.AddStatic(g, key == "tree" || key == "pine" ? 0.36f : 0.85f);
             return g;
         }
