@@ -214,7 +214,7 @@ namespace Lingmu.Player
             springV += (push - previousPush) * 3.0f; previousPush = push;
             float h = Mathf.Min(dt, .05f) * .5f;
             for (int i = 0; i < 2; i++) { springV += (-150 * spring - 14 * springV) * h; spring += springV * h; }
-            if (!dust) dust = FootDust.Add(transform);
+            if (!dust) { dust = FootDust.Add(transform); FootSteps.Add(this); }
             dust.Set(walk * groundSpeed > 2 && actionUntil < 0);
             if (!model) return;
             bob += dt * 11 * walk;

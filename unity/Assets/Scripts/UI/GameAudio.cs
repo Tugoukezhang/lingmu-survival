@@ -15,7 +15,7 @@ namespace Lingmu.UI
         static readonly Dictionary<string, AudioClip> cache = new Dictionary<string, AudioClip>();
 
         AudioSource[] music = new AudioSource[2]; int activeMusic;
-        AudioSource amb, sfx;
+        AudioSource amb, sfx, steps;
         readonly AudioSource[] notes = new AudioSource[3]; int nextNote;
         string musicName, ambName;
         float ambGain = 1, musicGain = 1, nextCheck;
@@ -40,6 +40,7 @@ namespace Lingmu.UI
             for (int i = 0; i < 2; i++) { music[i] = gameObject.AddComponent<AudioSource>(); music[i].loop = true; music[i].playOnAwake = false; }
             amb = gameObject.AddComponent<AudioSource>(); amb.loop = true; amb.playOnAwake = false;
             sfx = gameObject.AddComponent<AudioSource>(); sfx.playOnAwake = false;
+            steps = gameObject.AddComponent<AudioSource>(); steps.playOnAwake = false;
             for (int i = 0; i < notes.Length; i++) { notes[i] = gameObject.AddComponent<AudioSource>(); notes[i].playOnAwake = false; }
             // the generated scenes have no AudioListener; all our sounds are 2D, so one on this object is enough
             if (!FindAnyObjectByType<AudioListener>()) gameObject.AddComponent<AudioListener>();
@@ -84,6 +85,22 @@ namespace Lingmu.UI
             var g = I; var s = g.notes[g.nextNote]; g.nextNote = (g.nextNote + 1) % g.notes.Length;
             s.pitch = Scale[pickStep];
             s.PlayOneShot(c, .75f * Prefs.Sfx);
+        }
+
+        // 12-05 P14: a footstep on "grass", "dirt", "wood" or "stone": three takes per ground, never the same twice in a
+        // row. Steps have a source of their own, so their pitch wobble never bends another sound that is still ringing.
+        public const float StepVolume = .45f;   // 建议：脚步比其他音效轻
+        static int lastTake = -1;
+        public static void Step(string ground)
+        {
+            if (!Application.isPlaying || string.IsNullOrEmpty(ground)) return;
+            int take = lastTake < 0 ? Random.Range(0, 3) : (lastTake + Random.Range(1, 3)) % 3;
+            var c = Clip("Sfx/step_" + ground + "_" + (take + 1));
+            if (!c) return;
+            lastTake = take;
+            var s = I.steps;
+            s.pitch = 1 + Random.Range(-.05f, .05f);
+            s.PlayOneShot(c, StepVolume * Prefs.Sfx);
         }
 
         public static void Refresh() { if (inst) inst.ApplyVolumes(); }

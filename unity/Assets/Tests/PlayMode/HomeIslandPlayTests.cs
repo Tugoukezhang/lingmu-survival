@@ -97,6 +97,66 @@ public class HomeIslandPlayTests
     static void Click(string label) { var b = Object.FindObjectsByType<Button>(FindObjectsSortMode.None).FirstOrDefault(x => x.name == "button " + label && x.isActiveAndEnabled); Assert.IsNotNull(b, "按钮 " + label); b.onClick.Invoke(); }
     static void Stand(Vector3 at) { var p = GameSession.I.player; p.position = new Vector3(at.x, p.position.y, at.z); }
 
+    // 12-05 P14: footsteps keep time with the hero's feet and sound like the ground under them
+    [UnityTest] public IEnumerator P14_FootstepsFollowTheGround()
+    {
+        foreach (var g in new[] { "grass", "dirt", "wood", "stone" })
+            for (int t = 1; t <= 3; t++)
+            {
+                var clip = Resources.Load<AudioClip>($"Audio/Sfx/step_{g}_{t}");
+                Assert.IsNotNull(clip, $"脚步声 {g} {t}");
+                var data = new float[clip.samples * clip.channels]; clip.GetData(data, 0);
+                float peak = 0; foreach (var v in data) peak = Mathf.Max(peak, Mathf.Abs(v));
+                if (t == 1) Debug.Log($"[P14] step_{g} {clip.length:0.00}s peak {peak:0.00}");
+            }
+        GameSession.UseState(SaveRules.NewGameState(starter: "fox")); yield return Load("HomeIsland");
+        var home = (HomeArea)GameSession.I.Area; var L = home.Layout;
+        Assert.AreEqual("dirt", home.Ground(HomeIslandLayout.TileToWorld(L.FarmRect.x + L.FarmRect.w / 2f, L.FarmRect.y + L.FarmRect.h / 2f)), "田里是土");
+        Assert.AreEqual("grass", home.Ground(HomeIslandLayout.TileToWorld(L.Meadow.x, L.Meadow.y)), "草甸是草");
+        var pier = HomeIslandLayout.TileToWorld(L.DockTile.x, L.DockTile.y);
+        Assert.AreEqual("wood", home.Ground(pier + new Vector3(-.22f, 0, -.36f)), "码头上是木板");
+        // walking: one step per footfall, on the ground under the hero. Start near the cottage where the stick's
+        // (camera-relative) direction has 5 m of open ground ahead.
+        var wm = Object.FindAnyObjectByType<IslandWalkMap>();
+        var door = HomeIslandLayout.TileToWorld(L.CottageRect.x + L.CottageRect.w / 2f - .5f, L.CottageRect.y + L.CottageRect.h + 3f);
+        var stick = new Vector2(0.6f, -0.8f);
+        var camFwd = Vector3.ProjectOnPlane(Camera.main.transform.forward, Vector3.up).normalized;
+        var walkDir = (camFwd * stick.y + Vector3.Cross(Vector3.up, camFwd) * stick.x).normalized;
+        var start = Enumerable.Range(0, HomeIslandLayout.Cols * HomeIslandLayout.Rows)
+            .Select(k => HomeIslandLayout.TileToWorld(k % HomeIslandLayout.Cols, k / HomeIslandLayout.Cols))
+            .Where(c => Enumerable.Range(0, 21).All(r => Enumerable.Range(-1, 3).All(side =>
+                wm.FootFits(c + walkDir * (r * .25f) + Vector3.Cross(Vector3.up, walkDir) * (side * .4f)))))
+            .OrderBy(c => (c - door).sqrMagnitude).First();
+        var feet = GameSession.I.player.GetComponent<Lingmu.Player.FootSteps>();
+        Assert.IsNotNull(feet, "主角有脚步声");
+        // batch mode never draws a frame, so the hero's animator (culled when unseen) would never move the feet: let it
+        // animate to test steps that follow the feet, then cull it again to test the stride count it falls back on
+        var heroAnim = GameSession.I.player.GetComponentInChildren<Animator>(); var culling = heroAnim.cullingMode;
+        var ui = Object.FindAnyObjectByType<GameUI>(); ui.enabled = false;   // the touch UI would sample the stick away
+        try
+        {
+            foreach (var mode in new[] { AnimatorCullingMode.AlwaysAnimate, culling })
+            {
+                heroAnim.cullingMode = mode; Stand(start); yield return new WaitForSeconds(.3f);
+                int before = feet.Steps;
+                Lingmu.Player.PlayerMover.Stick = stick; yield return new WaitForSeconds(1.5f);
+                Lingmu.Player.PlayerMover.Stick = Vector2.zero;
+                int steps = feet.Steps - before;
+                Debug.Log($"[P14] {mode}: {steps} steps over {(GameSession.I.player.position - start).magnitude:0.0} m in 1.5 s, last on {feet.LastGround}");
+                Assert.That(steps, Is.InRange(3, 12), $"{mode}: 走 1.5 秒大约 5–7 步");
+                Assert.IsTrue(feet.LastGround is "grass" or "dirt", $"家园上走的是草或土路，实际 {feet.LastGround}");
+                yield return new WaitForSeconds(.4f);
+            }
+        }
+        finally { Lingmu.Player.PlayerMover.Stick = Vector2.zero; ui.enabled = true; heroAnim.cullingMode = culling; }
+        int still = feet.Steps; yield return new WaitForSeconds(.6f);
+        Assert.AreEqual(still, feet.Steps, "站着不响");
+        // the town plaza is paved
+        yield return Load("Town");
+        var plaza = HomeIslandLayout.TileToWorld(TownArea.W / 2f + 2f, TownArea.H / 2f);
+        Assert.AreEqual("stone", GameSession.I.Area.Ground(plaza), "小镇广场是石板");
+    }
+
     // P13c: every pet model carries a far LOD1 that rides LOD0's bones. Bake both after the clips have run: the deformed
     // shapes must coincide (catches wrong weights or bind poses). 建议容差：中心差 4%、尺寸差 8% 以内。
     [UnityTest] public IEnumerator P13_PetsCarryFarLod()

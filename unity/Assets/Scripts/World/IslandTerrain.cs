@@ -115,6 +115,11 @@ namespace Lingmu.World
         float ox, oy;
 
         Texture2D ground, splatMap;
+        // 12-05 P14: what the ground is made of, one cell per KindStep x KindStep paint pixels (the splat map itself is
+        // GPU-only): footsteps ask for it. ~100 KB on PC, a quarter on phones.
+        const int KindStep = 4;
+        const byte KindOff = 0, KindGrass = 1, KindDirt = 2, KindStone = 3;
+        byte[] kinds; int kw, kh;
         Mesh top, cliff, water, campDetails;
         Texture2D campPalette;
         Material campMat;
@@ -124,6 +129,16 @@ namespace Lingmu.World
         public int Rows => S?.rows ?? 0;
         public Vector2? Meadow => S?.meadow;
         public Texture2D Ground => ground;
+        /// <summary>"grass", "dirt" (paths, the field, sand), "stone" (the town plaza), or null off the painted ground
+        /// (piers, bridges), for footsteps.</summary>
+        public string GroundAt(Vector3 world)
+        {
+            if (kinds == null) return null;
+            var l = transform.InverseTransformPoint(world);
+            int i = Mathf.FloorToInt(l.x * PixPerTile) / KindStep, j = Mathf.FloorToInt(gh + l.z * PixPerTile) / KindStep;
+            if (i < 0 || j < 0 || i >= kw || j >= kh) return null;
+            return kinds[j * kw + i] switch { KindGrass => "grass", KindDirt => "dirt", KindStone => "stone", _ => null };
+        }
         internal bool UsesGroundZones => wearMap != null;
 
         static Color Ink(int rgb) => new Color(((rgb >> 16) & 255) / 255f, ((rgb >> 8) & 255) / 255f, (rgb & 255) / 255f);
@@ -694,6 +709,7 @@ namespace Lingmu.World
         {
             gw = S.cols * PixPerTile; gh = S.rows * PixPerTile;
             var px = new Color32[gw * gh]; var splatPx = new Color32[px.Length];
+            kw = (gw + KindStep - 1) / KindStep; kh = (gh + KindStep - 1) / KindStep; kinds = new byte[kw * kh];
             grassMap = new byte[px.Length]; vergeMap = new byte[px.Length];
             var roads = new List<Segment>[S.cols * S.rows]; var stones = new List<Slab>[roads.Length];
             PreparePaths(roads, stones);
@@ -829,6 +845,9 @@ namespace Lingmu.World
                     }
                     c.a = alpha; px[k] = c;
                     splatPx[k] = new Color(Mathf.Clamp01(rPath), Mathf.Clamp01(gSlot), Mathf.Clamp01(bSandWater), Mathf.Clamp01(meadowW));
+                    if (i % KindStep == 0 && j % KindStep == 0)
+                        kinds[j / KindStep * kw + i / KindStep] = gSlot > .5f ? (town ? KindStone : KindDirt)
+                            : rPath > .5f || bSandWater > .2f ? KindDirt : KindGrass;
                     grassMap[k] = (byte)(255 * Mathf.Clamp01(g) * Fade(.80f, .98f, alpha));
                     vergeMap[k] = (byte)(255 * Mathf.Clamp01(verge));
                 }

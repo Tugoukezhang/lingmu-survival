@@ -38,6 +38,19 @@ namespace Lingmu.Game
         public virtual void OnDayEnded() { }
         public virtual void OnBattleEnded(string wildId, string result) { }
         public virtual IEnumerable<Spot> MapSpots() => Array.Empty<Spot>();
+        // 12-05 P14: what the ground under p is made of, for footsteps: the island's painted ground, and wood wherever one
+        // can stand off it (piers, bridges) or indoors.
+        Lingmu.World.IslandTerrain groundMap; bool groundLooked;
+        public virtual string Ground(Vector3 p)
+        {
+            if (!groundLooked)
+            {
+                groundLooked = true;   // scenes overlap for a moment while travelling: only this area's own island counts
+                foreach (var t in FindObjectsByType<Lingmu.World.IslandTerrain>(FindObjectsSortMode.None))
+                    if (t.gameObject.scene == gameObject.scene) groundMap = t;
+            }
+            return (groundMap ? groundMap.GroundAt(p) : null) ?? "wood";
+        }
         public virtual Vector3? FindPlace(string place, Vector3 from)
         {
             int c = place.IndexOf(':');

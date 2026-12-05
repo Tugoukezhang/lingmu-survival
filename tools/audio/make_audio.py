@@ -532,6 +532,54 @@ def sfx_all():
         x = fade(x, 0.0, 0.08)
         write('Sfx', k, normalize(x, -3 if k not in ('click', 'open', 'close') else -6))
     if not only or 'chime' in only: write('Sfx', 'chime', wind_chime())
+    if not only or 'steps' in only: footsteps_all()
+
+# ---------------------------------------------------------------- footsteps (12-05, P14)
+# Soft cozy steps, heel then toe, three takes per surface so a walk never repeats the same sound twice in a row. Most of
+# the energy sits at 0.5-6 kHz: phone speakers drop everything under ~400 Hz, where a footstep's thump normally lives.
+# Their own seeded generator, so the older effects above render exactly as before. "sfx:steps" writes only these.
+def footstep(surface, take):
+    g = np.random.default_rng(1205 + 17 * take + {'grass': 0, 'dirt': 100, 'wood': 200, 'stone': 300}[surface])
+    nz = lambda n: g.standard_normal(n)
+    tune = 1 + 0.06 * (take - 1)                      # 建议：三个版本音高差 ±6%
+    def heel(scale):
+        if surface == 'grass':   # blades brushed and pressed: an airy crunch with a few crackles, a soft low pad
+            n = int(0.11 * SR); k = np.arange(n) / SR
+            brush = bandpass(nz(n), 1100 * tune, 6500) * np.exp(-k / 0.035) * (1 - np.exp(-k / 0.004))
+            crack = np.zeros(n)
+            for at in g.uniform(0.005, 0.06, 5): crack[int(at * SR)] += g.uniform(0.4, 1.0)
+            crack = highpass(lfilter([1], [1, -0.6], crack), 2500) * 0.5
+            pad = np.sin(2 * np.pi * 95 * tune * k) * np.exp(-k / 0.02) * 0.2
+            return (brush * 0.8 + crack + pad) * scale
+        if surface == 'dirt':    # packed soil: a dull short scuff and fine grit
+            n = int(0.09 * SR); k = np.arange(n) / SR
+            scuff = bandpass(nz(n), 450 * tune, 3200) * np.exp(-k / 0.022) * (1 - np.exp(-k / 0.003))
+            grit = np.zeros(n)
+            for at in g.uniform(0.003, 0.05, 9): grit[int(at * SR)] += g.uniform(0.2, 0.7)
+            grit = bandpass(grit, 2000, 6000) * 0.6
+            pad = np.sin(2 * np.pi * 80 * tune * k) * np.exp(-k / 0.018) * 0.25
+            return (scuff + grit + pad) * scale
+        if surface == 'wood':    # boards: a warm hollow knock (a few board modes) with a tiny click on contact
+            n = int(0.16 * SR); k = np.arange(n) / SR
+            knock = sum(a * np.sin(2 * np.pi * f * tune * k + g.uniform(0, 6)) * np.exp(-k / d)
+                        for f, a, d in ((210, 0.45, 0.035), (520, 0.8, 0.03), (980, 0.65, 0.02), (1650, 0.4, 0.012)))
+            click = highpass(nz(n), 2500) * np.exp(-k / 0.0025) * 0.35
+            return (knock * (1 - np.exp(-k / 0.0015)) + click) * scale
+        # stone: paving, a firm tap and a short gritty scrape
+        n = int(0.1 * SR); k = np.arange(n) / SR
+        tap = bandpass(nz(n), 1100 * tune, 6000) * np.exp(-k / 0.007)
+        body = np.sin(2 * np.pi * 180 * tune * k) * np.exp(-k / 0.014) * 0.25
+        scrape = bandpass(nz(n), 3000, 9000) * np.exp(-((k - 0.03) / 0.015) ** 2) * 0.18
+        return (tap * 0.7 + body + scrape) * scale
+    step = np.zeros(int(0.24 * SR))
+    place(step, heel(1.0), 0)
+    place(step, heel(0.45), int(g.uniform(0.045, 0.06) * SR))   # the toe, lighter
+    room = reverb(np.concatenate([step, np.zeros(int(0.08 * SR))]), 0.05 if surface != 'wood' else 0.09, 0.35).mean(axis=1)
+    return normalize(fade(room, 0.0005, 0.05), -10)  # 建议：比其他音效低 7 dB，走路时一直在响
+
+def footsteps_all():
+    for surface in ('grass', 'dirt', 'wood', 'stone'):
+        for take in (1, 2, 3): write('Sfx', f'step_{surface}_{take}', footstep(surface, take))
 
 def sfx_feel(S):
     # 11-29 (docs/28 #7, Luma Island study): layered work sounds and the pickup note. Kept after the older sounds so

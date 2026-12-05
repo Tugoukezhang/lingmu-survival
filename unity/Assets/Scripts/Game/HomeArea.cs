@@ -336,6 +336,13 @@ namespace Lingmu.Game
             return best ?? NearestPet(p);
         }
 
+        // 12-05 P14: the pier is planks from its centre out to sea (the painted ground runs under its first boards)
+        public override string Ground(Vector3 p)
+        {
+            if (Layout != null && IslandWalkMap.TileAt(p).x == Layout.DockTile.x && pierCentre.z - p.z >= -.1f) return "wood";
+            return base.Ground(p);
+        }
+
         (Spot fish, bool plank, float distance) PierRange(Vector3 p)
         {
             p.y = 0;
