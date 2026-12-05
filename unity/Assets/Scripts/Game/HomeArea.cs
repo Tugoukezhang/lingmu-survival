@@ -723,14 +723,15 @@ namespace Lingmu.Game
                 rain = PropFx.Emitter(camera.transform, "dot", 0);
                 rain.transform.localPosition = new Vector3(0, 2, 6);
                 var main = rain.main; main.maxParticles = 110; main.startLifetime = .8f; main.startSpeed = 0;
-                main.startSize = .064f; main.startColor = new Color(.84f, .92f, 1, .45f);
+                // 12-05 (R6 review: near streaks too long and strong): thinner, fainter, shorter
+                main.startSize = .05f; main.startColor = new Color(.84f, .92f, 1, .30f);   // 建议
                 var size = rain.sizeOverLifetime; size.enabled = false;
                 var shape = rain.shape; shape.enabled = true; shape.shapeType = ParticleSystemShapeType.Box; shape.scale = new Vector3(10, 3, 6);
                 var velocity = rain.velocityOverLifetime; velocity.enabled = true; velocity.space = ParticleSystemSimulationSpace.World;
                 velocity.x = .6f; velocity.y = -9f;
                 var emission = rain.emission; emission.enabled = true; emission.rateOverTime = 110;
                 var drops = rain.GetComponent<ParticleSystemRenderer>(); drops.renderMode = ParticleSystemRenderMode.Stretch;
-                drops.lengthScale = 8f; drops.velocityScale = .025f;
+                drops.lengthScale = 5.5f; drops.velocityScale = .025f;   // 建议
                 AddSplashes(rain.transform);
             }
             if (rain && rain.gameObject.activeSelf != raining)

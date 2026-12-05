@@ -441,8 +441,10 @@ namespace Lingmu.Game
             RenderSettings.fogColor = horizon;
             if (sun)
             {
-                sun.color = Blend(a.sun, b.sun);
-                sun.intensity = Mathf.Lerp(a.intensity, b.intensity, t) * (1 - .29f * wetness);
+                // 12-05 (R6): rain dims the light by about a quarter and cools it. Through the colour, not the intensity:
+                // the gouache ground and toon shading normalise the sun's strength away and only read its colour.
+                sun.color = Blend(a.sun, b.sun) * Color.Lerp(Color.white, new Color(.70f, .76f, .86f), wetness);   // 建议
+                sun.intensity = Mathf.Lerp(a.intensity, b.intensity, t);
                 sun.transform.rotation = Quaternion.Euler(Mathf.Lerp(a.pitch, b.pitch, t), Mathf.LerpAngle(a.yaw, b.yaw, t), 0);
             }
             // Backdrop owns a second sky instance after Start. Write the one the camera actually draws.
