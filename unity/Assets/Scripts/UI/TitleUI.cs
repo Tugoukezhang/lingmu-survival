@@ -216,7 +216,7 @@ namespace Lingmu.UI
             var well = SubPanel(c, "well", Color.Lerp(ElementColor(sp.element), Color.white, .79f)).TopL(45, 78, 352, 438);
             StarterArt(well, picked, 320, true);
             Label(c, $"{sp.name}成为了你的伙伴！", 44, WoodDark, true, TextAlignmentOptions.Left).TopL(444, 59, 720, 74);
-            Label(c, "飞艇把你们送到了云海上的一座小浮岛。\n从今天起，这里就是你们的家。\n\n坐飞艇去远方的岛屿探险，\n天黑前记得回家。", 34,
+            Label(c, "飞艇把你们送到了云海上的一座小浮岛。\n从今天起，这里就是你们的家。\n\n坐飞艇去远方的岛屿探险，\n带上帐篷和木材，也能在岛上过夜。", 34,
                 Ink, false, TextAlignmentOptions.TopLeft).TopL(444, 154, 720, 300);
             Button(c, "开始冒险", Yellow, WoodDark, 36, StartNew).LowL(444, 49, 350, 88);
         }

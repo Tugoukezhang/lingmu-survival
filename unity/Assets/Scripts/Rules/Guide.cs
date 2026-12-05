@@ -66,10 +66,12 @@ namespace Lingmu.Rules
         public static bool Done(GameState s) => State(s).step >= Goals.Length;
         public static void SetOff(GameState s, bool off) => State(s).off = off;
 
+        // 建议：采用「起雾了 · 营火边更安心」。备选「夜雾渐起 · 火光正暖」「雾落岛上 · 营火伴你」。
+        public const string FogTip = "起雾了 · 营火边更安心";
         public class Tip { public string id, text; public Func<GameState, bool> when; }
         public static readonly Tip[] Tips =
         {
-            new Tip { id = "night", when = s => s.player.area == "expedition" && (s.clock >= 20 * 60 || s.clock < 6 * 60), text = "起雾了！脚下出现红圈快走开，站在火光里最安全" },
+            new Tip { id = "night", when = s => s.player.area == "expedition" && (s.clock >= 20 * 60 || s.clock < 6 * 60), text = FogTip },
             new Tip { id = "hungry", when = s => s.player.hunger <= 30, text = "肚子饿了：打开背包，点食物再点「使用」就能吃。" },
             new Tip { id = "lowhp", when = s => s.player.area == "expedition" && s.player.hp <= 40, text = "生命不多了：吃烤鱼、蔬菜汤回血，倒下会掉背包物品" },
         };

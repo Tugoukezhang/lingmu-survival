@@ -16,13 +16,28 @@ namespace Lingmu.Game
         ExpeditionArea area;
         Vector3 home, target, restSite, basePos, baseScale;
         Quaternion baseRot;
-        Blink blink; Animator anim; new WorldTag tag;
+        Blink blink; Animator anim;
+        ExpeditionRing noticeRing;
+        public const float TagRange = 4.5f, RingRange = 8f; // 建议：名牌和地圈的可见距离（米）
+        public string DisplayName { get; private set; }
+        public string StateMark { get; private set; }
+        public float Suspicion { get; private set; }
+        public bool Alarmed { get; private set; }
         string fidget;
+        bool landingPose;
         int minutesOffset;
         bool restingRoute, speedParam;
         float modelHeight = .65f;
         float MoveSpeed => (mode == "flee" ? 120 : mode == "charge" ? 95 : 36) / GameSession.PxPerMeter;
         float modeUntil, wanderAt, phase, forageAt, rouseUntil, seekUntil, tilt, curl;
+
+        public bool TryLandingIdle()
+        {
+            if (fidget is "eat" or "sleep") return true;
+            // A resting actor can nibble in place without changing its route, sleep modifier, detection or RNG.
+            landingPose = mode == "calm" && (target - transform.position).sqrMagnitude <= .0039f && PetClips.Play(anim, "eat", .23f);
+            return landingPose;
+        }
 
         public void Init(ExpeditionArea a, string wildId, string sp, int lv, Vector3 at)
         {
@@ -39,7 +54,10 @@ namespace Lingmu.Game
                 foreach (var p in anim.parameters) if (p.name == "Speed" && p.type == AnimatorControllerParameterType.Float) speedParam = true;
             }
             SolidBody.Add(gameObject, h * .45f);
-            tag = WorldTag.Create(transform, $"Lv.{lv}", h + .32f, ElementColor(GameData.Species(sp).element));
+            DisplayName = GameData.Species(sp).name;
+            WorldTag.ForWild(this, h + .32f);
+            noticeRing = ExpeditionRing.Create(transform, "notice ring", at + Vector3.up * ExpeditionRing.GroundLift,
+                (float)Stealth.Radius / GameSession.PxPerMeter, false);
             cooldown = Time.time + 3; phase = Random.value * 6;
             int hash = 0; foreach (char ch in wildId) hash = (hash * 31 + ch) & 1023;
             minutesOffset = hash % 42;
@@ -51,6 +69,11 @@ namespace Lingmu.Game
             "光" => new Color(.95f, .75f, .2f), "暗" => new Color(.55f, .35f, .7f), _ => new Color(.6f, .55f, .5f)
         };
         static Vector2 Px(Vector3 p) => new Vector2(p.x, -p.z) * GameSession.PxPerMeter;
+        public float GroundDistanceSquared(Vector3 at)
+        {
+            var delta = transform.position - at;
+            return delta.x * delta.x + delta.z * delta.z;
+        }
         public (float dist, float angle, string stealth) StealthTo(Vector3 player)
         {
             var d = Px(player) - Px(transform.position);
@@ -60,7 +83,8 @@ namespace Lingmu.Game
 
         void EndFidget()
         {
-            if (fidget == null) return;
+            if (fidget == null && !landingPose) return;
+            landingPose = false;
             if (blink) blink.Hold = false;
             if (anim && anim.runtimeAnimatorController && anim.HasState(0, Animator.StringToHash("Move")))
                 anim.CrossFadeInFixedTime("Move", .22f, 0);
@@ -139,7 +163,8 @@ namespace Lingmu.Game
         void Update()
         {
             var g = GameSession.I;
-            if (!g || !area || !g.player || g.Battle != null) return;
+            if (!g || !area || !g.player) return;
+            if (g.Battle != null) { noticeRing.Show(0); return; }
             float dt = Mathf.Min(Time.deltaTime, .05f);
             var p = g.player.position; var look = StealthTo(p);
             bool paused = g.Clock.Paused;
@@ -200,13 +225,13 @@ namespace Lingmu.Game
             curl = Mathf.Lerp(curl, nap ? 1 : 0, 1 - Mathf.Exp(-5 * dt));
             tilt = Mathf.Lerp(tilt, suspicious ? 8 + 3 * Mathf.Sin(phase) : curl * 6, 1 - Mathf.Exp(-7 * dt));
             model.localScale = Vector3.Scale(baseScale, new Vector3(1, 1 + curl * (-.095f + .021f * Mathf.Sin(phase)), 1));
-            model.localRotation = Quaternion.Euler(curl * 9 + (fidget == "eat" ? 4 + 4 * Mathf.Sin(phase * 2) : 0), 0, tilt) * baseRot;
+            model.localRotation = Quaternion.Euler(curl * 9 + (fidget == "eat" || landingPose ? 4 + 4 * Mathf.Sin(phase * 2) : 0), 0, tilt) * baseRot;
             model.localPosition = basePos + Vector3.up * (anim ? 0 : Mathf.Abs(Mathf.Sin(phase)) * (moving ? .077f : .013f));
-            tag.SetMeter(meter > .02f && meter < 1 ? meter : 0, meter >= Stealth.Look);
-            if (mode != "calm") tag.SetAlert(true);
-            else if (nap) tag.SetMood("zZ", new Color(.79f, .86f, 1));
-            else if (meter > .04f && meter < 1 && look.dist <= Stealth.Radius) tag.SetMood("?", PropFx.Gold);
-            else tag.SetMood(null, Color.white);
+            // 12-05 review: "?" from the first hint of suspicion (as before P10), the meter feeds the label's bar.
+            StateMark = mode != "calm" ? "!" : nap ? "zzz" : meter > .04f && meter < 1 && look.dist <= Stealth.Radius ? "?" : null;
+            Suspicion = meter > .02f && meter < 1 ? meter : 0; Alarmed = meter >= Stealth.Look;
+            float metres = Mathf.Sqrt(GroundDistanceSquared(p));
+            noticeRing.Show(1 - Mathf.InverseLerp(TagRange, RingRange, metres));
 
             if (!paused && Time.time > cooldown && look.dist < 34)
             {
@@ -218,6 +243,13 @@ namespace Lingmu.Game
 
     public class WorldTag : MonoBehaviour
     {
+        // Wild labels exist only in the screen overlay. Their world anchor has no native renderer to leak through scenery.
+        public WildPet Wild { get; private set; }
+        public static void ForWild(WildPet pet, float height)
+        {
+            var anchor = PropFx.Child(pet.transform, "tag", Vector3.up * height).gameObject.AddComponent<WorldTag>();
+            anchor.Wild = pet;
+        }
         TextMeshPro text, mark;
         Transform bar, barFill;
         Renderer fill;
@@ -285,6 +317,7 @@ namespace Lingmu.Game
         }
         void LateUpdate()
         {
+            if (Wild) return;
             var cam = Camera.main;
             if (cam)
             {

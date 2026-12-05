@@ -65,7 +65,7 @@ namespace Lingmu.UI
             if (lastPlayed.TryGetValue(name, out var t) && now - t < 0.05f) return;   // the same sound twice in one frame
             lastPlayed[name] = now;
             var s = I.sfx;
-            s.pitch = 1 + Random.Range(-pitchJitter, pitchJitter);
+            s.pitch = pitchJitter == 0 ? 1 : 1 + Random.Range(-pitchJitter, pitchJitter);
             s.PlayOneShot(c, volume * Prefs.Sfx);
         }
 

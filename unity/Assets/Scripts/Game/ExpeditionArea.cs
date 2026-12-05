@@ -31,6 +31,14 @@ namespace Lingmu.Game
         Light playerLight;
         bool wading;
         int coveredFrame = -1; bool covered;
+        const float ChartRadius = 6f, ChimeInterval = 2f; // 建议：沿足迹清开 6 米，一次行走最多每 2 秒叮一次
+        float[] chartFade;
+        Vector2 lastChartPosition;
+        bool hasChartPosition;
+        float nextChime;
+        public int ChartRevision { get; private set; }
+        bool showLandingWildlife;
+        Camera landingCamera;
 
         void Awake()
         {
@@ -41,6 +49,12 @@ namespace Lingmu.Game
             chestPlacements = original.chests.ToArray(); // geometry only; never put a used chest back into Island.chests
             Island = IslandGen.ApplyChanges(original, ex.changes);
             var isl = Island;
+            int cells = isl.cols * isl.rows, bytes = (cells + 7) / 8;
+            int trip = s.flags.trips ?? 0;
+            showLandingWildlife = s.player.x == null && s.player.y == null;
+            if (ex.chartedTrip != trip || ex.chartedCells?.Length != bytes)
+            { ex.chartedCells = new byte[bytes]; ex.chartedTrip = trip; }
+            chartFade = new float[cells];
             var shape = new IslandShape { cols = isl.cols, rows = isl.rows, seed = isl.seed,
                 land = (x, y) => In(x, y) && isl.walk[y][x], water = (x, y) => In(x, y) && isl.water[y][x] };
             var landing = new Vector2(isl.landing.tx + .5f, isl.landing.ty + .5f);
@@ -56,9 +70,9 @@ namespace Lingmu.Game
             BuildProps(); RefreshBlocking();
             var grass = ground.AddComponent<GrassField>(); grass.seed = isl.seed; grass.flowersPerTile = .12f;
             mover = FindAnyObjectByType<Player.PlayerMover>(); if (mover) mover.map = walk;
-            Session.Changed += RefreshWickSpace;
+            Session.Changed += InventoryChanged;
         }
-        void OnDestroy() { if (Session) Session.Changed -= RefreshWickSpace; }
+        void OnDestroy() { if (Session) Session.Changed -= InventoryChanged; }
         bool In(int x, int y) => x >= 0 && y >= 0 && x < Island.cols && y < Island.rows;
         static Vector3 W(float x, float y) => HomeIslandLayout.TileToWorld(x, y);
         static int Hash(string id, int seed)
@@ -258,16 +272,29 @@ namespace Lingmu.Game
         };
         string previewType, previewLabel;
         Dictionary<string, int> previewGains;
-        public override IEnumerable<Spot> MapSpots()
+        Spot netPreview;
+        WildPet thrownAt;
+        public WildPet AimedPet => mover && mover.Acting && mover.HeldTool == "tool_net" ? thrownAt : null;
+        string previewNet, previewStealth; int previewRate;
+        string netInBag; bool netDirty = true;
+        public override IEnumerable<Spot> MapSpots() => IslandSpots(false);
+        public IEnumerable<Spot> ChartSpots()
+        {
+            int sense = Explore.TreasureSense(S);
+            foreach (var spot in IslandSpots(true))
+                if (IsCharted(spot.pos) || SensesMark(sense, spot.kind)) yield return spot;
+        }
+        public static bool SensesMark(int sense, string kind) => kind == "chest" && sense >= 1 || kind == "crystal" && sense >= 2;
+        IEnumerable<Spot> IslandSpots(bool chart)
         {
             yield return new Spot { kind = "airship", pos = W(Island.airship.tx, Island.airship.ty) };
             var lb = S.expedition.lostBag;
             if (lb != null) yield return new Spot { kind = "lostbag", pos = new Vector3((float)lb.x / 48, 0, -(float)lb.y / 48) };
             foreach (var f in Camp.Fires(S)) yield return new Spot { kind = "fire", pos = W(f.tx, f.ty) };
             int sense = Explore.TreasureSense(S);
-            if (sense >= 1) foreach (var c in Island.chests) yield return new Spot { kind = "chest", pos = W(c.tx, c.ty) };
+            if (chart || sense >= 1) foreach (var c in Island.chests) yield return new Spot { kind = "chest", pos = W(c.tx, c.ty) };
             // Audit #22: use remaining resources so collected rare crystals disappear from the map.
-            if (sense >= 2) foreach (var r in Island.resources)
+            if (chart || sense >= 2) foreach (var r in Island.resources)
                 if (r.rare) yield return new Spot { kind = "crystal", pos = W(r.tx, r.ty) };
             foreach (var t in Island.thorns) yield return new Spot { kind = "thorn", pos = W(t.tx, t.ty) };
         }
@@ -275,7 +302,7 @@ namespace Lingmu.Game
         public override Spot CurrentSpot(Vector3 p)
         {
             foreach (var (_, go) in monsters) if (go && D(go.transform.position, p) < DispelRange)
-                return new Spot { kind = "dispel", verb = "驱散", label = "雾怪 · 挥几下打散它", pos = go.transform.position, data = go };
+                return new Spot { kind = "dispel", verb = "驱散", label = "雾怪 · 雾中来客", pos = go.transform.position, data = go };
             // Audit #24: compare positions first; only the winning prompt needs an object and formatted text.
             string kind = null; object target = null; Vector3 pos = default; float bd = InteractRange;
             void Consider(string candidate, Vector3 at, object data = null, float bias = 0)
@@ -327,10 +354,17 @@ namespace Lingmu.Game
                 }
                 if (near)
                 {
-                    var look = near.StealthTo(p); var net = Stealth.PickNet(S.inventory); string name = GameData.Species(near.species).name;
-                    string label = net == null ? $"{name} Lv.{near.level} · 没有捕宠网了" :
-                        $"{name} Lv.{near.level} · {Stealth.StealthNames[look.stealth]} · 成功率 {Mathf.RoundToInt((float)Rules.Battle.FieldRate(S, near.species, net, look.stealth) * 100)}%";
-                    return new Spot { kind = "throw", verb = "扔网", label = label, data = near, pos = near.transform.position };
+                    if (netDirty) { netInBag = Stealth.PickNet(S.inventory); netDirty = false; }
+                    var look = near.StealthTo(p); var net = netInBag;
+                    int rate = net == null ? 0 : Mathf.RoundToInt((float)Rules.Battle.FieldRate(S, near.species, net, look.stealth) * 100);
+                    if (netPreview?.data as WildPet != near || previewNet != net || previewStealth != look.stealth || previewRate != rate)
+                    {
+                        netPreview = new Spot { kind = "throw", verb = "扔网", data = near };
+                        previewNet = net; previewStealth = look.stealth; previewRate = rate;
+                        netPreview.label = net == null ? $"{near.DisplayName} · 在工作台编一张捕宠网" :
+                            $"{near.DisplayName} · Lv.{near.level} · {Stealth.StealthNames[look.stealth]} · 成功率 {rate}%";
+                    }
+                    netPreview.pos = near.transform.position; return netPreview;
                 }
             }
             if (res == null) return shore;
@@ -510,7 +544,11 @@ namespace Lingmu.Game
             var r = Rules.Battle.FieldCatch(S, inst, net, look.stealth, Random.value, w.id);
             if (!r.ok) return;
             var m = Player.GetComponent<Player.PlayerMover>();
-            if (m) { m.FaceTowards(w.transform.position); m.PlayAction("net_throw", 0, 1.5f, r.caught ? "cheer" : null, .3f, 1.8f, "tool_net"); }
+            if (m)
+            {
+                m.FaceTowards(w.transform.position);
+                thrownAt = m.PlayAction("net_throw", 0, 1.5f, r.caught ? "cheer" : null, .3f, 1.8f, "tool_net") ? w : null;
+            }
             string name = GameData.Species(w.species).name;
             if (r.caught)
             {
@@ -553,7 +591,7 @@ namespace Lingmu.Game
         public void AddWood(string fireId)
         {
             var r = Camp.AddWood(S, fireId);
-            if (!r.ok) { Session.Say("背包里没有木材了"); return; }
+            if (!r.ok) { Session.Say("到树林采一根木材，就能给营火添柴"); return; }
             var f = Camp.Fires(S).Find(x => x.id == fireId); int wood = Camp.WoodToDawn(S, f);
             Session.Say($"添了一根柴：还能烧 {r.left / 60} 小时 {r.left % 60} 分" + (wood > 0 ? $"，撑到天亮还差 {wood} 根柴" : "，够烧到天亮了"));
             Session.Save(); Session.AfterAction();
@@ -561,7 +599,7 @@ namespace Lingmu.Game
         public void CampSleep(string fireId)
         {
             var r = Camp.CanCampSleep(S, fireId);
-            if (!r.ok) { Session.Say(r.reason == "no-tent" ? "要有帐篷才能在野外睡觉" : $"火撑不到天亮，还差 {r.wood} 根柴"); return; }
+            if (!r.ok) { Session.Say(r.reason == "no-tent" ? "在家园工作台做一顶帐篷" : $"往营火再添 {r.wood} 根木材"); return; }
             Guide.Bump(S, "campSleeps"); Session.EndDay(true);
         }
         void RefreshLostBag()
@@ -572,12 +610,21 @@ namespace Lingmu.Game
         }
 
         readonly List<(Night.Monster m, GameObject go)> monsters = new List<(Night.Monster, GameObject)>();
-        readonly List<(Vector3 at, float landAt, GameObject go)> warnings = new List<(Vector3, float, GameObject)>();
+        readonly List<(Vector3 at, float landAt, ExpeditionRing ring)> warnings = new List<(Vector3, float, ExpeditionRing)>(Night.MonsterMax);
+        readonly Stack<ExpeditionRing> spareRings = new Stack<ExpeditionRing>(Night.MonsterMax);
         readonly List<(GameObject view, int tile)> wicks = new List<(GameObject, int)>();
         bool wickBagFull;
         int? lastSpawn; int wicksNight = -1;
         bool dispelPending; int dispelled;
         float nightMs;
+
+        ExpeditionRing MistAt(Vector3 at)
+        {
+            if (spareRings.Count == 0) return Placeholder.Warning(transform, at, (float)Night.WarnRadius / GameSession.PxPerMeter).GetComponent<ExpeditionRing>();
+            var ring = spareRings.Pop(); ring.transform.position = at;
+            ring.Show(1); ring.gameObject.SetActive(true); return ring;
+        }
+        void RetireMist(ExpeditionRing ring) { ring.gameObject.SetActive(false); spareRings.Push(ring); }
 
         void Dispel(GameObject go)
         {
@@ -605,7 +652,7 @@ namespace Lingmu.Game
             {
                 var loot = Night.DispelReward(S, ++dispelled);
                 string got = loot.item != null ? $"{GameData.Item(loot.item).name} +1" : $"四叶草 +{loot.clover}";
-                FloatText.Show(at + Vector3.up * .7f, "驱散！" + got, PropFx.Gold, 3.8f); Impact.Puff(at, "crystal", .6f);
+                FloatText.Show(at + Vector3.up * .7f, "雾散了 · " + got, PropFx.Gold, 3.8f); Impact.Puff(at, "crystal", .6f);
                 UI.GameAudio.Play("sparkle"); monsters.RemoveAt(i); Destroy(go); Session.Say($"雾怪散开了，留下了{got}"); yield break;
             }
             FloatText.Show(at + Vector3.up * .7f, $"驱散 {Night.MonsterHp - m.hp}/{Night.MonsterHp}", PropFx.Gold, 2.8f);
@@ -616,6 +663,92 @@ namespace Lingmu.Game
         {
             var fs = Camp.Burning(S).Select(f => ((double)Px(W(f.tx, f.ty).x), (double)Px(-W(f.tx, f.ty).z)));
             return Night.Lights(S, Px(Player.position.x), Px(-Player.position.z), fs);
+        }
+
+        public bool IsCharted(Vector3 at)
+        {
+            var tile = IslandWalkMap.TileAt(at);
+            return In(tile.x, tile.y) && ChartBit(tile.y * Island.cols + tile.x);
+        }
+        bool ChartBit(int i) => (S.expedition.chartedCells[i >> 3] & (1 << (i & 7))) != 0;
+
+        bool InLandingView(Vector3 at)
+        {
+            var p = landingCamera.WorldToViewportPoint(at + Vector3.up * .32f);
+            // 建议：距画面边缘留 8%，避免第一眼只见半只。
+            return p.z > landingCamera.nearClipPlane && p.x > .08f && p.x < .92f && p.y > .08f && p.y < .92f;
+        }
+
+        void LandingWildlife()
+        {
+            landingCamera = Camera.main;
+            if (!landingCamera) return;
+            showLandingWildlife = false;
+            var landing = Player.position;
+            var orbit = landingCamera.GetComponent<Player.OrbitCamera>();
+            // 12-05 review: only a real encounter near the landing plays the idle. A scenery-only stand-in could not be met
+            // or caught, could look like the player's own fox and cost a whole pet mesh; spawns are rule-side, so none moves.
+            foreach (var pet in wild)
+                if (pet && pet.GroundDistanceSquared(landing) <= WildPet.RingRange * WildPet.RingRange &&
+                    InLandingView(pet.transform.position) && (!orbit || !orbit.HidesAnchor(pet.transform.position + Vector3.up * .32f)) &&
+                    pet.TryLandingIdle()) return;
+        }
+
+        void LateUpdate()
+        {
+            if (!Session || !Player || Session.Battle != null || Session.Clock.Paused || S.player.area != Id) return;
+            // The orbit camera has framed the actual arrival position after the first scene frame.
+            if (showLandingWildlife && hasChartPosition) LandingWildlife();
+            var p = Player.position;
+            var xy = new Vector2(p.x, -p.z);
+            if (hasChartPosition && xy.Equals(lastChartPosition)) return;
+            bool arrival = !hasChartPosition;
+            // Cover the segment between movement samples, including its ends. A scene restore or a large warp
+            // reveals only the destination, so a discontinuity cannot draw a trail across unseen ground.
+            var from = !arrival && (xy - lastChartPosition).sqrMagnitude <= ChartRadius * ChartRadius ? lastChartPosition : xy;
+            var segment = xy - from;
+            float lengthSq = segment.sqrMagnitude;
+            lastChartPosition = xy; hasChartPosition = true;
+            float tile = HomeIslandLayout.TileSize;
+            int left = Mathf.Max(0, Mathf.FloorToInt((Mathf.Min(from.x, xy.x) - ChartRadius) / tile));
+            int right = Mathf.Min(Island.cols - 1, Mathf.FloorToInt((Mathf.Max(from.x, xy.x) + ChartRadius) / tile));
+            int top = Mathf.Max(0, Mathf.FloorToInt((Mathf.Min(from.y, xy.y) - ChartRadius) / tile));
+            int bottom = Mathf.Min(Island.rows - 1, Mathf.FloorToInt((Mathf.Max(from.y, xy.y) + ChartRadius) / tile));
+            bool changed = false;
+            for (int y = top; y <= bottom; y++)
+                for (int x = left; x <= right; x++)
+                {
+                    int i = y * Island.cols + x;
+                    if (ChartBit(i)) continue;
+                    var delta = new Vector2((x + .5f) * tile, (y + .5f) * tile) - from;
+                    float t = lengthSq > 0 ? Mathf.Clamp01(Vector2.Dot(delta, segment) / lengthSq) : 0;
+                    if ((delta - t * segment).sqrMagnitude > ChartRadius * ChartRadius) continue;
+                    S.expedition.chartedCells[i >> 3] |= (byte)(1 << (i & 7));
+                    chartFade[i] = float.PositiveInfinity; changed = true;
+                }
+            if (!changed) return;
+            ChartRevision++;
+            if (Time.unscaledTime >= nextChime)
+            {
+                UI.GameAudio.Play("chime", .28f, 0); // 建议：28% 音量，固定音高
+                nextChime = Time.unscaledTime + ChimeInterval;
+            }
+        }
+
+        // Show fresh discoveries on the next opening. Reloaded cells are already clear; zooming never restarts a fade.
+        public bool SampleMapClouds(byte[] opacity, float now)
+        {
+            const float duration = .55f; // 建议：云边在 0.55 秒内淡去，开着地图暂停游戏时也能看到
+            bool fading = false;
+            for (int i = 0; i < chartFade.Length; i++)
+            {
+                if (!ChartBit(i)) { opacity[i] = byte.MaxValue; continue; }
+                if (float.IsPositiveInfinity(chartFade[i])) chartFade[i] = now + duration;
+                float left = Mathf.Clamp01((chartFade[i] - now) / duration);
+                opacity[i] = (byte)Mathf.RoundToInt(byte.MaxValue * left);
+                fading |= left > 0;
+            }
+            return fading;
         }
         void Update()
         {
@@ -651,7 +784,7 @@ namespace Lingmu.Game
                 if (at != null)
                 {
                     var m = new Night.Monster { x = at.Value.x, y = at.Value.y, nextAttack = nightMs + 2000 };
-                    monsters.Add((m, Placeholder.FogMonster(transform))); if (monsters.Count == 1) g.Say("雾里有什么东西在靠近……");
+                    monsters.Add((m, Placeholder.FogMonster(transform)));
                 }
             }
             float dt = Mathf.Min(Time.deltaTime, .05f), now = nightMs;
@@ -660,8 +793,8 @@ namespace Lingmu.Game
                 var (m, go) = monsters[i]; var n = Night.MonsterStep(m, px, py, ls, dt, canStand); n.nextAttack = m.nextAttack;
                 if (Night.CanAttack(n, px, py, ls, now))
                 {
-                    n.nextAttack = now + Night.AttackEveryMs; var at = new Vector3(p.x, .03f, p.z);
-                    warnings.Add((at, now + Night.WarnMs, Placeholder.Warning(transform, at, (float)Night.WarnRadius / 48)));
+                    n.nextAttack = now + Night.AttackEveryMs; var at = new Vector3(p.x, ExpeditionRing.GroundLift, p.z);
+                    warnings.Add((at, now + Night.WarnMs, MistAt(at)));
                 }
                 monsters[i] = (n, go);
                 go.transform.position = new Vector3((float)n.x / 48, .9f + Mathf.Sin(Time.time * 3 + i) * .12f, -(float)n.y / 48);
@@ -669,20 +802,21 @@ namespace Lingmu.Game
             }
             for (int i = warnings.Count - 1; i >= 0; i--)
             {
-                var (at, landAt, go) = warnings[i]; Placeholder.SetWarning(go, Mathf.Clamp01(1 - (landAt - now) / Night.WarnMs));
+                var (at, landAt, ring) = warnings[i]; ring.Show(1, Mathf.Clamp01(1 - (landAt - now) / Night.WarnMs));
                 if (now < landAt) continue;
-                Destroy(go); warnings.RemoveAt(i);
+                RetireMist(ring); warnings.RemoveAt(i);
                 if (!Night.WarningHits(Px(at.x), Px(-at.z), Night.WarnRadius, px, py)) continue;
                 var ev = Survival.ApplyDamage(S.player, Night.Damage, "expedition"); g.HeroAction("hit_to_body_01", 0, .9f);
                 FloatText.Show(p + Vector3.up * 1.6f, $"-{Night.Damage}", new Color(1, .42f, .36f)); Lingmu.Player.OrbitCamera.Kick(.07f);
                 var push = new Vector3(p.x - at.x, 0, p.z - at.z); if (push.sqrMagnitude < .01f) push = -Player.forward;
                 var pushed = p + push.normalized * .6f; if (Walkable(pushed)) Player.position = pushed;
-                g.HurtFlash(); g.Say($"被雾怪打中了！生命 −{Night.Damage}"); g.AfterAction();
+                g.HurtFlash(); g.Say($"雾气拂过 · 生命 −{Night.Damage}"); g.AfterAction();
                 if (ev.Contains("faint")) { g.Faint(); return; }
             }
         }
-        void RefreshWickSpace()
+        void InventoryChanged()
         {
+            netDirty = true;
             if (wickBagFull && (S.inventory.Exists(it => it.id == "item_foxwick") || S.inventory.Count < Crafting.BagSlots(S))) wickBagFull = false;
         }
 
@@ -715,7 +849,7 @@ namespace Lingmu.Game
         void Dissolve()
         {
             foreach (var (_, go) in monsters) Destroy(go);
-            foreach (var (_, _, go) in warnings) Destroy(go);
+            foreach (var (_, _, ring) in warnings) RetireMist(ring);
             foreach (var w in wicks) Destroy(w.view);
             wickBagFull = false;
             monsters.Clear(); warnings.Clear(); wicks.Clear();

@@ -99,6 +99,8 @@ namespace Lingmu.Rules
         public IslandChanges changes = new IslandChanges();
         public int? wickDay;
         public List<int> wickTiles; // remaining tile indices on this island for wickDay; absent in old saves
+        public int? chartedTrip; // flags.trips includes return visits to the same island; missing in older saves
+        public byte[] chartedCells; // one bit per map cell, row-major; Json.NET writes byte[] as base64
         public LostBag lostBag;
         public List<Campfire> fires;
         [JsonExtensionData] public IDictionary<string, JToken> extra;

@@ -95,7 +95,7 @@ namespace Lingmu.UI
                 Route(296, "上次的岛", lost > 0 ? $"失物包还在岛上（{lost} 件）\n回去就能捡回来" : "接着探索上次的岛\n采过的地方还没长回来", lost > 0, "回去", Grass, WoodDark, () => session.GoTo("expedition", "last"));
             }
             else Route(0, "新的浮岛", "随机的雾林浮岛\n资源、宝箱、野生宠物都是新的", false, "出发", Yellow, WoodDark, newAct);
-            var tip = Label(b, "天黑前记得回来，或带够木材和帐篷过夜", FsSub, Note); tip.rectTransform.Place(new Vector2(0.5f, 0), new Vector2(0.5f, 0), new Vector2(0, 40), new Vector2(hasLast ? 1000 : 780, 50));
+            var tip = Label(b, "带上木材和帐篷，也可以在岛上过夜", FsSub, Note); tip.rectTransform.Place(new Vector2(0.5f, 0), new Vector2(0.5f, 0), new Vector2(0, 40), new Vector2(hasLast ? 1000 : 780, 50));
         }
 
         // ---------- campfire on an expedition island ----------
@@ -107,21 +107,22 @@ namespace Lingmu.UI
             if (f == null) { Close(); return; }
             var b = NewBox("营火", new Vector2(1160, 590));
             int left = Camp.FireLeft(s, f), wood = Camp.WoodToDawn(s, f), have = Inventory.CountOf(s.inventory, "item_wood");
-            bool tent = Inventory.CountOf(s.inventory, "item_tent") > 0;
             var fire = Art(b, Icon("item_campfire"), new Vector2(0, 1), new Vector2(0, 1), new Vector2(60, -110), new Vector2(230, 230));   // the painted campfire, not the dark action glyph
             if (left > 0) UiMotion.Pulse(fire, 0.04f, 1.3f); else fire.color = new Color(1, 1, 1, 0.45f);
-            Single(Label(b, "点着的营火能挡住雾怪，带上帐篷就能在火边过夜。", FsSub, Ink, false, TextAlignmentOptions.Left)).TopL(306, 116, 814, 48);
-            string fuel = wood == 0 ? "火够烧到清晨 6:00" : $"烧到清晨 6:00 还需添 {wood} 根木材";
-            Label(b, fuel, FsTitle, WoodDark, true, TextAlignmentOptions.Left).TopL(306, 174, 820, 80);
-            Label(b, $"持有木材 {have} 根", FsSub, WoodMid, false, TextAlignmentOptions.Left).TopL(306, 265, 736, 54);
-            string sleepHint = !tent ? "需要帐篷，在家园工作台制作" : wood > 0 ? "添够木材后就能睡" : "帐篷已备好";
-            Label(b, sleepHint, FsMin, Ink).LowR(84, 146, 436, 54);
+            string fuel = wood == 0 ? $"营火够烧到 6:00（持有 {have} 根木材）" : $"撑到 6:00 还需 {wood} 根木材（持有 {have}）";
+            Single(Label(b, fuel, FsBody, WoodDark, true, TextAlignmentOptions.Left)).TopL(306, 116, 814, 80);
+            Label(b, left > 0 ? $"余火还能烧 {left / 60} 小时 {left % 60} 分" : "添一根柴就能重新点火",
+                FsSub, Muted, false, TextAlignmentOptions.Left).TopL(306, 200, 814, 54); // 建议：次行置于 y=200
             var id = f.id;
-            var add = Button(b,  $"添一根柴 · 多烧 {Camp.FirePerWood / 60} 小时", Yellow, WoodDark, FsSub, () => ex.AddWood(id)); ((RectTransform)add.transform).Place(new Vector2(0.5f, 0), new Vector2(1, 0), new Vector2(-14, 40), new Vector2(420, 96));
+            var add = Button(b, $"添一根柴 · 多烧 {Camp.FirePerWood / 60} 小时", Picked, WoodDark, FsSub, () => ex.AddWood(id), Capsule); ((RectTransform)add.transform).Place(new Vector2(0.5f, 0), new Vector2(1, 0), new Vector2(-14, 40), new Vector2(420, 96));
             add.interactable = have > 0;
-            var sleep = Button(b, "在帐篷里睡到天亮", Grass, WoodDark, FsBody, () => { var c = Camp.CanCampSleep(s, id); if (c.ok) { openPanel = null; poppedFor = null; modal.gameObject.SetActive(false); SetHud(true); session.ResumeFor("menu"); if (mover) mover.enabled = true; } ex.CampSleep(id); });
+            var sleep = Button(b, "在帐篷里睡到天亮", Cream, WoodDark, FsBody, () => { var c = Camp.CanCampSleep(s, id); if (c.ok) { openPanel = null; poppedFor = null; modal.gameObject.SetActive(false); SetHud(true); session.ResumeFor("menu"); if (mover) mover.enabled = true; } ex.CampSleep(id); }, Capsule);
             ((RectTransform)sleep.transform).Place(new Vector2(0.5f, 0), new Vector2(0, 0), new Vector2(14, 40), new Vector2(420, 96));
-            sleep.interactable = Camp.CanCampSleep(s, id).ok;
+            var eligibility = Camp.CanCampSleep(s, id); sleep.interactable = eligibility.ok;
+            void Hint(Button button, string text) => Single(Label(button.transform, text, FsMin, Muted))
+                .Dock(.5f, 1, .5f, 0, 0, 0, 420, 54);
+            if (!add.interactable) Hint(add, "到树林采一根木材");
+            if (!sleep.interactable) Hint(sleep, eligibility.reason == "no-tent" ? "在家园工作台做一顶帐篷" : $"往营火再添 {wood} 根木材");
         }
 
         // ---------- daily tasks: three a day, +20 clover each, +30 and a seed packet for all three ----------

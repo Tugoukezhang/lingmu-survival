@@ -22,6 +22,7 @@ namespace Lingmu.UI
             {
                 get
                 {
+                    if (tag.Wild) return tag.Wild.DisplayName;
                     for (int i = words.Length - 1; i >= 0; i--)
                         if (words[i] && words[i].isActiveAndEnabled && words[i].text.Length > 0) return words[i].text;
                     return null;
@@ -116,6 +117,7 @@ namespace Lingmu.UI
             {
                 actor = new ActorTag { tag = tag }; actorTags.Add(actor);
             }
+            if (tag.Wild) return;
             if (actor.words == null || changed && System.Array.IndexOf(actor.words, changed) < 0)
                 actor.words = tag.GetComponentsInChildren<TMP_Text>(true);
             if (!actor.fill) actor.fill = tag.transform.Find("fill");
@@ -154,6 +156,7 @@ namespace Lingmu.UI
                 return;
             }
             var hero = session.player.position;
+            var aimed = (session.Area as ExpeditionArea)?.AimedPet;
             var head = HeadRect(cam, hero);
             if (Time.unscaledTime >= nextSpots)
             {
@@ -167,11 +170,14 @@ namespace Lingmu.UI
             {
                 if (s == null && (a == null || a.Words == null)) return;
                 var feet = s != null ? s.pos : a.tag.transform.parent.position;
-                float d = (feet - hero).sqrMagnitude;
-                if (!active && d > 81) return;
+                var pet = a?.tag.Wild;
+                float d = pet ? pet.GroundDistanceSquared(hero) : (feet - hero).sqrMagnitude;
+                // Keep the actual throw target through the arm animation even if the interaction prompt changes.
+                bool aiming = aimed && pet == aimed;
+                if (!active && !aiming && (pet ? d > WildPet.TagRange * WildPet.TagRange : d > 81)) return;
                 var anchor = a != null ? a.tag.transform.position : feet + Vector3.up * AnchorHeight(s.kind);
-                var item = new WorldLabel { spot = s, actor = a, anchor = anchor, active = active, distance = d, order = labelCandidates.Count };
-                if (!ProjectLabel(cam, anchor, out item.screen, active)) return;
+                var item = new WorldLabel { spot = s, actor = a, anchor = anchor, active = active || aiming, distance = d, order = labelCandidates.Count };
+                if (!ProjectLabel(cam, anchor, out item.screen, item.active)) return;
                 if (labelCandidates.Count > 0 && labelCandidates[0].active && item.Same(labelCandidates[0])) return;
                 labelCandidates.Add(item);
             }
@@ -234,7 +240,9 @@ namespace Lingmu.UI
                 if (!slot.selected)
                 {
                     // Still place the outgoing chip safely while it fades. Behind a solid, hide the entire group immediately.
-                    if (!ProjectLabel(cam, slot.source.anchor, out var at, slot.source.active) || orbit && orbit.HidesAnchor(slot.source.anchor) ||
+                    var wild = slot.source.actor?.tag ? slot.source.actor.tag.Wild : null;
+                    if (wild && aimed != wild && spot?.data as WildPet != wild && wild.GroundDistanceSquared(hero) > WildPet.TagRange * WildPet.TagRange ||
+                        !ProjectLabel(cam, slot.source.anchor, out var at, slot.source.active) || orbit && orbit.HidesAnchor(slot.source.anchor) ||
                         !PlaceLabel(slot, at, head)) slot.group.alpha = 0;
                 }
                 slot.group.alpha = Mathf.MoveTowards(slot.group.alpha, slot.selected ? 1 : 0, step);
@@ -294,13 +302,17 @@ namespace Lingmu.UI
             if (string.IsNullOrEmpty(raw)) raw = s != null && MapKinds.TryGetValue(s.kind, out var kind) ? kind.label : item.actor?.Words ?? s?.verb;
             if (string.IsNullOrEmpty(raw)) raw = s?.kind == "lighthouse" ? "灯塔" : "目的地";
             // Keep a resident's short greeting and a wild pet's alert visible even when that actor is the selected spot.
-            string mood = item.actor?.Words;
+            var wild = item.actor?.tag.Wild;
+            if (wild) raw = wild.DisplayName;
+            string mood = wild ? wild.StateMark : item.actor?.Words;
             if (v.raw != raw || v.mood != mood || v.source.active != item.active || !v.occupied || v.source.spot?.verb != s?.verb)
             {
                 int split = raw.IndexOf(" ·", System.StringComparison.Ordinal);
                 string caption = split < 0 ? raw : raw.Substring(0, split);
-                if (s != null && !string.IsNullOrEmpty(mood) && !mood.StartsWith("Lv.")) caption += " · " + mood;
-                bool icon = item.active;
+                v.text.richText = wild;
+                if (wild && mood != null) caption += " <size=80%>" + mood + "</size>"; // 建议：状态符号为名字字号的 80%
+                else if (!wild && s != null && !string.IsNullOrEmpty(mood) && !mood.StartsWith("Lv.")) caption += " · " + mood;
+                bool icon = item.active && !wild;
                 v.icon.enabled = icon;
                 if (icon) v.icon.sprite = Kit(ActionIcon(s?.verb ?? "")) ?? Kit("quest_mark");
                 v.text.text = caption; v.text.Pad(icon ? 46 : 12, 0, 12, 0);
@@ -310,9 +322,13 @@ namespace Lingmu.UI
             }
             v.plate.rectTransform.sizeDelta = new Vector2(Mathf.Min(v.width, Mathf.Max(1, labelLayer.rect.width - 24)), item.active ? 48 : 40);
             var fill = item.actor?.fill;
-            float progress = fill && fill.gameObject.activeInHierarchy ? Mathf.Clamp01(fill.localScale.x / .46f) : 0;
+            float progress = wild ? wild.Suspicion : fill && fill.gameObject.activeInHierarchy ? Mathf.Clamp01(fill.localScale.x / .46f) : 0;
             v.meter.gameObject.SetActive(progress > 0);
-            if (progress > 0) v.meter.sizeDelta = new Vector2((v.width - 24) * progress, 4);
+            if (progress > 0)
+            {
+                v.meter.sizeDelta = new Vector2((v.width - 24) * progress, 4);
+                v.meter.GetComponent<Image>().color = wild && wild.Alarmed ? Hex("f0874f") : WoodMid;
+            }
             v.source = item; v.occupied = true;
         }
     }

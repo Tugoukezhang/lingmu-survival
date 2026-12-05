@@ -17,6 +17,8 @@ namespace Lingmu.World
         readonly Dictionary<Material, Color> hullColours = new Dictionary<Material, Color>();
         readonly List<(Renderer renderer, Bounds bounds)> nearby = new List<(Renderer, Bounds)>();
         Vector3 lastSample; float sampleIn;
+        Ray sight; float sightLength;
+        readonly HashSet<Renderer> crownSet = new HashSet<Renderer>();
         readonly RaycastHit[] hits = new RaycastHit[16];
         static readonly int Eye = Shader.PropertyToID("_LingmuOrbitEye"), SightRay = Shader.PropertyToID("_LingmuOrbitRay");
         float opacity = 1;
@@ -31,7 +33,7 @@ namespace Lingmu.World
                 if (r.gameObject.scene != scene || !(r is MeshRenderer || r is SkinnedMeshRenderer)) continue;
                 if (r.name == "crown" && r.sharedMaterial && r.sharedMaterial.shader.name == "Lingmu/Leaves")
                 {
-                    blockers.Add(r);
+                    blockers.Add(r); crownSet.Add(r);
                     if (!leaves) continue;
                     var original = r.sharedMaterial;
                     if (!leafMaterials.TryGetValue(original, out var mat))
@@ -64,7 +66,8 @@ namespace Lingmu.World
                     // whole area, so a bounds test would hide every label. Only house-sized props block.
                     // Town residents are placed under "Props" too; a body must never hide its own name.
                     var size = r.bounds.size; float wide = Mathf.Max(size.x, size.z);
-                    if (scenery && r is MeshRenderer && !r.GetComponentInParent<Animator>() &&
+                    // A canopy tree's trunk (it carries the "crown" child) is mostly air between bare branches; its crown blocks instead.
+                    if (scenery && r is MeshRenderer && !r.GetComponentInParent<Animator>() && !r.transform.Find("crown") &&
                         size.y > .8f && wide > .75f && wide < MaxBlockerWidth) blockers.Add(r);
                 }
             }
@@ -110,7 +113,12 @@ namespace Lingmu.World
             if (length <= 0) return false;
             var ray = new Ray(eye, delta);
             foreach (var part in nearby)
+            {
+                if (!part.renderer) continue;   // chopped since the last sample
+                // 12-05 review: a crown across the hero's sightline is dithered open, so it cannot hide a label behind it.
+                if (crownSet.Contains(part.renderer) && part.bounds.IntersectRay(sight, out float open) && open < sightLength) continue;
                 if (part.bounds.IntersectRay(ray, out float d) && d < length && Between(part.renderer, ray, length, 0)) return true;
+            }
             int count = Physics.RaycastNonAlloc(ray, hits, length, Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore);
             for (int i = 0; i < count; i++)
             {
@@ -136,6 +144,7 @@ namespace Lingmu.World
             }
             Shader.SetGlobalVector(Eye, new Vector4(eye.x, eye.y, eye.z, 1));
             var line = hero - eye; var ray = new Ray(eye, line); float length = line.magnitude;
+            sight = ray; sightLength = length;
             var axis = ray.direction;
             Shader.SetGlobalVector(SightRay, new Vector4(axis.x, axis.y, axis.z, length));
             bool blocked = false;

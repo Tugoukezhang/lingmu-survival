@@ -93,6 +93,8 @@ namespace Lingmu.UI
             if (miniCam) Destroy(miniCam.gameObject);
             ReleasePhoto(ref miniRt); ReleasePhoto(ref miniPaintRt);
             ReleasePhoto(ref mapPhoto); ReleasePhoto(ref mapPainted);
+            if (cloudMask) Destroy(cloudMask);
+            if (mapCloudInk) Destroy(mapCloudInk);
             if (session != null)
             {
                 session.Changed -= RefreshHud; session.Toast -= ShowToast; session.Hurt -= HurtFlash;
@@ -225,6 +227,7 @@ namespace Lingmu.UI
             if (!canvas) return;
             if (Screen.safeArea != lastSafe || lastScreen.x != Screen.width || lastScreen.y != Screen.height) ApplySafeArea();
             ReadJoystick(); ReadKeys(); UpdateHold();
+            if (openPanel == "map" && session.Area is ExpeditionArea mapIsland) UpdateMapClouds(mapIsland);
             if (openPanel == null)
             {
                 spot = session.CurrentSpot();

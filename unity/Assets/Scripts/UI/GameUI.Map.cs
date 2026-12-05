@@ -26,6 +26,58 @@ namespace Lingmu.UI
         };
         RenderTexture mapPhoto, mapPainted;
         float mapZoom = 1f;
+        Texture2D cloudMask;
+        Material mapCloudInk;
+        byte[] cloudOpacity;
+        int cloudRevision = -1;
+        bool cloudsFading;
+
+        void ShowMapClouds(RectTransform scr, ExpeditionArea ex, Vector2 northWest, Vector2 southEast)
+        {
+            int w = ex.Island.cols, h = ex.Island.rows;
+            if (!cloudMask)
+            {
+                cloudMask = new Texture2D(w, h, TextureFormat.Alpha8, false, true)
+                    { name = "expedition map coverage", filterMode = FilterMode.Bilinear, wrapMode = TextureWrapMode.Clamp };
+                cloudOpacity = new byte[w * h];
+                mapCloudInk = new Material(Resources.Load<Shader>("Shaders/ExpeditionMapClouds"));
+                var puff = Resources.Load<Sprite>("UI/Title/title_cloud_1");
+                if (puff) mapCloudInk.SetTexture("_Puff", puff.texture);
+                mapCloudInk.SetColor("_Cream", Cream);
+                mapCloudInk.SetVector("_Grid", new Vector4(w, h, 0, 0));
+            }
+            UpdateMapClouds(ex);
+            var layer = Rect("map clouds", scr).Fill().gameObject.AddComponent<RawImage>();
+            layer.raycastTarget = false; layer.texture = cloudMask; layer.material = mapCloudInk;
+            // Invert the same orthographic projection as the photo and pins, including the north/south flip.
+            var span = southEast - northWest;
+            layer.uvRect = new UnityEngine.Rect(-northWest.x / span.x, -northWest.y / span.y, 1 / span.x, 1 / span.y);
+        }
+
+        void UpdateMapClouds(ExpeditionArea ex)
+        {
+            if (!cloudMask || !cloudsFading && cloudRevision == ex.ChartRevision) return;
+            cloudsFading = ex.SampleMapClouds(cloudOpacity, Time.unscaledTime);
+            cloudRevision = ex.ChartRevision;
+            cloudMask.SetPixelData(cloudOpacity, 0); cloudMask.Apply(false, false);
+        }
+
+        Vector3? ChartGoal(ExpeditionArea ex)
+        {
+            if (!goalAt.HasValue || !ex || ex.IsCharted(goalAt.Value) ||
+                ExpeditionArea.SensesMark(Explore.TreasureSense(session.S), goal?.place)) return goalAt;
+            // Keep guidance at the edge of explored ground. The pin mustn't identify a hidden landmark.
+            var at = session.player.position; var to = goalAt.Value - at;
+            float step = HomeIslandLayout.TileSize * .5f; // 建议：沿目标方向每半格找已揭开的边界
+            var dir = to.normalized;
+            for (float d = step; d < to.magnitude; d += step)
+            {
+                var next = session.player.position + dir * d;
+                if (!ex.IsCharted(next)) break;
+                at = next;
+            }
+            return at;
+        }
 
         static void SizePhoto(ref RenderTexture texture, int w, int h, int depth, string name)
         {
@@ -43,7 +95,7 @@ namespace Lingmu.UI
                 "home" => ("家园岛", "你的云上小家。种地、出货、照顾伙伴，坐飞艇去远征。"),
                 "town" => ("风铃小镇", "居民们住在这里。聊天、送礼、接委托，杂货铺每天上新技能书。"),
                 "house" => ("我的小屋", "摆上亲手做的家具，把小屋布置成喜欢的样子。"),
-                _ => ("雾林浮岛", "采集、开宝箱、抓野生宠物。20 点起雾，请在天黑前返航。")
+                _ => ("雾林浮岛", "20 点起雾，天黑前返航或扎营")
             };
             var scr = NewScreen(); Color sea = isHouse ? Hex("ede0cb") : Hex("4ca8c4"); dim.color = sea;
             Canvas.ForceUpdateCanvases();
@@ -88,13 +140,17 @@ namespace Lingmu.UI
                 return new Vector2(vp.x, vp.y);
             }
             RefreshGoal();
-            Vector2? destination = goalAt.HasValue ? Uv(goalAt.Value + Vector3.up * .25f) : (Vector2?)null;
+            var ex = session.Area as ExpeditionArea;
+            var mapGoal = ChartGoal(ex);
+            Vector2? destination = mapGoal.HasValue ? Uv(mapGoal.Value + Vector3.up * .25f) : (Vector2?)null;
             var meUv = session.player ? Uv(session.player.position + Vector3.up * .35f) : new Vector2(.5f, .5f);
             var spotsProjected = new List<(Spot sp, Vector2 uv)>();
-            foreach (var sp in session.Area.MapSpots()) spotsProjected.Add((sp, Uv(sp.pos + Vector3.up * .25f)));
+            foreach (var sp in ex ? ex.ChartSpots() : session.Area.MapSpots()) spotsProjected.Add((sp, Uv(sp.pos + Vector3.up * .25f)));
+            var northWest = Uv(Vector3.zero); var southEast = Uv(new Vector3(worldW, 0, -worldH));
             try { CaptureMapCamera(cam, mapPhoto, mapPainted, isHouse); } finally { Destroy(cam.gameObject); }
             Texture picture = mapPaint && mapPainted ? mapPainted : mapPhoto;
             var photo = Rect("photo", scr).Fill().gameObject.AddComponent<RawImage>(); photo.texture = picture; photo.raycastTarget = false;
+            if (ex) ShowMapClouds(scr, ex, northWest, southEast);
             if (!isHouse)
             {
                 for (int i = 0; i < 4; i++)
@@ -167,8 +223,7 @@ namespace Lingmu.UI
             Label(body, "下一步", FsMin, WoodMid, true, TextAlignmentOptions.Left).TopL(20, 12, 416, 34);
             var next = Label(body, goal != null ? goalText.text : "在岛上自由探索", FsSub, Ink, true, TextAlignmentOptions.Left);
             next.TopL(20, 46, 418, 70); next.enableAutoSizing = true; next.fontSizeMin = FsMin; next.fontSizeMax = FsSub;
-            string note = id == "expedition" ? "20 点起雾，请在天黑前返航" : about;
-            var ab = Label(body, note, FsMin, Ink, false, TextAlignmentOptions.Left);
+            var ab = Label(body, about, FsMin, Ink, false, TextAlignmentOptions.Left);
             ab.TopL(20, 112, 418, 60);
             if (id == "expedition") Single(ab);
             DashedLine(body, -178, 414);
@@ -179,7 +234,7 @@ namespace Lingmu.UI
                 KitImage(body, legend[i].icon, 30).TopL(x, y + 4, 30, 30);
                 Single(Label(body, legend[i].label, FsMin, Ink, false, TextAlignmentOptions.Left)).TopL(x + 38, y, 133, 38);
             }
-            if (hint) Single(Label(body, "带上寻宝伙伴可标出宝箱", FsMin, Muted, false, TextAlignmentOptions.Left)).LowL(22, 12, 414, 30);
+            if (hint) Single(Label(body, "寻宝伙伴能标出云下的宝箱", FsMin, Muted, false, TextAlignmentOptions.Left)).LowL(22, 12, 414, 30);
 
             // Interactive right-side Ghibli zoom slider (+ / track / -, matching 07_世界地图.jpg!)
             var zoomBar = Rect("zoom bar", scr).Dock(1, .5f, 1, .5f, -28, -24, 58, 336);

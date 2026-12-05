@@ -18,7 +18,10 @@ namespace Lingmu.World
         public Entry Find(string key) => entries.Find(e => e.key == key);
 
         // a model standing on the ground at `at`, its height (or width) `size` metres, turned by `yaw` on top of its import turn
-        public static GameObject Place(string key, Transform parent, Vector3 at, float size, bool fitHeight, float yaw)
+        public static GameObject Place(string key, Transform parent, Vector3 at, float size, bool fitHeight, float yaw) =>
+            Place(key, parent, at, size, fitHeight, yaw, blink: true);
+
+        internal static GameObject Place(string key, Transform parent, Vector3 at, float size, bool fitHeight, float yaw, bool blink)
         {
             var e = Get ? Get.Find(key) : null;
             if (e == null || !e.model) { var miss = new GameObject("missing " + key); miss.transform.SetParent(parent, false); miss.transform.position = at; return miss; }
@@ -35,7 +38,7 @@ namespace Lingmu.World
             Foliage.Apply(g, Foliage.KindOf(key));   // trees and bushes sway in the wind
             if (key.StartsWith("pet_") && e.animator) SpringBones.Add(g);   // ears, tails and fur swing after the body (Tripo rigs)
             if (key.StartsWith("pet_") || key.StartsWith("npc_") || key == "hero" || key == "player") Toon.Apply(g, key);  // Ghibli gouache shading across all characters & pets
-            if (e.eyesClosed) Blink.Add(g, e.eyesClosed);   // after the toon materials: blinking swaps copies of them
+            if (blink && e.eyesClosed) Blink.Add(g, e.eyesClosed);   // after the toon materials: blinking swaps copies of them
             if (e.animator && (key.StartsWith("pet_") || key.StartsWith("npc_") || key == "hero" || key == "player")) ContactShadow.Add(g);   // soft darkening where it stands
             else if (!e.animator && key != "airship" && !key.StartsWith("tool_") && at.y > -0.2f) ContactShadow.AddStatic(g, key == "tree" || key == "pine" ? 0.36f : 0.85f);
             return g;

@@ -97,6 +97,228 @@ public class HomeIslandPlayTests
     static void Click(string label) { var b = Object.FindObjectsByType<Button>(FindObjectsSortMode.None).FirstOrDefault(x => x.name == "button " + label && x.isActiveAndEnabled); Assert.IsNotNull(b, "按钮 " + label); b.onClick.Invoke(); }
     static void Stand(Vector3 at) { var p = GameSession.I.player; p.position = new Vector3(at.x, p.position.y, at.z); }
 
+    // P10 建议：固定种子、钟点、背包和观察距离仅用于复现画面，判定值取自实际规则。
+    static GameState P10Trip(int hour = 10)
+    {
+        var state = SaveRules.NewGameState(seed: 316, starter: "acorn");
+        Assert.IsTrue(Travel.Depart(state, "new").ok);
+        state.clock = hour * 60;
+        return state;
+    }
+
+    [UnityTest] public IEnumerator P10_FogAndCamp()
+    {
+        var state = P10Trip(20);
+        var site = IslandGen.Generate(state.expedition.seed).camps.First();
+        var fire = new Campfire { id = "p10", tx = site.tx, ty = site.ty, until = Night.AbsMinute(state) + Camp.FireStartMin };
+        state.expedition.fires = new System.Collections.Generic.List<Campfire> { fire };
+        state.inventory.RemoveAll(it => it.id == "item_wood" || it.id == "item_tent");
+        Inventory.AddItem(state.inventory, "item_wood", 5);
+        GameSession.UseState(state); yield return Load("Expedition");
+        var g = GameSession.I; g.timeScale = 0; g.S.clock = state.clock = 20 * 60;
+        var ui = Object.FindAnyObjectByType<GameUI>();
+        yield return new WaitForSecondsRealtime(.5f);
+        var chip = ui.transform.Find("safe area/hud/status/fog strip");
+        Assert.IsTrue(chip && chip.gameObject.activeInHierarchy);
+        Assert.AreEqual("起雾了 · 营火边更安心", chip.GetComponentInChildren<TMPro.TMP_Text>().text);
+        StringAssert.DoesNotContain("快走开", Guide.Tips.Single(t => t.id == "night").text);
+        Assert.IsFalse(ui.GetComponentsInChildren<TMPro.TMP_Text>().Any(t => t.text.Contains("快走开")));
+        Shot("p10_fog_chip");
+        Stand(HomeIslandLayout.TileToWorld(site.tx, site.ty) + Vector3.right);
+        var spot = g.CurrentSpot(); Assert.AreEqual("fire", spot?.kind);
+        ui.Open(g.Act(spot)); yield return Frames(2);
+        Assert.IsTrue(g.Clock.Paused);
+        Assert.IsTrue(ui.GetComponentsInChildren<TMPro.TMP_Text>().Any(t => t.text == "撑到 6:00 还需 4 根木材（持有 5）"));
+        var sleep = GameObject.Find("button 在帐篷里睡到天亮").GetComponent<Button>();
+        Assert.IsFalse(sleep.interactable);
+        Assert.IsTrue(sleep.GetComponentsInChildren<TMPro.TMP_Text>().Any(t => t.text.Contains("工作台")));
+        Shot("p10_camp_card");
+        Click($"添一根柴 · 多烧 {Camp.FirePerWood / 60} 小时"); yield return Frames(2);
+        Assert.IsTrue(ui.GetComponentsInChildren<TMPro.TMP_Text>().Any(t => t.text == "撑到 6:00 还需 3 根木材（持有 4）"));
+        g.S.inventory.RemoveAll(it => it.id == "item_wood");
+        Inventory.AddItem(g.S.inventory, "item_tent", 1); g.AfterAction(); yield return Frames(2);
+        var add = GameObject.Find($"button 添一根柴 · 多烧 {Camp.FirePerWood / 60} 小时").GetComponent<Button>();
+        Assert.IsFalse(add.interactable);
+        Assert.IsTrue(add.GetComponentsInChildren<TMPro.TMP_Text>().Any(t => t.text.Contains("采一根木材")));
+        sleep = GameObject.Find("button 在帐篷里睡到天亮").GetComponent<Button>();
+        Assert.IsFalse(sleep.interactable);
+        Assert.IsTrue(sleep.GetComponentsInChildren<TMPro.TMP_Text>().Any(t => t.text == "往营火再添 3 根木材"));
+        fire.until = Camp.NextDawn(g.S); g.AfterAction(); yield return Frames(2);
+        Assert.IsTrue(GameObject.Find("button 在帐篷里睡到天亮").GetComponent<Button>().interactable);
+        Assert.IsTrue(ui.GetComponentsInChildren<TMPro.TMP_Text>().Any(t => t.text == "营火够烧到 6:00（持有 0 根木材）"));
+        ui.Close();
+        g.S.clock = GameTime.DayStart; yield return new WaitForSecondsRealtime(.4f);
+        Assert.IsFalse(chip.gameObject.activeInHierarchy);
+    }
+
+    [UnityTest] public IEnumerator P10_MistRing()
+    {
+        var state = P10Trip(20);
+        GameSession.UseState(state); yield return Load("Expedition");
+        var g = GameSession.I; g.timeScale = 0;
+        var ex = (ExpeditionArea)g.Area;
+        // Seed one actual attack, independent of the random spawn direction or the player's light.
+        var at = g.player.position;
+        g.player.GetComponent<Lingmu.Player.PlayerMover>().enabled = false;
+        var spirits = (System.Collections.Generic.List<(Night.Monster, GameObject)>)typeof(ExpeditionArea)
+            .GetField("monsters", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic).GetValue(ex);
+        spirits.Add((new Night.Monster { x = at.x * GameSession.PxPerMeter + Night.WarnRadius / 2, y = -at.z * GameSession.PxPerMeter }, Placeholder.FogMonster(ex.transform)));
+        yield return null; yield return null;
+        var mist = ex.transform.Find("warning");
+        Assert.IsTrue(mist, "真正的雾怪攻击应在主角脚下留下提示");
+        Assert.That(Vector3.ProjectOnPlane(mist.position - at, Vector3.up).magnitude, Is.LessThan(.02f));
+        var mesh = mist.GetComponent<MeshFilter>();
+        var petRing = Object.FindAnyObjectByType<WildPet>().transform.Find("notice ring");
+        Assert.AreSame(mesh.sharedMesh, petRing.GetComponent<MeshFilter>().sharedMesh);
+        Assert.AreSame(mist.GetComponent<MeshRenderer>().sharedMaterial, petRing.GetComponent<MeshRenderer>().sharedMaterial);
+        Assert.That(mesh.sharedMesh.bounds.extents.x * mist.lossyScale.x, Is.EqualTo(Night.WarnRadius / GameSession.PxPerMeter).Within(.001));
+        var view = mist.GetComponent<MeshRenderer>(); var ink = new MaterialPropertyBlock();
+        view.GetPropertyBlock(ink); float progress = ink.GetVector("_RingStyle").y;
+        g.PauseFor("p10"); yield return new WaitForSecondsRealtime(Night.WarnMs / 1000f);
+        Assert.IsTrue(mist, "暂停时不能提前结算");
+        view.GetPropertyBlock(ink); Assert.AreEqual(progress, ink.GetVector("_RingStyle").y);
+        Shot("p10_mist_ring");
+        int hp = g.S.player.hp;
+        g.ResumeFor("p10"); yield return new WaitForSeconds(Night.WarnMs / 1000f + .1f);
+        Assert.IsFalse(mist.gameObject.activeInHierarchy); Assert.AreEqual(hp - Night.Damage, g.S.player.hp);
+    }
+
+    [UnityTest] public IEnumerator P10_PetTagsAndRings()
+    {
+        var state = P10Trip(); state.clock = 12 * 60 + 30; // 建议：这只野宠午睡时观察三个真实状态
+        GameSession.UseState(state); yield return Load("Expedition");
+        var g = GameSession.I; var ex = (ExpeditionArea)g.Area;
+        var pets = Object.FindObjectsByType<WildPet>(FindObjectsSortMode.None);
+        var pet = pets.First(w => w.id == "w0"); string name = GameData.Species(pet.species).name;
+        g.PauseFor("p10"); g.player.GetComponent<Lingmu.Player.PlayerMover>().enabled = false;
+        foreach (var tag in Object.FindObjectsByType<WorldTag>(FindObjectsSortMode.None))
+            if (tag.transform.parent != pet.transform) tag.enabled = false;
+        // 12-05 review: an open tile with a clear sightline to 2 m ahead (a camp site put the hero inside the tent's box).
+        var orbit = Camera.main.GetComponent<Lingmu.Player.OrbitCamera>(); orbit.yaw = 0;
+        bool open = false;
+        for (int ty = 2; ty < ex.Island.rows - 2 && !open; ty++)
+            for (int tx = 2; tx < ex.Island.cols - 2 && !open; tx++)
+            {
+                var at = HomeIslandLayout.TileToWorld(tx, ty);
+                if (!ex.CanStand(at) || !ex.CanStand(at + Vector3.forward * 2) || !ex.CanStand(at + Vector3.forward * 5)) continue;
+                pet.transform.position = at + Vector3.forward * 30;   // nothing else to pick up or open here, so the pet is the prompt
+                if (ex.CurrentSpot(at) != null) continue;
+                Stand(at); orbit.Snap(); pet.transform.position = at + Vector3.forward * 2; Physics.SyncTransforms();
+                yield return Frames(2);   // the orbit's LateUpdate refreshes its occluder list after the first frame
+                open = !orbit.HidesAnchor(pet.transform.Find("tag").position);
+            }
+        Assert.IsTrue(open, "找不到视线通畅的空地");
+        foreach (var other in pets) if (other != pet) other.transform.position = g.player.position - Vector3.forward * 12;
+        orbit.Snap();
+        var layer = Object.FindAnyObjectByType<GameUI>().transform.Find("safe area/hud/world labels");
+        string Caption() => layer.GetComponentsInChildren<CanvasGroup>()
+            .Where(c => c.alpha > .1f).Select(c => c.GetComponentInChildren<TMPro.TMP_Text>().GetParsedText())
+            .FirstOrDefault(t => t.StartsWith(name));
+        pet.transform.position = g.player.position + Vector3.forward * 5;
+        yield return new WaitForSecondsRealtime(.6f);
+        Assert.IsNull(Caption()); Shot("p10_tag_far");
+        var ring = pet.transform.Find("notice ring").GetComponent<MeshRenderer>();
+        Assert.IsTrue(ring.enabled);
+        Assert.That(ring.transform.lossyScale.x * ring.GetComponent<MeshFilter>().sharedMesh.bounds.extents.x,
+            Is.EqualTo(Stealth.Radius / GameSession.PxPerMeter).Within(.001));
+        var ink = new MaterialPropertyBlock(); ring.GetPropertyBlock(ink);
+        float outerOpacity = ink.GetVector("_RingStyle").x;
+        pet.transform.position = g.player.position + Vector3.forward * 2;
+        yield return new WaitForSecondsRealtime(.6f);
+        Assert.AreEqual(name + " zzz", Caption());
+        pet.Noticed(); yield return Frames(2);
+        Assert.AreEqual(name + " !", Caption()); StringAssert.DoesNotContain("Lv.", Caption());
+        ring.GetPropertyBlock(ink); Assert.Greater(ink.GetVector("_RingStyle").x, outerOpacity);
+        var prompt = g.CurrentSpot(); Assert.AreSame(pet, prompt?.data); StringAssert.Contains("Lv." + pet.level, prompt.label);
+        Shot("p10_tag_near");
+        pet.mode = "calm"; pet.meter = (float)Stealth.Look; yield return Frames(2);
+        Assert.AreEqual(name + " ?", Caption());
+        g.S.clock = 21 * 60; g.ApplyLight(); yield return Frames(2);
+        Assert.IsTrue(ring.enabled); Shot("p10_alert_rings");
+        pet.transform.position = g.player.position + Vector3.forward * 9;
+        yield return Frames(2); Assert.IsFalse(ring.enabled);
+        pet.transform.position = g.player.position + Vector3.forward * 2;
+        g.ResumeFor("p10"); Assert.IsTrue(ex.Encounter(pet, true));
+        yield return Frames(2); Assert.IsFalse(ring.enabled);
+    }
+
+    [UnityTest] public IEnumerator P10_LandingWildlife()
+    {
+        var state = P10Trip(); var generated = IslandGen.Generate(state.expedition.seed);
+        GameSession.UseState(state); yield return Load("Expedition");
+        var g = GameSession.I; var orbit = Camera.main.GetComponent<Lingmu.Player.OrbitCamera>(); orbit.Snap();
+        var actors = Object.FindObjectsByType<WildPet>(FindObjectsSortMode.None);
+        CollectionAssert.AreEquivalent(generated.pets.Select(p => p.id).ToArray(), actors.Select(p => p.id).ToArray());
+        // This seed's real encounters all start inland. 12-05 review: then nothing stands in for them (no fake pet).
+        yield return Frames(3);
+        Assert.IsNull(GameObject.Find("Props/shore forager"));
+        Assert.IsEmpty(g.S.expedition.changes.pets);
+    }
+
+    [UnityTest] public IEnumerator P10_TripMap()
+    {
+        var state = P10Trip(); Assert.IsNull(state.expedition.chartedCells);
+        GameSession.UseState(state); yield return Load("Expedition");
+        var g = GameSession.I; var ex = (ExpeditionArea)g.Area; var ui = Object.FindAnyObjectByType<GameUI>();
+        var landing = g.player.position;
+        var chest = ex.Island.chests.Where(c => !c.bonus).OrderByDescending(c => (HomeIslandLayout.TileToWorld(c.tx, c.ty) - landing).sqrMagnitude).First();
+        var treasure = HomeIslandLayout.TileToWorld(chest.tx, chest.ty);
+        Assert.IsTrue(ex.IsCharted(landing)); Assert.IsFalse(ex.IsCharted(treasure));
+        Assert.AreEqual((ex.Island.cols * ex.Island.rows + 7) / 8, g.S.expedition.chartedCells.Length);
+        var start = IslandWalkMap.TileAt(landing);
+        for (int y = 0; y < ex.Island.rows; y++) for (int x = 0; x < ex.Island.cols; x++)
+        {
+            var cell = HomeIslandLayout.TileToWorld(x, y);
+            Assert.AreEqual(Vector3.ProjectOnPlane(cell - landing, Vector3.up).sqrMagnitude <= 6 * 6,
+                ex.IsCharted(cell), $"登陆时的六米边界 {x},{y}");
+        }
+        ui.Open("map");
+        var mask = (Texture2D)GameObject.Find("map clouds").GetComponent<RawImage>().texture;
+        Assert.Greater(mask.GetPixel(start.x, start.y).a, .9f);
+        yield return new WaitForSecondsRealtime(.8f);
+        Assert.Less(mask.GetPixel(start.x, start.y).a, .01f);
+        Assert.Greater(mask.GetPixel(chest.tx, chest.ty).a, .99f);
+        Assert.IsFalse(ex.ChartSpots().Any(p => p.kind == "chest" && p.pos == treasure));
+        Shot("p10_map_fog_start"); ui.Close();
+        var partner = g.S.Pet(g.S.party[0]); string species = partner.species; int affection = partner.affection;
+        partner.species = "shadecat"; partner.affection = 0;
+        Assert.IsTrue(ex.ChartSpots().Any(p => p.kind == "chest" && p.pos == treasure));
+        Assert.IsTrue(ex.Island.resources.Any(r => r.rare && !ex.IsCharted(HomeIslandLayout.TileToWorld(r.tx, r.ty))));
+        Assert.IsFalse(ex.ChartSpots().Any(p => p.kind == "crystal" && !ex.IsCharted(p.pos)));
+        partner.affection = 100;
+        Assert.AreEqual(ex.Island.resources.Count(r => r.rare), ex.ChartSpots().Count(s => s.kind == "crystal"));
+        partner.species = species; partner.affection = affection;
+        // Walk the grid's actual dry, free path, sampling it just as the mover does.
+        var path = new System.Collections.Generic.Queue<Vector2Int>();
+        var parent = new System.Collections.Generic.Dictionary<Vector2Int, Vector2Int> { [start] = start };
+        var end = start; path.Enqueue(start);
+        while (path.Count > 0)
+        {
+            end = path.Dequeue();
+            if ((HomeIslandLayout.TileToWorld(end.x, end.y) - treasure).sqrMagnitude <= 4) break;
+            foreach (var step in new[] { Vector2Int.up, Vector2Int.down, Vector2Int.left, Vector2Int.right })
+            {
+                var tile = end + step;
+                if (!ex.walk.IsFree(tile.x, tile.y) || parent.ContainsKey(tile)) continue;
+                parent[tile] = end; path.Enqueue(tile);
+            }
+        }
+        var route = new System.Collections.Generic.Stack<Vector2Int>();
+        for (var tile = end; tile != start; tile = parent[tile]) route.Push(tile);
+        foreach (var pet in Object.FindObjectsByType<WildPet>(FindObjectsSortMode.None)) pet.cooldown = float.PositiveInfinity;
+        foreach (var tile in route) { Stand(HomeIslandLayout.TileToWorld(tile.x, tile.y)); yield return null; }
+        yield return Frames(2);
+        Assert.IsTrue(ex.IsCharted(treasure)); Assert.IsTrue(ex.IsCharted(landing));
+        Assert.IsTrue(ex.ChartSpots().Any(p => p.kind == "chest" && p.pos == treasure));
+        ui.Open("map"); yield return new WaitForSecondsRealtime(.8f); Shot("p10_map_fog_walked"); ui.Close();
+        var saved = g.S.Clone(); CollectionAssert.AreEqual(g.S.expedition.chartedCells, saved.expedition.chartedCells);
+        GameSession.UseState(saved); yield return Load("Expedition");
+        Assert.IsTrue(((ExpeditionArea)GameSession.I.Area).IsCharted(treasure), "读档保留走过的格");
+        GameSession.I.GoTo("home"); yield return WaitArea("home");
+        GameSession.I.GoTo("expedition", "last"); yield return WaitArea("expedition");
+        Assert.IsFalse(((ExpeditionArea)GameSession.I.Area).IsCharted(treasure), "同岛再次出航也是新一趟");
+    }
+
     // the look of the world from a few camera angles, without the HUD (docs/18: scene step; owner 11-21 feedback)
     [UnityTest] public IEnumerator 画面()
     {

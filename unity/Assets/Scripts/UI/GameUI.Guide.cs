@@ -13,7 +13,7 @@ namespace Lingmu.UI
         static string followGoal;
         static int warnedDay = -1;
         static bool followShip;
-        RectTransform goalMarker, goalArrow, nightStrip, bagCell, flyLayer;
+        RectTransform goalMarker, goalArrow, nightStrip, duskActions, bagCell, flyLayer;
         TextMeshProUGUI nightText;
         GoalView goal;
         Vector3? goalAt;
@@ -34,15 +34,15 @@ namespace Lingmu.UI
             ring.sprite = GroundRing; ring.color = Hex("ffe29b", .89f); ring.sortingOrder = 50;
             rg.transform.rotation = Quaternion.Euler(90, 0, 0); rg.SetActive(false);
 
-            nightStrip = SubPanel(hudRoot, "fog strip", Color.white, true).rectTransform.Dock(.5f, 1, .5f, 1, -30, -20, 580, 96);
-            KitImage(nightStrip, "moon", 40).TopL(16, 28, 40, 40);
-            nightText = Label(nightStrip, "", FsMin, WoodDark, true, TextAlignmentOptions.Left);
-            nightText.Pad(64, 6, 266, 6); nightText.lineSpacing = -5;
-            var go = Button(nightStrip, "指路回飞艇", Yellow, WoodDark, FsMin, () =>
-            { followShip = true; nightStrip.gameObject.SetActive(false); RefreshGoal(); });
-            go.TopR(106, 4, 152, TouchMin);
-            Button(nightStrip, "扎营", CreamDark, WoodDark, FsMin, () =>
-            { nightStrip.gameObject.SetActive(false); CampHere(); }).TopR(10, 4, 88, TouchMin);
+            // 建议：角标与时钟隔 8，宽 344、高 46；傍晚的两个原有快捷入口摆在角标下方。
+            nightStrip = Panel(statusRt, "fog strip", Cream, Capsule, false).Dock(1, 1, 0, 1, 8, 0, 344, 46);
+            nightText = Single(Label(nightStrip, "", FsMin, WoodDark, true)); nightText.Pad(8, 0, 8, 0);
+            duskActions = Rect("dusk actions", nightStrip).Dock(0, 0, 0, 1, 0, 0, 344, TouchMin);
+            var go = Button(duskActions, "指路回飞艇", Picked, WoodDark, FsMin, () =>
+            { followShip = true; nightStrip.gameObject.SetActive(false); RefreshGoal(); }, Capsule);
+            go.TopL(0, 0, 152, TouchMin);
+            Button(duskActions, "扎营", Cream, WoodDark, FsMin, () =>
+            { nightStrip.gameObject.SetActive(false); CampHere(); }, Capsule).TopR(0, 0, 152, TouchMin);
             nightStrip.gameObject.SetActive(false);
             if (session.S.player.area != "expedition") followShip = false;
             HomeArea.SeedPickRequested = OnSeedPickRequested;
@@ -59,7 +59,7 @@ namespace Lingmu.UI
             var s = session.S;
             goal = Goals.Pick(s, followGoal);
             if (followShip && s.player.area == "expedition")
-                goal = new GoalView { id = "ship", text = "起雾前回到飞艇", line = "guide", area = "expedition", place = "airship" };
+                goal = new GoalView { id = "ship", text = "沿路回到飞艇", line = "guide", area = "expedition", place = "airship" };
             goalAt = null; goalCard.gameObject.SetActive(goal != null);
             if (goal == null) return;
             var area = session.Area;
@@ -83,7 +83,7 @@ namespace Lingmu.UI
                 "guide:catch" => spot?.kind == "throw" ? "向野生伙伴扔网" : "从背后靠近野生伙伴",
                 "guide:gather" => $"在岛上采集（{Mathf.Clamp(Guide.Stat(s, "gather"), 0, 3)}/3）",
                 "guide:axe" => "打开制作，做一把石斧", "guide:care_pet" => "打开伙伴页，照顾一位伙伴",
-                "guide:return" => "坐飞艇回家园", "guide:sleep" => "回帐篷睡觉",
+                "guide:return" => "坐飞艇回家，或在营火边过夜", "guide:sleep" => "回帐篷睡觉",
                 "guide:till" => "在农田开垦一块地", "guide:plant" => "在耕地上播种",
                 "guide:water" => "给作物浇水", "guide:ship" => "把收成放入出货箱",
                 "guide:storage" => "把一件材料存入仓库", "guide:buy_book" => "在杂货铺买本技能书",
@@ -112,9 +112,8 @@ namespace Lingmu.UI
                 ring.transform.position = spot.pos + Vector3.up * .06f;
                 ring.transform.localScale = Vector3.one * (1.5f + .065f * Mathf.Sin(Time.unscaledTime * 4));
             }
-            if (nightStrip.gameObject.activeSelf && Time.unscaledTime > stripUntil) nightStrip.gameObject.SetActive(false);
+            if (duskActions.gameObject.activeSelf && Time.unscaledTime > stripUntil) nightStrip.gameObject.SetActive(false);
             UpdateSeedPicker();
-            toastRoot.anchoredPosition = new Vector2(0, nightStrip.gameObject.activeInHierarchy ? -118 : -22);
         }
         void PlaceMarker(Camera cam, Vector3 world)
         {
@@ -142,19 +141,25 @@ namespace Lingmu.UI
         void CheckFog()
         {
             var s = session.S;
-            if (s.player.area != "expedition" || !(session.Area is ExpeditionArea ex) || !session.player) { clockText.color = WoodDark; return; }
+            if (s.player.area != "expedition" || !(session.Area is ExpeditionArea ex) || !session.player)
+            { nightStrip.gameObject.SetActive(false); clockText.color = WoodDark; return; }
             bool fog = Night.IsFoggy(s.clock);
-            clockText.color = fog ? Hex("5e4b96") : s.clock >= 19 * 60 || s.clock < GameTime.DayStart ? goldDistance : WoodDark;
-            if (warnedDay == s.day || fog || s.clock < 12 * 60 || session.Battle != null || openPanel != null) return;
+            clockText.color = !fog && (s.clock >= 19 * 60 || s.clock < GameTime.DayStart) ? goldDistance : WoodDark;
+            if (fog)
+            {
+                nightText.text = Guide.FogTip; duskActions.gameObject.SetActive(false);
+                nightStrip.gameObject.SetActive(session.Battle == null); return;
+            }
+            if (!duskActions.gameObject.activeSelf) nightStrip.gameObject.SetActive(false);
+            if (warnedDay == s.day || s.clock < 12 * 60 || session.Battle != null || openPanel != null) return;
             var ship = ex.FindPlace("airship", session.player.position) ?? session.player.position;
             float metres = Vector3.Distance(ship, session.player.position);
             float pace = mover ? mover.speed : 170f / 48;
             int walk = Mathf.CeilToInt(metres * 1.4f / Mathf.Max(.1f, pace) / Mathf.Max(.001f, (float)GameTime.MsPerGameMin / 1000f));
             if (s.clock < Mathf.Min(19 * 60, GameTime.NightStart - 30 - walk)) return;
             warnedDay = s.day;
-            nightText.text = $"{GameTime.NightStart - s.clock} 分钟后起雾\n飞艇 {Mathf.RoundToInt(metres)} 米 · 约 {walk} 分钟";
-            nightStrip.gameObject.SetActive(true); UiMotion.PopIn(nightStrip);
-            stripUntil = Time.unscaledTime + 14; GameAudio.Play("open", .6f);
+            nightText.text = "薄暮 · 20:00 起雾"; duskActions.gameObject.SetActive(true);
+            nightStrip.gameObject.SetActive(true); stripUntil = Time.unscaledTime + 14;
         }
 
         void FillGoals()
@@ -171,7 +176,8 @@ namespace Lingmu.UI
                 var row = SubPanel(list, "goal", on ? Hex("f4e9cc") : Color.white).rectTransform;
                 row.sizeDelta = new Vector2(0, 122);
                 Chip(row, Goals.LineNames[g.line], g.line == "daily" ? Sky : g.line == "town" ? Hex("d1dfc4") : Picked, 112, 50).TopL(16, 36, 112, 50);
-                Label(row, g.text.Replace("点右上「", "从「更多」打开「") + (g.have >= 0 ? $"（{g.have}/{g.need}）" : ""), FsSub, Ink, false, TextAlignmentOptions.Left).Pad(147, 31, 228, 6);
+                var instruction = g.id == "guide:return" ? "坐飞艇回家，或在营火边过夜" : g.text.Replace("点右上「", "从「更多」打开「");
+                Label(row, instruction + (g.have >= 0 ? $"（{g.have}/{g.need}）" : ""), FsSub, Ink, false, TextAlignmentOptions.Left).Pad(147, 31, 228, 6);
                 string where = g.area == null ? "在面板里做" : g.area == session.Area?.Id ? "就在这个岛" : "在" + Goals.AreaName(g.area);
                 Label(row, where, FsMin, Muted, false, TextAlignmentOptions.Left).LowL(148, 5, 420, 37);
                 if (g.area == null)

@@ -1,5 +1,5 @@
 // TEMPORARY stand-ins for things that have no model yet (rocks C33/C34, the mist crystal, the lost bag, fog monsters,
-// fox-fire wicks) and the red warning circles. Simple shapes in the game's colours; swap for models when they arrive.
+// fox-fire wicks). Mist warnings use the shared expedition ring.
 using System.Collections.Generic;
 using UnityEngine;
 
@@ -167,20 +167,10 @@ namespace Lingmu.Game
             return root;
         }
 
-        public static GameObject Warning(Transform parent, Vector3 at, float radius)
-        {
-            var root = new GameObject("warning"); root.transform.SetParent(parent, false); root.transform.position = at;
-            var ring = Prim(PrimitiveType.Cylinder, root.transform, "ring", Transparent(new Color(0.91f, 0.34f, 0.29f, 0.3f))); ring.transform.localScale = new Vector3(radius * 2, 0.005f, radius * 2);
-            var fill = Prim(PrimitiveType.Cylinder, root.transform, "fill", Transparent(new Color(0.91f, 0.34f, 0.29f, 0.5f))); fill.transform.localScale = new Vector3(0, 0.006f, 0); fill.transform.localPosition = new Vector3(0, 0.004f, 0);
-            return root;
-        }
-
-        public static void SetWarning(GameObject w, float k)
-        {
-            var ring = w.transform.Find("ring"); var fill = w.transform.Find("fill");
-            float d = ring.localScale.x;
-            fill.localScale = new Vector3(d * k, 0.006f, d * k);
-        }
+        public static GameObject Warning(Transform parent, Vector3 at, float radius) =>
+            Lingmu.World.ExpeditionRing.Create(parent, "warning", at, radius, true).gameObject;
+        public static void SetWarning(GameObject warning, float progress) =>
+            warning.GetComponent<Lingmu.World.ExpeditionRing>().Show(1, progress);
 
         public static GameObject Wick(Transform parent, Vector3 at)
         {

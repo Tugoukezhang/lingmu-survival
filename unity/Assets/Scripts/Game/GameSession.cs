@@ -325,10 +325,10 @@ namespace Lingmu.Game
         ParticleSystem rain;
         void OnPhase(string to)
         {
-            ApplyLight(); bool away = S.player.area == "expedition";
+            ApplyLight();
+            if (S.player.area == "expedition" && (to is "dusk" or "night")) return; // shown beside the clock
             Say(to switch {
-                "dusk" => away ? "天快黑了，20 点起雾！回飞艇，或备好约 8 份木材过夜" : "天色暗下来了",
-                "night" => away ? "入夜了，小心雾怪" : "夜深了，早点去睡吧", "day" => "天亮了", _ => null
+                "dusk" => "天色暗下来了", "night" => "夜深了，早点去睡吧", "day" => "天亮了", _ => null
             });
         }
         void OnTick()
@@ -435,7 +435,7 @@ namespace Lingmu.Game
         public void AfterAction()
         {
             var goal = Guide.Check(S); if (goal != null) Say("完成目标：" + goal.text.Split('，', '：')[0]);
-            var tip = Guide.NextTip(S); if (tip != null) Say(tip);
+            var tip = Guide.NextTip(S); if (tip != null && tip != Guide.FogTip) Say(tip);
             var d = Daily.Check(S); foreach (var t in d.done) Say($"每日任务完成：{t.text}（四叶草 +{Daily.TaskReward}）");
             if (d.bonus) Say($"今天的任务全部完成！四叶草 +{d.bonusClover}，还有一包{GameData.Item(d.bonusSeed).name}" + (d.seedStored ? "（背包已满，已送到家园仓库）" : ""));
             Changed?.Invoke();
@@ -598,6 +598,11 @@ namespace Lingmu.Game
                 "town" => Travel.GoTown(next), "house" => Travel.EnterHouse(next), _ => Res.No("where")
             };
             if (!r.ok) { Say("现在去不了"); return; }
+            if (where == "expedition")
+            {
+                next.expedition.chartedTrip = next.flags.trips;
+                next.expedition.chartedCells = null; // the arrival scene knows the grid size, including on a return visit
+            }
             if (!Store.Save(next)) { Say("存档失败，仍在原地"); return; }
             S = shared = next;
             PendingReport = report;
