@@ -73,7 +73,9 @@ namespace Lingmu.UI
                 {
                     "dock" => spot?.kind == "dock" ? "登艇去远征岛" : "前往飞艇码头",
                     "bridge" => "过吊桥去风铃小镇", "airship" => "坐飞艇回家园",
-                    "door" when area.Id == "home" => "走进小屋", _ => "先回家园"
+                    "door" when area.Id == "home" => "走进小屋",
+                    // 12-05 (review): in the cottage the next step is the door out, not "go home" — you are home
+                    "door" => "出门到院子里", _ => "先回家园"
                 };
                 return;
             }

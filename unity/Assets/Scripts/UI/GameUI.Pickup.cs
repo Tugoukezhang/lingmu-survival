@@ -75,7 +75,8 @@ namespace Lingmu.UI
         {
             int have = session.S != null ? Inventory.CountOf(session.S.inventory, row.id) : 0;
             string name = GameData.Item(row.id)?.name ?? row.id;
-            string text = $"{name} +{row.n}" + (have > 0 ? $"  <size=80%><color=#{ColorUtility.ToHtmlStringRGB(feedCount)}>{have}</color></size>" : "");
+            // 12-05 (review): a bare count after the gain read as "木材 +1 1"; say what it is
+            string text = $"{name} +{row.n}" + (have > 0 ? $"  <size=80%><color=#{ColorUtility.ToHtmlStringRGB(feedCount)}>共 {have}</color></size>" : "");
             row.label.text = text;
             float w = Mathf.Clamp(row.label.GetPreferredValues(text).x + 80, 150, 360);
             row.r.sizeDelta = new Vector2(w, FeedRowH);

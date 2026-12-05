@@ -204,6 +204,55 @@ public class HomeIslandPlayTests
         Assert.AreEqual("wind", GameAudio.AmbienceName, "远征白天是风声");
     }
 
+    // 12-05 P16: butterflies over the grass by day (they shy away from the hero), fireflies at night, nothing indoors
+    [UnityTest] public IEnumerator P16_CrittersLivenTheIslands()
+    {
+        Assert.IsNotNull(Resources.Load<Texture2D>("Textures/Critters/butterfly_wing"), "蝴蝶翅膀贴图");
+        var state = SaveRules.NewGameState(starter: "fox"); state.clock = 10 * 60;
+        GameSession.UseState(state); yield return Load("HomeIsland");
+        var g = GameSession.I; g.timeScale = 0; g.S.clock = 10 * 60;
+        yield return new WaitForSeconds(2.5f);
+        var critters = AmbientCritters.Of(g.Area.gameObject.scene);
+        Assert.IsNotNull(critters, "家园有小生命");
+        var terrain = Object.FindAnyObjectByType<IslandTerrain>();
+        Debug.Log($"[P16] home day: {critters.Butterflies} butterflies, {critters.Fireflies} fireflies");
+        Assert.GreaterOrEqual(critters.Count, 3, "白天至少 3 只蝴蝶"); Assert.AreEqual(critters.Count, critters.Butterflies, "白天蝴蝶都在");
+        Assert.AreEqual(0, critters.Fireflies, "白天没有萤火虫");
+        for (int i = 0; i < critters.Count; i++)
+        {
+            var p = critters.ButterflyAt(i);
+            Assert.IsNotNull(terrain.GroundAt(p), $"蝴蝶 {i} 在岛上方 {p}");
+            Assert.That(p.y, Is.InRange(.2f, 2.2f), $"蝴蝶 {i} 的高度");
+        }
+        // what the player sees: the game camera on the hero, 2.2 m from a butterfly over open grass (no tree within 4 m)
+        var crowns = Lingmu.World.Foliage.Crowns.Where(c => c && c.gameObject.activeInHierarchy && c.gameObject.scene == g.Area.gameObject.scene).Select(c => c.position).ToList();
+        var meadow = WalkableTiles().Where(c => terrain.GroundAt(c) == "grass" && g.Area.Nearby(c).leaves == 0)
+            .OrderBy(c => Vector3.Distance(c, critters.ButterflyAt(0))).First();
+        int pick = 0; critters.MoveHomeForTest(pick, meadow); yield return new WaitForSeconds(1f);
+        var orbit = Object.FindAnyObjectByType<Lingmu.Player.OrbitCamera>();
+        var spot = meadow;
+        Stand(spot + new Vector3(2.2f, 0, -.6f)); orbit.distance = 4.5f; orbit.pitch = .32f; orbit.yaw = -1.2f; orbit.Snap();
+        yield return new WaitForSeconds(.3f); Shot("p16_butterfly");
+        var cam = Camera.main; orbit.enabled = false;
+        cam.transform.position = critters.ButterflyAt(pick) + new Vector3(.4f, .6f, -1.1f); cam.transform.LookAt(critters.ButterflyAt(pick));
+        yield return null; Shot("p16_butterfly_close"); orbit.enabled = true;
+        // shy: the hero walks right up to it
+        var b0 = critters.ButterflyAt(pick); Stand(b0); yield return new WaitForSeconds(1.2f);
+        var fled = critters.ButterflyAt(pick) - GameSession.I.player.position; fled.y = 0;
+        Debug.Log($"[P16] butterfly fled to {fled.magnitude:0.00} m from the hero, height {critters.ButterflyAt(pick).y:0.00}");
+        Assert.Greater(fled.magnitude, 1.0f, "主角走到跟前，蝴蝶飞开");
+        // night: the butterflies fade out, fireflies come
+        g.S.clock = 22 * 60; yield return new WaitForSeconds(3.5f);
+        Debug.Log($"[P16] home night: {critters.Butterflies} butterflies, {critters.Fireflies} fireflies");
+        Assert.AreEqual(0, critters.Butterflies, "夜里蝴蝶收起来"); Assert.GreaterOrEqual(critters.Fireflies, 4, "夜里有萤火虫");
+        var grove = crowns.OrderBy(c => crowns.Count(o => Vector3.Distance(o, c) < 6f) > 2 ? 0 : 1).ThenBy(c => Vector3.Distance(c, spot)).First();
+        Stand(grove + new Vector3(3f, 0, -2f)); orbit.distance = 7f; orbit.pitch = .3f; orbit.yaw = -.9f; orbit.Snap();
+        yield return new WaitForSeconds(2.5f); Shot("p16_fireflies");
+        // indoors: none
+        g.S.clock = 10 * 60; GameSession.I.GoTo("house"); yield return WaitArea("house");
+        Assert.IsNull(AmbientCritters.Of(GameSession.I.Area.gameObject.scene), "屋里没有蝴蝶");
+    }
+
     // every tile centre the hero can stand on in the current area
     static System.Collections.Generic.List<Vector3> WalkableTiles()
     {
@@ -469,7 +518,7 @@ public class HomeIslandPlayTests
         orbit.yaw = Mathf.PI / 2; orbit.pitch = .34f; orbit.distance = orbit.maxDistance; orbit.Snap();
         var visible = Camera.main.WorldToViewportPoint(beam.transform.position);
         Assert.IsTrue(visible.z > 0 && visible.x > 0 && visible.x < 1 && visible.y > 0 && visible.y < 1);
-        yield return Frames(2); Shot("p12_beam_home");
+        yield return new WaitForSeconds(.3f); Shot("p12_beam_home");   // 12-05: after the toast's 0.17 s fade-in
         Assert.IsTrue(GameSession.Store.Load().state.world.lastBeamNight == s.day);
         yield return Load("Expedition");
         Assert.IsNotNull(GameObject.Find("远方灯塔光"));

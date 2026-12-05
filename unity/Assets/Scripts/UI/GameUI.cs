@@ -455,12 +455,13 @@ namespace Lingmu.UI
         static string ActionDetail(Spot s)
         {
             if (s.kind is "dock" or "airship")
-                return s.label?.Contains("朝海") == true ? $"航程 {Travel.TravelMin} 分钟 · 朝海可钓鱼" : $"航程 {Travel.TravelMin} 分钟";
+                // 12-05 (review): the other action on the same planks is an alternative, not part of this one: "转身…"
+                return s.label?.Contains("朝海") == true ? $"航程 {Travel.TravelMin} 分钟 · 转身朝海可钓鱼" : $"航程 {Travel.TravelMin} 分钟";
             if (s.kind is "bridge" or "home") return $"步行 {Travel.BridgeMin} 分钟";
             if (s.kind == "fish")
             {
                 if (s.verb == "收竿") return s.label == "!" ? "现在收竿" : "等鱼咬钩";
-                return s.label?.Contains("朝艇") == true ? "朝艇可登艇" : "看到叹号时收竿";
+                return s.label?.Contains("朝艇") == true ? "转身朝飞艇可登艇" : "看到叹号时收竿";
             }
             string line = s.label;
             if (string.IsNullOrEmpty(line)) return null;
