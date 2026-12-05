@@ -206,7 +206,8 @@ namespace Lingmu.Player
         void EndAction()
         {
             var n = nextAction; nextAction = null;
-            if (n != null && PlayAction(n, nextFrom, nextHold, tool: HeldTool)) return;
+            // 12-06 (GPT review): arms-up emotes put the tool away (a net held through "cheer" sat on top of the cap)
+            if (n != null && PlayAction(n, nextFrom, nextHold, tool: n is "cheer" ? null : HeldTool)) return;
             Drop(); actionUntil = -1; frozenUntil = 0;
             if (animator) { animator.speed = 1; animator.CrossFadeInFixedTime("Move", .2f); }
         }

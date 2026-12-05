@@ -123,7 +123,9 @@ Shader "Lingmu/Water"
                 float2 uv2 = p * _RippleScale * 1.9 + float2(-t * _RippleSpeed * 0.8, t * _RippleSpeed * 1.1);
                 half3 n1 = UnpackNormal(SAMPLE_TEXTURE2D(_NormalMap, sampler_NormalMap, uv1));
                 half3 n2 = UnpackNormal(SAMPLE_TEXTURE2D(_NormalMap, sampler_NormalMap, uv2));
-                half2 slope = (n1.xy + n2.xy) * _RippleStrength * 0.5 + rings(p, t) * 0.35 * _Rings;
+                // 12-06 (GPT review "dense silver ripples make the surface look foil-lined"): calmer toward the shallows
+                half calm = lerp(0.4h, 1.0h, smoothstep(0.28, 0.62, d));
+                half2 slope = ((n1.xy + n2.xy) * _RippleStrength * 0.5 + rings(p, t) * 0.35 * _Rings) * calm;
                 half3 n = normalize(half3(slope.x, 1, slope.y));         // tangent space → world (the pond is flat, facing up)
 
                 float4 shadowCoord = TransformWorldToShadowCoord(i.positionWS);
@@ -149,7 +151,7 @@ Shader "Lingmu/Water"
                 col = lerp(col, _Bank.rgb * (sun.color * 0.45 * shadow + ambient * 0.55), bank * 0.42);
                 // sun glint and sparkles where the ripples catch the sun
                 half spec = pow(saturate(dot(n, H)), _Gloss) * _Glint;
-                half sparkle = step(0.985, saturate(dot(n, H))) * step(0.6, hash21(floor(p * 40) + floor(t * 6)));
+                half sparkle = step(0.985, saturate(dot(n, H))) * step(0.74, hash21(floor(p * 40) + floor(t * 6))) * smoothstep(0.32, 0.6, d);
                 col += sun.color * (spec + sparkle * 0.8) * sun.shadowAttenuation;
                 // foam at the shoreline (where the bank meets the water, ~.28) and a second, fainter line that laps in and out
                 half lap = sin(t * 1.3 + p.x * 0.9 + p.y * 0.7) * 0.025;

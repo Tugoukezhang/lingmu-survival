@@ -8,6 +8,9 @@ Shader "Lingmu/FountainWater"
         _HighlightColor ("Foam / Specular", Color) = (0.96, 0.99, 1.0, 0.90)
         _ScrollSpeed ("Flow speed", Float) = 1.65
         _Wobble ("Wobble", Float) = 1
+        // 12-06: 1 = fade in and out along v (jets, arcs); 0 = no end fade (GaleArena's wind ribbon tiles v round its ring,
+        // and with the fade only the first quarter of the ring ever showed, a lone white sweep on one side)
+        _EndFade ("Fade the ends along v", Float) = 1
     }
     SubShader
     {
@@ -29,7 +32,7 @@ Shader "Lingmu/FountainWater"
 
             CBUFFER_START(UnityPerMaterial)
                 half4 _ShallowColor, _HighlightColor;
-                float _ScrollSpeed, _Wobble;
+                float _ScrollSpeed, _Wobble, _EndFade;
             CBUFFER_END
 
             struct Attributes { float4 positionOS : POSITION; float3 normalOS : NORMAL; float2 uv : TEXCOORD0; };
@@ -73,7 +76,7 @@ Shader "Lingmu/FountainWater"
                 half spec = pow(saturate(abs(dot(n, halfVec))), 28.0) * 0.75;
                 half fres = pow(1.0 - saturate(abs(dot(n, viewDir))), 1.8);
                 half3 col = lerp(_ShallowColor.rgb, _HighlightColor.rgb, saturate(streak * 0.8 + fres * 0.5 + spec));
-                float endFade = smoothstep(0.0, 0.12, v) * smoothstep(1.0, 0.82, v);
+                float endFade = lerp(1.0, smoothstep(0.0, 0.12, v) * smoothstep(1.0, 0.82, v), _EndFade);
                 float sideFade = sin(saturate(u) * 3.14159265);
                 half a = saturate(_ShallowColor.a * 0.70 + streak * 0.25 + fres * 0.22 + spec * 0.25) * endFade * (0.45 + 0.55 * sideFade);
                 return half4(MixFog(col, i.fog), a);

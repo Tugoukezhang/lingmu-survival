@@ -90,6 +90,9 @@ public class LingmuModelImport : AssetPostprocessor
         {
             var mesh = r is SkinnedMeshRenderer sk ? sk.sharedMesh : r.GetComponent<MeshFilter>()?.sharedMesh;
             if (mesh && mesh.vertexCount > 0) mesh.tangents = VolumeNormals(mesh, 28);
+            // 12-06 (QB-6): the fragmented Tripo atlases get big-island UVs (Editor/LingmuReUV.cs); after the volume normals,
+            // which are copied along when the vertices are split again
+            if (mesh && mesh.vertexCount > 0 && LingmuReUV.Wants(assetImporter)) LingmuReUV.Apply(mesh, assetPath);
         }
     }
 
@@ -336,7 +339,8 @@ public class LingmuModelImport : AssetPostprocessor
         // atlases are big painted islands: a smaller push.
         if (assetPath.StartsWith("Assets/Art/Characters/"))
         {
-            bool fragmented = assetPath.Contains("/H01_") || assetPath.Contains("/A01_player") || assetPath.Contains("_npc_");
+            // the rebaked big-island textures (LingmuReUV, "_big") are no longer fragmented
+            bool fragmented = (assetPath.Contains("/H01_") || assetPath.Contains("/A01_player") || assetPath.Contains("_npc_")) && !assetPath.Contains("_big");
             ti.mipMapBias = fragmented ? -0.7f : -0.35f;   // 建议
         }
         var android = ti.GetPlatformTextureSettings("Android");

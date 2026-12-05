@@ -35,6 +35,9 @@ Shader "Lingmu/Grass"
         // 12-06 (质感大修, 星布谷地 lesson "草地毛绒感"): sunlit blade tips glow a warm yellow-green over a deeper root
         _TipColor ("Tip glow colour", Color) = (1, 0.97, 0.72, 1)
         _TipMix ("Tip glow", Range(0, 1)) = 0
+        // 12-06 (GPT review "tufts end in straight-edged strips"): the bottom of a tuft picture is a flat line; cut it at a
+        // ragged height (value noise across the card) and let the last part take the ground colour, so tufts grow out of it
+        _RootFray ("Ragged root (share of the picture)", Range(0, 0.4)) = 0
     }
     SubShader
     {
@@ -73,6 +76,7 @@ Shader "Lingmu/Grass"
                 half _GustSheen, _SideShade;
                 half4 _TipColor;
                 half _TipMix;
+                half _RootFray;
             CBUFFER_END
             // global wind (World/WindField.cs): xy = direction across the ground (world x, z), z = a steady lean along it (m),
             // w = gust strength multiplier. Unset (zero) = the island's usual wind.
@@ -96,7 +100,7 @@ Shader "Lingmu/Grass"
                 half fog : TEXCOORD2;
                 half3 tint : TEXCOORD3;
                 half3 ground : TEXCOORD4;
-                half2 extra : TEXCOORD5;    // x: how far across the card (strip windows fade at the sides), y: gust strength
+                float3 extra : TEXCOORD5;   // x: how far across the card (strip windows fade at the sides), y: gust strength, z: this clump's random seed
                 half3 normalWS : TEXCOORD6;
                 UNITY_VERTEX_INPUT_INSTANCE_ID
             };
@@ -151,7 +155,7 @@ Shader "Lingmu/Grass"
                 if (_Cells > 1.5) uv = (uv + float2(floor(r1 * 2), floor(r2 * 2))) * 0.5;
                 if (_Strip > 0) uv.x = uv.x * _Strip + r1 * (1 - _Strip);
                 o.uv = uv;
-                o.extra = half2(v.uv.x, gust);
+                o.extra = float3(v.uv.x, gust, r1 * 61.0);
                 float patch = sin(origin.x * 0.21 + 1.3) * sin(origin.z * 0.17 + 0.4) * 0.5 + 0.5;   // big soft patches
                 float k = saturate(lerp(r2, patch, 0.6));
                 o.tint = lerp(half3(1, 1, 1), lerp(half3(0.72, 0.84, 0.8), half3(1.02, 1.0, 0.84), k), _Vary);
@@ -160,11 +164,24 @@ Shader "Lingmu/Grass"
                 return o;
             }
 
+            float hash11(float n) { return frac(sin(n) * 43758.5453); }
+            float vnoise1(float x) { float i = floor(x), f = frac(x); f = f * f * (3 - 2 * f); return lerp(hash11(i), hash11(i + 1), f); }
+
             half4 frag(Varyings i) : SV_Target
             {
                 UNITY_SETUP_INSTANCE_ID(i);
                 half4 c = SAMPLE_TEXTURE2D(_BaseMap, sampler_BaseMap, i.uv) * _Color;
                 if (_Strip > 0) c.a *= smoothstep(0, 0.16, i.extra.x) * smoothstep(1, 0.84, i.extra.x);
+                // height in the picture above the ground line (lawn cards: _Bury of the card is under the ground, and the
+                // strip's solid lower part used to stand out of it as a dark band with a straight bottom)
+                float rootT = saturate(((_Cells > 1.5 ? frac(i.uv.y * 2) : i.uv.y) - _Bury) / (1 - _Bury));
+                if (_RootFray > 0)
+                {
+                    // a ragged cut line: two octaves across the card, seeded by where the clump stands
+                    float seed = i.extra.z;
+                    float edge = _RootFray * (0.25 + 0.75 * (vnoise1(i.extra.x * 9 + seed) * 0.65 + vnoise1(i.extra.x * 23 + seed * 1.7) * 0.35));
+                    clip(rootT - edge);
+                }
                 clip(c.a - _Cutoff);
                 float4 shadowCoord = TransformWorldToShadowCoord(i.positionWS);
                 Light sun = GetMainLight(shadowCoord, i.positionWS, half4(1, 1, 1, 1));
@@ -179,9 +196,13 @@ Shader "Lingmu/Grass"
                 // only separate blades stand out of the ground; heights here count from the ground line.
                 tipT = saturate((tipT - _Bury) / (1 - _Bury));
                 half mixG = _GroundMix * (1 - 0.55 * saturate(tipT));
+                // the ragged root melts into the ground colour (where the cut leaves it)
+                if (_RootFray > 0) mixG = max(mixG, saturate(1 - (rootT - _RootFray * 0.25) / (_RootFray * 1.6)) * 0.85);
                 half3 albedo = lerp(c.rgb * i.tint, i.ground * 1.06, mixG);
                 albedo = lerp(albedo, albedo * _TipColor.rgb * 1.3h, _TipMix * tipT * tipT);
-                half3 col = albedo * light * lerp(_RootShade, 1.05, saturate(tipT * 1.4));
+                half shade = lerp(_RootShade, 1.05, saturate(tipT * 1.4));
+                if (_RootFray > 0) shade = lerp(0.92h, shade, saturate(rootT / (_RootFray * 1.8)));   // the root no darker than the ground it melts into
+                half3 col = albedo * light * shade;
                 col *= 1 + _GustSheen * i.extra.y * saturate(tipT * 1.3);
                 col = MixFog(col, i.fog);
                 return half4(col, 1);

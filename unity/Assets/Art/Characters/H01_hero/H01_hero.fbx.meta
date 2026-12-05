@@ -3,7 +3,12 @@ guid: ee13193b15693d14ca670384750e5757
 ModelImporter:
   serializedVersion: 24300
   internalIDToNameTable: []
-  externalObjects: {}
+  externalObjects:
+  - first:
+      type: UnityEngine:Material
+      assembly: UnityEngine.CoreModule
+      name: tripo_mat_d1041f09
+    second: {fileID: 2100000, guid: 40f2a07ce0c097343b744b7caa56d227, type: 2}
   materials:
     materialImportMode: 2
     materialName: 0
@@ -1522,6 +1527,6 @@ ModelImporter:
   importBlendShapeDeformPercent: 1
   remapMaterialsIfMaterialImportModeIsNone: 0
   additionalBone: 0
-  userData: 
+  userData: reuv
   assetBundleName: 
   assetBundleVariant: 

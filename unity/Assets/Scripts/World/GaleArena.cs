@@ -442,9 +442,10 @@ namespace Lingmu.World
             if (wShader)
             {
                 ribbonMat = new Material(wShader) { name = "wind ribbon mat" };
-                ribbonMat.SetColor("_ShallowColor", new Color(0.90f, 0.96f, 1.0f, 0.36f));
-                ribbonMat.SetColor("_HighlightColor", new Color(1.0f, 0.99f, 0.94f, 0.66f));
+                ribbonMat.SetColor("_ShallowColor", new Color(0.90f, 0.96f, 1.0f, 0.24f));   // 建议: all round now, so fainter
+                ribbonMat.SetColor("_HighlightColor", new Color(1.0f, 0.99f, 0.94f, 0.50f));
                 ribbonMat.SetFloat("_ScrollSpeed", 0.9f);
+                ribbonMat.SetFloat("_EndFade", 0);   // 12-06: the whole ring, not one quarter of it (GPT review: "a white sweep along the empty edge")
                 arenaOwned.Add(ribbonMat);
                 ribbonRenderer.sharedMaterial = ribbonMat;
             }

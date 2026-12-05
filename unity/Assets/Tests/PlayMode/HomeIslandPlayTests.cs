@@ -1987,6 +1987,10 @@ public class HomeIslandPlayTests
         Assert.LessOrEqual(water.Sum(p => p.main.maxParticles), 800, "喷泉粒子总量有上限");
         var wave = pool.transform.Find("落水/落点波纹")?.GetComponent<ParticleSystem>();
         Assert.IsNotNull(wave);
+        // 12-06 (3rd, GPT review "pellets"): the column opens into a ring of falling water arcs, not a plume of drops
+        var umbrella = pool.transform.Find("落水/水伞")?.GetComponent<MeshFilter>();
+        Assert.IsNotNull(umbrella, "水柱顶上散开成一圈落下的水弧");
+        Assert.Greater(umbrella.sharedMesh.vertexCount, 300);
         yield return new WaitForSeconds(.16f);
         Assert.Greater(wave.particleCount, 0, "落水点的波纹持续扩散");
 

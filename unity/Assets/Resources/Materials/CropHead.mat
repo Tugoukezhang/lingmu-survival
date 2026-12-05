@@ -40,14 +40,17 @@ Material:
     - _GroundMix: 0
     - _Gust: 0
     - _GustSheen: 0
+    - _RootFray: 0
     - _RootShade: 1
     - _SideShade: 0
     - _Strip: 0
+    - _TipMix: 0
     - _Vary: 0
     - _Wind: 0.015
     - _WindSpeed: 1.6
     m_Colors:
     - _Color: {r: 1, g: 1, b: 1, a: 1}
     - _GroundST: {r: 0, g: 0, b: 0, a: 0}
+    - _TipColor: {r: 1, g: 0.96999997, b: 0.72, a: 1}
   m_BuildTextureStacks: []
   m_AllowLocking: 1

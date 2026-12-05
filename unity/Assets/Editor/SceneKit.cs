@@ -136,8 +136,9 @@ public static class SceneKit
                 m.SetFloat("_HazeEndDepth", 7.5f);
                 m.SetColor("_HazeColor", new Color(0.72f, 0.80f, 0.89f, 1f));
                 m.SetFloat("_MacroTint", 0.11f);
-                m.SetColor("_ShadowTint", new Color(0.70f, 0.72f, 0.85f, 1f));
-                m.SetColor("_DeepTint", new Color(0.56f, 0.58f, 0.74f, 1f));
+                // 12-06 (QB-2, lifted cool shadows): the values tuned on the material, kept here so an update does not undo them
+                m.SetColor("_ShadowTint", new Color(0.76f, 0.78f, 0.92f, 1f));
+                m.SetColor("_DeepTint", new Color(0.62f, 0.64f, 0.82f, 1f));
                 m.SetFloat("_Ambient", 0.22f);
             });
         var seaTex = Tex("Assets/Art/Sky/cloud_sea.png");
@@ -173,11 +174,13 @@ public static class SceneKit
             // grass and flowers painted by the image model (tools/ai/prompts, cut with tools/art/sprite_sheet.py): four tuft shapes in one sheet
             var tufts = Grass("Grass", "Assets/Art/Ground/grass_tufts.png", 0.45f, 0.6f, 0.07f, 2, 1);
             tufts.SetColor("_Color", new Color(0.86f, 0.9f, 0.78f));       // the painted tufts are a bright lime: calm them to the ground's greens
+            tufts.SetFloat("_RootFray", 0.16f);   // 12-06 建议: ragged roots that melt into the ground
             // 11-28: the dense lawn (World/GrassField): camera-facing cards cut from a GPT-painted gouache strip of blades,
             // swaying with the field-wide gusts and lightening under them
             var lawn = Grass("GrassLawn", "Assets/Art/Ground/grass_lawn.png", 0.5f, 0.68f, 0.035f, 1, 0.8f);
             lawn.SetFloat("_Billboard", 1); lawn.SetFloat("_Bury", 0.5f); lawn.SetFloat("_Strip", 0.26f); lawn.SetFloat("_Gust", 0.07f); lawn.SetFloat("_GustSheen", 0.22f);
             lawn.SetColor("_Color", new Color(0.9f, 0.94f, 0.84f));
+            lawn.SetFloat("_RootFray", 0.24f);   // 12-06 建议: no straight-bottomed bands where the cards meet the ground
             Grass("FlowerDaisy", "Assets/Art/Ground/flower_daisy.png", 0.5f, 1f, 0.03f, 1, 0.3f);
             Grass("FlowerYellow", "Assets/Art/Ground/flower_yellow.png", 0.5f, 1f, 0.03f, 1, 0.3f);
             Grass("FlowerBlue", "Assets/Art/Ground/flower_blue.png", 0.5f, 1f, 0.03f, 1, 0.3f);
@@ -202,7 +205,8 @@ public static class SceneKit
         if (waterShader) Make("Water", waterShader, m =>
         {
             if (waterN) m.SetTexture("_NormalMap", waterN);
-            m.SetColor("_Shallow", new Color(0.3f, 0.78f, 0.8f)); m.SetColor("_Deep", new Color(0.07f, 0.38f, 0.64f)); m.SetColor("_Sky", new Color(0.62f, 0.8f, 0.96f));
+            // 12-06 (QB-10, sunk ponds): the colours tuned on the material, kept here so an update does not undo them
+            m.SetColor("_Shallow", new Color(0.36f, 0.66f, 0.60f)); m.SetColor("_Deep", new Color(0.07f, 0.27f, 0.36f)); m.SetColor("_Sky", new Color(0.66f, 0.80f, 0.92f));
         });
         var skyShader = Shader.Find("Lingmu/Sky");
         Material sky = null;
@@ -449,8 +453,14 @@ public static class SceneKit
     };
 
     // the closed-eye copy of a model's texture, if tools/eyes/make_blink.py made one (World/Blink.cs)
-    static Texture2D EyesClosed(string folder) => AssetDatabase.FindAssets("t:Texture2D", new[] { folder }).Select(AssetDatabase.GUIDToAssetPath)
-        .Where(p => p.Contains("_eyes_closed")).Select(AssetDatabase.LoadAssetAtPath<Texture2D>).FirstOrDefault();
+    // (with big-island UVs, Editor/LingmuReUV.cs: the rebaked "_big_eyes_closed" one, which fits the new UVs)
+    static Texture2D EyesClosed(string folder)
+    {
+        var fbx = AssetDatabase.FindAssets("t:Model", new[] { folder }).Select(AssetDatabase.GUIDToAssetPath).FirstOrDefault();
+        bool big = fbx != null && LingmuReUV.Wants(AssetImporter.GetAtPath(fbx));
+        return AssetDatabase.FindAssets("t:Texture2D", new[] { folder }).Select(AssetDatabase.GUIDToAssetPath)
+            .Where(p => p.Contains("_eyes_closed") && p.Contains("_big") == big).Select(AssetDatabase.LoadAssetAtPath<Texture2D>).FirstOrDefault();
+    }
 
     // models that came out of the Tripo website facing −Z (the shark and the star bear remade from three views, 11-22)
     // + the hero (11-23: re-exported with 22 motions after Tripo flipped its export, the owner saw him running backwards)

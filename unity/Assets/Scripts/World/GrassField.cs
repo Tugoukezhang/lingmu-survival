@@ -72,8 +72,10 @@ namespace Lingmu.World
             if (reedMat)
             {
                 reedMat.name = "Reed";
-                reedMat.SetColor("_Color", new Color(0.55f, 0.67f, 0.43f));
-                reedMat.SetFloat("_RootShade", 0.34f);
+                // 12-06 建议 (GPT review "dark conical reeds"): a lighter sage, less root shade, so the beds read as soft
+                // clumps rather than little dark pines
+                reedMat.SetColor("_Color", new Color(0.63f, 0.75f, 0.49f));
+                reedMat.SetFloat("_RootShade", 0.48f);
                 reedMat.SetFloat("_Vary", 0.52f);
                 reedMat.SetFloat("_SideShade", 0.48f);
                 reedMat.SetFloat("_Gust", 0.08f);
@@ -234,7 +236,12 @@ namespace Lingmu.World
                         for (int j = 0; j < 5; ++j)
                         {
                             float x = tx + R(), y = ty + R(), d = terrain.WaterDepthAt(x, y);
-                            if (d > .055f && d < .35f) AddBlade(reeds, x, y, .40f + .26f * R(), .16f + .09f * R(), 360 * R(), R() * 9);
+                            if (!(d > .055f && d < .35f)) continue;
+                            float h = .40f + .26f * R(), w = .16f + .09f * R(), yaw = 360 * R(), lean = R() * 9;
+                            // 12-06 (GPT review "the pond looks fenced in"): reeds grow in a few beds with open bank between
+                            // them (the same random draws as before, so nothing else on the island moves)
+                            float bed = Mathf.PerlinNoise(x * .62f + 13.7f, y * .62f + 5.3f);
+                            if (bed > .46f) AddBlade(reeds, x, y, h * (.85f + .5f * (bed - .46f)), w * 1.35f, yaw, lean);
                         }
                 }
 

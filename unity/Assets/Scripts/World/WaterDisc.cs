@@ -1,5 +1,8 @@
 // 12-06 (质感大修 2, owner: 喷泉 固定的蓝色水柱一下就穿帮)
 // Only the pond surface belongs in edit mode. In play, a thin moving core joins the spray to the nozzle.
+// 12-06 (3rd, GPT review "the fountain spits pellets"): the jet is no longer a plume of particles. The column opens at the
+// top into a ring of falling water arcs (tapered tubes along parabolas, Shaders/LingmuFountainWater scrolls streaks
+// along them), a few sparkling drops ride the column, and the splashes and rings sit where the arcs come down.
 using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.Rendering;
@@ -16,14 +19,17 @@ namespace Lingmu.World
 
         // 建议：tune in local basin metres, seconds and particles/s, independent of the fitted FBX scale.
         const float Gravity = 9.81f, NozzleY = .11f;
-        const float PlumeAngle = 5f, PlumeRadius = .015f, PlumeSpread = .06f, PlumeRate = 260f, PlumeGravity = 1f;
-        // 12-06 (2nd): finer and denser, crisp drops instead of soft blobs (the first shot read as cotton wool)
-        const float PlumeMinSize = .022f, PlumeMaxSize = .04f, PlumeFadeIn = .08f, PlumeStretch = .03f, StretchLength = 1f;
+        const float PlumeAngle = 5f, PlumeRadius = .015f, PlumeSpread = .06f, PlumeRate = 34f, PlumeGravity = 1f;
+        // 12-06 (3rd): the column and the arcs carry the water now; the drops are a light sprinkle along them
+        const float PlumeMinSize = .010f, PlumeMaxSize = .018f, PlumeFadeIn = .08f, PlumeStretch = .02f, StretchLength = 1f;
+        // 建议: the arcs (local basin units: share of the basin radius / of the spout height)
+        const int Arcs = 8, ArcSides = 6, ArcSegments = 16;
+        const float ArcReach = .52f, ArcRise = .10f, ArcTopRadius = .032f, ArcEndRadius = .019f, ArcEndY = .015f;
         const int CoreSides = 10, CoreRings = 8;
-        const float CoreHeight = .82f, CoreBaseRadius = .034f, CoreTipRadius = .016f, CoreBoundsPad = .05f;
+        const float CoreHeight = .82f, CoreBaseRadius = .046f, CoreTipRadius = .024f, CoreBoundsPad = .05f;
         const float CrownHeight = .92f, CrownRadius = .035f, CrownRate = 16f, CrownGravity = .6f;
         const float CrownMinLife = .30f, CrownMaxLife = .45f, CrownMinSpeed = .15f, CrownMaxSpeed = .35f;
-        const float CrownMinSize = .07f, CrownMaxSize = .13f, CrownGrowth = 1.4f;
+        const float CrownMinSize = .05f, CrownMaxSize = .09f, CrownGrowth = 1.3f;
         const float SplashY = .01f, SplashRate = 40f, SplashBand = .35f, SplashScatter = .2f, SplashGravity = 1.3f;
         const float SplashMinLife = .22f, SplashMaxLife = .40f, SplashMinSpeed = .45f, SplashMaxSpeed = .95f;
         const float SplashMinSize = .025f, SplashMaxSize = .05f, SplashStretch = .05f;
@@ -32,11 +38,11 @@ namespace Lingmu.World
         const float FootY = .015f, FootRate = 6f, FootMinLife = 1f, FootMaxLife = 1.4f;
         const float FootMinSize = .22f, FootMaxSize = .32f, FootGrowth = 1.6f, FootSpin = .4f; // rad/s
         static readonly Vector3 FaceUp = new(-90, 0, 0);
-        static readonly Color PlumeTint = new(.92f, .98f, 1, .86f), CrownTint = new(1, 1, 1, .55f);
+        static readonly Color PlumeTint = new(.95f, .99f, 1, .75f), CrownTint = new(1, 1, 1, .32f);
         static readonly Color SplashTint = new(.95f, .99f, 1, .8f), FootTint = new(1, 1, 1, .35f);
 
         static Material mist, drop, ringMat;
-        Mesh mesh, core;
+        Mesh mesh, core, arcs;
         Material mat;
         Transform effects;
         float metre;
@@ -67,14 +73,16 @@ namespace Lingmu.World
             effects.gameObject.hideFlags = HideFlags.DontSave;
             core = MakeCore();
             Part("水芯", core, streamMaterial);
+            float reach = ArcReach * radius;
+            arcs = MakeArcs(reach);
+            Part("水伞", arcs, streamMaterial);
             if (!mist) mist = PropFx.Ink("mist");
             if (!drop) drop = PropFx.Ink("drop");   // a round drop with a soft rim
             if (!ringMat) ringMat = Resources.Load<Material>("Materials/FxRing");
 
             var v = Mathf.Sqrt(2f * Gravity * spoutHeight);
             var life = FlightTime(v);
-            var landing = v * Mathf.Sin(PlumeAngle * Mathf.Deg2Rad) * life;
-            Plume(v); Crown(); Splashes(landing); LandingRings(landing); BaseFoam();
+            Plume(v); Crown(); Splashes(reach); LandingRings(reach); BaseFoam();
         }
 
         static float FlightTime(float v) => (v + Mathf.Sqrt(v * v + 2f * Gravity * NozzleY)) / Gravity;
@@ -156,6 +164,48 @@ namespace Lingmu.World
             return m;
         }
 
+        // the umbrella: Arcs tapered tubes, each a parabola from the top of the column out and down to the water,
+        // spaced round the column with a little jitter so it is not a perfect star
+        Mesh MakeArcs(float reach)
+        {
+            float top = CoreHeight * spoutHeight, rise = ArcRise * spoutHeight;
+            var v = new List<Vector3>(); var normals = new List<Vector3>(); var uv = new List<Vector2>(); var tri = new List<int>();
+            var rnd = new System.Random(7);
+            for (int a = 0; a < Arcs; a++)
+            {
+                float yaw = (a + (float)rnd.NextDouble() * .35f) / Arcs * Mathf.PI * 2;
+                float far = reach * (.88f + .24f * (float)rnd.NextDouble()), lift = rise * (.8f + .4f * (float)rnd.NextDouble());
+                var dir = new Vector3(Mathf.Cos(yaw), 0, Mathf.Sin(yaw));
+                var p0 = Vector3.up * top + dir * CoreTipRadius;
+                var p2 = Vector3.up * ArcEndY + dir * far;
+                var p1 = Vector3.up * (top + lift * 2) + dir * (far * .32f);   // quadratic Bezier = a parabola, crest ≈ lift
+                var side = Vector3.Cross(Vector3.up, dir);
+                int start = v.Count;
+                for (int k = 0; k <= ArcSegments; k++)
+                {
+                    float t = k / (float)ArcSegments;
+                    var p = (1 - t) * (1 - t) * p0 + 2 * (1 - t) * t * p1 + t * t * p2;
+                    var tan = (2 * (1 - t) * (p1 - p0) + 2 * t * (p2 - p1)).normalized;
+                    var nrm = Vector3.Cross(tan, side).normalized;
+                    // thinnest where it falls fastest; starts thin where it peels off the column
+                    float r = Mathf.Lerp(ArcTopRadius, ArcEndRadius, t) * Mathf.SmoothStep(.45f, 1, Mathf.Min(1, t * 6));
+                    for (int i = 0; i <= ArcSides; i++)
+                    {
+                        float u = i / (float)ArcSides, ang = u * Mathf.PI * 2;
+                        var n = side * Mathf.Cos(ang) + nrm * Mathf.Sin(ang);
+                        v.Add(p + n * r); normals.Add(n); uv.Add(new Vector2(u, t * .9f + a * .13f % 1 * .1f));
+                        if (k == 0 || i == ArcSides) continue;
+                        int b = start + k * (ArcSides + 1) + i, c = b - ArcSides - 1;
+                        tri.AddRange(new[] { c, b, c + 1, c + 1, b, b + 1 });
+                    }
+                }
+            }
+            var m = new Mesh { name = "水伞", hideFlags = HideFlags.DontSave };
+            m.SetVertices(v); m.SetNormals(normals); m.SetUVs(0, uv); m.SetTriangles(tri, 0); m.RecalculateBounds();
+            var bounds = m.bounds; bounds.Expand(CoreBoundsPad); m.bounds = bounds;
+            return m;
+        }
+
         void Plume(float v)
         {
             var lo = v * (1f - PlumeSpread); var hi = v * (1f + PlumeSpread);
@@ -234,8 +284,8 @@ namespace Lingmu.World
             if (effects) { effects.gameObject.SetActive(false); Release(effects.gameObject); effects = null; }
             var mf = GetComponent<MeshFilter>(); if (mf && mf.sharedMesh == mesh) mf.sharedMesh = null;
             var mr = GetComponent<MeshRenderer>(); if (mr && mr.sharedMaterial == mat) mr.sharedMaterial = null;
-            Release(core); Release(mesh); Release(mat);
-            core = mesh = null; mat = null;
+            Release(core); Release(arcs); Release(mesh); Release(mat);
+            core = arcs = mesh = null; mat = null;
         }
 
         static void Release(Object o)
