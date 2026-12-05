@@ -82,7 +82,10 @@ Shader "Lingmu/Toon"
                 // (texture minus its blur), so the terminator breaks along the brushwork instead of a smooth CG gradient.
                 half3 nl = normalize(lerp(n, normalize(i.volWS + 1e-5), _Volume));
                 half3 near = SAMPLE_TEXTURE2D_BIAS(_BaseMap, sampler_BaseMap, i.uv, 1.5).rgb * _BaseColor.rgb;
-                half stroke = dot(base.rgb - near, half3(0.3, 0.59, 0.11));
+                // 12-05: clamped. The mip-biased tap reaches across UV seams into the next island of the atlas (Tripo packs
+                // them edge to edge), and the jump there drew thin dark hairlines along seams, e.g. a ring round a closed
+                // eye. Painted strokes stay inside the clamp (建议 0.08: about 90% of strokes measured on the pets).
+                half stroke = clamp(dot(base.rgb - near, half3(0.3, 0.59, 0.11)), -0.08, 0.08);
                 Light sun = GetMainLight(TransformWorldToShadowCoord(i.positionWS), i.positionWS, half4(1, 1, 1, 1));
                 half ndl = dot(nl, sun.direction) * 0.5 + 0.5 + stroke * _Brush;
                 half shade = smoothstep(_Step - _Soft, _Step + _Soft, ndl);

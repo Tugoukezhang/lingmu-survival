@@ -713,7 +713,22 @@ public class HomeIslandPlayTests
         yield return new WaitForSeconds(0.4f); Shot("pet_anim_walk_a"); yield return new WaitForSeconds(0.43f); Shot("pet_anim_walk_b");
         // blinking (tools/eyes/make_blink.py): every pet has its closed-eye texture; held shut for the picture
         foreach (var pg in lineup) { var bl = pg.GetComponent<Blink>(); Assert.IsNotNull(bl, "会眨眼 " + pg.name); bl.Hold = true; }
-        yield return null; Shot("pets_blink"); cam.enabled = true;
+        yield return null; Shot("pets_blink");
+        // 12-05: the closed lids from the front (pup + acorn, star bear), open first for comparison: no disc, rim or lash
+        // left round the lid (make_blink.py membrane fill + rim pass)
+        foreach (var pg in lineup) pg.GetComponent<Blink>().Hold = false;
+        Vector3[] faces = { basePos + new Vector3(1.35f, 0.34f, 0), basePos + new Vector3(3.6f, 0.4f, 0) };
+        for (int f = 0; f < faces.Length; f++)
+        {
+            cam.transform.position = faces[f] + new Vector3(0, 0.12f, -1.05f); cam.transform.LookAt(faces[f]);
+            yield return new WaitForSeconds(0.25f); Shot("pets_eyes_open_" + f);
+            foreach (var pg in lineup) pg.GetComponent<Blink>().Hold = true;
+            yield return null; Shot("pets_eyes_closed_" + f);
+            cam.transform.position = faces[f] + new Vector3(0.75f, 0.2f, -0.8f); cam.transform.LookAt(faces[f]);
+            yield return null; Shot("pets_eyes_closed_side_" + f);
+            foreach (var pg in lineup) pg.GetComponent<Blink>().Hold = false;
+        }
+        cam.enabled = true;
         GameSession.I.player.position += new Vector3(0, 0, 6);
         foreach (var pg in lineup) Object.Destroy(pg);
         cam.distance = 6.875f;

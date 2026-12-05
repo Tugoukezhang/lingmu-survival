@@ -5,9 +5,12 @@
 # the texture the eye is filled with the surrounding colour and a soft "︶" lid line is drawn across it. Everything is
 # decided in the front view, so the lid line is level and curved the right way whatever the texture layout is.
 #
-#   python -I tools/eyes/make_blink.py [model ...]        (inputs in D:/ClaudeTools/eyes/<model>/, see eyes.json)
+#   python tools/eyes/make_blink.py [model ...]           (inputs in D:/ClaudeTools/eyes/<model>/, see eyes.json)
 # writes  unity/Assets/Art/Characters/<model>/Textures/<texture>_eyes_closed.jpg
-# and     D:/ClaudeTools/eyes/<model>/blink_check.png   (front view: eye outline + lid line | open | closed)
+# and     D:/ClaudeTools/eyes/<model>/blink_check.png   (front view: eye outline + lid line | open | closed render)
+# Inputs: face_render.py + dump_mesh.py output for the CURRENT fbx (re-dump after any mesh change, e.g. a decimation).
+# BLINK_OUT=<dir> writes the texture and check there instead (preview); BLINK_DEBUG=1 prints the lid detail choices and
+# saves changed_debug.png (white = changed texels, red = padding). Models marked "frozen" are skipped unless named.
 import sys, json, glob, os
 import numpy as np
 from PIL import Image
@@ -17,6 +20,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(HERE))
 WORK = 'D:/ClaudeTools/eyes'
 LID = np.array([0.24, 0.14, 0.10], np.float32)   # warm dark brown, like the toon outline
+LUMA = np.array([0.3, 0.59, 0.11], np.float32)
+PAD = 48   # texture padding round each changed piece that takes the closed lid, so the smaller mips don't pull the open eye back in
 
 
 def project(P, face, side):
@@ -44,6 +49,17 @@ def raster(tri, w, h):
     return (X[ins] - 0.5).astype(int), (Y[ins] - 0.5).astype(int), np.stack([w0[ins], w1[ins], w2[ins]], 1)
 
 
+def fur_colours(px, k=3, share=0.12, seed=3):
+    """the main colours of the fur round an eye: k-means, keeping clusters with at least `share` of the pixels"""
+    rng = np.random.default_rng(seed)
+    c = px[rng.choice(len(px), k, replace=False)]
+    for _ in range(20):
+        lab = np.argmin(((px[:, None] - c[None]) ** 2).sum(2), 1)
+        c = np.stack([px[lab == i].mean(0) if (lab == i).any() else c[i] for i in range(k)])
+    keep = np.bincount(lab, minlength=k) >= share * len(px)
+    return c[keep]
+
+
 def segment(img, cx, cy, r, thresh, maxr=1.35):
     """the eye as a filled blob in the front view, grown from a rough centre and radius"""
     res = img.shape[0]; R = int(r * 1.9)
@@ -51,8 +67,14 @@ def segment(img, cx, cy, r, thresh, maxr=1.35):
     win = img[y0:y1, x0:x1]
     yy, xx = np.mgrid[y0:y1, x0:x1] + 0.5
     d = np.hypot(xx - cx, yy - cy)
-    ref = np.median(win[(d > 1.4 * r) & (d < 1.8 * r)], axis=0)
-    lab, n = ndi.label(np.linalg.norm(win - ref, axis=2) > thresh)
+    ring = win[(d > 1.4 * r) & (d < 1.8 * r)]
+    ref = np.median(ring, axis=0)
+    # 12-05: faces with two fur colours round the eye (the pup: purple above, white below) have no single colour to
+    # compare with; their median matched neither, and the purple fur beside the eye counted as eye. Compare with each of
+    # the main fur colours in the ring instead (bright pixels only, so lash tips in the ring never count as fur).
+    refs = fur_colours(ring[ring @ LUMA > 0.4]) if (ring @ LUMA > 0.4).sum() > 50 else ref[None]
+    far = np.min(np.stack([np.linalg.norm(win - c, axis=2) for c in refs]), axis=0)
+    lab, n = ndi.label(far > thresh)
     if n == 0: raise SystemExit(f'no eye near {cx},{cy}')
     near = ndi.sum(d < 0.6 * r, lab, index=np.arange(1, n + 1))
     m = ndi.binary_fill_holes(lab == 1 + int(np.argmax(near)))
@@ -80,48 +102,102 @@ def dist_to_polyline(px, py, pts):
     return best
 
 
-def fill_lid(img, hole, eyes, seed=7, below_only=False):
-    """the closed lid in the front view. Above the lid line the colour comes from the fur above the eye, below it from the
-    cheek under the eye (each hole pixel takes the nearby ring pixels on its own side, weighted by distance, so colour
-    changes across the face carry on). Thin dark marks in the ring (lashes, lid lines) are left out by comparing each pixel
-    with its local median, so broad dark fur still counts. A faint stroke texture as strong as the ring's own keeps the lid
-    from reading as a smooth blur on a brushy texture. below_only (people: the fringe hangs over the eyes, so the colour
-    above is hair): the whole lid takes the cheek colour from under the eye."""
+def extend_marks(img, m, ref, cx, cy, r, lashr):
+    """segment() stops at maxr x radius, which leaves the lashes and the anti-aliased dark outline round the eye standing
+    next to the closed lid. Add dark pixels connected to the eye up to lashr x radius, and thin dark marks right round it."""
+    res = img.shape[0]; R = int(r * (lashr + 0.3))
+    y0, y1, x0, x1 = max(int(cy) - R, 0), min(int(cy) + R, res), max(int(cx) - R, 0), min(int(cx) + R, res)
+    lum = img[y0:y1, x0:x1] @ LUMA; mm = m[y0:y1, x0:x1]
+    yy, xx = np.mgrid[y0:y1, x0:x1] + 0.5
+    dark = (lum < min(0.45, 0.55 * float(ref @ LUMA))) & (np.hypot(xx - cx, yy - cy) < lashr * r)   # lashes: about half the skin's brightness
+    lab, _ = ndi.label(dark | mm)
+    keep = np.unique(lab[mm]); ext = np.isin(lab, keep[keep > 0])
+    thin = ndi.binary_dilation(ext, iterations=4) & (lum < ndi.median_filter(lum, size=9) - 0.08)
+    out = m.copy(); out[y0:y1, x0:x1] |= ndi.binary_fill_holes(ext | thin)
+    return out
+
+
+def rsd(a):
+    """robust spread of detail values (per channel, averaged): fur strokes count, the few strong edges of spots do not"""
+    return max(float((1.4826 * np.median(np.abs(a - np.median(a, axis=0)), axis=0)).mean()), 1e-5)
+
+
+def fill_lid(img, hole, eyes, below_only=False):
+    """the closed lid in the front view, in two layers:
+    colour: a membrane fill (every lid pixel is the mean of its four neighbours) fixed to the clean fur colour right round
+    the hole, so the lid meets the fur without a step (12-05: the old distance-weighted mean came out a paler, smoother
+    disc with a visible edge). Neighbours on opposite sides of the lid line are not linked, so above the line the lid takes
+    the fur above the eye and below it the cheek. below_only (people: the fringe hangs over the eyes, so the colour above
+    is hair): the pixels above the eye are not fixed, and the whole lid takes the cheek colour.
+    detail: the fine brush strokes of a nearby patch of fur (the hole's shape shifted onto plain fur of the same colour,
+    away from both eyes, edges and the background), scaled to the strength of the fur round the eye."""
+    from scipy.sparse import coo_matrix
+    from scipy.sparse.linalg import spsolve
     view = img.copy()
-    lum = img @ np.array([0.3, 0.59, 0.11], np.float32)
-    res = img.shape[0]; rng = np.random.default_rng(seed)
+    res = img.shape[0]
+    lum = img @ LUMA
+    bg = (img > 0.995).all(2)
+    hf = img - ndi.gaussian_filter(img, (2.5, 2.5, 0))   # fine strokes only (a wider band copied whole strands with their outlines)
+    edge = np.hypot(*np.gradient(ndi.gaussian_filter(lum, 1.5)))   # fine scale, so strand outlines count against a patch
+    broad = ndi.gaussian_filter(img, (3.0, 3.0, 0))                  # patches with spots or bands in them (the pup's) lose too
+    busy = ndi.binary_dilation(hole, iterations=4)
     for m, pts, thick, _ in eyes:
-        ys, xs = np.nonzero(m); h = ys.max() - ys.min() + 1
-        D = max(5.0, 0.35 * h); pad = int(D) + 8
+        ys, xs = np.nonzero(m); ext = max(np.ptp(ys), np.ptp(xs)) + 1
+        pad = 8
         y0, y1, x0, x1 = max(ys.min() - pad, 0), min(ys.max() + pad + 1, res), max(xs.min() - pad, 0), min(xs.max() + pad + 1, res)
-        dm = ndi.distance_transform_edt(~m[y0:y1, x0:x1])
-        lmed = ndi.median_filter(lum[y0:y1, x0:x1], size=9)
-        ring = (dm >= 1.5) & (dm <= D) & ~hole[y0:y1, x0:x1] & (lum[y0:y1, x0:x1] > lmed - 0.1)
-        ry, rx = np.nonzero(ring); ry, rx = ry + y0, rx + x0
-        lid = lambda x: np.interp(x + 0.5, pts[:, 0], pts[:, 1])
-        r_up = ry + 0.5 < lid(rx)
-        fills = []
-        for side in (r_up, ~r_up):
-            sy, sx = (ry[side], rx[side]) if side.any() else (ry, rx)
-            col = img[sy, sx]; out = np.empty((len(ys), 3), np.float32)
-            for a in range(0, len(ys), 2048):
-                d2 = (ys[a:a + 2048, None] - sy[None]) ** 2 + (xs[a:a + 2048, None] - sx[None]) ** 2
-                w = 1 / (d2 + 1.0) ** 2
-                out[a:a + 2048] = (w @ col) / w.sum(1, keepdims=True)
-            fills.append(out)
-        t = np.clip((lid(xs) - (ys + 0.5)) / max(thick, 2.0) * 0.5 + 0.5, 0, 1)[:, None]   # 1 above the lid line
-        if below_only: t = np.zeros_like(t)
-        fill = fills[1] + (fills[0] - fills[1]) * t
-        # stroke texture: noise stretched along x (the lid's direction), as strong as the ring's fine detail
-        hp = lum[y0:y1, x0:x1] - ndi.gaussian_filter(lum[y0:y1, x0:x1], 2.5)
-        src = ring.copy()
-        if below_only:   # strength from the cheek side only (the hair above is far busier than skin)
-            gy = np.arange(y0, y1)[:, None] + 0.5; gx = np.arange(x0, x1)[None, :]
-            src &= gy >= lid(gx)
-        amp = np.std(hp[src]) if src.any() else 0.02
-        nz = ndi.gaussian_filter(rng.standard_normal((y1 - y0, x1 - x0)).astype(np.float32), (0.9, 2.6))
-        nz *= min(amp, 0.05) * 0.8 / max(np.std(nz), 1e-6)
-        view[ys, xs] = np.clip(fill * (1 + nz[ys - y0, xs - x0, None]), 0, 1)
+        M = m[y0:y1, x0:x1]; L = lum[y0:y1, x0:x1]
+        gy, gx = np.mgrid[y0:y1, x0:x1]
+        up = gy + 0.5 < np.interp(gx + 0.5, pts[:, 0], pts[:, 1])
+        good = ~hole[y0:y1, x0:x1] & ~bg[y0:y1, x0:x1] & (L > ndi.median_filter(L, size=9) - 0.1)
+        w = good.astype(np.float32)
+        clean = ndi.gaussian_filter(img[y0:y1, x0:x1] * w[..., None], (1.5, 1.5, 0)) / np.maximum(ndi.gaussian_filter(w, 1.5), 1e-4)[..., None]
+        side = up.copy()
+        if below_only: side[M] = False
+        hy, hx = np.nonzero(M); n = len(hy)
+        idx = np.full(M.shape, -1); idx[hy, hx] = np.arange(n)
+        rows, cols, vals = [np.arange(n)], [np.arange(n)], []
+        diag = np.zeros(n); b = np.zeros((n, 3))
+        for dy, dx in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+            qy, qx = hy + dy, hx + dx
+            ok = (qy >= 0) & (qy < M.shape[0]) & (qx >= 0) & (qx < M.shape[1])
+            qy, qx = np.clip(qy, 0, M.shape[0] - 1), np.clip(qx, 0, M.shape[1] - 1)
+            link = np.where(side[hy, hx] == side[qy, qx], 1.0, 1e-3) * ok   # a faint link across keeps every part solvable
+            inner = ok & M[qy, qx]
+            rows.append(np.nonzero(inner)[0]); cols.append(idx[qy[inner], qx[inner]]); vals.append(-link[inner])
+            diag += link
+            outer = ok & ~M[qy, qx]
+            b[outer] += link[outer, None] * clean[qy[outer], qx[outer]]
+        A = coo_matrix((np.concatenate([diag] + vals), (np.concatenate(rows), np.concatenate(cols))), shape=(n, n)).tocsr()
+        base = np.stack([spsolve(A, b[:, c]) for c in range(3)], 1)
+        # detail strength of the fur round the eye
+        dm = ndi.distance_transform_edt(~M)
+        ring = good & (dm >= 2) & (dm <= 0.35 * ext + 4)
+        amp = rsd(hf[y0:y1, x0:x1][ring]) if ring.any() else 0.02
+        det = np.zeros((n, 3))
+        for s in (True, False):
+            part = side[hy, hx] == s
+            if not part.any(): continue
+            py, px = hy[part] + y0, hx[part] + x0; want = base[part].mean(0)
+            best = None
+            for ang in np.radians(np.arange(0, 360, 15)):
+                for k in (1.0, 1.25, 1.55, 1.9):
+                    oy, ox = int(round(np.sin(ang) * k * ext)), int(round(np.cos(ang) * k * ext))
+                    sy, sx = py + oy, px + ox
+                    if sy.min() < 0 or sx.min() < 0 or sy.max() >= res or sx.max() >= res: continue
+                    if busy[sy, sx].any() or bg[sy, sx].mean() > 0.01: continue
+                    sd = rsd(hf[sy, sx])
+                    score = (np.linalg.norm(img[sy, sx].mean(0) - want) + 2.0 * edge[sy, sx].mean() + 0.01 * abs(np.log(sd / amp))
+                             + 1.0 * np.std(broad[sy, sx], axis=0).mean())
+                    if best is None or score < best[0]: best = (score, sy, sx)
+            if best is None:
+                print(f'  lid detail: no clean fur patch for the {"upper" if s else "lower"} part', flush=True); continue
+            src = hf[best[1], best[2]]
+            sd = rsd(src)
+            det[part] = np.clip(src, -2.0 * sd, 2.0 * sd) * np.clip(amp / sd, 0.5, 1.8)
+            if os.environ.get('BLINK_DEBUG'):
+                print(f'  lid detail {"upper" if s else "lower"}: {part.sum()} px, offset {best[1][0] - py[0]},{best[2][0] - px[0]}, '
+                      f'score {best[0]:.3f}, ring {amp:.4f}, source {sd:.4f}', flush=True)
+        view[hy + y0, hx + x0] = np.clip(base + det, 0, 1)
     return view
 
 
@@ -138,8 +214,11 @@ def make(name, spec):
     eyes = []
     for cx, cy, r in spec['eyes']:
         m, ref = segment(img, cx, cy, r, spec.get('thresh', 0.2), spec.get('maxr', 1.35))
-        m = ndi.binary_dilation(m, iterations=spec.get('grow', 3))
-        pts, thick = lid_curve(m, spec.get('sag', 0.2), spec.get('drop', 0.08), spec.get('width', 1.0))
+        grow = spec.get('grow', 3)
+        # the lid line follows the eye itself; the hole also takes the lashes and the outline round it
+        pts, thick = lid_curve(ndi.binary_dilation(m, iterations=grow), spec.get('sag', 0.2), spec.get('drop', 0.08), spec.get('width', 1.0))
+        # halo: painted eyes sit in a soft socket shadow; fixing the lid colour to it made a darker disc (acorn)
+        m = ndi.binary_dilation(extend_marks(img, m, ref, cx, cy, r, spec.get('lashr', 1.7)), iterations=grow + spec.get('halo', 3))
         eyes.append((m, pts, thick, (cx, cy, r)))
 
     # triangles under the eyes (generous box), front-most surface per screen pixel
@@ -155,18 +234,25 @@ def make(name, spec):
         np.minimum.at(zbuf, (iy, ix), w @ dz[i])
 
     # texture pixels of those triangles that are visible in the front view → where they land in the front view
-    TX, TY, SX, SY = [], [], [], []
+    TX, TY, SX, SY, ST = [], [], [], [], []
+    tri_tex = []   # every texel of each triangle under the eyes, visible or not (for the rim pass below)
     for i in np.nonzero(sel)[0]:
         tri = np.stack([UV[i, :, 0] * W, (1 - UV[i, :, 1]) * H], 1)
         rr = raster(tri, W, H)
         if rr is None: continue
         ix, iy, w = rr
+        tri_tex.append((ix, iy))
         px, py, pz = w @ sx[i], w @ sy[i], w @ dz[i]
         ok = (px >= 0) & (px < res) & (py >= 0) & (py < res)
         ix, iy, px, py, pz = ix[ok], iy[ok], px[ok], py[ok], pz[ok]
-        vis = pz <= zbuf[py.astype(int), px.astype(int)] + 0.003 * face["views"][side]["size"]
+        # 12-05: 0.3 % of the view left out the socket walls round sculpted eyes (seen edge-on from the front, at a slant
+        # in play), which kept a thin iris / outline ring round the closed lid; 2.5 % takes them in and still leaves the
+        # back of the head (tens of % deeper) alone. Only texels that land in the eye hole change anyway.
+        zf = zbuf[py.astype(int), px.astype(int)]; size = face["views"][side]["size"]
+        vis = pz <= zf + spec.get('depth', 0.025) * size
         TX.append(ix[vis]); TY.append(iy[vis]); SX.append(px[vis]); SY.append(py[vis])
-    TX, TY, SX, SY = (np.concatenate(a) for a in (TX, TY, SX, SY))
+        ST.append((pz <= zf + 0.003 * size)[vis])   # the surface itself, as seen from the front (the lid line goes only there)
+    TX, TY, SX, SY, ST = (np.concatenate(a) for a in (TX, TY, SX, SY, ST))
 
     print(name, f'{sel.sum()} triangles under the eyes, {len(TX)} texels mapped', flush=True)
     # the closed eye is painted in the front view, where the real fur is round the eye (in the texture an eye is often a
@@ -180,10 +266,11 @@ def make(name, spec):
     near = cov_t > 0.01
     for m, pts, thick, _ in eyes:
         c0 = pts.mean(0); near |= np.hypot(SX - c0[0], SY - c0[1]) < np.ptp(pts[:, 0]) * 0.7
-    TX, TY, SX, SY, cov_t = TX[near], TY[near], SX[near], SY[near], cov_t[near]
+    TX, TY, SX, SY, ST, cov_t = TX[near], TY[near], SX[near], SY[near], ST[near], cov_t[near]
     lin_t = np.zeros(len(TX), np.float32)
     for m, pts, thick, _ in eyes:
         lin_t = np.maximum(lin_t, np.clip((thick / 2 - dist_to_polyline(SX, SY, pts)) / 0.9 + 0.5, 0, 1))
+    lin_t *= ST   # socket walls near the line's ends would draw stray dark stubs at a slant
     k = (cov_t > 0.01) | (lin_t > 0)
     if not k.any(): raise SystemExit(f'{name}: the eyes map to no texture pixels')
     tx, ty, sxk, syk, cov_t, lin_t = TX[k], TY[k], SX[k], SY[k], cov_t[k], lin_t[k]
@@ -194,8 +281,6 @@ def make(name, spec):
     out = tex.copy()
     cur = out[ty, tx] * (1 - cov_t[:, None]) + fillc * cov_t[:, None]
     out[ty, tx] = cur * (1 - lin_t[:, None]) + col * lin_t[:, None]
-    # carry the change 3 px into the padding round each piece of texture (pixels under no triangle at all), so texture
-    # filtering at the seams doesn't pull the open eye back in
     changed = np.zeros((H, W), bool); changed[ty, tx] = True
     # 11-29 (hedgehog): texels that fall between the 768 px depth-buffer pixels can fail the visibility test and keep the
     # open eye, leaving a grid of dark dots in the closed lid; enclosed unchanged texels copy their nearest changed neighbour
@@ -204,10 +289,26 @@ def make(name, spec):
         _, (iy, ix) = ndi.distance_transform_edt(~changed, return_indices=True)
         out[holes] = out[iy[holes], ix[holes]]
         changed |= holes
-    lab, n = ndi.label(ndi.binary_dilation(changed, iterations=4))
+    # 12-05: where the painted eye curves into its socket the front view sees the surface edge-on, so a few texels of the
+    # eye's own triangles were never reached and kept a thin iris / outline coloured rim round the closed lid. In
+    # triangles that are at least half changed, the rest take their nearest changed neighbour.
+    rim = np.zeros((H, W), bool)
+    for ix, iy in tri_tex:
+        c = changed[iy, ix]
+        if c.mean() >= 0.5: rim[iy[~c], ix[~c]] = True
+    if rim.any():
+        ry, rx = np.nonzero(rim)
+        y0, y1, x0, x1 = max(ry.min() - 8, 0), min(ry.max() + 9, H), max(rx.min() - 8, 0), min(rx.max() + 9, W)
+        _, (iy, ix) = ndi.distance_transform_edt(~changed[y0:y1, x0:x1], return_indices=True)
+        reg = out[y0:y1, x0:x1]; rr = rim[y0:y1, x0:x1]; reg[rr] = reg[iy[rr], ix[rr]]
+        changed |= rim
+        print(f'  rim: {len(ry)} texels of mostly-changed triangles filled', flush=True)
+    padded = np.zeros((H, W), bool)
+    lab, n = ndi.label(ndi.distance_transform_edt(~changed) <= PAD + 1)
     tmin = np.stack([UV[:, :, 0].min(1) * W, (1 - UV[:, :, 1].max(1)) * H], 1); tmax = np.stack([UV[:, :, 0].max(1) * W, (1 - UV[:, :, 1].min(1)) * H], 1)
     for sl in ndi.find_objects(lab):
-        y0, y1, x0, x1 = sl[0].start, sl[0].stop, sl[1].start, sl[1].stop
+        # a margin of PAD more, so a padding texel that is closer to another piece of texture sees that piece
+        y0, y1, x0, x1 = max(sl[0].start - PAD, 0), min(sl[0].stop + PAD, H), max(sl[1].start - PAD, 0), min(sl[1].stop + PAD, W)
         inside = np.zeros((y1 - y0, x1 - x0), bool)
         for i in np.nonzero((tmax[:, 0] >= x0) & (tmin[:, 0] <= x1) & (tmax[:, 1] >= y0) & (tmin[:, 1] <= y1))[0]:
             rr = raster(np.stack([UV[i, :, 0] * W, (1 - UV[i, :, 1]) * H], 1), W, H)
@@ -215,15 +316,24 @@ def make(name, spec):
             ix, iy, _ = rr; ok = (ix >= x0) & (ix < x1) & (iy >= y0) & (iy < y1)
             inside[iy[ok] - y0, ix[ok] - x0] = True
         ch = changed[y0:y1, x0:x1]
-        pad = ndi.binary_dilation(ch, iterations=3) & ~inside & ~ch
+        # padding (under no triangle) within PAD of the change whose nearest texel of any piece is a changed one: the
+        # changed piece's own margin, which filtering and the smaller mips read (the toon shader's brush term samples
+        # 1.5 mips up, ~16-45 texels across; 12-05: with a 12 px margin the open eye's colour came back as a thin ring)
+        _, (iy, ix) = ndi.distance_transform_edt(~(inside | ch), return_indices=True)
+        pad = (ndi.distance_transform_edt(~ch) <= PAD) & ~inside & ~ch & ch[iy, ix]
         if pad.any():
-            _, (iy, ix) = ndi.distance_transform_edt(~ch, return_indices=True)
             reg = out[y0:y1, x0:x1]; reg[pad] = reg[iy[pad], ix[pad]]
+            if os.environ.get('BLINK_DEBUG'): padded[y0:y1, x0:x1] |= pad
 
+    if os.environ.get('BLINK_DEBUG'):
+        dbg = np.zeros((H, W, 3), np.uint8); dbg[changed] = (255, 255, 255); dbg[padded] = (255, 0, 0)
+        Image.fromarray(dbg).save(f'{d}/changed_debug.png')
     dst = texpath[:-4] + '_eyes_closed.jpg'
+    if os.environ.get('BLINK_OUT'):   # preview somewhere else instead of the repo texture
+        os.makedirs(os.environ['BLINK_OUT'], exist_ok=True); dst = os.path.join(os.environ['BLINK_OUT'], os.path.basename(dst))
     Image.fromarray((np.clip(out, 0, 1) * 255 + 0.5).astype(np.uint8)).save(dst, quality=92)
 
-    # check sheet: front view with the eye outline + lid line, then open and closed (closed = texture pixels splatted back)
+    # check sheet: front view with the eye outline + lid line, then open and closed
     xs = [e[3][0] for e in eyes]; ys = [e[3][1] for e in eyes]; rmax = max(e[3][2] for e in eyes)
     cx0, cx1 = int(max(min(xs) - 3 * rmax, 0)), int(min(max(xs) + 3 * rmax, res))
     cy0, cy1 = int(max(min(ys) - 2.5 * rmax, 0)), int(min(max(ys) + 2.5 * rmax, res))
@@ -231,16 +341,30 @@ def make(name, spec):
     for m, pts, thick, _ in eyes:
         edge = m & ~ndi.binary_erosion(m); marked[edge] = (0, 0.8, 1)
         for x, y in pts.astype(int): marked[np.clip(y, 0, res - 1), np.clip(x, 0, res - 1)] = (1, 0, 0.6)
+    # closed: a proper front render of the new texture (front-most triangle per pixel, its UV, bilinear), so seams and
+    # walls show as they will, not just the texels that were mapped
+    zr = np.full((res, res), np.inf, np.float32); uvr = np.zeros((res, res, 2), np.float32)
+    inbox = (smax[:, 0] >= cx0) & (smin[:, 0] <= cx1) & (smax[:, 1] >= cy0) & (smin[:, 1] <= cy1)
+    for i in np.nonzero(inbox)[0]:
+        rr = raster(np.stack([sx[i], sy[i]], 1), res, res)
+        if rr is None: continue
+        ix, iy, w = rr; z = w @ dz[i]; uv = w @ UV[i]
+        o = np.lexsort((z, iy * res + ix)); ix, iy, z, uv = ix[o], iy[o], z[o], uv[o]
+        first = np.r_[True, (iy[1:] != iy[:-1]) | (ix[1:] != ix[:-1])]
+        ix, iy, z, uv = ix[first], iy[first], z[first], uv[first]
+        nearer = z < zr[iy, ix]; zr[iy[nearer], ix[nearer]] = z[nearer]; uvr[iy[nearer], ix[nearer]] = uv[nearer]
+    hit = np.isfinite(zr)
     closed = img.copy()
-    closed[SY.astype(int), SX.astype(int)] = out[TY, TX]
+    cu, cv = uvr[hit, 0] * W - 0.5, (1 - uvr[hit, 1]) * H - 0.5
+    closed[hit] = np.stack([ndi.map_coordinates(out[..., c], [cv, cu], order=1, mode='nearest') for c in range(3)], 1)
     tiles = [a[cy0:cy1, cx0:cx1] for a in (marked, img, closed)]
     sheet = np.concatenate(tiles, 1)
     scale = max(1, int(360 / sheet.shape[0]))
-    Image.fromarray((sheet * 255).astype(np.uint8)).resize((sheet.shape[1] * scale, sheet.shape[0] * scale), Image.NEAREST).save(f'{d}/blink_check.png')
+    Image.fromarray((sheet * 255).astype(np.uint8)).resize((sheet.shape[1] * scale, sheet.shape[0] * scale), Image.NEAREST).save(os.path.join(os.environ.get('BLINK_OUT') or d, f'{name}_blink_check.png' if os.environ.get('BLINK_OUT') else 'blink_check.png'))
     print('BLINK', name, os.path.basename(dst), f'{len(TX)} mapped texels')
 
 
 if __name__ == '__main__':
     cfg = json.load(open(f'{HERE}/eyes.json', encoding='utf-8'))
-    for name in sys.argv[1:] or [k for k in cfg if not k.startswith('_')]:
+    for name in sys.argv[1:] or [k for k in cfg if not k.startswith('_') and not cfg[k].get('frozen')]:
         make(name, cfg[name])

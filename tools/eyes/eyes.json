@@ -1,5 +1,5 @@
 {
-  "_doc": "Per model: which front view (face_pos / face_neg from face_render.py) and each eye's rough centre + radius in that 768 px view. Optional: maxr (how far from the centre the eye may reach, x radius), thresh (colour difference that counts as eye), grow (px added round the eye), sag / drop (lid line curve and height, x eye height), width (lid line length, x eye width). lid: \"below\" makes the whole closed lid take the cheek colour under the eye (people, whose fringe hangs over the eyes).",
+  "_doc": "Per model: which front view (face_pos / face_neg from face_render.py) and each eye's rough centre + radius in that 768 px view. Optional: maxr (how far from the centre the eye may reach, x radius), thresh (colour difference that counts as eye), grow (px added round the eye), halo (px more for the hole only, past the soft socket shadow some painted eyes sit in; default 3), lashr (how far dark lashes joined to the eye are taken in, x radius; default 1.7), sag / drop (lid line curve and height, x eye height), width (lid line length, x eye width). lid: \"below\" makes the whole closed lid take the cheek colour under the eye (people, whose fringe hangs over the eyes). frozen: a note why the current texture stays; a run with no model names skips it (12-05: the membrane fill came out worse on these faces).",
   "P00_fox": {
     "side": "pos",
     "eyes": [
@@ -29,8 +29,8 @@
         42
       ]
     ],
-    "lid": "below",
-    "maxr": 1.1
+    "maxr": 1.1,
+    "lashr": 2.0
   },
   "P03_acorn": {
     "side": "pos",
@@ -47,7 +47,8 @@
       ]
     ],
     "maxr": 1.3,
-    "grow": 3
+    "grow": 3,
+    "halo": 6
   },
   "P04_shark": {
     "side": "neg",
@@ -93,7 +94,8 @@
         323,
         38
       ]
-    ]
+    ],
+    "frozen": "12-05: kept the 3f64c14 closed eyes; the new fill gave white patches (shadecat) / brown rings (hero) on this face"
   },
   "H01_hero": {
     "side": "neg",
@@ -113,6 +115,7 @@
     "maxr": 1.15,
     "grow": 2,
     "thresh": 0.21,
-    "drop": 0.1
+    "drop": 0.1,
+    "frozen": "12-05: kept the 3f64c14 closed eyes; the new fill gave white patches (shadecat) / brown rings (hero) on this face"
   }
 }
