@@ -15,7 +15,7 @@ namespace Lingmu.UI
 {
     public partial class GameUI
     {
-        string typedFor, selectedGift, subFor;
+        string typedFor, selectedGift, subFor, questPage;
         Volume talkVol;
         VolumeProfile talkBlurProfile;
 
@@ -58,6 +58,10 @@ namespace Lingmu.UI
             var s = session.S; var n = GameData.Npcs[npc];
             bool first = poppedFor != openPanel; poppedFor = openPanel;
             var scr = NewScreen();
+            if (npcTab == "quest")
+            {
+                QuestBox(scr, s, npc, n); subFor = npcTab; return;
+            }
             var portrait = Resources.Load<Sprite>("UI/Portraits/npc_" + npc) ?? Resources.Load<Sprite>("Icons/Npcs/npc_" + npc);
             var art = KitGlyph(scr, "portrait", portrait); art.LowL(44, 0, 536, 818); UiMotion.Bob(art, 3, .35f);
 
@@ -102,7 +106,7 @@ namespace Lingmu.UI
                 {
                     if (key == "bye") { Close(); return; }
                     if (key == "shop") { Open("shop"); return; }
-                    npcTab = npcTab == key ? "talk" : key; selectedGift = null; Fill(openPanel);
+                    npcTab = npcTab == key ? "talk" : key; selectedGift = null; questPage = null; Fill(openPanel);
                 }, tabSpr);
                 bt.LowR(32, 304 + (acts.Count - 1 - i) * 96, 296, TouchMin);
                 var ico = KitImage(bt.transform, key switch { "gift" => "heart", "quest" => "hud_quest", "shop" => "hud_shop", _ => "act_door" }, 34);
@@ -115,7 +119,6 @@ namespace Lingmu.UI
                 }
             }
             if (npcTab == "gift") GiftBox(scr, s, npc, n);
-            if (npcTab == "quest") QuestBox(scr, s, npc, n);
             subFor = npcTab;
         }
         static readonly Color ivoryOption = Hex("fcf8ef");
@@ -181,20 +184,39 @@ namespace Lingmu.UI
 
         void QuestBox(RectTransform scr, GameState s, string npc, NpcDef n)
         {
-            var bx = SubBox(scr, $"{n.name}的委托");
-            var list = ScrollList(bx, new Vector2(32, -96), new Vector2(848, 514), 12);
-            ErrandCard(list, s, npc, n);
-            foreach (var q in Town.ActiveOf(s, npc)) QuestCard(list, s, q, true, n);
-            foreach (var q in Town.Offers(s, npc)) QuestCard(list, s, q, false, n);
+            var bx = Framed(scr, "errand panel").Middle(0, 0, 1050, 640);
+            if (subFor != npcTab) UiMotion.PopIn(bx);
+            var portrait = Resources.Load<Sprite>("Icons/Npcs/npc_" + npc) ?? Resources.Load<Sprite>("UI/Portraits/npc_" + npc);
+            KitGlyph(bx, "resident", portrait).TopL(28, 16, 92, 88);
+            Label(bx, $"{n.name}的委托", FsTitle, WoodDark, true, TextAlignmentOptions.Left).TopL(134, 24, 720, 64);
+            CloseButton(bx, () => { npcTab = "talk"; Fill(openPanel); }, 92).TopR(18, 10, 92, 92);
+
+            var pages = new List<string>();
+            var today = Errands.Today(s, npc);
+            if (today != null) pages.Add("daily");
+            pages.AddRange(Town.ActiveOf(s, npc).Select(q => q.id));
+            pages.AddRange(Town.Offers(s, npc).Select(q => q.id));
             var locked = Town.HeartLocked(s, npc);
-            if (locked != null)
-            {
-                var c = SubPanel(list, "locked").rectTransform; c.sizeDelta = new Vector2(0, 104);
-                KitImage(c, "lock", 42).TopL(18, 31, 42, 42);
-                Label(c, $"再熟一点（{locked.hearts} 颗心），{n.name}会拜托你新的事", FsSub, Muted, false, TextAlignmentOptions.Left).Pad(74, 8, 16, 8);
-            }
-            if (list.childCount == 0) Hint(bx, "现在没有委托，过几天再来看看吧", Vector2.one * .5f, Vector2.zero, new Vector2(720, 64));
+            if (locked != null) pages.Add("locked");
+            int index = Mathf.Max(0, pages.IndexOf(questPage));
+            var card = Rect("current task", bx).TopL(32, 122, 986, 342);
+            questPage = pages.Count > 0 ? pages[index] : null;
+            if (questPage == "daily") ErrandCard(card, s, npc, n);
+            else if (questPage == "locked")
+                Hint(card, $"好感达到 {locked.hearts} 颗心后，{n.name}会有新的委托", Vector2.one * .5f, Vector2.zero, new Vector2(850, 80));
+            else if (questPage != null) QuestCard(card, s, GameData.Quest(questPage), Town.QuestState(s, questPage) == "active", n);
+            else Hint(card, "今天没有委托", Vector2.one * .5f, Vector2.zero, new Vector2(800, 60));
+
+            Button(bx, "送礼", CreamDark, Ink, FsSub, () => { npcTab = "gift"; Fill(openPanel); }).LowL(34, 44, 166, TouchMin);
+            if (pages.Count < 2) return;
+            void Turn(int delta) { questPage = pages[index + delta]; Fill(openPanel); }
+            var prev = Button(bx, "上一张", CreamDark, Ink, FsSub, () => Turn(-1));
+            prev.LowR(374, 44, 168, TouchMin); prev.interactable = index > 0;
+            Label(bx, $"{index + 1} / {pages.Count}", FsSub, WoodDark, true).LowR(216, 52, 146, TouchMin - 16);
+            var next = Button(bx, "下一张", CreamDark, Ink, FsSub, () => Turn(1));
+            next.LowR(34, 44, 168, TouchMin); next.interactable = index + 1 < pages.Count;
         }
+
         // 11-29 (WP-2A): the resident's small request of the day, on top of the story quests; new every morning.
         // 12-04: the lines and measure words come from Resources/Data/town_lines.json (Rules/TownLines)
         string ErrandAsk(string npc, Errands.Errand e) =>
@@ -204,14 +226,15 @@ namespace Lingmu.UI
             var e = Errands.Today(s, npc);
             if (e == null) return;
             int have = Inventory.CountOf(s.inventory, e.item);
-            var c = SubPanel(list, "errand " + npc).rectTransform; c.sizeDelta = new Vector2(0, 220);
-            KitImage(c, e.done ? "star" : "clover", 40).TopL(14, 18, 40, 40);
-            Single(Label(c, e.done ? "今日小委托 · 完成啦" : "今日小委托", FsBody, WoodDark, true, TextAlignmentOptions.Left)).TopL(68, 10, 564, 50);
+            var c = SubPanel(list, "errand " + npc).rectTransform.Fill();
+            KitGlyph(c, "request", Icon(e.item)).TopL(24, 20, 64, 64);
+            Single(Label(c, $"{Name(e.item)} ×{e.n}", FsTitle, WoodDark, true, TextAlignmentOptions.Left)).TopL(108, 20, 628, 64);
             Label(c, e.done ? TownLines.Pick(s, $"errands.{npc}.done", "谢谢你！明天还会有新的小委托。", npc.Length) : ErrandAsk(npc, e),
-                FsMin, Ink, false, TextAlignmentOptions.Left).TopL(68, 60, 564, 46);
-            KitGlyph(c, "need", Icon(e.item)).TopL(68, 112, 48, 48);
-            Label(c, e.done ? $"{e.n}/{e.n}" : $"{have}/{e.n}", FsMin, e.done || have >= e.n ? Ink : Red, true, TextAlignmentOptions.Left).TopL(120, 115, 120, 42);
-            Single(Label(c, $"奖励　四叶草 {e.clover}　好感 +{e.friend}", FsMin, Muted, false, TextAlignmentOptions.Left)).LowL(68, 10, 740, 40);
+                FsSub, Ink, false, TextAlignmentOptions.Left).TopL(34, 94, 654, 80);
+            Label(c, e.done ? "今日已交付" : $"背包里有 {have} 件", FsSub, Ink, true, TextAlignmentOptions.Left).TopL(34, 184, 528, 50);
+            string status = e.done ? "已完成" : have >= e.n ? "可以交付" : $"还差 {e.n - have} 件";
+            Label(c, status, FsMin, WoodDark, true).TopR(18, 62, 208, 46);
+            Label(c, $"奖励　四叶草 +{e.clover}　好感 +{e.friend}", FsBody, WoodDark, true, TextAlignmentOptions.Left).LowL(34, 18, 902, 64);
             var bt = Button(c, e.done ? "明天再来" : "交付", e.done ? CreamDark : Yellow, Ink, FsSub, () =>
             {
                 var r = Errands.Fulfil(s, npc);
@@ -224,7 +247,7 @@ namespace Lingmu.UI
         }
         void QuestCard(RectTransform list, GameState s, QuestDef q, bool active, NpcDef n)
         {
-            var c = SubPanel(list, "quest " + q.id).rectTransform; c.sizeDelta = new Vector2(0, 258);
+            var c = SubPanel(list, "quest " + q.id).rectTransform.Fill();
             KitImage(c, active ? "quest_mark" : "sparkle", 40).TopL(14, 18, 40, 40);
             Single(Label(c, (active ? "进行中 · " : "新委托 · ") + q.title, FsBody, WoodDark, true, TextAlignmentOptions.Left)).TopL(68, 10, 564, 50);
             // audit #30: leave two lines for the full request before the player accepts it.
@@ -236,7 +259,7 @@ namespace Lingmu.UI
                 {
                     string sp = (string)kv.Value;
                     KitGlyph(c, "pet", Resources.Load<Sprite>("Icons/Pets/pet_" + sp)).TopL(x, 148, 48, 48);
-                    Label(c, "带上" + GameData.Species(sp).name, FsMin, s.party.Any(u => s.Pet(u)?.species == sp) ? Ink : Red,
+                    Label(c, "带上" + GameData.Species(sp).name, FsMin, s.party.Any(u => s.Pet(u)?.species == sp) ? Ink : WoodMid,
                         true, TextAlignmentOptions.Left).TopL(x + 52, 151, 180, 42);
                     x += 236;
                 }
@@ -244,7 +267,7 @@ namespace Lingmu.UI
                 {
                     int need = (int)kv.Value, have = Inventory.CountOf(s.inventory, kv.Key);
                     KitGlyph(c, "need", Icon(kv.Key)).TopL(x, 148, 48, 48);
-                    Label(c, $"{have}/{need}", FsMin, have >= need ? Ink : Red, true, TextAlignmentOptions.Left).TopL(x + 52, 151, 96, 42);
+                    Label(c, $"{have}/{need}", FsMin, have >= need ? Ink : WoodMid, true, TextAlignmentOptions.Left).TopL(x + 52, 151, 96, 42);
                     x += 148;
                 }
             }
@@ -253,8 +276,14 @@ namespace Lingmu.UI
             if (q.reward?.items != null) parts.AddRange(q.reward.items.Select(kv => $"{Name(kv.Key)} ×{kv.Value}"));
             if (q.reward?.recipe != null) parts.Add("配方：" + (GameData.Recipe(q.reward.recipe) is RecipeDef rd ? Name(rd.@out) : q.reward.recipe));
             if (q.reward?.friend != null) parts.Add($"好感 +{q.reward.friend}");
-            Single(Label(c, "奖励　" + string.Join("　", parts), FsMin, Muted, false, TextAlignmentOptions.Left)).LowL(68, 10, 740, 40);
-            string id = q.id; bool ready = !active || Town.Missing(s, id).Count == 0;
+            Label(c, "奖励　" + string.Join("　", parts), FsBody, WoodDark, true, TextAlignmentOptions.Left).LowL(34, 12, 914, 88);
+            string id = q.id; var missing = Town.Missing(s, id); bool ready = !active || missing.Count == 0;
+            if (active && missing.Count > 0)
+            {
+                var m = missing[0];
+                string reason = m.party != null ? "需要" + GameData.Species(m.party).name : $"{Name(m.id)}还差 {m.need - m.have}";
+                Label(c, reason, FsMin, WoodDark, true).TopR(12, 62, 222, 48);
+            }
             var bt = Button(c, active ? "交委托" : "接受", active ? Yellow : Grass, active ? Ink : Color.white, FsSub, () =>
             {
                 if (active)

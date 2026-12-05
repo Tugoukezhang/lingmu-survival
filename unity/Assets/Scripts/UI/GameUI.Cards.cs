@@ -105,27 +105,23 @@ namespace Lingmu.UI
             var s = session.S;
             var f = Camp.Fires(s).Find(x => x.id == ex?.CampFireId);
             if (f == null) { Close(); return; }
-            var b = NewBox("营火", new Vector2(1160, 700));
+            var b = NewBox("营火", new Vector2(1160, 590));
             int left = Camp.FireLeft(s, f), wood = Camp.WoodToDawn(s, f), have = Inventory.CountOf(s.inventory, "item_wood");
             bool tent = Inventory.CountOf(s.inventory, "item_tent") > 0;
             var fire = Art(b, Icon("item_campfire"), new Vector2(0, 1), new Vector2(0, 1), new Vector2(60, -110), new Vector2(230, 230));   // the painted campfire, not the dark action glyph
             if (left > 0) UiMotion.Pulse(fire, 0.04f, 1.3f); else fire.color = new Color(1, 1, 1, 0.45f);
-            var head = Label(b, left > 0 ? $"还能烧 {left / 60} 小时 {left % 60} 分" : "营火已经熄灭了", FsTitle, WoodDark, true, TextAlignmentOptions.Left);
-            head.rectTransform.Place(new Vector2(0, 1), new Vector2(0, 1), new Vector2(330, -110), new Vector2(780, 60));
-            Label(b, "到明早 6:00", FsSub, Note, false, TextAlignmentOptions.Left).rectTransform.Place(new Vector2(0, 1), new Vector2(0, 1), new Vector2(330, -180), new Vector2(200, 44));
-            var bar = MakeBar(b, "burn", Orange); bar.root.Place(new Vector2(0, 1), new Vector2(0, 1), new Vector2(500, -184), new Vector2(600, 38));
-            float frac = left + wood * Camp.FirePerWood > 0 ? left / (float)(left + wood * Camp.FirePerWood) : 1;
-            SetBar(bar, wood == 0 ? 1 : frac, wood == 0 ? "够烧到天亮" : $"还差 {wood} 根木材");
-            var wi = Rect("wood", b).Place(new Vector2(0, 1), new Vector2(0, 1), new Vector2(330, -246), new Vector2(52, 52)).gameObject.AddComponent<Image>(); wi.sprite = Icon("item_wood"); wi.preserveAspect = true; wi.raycastTarget = false;
-            Label(b, $"背包里有木材 {have} 根　（1 根 = 多烧 2 小时）", FsSub, Ink, false, TextAlignmentOptions.Left).rectTransform.Place(new Vector2(0, 1), new Vector2(0, 1), new Vector2(394, -250), new Vector2(700, 48));
-            CheckLine(b, tent, tent ? "有帐篷：火够烧到天亮就能在这里睡" : "没有帐篷：在家园工作台用布 4 + 木材 6 做一顶", new Vector2(330, -318), 780);
-            CheckLine(b, wood == 0, wood == 0 ? "火能烧到天亮" : "先添柴，让火烧到天亮", new Vector2(330, -366), 780);
+            Single(Label(b, "点着的营火能挡住雾怪，带上帐篷就能在火边过夜。", FsSub, Ink, false, TextAlignmentOptions.Left)).TopL(306, 116, 814, 48);
+            string fuel = wood == 0 ? "火够烧到清晨 6:00" : $"烧到清晨 6:00 还需添 {wood} 根木材";
+            Label(b, fuel, FsTitle, WoodDark, true, TextAlignmentOptions.Left).TopL(306, 174, 820, 80);
+            Label(b, $"持有木材 {have} 根", FsSub, WoodMid, false, TextAlignmentOptions.Left).TopL(306, 265, 736, 54);
+            string sleepHint = !tent ? "需要帐篷，在家园工作台制作" : wood > 0 ? "添够木材后就能睡" : "帐篷已备好";
+            Label(b, sleepHint, FsMin, Ink).LowR(84, 146, 436, 54);
             var id = f.id;
-            var add = Button(b, "添柴：木材 −1，多烧 2 小时", Yellow, WoodDark, FsSub, () => ex.AddWood(id)); ((RectTransform)add.transform).Place(new Vector2(0.5f, 0), new Vector2(1, 0), new Vector2(-14, 40), new Vector2(420, 96));
+            var add = Button(b,  $"添一根柴 · 多烧 {Camp.FirePerWood / 60} 小时", Yellow, WoodDark, FsSub, () => ex.AddWood(id)); ((RectTransform)add.transform).Place(new Vector2(0.5f, 0), new Vector2(1, 0), new Vector2(-14, 40), new Vector2(420, 96));
             add.interactable = have > 0;
             var sleep = Button(b, "在帐篷里睡到天亮", Grass, WoodDark, FsBody, () => { var c = Camp.CanCampSleep(s, id); if (c.ok) { openPanel = null; poppedFor = null; modal.gameObject.SetActive(false); SetHud(true); session.ResumeFor("menu"); if (mover) mover.enabled = true; } ex.CampSleep(id); });
             ((RectTransform)sleep.transform).Place(new Vector2(0.5f, 0), new Vector2(0, 0), new Vector2(14, 40), new Vector2(420, 96));
-            sleep.interactable = tent && wood == 0;
+            sleep.interactable = Camp.CanCampSleep(s, id).ok;
         }
 
         // ---------- daily tasks: three a day, +20 clover each, +30 and a seed packet for all three ----------

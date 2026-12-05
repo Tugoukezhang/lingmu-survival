@@ -25,7 +25,7 @@ namespace Lingmu.UI
             GrassDark = Hex("507341"), Yellow = Hex("f3c950"), Ink = Hex("493e36"),
             Red = Hex("df6a53"), Orange = Hex("e7a162"), Sky = Hex("a4c7d5");
         public static readonly Color Edge = Hex("6b4e3d"), Picked = Hex("f7e6b6");
-        internal static readonly Color Milk = Hex("fffaf2"), Muted = Hex("796b5d"), Rule = Hex("ddd1bc");
+        internal static readonly Color Milk = Hex("fffaf2"), Muted = Hex("6c5d50"), Rule = Hex("ddd1bc");
         static readonly Color olive = new Color(40f / 255, 48f / 255, 36f / 255, .48f);
         static readonly Color paper = Hex("f4ede0"), ivory = Hex("fcf8ef"), oat = Hex("e8e0cf");
         static readonly Dictionary<string, Sprite> shapes = new Dictionary<string, Sprite>();
@@ -371,8 +371,13 @@ namespace Lingmu.UI
             return .2126f * F(c.r) + .7152f * F(c.g) + .0722f * F(c.b);
         }
         static float Contrast(Color a, Color b) => (Mathf.Max(Lum(a), Lum(b)) + .05f) / (Mathf.Min(Lum(a), Lum(b)) + .05f);
-        public static Color Readable(Color bg, Color fg) => bg.a < .5f || Contrast(bg, fg) >= 3 ? fg :
-            Contrast(bg, WoodDark) >= Contrast(bg, Milk) ? WoodDark : Milk;
+        public static Color Readable(Color bg, Color fg)
+        {
+            if (bg.a < .5f || Contrast(bg, fg) >= 4.5f) return fg;
+            if (Contrast(bg, WoodDark) >= 4.5f) return WoodDark;
+            if (Contrast(bg, Milk) >= 4.5f) return Milk;
+            return Contrast(bg, Color.black) >= 4.5f ? Color.black : Color.white;
+        }
 
         internal static Button KitClick(Image im, Action click)
         {
@@ -417,7 +422,7 @@ namespace Lingmu.UI
                 var ki = Panel(parent, "button " + text, Color.white, drawn, true, false);
                 var kb = KitClick(ki, onClick);
                 if (key5 != null && Kit5(key5)) BindSpriteSwap(kb, ki, key5);
-                var kl = Label(ki.transform, text, size, WoodDark, true); kl.name = "label"; kl.Pad(12, 6, 12, 4);
+                var kl = Label(ki.transform, text, size, Readable(bg, WoodDark), true); kl.name = "label"; kl.Pad(12, 6, 12, 4);
                 return kb;
             }
             var im = Panel(parent, "button " + text, bg, pill ? MattePill : sprite, true, pill && bg.a >= .9f);
@@ -504,6 +509,7 @@ namespace Lingmu.UI
         public static RectTransform Chip(Transform parent, string text, Color color, float width = 96, float height = 46)
         {
             height = Mathf.Max(38, height);
+            color.a = 1;
             var chip = Panel(parent, "chip " + text, color, Capsule, false).rectTransform;
             chip.sizeDelta = new Vector2(width, height);
             Single(Label(chip, text, FsMin, Readable(color, Milk), true)).Pad(6, 0, 6, 0);

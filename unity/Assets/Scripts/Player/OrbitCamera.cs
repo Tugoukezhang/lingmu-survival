@@ -4,6 +4,7 @@
 // Comes closer when the ground rises between it and the player.
 using UnityEngine;
 using UnityEngine.InputSystem;
+using Lingmu.World;
 
 namespace Lingmu.Player
 {
@@ -23,12 +24,27 @@ namespace Lingmu.Player
         // 60 %, a little lower, aimed between the hero and what the hero faces, so faces and blinking read (docs/22)
         public static bool Close;
         float near;
+        Vector3 dockAim;
+        bool atDock;
+        float dockWeight, framedYaw;
+        ExplorationOcclusion occlusion;
         Vector3 focus; bool hasFocus; float k = 1; int dragTouch = -1; bool mouseDrag; float pinchFrom = -1;
         // set by the UI: true when a screen point is over a button or panel (a drag starting there doesn't turn the camera)
         public static System.Func<Vector2, bool> OverUi;
         static bool Free(Vector2 p) => OverUi == null || !OverUi(p);
 
         public void Snap() { if (target) { focus = target.position; hasFocus = true; Place(); } }
+
+        // Both authored piers moor the ship on the east side. Look across the deck from the water on the west.
+        public void FrameDock(Vector3? point)
+        {
+            atDock = point.HasValue;
+            if (atDock) dockAim = point.Value;
+        }
+
+        public void MapCapture(bool takingPhoto) => occlusion?.UseFadedShip(!takingPhoto);
+
+        public bool HidesAnchor(Vector3 anchor) => occlusion != null && occlusion.Blocks(transform.position, anchor);
 
         // a tool landing on wood or stone (World/Impact): a short jolt that dies away in ~0.2 s
         static float kick;
@@ -43,17 +59,19 @@ namespace Lingmu.Player
             if (!hasFocus || (focus - target.position).sqrMagnitude > 25) { focus = target.position; hasFocus = true; }
             focus = Vector3.Lerp(focus, target.position, 1 - Mathf.Exp(-Time.deltaTime * 7));
             Place();
-            // tree crowns between the camera and the hero dissolve (Shaders/LingmuLeaves.shader)
-            Shader.SetGlobalFloat(FocusDist, Vector3.Distance(transform.position, target.position + Vector3.up * .6f));
+            if (occlusion == null) occlusion = new ExplorationOcclusion(gameObject.scene);
+            occlusion.Update(transform.position, target.position + Vector3.up * .99f, Time.unscaledDeltaTime);
         }
-        static readonly int FocusDist = Shader.PropertyToID("_LingmuFocusDist");
-        void OnDisable() => Shader.SetGlobalFloat(FocusDist, 0);
+        void OnDisable()
+        {
+            occlusion?.Dispose(); occlusion = null;
+            atDock = false; dockWeight = 0;
+        }
 
         void Place()
         {
             near = Mathf.Lerp(near, Close ? 1 : 0, 1 - Mathf.Exp(-Time.deltaTime * 3.5f));
             float pt = Mathf.Lerp(pitch, Mathf.Max(minPitch, pitch - 0.1f), near), dist = distance * Mathf.Lerp(1, 0.6f, near);
-            float cp = Mathf.Cos(pt), sp = Mathf.Sin(pt);
             // talking: swing ~50 degrees off the hero's line of sight so the resident stands beside the hero (on the
             // right, away from the portrait on the left) instead of hidden behind him (11-27 review); eases back after
             float useYaw = yaw;
@@ -68,9 +86,22 @@ namespace Lingmu.Player
                     useYaw = Mathf.LerpAngle(yaw * Mathf.Rad2Deg, talkYaw * Mathf.Rad2Deg, near) * Mathf.Deg2Rad;
                 }
             }
-            var back = new Vector3(Mathf.Sin(useYaw) * cp, sp, -Mathf.Cos(useYaw) * cp);   // from the player toward the camera
             var side = target ? Vector3.Cross(Vector3.up, target.forward).normalized * (0.58f * near) : Vector3.zero;
             var eye = focus + Vector3.up * lookHeight * Mathf.Lerp(1, 0.85f, near) + (target ? target.forward * 0.55f * near : Vector3.zero) + side;
+            float blend = 1 - Mathf.Exp(-4.5f * Mathf.Min(Time.unscaledDeltaTime, .09f));
+            if (dockWeight < .001f) framedYaw = useYaw * Mathf.Rad2Deg;
+            dockWeight = Mathf.Lerp(dockWeight, atDock ? 1 : 0, blend);
+            if (dockWeight >= .001f)
+            {
+                framedYaw = Mathf.LerpAngle(framedYaw, atDock ? -53f : useYaw * Mathf.Rad2Deg, blend);
+                useYaw = framedYaw * Mathf.Deg2Rad;
+                pt = Mathf.Lerp(pt, .47f, dockWeight);
+                dist = Mathf.Lerp(dist, Mathf.Clamp(distance, 6.8f, 8.5f), dockWeight);
+                var towards = Vector3.ProjectOnPlane(dockAim - focus, Vector3.up);
+                eye += Vector3.ClampMagnitude(towards, 1.6f) * (.48f * dockWeight);
+            }
+            float cp = Mathf.Cos(pt), sp = Mathf.Sin(pt);
+            var back = new Vector3(Mathf.Sin(useYaw) * cp, sp, -Mathf.Cos(useYaw) * cp);
             float want = dist;
             if (Physics.SphereCast(eye, 0.25f, back, out var hit, dist, groundMask, QueryTriggerInteraction.Ignore)) want = Mathf.Max(dist * 0.28f, hit.distance - 0.2f);
             k = Mathf.Lerp(k, want / dist, 1 - Mathf.Exp(-Time.deltaTime * (want / dist < k ? 12 : 3)));

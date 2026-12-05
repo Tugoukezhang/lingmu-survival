@@ -43,7 +43,7 @@ namespace Lingmu.UI
                 "home" => ("家园岛", "你的云上小家。种地、出货、照顾伙伴，坐飞艇去远征。"),
                 "town" => ("风铃小镇", "居民们住在这里。聊天、送礼、接委托，杂货铺每天上新技能书。"),
                 "house" => ("我的小屋", "摆上亲手做的家具，把小屋布置成喜欢的样子。"),
-                _ => ("雾林浮岛", "采集、开宝箱、抓野生宠物。20 点起雾，记得天黑前回飞艇。")
+                _ => ("雾林浮岛", "采集、开宝箱、抓野生宠物。20 点起雾，请在天黑前返航。")
             };
             var scr = NewScreen(); Color sea = isHouse ? Hex("ede0cb") : Hex("4ca8c4"); dim.color = sea;
             Canvas.ForceUpdateCanvases();
@@ -87,6 +87,8 @@ namespace Lingmu.UI
                 var vp = cam.WorldToViewportPoint(p);
                 return new Vector2(vp.x, vp.y);
             }
+            RefreshGoal();
+            Vector2? destination = goalAt.HasValue ? Uv(goalAt.Value + Vector3.up * .25f) : (Vector2?)null;
             var meUv = session.player ? Uv(session.player.position + Vector3.up * .35f) : new Vector2(.5f, .5f);
             var spotsProjected = new List<(Spot sp, Vector2 uv)>();
             foreach (var sp in session.Area.MapSpots()) spotsProjected.Add((sp, Uv(sp.pos + Vector3.up * .25f)));
@@ -112,55 +114,72 @@ namespace Lingmu.UI
             var marks = Rect("marks", scr).Fill();
             var legend = new List<(string icon, string label)>();
             var signed = new HashSet<string>(); var taken = new List<UnityEngine.Rect>(); var pins = new List<(Vector2 uv, string icon)>();
-            if (session.player) taken.Add(new UnityEngine.Rect(meUv.x * RefW - 82, meUv.y * RefH - 18, 164, 116));
-            taken.Add(new UnityEngine.Rect(16, 16, 438, 430));
-            taken.Add(new UnityEngine.Rect(RefW - 120, 260, 110, 480));
-            taken.Add(new UnityEngine.Rect(24, RefH - 96, 320, 80));
-            taken.Add(new UnityEngine.Rect(RefW - 126, RefH - 118, 114, 106));
+            bool cardRight = destination.HasValue && destination.Value.x * w < 538 && destination.Value.y * h < 336;
+            taken.Add(new UnityEngine.Rect(cardRight ? w - 510 : 16, 16, 494, 292));
+            if (destination.HasValue)
+            {
+                var uv = destination.Value;
+                destination = new Vector2(Mathf.Clamp(uv.x, 68 / w, 1 - 100 / w), Mathf.Clamp(uv.y, 64 / h, 1 - 100 / h));
+                var p = destination.Value;
+                taken.Add(new UnityEngine.Rect(p.x * w - 42, p.y * h - 12, 84, 90));
+            }
+            if (session.player) taken.Add(new UnityEngine.Rect(meUv.x * w - 82, meUv.y * h - 18, 164, 116));
+            taken.Add(new UnityEngine.Rect(w - 120, h * .5f - 220, 110, 420));
+            taken.Add(new UnityEngine.Rect(24, h - 96, 320, 80));
+            taken.Add(new UnityEngine.Rect(w - 126, h - 118, 114, 106));
             var islandCenter = spotsProjected.Count > 0
-                ? new Vector2(spotsProjected.Average(x => x.uv.x) * RefW, spotsProjected.Average(x => x.uv.y) * RefH)
-                : new Vector2(RefW * .52f, RefH * .50f);
+                ? new Vector2(spotsProjected.Average(x => x.uv.x) * w, spotsProjected.Average(x => x.uv.y) * h)
+                : new Vector2(w * .52f, h * .50f);
             foreach (var (sp, uv) in spotsProjected)
                 if (MapKinds.TryGetValue(sp.kind, out var mk) && mk.sign)
-                    taken.Add(new UnityEngine.Rect(uv.x * RefW - 16, uv.y * RefH - 16, 32, 32));
+                    taken.Add(new UnityEngine.Rect(uv.x * w - 16, uv.y * h - 16, 32, 32));
             foreach (var (sp, uv) in spotsProjected)
             {
                 if (uv.x < .03f || uv.x > .97f || uv.y < .04f || uv.y > .95f) continue;
                 if (!MapKinds.TryGetValue(sp.kind, out var kind)) continue;
                 if (!legend.Any(l => l.label == kind.label)) legend.Add((kind.icon, kind.label));
-                if (kind.sign && signed.Add(kind.label)) Sign(marks, uv, kind.icon, kind.label, taken, islandCenter, RefW, RefH);
-                else if (!pins.Any(p => p.icon == kind.icon && ((p.uv.x - uv.x) * RefW) * ((p.uv.x - uv.x) * RefW) + ((p.uv.y - uv.y) * RefH) * ((p.uv.y - uv.y) * RefH) < 42 * 42))
+                if (kind.sign && signed.Add(kind.label)) Sign(marks, uv, kind.icon, kind.label, taken, islandCenter, w, h);
+                else if (!pins.Any(p => p.icon == kind.icon && Vector2.Scale(p.uv - uv, new Vector2(w, h)).sqrMagnitude < 42 * 42))
                 { pins.Add((uv, kind.icon)); Pin(marks, uv, kind.icon); }
             }
             if (session.player && meUv.x > .02f && meUv.x < .98f && meUv.y > .02f && meUv.y < .96f)
             {
                 var you = Panel(marks, "you", Yellow, UiKit.Pointer, false).Dock(meUv.x, meUv.y, .5f, .5f, 0, 18, 46, 46);
-                you.localEulerAngles = new Vector3(0, 0, -90);
+                you.localEulerAngles = new Vector3(0, 0, mover ? Mathf.Atan2(mover.Facing.z * sinP, mover.Facing.x) * Mathf.Rad2Deg : 90);
                 var here = Panel(marks, "chip here", Hex("fff3d6"), Capsule, false, true).Dock(meUv.x, meUv.y, .5f, 0, 0, 42, 134, 40);
                 Single(Label(here, "你在这里", FsMin, WoodDark, true)).Pad(8, 0, 8, 0);
             }
 
-            // Postcard Polaroid legend card (bottom-left, matching 07_世界地图.jpg!)
-            var card = Panel(scr, "card", Hex("fffcf5"), FlatSmall, false, true).LowL(42, 34, 396, 392);
-            card.localEulerAngles = new Vector3(0, 0, 2);
-            var snap = Rect("print", card).TopL(12, 12, 372, 104).gameObject.AddComponent<RawImage>();
-            snap.texture = picture; snap.raycastTarget = false;
-            float uvW = .44f, uvH = uvW * (w / h) / (372f / 104);
-            snap.uvRect = new UnityEngine.Rect(.53f - uvW / 2, .50f - uvH / 2, uvW, uvH);
-            var body = Rect("card text", card).Pad(0, 0, 0, 0);
-            body.localEulerAngles = new Vector3(0, 0, -2);
-            Label(body, title, FsTitle, WoodDark, true, TextAlignmentOptions.Left).TopL(22, 122, 352, 56);
-            var ab = Label(body, about, FsMin, Ink, false, TextAlignmentOptions.TopLeft); ab.TopL(22, 180, 352, 104); ab.lineSpacing = -2;
-            DashedLine(body, -292, 352);
+            if (destination.HasValue)
+            {
+                var uv = destination.Value;
+                bool nearMe = Vector2.Scale(uv - meUv, new Vector2(w, h)).sqrMagnitude < 112 * 112;
+                var dot = Panel(marks, "map goal", WoodDark, FlatCircle, false).Dock(uv.x, uv.y, .5f, .5f, 0, 0, 18, 18);
+                var pin = Panel(dot, "goal pin", Picked, FlatCircle, false).Middle(nearMe ? 38 : 0, 29, 52, 52);
+                KitImage(pin, "quest_mark", 36).Middle(0, 0, 36, 36);
+            }
+
             bool hint = id == "expedition" && Explore.TreasureSense(session.S) == 0;
+            float cardH = hint ? 266 : 254; // the treasure hint gets its own row instead of sitting on the edge
+            var card = Panel(scr, "card", Cream, FlatSmall, false).rectTransform;
+            if (cardRight) card.LowR(34, 32, 460, cardH); else card.LowL(34, 32, 460, cardH);
+            var body = card;
+            Label(body, "下一步", FsMin, WoodMid, true, TextAlignmentOptions.Left).TopL(20, 12, 416, 34);
+            var next = Label(body, goal != null ? goalText.text : "在岛上自由探索", FsSub, Ink, true, TextAlignmentOptions.Left);
+            next.TopL(20, 46, 418, 70); next.enableAutoSizing = true; next.fontSizeMin = FsMin; next.fontSizeMax = FsSub;
+            string note = id == "expedition" ? "20 点起雾，请在天黑前返航" : about;
+            var ab = Label(body, note, FsMin, Ink, false, TextAlignmentOptions.Left);
+            ab.TopL(20, 112, 418, 60);
+            if (id == "expedition") Single(ab);
+            DashedLine(body, -178, 414);
             int count = Mathf.Min(hint ? 2 : 4, legend.Count);
             for (int i = 0; i < count; i++)
             {
-                float x = 22 + i % 2 * 178, y = 300 + i / 2 * 38;
+                float x = 22 + i % 2 * 212, y = 182 + i / 2 * 32;
                 KitImage(body, legend[i].icon, 30).TopL(x, y + 4, 30, 30);
                 Single(Label(body, legend[i].label, FsMin, Ink, false, TextAlignmentOptions.Left)).TopL(x + 38, y, 133, 38);
             }
-            if (hint) Single(Label(body, "带上寻宝伙伴可标出宝箱", FsMin, Muted)).LowL(14, 10, 364, 40);
+            if (hint) Single(Label(body, "带上寻宝伙伴可标出宝箱", FsMin, Muted, false, TextAlignmentOptions.Left)).LowL(22, 12, 414, 30);
 
             // Interactive right-side Ghibli zoom slider (+ / track / -, matching 07_世界地图.jpg!)
             var zoomBar = Rect("zoom bar", scr).Dock(1, .5f, 1, .5f, -28, -24, 58, 336);
@@ -300,7 +319,9 @@ namespace Lingmu.UI
             }
             KitGlyph(info, "art", Icon(pick)).TopL(14, 17, 84, 84);
             Single(Label(info, Name(pick), FsBody, Ink, true, TextAlignmentOptions.Left)).TopL(111, 16, 236, 50);
-            if (Comfort.Points.TryGetValue(pick, out var pts))
+            if (decoTab != "bag" && selectedPlaced >= 0 && placed[selectedPlaced].smallWelcome)
+                Single(Label(info, "奶奶的旧物", FsMin, Hex("9e5f14"), true, TextAlignmentOptions.Right)).TopR(16, 20, 160, 42);
+            else if (Comfort.Points.TryGetValue(pick, out var pts))
                 Single(Label(info, $"舒适 +{pts}", FsMin, Hex("9e5f14"), true, TextAlignmentOptions.Right)).TopR(16, 20, 120, 42);
             if (decoTab == "bag")
             {

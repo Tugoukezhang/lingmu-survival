@@ -137,7 +137,7 @@ namespace Lingmu.UI
         RectTransform ItemDetailSurface(RectTransform p) => SubPanel(p, "detail", Color.white, false).rectTransform
             .Place(Vector2.one, Vector2.one, DetailAt, DetailSize);
 
-        RectTransform DetailCard(RectTransform parent, string id, string extra, bool compact = false)
+        RectTransform DetailCard(RectTransform parent, string id, string extra, bool compact = false, string useHint = null)
         {
             var card = ItemDetailSurface(parent);
             var def = GameData.Item(id);
@@ -150,9 +150,9 @@ namespace Lingmu.UI
             y += 58;
             Chip(card, def.tag ?? "", TabColor(TabOf(id)), 124, 38).Dock(.5f, 1, .5f, 1, 0, -y, 124, 38);
             y += 52; DashedLine(card, -y, width); y += 16;
-            string text = (def.desc ?? "") + (string.IsNullOrWhiteSpace(extra) ? "" : "\n" + extra);
+            string text = (useHint == null ? "" : useHint.Replace("\n", "，") + "\n") + (def.desc ?? "") + (string.IsNullOrWhiteSpace(extra) ? "" : "\n" + extra);
             var desc = Label(card, text, FsSub, Ink, false, TextAlignmentOptions.TopLeft);
-            float maxH = compact ? 404 - y : 515 - y;
+            float maxH = compact ? 404 - y : (openPanel == "bag" ? 580 : 515) - y;
             float h = Mathf.Clamp(desc.GetPreferredValues(text, width, 0).y + 6, 40, Mathf.Max(40, maxH));
             desc.Dock(.5f, 1, .5f, 1, 0, -y, width, h); desc.overflowMode = TextOverflowModes.Ellipsis;
             if (!compact && !string.IsNullOrEmpty(def.quip))
@@ -202,13 +202,6 @@ namespace Lingmu.UI
         {
             Label(parent, text, FsSub, Muted).rectTransform.Place(anchor, new Vector2(.5f, .5f), pos, size);
         }
-        void HowTo(RectTransform card, string text)
-        {
-            var strip = SubPanel(card, "how to", Hex("f0eddf")).Dock(.5f, 0, .5f, 0, 0, 34, DetailSize.x - 88, 100);
-            KitImage(strip, "quest_mark", 38).Dock(0, .5f, 0, .5f, 16, 0, 38, 38);
-            Label(strip, text, FsMin, Ink, false, TextAlignmentOptions.Left).Pad(68, 6, 16, 6);
-        }
-
         void FillBag()
         {
             var s = session.S; int slots = Crafting.BagSlots(s);
@@ -222,17 +215,18 @@ namespace Lingmu.UI
                 var id = st.id;
                 Slot(grid, id, st.count, selectedItem == id, () => { selectedItem = id; Fill("bag"); });
             }
-            if (itemTab == "all") for (int i = shown.Count; i < slots; i++) Slot(grid, null, 0, false, null);
+            // Capacity is in the heading. Only finish the occupied row, without adding more framed cells.
+            int spare = Mathf.Min(slots - s.inventory.Count, (5 - shown.Count % 5) % 5);
+            if (itemTab == "all") for (int i = 0; i < spare; i++) Panel(grid, "slot", Hex("eee8db"), FlatSmall, false);
             var def = selectedItem == null ? null : GameData.Item(selectedItem);
             if (def == null)
             {
                 Hint(ItemDetailSurface(b), "背包是空的", Vector2.one * .5f, Vector2.zero, new Vector2(460, 60)); return;
             }
-            string extra = !(def.desc ?? "").Contains("出货") && Farm.PriceOf(selectedItem) is int price ? $"出货价 {price}" : null;
-            var card = DetailCard(b, selectedItem, extra);
             var (label, act, hint) = BagAction(selectedItem);
+            string extra = $"持有 {Inventory.CountOf(s.inventory, selectedItem)}" + (Farm.PriceOf(selectedItem) is int price ? $"　出货价 {price}" : "");
+            var card = DetailCard(b, selectedItem, extra, useHint: hint);
             if (act != null) MainButton(card, label, act);
-            else if (hint != null) HowTo(card, hint);
         }
         (string label, Action act, string hint) BagAction(string id)
         {

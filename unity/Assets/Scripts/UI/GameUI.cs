@@ -15,25 +15,29 @@ using static Lingmu.UI.UiKit;
 
 namespace Lingmu.UI
 {
+    [DefaultExecutionOrder(100)]
     public partial class GameUI : MonoBehaviour
     {
         public const float JoyZone = .45f;
-        const float JoyRadius = 110, ToastLife = 1.9f;
+        const float JoyRadius = 110, ToastLife = 2.5f;
         GameSession session;
         PlayerMover mover;
+        OrbitCamera orbit;
         public Canvas canvas;
         RectTransform safe, hudRoot, miniRoot, miniMe, miniGoal, statusRt;
         RenderTexture miniRt, miniPaintRt;
         Camera miniCam;
         Material mapPaint;
         float nextMini, nextHud;
-        TextMeshProUGUI dayText, clockText, phaseText, goalText, cloverText, spotText, actionText;
+        TextMeshProUGUI dayText, clockText, phaseText, goalText, cloverText, actionText;
         RectTransform dreamChip;
         TextMeshProUGUI dreamText;
-        Image phaseIcon, actionIcon, spotIcon, joyBaseImg;
+        Image phaseIcon, actionIcon, joyBaseImg;
         Outline joyRing;
-        string shownVerb = "?", shownSpot;
-        RectTransform moreTray, spotChip, cloverIcon, goalCard;
+        string shownVerb, shownKind, shownDetail;
+        RectTransform actionHint;
+        TextMeshProUGUI actionHintText;
+        RectTransform moreTray, cloverIcon, goalCard;
         CanvasGroup joyKnobGroup;
         float peekUntil, wiggleUntil;
         int lastClover = -1;
@@ -56,8 +60,10 @@ namespace Lingmu.UI
         {
             session = GameSession.I;
             mover = session.player ? session.player.GetComponent<PlayerMover>() : null;
+            orbit = Camera.main ? Camera.main.GetComponent<OrbitCamera>() : null;
             Build();
             BuildGuide();
+            BuildWorldLabels();
             // 11-28 review: a translucent cream tint keeps the interaction cue quiet against the ground.
             ring.color = Hex("fff3d6", .52f);
             session.Changed += RefreshHud; session.Toast += ShowToast; session.Hurt += HurtFlash;
@@ -81,7 +87,8 @@ namespace Lingmu.UI
 
         void OnDestroy()
         {
-            SetTalkBlur(false);
+            ReleaseWorldLabels();
+            OrbitCamera.Close = false; SetTalkBlur(false);
             if (ring) Destroy(ring.gameObject);
             if (miniCam) Destroy(miniCam.gameObject);
             ReleasePhoto(ref miniRt); ReleasePhoto(ref miniPaintRt);
@@ -156,26 +163,24 @@ namespace Lingmu.UI
             goalText.textWrappingMode = TextWrappingModes.Normal; goalText.enableAutoSizing = true;
             goalText.fontSizeMax = FsSub; goalText.fontSizeMin = 22;
 
-            var tray = Rect("menu", hudRoot).TopR(22, 20, 564, 108);
+            var tray = Rect("menu", hudRoot).TopR(22, 20, 282, 108);
             MenuCell(tray, "hud_map", "地图", () => Open("map"), 0);
-            MenuCell(tray, "hud_quest", "任务", () => Open("daily"), 1);
-            var pets = MenuCell(tray, "hud_pets", "伙伴", () => OpenParty("care"), 2);
-            partyDot = Panel(pets, "dot", Color.white, Kit5("dot_red") ?? FlatCircle, false).TopR(8, 3, 20, 20).gameObject;
-            if (!Kit5("dot_red")) partyDot.GetComponent<Image>().color = Red;
-            UiMotion.Pulse(partyDot.transform, .08f, 1.1f);
-            MenuCell(tray, "hud_craft", "制作", () => Open("craft"), 3);
-            bagCell = MenuCell(tray, "hud_bag", "背包", () => Open("bag"), 4);
+            bagCell = MenuCell(tray, "hud_bag", "背包", () => Open("bag"), 1);
             MenuCell(tray, "hud_more", "更多", () =>
             {
                 moreTray.gameObject.SetActive(!moreTray.gameObject.activeSelf);
                 if (moreTray.gameObject.activeSelf) UiMotion.PopIn(moreTray);
-            }, 5);
+            }, 2);
             var clover = Panel(hudRoot, "clover", Color.white, DarkGlass, false).TopR(28, 134, 168, 46);
             cloverIcon = Clover(clover, 32).TopL(13, 7, 32, 32);
             cloverText = Single(Label(clover, "", FsSub, WoodDark, true, TextAlignmentOptions.Right)); cloverText.Pad(50, 0, 18, 0);
-            moreTray = Panel(hudRoot, "more", Color.white, SubCardSprite).TopR(24, 136, 196, 118);
-            MenuCell(moreTray, "hud_dex", "图鉴", () => Open("dex"), 0);
-            MenuCell(moreTray, "hud_settings", "设置", () => Open("settings"), 1);
+            moreTray = Panel(hudRoot, "more", Cream, FlatSmall).TopR(24, 190, 476, 116);
+            MenuCell(moreTray, "hud_quest", "任务", () => Open("daily"), 0);
+            var pets = MenuCell(moreTray, "hud_pets", "伙伴", () => OpenParty("care"), 1);
+            partyDot = Panel(pets, "dot", Red, FlatCircle, false).TopR(8, 3, 18, 18).gameObject;
+            MenuCell(moreTray, "hud_craft", "制作", () => Open("craft"), 2);
+            MenuCell(moreTray, "hud_dex", "图鉴", () => Open("dex"), 3);
+            MenuCell(moreTray, "hud_settings", "设置", () => Open("settings"), 4);
             moreTray.gameObject.SetActive(false);
 
             joyRest = new Vector2(224, 205);
@@ -192,11 +197,9 @@ namespace Lingmu.UI
             actionText = actionBtn.GetComponentInChildren<TextMeshProUGUI>();
             actionIcon = KitImage(actionBtn.transform, "act_pick", 68); actionIcon.Middle(0, 18, 68, 68);
 
-            spotChip = Panel(hudRoot, "spot", Color.white, DarkGlass, false).LowR(60, 246, 154, 46);
-            var spotDisc = Panel(spotChip, "disc", Color.white, Kit5("circle_cream") ?? HudFrost, false).TopL(5, 5, 36, 36);
-            spotIcon = KitImage(spotDisc, "act_pick", 24); spotIcon.Middle(0, 0, 24, 24);
-            spotText = Single(Label(spotChip, "", FsMin, WoodDark, true, TextAlignmentOptions.Left)); spotText.Pad(47, 0, 12, 0);
-            spotChip.SetAsFirstSibling(); spotChip.gameObject.SetActive(false);
+            actionHint = Panel(actionBtn.transform, "action detail", Cream, Capsule, false).Dock(1, 1, 1, 0, 12, 10, 220, 42);
+            actionHintText = Single(Label(actionHint, "", FsMin, WoodDark, true)); actionHintText.Pad(14, 0, 14, 0);
+            actionHint.gameObject.SetActive(false); actionBtn.gameObject.SetActive(false);
 
             modal = Rect("modal", transform).Fill();
             dim = modal.gameObject.AddComponent<Image>(); modal.gameObject.SetActive(false);
@@ -226,16 +229,28 @@ namespace Lingmu.UI
             {
                 spot = session.CurrentSpot();
                 actionBtn.interactable = spot != null && spot.verb != "等待";
-                ShowVerb(spot?.verb ?? "互动"); ShowSpot(spot?.label);
+                actionBtn.gameObject.SetActive(actionBtn.interactable);
+                if (actionBtn.interactable) ShowVerb(spot.verb);
+                else holdPress = fishingPress = false;
                 UpdateMinimapPins();
                 if (Time.unscaledTime >= nextMini) { nextMini = Time.unscaledTime + .25f; RenderMinimap(); }
+            }
+            if (orbit)
+            {
+                bool dock = spot?.kind is "dock" or "airship" || spot?.kind == "fish" && spot.key == "pier";
+                bool frame = dock && session.Battle == null && (openPanel == null || openPanel is "dock" or "leave");
+                Vector3? point = null;
+                if (frame)
+                    point = spot.kind == "fish" ? (spot.data is Vector3 water ? water : spot.pos)
+                        : spot.pos + new Vector3(1.1f, 0, -.85f);
+                orbit.FrameDock(point);
             }
             if (Time.unscaledTime >= nextHud)
             {
                 nextHud = Time.unscaledTime + .2f;
                 RefreshClock(); UpdateBarLabels(); RefreshGoal(); CheckFog();
             }
-            UpdateGuide(); UpdateFlying();
+            UpdateFlying();
             cloverIcon.localRotation = Quaternion.Euler(0, 0, Time.unscaledTime < wiggleUntil ?
                 Mathf.Sin((wiggleUntil - Time.unscaledTime) * 27) * 5 : 0);
             TickToasts();
@@ -243,32 +258,8 @@ namespace Lingmu.UI
 
         void LateUpdate()
         {
-            if (openPanel != null || spot == null || !spotChip || !spotChip.gameObject.activeSelf) return;
-            var cam = Camera.main;
-            if (cam)
-            {
-                float lift = spot.kind switch
-                {
-                    "airship" or "dock" => 1.72f,
-                    "tent" or "npc" => 1.52f,
-                    "home" or "bridge" or "north" or "door" => 1.24f,
-                    _ => 1.12f
-                };
-                var vp = cam.WorldToViewportPoint(spot.pos + Vector3.up * lift);
-                if (vp.z >= cam.nearClipPlane && vp.z <= cam.farClipPlane && vp.x >= .04f && vp.x <= .96f && vp.y >= .05f && vp.y <= .92f)
-                {
-                    // 12-05: keep the whole chip on screen - a long label centred near the edge was cut off ("钓鱼 · 看到叹号就收竿")
-                    float half = hudRoot.rect.width > 1 ? (spotChip.sizeDelta.x * .5f + 24) / hudRoot.rect.width : .09f;
-                    float vx = Mathf.Clamp(vp.x, Mathf.Max(.09f, half), Mathf.Min(.91f, 1 - half)), vy = Mathf.Clamp(vp.y, .08f, .88f);
-                    spotChip.anchorMin = spotChip.anchorMax = new Vector2(vx, vy);
-                    spotChip.pivot = new Vector2(.5f, 0);
-                    spotChip.anchoredPosition = new Vector2(0, 8);
-                    return;
-                }
-            }
-            // above the action button, right-aligned so a long label grows to the left instead of off the screen
-            spotChip.anchorMin = spotChip.anchorMax = new Vector2(1, 0); spotChip.pivot = new Vector2(1, 0);
-            spotChip.anchoredPosition = new Vector2(-40, 242);
+            if (!canvas || !labelLayer) return;
+            UpdateGuide(); LayoutWorldLabels();
         }
 
         bool OverUi(Vector2 screen)
@@ -349,6 +340,7 @@ namespace Lingmu.UI
             if (hadBackdrop) backdrop.gameObject.SetActive(false);
             try
             {
+                if (orbit) orbit.MapCapture(true);
                 RenderSettings.fog = false; cam.targetTexture = photo; cam.Render();
                 if (painted && mapPaint)
                 {
@@ -358,6 +350,7 @@ namespace Lingmu.UI
             }
             finally
             {
+                if (orbit) orbit.MapCapture(false);
                 if (hadBackdrop && backdrop) backdrop.gameObject.SetActive(true);
                 cam.targetTexture = target; RenderTexture.active = active; RenderSettings.fog = fog;
             }
@@ -427,41 +420,51 @@ namespace Lingmu.UI
             var hit = Panel(tray, "button " + caption, Color.clear, FlatSmall);
             var cell = hit.TopL(i * 94, 2, 94, 108);
             KitClick(hit, act);
-            var disc = Panel(cell, "disc", Color.white, Kit5("circle_cream") ?? HudFrost, false).Dock(.5f, 1, .5f, 1, 0, -1, 68, 68);
+            var disc = Panel(cell, "disc", Cream, FlatCircle, false).Dock(.5f, 1, .5f, 1, 0, -1, 68, 68);
             KitImage(disc, icon, 44).Middle(0, 0, 44, 44);
-            var pill = Panel(cell, "tag", Color.white, Kit5("tag") ?? DarkGlass, false).Dock(.5f, 0, .5f, 0, 0, 2, 78, 30);
+            var pill = Panel(cell, "tag", Cream, Capsule, false).Dock(.5f, 0, .5f, 0, 0, 2, 78, 30);
             var c = Single(Label(pill, caption, 24, WoodDark, true)); c.Pad(4, 0, 4, 0);
             return cell;
         }
-        void ShowSpot(string label)
-        {
-            // 12-05 (WP-3C): the float is still visible on a phone when the cloud sea is below the camera.
-            bool afloat = spot?.verb == "收竿" && label == "等鱼咬钩";
-            string iconKey = spot?.kind is "home" or "bridge" or "north" ? "act_build" : ActionIcon(spot?.verb ?? "");
-            var spIcon = afloat ? FlatCircle : Kit(iconKey) ?? Kit("quest_mark");
-            spotIcon.color = afloat ? new Color(1, .40f, .22f) : Color.white;
-            spotIcon.rectTransform.anchoredPosition = afloat ? Vector2.up * (3 * Mathf.Sin(Time.unscaledTime * 6)) : Vector2.zero;
-            spotIcon.sprite = spIcon; spotIcon.enabled = spIcon;
-            if (spot?.kind is "home" or "bridge" && Kit("act_build") is Sprite br) { actionIcon.sprite = br; actionIcon.enabled = true; }
-            if (label == shownSpot) return;
-            shownSpot = label;
-            spotChip.gameObject.SetActive(!string.IsNullOrEmpty(label));
-            if (string.IsNullOrEmpty(label)) return;
-            int sep = label.IndexOf(" · 点互动", StringComparison.Ordinal);
-            if (sep >= 0) label = label.Substring(0, sep);
-            spotText.text = label;
-            spotChip.sizeDelta = new Vector2(Mathf.Clamp(spotText.GetPreferredValues(label).x + 68, 108, 620), 46);   // wide enough for the longest label (no "…")
-        }
         void ShowVerb(string verb)
         {
-            if (shownVerb == verb) return;
+            if (shownKind != spot.kind || shownDetail != spot.label || shownVerb != verb)
+            {
+                shownDetail = spot.label;
+                string hint = ActionDetail(spot);
+                actionHint.gameObject.SetActive(!string.IsNullOrEmpty(hint));
+                if (!string.IsNullOrEmpty(hint))
+                {
+                    actionHintText.text = hint;
+                    actionHint.sizeDelta = new Vector2(Mathf.Clamp(actionHintText.GetPreferredValues(hint).x + 34, 100, 540), 42);
+                }
+            }
+            if (shownVerb == verb && shownKind == spot.kind) return;
+            shownKind = spot.kind;
             shownVerb = verb; actionText.text = verb;
-            bool idle = verb == "等待" || spot == null;
-            actionBtn.image.color = idle ? new Color(1, 1, 1, .62f) : Color.white;
-            var s = Kit(ActionIcon(verb)); actionIcon.sprite = s; actionIcon.enabled = s;
-            spotIcon.sprite = s ? s : Kit("quest_mark"); spotIcon.enabled = spotIcon.sprite;
+            bool bridge = spot?.kind is "home" or "bridge" or "north";
+            var s = Kit(bridge ? "act_build" : ActionIcon(verb)); actionIcon.sprite = s; actionIcon.enabled = s;
             actionText.Pad(12, s ? 16 : 8, 12, s ? 97 : 8);
         }
+        static string ActionDetail(Spot s)
+        {
+            if (s.kind is "dock" or "airship")
+                return s.label?.Contains("朝海") == true ? $"航程 {Travel.TravelMin} 分钟 · 朝海可钓鱼" : $"航程 {Travel.TravelMin} 分钟";
+            if (s.kind is "bridge" or "home") return $"步行 {Travel.BridgeMin} 分钟";
+            if (s.kind == "fish")
+            {
+                if (s.verb == "收竿") return s.label == "!" ? "现在收竿" : "等鱼咬钩";
+                return s.label?.Contains("朝艇") == true ? "朝艇可登艇" : "看到叹号时收竿";
+            }
+            string line = s.label;
+            if (string.IsNullOrEmpty(line)) return null;
+            int sep = line.IndexOf(" · ", StringComparison.Ordinal);
+            if (sep < 0) return null;
+            string detail = line.Substring(sep + 3);
+            if (s.kind is "gather" or "wild") return detail.StartsWith("要") || detail.StartsWith("再") ? detail : null;
+            return s.kind is "throw" or "plot" or "basket" or "fire" or "lighthouse" or "thorn" or "lostbag" ? detail : null;
+        }
+
         void UpdateBarLabels()
         {
             var p = session.S.player;
@@ -486,13 +489,11 @@ namespace Lingmu.UI
             while (toasts.Count >= 1) RemoveToast(0);
             text = text.Replace('\r', ' ').Replace('\n', ' ').Trim();
             toastRoot.SetAsLastSibling();
-            var toastSpr = Kit5("toast");
-            var r = Panel(toastRoot, "toast", toastSpr ? Color.white : Cream, toastSpr ?? DarkGlass, false).rectTransform;
-            var t = Single(Label(r, text, 26, WoodDark, true)); t.richText = false; t.alignment = TextAlignmentOptions.Left;
-            t.Pad(toastSpr ? 76 : 40, 0, 26, 0);
-            float w = Mathf.Clamp(t.GetPreferredValues(text).x + (toastSpr ? 110 : 68), 140, Mathf.Max(140, Mathf.Min(680, safe.rect.width - 40)));
-            r.Dock(.5f, 1, .5f, 1, 0, -toasts.Count * 56 - 6, w, 52);
-            if (!toastSpr) Panel(r, "dot", Yellow, FlatCircle, false).Dock(0, .5f, .5f, .5f, 22, 0, 10, 10);
+            var r = Panel(toastRoot, "toast", Cream, Capsule, false).rectTransform;
+            var t = Single(Label(r, text, 26, WoodDark, true)); t.richText = false;
+            t.Pad(18, 0, 18, 0);
+            float w = Mathf.Clamp(t.GetPreferredValues(text).x + 42, 140, Mathf.Max(140, Mathf.Min(880, safe.rect.width - 40)));
+            r.Dock(.5f, 1, .5f, 1, 0, -6, w, 52);
             var g = r.gameObject.AddComponent<CanvasGroup>(); g.alpha = 0; g.interactable = g.blocksRaycasts = false;
             toasts.Add((r, g, Time.unscaledTime + ToastLife));
         }
@@ -573,12 +574,13 @@ namespace Lingmu.UI
         void SetHud(bool on)
         {
             if (hudRoot) hudRoot.gameObject.SetActive(on);
+            if (!on && moreTray) moreTray.gameObject.SetActive(false);
             if (!on && ring) ring.gameObject.SetActive(false);
         }
         void Fill(string panel)
         {
             scrollPending.Clear(); SetHud(false);
-            if (!panel.StartsWith("npc:")) SetTalkBlur(false);
+            if (!panel.StartsWith("npc:")) { OrbitCamera.Close = false; SetTalkBlur(false); }
             switch (panel)
             {
                 case "bag": FillBag(); break;

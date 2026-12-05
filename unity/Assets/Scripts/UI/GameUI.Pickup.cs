@@ -1,5 +1,5 @@
 // 11-29 (docs/28 #3, Luma Island study): pickups. A gathered item drops into the world (WorldDrop), is pulled to the
-// hero and only then joins the pickup feed: small rows above the joystick that stack (newest at the bottom), merge a
+// hero and only then joins the pickup feed: small rows on the left above the joystick that stack (newest at the bottom), merge a
 // repeat of the same item into one row (+1 → +3, with a little punch) and fade after 2.6 s. Each arrival plays a note
 // that climbs a major scale for a quick run (GameAudio.Pickup) and punches the bag button.
 // It replaced the old "得到 木材 ×2" toast (one at a time, each new one pushed the last away) and the icon that flew
@@ -16,12 +16,12 @@ namespace Lingmu.UI
 {
     public partial class GameUI
     {
-        const float FeedLife = 2.6f, FeedRowH = 50, FeedStep = 58, FeedX = 30, FeedY = 352;
+        const float FeedLife = 2.6f, FeedRowH = 50, FeedStep = 58, FeedX = 30;
         const int FeedMax = 4, DropsPerGain = 3;
         RectTransform feedRoot;
         class FeedRow { public string id; public int n; public RectTransform r; public TextMeshProUGUI label; public CanvasGroup g; public float born, until, punch; }
         readonly List<FeedRow> feed = new List<FeedRow>();
-        static readonly Color feedCount = Hex("9a8672");
+        static readonly Color feedCount = Hex("5b5044");
 
         void BuildFeed()
         {
@@ -60,7 +60,7 @@ namespace Lingmu.UI
             if (row != null) { row.n += n; row.until = now + FeedLife; row.punch = now; SetFeedText(row); return; }
             while (feed.Count >= FeedMax) RemoveFeed(0);
             row = new FeedRow { id = itemId, n = n, born = now, until = now + FeedLife, punch = -9 };
-            var r = Panel(feedRoot, "pickup " + itemId, Color.white, DarkGlass, false).rectTransform;
+            var r = Panel(feedRoot, "pickup " + itemId, Cream, Capsule, false).rectTransform;
             KitGlyph(r, "icon", Icon(itemId)).rectTransform.Dock(0, .5f, 0, .5f, 8, 0, 42, 42);
             row.label = Single(Label(r, "", FsMin, WoodDark, true, TextAlignmentOptions.Left));
             row.label.richText = true; row.label.Pad(58, 0, 18, 0);
@@ -68,7 +68,7 @@ namespace Lingmu.UI
             row.g = r.gameObject.AddComponent<CanvasGroup>(); row.g.alpha = 0; row.g.interactable = row.g.blocksRaycasts = false;
             feed.Add(row);
             SetFeedText(row);
-            r.Dock(0, 0, 0, 0, FeedX - 36, FeedY, r.sizeDelta.x, FeedRowH);
+            r.Dock(0, 0, 0, 0, FeedX - 36, FeedOrigin().y, r.sizeDelta.x, FeedRowH);
         }
 
         void SetFeedText(FeedRow row)
@@ -87,6 +87,17 @@ namespace Lingmu.UI
             if (r) Destroy(r.gameObject);
         }
 
+        Vector2 FeedOrigin()
+        {
+            float height = hudRoot.rect.height;
+            float topLimit = height - 285 - FeedRowH - FeedStep * Mathf.Max(0, feed.Count - 1);
+            float aboveHand = joyBase.anchoredPosition.y + joyBase.rect.height * .5f + 48;
+            float y = Mathf.Min(topLimit, Mathf.Max(height * .47f, aboveHand));
+            float x = aboveHand > y && joyBase.anchoredPosition.x < 500
+                ? joyBase.anchoredPosition.x + joyBase.rect.width * .5f + 38 : FeedX;
+            return new Vector2(x, y);
+        }
+
         void UpdateFeed()
         {
             if (!feedRoot) return;
@@ -94,13 +105,14 @@ namespace Lingmu.UI
             for (int i = feed.Count - 1; i >= 0; i--)
                 if (now >= feed[i].until || !feed[i].r) RemoveFeed(i);
             feedRoot.gameObject.SetActive(openPanel == null);
+            var origin = FeedOrigin();
             for (int i = 0; i < feed.Count; i++)
             {
                 var f = feed[i];
                 int fromBottom = feed.Count - 1 - i;
                 float enter = Mathf.Clamp01((now - f.born) / .18f), exit = Mathf.Clamp01((f.until - now) / .35f);
-                f.g.alpha = Mathf.SmoothStep(0, 1, Mathf.Min(enter, exit)) * (fromBottom == FeedMax - 1 ? .7f : 1);
-                var want = new Vector2(FeedX - 36 * (1 - Mathf.SmoothStep(0, 1, enter)), FeedY + FeedStep * fromBottom);
+                f.g.alpha = Mathf.SmoothStep(0, 1, Mathf.Min(enter, exit));
+                var want = origin + new Vector2(-36 * (1 - Mathf.SmoothStep(0, 1, enter)), FeedStep * fromBottom);
                 f.r.anchoredPosition = Vector2.Lerp(f.r.anchoredPosition, want, 1 - Mathf.Exp(-22 * Time.unscaledDeltaTime));
                 float p = (now - f.punch) / .2f;
                 f.r.localScale = Vector3.one * (p >= 0 && p < 1 ? 1 + .1f * Mathf.Sin(Mathf.PI * p) : 1);

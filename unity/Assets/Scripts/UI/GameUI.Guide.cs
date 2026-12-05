@@ -13,20 +13,17 @@ namespace Lingmu.UI
         static string followGoal;
         static int warnedDay = -1;
         static bool followShip;
-        RectTransform goalMarker, goalArrow, goalChip, nightStrip, bagCell, flyLayer;
-        TextMeshProUGUI goalChipText, nightText;
+        RectTransform goalMarker, goalArrow, nightStrip, bagCell, flyLayer;
+        TextMeshProUGUI nightText;
         GoalView goal;
         Vector3? goalAt;
-        bool goalHere;
         SpriteRenderer ring;
         float stripUntil, bagPunch = -9;
-        static readonly Color mintDistance = Hex("466b3a"), goldDistance = Hex("9e5f14");
+        static readonly Color goldDistance = Hex("784811");
 
         void BuildGuide()
         {
             KitClick(goalCard.GetComponent<Image>(), () => Open("goals"));
-            goalChip = Panel(hudRoot, "goal distance", Color.white, DarkGlass, false).TopL(82, 265, 138, 37);
-            goalChipText = Single(Label(goalChip, "", FsMin, mintDistance, true)); goalChipText.Pad(9, 0, 9, 0);
             flyLayer = Rect("world marks", hudRoot).Fill(); flyLayer.SetAsFirstSibling();
             goalMarker = Rect("goal mark", flyLayer).Dock(0, 0, .5f, 0, 0, 0, 65, 65);
             var mk = KitImage(goalMarker, "quest_mark", 65); mk.rectTransform.Fill(); UiMotion.Bob(mk, 5, .8f);
@@ -57,44 +54,45 @@ namespace Lingmu.UI
             if (session.Area is ExpeditionArea ex && Inventory.CountOf(session.S.inventory, "item_campfire") > 0) ex.PlaceCampfireNear();
             else Open("craft");
         }
-        void SetDistance(string text)
-        {
-            if (goalChipText.text == text) return;
-            goalChipText.text = text;
-            goalChip.sizeDelta = new Vector2(Mathf.Clamp(goalChipText.GetPreferredValues(text).x + 28, 92, 302), 37);
-        }
         void RefreshGoal()
         {
             var s = session.S;
             goal = Goals.Pick(s, followGoal);
             if (followShip && s.player.area == "expedition")
-                goal = new GoalView { id = "ship", line = "guide", text = "起雾前回到飞艇", area = "expedition", place = "airship" };
-            goalAt = null; goalHere = false;
-            goalCard.gameObject.SetActive(goal != null);
-            if (goal == null) { goalChip.gameObject.SetActive(false); return; }
-            string prefix = Goals.LineNames.TryGetValue(goal.line, out var ln) && goal.line != "guide" ? ln + "：" : "目标：";
-            goalText.text = prefix + goal.text + (goal.have >= 0 ? $"（{goal.have}/{goal.need}）" : "");
+                goal = new GoalView { id = "ship", text = "起雾前回到飞艇", line = "guide", area = "expedition", place = "airship" };
+            goalAt = null; goalCard.gameObject.SetActive(goal != null);
+            if (goal == null) return;
             var area = session.Area;
-            if (goal.area == null || area == null || !session.player) { goalChip.gameObject.SetActive(false); return; }
-            goalHere = goal.area == area.Id;
-            string place = goalHere ? goal.place : Goals.Exit(area.Id, goal.area);
-            if (place != null) goalAt = area.FindPlace(place, session.player.position);
-            goalChipText.color = goalHere ? mintDistance : goldDistance;
-            if (!goalHere)
+            bool here = area && goal.area == area.Id;
+            string place = here ? goal.place : Goals.Exit(area?.Id, goal.area);
+            if (area && session.player && place != null)
+                goalAt = area.FindPlace(place == "bridge" && here && area.Id == "town" ? "north" : place, session.player.position);
+            if (goal.area != null && area && !here)
             {
-                SetDistance($"先去{Goals.AreaName(NextArea(area.Id, goal.area))} ›");
-                goalChip.gameObject.SetActive(true);
+                goalText.text = place switch
+                {
+                    "dock" => spot?.kind == "dock" ? "登艇去远征岛" : "前往飞艇码头",
+                    "bridge" => "过吊桥去风铃小镇", "airship" => "坐飞艇回家园",
+                    "door" when area.Id == "home" => "走进小屋", _ => "先回家园"
+                };
+                return;
             }
-            else if (goalAt.HasValue)
+            goalText.text = goal.id switch
             {
-                var d = goalAt.Value - session.player.position;
-                float dist = new Vector2(d.x, d.z).magnitude;
-                if (dist > 2.5f) { SetDistance($"{Mathf.RoundToInt(dist)} 米 ›"); goalChip.gameObject.SetActive(true); }
-                else goalChip.gameObject.SetActive(false);
-            }
-            else goalChip.gameObject.SetActive(false);
+                "guide:depart" => spot?.kind == "dock" ? "登艇去远征岛" : "前往飞艇码头",
+                "guide:catch" => spot?.kind == "throw" ? "向野生伙伴扔网" : "从背后靠近野生伙伴",
+                "guide:gather" => $"在岛上采集（{Mathf.Clamp(Guide.Stat(s, "gather"), 0, 3)}/3）",
+                "guide:axe" => "打开制作，做一把石斧", "guide:care_pet" => "打开伙伴页，照顾一位伙伴",
+                "guide:return" => "坐飞艇回家园", "guide:sleep" => "回帐篷睡觉",
+                "guide:till" => "在农田开垦一块地", "guide:plant" => "在耕地上播种",
+                "guide:water" => "给作物浇水", "guide:ship" => "把收成放入出货箱",
+                "guide:storage" => "把一件材料存入仓库", "guide:buy_book" => "在杂货铺买本技能书",
+                "guide:decorate" => "在布置板摆一件家具",
+                "main:town" or "main:cozy" => "和铃奶奶聊聊", "main:explore" => "寻找野生伙伴",
+                _ => goal.text
+            };
         }
-        static string NextArea(string from, string to) => from == "home" ? to : "home";
+
         void UpdateGuide()
         {
             var cam = Camera.main;
@@ -103,16 +101,11 @@ namespace Lingmu.UI
             {
                 var target = goalAt.Value; var d = target - session.player.position;
                 float dist = new Vector2(d.x, d.z).magnitude;
-                if (goalHere)
-                {
-                    if (dist > 2.5f) { SetDistance($"{Mathf.RoundToInt(dist)} 米 ›"); goalChip.gameObject.SetActive(true); }
-                    else goalChip.gameObject.SetActive(false);
-                }
                 show = dist > 2.5f;
                 if (show) PlaceMarker(cam, target + Vector3.up * 2.2f);
             }
             if (!show) { goalMarker.gameObject.SetActive(false); goalArrow.gameObject.SetActive(false); }
-            bool on = openPanel == null && spot != null && spot.pos != Vector3.zero && spot.kind != "airship" && session.Battle == null;
+            bool on = openPanel == null && spot != null && spot.pos != Vector3.zero && session.Battle == null;
             ring.gameObject.SetActive(on);
             if (on)
             {
@@ -131,6 +124,13 @@ namespace Lingmu.UI
             if (sp.z < 0) local = size - local;
             const float inset = 103;
             bool inside = sp.z > 0 && local.x > inset && local.x < size.x - inset && local.y > inset && local.y < size.y - inset;
+            if (inside && orbit && orbit.HidesAnchor(world)) inside = false;
+            if (inside && labelLayer)
+            {
+                var head = HeadRect(cam, session.player.position);
+                if (new UnityEngine.Rect(local.x - 34, local.y - 6, 68, 77).Overlaps(head))
+                    local.y = Mathf.Min(size.y - inset, head.yMax + 12);
+            }
             goalMarker.gameObject.SetActive(inside); goalArrow.gameObject.SetActive(!inside);
             if (inside) { goalMarker.anchoredPosition = local; return; }
             var c = size * .5f; var d = local - c; if (d.sqrMagnitude < 1) d = Vector2.up;
@@ -160,17 +160,18 @@ namespace Lingmu.UI
         void FillGoals()
         {
             var s = session.S; var all = Goals.All(s);
+            var cur = goal ?? Goals.Pick(s, followGoal);
+            if (cur != null && !all.Exists(g => g.id == cur.id)) all.Insert(0, cur);
             var b = NewBox("现在可以做", new Vector2(1180, Mathf.Min(916, 194 + Mathf.Max(1, all.Count) * 138)));
             var list = List(b, 108);
             if (all.Count == 0) { Label(list, "今天的事都做完了，随便逛逛吧", FsBody, Ink).rectTransform.sizeDelta = new Vector2(0, 100); return; }
-            var cur = Goals.Pick(s, followGoal);
             foreach (var g in all)
             {
-                bool on = cur != null && cur.id == g.id && !followShip;
+                bool on = cur != null && cur.id == g.id;
                 var row = SubPanel(list, "goal", on ? Hex("f4e9cc") : Color.white).rectTransform;
                 row.sizeDelta = new Vector2(0, 122);
                 Chip(row, Goals.LineNames[g.line], g.line == "daily" ? Sky : g.line == "town" ? Hex("d1dfc4") : Picked, 112, 50).TopL(16, 36, 112, 50);
-                Label(row, g.text + (g.have >= 0 ? $"（{g.have}/{g.need}）" : ""), FsSub, Ink, false, TextAlignmentOptions.Left).Pad(147, 31, 228, 6);
+                Label(row, g.text.Replace("点右上「", "从「更多」打开「") + (g.have >= 0 ? $"（{g.have}/{g.need}）" : ""), FsSub, Ink, false, TextAlignmentOptions.Left).Pad(147, 31, 228, 6);
                 string where = g.area == null ? "在面板里做" : g.area == session.Area?.Id ? "就在这个岛" : "在" + Goals.AreaName(g.area);
                 Label(row, where, FsMin, Muted, false, TextAlignmentOptions.Left).LowL(148, 5, 420, 37);
                 if (g.area == null)
