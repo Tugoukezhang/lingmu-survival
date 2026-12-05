@@ -615,7 +615,8 @@ def music_all():
 
 def ambience_all():
     only = selected('ambience')
-    for name, make in (('day', amb_day), ('night', amb_night), ('wind', amb_wind), ('fog', amb_fog), ('town', amb_town)):
+    for name, make in (('day', amb_day), ('night', amb_night), ('wind', amb_wind), ('fog', amb_fog), ('town', amb_town),
+                       ('water', amb_water), ('leaves', amb_leaves)):
         if not only or name in only: write('Ambience', name, make())
 
 # 12-05 (polish): render just the new pair with "sfx:chime ambience:town", preserving the older recordings.
@@ -640,6 +641,70 @@ def amb_town(dur=32):
         distant = lowpass(wind_chime(tuning), 2400) * .23
         place(left, distant * (1 - pan), at * SR); place(right, distant * pan, at * SR)
     return normalize(loop_xfade(reverb(np.stack([left, right], axis=1), wet=.14)), -14)
+
+# 12-05 P14: the near layers. GameAudio plays them under the area's ambience, each as loud as the player is close to a
+# pond or to trees (Area.Nearby). Seeds of their own, so a single-file render ("ambience:water,leaves") matches a full one.
+def by_rms(x, rms=.03):
+    """loudness by RMS, not peak: the near layers are mostly texture with a few sharp grains"""
+    m = x.mean(axis=1) if x.ndim == 2 else x
+    return x * (rms / (np.sqrt((m ** 2).mean()) or 1))
+
+
+def amb_water(dur=24):
+    """a pond lapping at its edge: slow laps of filtered noise, small bubbles, a soft bed (all above ~300 Hz)"""
+    r = np.random.default_rng(1206)
+    n = int((dur + 2) * SR)
+    L = np.zeros(n); R = np.zeros(n)
+    bed = bandpass(r.standard_normal(n), 380, 1400) * .05
+    bed *= .75 + .25 * np.sin(2 * np.pi * np.arange(n) / SR / 7.3)
+    L += bed; R += np.roll(bed, 731)
+    at = 0.0
+    while at < dur + 1.5:                                   # laps: a swell, then the wash running back
+        ln = r.uniform(.7, 1.3); m = int(ln * SR)
+        k = np.arange(m) / m
+        env = np.where(k < .3, (k / .3) ** 1.5, np.exp(-(k - .3) * 4.2))
+        lo = r.uniform(320, 520); hi = r.uniform(1300, 2200)
+        lap = bandpass(r.standard_normal(m), lo, hi) * env * r.uniform(.22, .4)
+        lap += highpass(r.standard_normal(m), 2600) * env ** 2 * .04       # the fizz of the wash
+        p = r.uniform(-.6, .6); a = (p + 1) * np.pi / 4
+        place(L, lap * np.cos(a), at * SR); place(R, lap * np.sin(a), at * SR)
+        at += r.uniform(1.3, 2.9)
+    at = 0.0
+    while at < dur + 1.5:                                   # bubbles: tiny upward glides
+        f0 = r.uniform(650, 1500); m = int(r.uniform(.025, .05) * SR)
+        bub = glide(f0, f0 * r.uniform(1.4, 1.9), m, .7) * np.exp(-np.arange(m) / SR / .012)
+        bub *= r.uniform(.05, .14)
+        p = r.uniform(-.7, .7); a = (p + 1) * np.pi / 4
+        place(L, bub * np.cos(a), at * SR); place(R, bub * np.sin(a), at * SR)
+        at += r.exponential(.45)
+    return by_rms(loop_xfade(reverb(np.stack([L, R], axis=1), wet=.12, size=.6)))
+
+
+def amb_leaves(dur=24):
+    """leaves in a breeze: a high hiss that rises and falls with the gusts, and dry flutters at their peaks"""
+    r = np.random.default_rng(1207)
+    n = int((dur + 2) * SR)
+    def gust(seed_shift):
+        g = lowpass(r.standard_normal(n), .35, 1)
+        g = (g - g.min()) / (np.ptp(g) or 1)
+        return .18 + .82 * g ** 1.6
+    shared = gust(0)
+    gl = .7 * shared + .3 * gust(1); gr = .7 * shared + .3 * gust(2)
+    hiss_l = bandpass(r.standard_normal(n), 1700, 7500) * gl * .16
+    hiss_r = bandpass(r.standard_normal(n), 1700, 7500) * gr * .16
+    L = hiss_l.copy(); R = hiss_r.copy()
+    # flutters: clusters of tiny dry ticks, denser in a gust
+    t = 0.0
+    while t < dur + 1.5:
+        i = int(t * SR); g = shared[min(i, n - 1)]
+        if r.random() < g:
+            m = int(r.uniform(.003, .007) * SR)
+            tick = bandpass(r.standard_normal(m + 64), 2200, 6500)[64:] * np.hanning(m) * r.uniform(.06, .16) * g
+            p = r.uniform(-.8, .8); a = (p + 1) * np.pi / 4
+            place(L, tick * np.cos(a), i); place(R, tick * np.sin(a), i)
+        t += r.exponential(.018)
+    return by_rms(loop_xfade(reverb(np.stack([L, R], axis=1), wet=.1, size=.5)))
+
 
 if __name__ == '__main__':
     which = sys.argv[1:] or ['sfx', 'music', 'ambience']

@@ -31,6 +31,9 @@ namespace Lingmu.World
         static readonly Dictionary<(Material, string), Material> made = new Dictionary<(Material, string), Material>();
         static readonly int BaseMap = Shader.PropertyToID("_BaseMap"), MainTex = Shader.PropertyToID("_MainTex"), BaseColor = Shader.PropertyToID("_BaseColor"), Color = Shader.PropertyToID("_Color");
 
+        // 12-05 P14: every tree and pine, for the rustle of leaves near them (Area.Nearby). Felled trees are inactive.
+        public static readonly List<Transform> Crowns = new List<Transform>();
+
         public static string KindOf(string name) => name != null && Names.TryGetValue(name, out var k) ? k : null;
 
         public static void ApplyScene()
@@ -46,6 +49,11 @@ namespace Lingmu.World
         public static void Apply(GameObject root, string kind)
         {
             if (!root || kind == null || !Kinds.TryGetValue(kind, out var k)) return;
+            if ((kind == "tree" || kind == "pine") && !Crowns.Contains(root.transform))
+            {
+                Crowns.RemoveAll(c => !c);
+                Crowns.Add(root.transform);
+            }
             if (kind == "tree" && (!terrain || terrain.gameObject.scene != root.scene))
             {
                 terrain = null;

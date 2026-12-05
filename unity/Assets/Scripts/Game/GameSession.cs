@@ -51,6 +51,24 @@ namespace Lingmu.Game
             }
             return (groundMap ? groundMap.GroundAt(p) : null) ?? "wood";
         }
+        // 12-05 P14: how strongly the pond and the trees around p should be heard, each 0..1 (GameAudio's near layers).
+        public const float WaterNear = 1.5f, WaterFar = 9f;   // 建议：离水 1.5 米内最响，9 米外听不到
+        // 建议：4 米内的树才算，一棵树贴身就最响；家园上约 1/4 的地方听不到、1/10 最响（P14 测试里有分布）
+        public const float LeavesFar = 4f, LeavesFull = 1f;
+        public virtual (float water, float leaves) Nearby(Vector3 p)
+        {
+            Ground(p);   // finds this area's island
+            float d = groundMap ? groundMap.WaterDistance(p) - .5f : float.MaxValue;
+            float water = 1 - Mathf.SmoothStep(0, 1, Mathf.InverseLerp(WaterNear, WaterFar, d));
+            float leaves = 0;
+            foreach (var c in Lingmu.World.Foliage.Crowns)
+            {
+                if (!c || !c.gameObject.activeInHierarchy || c.gameObject.scene != gameObject.scene) continue;
+                var o = c.position - p; o.y = 0;
+                float k = 1 - Mathf.Clamp01(o.magnitude / LeavesFar); leaves += k * k;
+            }
+            return (water, Mathf.Clamp01(leaves / LeavesFull));
+        }
         public virtual Vector3? FindPlace(string place, Vector3 from)
         {
             int c = place.IndexOf(':');

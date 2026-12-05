@@ -5,6 +5,9 @@
 #   python tools/ai/gpt.py make <prompt.txt> <out.png> [WxH] [transparent]      a new picture (optionally with a see-through background)
 #   python tools/ai/gpt.py code <brief.txt> <edits.json> <file> [file…]         GPT writes a code package as exact find/replace edits
 #   python tools/ai/gpt.py apply <edits.json> <repo>                            apply them only if every "find" matches exactly once
+#   python tools/ai/gpt.py spent                                                 tokens used so far, per model (from the ledger)
+# 12-05: every call appends its token usage to D:/ClaudeTools/ai/ledger.csv (the balance itself is only on the OpenAI
+# usage page; a normal key cannot read billing).
 import sys, os, json, base64, mimetypes, urllib.request, uuid
 
 CHAT_MODEL = 'gpt-6.2-astra'
@@ -37,6 +40,28 @@ def post_form(path, fields, files, timeout=900):
     try:
         with urllib.request.urlopen(req, timeout=timeout) as r: return json.load(r)
     except urllib.error.HTTPError as e: sys.exit(f'HTTP {e.code}: {e.read().decode()[:600]}')
+
+LEDGER = 'D:/ClaudeTools/ai/ledger.csv'
+
+def ledger(cmd, model, usage, out):
+    """one line per call: when, what, which model, input/output tokens (image calls count image tokens too)"""
+    import datetime
+    u = usage or {}
+    tin = u.get('input_tokens', u.get('prompt_tokens', 0)); tout = u.get('output_tokens', u.get('completion_tokens', 0))
+    new = not os.path.exists(LEDGER)
+    os.makedirs(os.path.dirname(LEDGER), exist_ok=True)
+    with open(LEDGER, 'a', encoding='utf-8') as f:
+        if new: f.write('time,cmd,model,input_tokens,output_tokens,out' + chr(10))
+        f.write(f'{datetime.datetime.now():%Y-%m-%d %H:%M},{cmd},{model},{tin},{tout},{os.path.basename(out)}' + chr(10))
+
+def spent():
+    if not os.path.exists(LEDGER): print('no calls logged yet'); return
+    import csv, collections
+    tot = collections.defaultdict(lambda: [0, 0, 0])
+    for r in csv.DictReader(open(LEDGER, encoding='utf-8')):
+        t = tot[(r['cmd'] if r['cmd'] in ('edit', 'make') else 'text', r['model'])]
+        t[0] += 1; t[1] += int(r['input_tokens'] or 0); t[2] += int(r['output_tokens'] or 0)
+    for (kind, model), (n, a, b) in sorted(tot.items()): print(f'{model:28} {kind:5} {n:4} calls  in {a:>10,}  out {b:>10,}')
 
 def data_url(p): return f'data:{mimetypes.guess_type(p)[0] or "image/png"};base64,' + base64.b64encode(open(p, 'rb').read()).decode()
 
@@ -113,25 +138,29 @@ def save_image(r, out):
 if __name__ == '__main__':
     if sys.argv[1] == 'apply':
         apply(sys.argv[2], sys.argv[3]); sys.exit(0)
+    if sys.argv[1] == 'spent':
+        spent(); sys.exit(0)
     cmd, prompt_file, out = sys.argv[1:4]
     prompt = open(prompt_file, encoding='utf-8').read()
     if cmd == 'code':
         root = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..'))
         text, usage = code(prompt, sys.argv[4:], root)
         open(out, 'w', encoding='utf-8').write(text)
+        ledger(cmd, CHAT_MODEL, usage, out)
         try: json.loads(text); print('edits written', out, usage)
         except ValueError as e: print('reply is not valid JSON:', e, '- raw reply written to', out, usage)
         sys.exit(0)
     if cmd == 'review':
         text, usage = review(prompt, sys.argv[4:])
         open(out, 'w', encoding='utf-8').write(text); print('review written', out, usage)
+        ledger(cmd, CHAT_MODEL, usage, out)
     elif cmd == 'edit':
         img = sys.argv[4]; files = [('image', img)] + ([('mask', sys.argv[5])] if len(sys.argv) > 5 else [])
         usage = save_image(post_form('/v1/images/edits', {'model': IMAGE_MODEL, 'prompt': prompt, 'quality': 'high', 'size': 'auto'}, files), out)
-        print('image written', out, usage)
+        print('image written', out, usage); ledger(cmd, IMAGE_MODEL, usage, out)
     elif cmd == 'make':
         size = sys.argv[4] if len(sys.argv) > 4 else '1024x1024'
         body = {'model': IMAGE_MODEL, 'prompt': prompt, 'quality': 'high', 'size': size}
         if 'transparent' in sys.argv[5:]: body.update(background='transparent', output_format='png')
         usage = save_image(post_json('/v1/images/generations', body), out)
-        print('image written', out, usage)
+        print('image written', out, usage); ledger(cmd, IMAGE_MODEL, usage, out)

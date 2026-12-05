@@ -301,9 +301,11 @@ namespace Lingmu.World
         // Cache the pond kernel once. Painting millions of texels must not call a layout delegate 16 times per texel.
         void BuildDepths()
         {
+            waterDist = null;
             if (S.water == null) return;
             var wet = new bool[S.cols * S.rows];
             for (int y = 0; y < S.rows; ++y) for (int x = 0; x < S.cols; ++x) wet[y * S.cols + x] = S.water(x, y);
+            BuildWaterDistance(wet);
             dw = S.cols * MaskPerTile + 1; dh = S.rows * MaskPerTile + 1;
             depths = new float[dw * dh];
             for (int j = 0; j < dh; ++j) for (int i = 0; i < dw; ++i)
@@ -320,6 +322,28 @@ namespace Lingmu.World
                 }
                 depths[j * dw + i] = sum / Mathf.Max(count, .001f);
             }
+        }
+        // 12-05 P14: metres from each tile's centre to the nearest pond tile's centre (two-pass chamfer), for the water layer
+        float[] waterDist;
+        void BuildWaterDistance(bool[] wet)
+        {
+            int w = S.cols, h = S.rows; waterDist = new float[w * h];
+            const float Far = 1e4f, D = 1.41421f;
+            for (int i = 0; i < waterDist.Length; ++i) waterDist[i] = wet[i] ? 0 : Far;
+            float At(int x, int y) => x < 0 || y < 0 || x >= w || y >= h ? Far : waterDist[y * w + x];
+            for (int y = 0; y < h; ++y) for (int x = 0; x < w; ++x)
+                waterDist[y * w + x] = Mathf.Min(waterDist[y * w + x], At(x - 1, y) + 1, At(x, y - 1) + 1, At(x - 1, y - 1) + D, At(x + 1, y - 1) + D);
+            for (int y = h - 1; y >= 0; --y) for (int x = w - 1; x >= 0; --x)
+                waterDist[y * w + x] = Mathf.Min(waterDist[y * w + x], At(x + 1, y) + 1, At(x, y + 1) + 1, At(x + 1, y + 1) + D, At(x - 1, y + 1) + D);
+        }
+        /// <summary>Metres to the nearest pond (from tile centres; float.MaxValue on an island without one).</summary>
+        public float WaterDistance(Vector3 world)
+        {
+            if (waterDist == null) return float.MaxValue;
+            var l = transform.InverseTransformPoint(world);
+            int x = Mathf.Clamp(Mathf.FloorToInt(l.x), 0, S.cols - 1), y = Mathf.Clamp(Mathf.FloorToInt(-l.z), 0, S.rows - 1);
+            float d = waterDist[y * S.cols + x];
+            return d >= 1e4f ? float.MaxValue : d * HomeIslandLayout.TileSize;
         }
         public float WaterDepthAt(float tx, float ty) => depths == null ? 0 : Sample(depths, dw, dh, tx * MaskPerTile, ty * MaskPerTile);
 

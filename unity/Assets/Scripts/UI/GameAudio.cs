@@ -15,7 +15,17 @@ namespace Lingmu.UI
         static readonly Dictionary<string, AudioClip> cache = new Dictionary<string, AudioClip>();
 
         AudioSource[] music = new AudioSource[2]; int activeMusic;
-        AudioSource amb, sfx, steps;
+        AudioSource sfx, steps;
+        // 12-05 P14: two ambience sources crossfade (day to night, home to town) instead of cutting; the near layers
+        // (a pond, the leaves overhead) loop under them, each as loud as the player is close.
+        readonly AudioSource[] ambs = new AudioSource[2]; int activeAmb; float ambFade = 1;
+        readonly AudioSource[] near = new AudioSource[2];   // 0 water, 1 leaves
+        static readonly string[] NearClips = { "water", "leaves" };
+        readonly float[] nearTarget = new float[2], nearLevel = new float[2];
+        public const float NearVolume = .5f;      // 建议：贴着池塘/树下时，近处声音比整片环境声略响
+        public const float NearFadeTime = .8f;    // 建议：走近走远时约 0.8 秒跟上
+        public static float NearLevel(int i) => inst ? inst.nearLevel[i] : 0;   // for tests
+        public static string AmbienceName => inst ? inst.ambName : null;
         readonly AudioSource[] notes = new AudioSource[3]; int nextNote;
         string musicName, ambName;
         float ambGain = 1, musicGain = 1, nextCheck;
@@ -38,7 +48,8 @@ namespace Lingmu.UI
         void Awake()
         {
             for (int i = 0; i < 2; i++) { music[i] = gameObject.AddComponent<AudioSource>(); music[i].loop = true; music[i].playOnAwake = false; }
-            amb = gameObject.AddComponent<AudioSource>(); amb.loop = true; amb.playOnAwake = false;
+            for (int i = 0; i < 2; i++) { ambs[i] = gameObject.AddComponent<AudioSource>(); ambs[i].loop = true; ambs[i].playOnAwake = false; }
+            for (int i = 0; i < 2; i++) { near[i] = gameObject.AddComponent<AudioSource>(); near[i].loop = true; near[i].playOnAwake = false; }
             sfx = gameObject.AddComponent<AudioSource>(); sfx.playOnAwake = false;
             steps = gameObject.AddComponent<AudioSource>(); steps.playOnAwake = false;
             for (int i = 0; i < notes.Length; i++) { notes[i] = gameObject.AddComponent<AudioSource>(); notes[i].playOnAwake = false; }
@@ -124,10 +135,18 @@ namespace Lingmu.UI
                 ApplyVolumes();
                 if (fade >= 1) music[1 - activeMusic].Stop();
             }
+            if (ambFade < 1)
+            {
+                ambFade = Mathf.Min(1, ambFade + Time.unscaledDeltaTime / 2f);
+                ApplyVolumes();
+                if (ambFade >= 1) ambs[1 - activeAmb].Stop();
+            }
+            UpdateNear();
             if (Time.unscaledTime < nextCheck) return;
             nextCheck = Time.unscaledTime + 0.5f;
             var g = GameSession.I;
             string m, a; float ag = 1, mg = 1;
+            nearTarget[0] = nearTarget[1] = 0;
             if (!g || g.S == null) { m = "home"; a = null; }
             else
             {
@@ -137,6 +156,11 @@ namespace Lingmu.UI
                 else if (area == "expedition") { m = "explore"; a = night ? "fog" : "wind"; mg = night ? 0.6f : 1; }
                 // 12-05 (polish): the daytime breeze carries the eave bells across the plaza.
                 else { m = "home"; a = night ? "night" : area == "town" ? "town" : "day"; ag = area == "house" ? 0.35f : 1; mg = night ? 0.7f : 1; }
+                if (g.Area && g.player && area != "house" && (g.Battle == null || g.Battle.over != null))
+                {
+                    var (water, leaves) = g.Area.Nearby(g.player.position);
+                    nearTarget[0] = water; nearTarget[1] = leaves * (night ? .6f : 1);   // 建议：夜里树叶声轻一些
+                }
             }
             SetMusic(m); SetAmbience(a);
             if (ag != ambGain || mg != musicGain) { ambGain = ag; musicGain = mg; ApplyVolumes(); }
@@ -160,9 +184,32 @@ namespace Lingmu.UI
             if (name == ambName) return;
             ambName = name;
             var c = name != null ? Clip("Ambience/" + name) : null;
-            amb.clip = c;
-            if (c) amb.Play(); else amb.Stop();
+            activeAmb = 1 - activeAmb;
+            var src = ambs[activeAmb];
+            src.clip = c;
+            if (c) src.Play(); else src.Stop();
+            ambFade = 0;
             ApplyVolumes();
+        }
+
+        void UpdateNear()
+        {
+            float step = Time.unscaledDeltaTime / NearFadeTime;
+            for (int i = 0; i < 2; i++)
+            {
+                if (nearLevel[i] == nearTarget[i] && (nearLevel[i] > 0) == near[i].isPlaying) continue;
+                nearLevel[i] = Mathf.MoveTowards(nearLevel[i], nearTarget[i], step);
+                var s = near[i];
+                if (nearLevel[i] > 0 && !s.isPlaying)
+                {
+                    if (!s.clip) s.clip = Clip("Ambience/" + NearClips[i]);
+                    if (!s.clip) { nearLevel[i] = 0; continue; }
+                    s.time = Random.Range(0, s.clip.length * .9f);   // not always the same bar of the loop
+                    s.Play();
+                }
+                else if (nearLevel[i] <= 0 && s.isPlaying) s.Stop();   // nothing near: no voice spent on silence
+                s.volume = Prefs.Sfx * NearVolume * nearLevel[i];
+            }
         }
 
         void ApplyVolumes()
@@ -170,7 +217,10 @@ namespace Lingmu.UI
             float mv = Prefs.Music * 0.55f * musicGain;
             music[activeMusic].volume = mv * fade;
             music[1 - activeMusic].volume = mv * (1 - fade);
-            amb.volume = Prefs.Sfx * 0.45f * ambGain;
+            float av = Prefs.Sfx * 0.45f * ambGain;
+            ambs[activeAmb].volume = av * ambFade;
+            ambs[1 - activeAmb].volume = av * (1 - ambFade);
+            for (int i = 0; i < 2; i++) near[i].volume = Prefs.Sfx * NearVolume * nearLevel[i];
         }
     }
 }

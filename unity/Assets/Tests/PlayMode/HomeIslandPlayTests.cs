@@ -157,6 +157,60 @@ public class HomeIslandPlayTests
         Assert.AreEqual("stone", GameSession.I.Area.Ground(plaza), "小镇广场是石板");
     }
 
+    // 12-05 P14: the trees (everywhere) and the ponds (expedition islands; home and town float over the cloud sea) are
+    // heard as the player comes near them, never indoors
+    [UnityTest] public IEnumerator P14_NearSoundsFollowThePlayer()
+    {
+        foreach (var n in new[] { "water", "leaves" }) Assert.IsNotNull(Resources.Load<AudioClip>("Audio/Ambience/" + n), "近处环境声 " + n);
+        GameSession.UseState(SaveRules.NewGameState(starter: "fox")); yield return Load("HomeIsland");
+        var home = GameSession.I.Area;
+        var tiles = WalkableTiles();
+        var leafy = tiles.OrderByDescending(c => home.Nearby(c).leaves).First();
+        var open = tiles.OrderBy(c => home.Nearby(c).leaves).First();
+        var spread = tiles.Select(c => home.Nearby(c).leaves).OrderBy(v => v).ToList();
+        Debug.Log($"[P14] home: leafy {home.Nearby(leafy)}, open {home.Nearby(open)}, {Lingmu.World.Foliage.Crowns.Count} crowns; leaves over the island: quartiles {spread[spread.Count / 4]:0.00} / {spread[spread.Count / 2]:0.00} / {spread[spread.Count * 3 / 4]:0.00}, {spread.Count(v => v >= .99f) * 100 / spread.Count}% full");
+        Assert.IsTrue(tiles.All(c => home.Nearby(c).water == 0), "家园浮在云海上，没有水声");
+        Assert.LessOrEqual(spread.Count(v => v >= .99f) * 4, spread.Count, "树叶声最响的地方不超过全岛 1/4（不然就成了一直在沙沙响）");
+        Assert.Greater(home.Nearby(leafy).leaves, .6f, "树下听得见树叶");
+        Assert.Greater(home.Nearby(leafy).leaves - home.Nearby(open).leaves, .5f, "空地上树叶声小得多");
+        Stand(leafy); yield return new WaitForSeconds(2f);
+        float leafLevel = GameAudio.NearLevel(1);
+        Stand(open); yield return new WaitForSeconds(2f);
+        float openLevel = GameAudio.NearLevel(1);
+        Debug.Log($"[P14] leaves {leafLevel:0.00} under trees, {openLevel:0.00} in the open; ambience {GameAudio.AmbienceName}");
+        Assert.Greater(leafLevel, .35f, "走到树下，树叶声起来");
+        Assert.Greater(leafLevel - openLevel, .3f, "走到空地，树叶声退下去");
+        Assert.AreEqual(GameTime.PhaseAt(GameSession.I.S.clock) == "night" ? "night" : "day", GameAudio.AmbienceName, "家园的环境声");
+        // indoors: nothing near
+        Stand(leafy); yield return new WaitForSeconds(1.5f);
+        GameSession.I.GoTo("house"); yield return WaitArea("house"); yield return new WaitForSeconds(2f);
+        Assert.AreEqual(0f, GameAudio.NearLevel(1), "屋里没有树叶声");
+        // an expedition pond
+        GameSession.UseState(P10Trip(10)); yield return Load("Expedition");
+        var trip = GameSession.I.Area; var terrain = Object.FindAnyObjectByType<IslandTerrain>();
+        tiles = WalkableTiles();
+        var byPond = tiles.OrderBy(c => terrain.WaterDistance(c)).First();
+        var dry = tiles.OrderByDescending(c => terrain.WaterDistance(c)).First();
+        Debug.Log($"[P14] expedition: pond {trip.Nearby(byPond)} at {byPond}, dry {trip.Nearby(dry)} {terrain.WaterDistance(dry):0.0} m");
+        Assert.Greater(trip.Nearby(byPond).water, .9f, "池塘边听得见水");
+        Assert.Less(trip.Nearby(dry).water, .01f, "离池塘最远处听不见水");
+        Stand(byPond); yield return new WaitForSeconds(2f);
+        float pondLevel = GameAudio.NearLevel(0);
+        Stand(dry); yield return new WaitForSeconds(2f);
+        float dryLevel = GameAudio.NearLevel(0);
+        Debug.Log($"[P14] water {pondLevel:0.00} by the pond, {dryLevel:0.00} far away; ambience {GameAudio.AmbienceName}");
+        Assert.Greater(pondLevel, .85f, "走到池塘边，水声起来");
+        Assert.Less(dryLevel, .05f, "走远了，水声退掉");
+        Assert.AreEqual("wind", GameAudio.AmbienceName, "远征白天是风声");
+    }
+
+    // every tile centre the hero can stand on in the current area
+    static System.Collections.Generic.List<Vector3> WalkableTiles()
+    {
+        var wm = Object.FindAnyObjectByType<IslandWalkMap>(); var t = Object.FindAnyObjectByType<IslandTerrain>();
+        return Enumerable.Range(0, t.Cols * t.Rows).Select(k => HomeIslandLayout.TileToWorld(k % t.Cols, k / t.Cols)).Where(c => wm.FootFits(c)).ToList();
+    }
+
     // P13c: every pet model carries a far LOD1 that rides LOD0's bones. Bake both after the clips have run: the deformed
     // shapes must coincide (catches wrong weights or bind poses). 建议容差：中心差 4%、尺寸差 8% 以内。
     [UnityTest] public IEnumerator P13_PetsCarryFarLod()
