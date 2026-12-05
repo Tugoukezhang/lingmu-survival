@@ -87,6 +87,15 @@ namespace Lingmu.Game
             SolidBody.Add(mailbox.gameObject, .22f);
             DressFarmCorners();
             CloseCottageWalls();
+            // 12-06 (质感大修, owner: "碰撞也有问题"; 碰撞探针: the hero could stand inside 58 % of the tent, 80 % of the chest,
+            // 42 % of the campfire): each blocks one walk tile, but the models are wider or sit between tiles
+            var props = GameObject.Find("Props");
+            if (props)
+            {
+                SolidBody.Footprint(props.transform.Find("C07_tent"), .80f);            // 建议
+                SolidBody.Footprint(props.transform.Find("C10_storage"), .80f);         // 建议
+                SolidBody.Footprint(props.transform.Find("C15_campfire_lit"), .70f);    // 建议
+            }
             Add("bridge", "过桥", "吊桥 · 去风铃小镇（10 分钟）", L.BridgeTile.x, L.BridgeTile.y + .5f);
             Add("campfire", "制作", "营火 · 在这儿制作工具和食物", L.Campfire.x, L.Campfire.y);
             Add("expand", "扩建", "扩建用地 · 买下变成第二块农田", L.ExpandRect.x + L.ExpandRect.w / 2f - .5f, L.ExpandRect.y + L.ExpandRect.h);

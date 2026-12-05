@@ -32,6 +32,9 @@ Shader "Lingmu/Grass"
         _GustSheen ("Tips lighten under a gust", Range(0, 1)) = 0
         _Bury ("Lawn: share of the card below the ground", Range(0, 0.9)) = 0
         _SideShade ("Directional face shading (reeds)", Range(0, 1)) = 0
+        // 12-06 (质感大修, 星布谷地 lesson "草地毛绒感"): sunlit blade tips glow a warm yellow-green over a deeper root
+        _TipColor ("Tip glow colour", Color) = (1, 0.97, 0.72, 1)
+        _TipMix ("Tip glow", Range(0, 1)) = 0
     }
     SubShader
     {
@@ -68,6 +71,8 @@ Shader "Lingmu/Grass"
                 half _GroundMix;
                 float _Billboard, _Strip, _Gust, _Bury;
                 half _GustSheen, _SideShade;
+                half4 _TipColor;
+                half _TipMix;
             CBUFFER_END
             // global wind (World/WindField.cs): xy = direction across the ground (world x, z), z = a steady lean along it (m),
             // w = gust strength multiplier. Unset (zero) = the island's usual wind.
@@ -175,6 +180,7 @@ Shader "Lingmu/Grass"
                 tipT = saturate((tipT - _Bury) / (1 - _Bury));
                 half mixG = _GroundMix * (1 - 0.55 * saturate(tipT));
                 half3 albedo = lerp(c.rgb * i.tint, i.ground * 1.06, mixG);
+                albedo = lerp(albedo, albedo * _TipColor.rgb * 1.3h, _TipMix * tipT * tipT);
                 half3 col = albedo * light * lerp(_RootShade, 1.05, saturate(tipT * 1.4));
                 col *= 1 + _GustSheen * i.extra.y * saturate(tipT * 1.3);
                 col = MixFog(col, i.fog);

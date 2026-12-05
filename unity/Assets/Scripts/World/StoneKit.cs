@@ -286,7 +286,8 @@ namespace Lingmu.World
             int count = 4 + variant % 2;
             for (int s = 0; s < count; s++)
             {
-                float h = s == 0 ? 0.75f + R() * 0.2f : 0.3f + R() * 0.3f, r = s == 0 ? 0.11f : 0.06f + R() * 0.04f;
+                // 12-06 (质感大修, GPT review: "purple pencils"): stouter shards, the tall one a fifth shorter   // 建议
+                float h = s == 0 ? 0.60f + R() * 0.16f : 0.3f + R() * 0.3f, r = s == 0 ? 0.145f : 0.08f + R() * 0.05f;
                 var tilt = s == 0 ? Quaternion.Euler(R() * 8, R() * 360, 0) : Quaternion.Euler(20 + R() * 25, s * (360f / (count - 1)) + R() * 30, 0);
                 var basePos = s == 0 ? Vector3.zero : tilt * Vector3.forward * 0.02f + new Vector3(Mathf.Cos(s * 2.1f) * 0.12f, 0, Mathf.Sin(s * 2.1f) * 0.12f);
                 var top = basePos + tilt * Vector3.up * h; var tip = basePos + tilt * Vector3.up * (h + r * 1.8f);

@@ -36,6 +36,7 @@ namespace Lingmu.World
                         t.SetFloat("_Volume", pet ? 0.7f : 0.55f);
                         t.SetFloat("_Brush", pet ? 0.9f : 0.7f);
                         t.SetFloat("_OutlineWidth", pet ? 0.00075f : 0.00085f);
+                        if (t.HasProperty("_LitRim")) t.SetFloat("_LitRim", pet ? 0.30f : 0.22f);   // 12-06 建议
                         // Gentle night readability on dark hair/hats & companions without looking glossy in daylight
                         if (key == "hero" || key == "player" || pet)
                         {

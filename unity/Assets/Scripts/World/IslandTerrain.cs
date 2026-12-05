@@ -383,6 +383,8 @@ namespace Lingmu.World
             public Vector2 p, axis; public float length, width, skew, tone;
             public float Exposure => tone < .32f ? .66f : tone < .72f ? .84f : 1f;
             public float Lift => tone < .32f ? -.008f : tone < .72f ? .002f : .013f;
+            // 12-06 (质感大修): a real stone stands 3-5.5 cm proud of the soil, the half-buried ones lowest
+            public float Top => .030f + .025f * (Exposure - .66f) / .34f;   // 建议
             public float ChippedEdge(float angle) =>
                 1 - .22f * Fade(.55f, .95f, Mathf.Cos(angle - skew * 5 - tone * Tau));
             // outline in (u, v) slab space, the same shape the ground seat is painted from
@@ -436,22 +438,25 @@ namespace Lingmu.World
                     var forward = d / len; var side = new Vector2(-forward.y, forward.x);
                     while (next <= arc + len)
                     {
-                        float lane = width >= .75f ? ((placed.Count & 1) == 0 ? -.22f : .22f) * width : 0;
-                        var cp = prev + forward * (next - arc) + side * (lane + (R() - .5f) * Mathf.Min(.12f, width * .14f));
+                        // 12-06 (GPT review: "a single file of pale oval buttons"): stepping stones zigzag across the track
+                        float lane = ((placed.Count & 1) == 0 ? -1 : 1) * (width >= .75f ? .22f : .13f) * width;   // 建议
+                        var cp = prev + forward * (next - arc) + side * (lane + (R() - .5f) * Mathf.Min(.14f, width * .16f));
                         bool clear = width < 2.5f && !(preset == "town" && (cp - new Vector2(S.cols * .5f, S.rows * .5f)).magnitude < 4.3f);   // no slabs on the paved plaza
-                        for (int k = 0; clear && k < placed.Count; ++k) clear = (placed[k] - cp).sqrMagnitude > .16f;
+                        for (int k = 0; clear && k < placed.Count; ++k) clear = (placed[k] - cp).sqrMagnitude > .27f;
                         if (clear)
                         {
                             var stone = new Slab
                             {
-                                p = cp, axis = (forward + side * ((R() - .5f) * 1.15f)).normalized,
-                                length = .2f + .07f * R(), width = Mathf.Clamp(width * (width >= .75f ? .2f : .3f) + R() * .05f, .16f, .26f),
+                                p = cp, axis = (forward + side * ((R() - .5f) * 1.6f)).normalized,
+                                // 12-06 (质感大修, owner: "石板路……极其的丑"): chunky stones about 0.45-0.7 m across, not foot-sized chips,
+                                // some long and narrow, some nearly square
+                                length = .24f + .12f * R(), width = Mathf.Clamp(width * (width >= .75f ? .22f : .32f) + R() * .08f, .19f, .31f),   // 建议
                                 tone = R(), skew = (R() - .5f) * .52f
                             };
                             Bin(stones, stone, cp - Vector2.one * .48f, cp + Vector2.one * .48f);
                             placed.Add(cp); slabs.Add(stone);
                         }
-                        next += (width >= .75f ? .3f : .52f) + R() * .14f + (R() < .1f ? .3f : 0);
+                        next += (width >= .75f ? .37f : .64f) + R() * .14f + (R() < .1f ? .3f : 0);   // 建议
                     }
                     arc += len; prev = p;
                 }
@@ -486,21 +491,43 @@ namespace Lingmu.World
         }
 
         Mesh stoneMesh; Material stoneMat;
-        static readonly float[] SlabRadii = { .72f, .96f, 1f };
+        List<Slab>[] slabBins;
+        // 12-06 (质感大修): radius share and height share of Top for each ring: a domed face, a rounded bevel, then a
+        // skirt that dives under the soil, so every stone shows a lit rim and a shaded side instead of a flat sticker.
+        static readonly float[] SlabRadii = { .55f, .80f, .92f, 1f, 1.07f };
+        static readonly float[] SlabRise = { .97f, .90f, .72f, .38f, -1.2f };   // 建议
 
-        // One mesh for every stepping stone on the island: a slightly domed top with a rounded bevel and a skirt that
-        // sinks into the ground. UVs sit in the bare-stone half of Art/Stone/stone.png (the moss half is for boulders).
+        // How far a stone lifts the feet at (x, y): GroundContact and the contact shadow step up onto stone tops.
+        public float StoneTopAt(float x, float y)
+        {
+            if (slabBins == null || x < 0 || y < 0 || x >= S.cols || y >= S.rows) return 0;
+            var list = slabBins[(int)y * S.cols + (int)x];
+            if (list == null) return 0;
+            float best = 0;
+            foreach (var s in list)
+            {
+                var d = new Vector2(x, y) - s.p;
+                float u = Vector2.Dot(d, s.axis) / s.length, v = (d.y * s.axis.x - d.x * s.axis.y) / s.width;
+                u += s.skew * v * v;
+                float ang = Mathf.Atan2(v, u), r = Mathf.Sqrt(u * u + v * v) / (s.Radius(ang) * s.ChippedEdge(ang) * s.Exposure);
+                best = Mathf.Max(best, s.Top * (1 - Fade(.80f, 1.02f, r)));
+            }
+            return best;
+        }
+        public float FootHeightAt(float x, float y) => SurfaceHeightAt(x, y) + StoneTopAt(x, y);
+
+        // Fallback face when Resources/Terrain/slab_faces.png is missing: plain grey stone with a little mottling.
         static Texture2D slabPaint;
         static Texture2D SlabPaint()
         {
             if (slabPaint) return slabPaint;
             const int N = 128;
-            var cool = new Color(.73f, .72f, .67f); var warm = new Color(.85f, .80f, .72f);   // 建议: lighter and greyer than the path
+            var cool = new Color(.60f, .61f, .60f); var warm = new Color(.68f, .66f, .62f);   // 建议
             var px = new Color32[N * N];
             for (int y = 0; y < N; ++y) for (int x = 0; x < N; ++x)
             {
                 float mottle = .6f * Mathf.PerlinNoise(x * .09f + 3, y * .09f + 7) + .4f * Mathf.PerlinNoise(x * .31f + 11, y * .31f);
-                px[y * N + x] = Color.Lerp(cool, warm, x / (N - 1f)) * (.93f + .1f * mottle);   // 建议
+                px[y * N + x] = Color.Lerp(cool, warm, x / (N - 1f)) * (.93f + .1f * mottle);
             }
             slabPaint = new Texture2D(N, N, TextureFormat.RGBA32, true) { name = "slab paint", wrapMode = TextureWrapMode.Clamp, hideFlags = HideFlags.DontSave };
             slabPaint.SetPixels32(px); slabPaint.Apply(true, true);
@@ -512,13 +539,13 @@ namespace Lingmu.World
             Drop(stoneMesh); stoneMesh = null;
             var old = transform.Find("Stepping stones");
             if (slabs.Count == 0 || heights == null) { if (old) old.gameObject.SetActive(false); return; }
-            var v = new List<Vector3>(); var uv = new List<Vector2>(); var col = new List<Color>(); var tri = new List<int>();
-            const int N = 12;
+            var v = new List<Vector3>(); var uv = new List<Vector2>(); var tri = new List<int>();
+            const int N = 14;
+            int index = 0;
             foreach (var s in slabs)
             {
                 var perp = new Vector2(-s.axis.y, s.axis.x);
-                float baseY = SurfaceHeightAt(s.p.x, s.p.y);
-                float lift = s.Lift;
+                float baseY = SurfaceHeightAt(s.p.x, s.p.y), top = s.Top + s.Lift * .5f;
                 Vector3 At(float ang, float scale, float y)
                 {
                     float rr = s.Radius(ang) * s.ChippedEdge(ang) * s.Exposure * scale;
@@ -527,18 +554,25 @@ namespace Lingmu.World
                     var q = s.p + s.axis * (cu * s.length) + perp * (cv * s.width);
                     return new Vector3(q.x, baseY + y, -q.y);
                 }
-                // 12-05 (R3): across the slab paint is each stone's own tone, with a little mottling within the stone
-                Vector2 Uv(Vector3 w) => new Vector2(.06f + .88f * s.tone + (w.x - s.p.x) * .12f, .5f + (w.z + s.p.y) * .12f);
-                var tint = Color.Lerp(new Color(.88f, .84f, .78f), new Color(.98f, .96f, .93f), s.tone);
+                // 12-06: one of the four painted faces (Resources/Terrain/slab_faces.png, 2x2), turned at random,
+                // mapped flat from above at ~0.6 UV per metre so a stone fills its cell without crossing into the next
+                float h1 = Hash(index, 71, S.seed), h2 = Hash(index, 13, S.seed);
+                var cell = new Vector2((int)(h1 * 4) % 2 * .5f + .25f, (int)(h1 * 4) / 2 * .5f + .25f);
+                float turn = h2 * Tau, cs = Mathf.Cos(turn), sn = Mathf.Sin(turn);
+                Vector2 Uv(Vector3 w)
+                {
+                    float dx = w.x - s.p.x, dz = -w.z - s.p.y;
+                    return cell + new Vector2(cs * dx - sn * dz, sn * dx + cs * dz) * .58f;   // 建议
+                }
                 int centre = v.Count;
-                var c0 = At(0, 0, lift + .014f); v.Add(c0); uv.Add(Uv(c0)); col.Add(tint);
+                var c0 = At(0, 0, top); v.Add(c0); uv.Add(Uv(c0));
                 int first = v.Count;
                 for (int ring = 0; ring < SlabRadii.Length; ++ring)
                     for (int i = 0; i < N; ++i)
                     {
-                        float topY = ring == 0 ? lift + .009f : ring == 1 ? lift - .002f : -.03f;
-                        var w = At(i * Tau / N, SlabRadii[ring], topY);
-                        v.Add(w); uv.Add(Uv(w)); col.Add(ring >= 2 ? tint * .82f : tint);
+                        float y = ring == SlabRadii.Length - 1 ? -.035f : top * SlabRise[ring];
+                        var w = At(i * Tau / N, SlabRadii[ring], y);
+                        v.Add(w); uv.Add(Uv(w));
                     }
                 // the tile -> world flip (z = -y) mirrors the outline, so the fan runs the other way round to face up
                 for (int i = 0; i < N; ++i) Tri(tri, centre, first + i, first + (i + 1) % N);
@@ -548,14 +582,15 @@ namespace Lingmu.World
                         int a = first + ring * N + i, b = first + ring * N + (i + 1) % N;
                         Tri(tri, a, b + N, b); Tri(tri, a, a + N, b + N);
                     }
+                index++;
             }
             stoneMesh = NewMesh("Stepping stones");
-            stoneMesh.SetVertices(v); stoneMesh.SetUVs(0, uv); stoneMesh.SetColors(col); stoneMesh.SetTriangles(tri, 0);
+            stoneMesh.SetVertices(v); stoneMesh.SetUVs(0, uv); stoneMesh.SetTriangles(tri, 0);
             stoneMesh.RecalculateNormals();
-            // 12-05 (review): the steep skirt faced sideways and lit dark all round each stone. Lean every normal most of
-            // the way up, so a stone reads as one flat sandy face with a short contact edge, like the painted refs.
+            // 12-06: keep most of the real bevel normal (the old .55 lean toward up flattened every stone into a disc);
+            // a little lean keeps the shaded side from going navy at dusk
             var ns = new List<Vector3>(); stoneMesh.GetNormals(ns);
-            for (int i = 0; i < ns.Count; i++) ns[i] = Vector3.Lerp(ns[i], Vector3.up, .55f).normalized;   // 建议
+            for (int i = 0; i < ns.Count; i++) ns[i] = Vector3.Lerp(ns[i], Vector3.up, .18f).normalized;   // 建议
             stoneMesh.SetNormals(ns);
             stoneMesh.RecalculateTangents(); stoneMesh.RecalculateBounds();
             if (!stoneMat)
@@ -563,10 +598,9 @@ namespace Lingmu.World
                 var tpl = Resources.Load<Material>("Materials/Stone");
                 stoneMat = tpl ? new Material(tpl) : new Material(Shader.Find("Universal Render Pipeline/Lit"));
                 stoneMat.name = "Stepping stone"; stoneMat.hideFlags = HideFlags.DontSave;
-                if (!tpl && topMat && topMat.HasProperty("_PathMap")) stoneMat.SetTexture("_BaseMap", topMat.GetTexture("_PathMap"));
-                // 12-05 (R3): under the ground's own light the boulder texture read as dark holes in the path. Slabs are
-                // light, slightly grey stone like the painted refs and the cottage's door stones; no bump, a flat face.
-                stoneMat.SetTexture("_BaseMap", SlabPaint()); stoneMat.SetTexture("_BumpMap", null);
+                var faces = Resources.Load<Texture2D>("Terrain/slab_faces");
+                stoneMat.SetTexture("_BaseMap", faces ? faces : SlabPaint()); stoneMat.SetTexture("_BumpMap", null);
+                stoneMat.SetTextureScale("_BaseMap", Vector2.one); stoneMat.SetTextureOffset("_BaseMap", Vector2.zero);
                 stoneMat.DisableKeyword("_NORMALMAP");
                 stoneMat.SetColor("_BaseColor", Color.white);
                 if (stoneMat.HasProperty("_Smoothness")) stoneMat.SetFloat("_Smoothness", .10f);
@@ -767,6 +801,7 @@ namespace Lingmu.World
             grassMap = new byte[px.Length]; vergeMap = new byte[px.Length];
             var roads = new List<Segment>[S.cols * S.rows]; var stones = new List<Slab>[roads.Length];
             PreparePaths(roads, stones);
+            slabBins = stones;
             var centre = new Vector2(S.cols * .5f, S.rows * .5f);
             bool town = preset == "town";
             bool zones = S.home != null || town || expedition != null;

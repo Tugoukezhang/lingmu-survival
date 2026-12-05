@@ -709,6 +709,7 @@ namespace Lingmu.UI
         IEnumerator MyShot(GaleShot shot)
         {
             GameAudio.Play("swish"); meView.squash = .3f;
+            if (shot.path.Count > 1) arena.LaunchFx(meView, shot.path[Mathf.Min(3, shot.path.Count - 1)] - shot.path[0]);
             yield return Replay(shot, meView, foeViews, true);
             SyncOrbs();
             while (flyingHearts.Exists(heart => heart.gameObject.activeSelf)) yield return null;
@@ -729,6 +730,7 @@ namespace Lingmu.UI
         IEnumerator Replay(GaleShot shot, GaleArena.PetView mover, List<GaleArena.PetView> others, bool mine)
         {
             float t = 0, hold = 0, nextStar = 0; int next = 0, nextTake = 0; int n = shot.path.Count;
+            arena.Trail(mover, true, mine ? new Color(.86f, 1, .95f) : new Color(1, .86f, .72f));   // 12-06 (GaleFx)
             // 12-04 (WP-2C): one fast frame can cross both a pickup and the bump it helps.
             var takes = mine && shot.orbsTaken.Count > 0 ? shot.orbsTaken.OrderBy(o => o.t).ToArray() : Array.Empty<GaleOrbTake>();
             void TakesThrough(float until)
@@ -770,10 +772,14 @@ namespace Lingmu.UI
                 if (i >= n - 1 && next == shot.hits.Count && nextTake == takes.Length) break;
                 yield return null;
             }
+            arena.Trail(mover, false, Color.white);
             GaleArena.Rest(mover); foreach (var o in others) if (o != null && o.holder.gameObject.activeSelf) GaleArena.Rest(o);
             if (mine) foreach (var v in teamViews) if (v != null && v != mover && v.holder.gameObject.activeSelf) GaleArena.Rest(v);
             if (!shot.hits.Exists(h => h.kind is "body" or "mate" or "fog" or "fogbreak") && shot.orbsTaken.Count == 0)
+            {
                 PropFx.Bits(arena.W(shot.end, .11f), "leaf", PropFx.Green, new Color(.8f, .77f, .48f), 3, .54f, .18f, .12f, .46f);
+                GaleFx.Ring(arena.W(shot.end, .05f), new Color(1, 1, 1, .42f), .12f, .62f, .32f);   // 12-06: it skids to a stop
+            }
         }
 
         // effects of one contact; returns a short hit-stop
@@ -785,6 +791,7 @@ namespace Lingmu.UI
             {
                 arena.BreakFog(h.fog);
                 var puff = arena.W(h.fog.p, .55f);
+                GaleFx.Ring(arena.W(h.fog.p, .06f), new Color(1, .95f, .75f, .8f), .3f, 1.6f, .5f); GaleFx.Shake(.06f, .2f);   // 建议
                 PropFx.Bits(puff, "star", Color.white, PropFx.Gold, 7, .95f, .05f, .14f, .65f);
                 FloatText.Show(puff + Vector3.up * .4f, "雾散了！", Yellow, 4f); GameAudio.Play("sparkle", .55f);
                 if (arena.FogCount == 0) { arena.SetWind(g.field.wind); Say("雾散了，风在帮你"); }
@@ -804,11 +811,23 @@ namespace Lingmu.UI
                 link.GetComponent<TextMeshPro>().outlineColor = new Color32(36, 69, 65, 255);
                 GameAudio.Play("happy", .45f);
                 PropFx.Bits(at, "star", PropFx.Gold, PropFx.Cream, 4, .65f, .1f, .08f, .6f);
+                GaleFx.Ring(mate.holder.position + Vector3.up * .05f, new Color(.72f, 1, .88f, .75f), .15f, .9f, .36f);   // 12-06
                 return 0;
             }
             if (h.kind != "body")
             {
                 if (mine) usedBank = true;
+                // 12-06 (GaleFx): a bounce off a rock or the rim used to show nothing; now a ring, a fan of sparks
+                // off the surface and a kick that grows with the speed of the contact
+                if (h.kind is "rock" or "rim")
+                {
+                    float k = Mathf.Clamp01(h.speed / 6f);
+                    GaleFx.Ring(arena.W(h.at, .05f), new Color(1, 1, 1, .6f), .08f, .42f + .32f * k, .28f);   // 建议
+                    GaleFx.Sparks(arena.W(h.at, .25f), arena.Dir(h.normal), PropFx.Cream, Color.white, 3 + (int)(5 * k), 1.3f + 1.7f * k);
+                    GaleFx.Shake(.015f + .03f * k, .12f);
+                    GameAudio.Play("hit_weak", .22f + .2f * k);
+                    return .025f * k;
+                }
                 return 0;
             }
             var other = others[h.index];
@@ -824,6 +843,10 @@ namespace Lingmu.UI
                     other.revealedCalm += gained;
                     arena.Soothe(other, Speed);
                     SendHeart(top, other.revealedCalm);
+                    // 12-06 (GaleFx): the gentle bump lands with a warm ring and sparks; a calming one hits harder
+                    GaleFx.Ring(arena.W(h.at, .05f), new Color(1, .86f, .55f, .8f), .15f, h.calmed ? 1.5f : 1.0f, h.calmed ? .5f : .38f);
+                    GaleFx.Sparks(arena.W(h.at, .3f), arena.Dir(h.normal), PropFx.Gold, new Color(1, .8f, .86f), h.calmed ? 10 : 6, 2.2f);
+                    GaleFx.Shake(h.calmed ? .09f : .05f, h.calmed ? .24f : .16f);   // 建议
                     PropFx.Bits(top, "heart", new Color(1, .51f, .64f), new Color(1, .82f, .84f), 3, .65f, -.04f, .22f, .85f, .16f);
                     PropFx.Bits(top, "star", PropFx.Gold, PropFx.Cream, h.calmed ? 6 : 3, .83f, -.04f, .15f, .72f, .18f);
                     FloatText.Show(top + Vector3.right * .46f, $"安心 +{gained}", new Color(1, .68f, .74f), 3.2f);
@@ -840,13 +863,17 @@ namespace Lingmu.UI
                     GameAudio.Play("happy", .55f);
                     if (h.calmed || h.eff > 1.05f) GameAudio.Play("sparkle", .55f);
                     Refresh();
-                    return .07f;
+                    return h.calmed ? .1f : .07f;   // 建议: a calming hit holds a beat longer
                 }
                 if (other.reaction == null) GaleArena.Act(other, "happy");
+                GaleFx.Ring(arena.W(h.at, .05f), new Color(1, 1, 1, .5f), .1f, .6f, .3f);
                 return 0;
             }
             // a wild pet's charge reached my pet
             GaleArena.Act(other, "hit"); GameAudio.Play("hit");
+            GaleFx.Ring(arena.W(h.at, .05f), new Color(1, .64f, .52f, .7f), .15f, 1.1f, .4f);   // 12-06 (GaleFx)
+            GaleFx.Sparks(arena.W(h.at, .3f), arena.Dir(h.normal), new Color(1, .7f, .55f), Color.white, 7, 2f);
+            GaleFx.Shake(.08f, .22f);
             if (h.bondSaved) FloatText.Show(other.holder.position + Vector3.up * (other.height + .25f), "羁绊撑住了！", Yellow, 3.6f);
             else if (h.vigor > 0) FloatText.Show(other.holder.position + Vector3.up * (other.height + .2f), $"活力 -{h.vigor}", new Color(1, .62f, .5f), 3.2f);
             Refresh();

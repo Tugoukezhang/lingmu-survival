@@ -26,6 +26,10 @@ Shader "Lingmu/Toon"
         _SkyRim ("Night sky rim on dark surfaces", Range(0, 1)) = 0
         _TopLift ("Crown sky lift", Range(0, 0.5)) = 0
         _AlwaysRim ("Always-on rim", Range(0, 1)) = 0
+        // 12-06 (星布谷地 lesson 2: a soft edge of sunlight peels the figure off the ground): a narrow, matte edge in the
+        // surface's own sunlit colour, only on edges that turn toward the sun. Not the white additive sheen the owner
+        // called oily on 11-28.
+        _LitRim ("Sunlit edge (matte)", Range(0, 1)) = 0
         _EmissiveRim ("Emissive rim tint", Color) = (0, 0, 0, 1)
     }
     SubShader
@@ -38,7 +42,7 @@ Shader "Lingmu/Toon"
             CBUFFER_START(UnityPerMaterial)
                 float4 _BaseMap_ST;
                 half4 _BaseColor, _ShadowTint, _DeepTint, _Subsurface, _RimColor, _OutlineColor, _EmissiveRim;
-                half _Step, _Soft, _Ambient, _Rim, _OutlineWidth, _Blink, _Cavity, _Volume, _Brush, _SkyRim, _TopLift, _AlwaysRim;
+                half _Step, _Soft, _Ambient, _Rim, _OutlineWidth, _Blink, _Cavity, _Volume, _Brush, _SkyRim, _TopLift, _AlwaysRim, _LitRim;
             CBUFFER_END
         ENDHLSL
 
@@ -118,6 +122,8 @@ Shader "Lingmu/Toon"
                 half rim = fres * _Rim * rimGate * saturate(nl.y * 0.5 + 0.7);
                 half3 rimBase = lerp(base.rgb, max(base.rgb, half3(0.55, 0.64, 0.85)), _SkyRim);
                 col += rimBase * _RimColor.rgb * rim + _EmissiveRim.rgb * (fres * _AlwaysRim);
+                half sunEdge = pow(fres, 1.5) * saturate(dot(nl, sun.direction) * 1.4 - 0.1) * shadow * _LitRim;
+                col += base.rgb * sunCol * half3(1.0, 0.97, 0.90) * sunEdge;
 
                 #if defined(_ADDITIONAL_LIGHTS)
                 uint count = GetAdditionalLightsCount();

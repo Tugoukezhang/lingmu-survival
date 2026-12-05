@@ -30,6 +30,7 @@ namespace Lingmu.Game
         float modelHeight = .65f;
         float MoveSpeed => (mode == "flee" ? 120 : mode == "charge" ? 95 : 36) / GameSession.PxPerMeter;
         float modeUntil, wanderAt, phase, forageAt, rouseUntil, seekUntil, tilt, curl;
+        float lastYaw, turnLean, spring, springV, wasMoving;   // 12-06 (质感大修): lean into turns, squash on start/stop
 
         public bool TryLandingIdle()
         {
@@ -224,8 +225,14 @@ namespace Lingmu.Game
             }
             curl = Mathf.Lerp(curl, nap ? 1 : 0, 1 - Mathf.Exp(-5 * dt));
             tilt = Mathf.Lerp(tilt, suspicious ? 8 + 3 * Mathf.Sin(phase) : curl * 6, 1 - Mathf.Exp(-7 * dt));
-            model.localScale = Vector3.Scale(baseScale, new Vector3(1, 1 + curl * (-.095f + .021f * Mathf.Sin(phase)), 1));
-            model.localRotation = Quaternion.Euler(curl * 9 + (fidget == "eat" || landingPose ? 4 + 4 * Mathf.Sin(phase * 2) : 0), 0, tilt) * baseRot;
+            float yawNow = transform.eulerAngles.y, yawRate = Mathf.DeltaAngle(lastYaw, yawNow) / Mathf.Max(dt, 1e-4f); lastYaw = yawNow;
+            turnLean = Mathf.Lerp(turnLean, moving ? Mathf.Clamp(-yawRate * .03f, -8, 8) : 0, 1 - Mathf.Exp(-10 * dt));   // 建议
+            float movingNow = moving ? 1 : 0; springV += (movingNow - wasMoving) * 2.4f; wasMoving = movingNow;
+            float sub = Mathf.Min(dt, .05f) * .5f;
+            for (int s = 0; s < 2; s++) { springV += (-160 * spring - 13 * springV) * sub; spring += springV * sub; }
+            float sq = Mathf.Clamp(spring * .15f, -.045f, .045f);
+            model.localScale = Vector3.Scale(baseScale, new Vector3(1 + sq * .5f, 1 + curl * (-.095f + .021f * Mathf.Sin(phase)) - sq, 1 + sq * .5f));
+            model.localRotation = Quaternion.Euler(curl * 9 + (fidget == "eat" || landingPose ? 4 + 4 * Mathf.Sin(phase * 2) : 0), 0, tilt + turnLean) * baseRot;
             model.localPosition = basePos + Vector3.up * (anim ? 0 : Mathf.Abs(Mathf.Sin(phase)) * (moving ? .077f : .013f));
             // 12-05 review: "?" from the first hint of suspicion (as before P10), the meter feeds the label's bar.
             StateMark = mode != "calm" ? "!" : nap ? "zzz" : meter > .04f && meter < 1 && look.dist <= Stealth.Radius ? "?" : null;

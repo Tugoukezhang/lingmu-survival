@@ -3,7 +3,7 @@
 //   and _SplatMap (R=wear, G=soil/stone, B=sand+water, A=tall grass or the inlaid fountain course).
 // - Dual-frequency world-space macro variation breaks tile repetition; height-based border blending carves crisp edges.
 // - Gouache Half-Lambert lighting with cool sky shadow tint aligned to Lingmu/Toon, plus cloud-shadow cookies & fog.
-// - Mobile budget: 9 material texture samples per pixel in ForwardLit, half precision, no loops/dynamic branches, SRP Batcher ready.
+// - Mobile budget: 10 material texture samples per pixel in ForwardLit, half precision, no loops/dynamic branches, SRP Batcher ready.
 Shader "Lingmu/IslandTop"
 {
     Properties
@@ -21,6 +21,10 @@ Shader "Lingmu/IslandTop"
         _SlotGMap ("Soil or Stone (RGB=Albedo, A=Height)", 2D) = "white" {}
         _SlotGNormal ("Soil or Stone Normal", 2D) = "bump" {}
         _SandMap ("Sand Shore (RGB=Albedo, A=Height)", 2D) = "white" {}
+        // 12-06 (质感大修, owner: "地面的纹理也没了"): small leafy brush strokes over the lawn near the camera
+        _DetailMap ("Near Grass Strokes (R, painted value 0.5 = none)", 2D) = "gray" {}
+        _DetailTile ("Inv Tile Metres (Strokes)", Float) = 0.8
+        _DetailStrength ("Stroke Strength", Range(0, 4)) = 0
 
         // Town plaza textures serialized here so IslandTerrain can swap _SlotGMap/_SlotGNormal at runtime (never sampled directly).
         _PlazaTex ("Town Plaza (Ref)", 2D) = "white" {}
@@ -54,6 +58,7 @@ Shader "Lingmu/IslandTop"
             TEXTURE2D(_SlotGMap);
             TEXTURE2D(_SlotGNormal);
             TEXTURE2D(_SandMap);
+            TEXTURE2D(_DetailMap);
 
             CBUFFER_START(UnityPerMaterial)
                 float4 _BaseMap_ST;
@@ -64,6 +69,8 @@ Shader "Lingmu/IslandTop"
                 half _Cutoff;
                 half _GroundZones;
                 float _SandTile;
+                float _DetailTile;
+                half _DetailStrength;
                 half _GrassBump;
                 half _SlotGBump;
                 half _MacroMix;
@@ -184,6 +191,14 @@ Shader "Lingmu/IslandTop"
                 half grassH = lerp(grassTex.a, meadowTex.a, meadowW);
                 half3 macroShift = lerp(half3(0.94h, 0.97h, 1.00h), half3(1.06h, 1.04h, 0.94h), macro);
                 grassCol *= lerp(half3(1.0h, 1.0h, 1.0h), macroShift, _MacroTint * 5.0h);
+                // 10: leafy strokes, strongest at the hero's feet and gone by ~34 m (they would only shimmer further out)
+                half stroke = SAMPLE_TEXTURE2D(_DetailMap, sampler_GrassMap, lawnUV * _DetailTile).r;
+                // Art/Ground imports as sRGB (Editor/LingmuModelImport), so a painted 0.5 samples as ~0.21: back to the painted value
+                #ifndef UNITY_COLORSPACE_GAMMA
+                    stroke = FastLinearToSRGB(stroke);
+                #endif
+                half nearW = 1.0h - smoothstep(10.0h, 34.0h, half(distance(GetCameraPositionWS(), i.positionWS)));
+                grassCol *= 1.0h + (stroke - 0.5h) * _DetailStrength * nearW;
 
                 // Height-eroded transitions: path -> grass, slotG (farm soil / town plaza) -> grass+path, sand -> shoreline
                 half pathW = lerp(HeightMask(splat.r, grassH, pathTex.a, _BlendDepth), splat.r, 0.54h * _GroundZones);

@@ -12,9 +12,10 @@ namespace Lingmu.World
         public float tuftsPerTile = 6.5f, flowersPerTile = .45f, meadowFlowers = 4f;
         // 11-28 (owner: grass "一簇一簇的", fields in 原神 / 塞尔达 are continuous): a dense lawn of small camera-facing cards
         // cut from one painted strip of blades (Art/Ground/grass_lawn.png) covers the grass; the old tufts stay as accents
-        public float lawnPerTile = 24f;   // cards are twice as wide since half of each is buried (LawnBury)
+        // 12-06 (质感大修, owner: "草的纹理也很小了，也不见了"): a thicker, taller lawn and fuller tufts   // 建议
+        public float lawnPerTile = 26f;   // cards are twice as wide since half of each is buried (LawnBury)
         const float LawnBury = .5f;   // must match GrassLawn.mat _Bury
-        const float TuftShare = .6f;
+        const float TuftShare = .62f;   // 建议 (bigger clumps, gathered in patches)
 
         // Below the 511-matrix limit of instancing variants which also upload worldToObject.
         const int Batch = 480, Chunk = 12;
@@ -64,6 +65,8 @@ namespace Lingmu.World
             var lawnMat = InstanceMaterial("GrassLawn");
             // the whole field leans with the same gusts (Shaders/LingmuGrass.shader _Gust / _GustSheen)
             grass.SetFloat("_Gust", .06f); grass.SetFloat("_GustSheen", .16f);
+            grass.SetFloat("_TipMix", .22f);   // 建议
+            if (lawnMat) lawnMat.SetFloat("_TipMix", .07f);   // 建议: GPT review "yellow-green ticks"
             // Water-edge reeds stay muted olive-sage with wet root shade and never mix bright pond-sand ground colour
             var reedMat = InstanceMaterial("Grass");
             if (reedMat)
@@ -87,7 +90,7 @@ namespace Lingmu.World
             groundProps = new MaterialPropertyBlock();
             groundProps.SetTexture("_GroundMap", builtFor);
             groundProps.SetVector("_GroundST", new Vector4(1 / sx, 1 / sz, -tr.position.x / sx, 1 - tr.position.z / sz));
-            groundProps.SetFloat("_GroundMix", .68f);
+            groundProps.SetFloat("_GroundMix", .56f);   // 建议 (was .68): the blades keep more of their own painted green
             var meadow = terrain.Meadow;
             bool zones = terrain.UsesGroundZones;
             var rnd = new System.Random(seed ^ 0x4825);
@@ -163,7 +166,7 @@ namespace Lingmu.World
                             if (g < .16f || R() > g * 1.25f || !Free(x, y)) continue;
                             // mixed heights and widths, so neighbouring cards never line up into flat-topped blocks
                             float r = R(), width = .7f + .5f * R();
-                            float h = (.07f + .11f * r * r + .08f * tall) * Mathf.Lerp(.65f, 1f, Mathf.InverseLerp(.16f, .6f, g));
+                            float h = (.09f + .14f * r * r + .09f * tall) * Mathf.Lerp(.65f, 1f, Mathf.InverseLerp(.16f, .6f, g));   // 建议
                             if (zones)
                             {
                                 float growth = terrain.LongGrassAt(x, y), cover = terrain.PlantCoverAt(x, y);
@@ -177,13 +180,13 @@ namespace Lingmu.World
                             lawn.Add(world * Matrix4x4.TRS(p, Quaternion.identity, new Vector3(h * width / (1 - LawnBury), full, 1)));
                         }
                     }
-                    int count = Count(rnd, TuftShare * tuftsPerTile * (.38f + 1.32f * patch + .53f * tall) / 3.4f);
+                    int count = Count(rnd, TuftShare * tuftsPerTile * (.2f + 1.9f * patch * patch + .53f * tall) / 3.4f);
                     for (int j = 0; j < count; ++j)
                     {
                         float x = tx + R(), y = ty + R(), g = terrain.GrassAt(x, y);
                         if (g < .13f || R() > g) continue;
-                        float r = R(); float h = .17f + r * r * .20f + .19f * tall;
-                        int blades = 3 + rnd.Next(3); float phase = R() * 6.283f;
+                        float r = R(); float h = .26f + r * r * .27f + .22f * tall;   // 建议 (about 1.3x the old clumps)
+                        int blades = 4 + rnd.Next(3); float phase = R() * 6.283f;
                         for (int k = 0; k < blades; ++k)
                         {
                             float a = phase + 2.4f * k + .45f * R(), rad = k == 0 ? 0 : .075f + .15f * R();

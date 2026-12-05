@@ -78,10 +78,24 @@ Shader "Lingmu/Crystal"
                 // Keep shaded facets slightly deeper even at night so prism edges always read crisply
                 half facetKeep = lerp(0.58, 1.0, saturate(rawNdl * 0.5 + 0.5));
 
+                // 12-06 (质感大修, owner: crystals read as flat purple prisms): every facet its own tone (a cut gem, not a
+                // painted stick), a deep base rising to a bright tip, a faint inner streak that slides as the view turns,
+                // and now and then a white twinkle on a sunlit facet.
+                half facetTone = frac(sin(dot(round(n * 8.0), half3(12.9898, 78.233, 37.719))) * 43758.5453);
+                facetCol *= lerp(0.84, 1.14, facetTone);                                   // 建议
+                half tip = smoothstep(0.35, 1.0, i.info.y);
+                facetCol *= lerp(0.78, 1.10, i.info.y);                                     // 建议
+                facetCol = lerp(facetCol, facetCol * 0.45 + 0.55, tip * 0.42);               // milky toward the tip
+                half streakAt = frac(dot(i.positionWS, half3(1.7, 0.55, 1.3)) * 1.6 + dot(viewDir, n) * 0.8);
+                half streak = smoothstep(0.42, 0.50, streakAt) * (1.0 - smoothstep(0.50, 0.60, streakAt));
+                half twinkle = step(0.93, frac(facetTone * 17.0 + floor(_Time.y * 1.3 + facetTone * 5.0) * 0.618))
+                             * saturate(rawNdl) * sun.shadowAttenuation;
+
                 half3 light = sun.color * (0.55 + 0.55 * lit) + SampleSH(n) * 0.65;
                 half3 col = facetCol * light
                           + _EmissionColor.rgb * (core * facetKeep + fres * (0.42 + 0.45 * _NightGlow))
-                          + sun.color * spec;
+                          + _EmissionColor.rgb * (tip * (0.30 + 0.40 * _NightGlow) + streak * 0.35)   // 建议
+                          + sun.color * (spec + twinkle * 0.55);
 
                 #if defined(_ADDITIONAL_LIGHTS)
                 uint count = GetAdditionalLightsCount();

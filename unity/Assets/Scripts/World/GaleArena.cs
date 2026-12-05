@@ -358,6 +358,45 @@ namespace Lingmu.World
             }
         }
 
+        // 12-06 (GaleFx): a wind ribbon behind a sliding pet, tinted for my side or the wild side
+        public void Trail(PetView v, bool on, Color tint)
+        {
+            if (v == null || !v.holder) return;
+            var t = v.holder.Find("gale trail");
+            var tr = t ? t.GetComponent<TrailRenderer>() : null;
+            if (!tr)
+            {
+                if (!on) return;
+                var go = new GameObject("gale trail");
+                go.transform.SetParent(v.holder, false); go.transform.localPosition = Vector3.up * (v.height * .42f);
+                tr = go.AddComponent<TrailRenderer>();
+                tr.sharedMaterial = PropFx.Ink("band"); tr.textureMode = LineTextureMode.Stretch; tr.alignment = LineAlignment.View;
+                tr.time = .34f; tr.minVertexDistance = .05f; tr.numCapVertices = 2;   // 建议
+                tr.widthMultiplier = Mathf.Max(.18f, v.height * .55f);
+                tr.widthCurve = new AnimationCurve(new Keyframe(0, 1), new Keyframe(1, 0));
+                tr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off; tr.receiveShadows = false;
+            }
+            var grad = new Gradient();
+            grad.SetKeys(new[] { new GradientColorKey(tint, 0), new GradientColorKey(tint, 1) },
+                new[] { new GradientAlphaKey(.62f, 0), new GradientAlphaKey(0, 1) });
+            tr.colorGradient = grad;
+            if (on) { tr.Clear(); tr.emitting = true; } else tr.emitting = false;
+        }
+
+        // 12-06 (GaleFx): the kick-off: a ring of wind and dust under the feet, opposite the launch direction
+        public void LaunchFx(PetView v, GV dir)
+        {
+            if (v == null || !v.holder) return;
+            var feet = v.holder.position + Vector3.up * .05f;
+            var fwd = W(dir) - W(new GV(0, 0)); fwd.y = 0;
+            GaleFx.Ring(feet, new Color(1, .98f, .9f, .8f), .2f, 1.05f, .38f);   // 建议
+            GaleFx.Dust(feet + Vector3.up * .08f, -fwd, 5);
+            GaleFx.Shake(.035f, .14f);
+        }
+
+        // world direction of a field direction
+        public Vector3 Dir(GV d) { var w = W(d) - W(new GV(0, 0)); w.y = 0; return w.sqrMagnitude > 1e-8f ? w.normalized : Vector3.forward; }
+
         public void LitTrail(PetView pet)
         {
             PropFx.Emit(litStars, pet.holder.position + Vector3.up * .38f, Vector3.up * .32f, PropFx.Gold, .16f, .52f);

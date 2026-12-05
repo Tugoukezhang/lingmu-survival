@@ -21,6 +21,8 @@ namespace Lingmu.Game
         Quaternion headRot, leftRot, rightRot;
         string species, gesture;
         float height, phase, gestureAge, gestureTime, interest, roll, pitch, hop, breathing, bubbleUntil;
+        // 12-06 (质感大修, owner: "宠物动作也很僵硬"): body language on top of the clips
+        float lastYaw, lastSpeed, turnLean, surge, spring, springV, wasMoving, glance, glanceTo, nextGlance, twitch, twitchSide, nextTwitch;
         Vector3 velocity, damp;
         Player.PlayerMover mover;
 
@@ -97,7 +99,7 @@ namespace Lingmu.Game
             asleep = false; gesture = null; interest = hop = pitch = roll = breathing = 0;
         }
 
-        public bool Fits(Vector3 p) => (!mover || !mover.map || mover.map.FootFits(p)) && session.Area.CanStand(p);
+        public bool Fits(Vector3 p) => (!mover || !mover.map || mover.map.FootFits(p)) && session.Area.CanStand(p) && !SolidBody.InProp(p, .14f);
         public Vector3 SafeNear(Vector3 p, Vector3 otherwise)
         {
             if (Fits(p)) return p;
@@ -223,16 +225,50 @@ namespace Lingmu.Game
                 if (gesture == null && !asleep) anim.speed = rate;   // feet keep pace with the ground (gestures play at 1)
             }
             breathing = Mathf.Lerp(breathing, asleep ? 1 : 0, k * .65f);
-            pitch = Mathf.Lerp(pitch, lean - interest * 5 + breathing * 9, k);
-            roll = Mathf.Lerp(roll, tilt + breathing * 6, k);
+            // 12-06: lean into turns, tip forward speeding up and back braking, a springy squash on start and stop
+            float yawNow = transform.eulerAngles.y, moving01 = Mathf.Clamp01(Speed / 1.2f);
+            float yawRate = Mathf.DeltaAngle(lastYaw, yawNow) / Mathf.Max(dt, 1e-4f); lastYaw = yawNow;
+            float accel = (Speed - lastSpeed) / Mathf.Max(dt, 1e-4f); lastSpeed = Speed;
+            turnLean = Mathf.Lerp(turnLean, Mathf.Clamp(-yawRate * .035f, -9, 9) * moving01, k);   // 建议
+            surge = Mathf.Lerp(surge, asleep ? 0 : Mathf.Clamp(accel * .9f, -7, 7), 1 - Mathf.Exp(-8 * dt));   // 建议
+            float movingNow = Speed > .25f ? 1 : 0;
+            springV += (movingNow - wasMoving) * 2.6f; wasMoving = movingNow;
+            float sub = dt * .5f;
+            for (int s = 0; s < 2; s++) { springV += (-160 * spring - 13 * springV) * sub; spring += springV * sub; }
+            float sq = Mathf.Clamp(spring * .16f, -.05f, .05f);
+            // idle: now and then a glance round, often at the hero when near; an ear flicks every few seconds
+            bool idle = Speed < .1f && gesture == null && !asleep;
+            if (idle && Time.time >= nextGlance)
+            {
+                glanceTo = Random.Range(-38f, 38f);
+                if (session.player && Random.value < .5f)
+                {
+                    var toHero = session.player.position - transform.position; toHero.y = 0;
+                    if (toHero.sqrMagnitude < 9 && toHero.sqrMagnitude > .01f)
+                        glanceTo = Mathf.Clamp(Vector3.SignedAngle(transform.forward, toHero, Vector3.up), -45, 45);
+                }
+                nextGlance = Time.time + Random.Range(2.2f, 5.5f);   // 建议
+            }
+            if (!idle) { glanceTo = 0; nextGlance = Mathf.Max(nextGlance, Time.time + 1.2f); }
+            glance = Mathf.Lerp(glance, glanceTo, 1 - Mathf.Exp(-6 * dt));
+            if (!asleep && Time.time >= nextTwitch) { twitch = 1; twitchSide = Random.value < .5f ? -1 : 1; nextTwitch = Time.time + Random.Range(3.5f, 8f); }
+            twitch = Mathf.MoveTowards(twitch, 0, dt * 7);
+            pitch = Mathf.Lerp(pitch, lean - interest * 5 + breathing * 9 + surge, k);
+            roll = Mathf.Lerp(roll, tilt + breathing * 6 + turnLean, k);
             hop = Mathf.Lerp(hop, lift, k);
             float breath = Mathf.Sin(phase) * (.006f + .012f * breathing);
             pose.localPosition = Vector3.up * (hop + (anim ? 0 : .035f * Mathf.Abs(Mathf.Sin(phase)) * Mathf.Min(1, Speed)));
-            pose.localScale = new Vector3(1 - breath * .4f, 1 + breath - breathing * .15f, 1 - breath * .4f);
+            pose.localScale = new Vector3(1 - breath * .4f + sq * .5f, 1 + breath - breathing * .15f - sq, 1 - breath * .4f + sq * .5f);
             pose.localRotation = Quaternion.Euler(pitch * (head ? .6f : 1), 0, roll);
-            if (head) { headRot = head.localRotation; head.localRotation *= Quaternion.Euler(pitch * .46f, 0, roll * .35f); }
-            if (earL) { leftRot = earL.localRotation; earL.localRotation *= Quaternion.Euler(-interest * 12, 0, -interest * 6); }
-            if (earR) { rightRot = earR.localRotation; earR.localRotation *= Quaternion.Euler(-interest * 12, 0, interest * 6); }
+            if (head)
+            {
+                headRot = head.localRotation; head.localRotation *= Quaternion.Euler(pitch * .46f, 0, roll * .35f);
+                // the glance turns round the world's up axis, whatever way the Tripo rig's head bone is set up
+                if (Mathf.Abs(glance) > .05f) head.rotation = Quaternion.AngleAxis(glance, Vector3.up) * head.rotation;
+            }
+            float flickL = twitchSide < 0 ? twitch : 0, flickR = twitchSide > 0 ? twitch : 0;
+            if (earL) { leftRot = earL.localRotation; earL.localRotation *= Quaternion.Euler(-interest * 12 - flickL * 16, 0, -interest * 6 - flickL * 8); }
+            if (earR) { rightRot = earR.localRotation; earR.localRotation *= Quaternion.Euler(-interest * 12 - flickR * 16, 0, interest * 6 + flickR * 8); }
             bonesOffset = true;
         }
     }

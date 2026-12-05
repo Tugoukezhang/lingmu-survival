@@ -92,6 +92,9 @@ namespace Lingmu.World
                         a = Mathf.Clamp01(Mathf.Min(len * 3, thick) * 16);
                     }
                     else if (shape == "white") a = 1;
+                    // 12-06 (GaleFx): a soft annulus for ground rings; a band soft across, full along, for wind ribbons
+                    else if (shape == "ring") { float d = Mathf.Sqrt(u * u + v * v); a = Mathf.Clamp01((1 - Mathf.Abs(d - .80f) / .17f) * 1.3f) * Mathf.Clamp01((1 - d) * 12); }
+                    else if (shape == "band") a = Mathf.Pow(Mathf.Clamp01(1 - v * v), 1.6f);
                     else a = Mathf.Pow(Mathf.Clamp01(1 - u * u - v * v), shape == "mist" ? 2.4f : .65f);
                     pixels[y * n + x] = new Color(1, 1, 1, a);
                 }

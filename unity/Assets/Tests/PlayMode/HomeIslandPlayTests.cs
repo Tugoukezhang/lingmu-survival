@@ -833,6 +833,63 @@ public class HomeIslandPlayTests
     }
 
     // the look of the world from a few camera angles, without the HUD (docs/18: scene step; owner 11-21 feedback)
+    // 12-06 (质感大修, owner: "碰撞也有问题"): where can the hero stand inside a prop? For every prop with height, the
+    // footprint of its lower 0.45 m (legs, walls, poles; not eaves or crowns) is sampled every 10 cm and each spot the
+    // walk map and the solid bodies let the hero stand on is a leak. Logged, not asserted: a probe for the fixes.
+    [UnityTest] public IEnumerator 碰撞探针()
+    {
+        var st = SaveRules.NewGameState(starter: "fox"); st.clock = 10 * 60;
+        GameSession.UseState(st);
+        foreach (var scene in new[] { "HomeIsland", "Town" })
+        {
+            yield return Load(scene); yield return Frames(4);
+            var map = GameSession.I.player.GetComponent<Lingmu.Player.PlayerMover>().map;
+            var roots = new System.Collections.Generic.List<Transform>();
+            foreach (var name in new[] { "Props", "Houses", "Town", "Buildings" })
+            { var r = GameObject.Find(name); if (r) foreach (Transform t in r.transform) roots.Add(t); }
+            var lines = new System.Collections.Generic.List<(float, string)>();
+            foreach (var t in roots)
+            {
+                if (t.name.Contains("tree") || t.name.Contains("pine") || t.name.Contains("bush")) continue;   // crowns overhang by design
+                float minY = float.MaxValue;
+                var filters = t.GetComponentsInChildren<MeshFilter>().Where(f => f.sharedMesh && f.name != "contact shadow" &&
+                    !f.GetComponentInParent<FxEmitter>()).ToArray();
+                foreach (var f in filters) minY = Mathf.Min(minY, f.GetComponent<Renderer>() ? f.GetComponent<Renderer>().bounds.min.y : minY);
+                if (filters.Length == 0 || minY == float.MaxValue) continue;
+                float x0 = float.MaxValue, x1 = float.MinValue, z0 = float.MaxValue, z1 = float.MinValue, top = minY;
+                foreach (var f in filters)
+                {
+                    var m = f.transform.localToWorldMatrix;
+                    Vector3[] vs;
+                    if (f.sharedMesh.isReadable) vs = f.sharedMesh.vertices;
+                    else
+                    {
+                        // Tripo imports keep no CPU copy: the renderer's world box stands in (eaves count as footprint)
+                        var wb = f.GetComponent<Renderer>().bounds; m = Matrix4x4.identity;
+                        vs = new[] { new Vector3(wb.min.x, minY, wb.min.z), new Vector3(wb.max.x, minY, wb.max.z), new Vector3(wb.min.x, wb.max.y, wb.min.z) };
+                    }
+                    foreach (var v in vs)
+                    {
+                        var w = m.MultiplyPoint3x4(v); top = Mathf.Max(top, w.y);
+                        if (w.y > minY + .45f) continue;
+                        x0 = Mathf.Min(x0, w.x); x1 = Mathf.Max(x1, w.x); z0 = Mathf.Min(z0, w.z); z1 = Mathf.Max(z1, w.z);
+                    }
+                }
+                if (x0 > x1 || top - minY < .3f) continue;
+                float cx = (x0 + x1) * .5f, cz = (z0 + z1) * .5f, hx = (x1 - x0) * .45f, hz = (z1 - z0) * .45f;
+                int inside = 0, leak = 0;
+                for (float x = -hx; x <= hx; x += .1f) for (float z = -hz; z <= hz; z += .1f)
+                {
+                    var q = new Vector3(cx + x, 0, cz + z); inside++;
+                    if (map.FootFits(q) && (SolidBody.PushOut(q, .25f, map.FootFits) - q).sqrMagnitude < 1e-6f) leak++;
+                }
+                if (leak > 0) lines.Add((leak * .01f, $"{t.name}: footprint {x1 - x0:0.00}x{z1 - z0:0.00} m at ({cx:0.0},{cz:0.0}), hero fits on {leak * .01f:0.00} m² ({100f * leak / inside:0}%)"));
+            }
+            foreach (var l in lines.OrderByDescending(l => l.Item1)) Debug.Log($"[collide] {scene} {l.Item2}");
+            Debug.Log($"[collide] {scene}: {lines.Count} of {roots.Count} props leak");
+        }
+    }
+
     [UnityTest] public IEnumerator 画面()
     {
         var st = SaveRules.NewGameState(starter: "fox"); st.clock = 10 * 60;

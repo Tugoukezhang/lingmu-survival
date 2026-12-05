@@ -78,7 +78,7 @@ namespace Lingmu.World
                 float shortSide = Mathf.Clamp(Mathf.Min(wx,wz), b.size.y * .32f, b.size.y * .67f);
                 float longSide = Mathf.Clamp(Mathf.Max(wx,wz), shortSide, shortSide * 1.4f);
                 quad = OutdoorFixture.GroundQuad(transform, "contact shadow", Ground(feet.position + Vector3.up * lift),
-                    new Vector2(shortSide, longSide), Shared(false)).transform;
+                    new Vector2(shortSide, longSide), Feet()).transform;
                 LateUpdate();
             }
         }
@@ -89,18 +89,49 @@ namespace Lingmu.World
             {
                 if (weather.OnDeck(p, out var deckY)) p.y = deckY;
                 else if (island && p.x >= 0 && p.x < island.Cols && -p.z >= 0 && -p.z < island.Rows)
-                    p.y = island.SurfaceHeightAt(p.x, -p.z);
+                    p.y = island.FootHeightAt(p.x, -p.z);   // 12-06: on a stepping stone the blob lies on its top
             }
             p.y += .013f;
             return p;
         }
 
-        public void Remove() { if (quad) { quad.gameObject.SetActive(false); Destroy(quad.gameObject); } Destroy(this); }
+        // a model taken off the island ground (pet stage, placeholder swap) also stops following its height
+        public void Remove()
+        {
+            if (quad) { quad.gameObject.SetActive(false); Destroy(quad.gameObject); }
+            if (TryGetComponent<GroundContact>(out var feet)) Destroy(feet);
+            Destroy(this);
+        }
 
         void LateUpdate()
         {
             if (!quad || staticProp) return;
             quad.SetPositionAndRotation(Ground(feet.position + Vector3.up * lift), Quaternion.Euler(90, feet.eulerAngles.y, 0));
+        }
+
+        // 12-06 (质感大修, GPT review: "the boots and paws lack a dark contact point"): characters get a tight, darker core
+        // right under the feet inside the same feathered blob
+        static Material feetShadow;
+        static Material Feet()
+        {
+            if (feetShadow) return feetShadow;
+            const int n = 64;
+            var tex = new Texture2D(n, n, TextureFormat.RGBA32, false) { wrapMode = TextureWrapMode.Clamp, name = "foot shadow" };
+            var px = new Color32[n * n];
+            for (int y = 0; y < n; y++)
+                for (int x = 0; x < n; x++)
+                {
+                    float dx = (x + .5f) / n * 2 - 1, dy = (y + .5f) / n * 2 - 1, d = Mathf.Sqrt(dx * dx + dy * dy);
+                    float rim = 1 - Mathf.SmoothStep(0, 1, Mathf.InverseLerp(.18f, 1, d));
+                    float core = 1 - Mathf.SmoothStep(0, 1, Mathf.InverseLerp(.10f, .46f, d));
+                    px[y * n + x] = new Color32(255, 255, 255, (byte)(Mathf.Clamp01(rim * .78f + core * .5f) * 255));   // 建议
+                }
+            tex.SetPixels32(px); tex.Apply(false, true);
+            var tpl = Resources.Load<Material>("Materials/TransparentUnlit");
+            feetShadow = tpl ? new Material(tpl) : new Material(Shader.Find("Universal Render Pipeline/Unlit"));
+            feetShadow.name = "Foot shadow";
+            feetShadow.SetTexture("_BaseMap", tex); feetShadow.SetColor("_BaseColor", new Color(.10f, .10f, .12f, .62f));   // 建议
+            return feetShadow;
         }
 
         static Material Shared(bool box)
