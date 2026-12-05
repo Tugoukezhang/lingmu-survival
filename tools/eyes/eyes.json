@@ -28,7 +28,9 @@
         272,
         42
       ]
-    ]
+    ],
+    "lid": "below",
+    "maxr": 1.1
   },
   "P03_acorn": {
     "side": "pos",

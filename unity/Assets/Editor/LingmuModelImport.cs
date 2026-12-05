@@ -208,7 +208,7 @@ public class LingmuModelImport : AssetPostprocessor
             k.wrapModeU = cards ? TextureWrapMode.Clamp : TextureWrapMode.Repeat; k.wrapModeV = pano || cards ? TextureWrapMode.Clamp : TextureWrapMode.Repeat;
             k.textureCompression = TextureImporterCompression.Compressed;
             var ka = k.GetPlatformTextureSettings("Android");
-            ka.overridden = true; ka.maxTextureSize = pano ? 4096 : 1024; ka.format = TextureImporterFormat.ASTC_6x6;
+            ka.overridden = true; ka.maxTextureSize = pano ? 2048 : 1024; ka.format = TextureImporterFormat.ASTC_6x6;   // 12-05 P13: 2048 on phones
             k.SetPlatformTextureSettings(ka);
             return;
         }

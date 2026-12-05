@@ -100,7 +100,13 @@ namespace Lingmu.World
         public string preset = "home";
         IslandShape S;
 
-        const int MaskPerTile = 8, PixPerTile = 32, Sub = 4;
+        // 12-05 P13: phones paint the runtime ground maps at half density (2 maps on HomeIsland: ~17.7 -> ~4.4 MiB).
+#if UNITY_ANDROID || UNITY_IOS
+        const int PixPerTile = 16;
+#else
+        const int PixPerTile = 32;
+#endif
+        const int MaskPerTile = 8, Sub = 4;
         const float Step = 1f / Sub, Tau = 2 * Mathf.PI;
         float[] mask, depths, heights;
         int mw, mh, dw, dh, nx, ny, gw, gh;
