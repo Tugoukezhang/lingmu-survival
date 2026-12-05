@@ -204,6 +204,70 @@ public class HomeIslandPlayTests
         Assert.AreEqual("wind", GameAudio.AmbienceName, "远征白天是风声");
     }
 
+    // 12-05 R1 (round-2 review): world labels stay few and clear. Walking the home island at night (the review's
+    // "小屋 信箱 营火 in a row" shot), no frame shows more than 3, none under a HUD block, none on top of another, none
+    // outside the safe area; in town a resident's name sits just over the head, not a hand above it ("阿栗 too high").
+    [UnityTest] public IEnumerator R1_WorldLabelsStayFewAndClear()
+    {
+        var st = SaveRules.NewGameState(starter: "fox"); st.clock = 21 * 60;
+        GameSession.UseState(st); yield return Load("HomeIsland");
+        var ui = Object.FindAnyObjectByType<GameUI>();
+        var orbit = Camera.main.GetComponent<Lingmu.Player.OrbitCamera>();
+        var layer = ui.transform.Find("safe area/hud/world labels");
+        RectTransform Hud(string field) => typeof(GameUI).GetField(field, System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)?.GetValue(ui) switch
+            { RectTransform r => r, Component c => c.transform as RectTransform, _ => null };
+        var hud = new[] { "statusRt", "goalCard", "miniRoot", "moreTray", "joyBase", "actionBtn" }.Select(Hud).Where(r => r).ToList();
+        hud.Add(ui.transform.Find("safe area/hud/clover") as RectTransform);
+        Assert.GreaterOrEqual(hud.Count(r => r), 6, "找得到 HUD 各块");
+        Rect OnScreen(RectTransform r) { var c = new Vector3[4]; r.GetWorldCorners(c); return Rect.MinMaxRect(c[0].x, c[0].y, c[2].x, c[2].y); }
+        RectTransform[] Shown() => layer.GetComponentsInChildren<CanvasGroup>().Where(g => g.alpha > .01f).Select(g => (RectTransform)g.transform).ToArray();
+        int most = 0, framesWithLabels = 0; Vector3 busiest = default;
+        void Check(string where)
+        {
+            var shown = Shown(); var safe = Screen.safeArea;
+            if (shown.Length > most) { most = shown.Length; busiest = GameSession.I.player.position; }
+            if (shown.Length > 0) framesWithLabels++;
+            Assert.LessOrEqual(shown.Length, 3, where + "：最多 3 个标签");
+            for (int i = 0; i < shown.Length; i++)
+            {
+                var r = OnScreen(shown[i]); string text = shown[i].GetComponentInChildren<TMPro.TMP_Text>().text;
+                Assert.IsTrue(r.xMin >= safe.xMin - 1 && r.xMax <= safe.xMax + 1 && r.yMin >= safe.yMin - 1 && r.yMax <= safe.yMax + 1, $"{where}：{text} 在安全区里");
+                foreach (var h in hud)
+                    if (h && h.gameObject.activeInHierarchy) Assert.IsFalse(r.Overlaps(OnScreen(h)), $"{where}：{text} 压在 {h.name} 上");
+                for (int j = i + 1; j < shown.Length; j++) Assert.IsFalse(r.Overlaps(OnScreen(shown[j])), $"{where}：{text} 和别的标签叠在一起");
+            }
+        }
+        var tiles = WalkableTiles();
+        for (int k = 0; k < tiles.Count; k += Mathf.Max(1, tiles.Count / 28))
+        {
+            Stand(tiles[k]); orbit.Snap();
+            for (int f = 0; f < 14; f++) { yield return null; Check($"夜里家园 {tiles[k]}"); }
+        }
+        Debug.Log($"[R1] home night: at most {most} labels, {framesWithLabels} frames with labels over {tiles.Count / Mathf.Max(1, tiles.Count / 28)} spots");
+        Assert.Greater(framesWithLabels, 20, "走一圈总能看到标签");
+        Stand(busiest); orbit.Snap(); yield return new WaitForSeconds(.8f); Check("最挤的地方"); Shot("r1_labels_home_night");
+        // town: 阿栗's name right over the head
+        var town = SaveRules.NewGameState(starter: "fox"); town.player.area = "town";
+        GameSession.UseState(town); yield return Load("Town");
+        ui = Object.FindAnyObjectByType<GameUI>(); layer = ui.transform.Find("safe area/hud/world labels");
+        orbit = Camera.main.GetComponent<Lingmu.Player.OrbitCamera>();
+        var ali = GameSession.I.Area.MapSpots().First(p => p.kind == "npc" && p.key == "ali");
+        Stand(ali.pos + Vector3.back * 2.6f); orbit.Snap(); yield return new WaitForSeconds(.9f);
+        var aliTag = Object.FindObjectsByType<WorldTag>(FindObjectsSortMode.None).Where(t => t.transform.parent)
+            .OrderBy(t => (t.transform.parent.position - ali.pos).sqrMagnitude).First();
+        var body = aliTag.transform.parent;
+        Assert.Less(Vector3.Distance(body.position, ali.pos), 1f, "阿栗的模型");
+        float top = body.GetComponentsInChildren<Renderer>().Where(r => r.enabled && !r.forceRenderingOff && !r.GetComponentInParent<WorldTag>() &&
+            (r is MeshRenderer || r is SkinnedMeshRenderer)).Max(r => r.bounds.max.y);
+        var head = Camera.main.WorldToScreenPoint(new Vector3(body.position.x, top, body.position.z));
+        var name = Shown().Select(OnScreen).Where(r => r.xMin < head.x && r.xMax > head.x).OrderBy(r => Mathf.Abs(r.yMin - head.y)).ToArray();
+        Assert.IsNotEmpty(name, "阿栗头上有名牌");
+        float gap = name[0].yMin - head.y;
+        Debug.Log($"[R1] ali: head top {top - body.position.y:0.00} m, name plate {gap:0} px above the head");
+        Assert.That(gap, Is.InRange(-4f, 60f), "名牌就在头顶上方");   // 建议
+        Shot("r1_labels_town_ali");
+    }
+
     // 12-05 P16: butterflies over the grass by day (they shy away from the hero), fireflies at night, nothing indoors
     [UnityTest] public IEnumerator P16_CrittersLivenTheIslands()
     {

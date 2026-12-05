@@ -17,7 +17,8 @@ namespace Lingmu.UI
             public TMP_Text[] words;
             public Transform fill;
             public readonly Dictionary<Renderer, bool> originalVisibility = new Dictionary<Renderer, bool>();
-            public bool used;
+            public bool used, drivenHeight;
+            public float restTagY = float.NaN, bodyTop = float.NaN;
             public string Words
             {
                 get
@@ -38,7 +39,8 @@ namespace Lingmu.UI
             public Vector2 screen;
             public float distance;
             public bool active;
-            public int order;
+            public int priority;
+            public bool Before(WorldLabel other) => priority != other.priority ? priority < other.priority : distance < other.distance;
             public bool Same(WorldLabel other)
             {
                 if (actor != null && other.actor != null) return actor == other.actor;
@@ -55,23 +57,50 @@ namespace Lingmu.UI
             public TextMeshProUGUI text;
             public CanvasGroup group;
             public WorldLabel source;
-            public string raw, mood;
+            public string caption, verb;
             public bool occupied, selected;
-            public float width;
+            public UnityEngine.Rect rect;
         }
 
-        readonly LabelSlot[] labelSlots = new LabelSlot[3];
+        const int MaxLabels = 3; // 建议
+        const float PlaceRange = 6f; // 建议
+        const float NameRange = 7f; // 建议
+        const float HudMarginPx = 6f; // 建议
+        const float HeadClearance = .25f; // 建议
+
+        struct LabelLook
+        {
+            public string raw, mood, caption;
+            public bool rich, icon, withSpot;
+            public float width;
+            public int frame;
+        }
+
+        readonly LabelSlot[] labelSlots = new LabelSlot[MaxLabels];
         readonly List<WorldLabel> labelCandidates = new List<WorldLabel>();
         readonly List<Spot> nearbySpots = new List<Spot>();
         readonly List<Renderer> tagRenderers = new List<Renderer>();
         readonly List<ActorTag> actorTags = new List<ActorTag>();
-        readonly List<UnityEngine.Rect> labelRects = new List<UnityEngine.Rect>(3);
-        RectTransform labelLayer;
-        float nextSpots;
+        readonly List<UnityEngine.Rect> labelRects = new List<UnityEngine.Rect>(MaxLabels);
+        readonly List<UnityEngine.Rect> labelHudRects = new List<UnityEngine.Rect>();
+        readonly List<LabelLook> labelLooks = new List<LabelLook>();
+        readonly Dictionary<Transform, float> untaggedTops = new Dictionary<Transform, float>();
+        readonly Vector3[] labelCorners = new Vector3[4];
+        RectTransform labelLayer, labelMenu, labelCoins, labelNorth;
+        TextMeshProUGUI labelRuler;
+        UnityEngine.Rect labelSafe;
+        Color labelAlarmColor;
+        float nextSpots, labelHudPad;
 
         void BuildWorldLabels()
         {
             labelLayer = Rect("world labels", hudRoot).Fill(); labelLayer.SetAsFirstSibling();
+            labelMenu = bagCell.transform.parent as RectTransform;
+            labelCoins = cloverText.transform.parent as RectTransform;
+            labelNorth = miniRoot.Find("north") as RectTransform;
+            labelRuler = Single(Label(labelLayer, "", FsMin, WoodDark, true));
+            labelRuler.enabled = false;
+            labelAlarmColor = Hex("f0874f");
             for (int i = 0; i < labelSlots.Length; i++)
             {
                 var v = labelSlots[i] = new LabelSlot();
@@ -137,7 +166,7 @@ namespace Lingmu.UI
             foreach (var a in actorTags)
                 foreach (var part in a.originalVisibility)
                     if (part.Key) part.Key.forceRenderingOff = part.Value;
-            actorTags.Clear();
+            actorTags.Clear(); untaggedTops.Clear(); labelLooks.Clear();
         }
 
         static float AnchorHeight(string kind) => kind switch
@@ -145,6 +174,52 @@ namespace Lingmu.UI
             "tent" => 1.85f, "dock" or "airship" => 1.58f, "npc" => 1.48f,
             "fish" => .38f, "gather" or "wild" or "plot" => .86f, _ => 1.22f
         };
+
+        static bool NameSpot(Spot s) => s?.kind is "npc" or "pet";
+
+        static Transform NameOwner(Spot s, ActorTag a)
+        {
+            if (a != null) return a.tag.transform.parent;
+            if (!NameSpot(s)) return null;
+            if (s.data is GameObject go && go) return go.transform;
+            return s.data is Component c && c ? c.transform : null;
+        }
+
+        float MeasureBodyTop(Transform owner)
+        {
+            // 12-05 (review): measure the body, not its floating text, meter or effects.
+            float top = float.NegativeInfinity;
+            owner.GetComponentsInChildren(false, tagRenderers);
+            foreach (var r in tagRenderers)
+                if (r.enabled && !r.forceRenderingOff && (r is MeshRenderer or SkinnedMeshRenderer or SpriteRenderer) && !r.GetComponentInParent<WorldTag>())
+                    top = Mathf.Max(top, r.bounds.max.y);
+            tagRenderers.Clear();
+            return top - owner.position.y;
+        }
+
+        Vector3 LabelAnchor(Spot s, ActorTag a, Transform owner, Vector3 feet)
+        {
+            var anchor = a != null ? a.tag.transform.position : feet + Vector3.up * AnchorHeight(s.kind);
+            if (!owner) return anchor;
+            float offset;
+            if (a != null)
+            {
+                // 12-05 (review): a model driving its own tag height remains authoritative.
+                float y = a.tag.transform.localPosition.y;
+                if (float.IsNaN(a.restTagY)) a.restTagY = y;
+                else if (!Mathf.Approximately(y, a.restTagY)) a.drivenHeight = true;
+                if (a.drivenHeight) return anchor;
+                if (float.IsNaN(a.bodyTop)) a.bodyTop = MeasureBodyTop(owner);
+                offset = a.bodyTop;
+            }
+            else if (!untaggedTops.TryGetValue(owner, out offset))
+                untaggedTops.Add(owner, offset = MeasureBodyTop(owner));
+
+            float top = feet.y + offset;
+            if (!float.IsNegativeInfinity(top) && (a == null || anchor.y < top || anchor.y > top + HeadClearance))
+                anchor.y = top + HeadClearance;
+            return anchor;
+        }
 
         void LayoutWorldLabels()
         {
@@ -157,6 +232,7 @@ namespace Lingmu.UI
             }
             var hero = session.player.position;
             var aimed = (session.Area as ExpeditionArea)?.AimedPet;
+            GatherLabelHud(cam);
             var head = HeadRect(cam, hero);
             if (Time.unscaledTime >= nextSpots)
             {
@@ -169,17 +245,24 @@ namespace Lingmu.UI
             void Offer(Spot s, ActorTag a, bool active)
             {
                 if (s == null && (a == null || a.Words == null)) return;
-                var feet = s != null ? s.pos : a.tag.transform.parent.position;
+                var owner = NameOwner(s, a);
+                var feet = owner ? owner.position : s != null ? s.pos : a.tag.transform.position;
                 var pet = a?.tag.Wild;
-                float d = pet ? pet.GroundDistanceSquared(hero) : (feet - hero).sqrMagnitude;
+                var delta = feet - hero;
+                float d = pet ? pet.GroundDistanceSquared(hero) : delta.x * delta.x + delta.z * delta.z;
                 // Keep the actual throw target through the arm animation even if the interaction prompt changes.
                 bool aiming = aimed && pet == aimed;
-                if (!active && !aiming && (pet ? d > WildPet.TagRange * WildPet.TagRange : d > 81)) return;
-                var anchor = a != null ? a.tag.transform.position : feet + Vector3.up * AnchorHeight(s.kind);
-                var item = new WorldLabel { spot = s, actor = a, anchor = anchor, active = active || aiming, distance = d, order = labelCandidates.Count };
-                if (!ProjectLabel(cam, anchor, out item.screen, item.active)) return;
-                if (labelCandidates.Count > 0 && labelCandidates[0].active && item.Same(labelCandidates[0])) return;
-                labelCandidates.Add(item);
+                float range = a != null || NameSpot(s) ? NameRange : PlaceRange;
+                // The spot the action button acts on always keeps its label, whatever its reach.
+                if (pet ? !active && !aiming && d > WildPet.TagRange * WildPet.TagRange : !active && d > range * range) return;
+                var anchor = LabelAnchor(s, a, owner, feet);
+                int priority = active ? 0 : aiming || pet && pet.Alarmed ? 1 : 2;
+                var item = new WorldLabel { spot = s, actor = a, anchor = anchor, active = active || aiming, distance = d, priority = priority };
+                if (!ProjectLabel(cam, anchor, out item.screen)) return;
+                foreach (var previous in labelCandidates) if (item.Same(previous)) return;
+                int at = labelCandidates.Count;
+                while (at > 0 && item.Before(labelCandidates[at - 1])) at--;
+                labelCandidates.Insert(at, item);
             }
 
             for (int i = actorTags.Count - 1; i >= 0; i--)
@@ -189,13 +272,14 @@ namespace Lingmu.UI
             }
             ActorTag OwnerTag(Spot s)
             {
-                if (s == null || !(s.kind is "npc" or "throw") && !(s.data is Component)) return null;
+                if (s == null || !NameSpot(s) && s.kind != "throw" && !(s.data is Component) && !(s.data is GameObject)) return null;
                 foreach (var a in actorTags)
                 {
                     if (!a.tag.isActiveAndEnabled) continue;
                     var owner = a.tag.transform.parent;
-                    if (s.data is Component c && c.transform == owner ||
-                        s.kind == "npc" && (owner.position - s.pos).sqrMagnitude < .09f)
+                    if (!owner) continue;
+                    if (s.data is Component c && c && c.transform == owner || s.data is GameObject go && go && go.transform == owner ||
+                        NameSpot(s) && (owner.position - s.pos).sqrMagnitude < .09f)
                     { a.used = true; return a; }
                 }
                 return null;
@@ -205,57 +289,161 @@ namespace Lingmu.UI
                 if (s.kind != "expand" || !(session.S.world?.expanded ?? false)) Offer(s, OwnerTag(s), false);
             foreach (var a in actorTags)
                 if (!a.used && a.tag.isActiveAndEnabled) Offer(null, a, false);
-            labelCandidates.Sort((a, b) =>
-            {
-                int active = b.active.CompareTo(a.active);
-                if (active != 0) return active;
-                int d = a.distance.CompareTo(b.distance);
-                return d != 0 ? d : a.order.CompareTo(b.order);
-            });
 
             foreach (var slot in labelSlots) slot.selected = false;
             labelRects.Clear();
-            int accepted = 0;
             foreach (var item in labelCandidates)
             {
                 if (orbit && orbit.HidesAnchor(item.anchor)) continue;
+                var look = MeasureLabel(item);
+                var size = new Vector2(Mathf.Min(look.width, Mathf.Max(1, labelLayer.rect.width - 24)), item.active ? 48 : 40);
+                if (!TryLabelRect(item, size, head, out var rect)) continue;
                 LabelSlot slot = null;
                 foreach (var v in labelSlots)
                     if (v.occupied && v.source.Same(item)) { slot = v; break; }
                 if (slot == null)
                     foreach (var v in labelSlots) if (!v.occupied) { slot = v; break; }
-                if (slot != null)
+                if (slot != null && !HitsDrawnLabel(slot, rect))
                 {
-                    BindLabel(slot, item);
-                    slot.selected = PlaceLabel(slot, item.screen, head);
-                    if (!slot.selected) { slot.occupied = false; slot.group.alpha = 0; continue; }
+                    BindLabel(slot, item, look, rect);
+                    slot.selected = true;
                 }
-                if (++accepted == labelSlots.Length) break;
+                else if (slot != null && slot.occupied && slot.plate.gameObject.activeSelf && ClearOfHud(slot.rect) &&
+                         !slot.rect.Overlaps(head) && !TouchesLabelRects(slot.rect, labelRects))
+                {
+                    // 12-05 (review): hold the winner still while a lower chip fades out of its path.
+                    if (slot.rect.size == size) BindLabel(slot, item, look, slot.rect);
+                    slot.selected = true;
+                }
+                // 12-05 (review): reserve the winning rect even if its physical slot isn't free yet.
+                labelRects.Add(rect);
+                if (labelRects.Count == MaxLabels) break;
             }
 
             float step = 6 * Time.unscaledDeltaTime;
             foreach (var slot in labelSlots)
             {
                 if (!slot.occupied) continue;
-                if (!slot.selected)
+                if (!slot.selected && slot.plate.gameObject.activeSelf)
                 {
-                    // Still place the outgoing chip safely while it fades. Behind a solid, hide the entire group immediately.
                     var wild = slot.source.actor?.tag ? slot.source.actor.tag.Wild : null;
-                    if (wild && aimed != wild && spot?.data as WildPet != wild && wild.GroundDistanceSquared(hero) > WildPet.TagRange * WildPet.TagRange ||
-                        !ProjectLabel(cam, slot.source.anchor, out var at, slot.source.active) || orbit && orbit.HidesAnchor(slot.source.anchor) ||
-                        !PlaceLabel(slot, at, head)) slot.group.alpha = 0;
+                    bool outOfRange = wild && aimed != wild && spot?.data as WildPet != wild && wild.GroundDistanceSquared(hero) > WildPet.TagRange * WildPet.TagRange;
+                    PlaceFadingLabel(slot, cam, head, outOfRange);
                 }
                 slot.group.alpha = Mathf.MoveTowards(slot.group.alpha, slot.selected ? 1 : 0, step);
                 if (slot.group.alpha == 0 && !slot.selected) slot.occupied = false;
             }
+            for (int i = labelLooks.Count - 1; i >= 0; i--)
+                if (labelLooks[i].frame != Time.frameCount) labelLooks.RemoveAt(i);
         }
 
-        bool ProjectLabel(Camera cam, Vector3 world, out Vector2 at, bool active = false)
+        void PlaceFadingLabel(LabelSlot slot, Camera cam, UnityEngine.Rect head, bool hidden)
+        {
+            var item = slot.source;
+            if (item.actor == null || item.actor.tag)
+            {
+                var owner = NameOwner(item.spot, item.actor);
+                if (owner) item.anchor = LabelAnchor(item.spot, item.actor, owner, owner.position);
+            }
+            if (!hidden && ProjectLabel(cam, item.anchor, out item.screen))
+            {
+                hidden = orbit && orbit.HidesAnchor(item.anchor);
+                if (!hidden && TryLabelRect(item, slot.rect.size, head, out var rect) && !HitsDrawnLabel(slot, rect))
+                    SetLabelRect(slot, rect);
+            }
+            // 12-05 (review): fade at the last legal rect; mask it if even that rect is now covered.
+            if (hidden || !ClearOfHud(slot.rect) || slot.rect.Overlaps(head)) slot.plate.gameObject.SetActive(false);
+        }
+
+        Vector2 LabelPoint(Vector2 screen)
+        {
+            RectTransformUtility.ScreenPointToLocalPointInRectangle(labelLayer, screen, null, out var local);
+            return local - labelLayer.rect.min;
+        }
+
+        void GatherLabelHud(Camera cam)
+        {
+            // 12-05 (review): compare everything in safe-layer units, but leave six physical pixels of air.
+            var viewport = cam.pixelRect;
+            var lo = Vector2.Max(Vector2.zero, LabelPoint(viewport.min));
+            var hi = Vector2.Min(labelLayer.rect.size, LabelPoint(viewport.max));
+            labelSafe = UnityEngine.Rect.MinMaxRect(lo.x, lo.y, hi.x, hi.y);
+            labelHudPad = HudMarginPx / canvas.scaleFactor;
+            labelHudRects.Clear();
+            ReadLabelHudChildren(canvas.transform);
+        }
+
+        void AddLabelBlock(RectTransform r)
+        {
+            if (!r || !r.gameObject.activeInHierarchy) return;
+            r.GetWorldCorners(labelCorners);
+            Vector2 lo = labelLayer.InverseTransformPoint(labelCorners[0]), hi = lo;
+            for (int i = 1; i < labelCorners.Length; i++)
+            {
+                Vector2 p = labelLayer.InverseTransformPoint(labelCorners[i]);
+                lo = Vector2.Min(lo, p); hi = Vector2.Max(hi, p);
+            }
+            lo -= labelLayer.rect.min; hi -= labelLayer.rect.min;
+            labelHudRects.Add(UnityEngine.Rect.MinMaxRect(lo.x - labelHudPad, lo.y - labelHudPad, hi.x + labelHudPad, hi.y + labelHudPad));
+        }
+
+        void ReadLabelHudChildren(Transform parent)
+        {
+            for (int i = 0; i < parent.childCount; i++)
+            {
+                var r = parent.GetChild(i) as RectTransform;
+                if (!r || !r.gameObject.activeInHierarchy || r == labelLayer || r == modal || hurt && r == hurt.rectTransform) continue;
+                if (r == statusRt)
+                {
+                    AddLabelBlock(statusRt); AddLabelBlock(dreamChip);
+                    AddLabelBlock(hpBar.value.transform.parent as RectTransform);
+                    AddLabelBlock(hungerBar.value.transform.parent as RectTransform);
+                }
+                else if (r == miniRoot) { AddLabelBlock(miniRoot); AddLabelBlock(labelNorth); }
+                // The quest mark floats over its own target in the world; only the edge arrow is HUD.
+                else if (r == flyLayer) AddLabelBlock(goalArrow);
+                else if (r == goalCard || r == moreTray || r == labelCoins) AddLabelBlock(r);
+                else if (r == labelMenu)
+                {
+                    for (int j = 0; j < r.childCount; j++) AddLabelBlock(r.GetChild(j) as RectTransform);
+                }
+                else if (r == joyBase) { AddLabelBlock(joyBase); AddLabelBlock(joyKnob); }
+                else if (r == actionBtn.transform) { AddLabelBlock(r); AddLabelBlock(actionHint); }
+                else if (r == toastRoot)
+                {
+                    for (int j = 0; j < toasts.Count; j++) AddLabelBlock(toasts[j].r);
+                }
+                else
+                {
+                    // 12-05 (review): transient pickup rows/icons count, not their empty layout rail.
+                    if (r.TryGetComponent<CanvasGroup>(out var group) && group.alpha <= 0) continue;
+                    if (r.TryGetComponent<Graphic>(out var ink) && ink.enabled && ink.color.a > 0) AddLabelBlock(r);
+                    ReadLabelHudChildren(r);
+                }
+            }
+        }
+
+        static bool TouchesLabelRects(UnityEngine.Rect rect, List<UnityEngine.Rect> rects)
+        {
+            foreach (var other in rects) if (rect.Overlaps(other)) return true;
+            return false;
+        }
+
+        bool ClearOfHud(UnityEngine.Rect rect) => rect.xMin >= labelSafe.xMin && rect.yMin >= labelSafe.yMin &&
+            rect.xMax <= labelSafe.xMax && rect.yMax <= labelSafe.yMax && !TouchesLabelRects(rect, labelHudRects);
+
+        bool HitsDrawnLabel(LabelSlot except, UnityEngine.Rect rect)
+        {
+            foreach (var v in labelSlots)
+                if (v != except && v.occupied && v.group.alpha > 0 && v.plate.gameObject.activeSelf && rect.Overlaps(v.rect)) return true;
+            return false;
+        }
+
+        bool ProjectLabel(Camera cam, Vector3 world, out Vector2 at)
         {
             var p = cam.WorldToScreenPoint(world);
-            RectTransformUtility.ScreenPointToLocalPointInRectangle(labelLayer, p, null, out at);
-            at -= labelLayer.rect.min;
-            return p.z >= cam.nearClipPlane && p.z <= cam.farClipPlane && (active || cam.pixelRect.Contains(p));
+            at = LabelPoint(p);
+            return p.z >= cam.nearClipPlane && p.z <= cam.farClipPlane && labelSafe.Contains(at);
         }
 
         UnityEngine.Rect HeadRect(Camera cam, Vector3 feet)
@@ -266,32 +454,29 @@ namespace Lingmu.UI
             return UnityEngine.Rect.MinMaxRect(lo.x - 10, lo.y - 10, hi.x + 10, hi.y + 10);
         }
 
-        bool PlaceLabel(LabelSlot v, Vector2 at, UnityEngine.Rect head)
+        static void SetLabelRect(LabelSlot slot, UnityEngine.Rect rect)
         {
-            var size = v.plate.rectTransform.sizeDelta;
-            var area = labelLayer.rect.size;
-            if (area.x < size.x + 24 || area.y < size.y + 24) return false;
-            for (int i = 0; i < 5; i++)
-            {
-                var p = at;
-                if (i == 0) p.y += size.y * .5f + 9;
-                if (i == 1) p.y = Mathf.Max(at.y, head.yMax) + size.y * .5f + 12;
-                if (i == 2) p.x = Mathf.Max(at.x, head.xMax) + size.x * .5f + 12;
-                if (i == 3) p.x = Mathf.Min(at.x, head.xMin) - size.x * .5f - 12;
-                if (i == 4) p.y = Mathf.Min(at.y, head.yMin) - size.y * .5f - 12;
-                p.x = Mathf.Clamp(p.x, size.x * .5f + 12, area.x - size.x * .5f - 12);
-                p.y = Mathf.Clamp(p.y, size.y * .5f + 12, area.y - size.y * .5f - 12);
-                var rect = new UnityEngine.Rect(p - size * .5f, size);
-                if (rect.Overlaps(head)) continue;
-                bool overlap = false;
-                foreach (var placed in labelRects) if (rect.Overlaps(placed)) { overlap = true; break; }
-                if (overlap) continue;
-                labelRects.Add(rect); v.plate.rectTransform.anchoredPosition = p; return true;
-            }
-            return false;
+            slot.rect = rect;
+            slot.plate.rectTransform.sizeDelta = rect.size;
+            slot.plate.rectTransform.anchoredPosition = rect.center;
         }
 
-        void BindLabel(LabelSlot v, WorldLabel item)
+        bool TryLabelRect(WorldLabel item, Vector2 size, UnityEngine.Rect head, out UnityEngine.Rect rect)
+        {
+            bool name = item.actor != null || NameSpot(item.spot);
+            var p = item.screen;
+            p.y += size.y * .5f + (name ? 0 : 9);
+            rect = new UnityEngine.Rect(p - size * .5f, size);
+            if (!ClearOfHud(rect) || TouchesLabelRects(rect, labelRects)) return false;
+            if (!rect.Overlaps(head)) return true;
+            // 12-05 (review): a label that would cover the hero's head (a pet just ahead of the hero, a place behind it)
+            // lifts clear above it instead of vanishing.
+            p.y = Mathf.Max(item.screen.y, head.yMax) + size.y * .5f + 12;
+            rect.center = p;
+            return ClearOfHud(rect) && !TouchesLabelRects(rect, labelRects);
+        }
+
+        LabelLook MeasureLabel(WorldLabel item)
         {
             var s = item.spot;
             string raw = s?.kind switch
@@ -305,29 +490,47 @@ namespace Lingmu.UI
             var wild = item.actor?.tag.Wild;
             if (wild) raw = wild.DisplayName;
             string mood = wild ? wild.StateMark : item.actor?.Words;
-            if (v.raw != raw || v.mood != mood || v.source.active != item.active || !v.occupied || v.source.spot?.verb != s?.verb)
+            // 12-05 (review): test exact widths without rebinding a visible slot or rebuilding unchanged strings.
+            bool rich = wild, icon = item.active && !wild, withSpot = s != null;
+            for (int i = 0; i < labelLooks.Count; i++)
             {
-                int split = raw.IndexOf(" ·", System.StringComparison.Ordinal);
-                string caption = split < 0 ? raw : raw.Substring(0, split);
-                v.text.richText = wild;
-                if (wild && mood != null) caption += " <size=80%>" + mood + "</size>"; // 建议：状态符号为名字字号的 80%
-                else if (!wild && s != null && !string.IsNullOrEmpty(mood) && !mood.StartsWith("Lv.")) caption += " · " + mood;
-                bool icon = item.active && !wild;
+                var cached = labelLooks[i];
+                if (cached.raw != raw || cached.mood != mood || cached.rich != rich || cached.icon != icon || cached.withSpot != withSpot) continue;
+                cached.frame = Time.frameCount; labelLooks[i] = cached; return cached;
+            }
+            int split = raw.IndexOf(" ·", System.StringComparison.Ordinal);
+            string caption = split < 0 ? raw : raw.Substring(0, split);
+            if (wild && mood != null) caption += " <size=80%>" + mood + "</size>"; // 建议：状态符号为名字字号的 80%
+            else if (!wild && s != null && !string.IsNullOrEmpty(mood) && !mood.StartsWith("Lv.")) caption += " · " + mood;
+            labelRuler.richText = rich;
+            var look = new LabelLook { raw = raw, mood = mood, caption = caption, rich = rich, icon = icon, withSpot = withSpot,
+                width = Mathf.Clamp(labelRuler.GetPreferredValues(caption).x + (icon ? 64 : 32), 68, 520), frame = Time.frameCount };
+            labelLooks.Add(look); return look;
+        }
+
+        void BindLabel(LabelSlot v, WorldLabel item, LabelLook look, UnityEngine.Rect rect)
+        {
+            var s = item.spot;
+            var wild = item.actor?.tag.Wild;
+            if (!v.occupied || v.caption != look.caption || v.verb != s?.verb || v.text.richText != look.rich || v.source.active != item.active)
+            {
+                bool icon = look.icon;
+                v.text.richText = look.rich;
                 v.icon.enabled = icon;
                 if (icon) v.icon.sprite = Kit(ActionIcon(s?.verb ?? "")) ?? Kit("quest_mark");
-                v.text.text = caption; v.text.Pad(icon ? 46 : 12, 0, 12, 0);
-                v.width = Mathf.Clamp(v.text.GetPreferredValues(caption).x + (icon ? 64 : 32), 68, 520);
+                v.text.text = look.caption; v.text.Pad(icon ? 46 : 12, 0, 12, 0);
                 v.plate.color = item.active ? Picked : Cream;
-                v.raw = raw; v.mood = mood;
+                v.caption = look.caption; v.verb = s?.verb;
             }
-            v.plate.rectTransform.sizeDelta = new Vector2(Mathf.Min(v.width, Mathf.Max(1, labelLayer.rect.width - 24)), item.active ? 48 : 40);
+            SetLabelRect(v, rect);
+            if (!v.plate.gameObject.activeSelf) v.plate.gameObject.SetActive(true);
             var fill = item.actor?.fill;
             float progress = wild ? wild.Suspicion : fill && fill.gameObject.activeInHierarchy ? Mathf.Clamp01(fill.localScale.x / .46f) : 0;
             v.meter.gameObject.SetActive(progress > 0);
             if (progress > 0)
             {
-                v.meter.sizeDelta = new Vector2((v.width - 24) * progress, 4);
-                v.meter.GetComponent<Image>().color = wild && wild.Alarmed ? Hex("f0874f") : WoodMid;
+                v.meter.sizeDelta = new Vector2((rect.width - 24) * progress, 4);
+                v.meter.GetComponent<Image>().color = wild && wild.Alarmed ? labelAlarmColor : WoodMid;
             }
             v.source = item; v.occupied = true;
         }
