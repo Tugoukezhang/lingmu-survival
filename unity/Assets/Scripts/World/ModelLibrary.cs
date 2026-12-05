@@ -9,7 +9,7 @@ namespace Lingmu.World
     [CreateAssetMenu(menuName = "Lingmu/Model Library")]
     public class ModelLibrary : ScriptableObject
     {
-        [System.Serializable] public class Entry { public string key; public GameObject model; public RuntimeAnimatorController animator; public float yaw; public Texture2D eyesClosed; }   // yaw: turn so the model faces +Z; eyesClosed: texture for blinking
+        [System.Serializable] public class Entry { public string key; public GameObject model; public RuntimeAnimatorController animator; public float yaw; public Texture2D eyesClosed; public Mesh lod1; public Material lod1Material; }   // yaw: turn so the model faces +Z; eyesClosed: texture for blinking
         public List<Entry> entries = new List<Entry>();
 
         static ModelLibrary lib;
@@ -36,6 +36,7 @@ namespace Lingmu.World
             float sink = key == "tree" ? -0.052f * size : 0f;   // sink the round tree's Tripo root disc just below the turf
             g.transform.position += new Vector3(at.x - b.center.x, at.y - b.min.y + sink, at.z - b.center.z);
             if (e.animator) { var an = g.GetComponentInChildren<Animator>(); if (an) { an.runtimeAnimatorController = e.animator; an.applyRootMotion = false; } }
+            if (e.lod1) AddFarMesh(g, e.lod1, e.lod1Material);   // before the toon materials, so the far mesh gets the same copies
             Foliage.Apply(g, Foliage.KindOf(key));   // trees and bushes sway in the wind
             if (key.StartsWith("pet_") && e.animator) SpringBones.Add(g);   // ears, tails and fur swing after the body (Tripo rigs)
             bool character = key.StartsWith("pet_") || key.StartsWith("npc_") || key is "boss_guardian" or "hero" or "player";
@@ -44,6 +45,27 @@ namespace Lingmu.World
             if (e.animator && character) ContactShadow.Add(g);   // soft darkening where it stands
             else if (!e.animator && key != "airship" && !key.StartsWith("tool_") && at.y > -0.2f) ContactShadow.AddStatic(g, key == "tree" || key == "pine" ? 0.36f : 0.85f);
             return g;
+        }
+
+        // P13c 建议：宠物在屏幕上不到 7% 高时换 2,400 面的远景网格（42° 视角下约 18 米外，手机上约 50–60 像素高）。
+        public const float FarSwitch = .07f;
+
+        // The LOD1 mesh (SceneKit.Lod1) carries LOD0's bind poses and bone indices, so it rides the same bones and clips.
+        static void AddFarMesh(GameObject g, Mesh far, Material paint)
+        {
+            var near = g.GetComponentInChildren<SkinnedMeshRenderer>(true);
+            if (!near || !near.sharedMesh || near.sharedMesh.bindposes.Length != far.bindposes.Length) return;
+            var go = new GameObject("far");
+            go.transform.SetParent(near.transform.parent, false);
+            go.transform.SetLocalPositionAndRotation(near.transform.localPosition, near.transform.localRotation);
+            go.transform.localScale = near.transform.localScale;
+            var r = go.AddComponent<SkinnedMeshRenderer>();
+            r.sharedMesh = far; r.bones = near.bones; r.rootBone = near.rootBone; r.sharedMaterials = paint ? new[] { paint } : near.sharedMaterials;
+            r.localBounds = near.localBounds; r.updateWhenOffscreen = false; r.quality = SkinQuality.Bone2;
+            r.shadowCastingMode = near.shadowCastingMode; r.receiveShadows = near.receiveShadows;
+            var lod = g.AddComponent<LODGroup>();
+            lod.SetLODs(new[] { new LOD(FarSwitch, new Renderer[] { near }), new LOD(0, new Renderer[] { r }) });
+            lod.RecalculateBounds();
         }
 
         // renderer bounds (cheap; good enough for fitting at runtime)

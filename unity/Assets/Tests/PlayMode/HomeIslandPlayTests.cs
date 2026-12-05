@@ -97,6 +97,57 @@ public class HomeIslandPlayTests
     static void Click(string label) { var b = Object.FindObjectsByType<Button>(FindObjectsSortMode.None).FirstOrDefault(x => x.name == "button " + label && x.isActiveAndEnabled); Assert.IsNotNull(b, "按钮 " + label); b.onClick.Invoke(); }
     static void Stand(Vector3 at) { var p = GameSession.I.player; p.position = new Vector3(at.x, p.position.y, at.z); }
 
+    // P13c: every pet model carries a far LOD1 that rides LOD0's bones. Bake both after the clips have run: the deformed
+    // shapes must coincide (catches wrong weights or bind poses). 建议容差：中心差 4%、尺寸差 8% 以内。
+    [UnityTest] public IEnumerator P13_PetsCarryFarLod()
+    {
+        GameSession.UseState(SaveRules.NewGameState(starter: "fox")); yield return Load("HomeIsland");
+        yield return new WaitForSeconds(.6f);
+        var groups = Object.FindObjectsByType<LODGroup>(FindObjectsSortMode.None).Where(g => g.name.StartsWith("pet_")).ToArray();
+        Assert.IsNotEmpty(groups, "宠物应带远景 LOD");
+        foreach (var group in groups)
+        {
+            var lods = group.GetLODs();
+            Assert.AreEqual(2, lods.Length, group.name);
+            var near = (SkinnedMeshRenderer)lods[0].renderers[0]; var far = (SkinnedMeshRenderer)lods[1].renderers[0];
+            Assert.LessOrEqual(far.sharedMesh.triangles.Length / 3, 2500, group.name);
+            Assert.AreSame(near.rootBone, far.rootBone); CollectionAssert.AreEqual(near.bones, far.bones);
+            Mesh a = new Mesh(), b = new Mesh();
+            try
+            {
+                near.BakeMesh(a); far.BakeMesh(b);
+                var ba = GeometryUtility.CalculateBounds(a.vertices, Matrix4x4.identity);
+                var bb = GeometryUtility.CalculateBounds(b.vertices, Matrix4x4.identity);
+                float size = ba.size.magnitude;
+                Assert.Less((ba.center - bb.center).magnitude / size, .04f, group.name + " 远景网格偏离");
+                Assert.Less((ba.size - bb.size).magnitude / size, .08f, group.name + " 远景网格变形");
+            }
+            finally { Object.Destroy(a); Object.Destroy(b); }
+        }
+        // All six species side by side, full and far meshes forced, for the review sheet.
+        var six = new[] { "pet_fox", "pet_pup", "pet_acorn", "pet_shark", "pet_starbear", "pet_shadecat" };
+        var origin = GameSession.I.player.position + new Vector3(0, 0, 3);
+        var row = six.Select((k, i) => ModelLibrary.Place(k, null, origin + new Vector3((i - 2.5f) * .95f, 0, 0), .65f, true, 180)
+            .GetComponent<LODGroup>()).ToArray();
+        Assert.IsTrue(row.All(g => g), "六只宠物都应带远景 LOD");
+        var ui = Object.FindAnyObjectByType<GameUI>(); ui.canvas.enabled = false;
+        var cam = Camera.main; cam.GetComponent<Lingmu.Player.OrbitCamera>().enabled = false;
+        foreach (var r in GameSession.I.player.GetComponentsInChildren<Renderer>()) r.enabled = false;
+        // Close (4 m) to catch gross errors, then about 13 m up and back: a pet is ~6% of the screen, right at the switch.
+        cam.transform.position = origin + new Vector3(0, 1.1f, -4.2f); cam.transform.LookAt(origin + Vector3.up * .35f);
+        yield return new WaitForSeconds(.4f);
+        foreach (var g in row) g.ForceLOD(0);
+        yield return Frames(2); Shot("p13_lod_row_near");
+        foreach (var g in row) g.ForceLOD(1);
+        yield return Frames(2); Shot("p13_lod_row_far");
+        cam.transform.position = origin + new Vector3(0, 6, -12); cam.transform.LookAt(origin + Vector3.up * .35f);
+        foreach (var g in row) g.ForceLOD(0);
+        yield return Frames(2); Shot("p13_lod_switch_near");
+        foreach (var g in row) g.ForceLOD(1);
+        yield return Frames(2); Shot("p13_lod_switch_far");
+        foreach (var g in row) { g.ForceLOD(-1); Object.Destroy(g.gameObject); }
+    }
+
     // P12 建议：固定的日期、等待上限和取景仅用于复现；战斗条件、奖励和昼夜分界取自正式规则。
     static GameState LighthouseNight(bool won = false)
     {

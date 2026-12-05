@@ -29,6 +29,23 @@ public class PerfProbeTests
         return (int)n;
     }
 
+    // P13c: a renderer under a LODGroup counts only while its LOD is the one drawn. Uses the phone quality level's
+    // LOD bias (1; the editor's PC level is 2), with Unity's screen-height rule for a perspective camera.
+    const float PhoneLodBias = 1;
+    static bool ActiveLod(Camera cam, Renderer r)
+    {
+        var group = r.GetComponentInParent<LODGroup>();
+        if (!group) return true;
+        var t = group.transform; var lods = group.GetLODs();
+        float size = group.size * Mathf.Max(Mathf.Abs(t.lossyScale.x), Mathf.Abs(t.lossyScale.y), Mathf.Abs(t.lossyScale.z));
+        float distance = Vector3.Distance(cam.transform.position, t.TransformPoint(group.localReferencePoint));
+        float height = size / (2 * Mathf.Max(distance, 1e-3f) * Mathf.Tan(cam.fieldOfView * .5f * Mathf.Deg2Rad)) * PhoneLodBias;
+        for (int i = 0; i < lods.Length; i++)
+            if (height >= lods[i].screenRelativeTransitionHeight || i == lods.Length - 1)
+                return System.Array.IndexOf(lods[i].renderers, r) >= 0;
+        return false;
+    }
+
     // Visible mesh triangles by mesh name (MeshRenderer + SkinnedMeshRenderer; instanced grass is not a renderer).
     static int Count(Camera cam, Dictionary<string, int> byMesh)
     {
@@ -41,6 +58,7 @@ public class PerfProbeTests
             if ((cam.cullingMask & (1 << r.gameObject.layer)) == 0) continue;
             Mesh mesh = r is SkinnedMeshRenderer sk ? sk.sharedMesh : r is MeshRenderer && r.TryGetComponent(out MeshFilter f) ? f.sharedMesh : null;
             if (!mesh || !GeometryUtility.TestPlanesAABB(planes, r.bounds)) continue;
+            if (!ActiveLod(cam, r)) continue;
             int t = Triangles(mesh); total += t;
             if (byMesh != null)
             {
@@ -55,7 +73,7 @@ public class PerfProbeTests
     {
         var report = new StringBuilder();
         report.AppendLine("# 远征岛视锥三角面（PlayMode 实测）").AppendLine();
-        report.AppendLine("每个种子取岛上可站格（每 3 格一个），每处 4 个机位朝向；只计 MeshRenderer / SkinnedMeshRenderer，草另计。").AppendLine();
+        report.AppendLine("每个种子取岛上可站格（每 3 格一个），每处 4 个机位朝向；只计 MeshRenderer / SkinnedMeshRenderer（有 LOD 的只计手机上该显示的那一级），草另计。").AppendLine();
         report.AppendLine("| 种子 | 采样镜头 | 登陆镜头 | 平均 | 峰值 | 峰值位置 |").AppendLine("| --- | ---: | ---: | ---: | ---: | --- |");
         int worst = 0; string worstAt = ""; Dictionary<string, int> worstMix = null;
         var all = new List<int>();

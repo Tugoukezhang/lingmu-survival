@@ -470,11 +470,121 @@ public static class SceneKit
         {
             var model = Asset(folder);
             if (!model) { Debug.LogWarning("[Lingmu] library: missing " + folder); continue; }
-            lib.entries.Add(new ModelLibrary.Entry { key = key, model = model, animator = animated ? Locomotion(folder) : null, yaw = TurnAround.Contains(key) ? 180 : 0, eyesClosed = EyesClosed(folder) });
+            Mesh far = null; Material farPaint = null;
+            if (key.StartsWith("pet_")) far = Lod1(folder, model, out farPaint);
+            lib.entries.Add(new ModelLibrary.Entry { key = key, model = model, animator = animated ? Locomotion(folder) : null, yaw = TurnAround.Contains(key) ? 180 : 0, eyesClosed = EyesClosed(folder),
+                lod1 = far, lod1Material = farPaint });
         }
         EditorUtility.SetDirty(lib);
         AssetDatabase.SaveAssets();
         Debug.Log($"[Lingmu] model library: {lib.entries.Count} models");
         return lib;
+    }
+
+    // P13c: far-view LOD1 for the pets. art/lod1/<asset>_lod1.obj + .png come from tools/blender/lod1_build.py (rest pose,
+    // decimated, own UV and a colour bake, because the pet atlases are too fragmented to decimate). Fit the OBJ to the
+    // LOD0 mesh space (signed axis permutation, uniform scale, offset), copy each vertex's skin weights from the nearest
+    // LOD0 vertex and reuse LOD0's bind poses, so it rides the same bones and clips and the main FBX stays untouched.
+    // Without the source files the last generated mesh and material are kept.
+    public static Mesh Lod1(string folder, GameObject model, out Material material)
+    {
+        string asset = Path.GetFileName(folder), dir = Folder("LOD");
+        string path = $"{dir}/{asset}_lod1.asset", matPath = $"{dir}/{asset}_lod1.mat", texPath = $"{dir}/{asset}_lod1.png";
+        string src = Path.GetFullPath(Path.Combine(Application.dataPath, "../../art/lod1", asset + "_lod1"));
+        material = AssetDatabase.LoadAssetAtPath<Material>(matPath);
+        if (!File.Exists(src + ".obj") || !File.Exists(src + ".png")) return AssetDatabase.LoadAssetAtPath<Mesh>(path);
+        string obj = src + ".obj";
+        var skin = model.GetComponentInChildren<SkinnedMeshRenderer>(true);
+        if (!skin || !skin.sharedMesh) return null;
+        var basis = skin.sharedMesh;
+        Vector3[] q = basis.vertices; BoneWeight[] qWeight = basis.boneWeights; Color[] qColor = basis.colors;
+        // LingmuToon reads smoothed "volume normals" from the tangent channel (70% of a pet's light); without them the far
+        // mesh lit flat and its colours shifted. They are smooth, so the nearest LOD0 vertex's value carries over well.
+        Vector4[] qTangent = basis.tangents;
+
+        var pv = new List<Vector3>(); var pt = new List<Vector2>(); var pn = new List<Vector3>(); var corners = new List<Vector3Int>();
+        float F(string x) => float.Parse(x, System.Globalization.CultureInfo.InvariantCulture);
+        foreach (var raw in File.ReadLines(obj))
+        {
+            var f = raw.Split(new[] { ' ' }, System.StringSplitOptions.RemoveEmptyEntries);
+            if (f.Length == 0) continue;
+            if (f[0] == "v") pv.Add(new Vector3(F(f[1]), F(f[2]), F(f[3])));
+            else if (f[0] == "vt") pt.Add(new Vector2(F(f[1]), F(f[2])));
+            else if (f[0] == "vn") pn.Add(new Vector3(F(f[1]), F(f[2]), F(f[3])));
+            else if (f[0] == "f")
+                for (int i = 1; i <= 3; i++) { var k = f[i].Split('/'); corners.Add(new Vector3Int(int.Parse(k[0]) - 1, int.Parse(k[1]) - 1, int.Parse(k[2]) - 1)); }
+        }
+
+        int Nearest(Vector3 p)
+        {
+            int best = 0; float bd = float.MaxValue;
+            for (int j = 0; j < q.Length; j++) { float d = (q[j] - p).sqrMagnitude; if (d < bd) { bd = d; best = j; } }
+            return best;
+        }
+        Bounds Box(IEnumerable<Vector3> pts) { var b = new Bounds(pts.First(), Vector3.zero); foreach (var x in pts) b.Encapsulate(x); return b; }
+        var qBox = Box(q);
+        int[][] perms = { new[] { 0, 1, 2 }, new[] { 0, 2, 1 }, new[] { 1, 0, 2 }, new[] { 1, 2, 0 }, new[] { 2, 0, 1 }, new[] { 2, 1, 0 } };
+        Matrix4x4 axes = Matrix4x4.identity, fit = Matrix4x4.identity; float bestErr = float.MaxValue;
+        var sample = Enumerable.Range(0, 160).Select(i => pv[i * pv.Count / 160]).ToArray();
+        foreach (var perm in perms)
+            for (int signs = 0; signs < 8; signs++)
+            {
+                var a = Matrix4x4.zero; a[3, 3] = 1;
+                for (int r = 0; r < 3; r++) a[r, perm[r]] = (signs >> r & 1) == 0 ? 1 : -1;
+                var pBox = Box(pv.Select(x => a.MultiplyPoint3x4(x)));
+                float scale = qBox.size.magnitude / Mathf.Max(pBox.size.magnitude, 1e-6f);
+                var m = Matrix4x4.Translate(qBox.center - pBox.center * scale) * Matrix4x4.Scale(Vector3.one * scale) * a;
+                float err = 0;
+                foreach (var x in sample) err += (q[Nearest(m.MultiplyPoint3x4(x))] - m.MultiplyPoint3x4(x)).sqrMagnitude;
+                if (err < bestErr) { bestErr = err; axes = a; fit = m; }
+            }
+        float rms = Mathf.Sqrt(bestErr / sample.Length) / qBox.size.magnitude;
+        if (rms > .01f) { Debug.LogWarning($"[Lingmu] LOD1 {asset}: fit error {rms:P1} of its size, skipped"); return null; }
+
+        var index = new Dictionary<Vector3Int, int>();
+        var verts = new List<Vector3>(); var norms = new List<Vector3>(); var uvs = new List<Vector2>(); var weights = new List<BoneWeight>();
+        var colors = new List<Color>(); var tangents = new List<Vector4>(); var source = new List<int>(); var tris = new List<int>();
+        foreach (var c in corners)
+        {
+            if (!index.TryGetValue(c, out int v))
+            {
+                v = index[c] = verts.Count;
+                var p = fit.MultiplyPoint3x4(pv[c.x]); int near = Nearest(p);
+                verts.Add(p); norms.Add(axes.MultiplyVector(pn[c.z]).normalized); uvs.Add(pt[c.y]);
+                weights.Add(qWeight[near]); source.Add(near);
+                if (qColor.Length == q.Length) colors.Add(qColor[near]);
+                if (qTangent.Length == q.Length) tangents.Add(qTangent[near]);
+            }
+            tris.Add(v);
+        }
+        // Front faces follow Unity's winding: most triangles' cross products must agree with the exported normals.
+        int agree = 0;
+        for (int t = 0; t < tris.Count; t += 3)
+        {
+            var n = Vector3.Cross(verts[tris[t + 1]] - verts[tris[t]], verts[tris[t + 2]] - verts[tris[t]]);
+            if (Vector3.Dot(n, norms[tris[t]] + norms[tris[t + 1]] + norms[tris[t + 2]]) > 0) agree++;
+        }
+        if (agree * 2 < tris.Count / 3) for (int t = 0; t < tris.Count; t += 3) (tris[t + 1], tris[t + 2]) = (tris[t + 2], tris[t + 1]);
+
+        var mesh = new Mesh { name = asset + "_lod1" };
+        mesh.SetVertices(verts); mesh.SetNormals(norms); mesh.SetUVs(0, uvs); mesh.SetTriangles(tris, 0);
+        if (colors.Count == verts.Count) mesh.SetColors(colors);
+        if (tangents.Count == verts.Count) mesh.SetTangents(tangents);
+        mesh.boneWeights = weights.ToArray(); mesh.bindposes = basis.bindposes; mesh.bounds = basis.bounds;
+        AssetDatabase.DeleteAsset(path); AssetDatabase.CreateAsset(mesh, path);
+
+        // 建议：512 贴图、开 mipmap、夹边；同 LOD0 材质的一份拷贝，只换主贴图（Toon.Apply 按贴图另做卡通材质）。
+        File.Copy(src + ".png", texPath, true);
+        AssetDatabase.ImportAsset(texPath, ImportAssetOptions.ForceUpdate);
+        var importer = (TextureImporter)AssetImporter.GetAtPath(texPath);
+        importer.maxTextureSize = 512; importer.mipmapEnabled = true; importer.wrapMode = TextureWrapMode.Clamp; importer.sRGBTexture = true;
+        importer.SaveAndReimport();
+        var tex = AssetDatabase.LoadAssetAtPath<Texture2D>(texPath);
+        material = new Material(skin.sharedMaterial) { name = asset + "_lod1" };
+        if (material.HasProperty("_BaseMap")) material.SetTexture("_BaseMap", tex);
+        if (material.HasProperty("_MainTex")) material.SetTexture("_MainTex", tex);
+        AssetDatabase.DeleteAsset(matPath); AssetDatabase.CreateAsset(material, matPath);
+        Debug.Log($"[Lingmu] LOD1 {asset}: {basis.triangles.Length / 3} -> {tris.Count / 3} triangles, fit {rms:P2}, volume normals {(tangents.Count == verts.Count ? "copied" : "MISSING")}, winding {(agree * 2 < tris.Count / 3 ? "flipped" : "kept")}");
+        return mesh;
     }
 }

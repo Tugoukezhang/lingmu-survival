@@ -19,7 +19,8 @@ namespace Lingmu.World
             if (!model || !eyesClosed) return null;
             var b = model.AddComponent<Blink>();
             var list = new List<Renderer>();
-            foreach (var r in model.GetComponentsInChildren<Renderer>(true)) if (!(r is ParticleSystemRenderer)) list.Add(r);
+            // P13c: the far LOD has its own baked atlas; the closed-eye texture would scramble it, and blinks don't read that far.
+            foreach (var r in model.GetComponentsInChildren<Renderer>(true)) if (!(r is ParticleSystemRenderer) && r.name != "far") list.Add(r);
             b.rs = list.ToArray();
             b.open = new Material[b.rs.Length][]; b.shut = new Material[b.rs.Length][];
             for (int i = 0; i < b.rs.Length; i++)
