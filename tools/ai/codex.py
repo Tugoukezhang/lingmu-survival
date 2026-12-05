@@ -40,22 +40,30 @@ def main():
     ap.add_argument("--out")
     ap.add_argument("--raw", action="store_true", help="send the prompt without the art preamble")
     ap.add_argument("--write", action="store_true")
+    ap.add_argument("--resume", help="session id to continue (e.g. after the host restarted); prompt = follow-up")
     o = ap.parse_args()
     brief = sys.stdin.read() if o.prompt == "-" else open(o.prompt, encoding="utf-8").read()
     os.makedirs(o.cwd, exist_ok=True)
     cwd = os.path.abspath(o.cwd)
-    last = os.path.join(cwd, ".codex_last.md")
-    cmd = [CODEX, "exec", "-m", o.model, "--skip-git-repo-check", "-s", "workspace-write", "-C", cwd,
-           "-c", f"model_reasoning_effort={o.effort}", "-c", "suppress_unstable_features_warning=true",
-           "--output-last-message", last]
+    # Per-run reply/log files next to --out, so parallel jobs never overwrite each other's reply (and the repo stays
+    # clean); without --out they fall back to the old names in cwd.
+    base = os.path.abspath(o.out) if o.out else os.path.join(cwd, ".codex")
+    last, log = (base + ".last.md", base + ".log.txt") if o.out else (base + "_last.md", base + "_log.txt")
+    if os.path.exists(last):
+        os.remove(last)
+    common = ["-m", o.model, "--skip-git-repo-check", "-c", f"model_reasoning_effort={o.effort}",
+              "-c", "suppress_unstable_features_warning=true"]
+    if o.resume:   # `exec resume` has no -s/-C/--output-last-message: sandbox via config, reply from stdout
+        cmd = [CODEX, "exec", "resume", o.resume, *common, "-c", 'sandbox_mode="workspace-write"']
+    else:
+        cmd = [CODEX, "exec", *common, "-s", "workspace-write", "-C", cwd, "--output-last-message", last]
     for im in o.img:
         cmd += ["-i", os.path.abspath(im)]
     cmd.append("-")
-    text = brief if o.raw else PREAMBLE + brief
+    text = brief if (o.raw or o.resume) else PREAMBLE + brief
     r = subprocess.run(cmd, input=text, capture_output=True, text=True, encoding="utf-8", errors="replace", cwd=cwd)
-    log = os.path.join(cwd, ".codex_log.txt")
     open(log, "w", encoding="utf-8").write(r.stdout + "\n" + r.stderr)
-    reply = open(last, encoding="utf-8").read() if os.path.exists(last) else r.stdout[-4000:]
+    reply = open(last, encoding="utf-8").read() if os.path.exists(last) else r.stdout[-6000:]
     if o.out:
         open(o.out, "w", encoding="utf-8").write(reply)
     sys.stdout.reconfigure(encoding="utf-8")

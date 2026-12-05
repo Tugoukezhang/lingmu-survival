@@ -165,5 +165,65 @@
   "desc": "chibi hedgehog pet with a cream body, a coat of chunky leaf-shaped spines in rust red and warm orange, orange pilot goggles with blue lenses on its head, big glossy black eyes, pink inner ears and blush, a tail with a leafy tuft",
   "details": "soft painted shading on each leaf spine with a lighter edge, short fine fur on the cream body, glossy goggle lenses and a stitched leather strap, clear eye highlights",
   "note": "Keep the eyes exactly where and as big as they are (a closed-eye copy is made from this texture)."
+ },
+ {
+  "name": "fox_v3",
+  "model": "unity/Assets/Art/Characters/P00_fox/P00_fox.fbx",
+  "tex": "unity/Assets/Art/Characters/P00_fox/Textures/tripo_rgb_95475a29-90b7-43e2-a994-fc033c01de36.jpg",
+  "out": "art/raw/repaint_v3/fox_tex_v3.jpg",
+  "unity": "unity/Assets/Art/Characters/P00_fox/Textures/tripo_rgb_95475a29-90b7-43e2-a994-fc033c01de36.jpg",
+  "desc": "chibi cream-white four-legged fox pet with fiery orange-red and golden-yellow flame tufts on its head, ears, and fluffy curled tail, golden-amber eyes, flame swirl markings on its body, red lower paws, and a red neck cord with a small golden bell",
+  "details": "crisp high-contrast eyes, dark nose, and smiling mouth with bright glossy eye highlights as the strongest focal point on the body, clear value separation between the bright cream face, red neck cord, and chest, softer lower-contrast orange flame swirls on the back and flanks so they stay secondary to the face, slightly darker shaded belly and lower legs, smooth hand-painted fur tufts, yellow-to-red flame gradients, and a shiny golden bell",
+  "note": "Keep the original cream, orange-red, and golden-yellow color palette and silhouette with no added accessories; keep the red cord and golden bell only under the chin at the front and never paint front markings onto the back; keep the eyes in their exact original position and size."
+ },
+ {
+  "name": "pup_v3",
+  "model": "unity/Assets/Art/Characters/P02_pup/P02_pup.fbx",
+  "tex": "unity/Assets/Art/Characters/P02_pup/Textures/tripo_rgb_658e6c88-f059-4802-a14a-f865c8376ea9.jpg",
+  "out": "art/raw/repaint_v3/pup_tex_v3.jpg",
+  "unity": "unity/Assets/Art/Characters/P02_pup/Textures/tripo_rgb_658e6c88-f059-4802-a14a-f865c8376ea9.jpg",
+  "desc": "chibi pale ice-blue and cream-white four-legged puppy pet with floppy lavender-blue ears, teal eyes, soft lavender-blue body patches, a fluffy curled tail, and a pale teal ruffled neck collar with a small cream flower charm",
+  "details": "strongest dark-light contrast on the teal eyes, glossy eye highlights, dark nose, and mouth so the face reads clearly from afar, distinct value separation between the pale face, darker inner ear folds, pale teal collar, and chest, muted lower-contrast lavender-blue markings on the back and flanks, slightly darker shaded underside belly and lower legs/paws for grounded volume, and soft hand-painted fur with neat collar folds",
+  "note": "Keep the original pale ice-blue, lavender-blue, teal, and cream palette and silhouette with no added accessories; keep the flower charm and bow only on the front chest and never on the back; keep the eyes in their exact original position and size."
+ },
+ {
+  "name": "shark_v3",
+  "model": "unity/Assets/Art/Characters/P04_shark/P04_shark.fbx",
+  "tex": "unity/Assets/Art/Characters/P04_shark/Textures/tripo_rgb_d767cc8a-f4c7-4e3f-bd50-e420e811f58a.jpg",
+  "out": "art/raw/repaint_v3/shark_tex_v3.jpg",
+  "unity": "unity/Assets/Art/Characters/P04_shark/Textures/tripo_rgb_d767cc8a-f4c7-4e3f-bd50-e420e811f58a.jpg",
+  "desc": "chibi round cobalt-blue shark pet standing upright on two short legs with a cream-white muzzle and belly, small blue side-fin bumps on its head, golden-amber eyes, a pale sky-blue neckerchief, and a white sailor cap with a blue band and gold anchor badge",
+  "details": "highest-contrast golden-amber eyes with dark outlines, crisp white highlights, and a clear smiling mouth as the main focal point, clean tonal separation between the shaded white sailor cap brim, blue band, cream-white muzzle, sky-blue neckerchief, and belly so light areas do not merge at game distance, slightly darker shading along the lower belly and short legs, smooth hand-painted skin, neat fabric folds, and a crisp gold anchor badge",
+  "note": "Keep the original cobalt-blue, cream-white, sky-blue, and gold palette and upright silhouette with no added props or accessories; keep the anchor badge on the front of the cap and the neckerchief knot only on the front chest; keep the eyes in their exact original position and size."
+ },
+ {
+  "name": "starbear_v3",
+  "model": "unity/Assets/Art/Characters/P05_starbear/P05_starbear.fbx",
+  "tex": "unity/Assets/Art/Characters/P05_starbear/Textures/tripo_rgb_5b1823b2-0815-4b11-b3fa-d1e451e99b10.jpg",
+  "out": "art/raw/repaint_v3/starbear_tex_v3.jpg",
+  "unity": "unity/Assets/Art/Characters/P05_starbear/Textures/tripo_rgb_5b1823b2-0815-4b11-b3fa-d1e451e99b10.jpg",
+  "desc": "chibi cream and warm-apricot bear pet standing upright on two legs with round ears, warm amber eyes, a purple-indigo pointed nightcap with tiny gold stars and plaid brim, and a cream-and-blue plaid scarf with a yellow star clasp",
+  "details": "strongest contrast concentrated on the amber eyes, glossy eye highlights, dark nose, and mouth, distinct lightness and shadow separation between the cream face, shaded nightcap brim, plaid scarf, and chest so pale areas stay readable at game distance, subdued lower-contrast back and tail markings, slightly darker warm-apricot shading on the lower belly, inner arms, and lower legs, soft hand-painted fur, neat plaid weave, and subtle gold sheen on the stars",
+  "note": "Keep the original cream, warm-apricot, purple-indigo, and pale-blue plaid palette and upright shape with no added accessories; keep the scarf ends and star clasp only on the front chest and never on the back; keep the eyes in their exact original position and size."
+ },
+ {
+  "name": "shadecat_v3",
+  "model": "unity/Assets/Art/Characters/P06_shadecat/P06_shadecat.fbx",
+  "tex": "unity/Assets/Art/Characters/P06_shadecat/Textures/tripo_rgb_39b6c59d-8c0c-4ccd-bdea-2689b0a1f1c9.jpg",
+  "out": "art/raw/repaint_v3/shadecat_tex_v3.jpg",
+  "unity": "unity/Assets/Art/Characters/P06_shadecat/Textures/tripo_rgb_39b6c59d-8c0c-4ccd-bdea-2689b0a1f1c9.jpg",
+  "desc": "chibi dark plum-purple four-legged fox-cat pet with tall pointed ears, a cream-white muzzle and forehead patch, ruby-magenta eyes, bright magenta streak accents on its back and oversized fluffy tail, cream paws, and a dark purple neck ribbon",
+  "details": "highest-contrast ruby-magenta eyes with crisp dark lashes, bright white highlights, dark nose, and mouth framed cleanly by the cream-white facial patch, lower-contrast magenta streaks on the back and huge tail toned down one step so they do not outshine the face, slightly darker shaded belly and lower legs for grounded volume, and smooth hand-painted fur strands with clean ribbon edges",
+  "note": "Keep the original dark plum-purple, magenta, and cream palette and exact four-legged silhouette with no added accessories; keep the neck ribbon charm only under the chin at the front and never on the back; keep the eyes in their exact original position and size."
+ },
+ {
+  "name": "airship_v3",
+  "model": "unity/Assets/Art/Props/C05_airship/C05_airship.fbx",
+  "tex": "unity/Assets/Art/Props/C05_airship/Textures/tripo_rgb_027bb7c8-7a57-43c8-912b-a9aa38f7c7fe.jpg",
+  "out": "art/raw/repaint_v3/airship_tex_v3.jpg",
+  "unity": "unity/Assets/Art/Props/C05_airship/Textures/tripo_rgb_027bb7c8-7a57-43c8-912b-a9aa38f7c7fe.jpg",
+  "desc": "stylized sky airship with a plump cream-and-yellow striped cloth balloon, brown nose and stern caps, a gold-rimmed front porthole, four cream-and-yellow tail fins, thick tan rigging ropes through yellow metal rings, a hanging bow lantern, and a small brown-and-cream wooden boat hull with railings, steering wheel, side wheels, and rear propeller",
+  "details": "taut matte cloth panels on the balloon and fins with subtle darker tension lines and light creases pulled along the panel seams, fibrous rope twist strands emphasized only at bends, loops, and knots while keeping straight spans clean, rigid yellow metal rings, brackets, and porthole rim with crisp beveled edges and narrow bright specular highlights, and painted wood grain, plank seams, and gentle edge wear on the boat hull, railings, and steering wheel so cloth, rope, metal, and wood separate immediately at a glance",
+  "note": "Use a clean hand-painted stylized look with no added surface grain or noise; do not alter the original color palette, stripe layout, or silhouette."
  }
 ]
