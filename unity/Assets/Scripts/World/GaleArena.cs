@@ -497,6 +497,10 @@ namespace Lingmu.World
             }
             for (int i = 0; i < flags.Count; i++)
                 if (flags[i].t) flags[i].t.localRotation = Quaternion.Euler(0, flags[i].baseYaw + Mathf.Sin(t * 5.2f + i * 1.4f) * 9f, 0);
+            // 12-05 (R7-N02): the predicted-hit hearts breathe, so they read as "will happen", not "happened"
+            float breathe = .62f * (1 + .09f * Mathf.Sin(t * 6.3f));   // 建议
+            foreach (var mark in activeMarks)
+                if (mark && mark.name.StartsWith("heartline")) mark.transform.localScale = Vector3.one * breathe;
         }
 
         // ---- pets ----
@@ -721,8 +725,9 @@ namespace Lingmu.World
                 {
                     var pet = foes[h.index]; var hitter = g.b.me.mons[h.by < 0 ? g.b.me.active : h.by];
                     bool strong = !h.blocked && Gale.ElementFactor(hitter.element, g.foes[h.index].mon.element) > 1;
-                    Mark(ref pet.aimMark, "heart", pet.holder.position + Vector3.up * (pet.height + .31f),
-                        strong ? PropFx.Gold : new Color(1, .64f, .72f));
+                    // 12-05 (R7-N02): hollow while it's only a prediction; the solid heart flies only on real contact
+                    Mark(ref pet.aimMark, "heartline", pet.holder.position + Vector3.up * (pet.height + .31f),
+                        strong ? PropFx.Gold : new Color(1, .70f, .77f));
                 }
             }
             for (int slot = 0; slot < team.Count; slot++)

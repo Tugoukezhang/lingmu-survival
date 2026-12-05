@@ -53,6 +53,13 @@ namespace Lingmu.World
             return g;
         }
 
+        static float HeartInk(float u, float v)
+        {
+            float h = v * 1.22f + .08f, w = u * 1.12f;
+            float t = w * w + h * h - .77f;
+            return Mathf.Clamp01(.5f - 35 * (t * t * t - w * w * h * h * h));
+        }
+
         public static Material Ink(string shape)
         {
             if (inks.TryGetValue(shape, out var old) && old) return old;
@@ -75,12 +82,9 @@ namespace Lingmu.World
                         float d = Mathf.Pow(Mathf.Abs(u), .62f) + Mathf.Pow(Mathf.Abs(v), .62f);
                         a = Mathf.Clamp01((1 - d) * 14);
                     }
-                    else if (shape == "heart")
-                    {
-                        float h = v * 1.22f + .08f, w = u * 1.12f;
-                        float t = w * w + h * h - .77f;
-                        a = Mathf.Clamp01(.5f - 35 * (t * t * t - w * w * h * h * h));
-                    }
+                    else if (shape == "heart") a = HeartInk(u, v);
+                    // 12-05 (R7-N02): the outline only, for "this shot will reach it" (the full heart means calm gained)
+                    else if (shape == "heartline") a = HeartInk(u, v) * (1 - HeartInk(u * 1.42f, v * 1.42f + .03f));
                     else if (shape == "leaf") a = Mathf.Clamp01((1 - Mathf.Abs(v) - 1.8f * u * u) * 9);
                     else if (shape == "chip")   // docs/28 #4: a wood chip is a short slanted splinter, not a leaf
                     {

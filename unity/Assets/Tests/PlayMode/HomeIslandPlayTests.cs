@@ -1718,7 +1718,7 @@ public class HomeIslandPlayTests
         Assert.IsNotNull(petRing); Assert.Less((arena.F(petRing.transform.position) - g.me.p).Len, .01f);
         var eye = camera.transform.position; var angle = camera.transform.rotation; float fov = camera.fieldOfView;
         gale.Aim(dir, 1); yield return null;
-        var heartMark = GameObject.Find("heart aim mark");
+        var heartMark = GameObject.Find("heartline aim mark");   // 12-05 (R7-N02): a prediction is the hollow heart
         Assert.IsNotNull(heartMark); Assert.IsNotNull(GameObject.Find("link aim mark")); Assert.IsNotNull(GameObject.Find("star aim mark"));
         var paint = new MaterialPropertyBlock(); heartMark.GetComponent<Renderer>().GetPropertyBlock(paint);
         var tint = paint.GetColor("_BaseColor"); Assert.Greater(tint.g, tint.b, "狐狸克森，心形标记呈金色");

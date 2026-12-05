@@ -134,6 +134,17 @@ namespace Lingmu.Game
                 spots.Add(new Spot { kind = "notice", verb = "看工程", label = "广场告示板 · 小镇重建", pos = noticeBoard.position });
                 bridgePennant = noticeBoard.Find("桥旗");
                 lighthousePennant = noticeBoard.Find("灯塔旗");
+                // 12-05 (GPT prop review #11: "its little beige notices merge into the backing"): the face reused the
+                // cottage's furniture-sketch board, squashed onto the wider card. It gets its own picture: two big ivory
+                // plans (the bridge, the lighthouse) and a red seal that read from across the plaza.
+                var face = Resources.Load<Texture2D>("Textures/Town/rebuild_board");
+                if (face)
+                    foreach (var r in noticeBoard.GetComponentsInChildren<MeshRenderer>(true))
+                        if (r.sharedMaterial && r.sharedMaterial.name.StartsWith("BoardMat"))
+                        {
+                            boardFace = new Material(r.sharedMaterial) { name = "Town board face" };
+                            boardFace.SetTexture("_BaseMap", face); r.sharedMaterial = boardFace;
+                        }
             }
         }
 
@@ -223,7 +234,8 @@ namespace Lingmu.Game
             return true;
         }
 
-        void OnDestroy() { if (Session) Session.Changed -= RefreshTower; }
+        void OnDestroy() { if (Session) Session.Changed -= RefreshTower; if (boardFace) Destroy(boardFace); }
+        Material boardFace;
 
         void RefreshTower()
         {

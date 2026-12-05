@@ -88,7 +88,10 @@ namespace Lingmu.World
                 if (key == "tree")
                 {
                     mat.SetColor("_LitColor", new Color(.80f, .86f, .49f));
-                    mat.SetColor("_ShadeColor", new Color(.27f, .43f, .32f));
+                    // 12-05 (GPT prop review #2: "mint flecks against deep teal; at dusk the crowns become one dark wall"):
+                    // the shade and the deep inside lean toward sage, so a crown keeps its volume without the speckle.
+                    mat.SetColor("_ShadeColor", new Color(.30f, .46f, .34f));   // 建议
+                    mat.SetColor("_DeepColor", new Color(.19f, .33f, .27f));    // 建议 (default .12 .26 .23)
                 }
                 materials[key] = mat;
             }
