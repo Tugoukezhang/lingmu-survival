@@ -1,0 +1,32 @@
+[
+ {
+  "name": "tent_r3",
+  "model": "unity/Assets/Art/Props/C07_tent/C07_tent.fbx",
+  "tex": "unity/Assets/Art/Props/C07_tent/Textures/tent_0.png",
+  "out": "art/raw/repaint_r3/tent_tex_r3.png",
+  "unity": "unity/Assets/Art/Props/C07_tent/Textures/tent_0.png",
+  "desc": "a cozy camping tent: warm oatmeal cream canvas pitched over crossed wooden poles with rope lashings at the top, an open dark-brown doorway flap, small golden rings and red-orange trim",
+  "details": "even matte canvas with only one soft fold tone along each seam, rope lashings as clean tan cords, wooden poles with gentle painted grain, doorway flap a plain warm brown",
+  "note": "De-light this texture: remove every painted shadow, the black wedge at the foot of the poles and the smoky bands under the lashings; the canvas must read as clean, light oatmeal cloth, not scorched. Flat, matte, hand-painted cozy style; keep the original palette, layout and silhouette; no added grain or noise. The hanging door flap is red-orange cloth on both sides (never brown), seen from the back too."
+ },
+ {
+  "name": "cottage_roof_r3",
+  "model": "unity/Assets/Art/Props/C01_bld_cottage/C01_bld_cottage.fbx",
+  "tex": "unity/Assets/Art/Props/C01_bld_cottage/Textures/cottage_0.png",
+  "out": "art/raw/repaint_r3/cottage_tex_r3.png",
+  "unity": "unity/Assets/Art/Props/C01_bld_cottage/Textures/cottage_0.png",
+  "desc": "stylized fairy-tale log cottage with a red scalloped tile roof and a small plant",
+  "details": "wood grain on the logs, terracotta roof tiles as flat faces with a single narrow overlap shade under each row, clean door and window frames",
+  "note": "Keep everything exactly as it is except the roof: replace each tile's bright lip and dark groove gradient with flat terracotta faces and one narrow, soft overlap shade, so the roof looks lighter and thinner. Flat, matte, hand-painted cozy style; keep palette, layout and silhouette; no added grain or noise."
+ },
+ {
+  "name": "workshop_roof_r3",
+  "model": "unity/Assets/Art/Props/C03_bld_workshop/C03_bld_workshop.fbx",
+  "tex": "unity/Assets/Art/Props/C03_bld_workshop/Textures/workshop_0.png",
+  "out": "art/raw/repaint_r3/workshop_tex_r3.png",
+  "unity": "unity/Assets/Art/Props/C03_bld_workshop/Textures/workshop_0.png",
+  "desc": "stylized fairy-tale village workshop: timber and plaster walls, a red-orange scalloped tile roof, a stone chimney, wooden door and windows",
+  "details": "terracotta roof tiles as flat faces with a single narrow overlap shade under each row, gentle wood grain on beams, soft plaster, stone chimney with simple blocks",
+  "note": "Keep everything exactly as it is except the roof: replace each tile's bright lip and dark groove gradient with flat terracotta faces and one narrow, soft overlap shade, so the roof looks lighter and thinner. Flat, matte, hand-painted cozy style; keep palette, layout and silhouette; no added grain or noise."
+ }
+]

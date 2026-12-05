@@ -490,6 +490,23 @@ namespace Lingmu.World
 
         // One mesh for every stepping stone on the island: a slightly domed top with a rounded bevel and a skirt that
         // sinks into the ground. UVs sit in the bare-stone half of Art/Stone/stone.png (the moss half is for boulders).
+        static Texture2D slabPaint;
+        static Texture2D SlabPaint()
+        {
+            if (slabPaint) return slabPaint;
+            const int N = 128;
+            var cool = new Color(.73f, .72f, .67f); var warm = new Color(.85f, .80f, .72f);   // 建议: lighter and greyer than the path
+            var px = new Color32[N * N];
+            for (int y = 0; y < N; ++y) for (int x = 0; x < N; ++x)
+            {
+                float mottle = .6f * Mathf.PerlinNoise(x * .09f + 3, y * .09f + 7) + .4f * Mathf.PerlinNoise(x * .31f + 11, y * .31f);
+                px[y * N + x] = Color.Lerp(cool, warm, x / (N - 1f)) * (.93f + .1f * mottle);   // 建议
+            }
+            slabPaint = new Texture2D(N, N, TextureFormat.RGBA32, true) { name = "slab paint", wrapMode = TextureWrapMode.Clamp, hideFlags = HideFlags.DontSave };
+            slabPaint.SetPixels32(px); slabPaint.Apply(true, true);
+            return slabPaint;
+        }
+
         void BuildStones()
         {
             Drop(stoneMesh); stoneMesh = null;
@@ -510,8 +527,8 @@ namespace Lingmu.World
                     var q = s.p + s.axis * (cu * s.length) + perp * (cv * s.width);
                     return new Vector3(q.x, baseY + y, -q.y);
                 }
-                Vector2 Uv(Vector3 w) => new Vector2((w.x - s.p.x) * .41f + s.tone * .83f,
-                    .22f + .24f * s.tone + (w.z + s.p.y) * .26f);
+                // 12-05 (R3): across the slab paint is each stone's own tone, with a little mottling within the stone
+                Vector2 Uv(Vector3 w) => new Vector2(.06f + .88f * s.tone + (w.x - s.p.x) * .12f, .5f + (w.z + s.p.y) * .12f);
                 var tint = Color.Lerp(new Color(.88f, .84f, .78f), new Color(.98f, .96f, .93f), s.tone);
                 int centre = v.Count;
                 var c0 = At(0, 0, lift + .014f); v.Add(c0); uv.Add(Uv(c0)); col.Add(tint);
@@ -534,16 +551,29 @@ namespace Lingmu.World
             }
             stoneMesh = NewMesh("Stepping stones");
             stoneMesh.SetVertices(v); stoneMesh.SetUVs(0, uv); stoneMesh.SetColors(col); stoneMesh.SetTriangles(tri, 0);
-            stoneMesh.RecalculateNormals(); stoneMesh.RecalculateTangents(); stoneMesh.RecalculateBounds();
+            stoneMesh.RecalculateNormals();
+            // 12-05 (review): the steep skirt faced sideways and lit dark all round each stone. Lean every normal most of
+            // the way up, so a stone reads as one flat sandy face with a short contact edge, like the painted refs.
+            var ns = new List<Vector3>(); stoneMesh.GetNormals(ns);
+            for (int i = 0; i < ns.Count; i++) ns[i] = Vector3.Lerp(ns[i], Vector3.up, .55f).normalized;   // 建议
+            stoneMesh.SetNormals(ns);
+            stoneMesh.RecalculateTangents(); stoneMesh.RecalculateBounds();
             if (!stoneMat)
             {
                 var tpl = Resources.Load<Material>("Materials/Stone");
                 stoneMat = tpl ? new Material(tpl) : new Material(Shader.Find("Universal Render Pipeline/Lit"));
                 stoneMat.name = "Stepping stone"; stoneMat.hideFlags = HideFlags.DontSave;
                 if (!tpl && topMat && topMat.HasProperty("_PathMap")) stoneMat.SetTexture("_BaseMap", topMat.GetTexture("_PathMap"));
-                if (stoneMat.HasProperty("_BumpScale")) stoneMat.SetFloat("_BumpScale", .40f);
+                // 12-05 (R3): under the ground's own light the boulder texture read as dark holes in the path. Slabs are
+                // light, slightly grey stone like the painted refs and the cottage's door stones; no bump, a flat face.
+                stoneMat.SetTexture("_BaseMap", SlabPaint()); stoneMat.SetTexture("_BumpMap", null);
+                stoneMat.DisableKeyword("_NORMALMAP");
                 stoneMat.SetColor("_BaseColor", Color.white);
                 if (stoneMat.HasProperty("_Smoothness")) stoneMat.SetFloat("_Smoothness", .10f);
+                // 12-05 (R3): light the slabs like the ground they sit in (Outdoor Surface, stone role: navy at dusk under
+                // plain Lit). The weather's own swap never reaches them, as FindObjectsByType skips DontSave objects.
+                var painted = OutdoorFixture.Painted(stoneMat, OutdoorFixture.Surface.Stone, default);
+                if (painted) { painted.name = stoneMat.name; painted.hideFlags = HideFlags.DontSave; Drop(stoneMat); stoneMat = painted; }
             }
             var t = old ? old : new GameObject("Stepping stones").transform;
             if (!old) t.SetParent(transform, false);

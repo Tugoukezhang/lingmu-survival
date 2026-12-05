@@ -154,7 +154,36 @@ Shader "Lingmu/Outdoor Surface"
                 #endif
                 input.bakedGI = SampleSH(n); input.vertexLighting = i.fogAndLights.yzw;
                 input.shadowMask = half4(1,1,1,1); input.normalizedScreenSpaceUV = GetNormalizedScreenSpaceUV(i.pos);
-                half3 rgb = UniversalFragmentPBR(input,s).rgb;
+                half3 rgb;
+                if (_Role < .5h || (_Role > 3.5h && _Role < 4.5h))
+                {
+                    // 12-05 (R3 review: navy stones on an orange dusk path): stones, planks and the campfire ring lie on the ground, so they
+                    // light like it, with the gouache half-Lambert of Shaders/LingmuIslandTop (its tints and sky fill) and
+                    // its normalised sun colour. Under PBR a low dusk sun gave them a third of the light and the cool sky
+                    // fill took over.
+                    Light sun = GetMainLight(input.shadowCoord, i.ws, input.shadowMask);
+                    half ndl = dot(n, half3(sun.direction)) * .5h + .5h;
+                    half lit = smoothstep(.24h, .68h, ndl) * lerp(.38h, 1.0h, smoothstep(.22h, .76h, half(sun.shadowAttenuation)));
+                    half deep = smoothstep(.42h, .08h, ndl);
+                    half3 tone = lerp(lerp(half3(.78h, .82h, .94h), half3(.68h, .72h, .86h), deep * .55h), half3(1.03h, 1.0h, .96h), lit);
+                    half3 sunCol = half3(sun.color) / max(1.0h, max(half(sun.color.r), max(half(sun.color.g), half(sun.color.b))) * .9h);
+                    rgb = s.albedo * (tone * sunCol + input.bakedGI * .36h) + s.emission;
+                    // wet stone keeps a soft sun sheen, as the PBR smoothness gave it
+                    half wetSheen = _LingmuWetness * smoothstep(.12h, .84h, n.y);
+                    rgb += sunCol * pow(saturate(dot(n, SafeNormalize(input.viewDirectionWS + half3(sun.direction)))), 48) * .3h * wetSheen * lit;   // 建议
+                    #if defined(_ADDITIONAL_LIGHTS_VERTEX)
+                        rgb += s.albedo * input.vertexLighting;
+                    #endif
+                    #if defined(_ADDITIONAL_LIGHTS)
+                        uint count = GetAdditionalLightsCount();
+                        for (uint li = 0; li < count; li++)
+                        {
+                            Light l = GetAdditionalLight(li, i.ws);
+                            rgb += s.albedo * half3(l.color) * half(l.distanceAttenuation) * smoothstep(.25h, .75h, half(dot(n, l.direction) * .5h + .5h)) * .55h;
+                        }
+                    #endif
+                }
+                else rgb = UniversalFragmentPBR(input,s).rgb;
                 return half4(MixFog(rgb, i.fogAndLights.x),1);
             }
             ENDHLSL

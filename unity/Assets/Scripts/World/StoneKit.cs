@@ -35,6 +35,9 @@ namespace Lingmu.World
             if (crystalRarePool) crystalRarePool.SetColor("_BaseColor", new Color(PoolPurple.r, PoolPurple.g, PoolPurple.b, a * 1.1f));
         }
         static Material Tpl(string n) => Resources.Load<Material>("Materials/" + n);
+        // 12-05 (R3): rocks light like the ground they sit on (Outdoor Surface, stone role). They spawn after the
+        // weather's one-time material swap, so they take the painted copy themselves.
+        static Material StoneTpl() { var t = Tpl("Stone"); return OutdoorFixture.Painted(t, OutdoorFixture.Surface.Stone, default) ?? t; }
 
         // An exposed shelf of bedrock, built into the cliff draw so it shares the strata, light and cloud fade.
         static readonly Vector2[] Shelf = { new Vector2(-.94f,-.48f), new Vector2(.36f,-.58f),
@@ -102,7 +105,7 @@ namespace Lingmu.World
 
         public static GameObject Rock(Transform parent, Vector3 at, int seed, float size = 0.9f)
         {
-            if (!stone) stone = Tpl("Stone");
+            if (!stone) stone = StoneTpl();
             var root = new GameObject("rock"); root.transform.SetParent(parent, false); root.transform.position = at;
             root.transform.rotation = Quaternion.Euler(0, (seed * 47) % 360, 0);
             var rnd = new System.Random(seed);
@@ -119,7 +122,7 @@ namespace Lingmu.World
         // smooth river cobbles nestled along a pond shore (docs/22 #4: shore stones with the reeds, non-blocking)
         public static GameObject ShoreStones(Transform parent, Vector3 at, int seed)
         {
-            if (!stone) stone = Tpl("Stone");
+            if (!stone) stone = StoneTpl();
             var root = new GameObject("shore stones"); root.transform.SetParent(parent, false); root.transform.position = at;
             root.transform.rotation = Quaternion.Euler(0, (seed * 37) % 360, 0);
             var rnd = new System.Random(seed);
@@ -203,7 +206,7 @@ namespace Lingmu.World
             pr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off; pr.receiveShadows = false;
             // a few bedding stones round the foot so the cluster grows out of the ground (11-27 review: it stood on the
             // grass like a cut-out)
-            if (!stone) stone = Tpl("Stone");
+            if (!stone) stone = StoneTpl();
             var rnd = new System.Random(seed * 7 + 3);
             int n = 3 + seed % 2;
             for (int i = 0; i < n; i++)

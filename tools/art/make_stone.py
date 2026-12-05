@@ -56,16 +56,22 @@ col = col * (1.0 - 0.24 * crev) + np.array([0.44, 0.34, 0.28]) * (0.24 * crev)
 base_ao = smooth(0.18, 0.0, v)[..., None]
 col = col * (1.0 - 0.18 * base_ao) + np.array([0.42, 0.46, 0.32]) * (0.18 * base_ao)
 
-# Lush Kazuo Oga emerald-to-chartreuse moss cap creeping over the top
-moss_line = 0.69 + 0.11 * (mid - 0.5) * 2.0 + 0.05 * (brush - 0.5)
-moss = smooth(moss_line - 0.035, moss_line + 0.035, v)[..., None]
-moss_shade = np.array([0.27, 0.52, 0.23])
-moss_mid   = np.array([0.44, 0.71, 0.28])
-moss_sun   = np.array([0.66, 0.84, 0.35])
-mt = smooth(0.22, 0.80, 0.55 * brush + 0.45 * mid)[..., None]
+# Moss cap over the top. 12-05 (review: "the same streaky green starburst on both domes reads like melon rind"):
+# the rock UVs wrap u around the dome, so every column meets at the crown and fine moss detail turned into radial
+# strands. Now: soft sage (not emerald), an uneven edge so it reads as two or three patches creeping down one side,
+# and the moss detail fades to a flat tone towards the crown where the columns converge.
+patch = smooth(0.25, 0.75, big)                                    # low-frequency, periodic in u: which sides get moss
+moss_line = 0.74 - 0.16 * patch + 0.05 * (mid - 0.5) * 2.0 + 0.03 * (brush - 0.5)   # 建议
+moss = smooth(moss_line - 0.03, moss_line + 0.03, v)[..., None]
+moss_shade = np.array([0.42, 0.56, 0.36])   # 建议：鼠尾草绿
+moss_mid   = np.array([0.53, 0.66, 0.41])
+moss_sun   = np.array([0.65, 0.75, 0.48])
+crown = smooth(0.66, 0.86, v)                                      # where u converges: no fine detail
+mt = smooth(0.20, 0.90, 0.25 * brush + 0.75 * mid)
+mt = (mt * (1 - crown) + 0.55 * crown)[..., None]
 moss_col = moss_shade + (moss_mid - moss_shade) * smooth(0.0, 0.6, mt) + (moss_sun - moss_mid) * smooth(0.5, 1.0, mt)
 # Tiny cream clover-bud flecks on top of moss
-buds = ((fine > 0.895) & (v > moss_line + 0.05))[..., None]
+buds = ((fine > 0.92) & (v > moss_line + 0.05) & (v < 0.70))[..., None]
 moss_col = np.where(buds, np.array([0.96, 0.94, 0.76]), moss_col)
 # Soft warm moss rim transition
 rim = ((v > moss_line - 0.045) & (v < moss_line + 0.01))[..., None]
@@ -73,7 +79,7 @@ col = np.where(rim, col * 0.92, col)
 col = col * (1.0 - moss) + moss_col * moss
 
 Image.fromarray((np.clip(col, 0, 1) * 255).astype(np.uint8), 'RGB').save(os.path.join(out, 'stone.png'))
-h2 = height * 0.75 + moss[..., 0] * (0.10 + 0.08 * brush)
+h2 = height * 0.75 + moss[..., 0] * (0.10 + 0.08 * brush * (1 - crown))
 gy, gx = np.gradient(h2)
 n = np.dstack([-gx * 9.0, -gy * 9.0, np.ones_like(gx)])
 n /= np.linalg.norm(n, axis=2, keepdims=True)
