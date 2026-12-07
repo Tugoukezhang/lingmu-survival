@@ -110,6 +110,22 @@ namespace Lingmu.World
                 layer.renderQueue = 2949;
                 layerInk = layer.GetColor(Base); Plane("cloud layer", seaHeight + 1f, layer);
             }
+            // 12-08 (QM, GPT round 7 #1: "below the gondola, cliff, piling and hull all end against the same wash; there's no
+            // depth cue for the drop"): the island keeps some sky light off the cloud sea under it. A soft, cool shade on
+            // the sea (between it and the cloud layer, which still drifts over it) ~2.7 island radii across 建议
+            {
+                var shadeTex = Picture("island shade", 64, 64, (u, v) =>
+                {
+                    float x = u * 2 - 1, y = v * 2 - 1, a = 1 - E(.30f, 1f, Mathf.Sqrt(x * x + y * y));
+                    return new Color(1, 1, 1, a * a);
+                });
+                var shade = Soft(shadeTex); shade.SetColor(Base, new Color(.46f, .54f, .72f, .26f)); shade.renderQueue = 2948;
+                var go = GameObject.CreatePrimitive(PrimitiveType.Quad); go.name = "island shade";
+                Destroy(go.GetComponent<Collider>()); go.transform.SetParent(root, false);
+                go.transform.SetPositionAndRotation(new Vector3(centre.x, seaHeight + .5f, centre.z), Quaternion.Euler(90, 0, 0));
+                float across = LandRadius() * 2.7f; go.transform.localScale = new Vector3(across, across, 1);
+                var r = go.GetComponent<Renderer>(); r.sharedMaterial = shade; Unshadow(r);
+            }
 
             var cumTex = Resources.Load<Texture2D>("Sky/cumulus_sheet");
             var isleTex = Resources.Load<Texture2D>("Sky/islands_sheet");
@@ -167,11 +183,15 @@ namespace Lingmu.World
             // 12-08 (QK, GPT + Antigravity round 6: "beside the hull and under the cliff the sea is still a blank sheet; the island's
             // foot plunges straight into a plane"): a ring of low, broad puffs a few metres off the cliff foot. Their tops stay
             // 3-6 m under the turf and their feet melt into the sea, so the rock sinks into cloud rather than a floor 建议
+            // 12-08 (QM, GPT round 7 #1: "below the gondola cliff, piling and hull all end against the same wash; no depth cue
+            // for the drop"): the ring rises 2.6 m, so its crests show just under the cliff foot (rings end at -6.9 m) and
+            // well below the deck; the feet still melt into the sea 建议
+            const float CliffFootLift = 2.6f;
             for (int i = 0; i < 16; ++i)
             {
                 float w = 13 + R() * 8, h = w * (.40f + R() * .08f);
                 Add("cliff-foot puff", cumulus, i % 4, bearing + 4 + i * (360f / 16) + (R() - .5f) * 10,
-                    LandRadius() * .92f + 4 + R() * 9, seaHeight + h * .12f, w, h, HorizonDrift * .4f, R(), .70f, .25f, false, .22f);
+                    LandRadius() * .92f + 4 + R() * 9, seaHeight + h * .12f + CliffFootLift, w, h, HorizonDrift * .4f, R(), .70f, .25f, false, .22f);
             }
             BuildWisps(mid + 186);
             var cam = Camera.main; if (cam) cam.farClipPlane = Mathf.Max(600, cam.farClipPlane);

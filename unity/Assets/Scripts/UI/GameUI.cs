@@ -51,6 +51,7 @@ namespace Lingmu.UI
         string openPanel, selectedItem;
         Spot spot;
         int joyTouch = -1;
+        static readonly int Lamplight = Shader.PropertyToID("_LingmuLamplight");
         bool joyMouse;
         UnityEngine.Rect lastSafe;
         Vector2Int lastScreen;
@@ -310,7 +311,9 @@ namespace Lingmu.UI
             else joyBase.anchoredPosition = joyRest;
             joyKnob.anchoredPosition = stick * JoyRadius; PlayerMover.Stick = stick;
             joyKnobGroup.alpha = active ? .92f : .55f;
-            joyBaseImg.color = new Color(1, 1, 1, active ? 1f : .62f);   // 12-08 (QL): the rim is in the sprite (UiKit.JoyDisc)
+            // 12-08 (QL): the rim is in the sprite (UiKit.JoyDisc). QM (GPT round 7: "the idle disc is conspicuously bright at
+            // 22:00"): idle it fades with the lamplight, .62 by day to .42 at night 建议
+            joyBaseImg.color = new Color(1, 1, 1, active ? 1f : Mathf.Lerp(.62f, .42f, Shader.GetGlobalFloat(Lamplight)));
         }
 
         void RenderMinimap()

@@ -163,7 +163,10 @@ Shader "Lingmu/Leaves"
                 half lum = dot(tex.rgb, half3(0.3, 0.59, 0.11));
                 // 12-08 (QK, GPT round 6 #3: "each clump has its own emphatic mint patch, little shared light across a tree"): the
                 // strokes keep the same mean but about 60% of the old value swing, so the crown-wide light leads 建议
-                half3 col = lerp(crown, crown * (0.80 + lum * 0.42), _TexMix);
+                // 12-08 (QM, GPT round 7 #2: "pale centres still repeat on individual clumps well into the shaded side"): on the
+                // shaded side the strokes keep 40% of their swing, so the shaded lobes share one connected midtone 建议
+                half swing = lerp(0.40h, 1.0h, smoothstep(0.30h, 0.80h, lit));
+                half3 col = lerp(crown, crown * (1.0h + (lum * 0.42h - 0.20h) * swing), _TexMix);
                 col *= lerp(half3(1, 1, 1), sun.color, 0.25);
                 col += SampleSH(n) * 0.07;   // 11-28 review: more sky light washed the crowns to a pale mint
                 col = MixFog(col, i.fog);

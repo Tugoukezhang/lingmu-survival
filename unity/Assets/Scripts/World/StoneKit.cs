@@ -152,9 +152,11 @@ namespace Lingmu.World
                 if (sh)
                 {
                     crystal = new Material(sh) { name = "Crystal faceted", enableInstancing = true };
-                    crystal.SetColor("_BaseColor", new Color(0.48f, 0.82f, 0.94f));
-                    crystal.SetColor("_ShadowColor", new Color(0.16f, 0.42f, 0.62f));
-                    crystal.SetColor("_EmissionColor", new Color(0.20f, 0.62f, 0.78f));
+                    // 12-08 (QM, Antigravity round 7 #3: "fluorescent cyan prisms jump out of the matte meadow like a sci-fi ore
+                    // node"): about a quarter less saturated, a soft sea-salt blue; still the coolest thing on the island 建议
+                    crystal.SetColor("_BaseColor", new Color(0.58f, 0.82f, 0.90f));
+                    crystal.SetColor("_ShadowColor", new Color(0.24f, 0.44f, 0.58f));
+                    crystal.SetColor("_EmissionColor", new Color(0.26f, 0.57f, 0.68f));
 
                     crystalRare = new Material(sh) { name = "CrystalRare faceted", enableInstancing = true };
                     crystalRare.SetColor("_BaseColor", new Color(0.70f, 0.52f, 0.98f));

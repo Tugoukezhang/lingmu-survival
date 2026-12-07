@@ -95,8 +95,20 @@ namespace Lingmu.UI
             };
         }
 
+        // 12-08 (QM, GPT round 7 #5: "the short boarding instruction leaves over half its bright plate empty; that blank paper
+        // outweighs the cue"): the plate hugs its line (icon 58 + text + 22), 240-506 wide; long lines still wrap at 506 建议
+        string goalFitted;
+        void FitGoalCard()
+        {
+            if (!goalCard || goalText.text == goalFitted) return;
+            goalFitted = goalText.text;
+            float line = string.IsNullOrEmpty(goalFitted) ? 0 : goalText.GetPreferredValues(goalFitted, 9999, 64).x;
+            goalCard.sizeDelta = new Vector2(Mathf.Clamp(line + 58 + 22, 240, 506), goalCard.sizeDelta.y);
+        }
+
         void UpdateGuide()
         {
+            FitGoalCard();
             var cam = Camera.main;
             bool show = openPanel == null && session.Battle == null && goalAt.HasValue && cam && session.player;
             if (show)

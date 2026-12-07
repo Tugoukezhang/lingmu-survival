@@ -164,9 +164,10 @@ namespace Lingmu.Game
                 {
                     if (!bark && t.TryGetComponent<MeshRenderer>(out var log)) bark = log.sharedMaterial;
                     // 12-08 (QL, Antigravity round 6 #3: "four thin straight sticks frame a flat brown board"): stout, half-sunk
-                    // logs, 1.45× as thick (15–20 cm), their axis lifted so they still rest on the turf 建议
-                    var s = t.localScale; float grow = .45f * s.x;
-                    t.localScale = new Vector3(s.x * 1.45f, s.y, s.z * 1.45f);
+                    // logs, their axis lifted so they still rest on the turf. QM (round 7: "a sleeve sticks out mid-rail" where
+                    // a thicker log met a thinner one): one diameter for all, 17 cm 建议
+                    var s = t.localScale; float grow = .17f - s.x;
+                    t.localScale = new Vector3(.17f, s.y, .17f);
                     t.position += Vector3.up * grow * .35f;
                 }
             }

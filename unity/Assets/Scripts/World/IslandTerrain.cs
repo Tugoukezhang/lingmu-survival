@@ -1453,16 +1453,9 @@ x * .21f + 31.7f, y * .21f + 8.3f));
                     StoneKit.CliffOutcrop(verts, uv, tri, b.p, b.outward, .94f * strength, .92f * strength, 1.13f * strength, -.18f);
                     // 12-07 night (Antigravity round 4: "a bent brown stick juts from the cliff left of the expedition dock"; the
                     // round before: "a dark spike under the dock"): the roots arc out over the rim and hang in the air (the
-                    // cliff tapers in below them), so against the cloud sea they read as broken sticks. Home keeps its three.
-                    if (home)
-                    {
-                        var root = Bank(west + 1.08f);
-                        StoneKit.CliffRoot(verts, uv, tri, root.p, root.outward, strength, 1);
-                        root = Bank(other - .91f);
-                        StoneKit.CliffRoot(verts, uv, tri, root.p, root.outward, .85f * strength, -1);
-                        root = Bank(west + 1.44f);
-                        StoneKit.CliffRoot(verts, uv, tri, root.p, root.outward, .63f, -1);
-                    }
+                    // cliff tapers in below them), so against the cloud sea they read as broken sticks.
+                    // 12-08 (QM): home's three went too. Both reviewers flagged "a dark spike / brown sliver" beside the home dock
+                    // in rounds 5-7; an A/B render with the dock hidden showed it was the root at the rim (StoneKit.CliffRoot).
                     CutDockLip(notch, notchNormal, strength);
                 }
                 float repeats = Mathf.Max(1, Mathf.RoundToInt(totalLen / 4.3f));
