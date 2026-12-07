@@ -134,8 +134,14 @@ namespace Lingmu.World
                     poolMaterial.SetFloat("_Mode", fire ? 2 : 1);
                     // 12-06: the glow lights the boards and grass under it (multiply-add) instead of painting them orange
                     poolMaterial.SetFloat("_SrcBlend", (float)BlendMode.DstColor); poolMaterial.SetFloat("_DstBlend", (float)BlendMode.One);
-                    // 12-07: night planks are dark (sRGB ~65), so .62 only nudged them (+5..18 red); the dock's pools light harder 建议
-                    if (surface == Surface.Dock) poolMaterial.SetFloat("_Gain", 1.05f);
+                    // 12-07: night planks are dark (sRGB ~65), so a multiply-add barely moved them (GPT round 5: "warmth reads on the
+                    // last paving stone, much less on the boards"). The dock's pools screen their glow instead (One, OneMinusSrcColor):
+                    // a light lifts dark wood the most and never blows out pale stone 建议
+                    if (surface == Surface.Dock)
+                    {
+                        poolMaterial.SetFloat("_SrcBlend", (float)BlendMode.One); poolMaterial.SetFloat("_DstBlend", (float)BlendMode.OneMinusSrcColor);
+                        poolMaterial.SetFloat("_Gain", .14f);
+                    }
                     if (Deck.size.z == 0 && !transform.GetComponentInParent<IslandTerrain>())
                     {
                         var terrain = FindAnyObjectByType<IslandTerrain>();

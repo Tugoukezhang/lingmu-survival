@@ -78,6 +78,7 @@ Shader "Lingmu/IslandTop"
                 half _BlendDepth;
                 half _Ambient;
             CBUFFER_END
+            half _LingmuLamplight;
         ENDHLSL
 
         Pass
@@ -232,9 +233,15 @@ Shader "Lingmu/IslandTop"
                 half ndl = dot(nWS, half3(sun.direction)) * 0.5h + 0.5h;
                 half shade = smoothstep(0.24h, 0.68h, ndl);
                 half shadow = smoothstep(0.22h, 0.76h, half(sun.shadowAttenuation));
-                half lit = shade * lerp(0.48h, 1.0h, shadow);   // 12-06 (质感大修 2, 星布谷地: shadows never go dark) cast shadows keep about half the light, 建议
+                // 12-06 (质感大修 2, 星布谷地: shadows never go dark) cast shadows kept about half the light. 12-08 (QI, both round-5
+                // reviews: "flat"): with the pale tint and the sky fill added after, a cast shadow came out only ~8% darker and no
+                // fence, tent or tree shadow showed on the lawn (a debug render showed them all there). Form shading stays as it
+                // was; a cast shadow now multiplies its own cool tone: lawn about (155,178,115) -> (128,149,108), never dark 建议
+                half lit = shade;
                 half deep = smoothstep(0.42h, 0.08h, ndl);
                 half3 tone = lerp(lerp(_ShadowTint.rgb, _DeepTint.rgb, deep * 0.55h), half3(1.03h, 1.00h, 0.96h), lit);
+                // moonlight casts faint shadows: as the lamps come on (dusk .36, night 1) the cast tone fades to ~40%
+                tone *= lerp(half3(0.58h, 0.63h, 0.88h), half3(1, 1, 1), max(shadow, 0.6h * _LingmuLamplight));
                 half3 sunCol = half3(sun.color) / max(1.0h, max(half(sun.color.r), max(half(sun.color.g), half(sun.color.b))) * 0.90h);
                 half3 col = albedo * tone * sunCol;
 

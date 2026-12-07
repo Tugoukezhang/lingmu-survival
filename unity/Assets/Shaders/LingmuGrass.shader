@@ -194,6 +194,9 @@ Shader "Lingmu/Grass"
                 half ndlSide = saturate(abs(dot(normalize(i.normalWS), sun.direction)) * 0.65 + 0.30);
                 half ndl = lerp(ndlUp, ndlSide, _SideShade);
                 half3 light = sun.color * ndl * sun.shadowAttenuation + SampleSH(up) * lerp(1.0, 0.78, _SideShade);
+                // 12-07 (QI): cast shadows on the lawn were only a darker copy of the lit green (hue 84 vs 82); lean them a
+                // little toward the sky's blue like the ground and cliff shadow tones 建议
+                light *= lerp(half3(0.93h, 0.99h, 1.09h), half3(1, 1, 1), sun.shadowAttenuation);
                 float tipT = _Cells > 1.5 ? frac(i.uv.y * 2) : i.uv.y;  // height inside its own picture
                 // lawn cards (11-28, low camera): the lower half of the blade strip is solid green, and above the ground it read
                 // as rows of flat-bottomed blocks. That half is buried (GrassField sinks each card by _Bury of its height), so

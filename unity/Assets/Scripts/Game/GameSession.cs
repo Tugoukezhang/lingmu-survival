@@ -413,7 +413,10 @@ namespace Lingmu.Game
         // 建议 · 晴 / 暮 / 夜。颜色为 sRGB；俯角、方位为 Unity 方向光的 X/Y 欧拉角。
         static readonly (int zenith, int horizon, int skyFill, int sideFill, int bounce, int sun,
             float intensity, float pitch, float yaw, float lamps)[] OutdoorKeys = {
-            (0x3987ce, 0xc7e2ea, 0xb5cee2, 0x99acaa, 0x656e54, 0xffefd2, 1.65f, 49, -32, 0),
+            // 12-07 (QI, GPT + Antigravity round 5): the day sun stood behind the default camera's right shoulder (-32), so cast
+            // shadows hid behind their objects and the scene read flat. From ESE (-62) shadows run visibly left across the
+            // turf; house fronts keep most light (half-Lambert). Dawn now swings through the east, as a sunrise should. 建议
+            (0x3987ce, 0xc7e2ea, 0xb5cee2, 0x99acaa, 0x656e54, 0xffefd2, 1.65f, 49, -62, 0),
             (0x596fa7, 0xedb58e, 0x96a4cc, 0x7b8eae, 0x53586e, 0xffb476, 1.25f, 18, 104, .36f),
             // 12-06 (质感大修 2, 星布谷地: 夜晚不压暗): night lifted about a third, kept blue so lamps and fires still glow warm
             (0x283a66, 0x566c94, 0x6378a4, 0x4b5f84, 0x34405e, 0xb6cbf6,  .30f, 37, 136, 1)

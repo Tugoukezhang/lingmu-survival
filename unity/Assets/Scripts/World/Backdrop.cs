@@ -154,6 +154,16 @@ namespace Lingmu.World
                 Add("windmill island", isles, 2, bearing + 52, mid + 122, seaHeight + 16,
                     44, 44, 0, 0, .93f, 0, true, .32f);
             }
+            // 12-07 (QI, GPT round 5 #3 + Antigravity #2: "a white sheet with a blue crease; a wall meeting a floor"): low cumulus
+            // tops sitting in the cloud sea between the island and the horizon, their feet melting into it (SeaFade), so the sea
+            // has rounded masses at middle distance. Low contrast, some haze, a slow drift; drawn after the islands so their
+            // random draws (and places) stay as they were 建议
+            for (int i = 0; i < 14; ++i)
+            {
+                float w = 22 + R() * 14, h = w * (.42f + R() * .1f);
+                Add("sea puff", cumulus, i % 4, bearing + 9 + i * (360f / 14) + (R() - .5f) * 14,
+                    LandRadius() + 20 + R() * 46, seaHeight + h * .22f, w, h, HorizonDrift * .6f, R(), .62f, .3f, false, .30f);
+            }
             BuildWisps(mid + 186);
             var cam = Camera.main; if (cam) cam.farClipPlane = Mathf.Max(600, cam.farClipPlane);
             oldSky = RenderSettings.skybox;

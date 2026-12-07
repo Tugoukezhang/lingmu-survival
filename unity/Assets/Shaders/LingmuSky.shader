@@ -39,7 +39,10 @@ Shader "Lingmu/Sky"
                 float3 d = normalize(i.dir);
                 float y = d.y;
                 float u = saturate(y);
-                half3 sky = lerp(_Horizon.rgb, _MidSky.rgb, smoothstep(0.0, 0.26, u));
+                // 12-07 (QI, "the whole picture is grey", Antigravity two rounds): the play camera only sees the lowest ~8 degrees
+                // of sky, where the old 0.26 ramp was still 80% pale horizon: (195,209,211), saturation .08 after the neutral
+                // tonemap. Reach the azure sooner; the horizon line itself (the cloud-sea seam, the fog colour) is unchanged. 建议
+                half3 sky = lerp(_Horizon.rgb, _MidSky.rgb, smoothstep(0.0, 0.15, u));
                 sky = lerp(sky, _Zenith.rgb, pow(saturate((u - 0.14) / 0.86), 0.72));
                 sky = lerp(sky, _Warm.rgb, exp(-abs(y) * 16.0) * 0.34);
                 sky = lerp(sky, _Below.rgb, smoothstep(0.015, -0.055, y));

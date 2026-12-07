@@ -173,14 +173,16 @@ Shader "Lingmu/Outdoor Surface"
                     // fill took over.
                     Light sun = GetMainLight(input.shadowCoord, i.ws, input.shadowMask);
                     half ndl = dot(n, half3(sun.direction)) * .5h + .5h;
-                    half lit = smoothstep(.24h, .68h, ndl) * lerp(.48h, 1.0h, smoothstep(.22h, .76h, half(sun.shadowAttenuation)));   // 12-06 (质感大修 2, 星布谷地: shadows never go dark) cast shadows keep about half the light, 建议
+                    half lit = smoothstep(.24h, .68h, ndl);
+                    half castLit = smoothstep(.22h, .76h, half(sun.shadowAttenuation));   // 12-06 kept half the light in cast shadows; 12-08 (QI) the island top's cool cast tone, so shadows read on paths and planks too 建议
                     half deep = smoothstep(.42h, .08h, ndl);
                     half3 tone = lerp(lerp(half3(.83h, .86h, .98h), half3(.74h, .77h, .92h), deep * .55h), half3(1.03h, 1.0h, .96h), lit);
+                    tone *= lerp(half3(.58h, .63h, .88h), half3(1, 1, 1), max(castLit, .6h * _LingmuLamplight));   // faint moon shadows
                     half3 sunCol = half3(sun.color) / max(1.0h, max(half(sun.color.r), max(half(sun.color.g), half(sun.color.b))) * .9h);
                     rgb = s.albedo * (tone * sunCol + input.bakedGI * .36h) + s.emission;
                     // wet stone keeps a soft sun sheen, as the PBR smoothness gave it
                     half wetSheen = _LingmuWetness * smoothstep(.12h, .84h, n.y);
-                    rgb += sunCol * pow(saturate(dot(n, SafeNormalize(input.viewDirectionWS + half3(sun.direction)))), 48) * .3h * wetSheen * lit;   // 建议
+                    rgb += sunCol * pow(saturate(dot(n, SafeNormalize(input.viewDirectionWS + half3(sun.direction)))), 48) * .3h * wetSheen * lit * castLit;   // 建议
                     #if defined(_ADDITIONAL_LIGHTS_VERTEX)
                         rgb += s.albedo * input.vertexLighting;
                     #endif
