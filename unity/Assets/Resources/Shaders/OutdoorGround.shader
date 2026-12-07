@@ -4,11 +4,15 @@ Shader "Lingmu/Outdoor Ground"
     {
         _Mode("Path / lantern / fire", Float) = 0
         _SplatMap("Island path mask", 2D) = "black" {}
+        // 12-06 (GPT review "two yellow dabs draw attention to the dock"): lantern and coal glows light the ground under
+        // them (DstColor One: the surface gets brighter and warmer) instead of laying orange paint over it
+        [HideInInspector] _SrcBlend("Src blend", Float) = 5
+        [HideInInspector] _DstBlend("Dst blend", Float) = 10
     }
     SubShader
     {
         Tags { "RenderPipeline"="UniversalPipeline" "Queue"="Transparent-5" "RenderType"="Transparent" }
-        Blend SrcAlpha OneMinusSrcAlpha
+        Blend [_SrcBlend] [_DstBlend]
         ZWrite Off
         Offset -1, -1
         Pass
@@ -46,9 +50,11 @@ Shader "Lingmu/Outdoor Ground"
                 {
                     float2 p = i.uv * 2 - 1;
                     half falloff = 1 - smoothstep(.04h,1.0h,dot(p,p));
-                    color = half3(1.34,.64,.18);
-                    alpha = falloff * falloff * (_Mode < 1.5h ? .37h * _LingmuLamplight :
-                        (.17h + .22h * _LingmuLamplight) * (.94h + .06h*sin(_Time.y*5.6h)));
+                    half k = falloff * falloff * (_Mode < 1.5h ? .62h * _LingmuLamplight :
+                        (.24h + .30h * _LingmuLamplight) * (.94h + .06h*sin(_Time.y*5.6h)));
+                    // light, not paint: added on top of the surface's own colour (blend DstColor One), faded by the fog
+                    color = half3(1.45h, .80h, .30h) * k * ComputeFogIntensity(i.fog);
+                    return half4(color, 1);
                 }
                 return half4(MixFog(color,i.fog),alpha);
             }

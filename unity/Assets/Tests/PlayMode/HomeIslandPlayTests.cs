@@ -892,6 +892,41 @@ public class HomeIslandPlayTests
         }
     }
 
+    // 12-06 (GPT review "even idle looks airborne": the boots hung above their own shadow): the lowest point of the posed
+    // body of the hero and of the companion is on the ground the shadow lies on
+    [UnityTest] public IEnumerator 主角和伙伴站着时脚底贴地()
+    {
+        var st = SaveRules.NewGameState(starter: "fox"); st.clock = 10 * 60;
+        GameSession.UseState(st);
+        yield return Load("HomeIsland");
+        var L = ((HomeArea)GameSession.I.Area).Layout;
+        Stand(HomeIslandLayout.TileToWorld(L.CottageRect.x + L.CottageRect.w / 2f + 2.5f, L.CottageRect.y + L.CottageRect.h + 4f));
+        // batch mode draws no frame, so culled animators would leave the bind pose: let them play the idle
+        var animators = Object.FindObjectsByType<Animator>(FindObjectsSortMode.None);
+        foreach (var a in animators) a.cullingMode = AnimatorCullingMode.AlwaysAnimate;
+        yield return new WaitForSeconds(1.5f);
+        var island = Object.FindAnyObjectByType<IslandTerrain>();
+        float Gap(Transform root, out string what)
+        {
+            var smr = root.GetComponentsInChildren<SkinnedMeshRenderer>().Where(r => r.enabled && r.name != "far").OrderByDescending(r => r.sharedMesh ? r.sharedMesh.vertexCount : 0).First();
+            var baked = new Mesh(); smr.BakeMesh(baked, true);   // scaled already: place it without the scale again
+            var m = Matrix4x4.TRS(smr.transform.position, smr.transform.rotation, Vector3.one); var ws = baked.vertices.Select(v => m.MultiplyPoint3x4(v)).ToArray();
+            Object.Destroy(baked);
+            float low = ws.Min(v => v.y);
+            var foot = ws.Where(v => v.y < low + .03f).Aggregate(Vector3.zero, (a, v) => a + v) / ws.Count(v => v.y < low + .03f);
+            float ground = island.FootHeightAt(foot.x, -foot.z);
+            what = $"{root.name}: sole {low:F3} ground {ground:F3} root {root.position.y:F3} scale {smr.transform.lossyScale.x:F3} model {smr.transform.position.y:F3}";
+            Debug.Log("[Lingmu] feet " + what);
+            return low - ground;
+        }
+        var hero = GameSession.I.player;
+        float hg = Gap(hero, out var h);
+        var pet = Object.FindObjectsByType<CompanionActor>(FindObjectsSortMode.None).FirstOrDefault();
+        string pp = "none"; float pg = pet ? Gap(pet.transform, out pp) : 0;
+        Assert.That(hg, Is.InRange(-.04f, .035f), "主角鞋底贴地 " + h);
+        Assert.That(pg, Is.InRange(-.04f, .035f), "伙伴脚掌贴地 " + pp);
+    }
+
     [UnityTest] public IEnumerator 画面()
     {
         var st = SaveRules.NewGameState(starter: "fox"); st.clock = 10 * 60;
@@ -1721,6 +1756,10 @@ public class HomeIslandPlayTests
         var words = granny.transform.Find("mood/text");
         Assert.IsTrue(words && words.gameObject.activeInHierarchy, "走近时头顶有问候");
         Assert.AreEqual(TownLines.Greeting(st, "granny"), words.GetComponent<TMPro.TextMeshPro>().text);
+        // 12-07: a spoken greeting is dark type on a matte balloon
+        var balloon = words.Find("balloon");
+        Assert.IsTrue(balloon && balloon.gameObject.activeInHierarchy, "问候有气泡底");
+        yield return new WaitForSeconds(.25f); Shot("town_greeting");
         Assert.AreEqual(0, Town.FriendOf(st, "granny"), "路过招呼不会代替正式聊天");
         Assert.AreEqual("granny", s.CurrentSpot()?.key);
         yield return null; Click("互动"); yield return null;

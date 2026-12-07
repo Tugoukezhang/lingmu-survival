@@ -258,10 +258,11 @@ namespace Lingmu.Game
             anchor.Wild = pet;
         }
         TextMeshPro text, mark;
+        SpriteRenderer balloon;
         Transform bar, barFill;
         Renderer fill;
         string mood;
-        float shownAt, markY;
+        float shownAt, markY, markSize;
         static Material flat;
         public static WorldTag Bubble(Transform parent, float height)
         {
@@ -293,7 +294,7 @@ namespace Lingmu.Game
         }
         void MakeMark(float y, float size)
         {
-            markY = y; mark = MakeText(transform, "", size, Color.white, Vector3.up * y);
+            markY = y; markSize = size; mark = MakeText(transform, "", size, Color.white, Vector3.up * y);
             mark.fontStyle = FontStyles.Bold; mark.outlineWidth = .22f; mark.outlineColor = new Color(.37f, .24f, .28f);
             mark.gameObject.SetActive(false);
         }
@@ -320,7 +321,27 @@ namespace Lingmu.Game
         {
             if (s == mood) return;
             mood = s; mark.gameObject.SetActive(s != null);
-            if (s != null) { mark.text = s; mark.color = color; shownAt = Time.time; }
+            if (s == null) return;
+            mark.text = s; shownAt = Time.time;
+            // 12-07 (GPT review "Granny's pale sentence disappears against grass and cream trim"): a spoken sentence is dark
+            // type on a small matte cream balloon; the short marks (!, ?, zZ, notes) keep their bright outlined look
+            bool sentence = s.Length > 2;
+            if (sentence && !balloon)
+            {
+                balloon = new GameObject("balloon").AddComponent<SpriteRenderer>(); balloon.transform.SetParent(mark.transform, false);
+                balloon.sprite = UI.UiKit.Capsule; balloon.drawMode = SpriteDrawMode.Sliced;
+                balloon.color = new Color(.99f, .96f, .89f, .97f);
+                balloon.transform.localPosition = new Vector3(0, .005f, .006f); balloon.sortingOrder = -1;
+            }
+            if (balloon) balloon.gameObject.SetActive(sentence);
+            mark.fontSize = sentence ? 2.1f : markSize;
+            mark.color = sentence ? new Color(.33f, .23f, .17f) : color;
+            mark.outlineWidth = sentence ? 0 : .22f;
+            if (sentence)
+            {
+                var size = mark.GetPreferredValues(s);
+                balloon.size = new Vector2(size.x + .26f, Mathf.Max(size.y, .2f) + .14f);   // 建议 padding
+            }
         }
         void LateUpdate()
         {

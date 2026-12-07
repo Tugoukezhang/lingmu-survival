@@ -68,8 +68,10 @@ namespace Lingmu.World
             grass.SetFloat("_TipMix", .22f);   // 建议
             if (lawnMat) lawnMat.SetFloat("_TipMix", .07f);   // 建议: GPT review "yellow-green ticks"
             // Water-edge reeds stay muted olive-sage with wet root shade and never mix bright pond-sand ground colour
-            var reedMat = InstanceMaterial("Grass");
-            if (reedMat)
+            // 12-07: the pond beds have their own painted sheet (Materials/Reed: reeds, cattails, iris, rush); the tinted grass
+            // sheet is only the fallback
+            var reedMat = InstanceMaterial("Reed");
+            if (!reedMat && (reedMat = InstanceMaterial("Grass")))
             {
                 reedMat.name = "Reed";
                 // 12-06 建议 (GPT review "dark conical reeds"): a lighter sage, less root shade, so the beds read as soft
@@ -77,6 +79,9 @@ namespace Lingmu.World
                 reedMat.SetColor("_Color", new Color(0.63f, 0.75f, 0.49f));
                 reedMat.SetFloat("_RootShade", 0.48f);
                 reedMat.SetFloat("_Vary", 0.52f);
+            }
+            if (reedMat)
+            {
                 reedMat.SetFloat("_SideShade", 0.48f);
                 reedMat.SetFloat("_Gust", 0.08f);
                 reedMat.SetFloat("_GustSheen", 0.06f);
@@ -241,7 +246,8 @@ namespace Lingmu.World
                             // 12-06 (GPT review "the pond looks fenced in"): reeds grow in a few beds with open bank between
                             // them (the same random draws as before, so nothing else on the island moves)
                             float bed = Mathf.PerlinNoise(x * .62f + 13.7f, y * .62f + 5.3f);
-                            if (bed > .46f) AddBlade(reeds, x, y, h * (.85f + .5f * (bed - .46f)), w * 1.35f, yaw, lean);
+                            // 12-07 建议: wider cards for the square reed pictures (cattails and iris read as plants, not slivers)
+                            if (bed > .46f) AddBlade(reeds, x, y, h * (.85f + .5f * (bed - .46f)), w * 1.8f, yaw, lean);
                         }
                 }
 

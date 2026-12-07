@@ -81,9 +81,20 @@ namespace Lingmu.Game
             Add("mail", "看信", "信箱 · 看信和明天的天气", mailX, mailY);
             var mailbox = PropFx.Child(transform, "mailbox", Vector3.zero);
             mailbox.position = HomeIslandLayout.TileToWorld(mailX, mailY);
-            PropFx.Piece(mailbox, "post", Vector3.up * .31f, new Vector3(.12f, .62f, .12f), new Color(.49f, .31f, .18f));
-            PropFx.Piece(mailbox, "box", Vector3.up * .72f, new Vector3(.49f, .32f, .38f), new Color(.77f, .47f, .27f));
-            PropFx.Piece(mailbox, "letter slot", new Vector3(0, .76f, -.194f), new Vector3(.32f, .035f, .014f), new Color(.31f, .19f, .13f));
+            // 12-06 (GPT review "the cottage mailbox is a sharp brown brick"): a round-topped country mailbox, cream with a
+            // red flag, on a round post with a little bracket (建议 sizes and colours)
+            var wood = new Color(.49f, .31f, .18f); var cream = new Color(.93f, .86f, .70f); var lid = new Color(.84f, .74f, .56f);
+            PropFx.Piece(mailbox, "post", Vector3.up * .30f, new Vector3(.11f, .30f, .11f), wood, PrimitiveType.Cylinder);
+            PropFx.Piece(mailbox, "bracket", Vector3.up * .575f, new Vector3(.24f, .035f, .30f), wood * .85f);
+            PropFx.Piece(mailbox, "box", Vector3.up * .67f, new Vector3(.32f, .19f, .44f), cream);
+            PropFx.Piece(mailbox, "round top", Vector3.up * .765f, new Vector3(.32f, .22f, .32f), cream, PrimitiveType.Cylinder)
+                .transform.localRotation = Quaternion.Euler(90, 0, 0);
+            PropFx.Piece(mailbox, "door", new Vector3(0, .67f, -.224f), new Vector3(.30f, .17f, .012f), lid);
+            PropFx.Piece(mailbox, "door top", new Vector3(0, .765f, -.224f), new Vector3(.30f, .006f, .30f), lid, PrimitiveType.Cylinder)
+                .transform.localRotation = Quaternion.Euler(90, 0, 0);
+            PropFx.Piece(mailbox, "knob", new Vector3(0, .80f, -.236f), Vector3.one * .035f, new Color(.80f, .62f, .30f), PrimitiveType.Sphere);
+            PropFx.Piece(mailbox, "flag arm", new Vector3(.175f, .74f, .06f), new Vector3(.02f, .17f, .02f), new Color(.30f, .22f, .18f));
+            PropFx.Piece(mailbox, "flag", new Vector3(.18f, .80f, .11f), new Vector3(.012f, .075f, .11f), new Color(.86f, .32f, .25f));
             SolidBody.Add(mailbox.gameObject, .22f);
             DressFarmCorners();
             CloseCottageWalls();

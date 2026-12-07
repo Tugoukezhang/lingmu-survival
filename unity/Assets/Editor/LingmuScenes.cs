@@ -299,21 +299,55 @@ public static class LingmuScenes
         void Bench(string label, float x, float y, float yaw, int lampSide)
         {
             var g = Plot(label, x, y, yaw);
+            // 12-06 (GPT review): front legs pegged through the arm tips and a turned lantern echo Granny's handmade shopfront.
+            float rake = Mathf.Tan(10 * Mathf.Deg2Rad);
             for (int s = -1; s <= 1; s += 2)
             {
-                g.Put(cube, slate, new(s * .53f, .21f, 0), new(.19f, .42f, .43f));
-                g.Put(cube, bark, new(s * .53f, .61f, .18f), new(.09f, .46f, .09f));
+                float side = s * .76f;
+                g.Put(cylinder, bark, new(side, .346f, -.20f), new(.07f, .347f, .07f), new(4, 0, 0));
+                g.Put(cylinder, bark, new(side, .21f, .175f), new(.07f, .213f, .07f), new(-4, 0, 0));
+                g.Put(cylinder, bark, new(side, .67f, .16f + .25f * rake), new(.07f, .256f, .07f), new(10, 0, 0));
+                g.Put(cylinder, bark, new(side, .383f, 0), new(.05f, .21f, .05f), new(90, 0, 0));
+                g.Put(cube, wood, new(side, .64f, .015f), new(.07f, .05f, .46f));
             }
-            for (int i = -1; i <= 1; i++) g.Put(cube, wood, new(0, .44f, i * .15f), new(1.60f, .095f, .13f));
-            g.Put(cube, wood, new(0, .78f, .19f), new(1.62f, .21f, .08f), new(-8, 0, 0));
+            for (int i = 0; i < 4; i++)
+            {
+                float z = (i - 1.5f) * .12f, top = .44f + (i == 0 || i == 3 ? .012f : 0);
+                g.Put(cube, wood, new(0, top - .0225f, z), new(1.56f, .045f, .10f));
+                g.Put(cylinder, wood, new(0, top - .033f, z - .035f), new(.044f, .778f, .044f), new(0, 0, 90));
+            }
+            for (int i = 0; i < 2; i++)
+            {
+                float h = .62f + i * .18f;
+                g.Put(cube, wood, new(0, h, .12f + (h - .42f) * rake), new(1.56f, .11f, .04f), new(10, 0, 0));
+            }
+            g.Put(cube, wood, new(0, .945f, .16f + .525f * rake), new(1.62f, .06f, .06f), new(10, 0, 0));
             float lx = lampSide * 1.18f;
-            g.Put(cube, slate, new(lx, .12f, .05f), new(.28f, .24f, .28f));
-            g.Put(cube, bark, new(lx, .83f, .05f), new(.11f, 1.46f, .11f));
-            g.Put(cube, brass, new(lx, 1.56f, .05f), new(.32f, .08f, .32f));
-            g.Put(cube, lampGlass, new(lx, 1.73f, .05f), new(.24f, .28f, .24f));
+            g.Put(cylinder, slate, new(lx, .05f, .05f), new(.30f, .05f, .30f));
+            g.Put(pebble, moss, new(lx + lampSide * .16f, .036f, -.02f), new(.20f, .08f, .16f), new(0, lampSide * 24, 0));
+            g.Put(cylinder, bark, new(lx, .50f, .05f), new(.11f, .40f, .11f));
+            g.Put(cylinder, bark, new(lx, 1.20f, .05f), new(.084f, .30f, .084f));
+            g.Put(cylinder, brass, new(lx, 1.52f, .05f), new(.15f, .02f, .15f));
+            g.Put(cylinder, lampGlass, new(lx, 1.66f, .05f), new(.20f, .12f, .20f));
             for (int sx = -1; sx <= 1; sx += 2) for (int sz = -1; sz <= 1; sz += 2)
-                g.Put(cube, brass, new(lx + sx * .121f, 1.73f, .05f + sz * .121f), new(.027f, .29f, .027f));
-            g.Put(pebble, moss, new(lx, 1.92f, .05f), new(.46f, .18f, .46f));
+                g.Put(cylinder, brass, new(lx + sx * .07f, 1.665f, .05f + sz * .07f), new(.024f, .125f, .024f));
+            g.Put(cylinder, brass, new(lx, 1.80f, .05f), new(.32f, .015f, .32f));
+            g.Put(cylinder, brass, new(lx, 1.84f, .05f), new(.20f, .025f, .20f));
+
+            const int slices = 7;
+            var unit = new Vector3[2 + 3 * slices]; var faces = new System.Collections.Generic.List<int>(18 * slices);
+            unit[0] = Vector3.up; unit[1] = Vector3.down;
+            for (int i = 0; i < slices; i++)
+            {
+                float a = i * (2 * Mathf.PI / slices);
+                Vector3 rim = new(Mathf.Cos(a), 0, Mathf.Sin(a));
+                int k = 2 + 3 * i, n = 2 + 3 * ((i + 1) % slices);
+                unit[k] = (rim + Vector3.up).normalized; unit[k + 1] = rim; unit[k + 2] = (rim + Vector3.down).normalized;
+                faces.AddRange(new[] { 0, n, k, k, n, k + 1, n, n + 1, k + 1,
+                    k + 1, n + 1, k + 2, n + 1, n + 2, k + 2, 1, k + 2, n + 2 });
+            }
+            var sphere = new Mesh { name = "Lantern finial", vertices = unit, normals = unit, uv = new Vector2[unit.Length], triangles = faces.ToArray() };   // uv: merges with the textured brass parts
+            g.Put(sphere, brass, new(lx, 1.89f, .05f), new(.03f, .03f, .03f));
             float tub = -lampSide * 1.16f;
             g.Put(cylinder, clay, new(tub, .19f, 0), new(.55f, .20f, .55f));
             g.Put(cylinder, wood, new(tub, .34f, 0), new(.59f, .042f, .59f));

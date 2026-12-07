@@ -34,12 +34,13 @@ namespace Lingmu.World
             g.transform.localScale = e.model.transform.localScale * (size / Mathf.Max(now, 1e-4f));
             b = Bounds(g);
             float sink = key == "tree" ? -0.052f * size : 0f;   // sink the round tree's Tripo root disc just below the turf
-            g.transform.position += new Vector3(at.x - b.center.x, at.y - b.min.y + sink, at.z - b.center.z);
+            bool character = key.StartsWith("pet_") || key.StartsWith("npc_") || key is "boss_guardian" or "hero" or "player";
+            float bottom = e.animator && character ? Lowest(g, b.min.y) : b.min.y;
+            g.transform.position += new Vector3(at.x - b.center.x, at.y - bottom + sink, at.z - b.center.z);
             if (e.animator) { var an = g.GetComponentInChildren<Animator>(); if (an) { an.runtimeAnimatorController = e.animator; an.applyRootMotion = false; } }
             if (e.lod1) AddFarMesh(g, e.lod1, e.lod1Material);   // before the toon materials, so the far mesh gets the same copies
             Foliage.Apply(g, Foliage.KindOf(key));   // trees and bushes sway in the wind
             if (key.StartsWith("pet_") && e.animator) SpringBones.Add(g);   // ears, tails and fur swing after the body (Tripo rigs)
-            bool character = key.StartsWith("pet_") || key.StartsWith("npc_") || key is "boss_guardian" or "hero" or "player";
             if (character) Toon.Apply(g, key);
             if (character) Fur.Apply(g, key);   // 12-06: fur shells on the furry pets and the boss, before blinking copies the materials
             if (blink && e.eyesClosed) Blink.Add(g, e.eyesClosed);   // after the toon materials: blinking swaps copies of them
@@ -67,6 +68,23 @@ namespace Lingmu.World
             var lod = g.AddComponent<LODGroup>();
             lod.SetLODs(new[] { new LOD(FarSwitch, new Renderer[] { near }), new LOD(0, new Renderer[] { r }) });
             lod.RecalculateBounds();
+        }
+
+        // 12-07 (GPT review "the hero floats ~10 cm above his shadow"; the feet test measured 0.107 m): a skinned model's
+        // renderer bounds reach below its soles, so a character stood on them hung in the air. Characters stand on their
+        // lowest skinned vertex in the pose they are made in instead (BakeMesh with scale: placed without the scale again).
+        static float Lowest(GameObject g, float fallback)
+        {
+            float low = float.MaxValue; var baked = new Mesh();
+            foreach (var s in g.GetComponentsInChildren<SkinnedMeshRenderer>())
+            {
+                if (!s.sharedMesh || s.name == "far") continue;
+                s.BakeMesh(baked, true);
+                var m = Matrix4x4.TRS(s.transform.position, s.transform.rotation, Vector3.one);
+                foreach (var v in baked.vertices) low = Mathf.Min(low, m.MultiplyPoint3x4(v).y);
+            }
+            if (Application.isPlaying) Destroy(baked); else DestroyImmediate(baked);
+            return low < float.MaxValue ? low : fallback;
         }
 
         // renderer bounds (cheap; good enough for fitting at runtime)

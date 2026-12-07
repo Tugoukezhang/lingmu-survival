@@ -534,8 +534,15 @@ namespace Lingmu.World
             {
                 if (!rockViews[i].t || (rockSquish[i] == 0 && rockVel[i] == 0)) continue;
                 float w = 2 * Mathf.PI * 5.5f;   // 建议: stone is stiffer than a pet
-                rockVel[i] += (-w * w * rockSquish[i] - 2 * .18f * w * rockVel[i]) * dt;
-                rockSquish[i] += rockVel[i] * dt;
+                // 12-07: one step per frame went unstable once a frame took longer than ~1/21 s (w·dt past ~1.7): the rocks'
+                // scale grew to millions ("Invalid worldAABB" in the suites). Small sub-steps like Wobble, and a clamp.
+                int n = Mathf.CeilToInt(w * dt / .25f); float h = dt / Mathf.Max(n, 1);
+                for (int k = 0; k < n; k++)
+                {
+                    rockVel[i] += (-w * w * rockSquish[i] - 2 * .18f * w * rockVel[i]) * h;
+                    rockSquish[i] += rockVel[i] * h;
+                }
+                rockSquish[i] = Mathf.Clamp(rockSquish[i], -.35f, .35f);
                 if (Mathf.Abs(rockSquish[i]) < 1e-4f && Mathf.Abs(rockVel[i]) < 1e-3f) rockSquish[i] = rockVel[i] = 0;
                 float q = rockSquish[i];
                 rockViews[i].t.localScale = Vector3.Scale(rockViews[i].scale, new Vector3(1 + q * .5f, 1 - q, 1 + q * .5f));

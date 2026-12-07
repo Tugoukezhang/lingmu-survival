@@ -181,6 +181,10 @@ public static class SceneKit
             lawn.SetFloat("_Billboard", 1); lawn.SetFloat("_Bury", 0.5f); lawn.SetFloat("_Strip", 0.26f); lawn.SetFloat("_Gust", 0.07f); lawn.SetFloat("_GustSheen", 0.22f);
             lawn.SetColor("_Color", new Color(0.9f, 0.94f, 0.84f));
             lawn.SetFloat("_RootFray", 0.24f);   // 12-06 建议: no straight-bottomed bands where the cards meet the ground
+            // 12-07 (GPT review "dark conical reeds, the pond looks fenced in"): the pond beds get their own painted sheet -
+            // reeds, cattails, a flag iris and a rush (Antigravity wrote the prompt, gpt-image painted it); 建议 values
+            var reed = Grass("Reed", "Assets/Art/Ground/reeds.png", 0.45f, 0.5f, 0.07f, 2, 0.45f);
+            reed.SetColor("_Color", new Color(0.95f, 0.97f, 0.9f));
             Grass("FlowerDaisy", "Assets/Art/Ground/flower_daisy.png", 0.5f, 1f, 0.03f, 1, 0.3f);
             Grass("FlowerYellow", "Assets/Art/Ground/flower_yellow.png", 0.5f, 1f, 0.03f, 1, 0.3f);
             Grass("FlowerBlue", "Assets/Art/Ground/flower_blue.png", 0.5f, 1f, 0.03f, 1, 0.3f);

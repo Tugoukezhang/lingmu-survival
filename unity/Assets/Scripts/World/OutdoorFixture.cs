@@ -112,6 +112,8 @@ namespace Lingmu.World
                     bool fire = surface == Surface.Fire;
                     poolMaterial = new Material(shader) { name = fire ? "coal bed glow" : "lantern glow" };
                     poolMaterial.SetFloat("_Mode", fire ? 2 : 1);
+                    // 12-06: the glow lights the boards and grass under it (multiply-add) instead of painting them orange
+                    poolMaterial.SetFloat("_SrcBlend", (float)BlendMode.DstColor); poolMaterial.SetFloat("_DstBlend", (float)BlendMode.One);
                     if (Deck.size.z == 0 && !transform.GetComponentInParent<IslandTerrain>())
                     {
                         var terrain = FindAnyObjectByType<IslandTerrain>();

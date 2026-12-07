@@ -34,6 +34,11 @@ Shader "Lingmu/IslandCliff"
         _ShadowTint ("Shadow Tone (Cool Sky)", Color) = (0.70, 0.72, 0.85, 1)
         _DeepTint ("Fold Tone", Color) = (0.56, 0.58, 0.74, 1)
         _Ambient ("Sky Ambient Fill", Range(0, 1)) = 0.22
+        // 12-06 (GPT review "cut-foam island edges: a thin green lid stops against bare tan facets"): under the turf a strip
+        // of dark earth, and the shade the overhanging sod throws on the wall below it
+        _LipSoil ("Earth strip under the turf (m)", Float) = 0.16
+        _LipShade ("Shade under the turf", Range(0, 1)) = 0.34
+        _LipShadeDrop ("Shade reaches down (m)", Float) = 0.9
     }
 
     SubShader
@@ -68,6 +73,9 @@ Shader "Lingmu/IslandCliff"
                 half _MacroTint;
                 half _CoastalCooling;
                 half _Ambient;
+                float _LipSoil;
+                half _LipShade;
+                float _LipShadeDrop;
             CBUFFER_END
         ENDHLSL
 
@@ -173,6 +181,13 @@ Shader "Lingmu/IslandCliff"
                 half root = step(half(i.uv.y), -0.1h);
                 half vergeMask = vergeCol.a * saturate(half((_VergeHeight - i.uv.y - vergeWave) * 5.0f));
                 half3 bark = lerp(half3(.115h,.064h,.038h), half3(.31h,.185h,.09h), saturate(half(i.uv.x)));
+                // earth and shade under the turf lip (metres below the verge's ragged bottom edge)
+                half below = half(i.uv.y + vergeWave - _VergeHeight) + (macro - 0.5h) * 0.08h;
+                half underLip = step(0.0h, below);
+                half soil = underLip * (1.0h - smoothstep(half(_LipSoil) * 0.55h, half(_LipSoil) * (0.8h + 0.6h * macro), below));
+                half lipAO = underLip * (1.0h - smoothstep(0.0h, half(_LipShadeDrop), below));
+                stoneRGB = lerp(stoneRGB, half3(0.40h, 0.29h, 0.20h) * (0.9h + 0.2h * macro), soil * 0.85h);
+                stoneRGB *= lerp(half3(1, 1, 1), half3(0.80h, 0.82h, 0.92h), lipAO * _LipShade * 1.6h) * (1.0h - lipAO * _LipShade * 0.45h);
                 half3 albedo = lerp(lerp(stoneRGB, vergeCol.rgb, vergeMask), bark, root) * _BaseColor.rgb;
 
                 half3 nTS = normalize(lerp(lerp(rockN, baseN, rockToBase), half3(0.0h, 0.0h, 1.0h), vergeMask * (1.0h - _VergeBump)));
