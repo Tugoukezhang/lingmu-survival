@@ -164,6 +164,15 @@ namespace Lingmu.World
                 Add("sea puff", cumulus, i % 4, bearing + 9 + i * (360f / 14) + (R() - .5f) * 14,
                     LandRadius() + 20 + R() * 46, seaHeight + h * .22f, w, h, HorizonDrift * .6f, R(), .62f, .3f, false, .30f);
             }
+            // 12-08 (QK, GPT + Antigravity round 6: "beside the hull and under the cliff the sea is still a blank sheet; the island's
+            // foot plunges straight into a plane"): a ring of low, broad puffs a few metres off the cliff foot. Their tops stay
+            // 3-6 m under the turf and their feet melt into the sea, so the rock sinks into cloud rather than a floor 建议
+            for (int i = 0; i < 16; ++i)
+            {
+                float w = 13 + R() * 8, h = w * (.40f + R() * .08f);
+                Add("cliff-foot puff", cumulus, i % 4, bearing + 4 + i * (360f / 16) + (R() - .5f) * 10,
+                    LandRadius() * .92f + 4 + R() * 9, seaHeight + h * .12f, w, h, HorizonDrift * .4f, R(), .70f, .25f, false, .22f);
+            }
             BuildWisps(mid + 186);
             var cam = Camera.main; if (cam) cam.farClipPlane = Mathf.Max(600, cam.farClipPlane);
             oldSky = RenderSettings.skybox;

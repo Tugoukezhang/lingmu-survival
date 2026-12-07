@@ -242,6 +242,10 @@ namespace Lingmu.UI
         {
             hint.text = text;
             hint.transform.parent.gameObject.SetActive(!string.IsNullOrEmpty(text));
+            // 12-08 (QK, GPT + Antigravity round 6: "a passive 顺风 ×1.3 fills a half-width cream panel, heavier than the pets"):
+            // the strip fits its words; a short hit note is a small capsule, long instructions still wrap at 900 建议
+            if (!string.IsNullOrEmpty(text) && hint.transform.parent is RectTransform box)
+                box.sizeDelta = new Vector2(Mathf.Clamp(hint.GetPreferredValues(text).x + 64, 240, 900), box.sizeDelta.y);
         }
 
         // ---------- start and end ----------

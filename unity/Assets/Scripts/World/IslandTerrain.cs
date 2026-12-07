@@ -236,6 +236,9 @@ namespace Lingmu.World
             if (S.water != null && wt)
             {
                 waterMat = new Material(wt) { name = "Water", hideFlags = HideFlags.DontSave };
+                // 12-08 (QK, GPT round 6 #7: "tight parallel silver ripples run almost bank to bank: brushed metal against the matte
+                // meadow"): the pond's ripples twice as long, a little weaker, and a softer sun glint 建议
+                waterMat.SetFloat("_RippleScale", .16f); waterMat.SetFloat("_RippleStrength", .38f); waterMat.SetFloat("_Glint", 1.5f);
                 water = WaterMesh(); Show("Water", water, waterMat);
             }
             else
@@ -652,18 +655,27 @@ namespace Lingmu.World
                 float h1 = Hash(index, 71, S.seed), h2 = Hash(index, 13, S.seed);
                 var cell = new Vector2((int)(h1 * 4) % 2 * .5f + .25f, (int)(h1 * 4) / 2 * .5f + .25f);
                 float turn = h2 * Tau, cs = Mathf.Cos(turn), sn = Mathf.Sin(turn), k = .25f * .64f / Mathf.Max(s.reach, .05f);
+                // 12-08 (QK, GPT round 6 #5: "pale pavers march two abreast almost without a break, a bright zipper"): about one
+                // group in five (neighbours share a coarse cell) lies half-buried: lower, its face stretched toward one side of
+                // the painted soil rim, so that side's outline dissolves into the joint 建议
+                bool buried = !Flush && Hash(Mathf.FloorToInt(s.c.x * 1.4f) * 7 + Mathf.FloorToInt(s.c.y * 1.4f) * 131, 29, S.seed) < .22f;
+                float top = buried ? s.top * .55f : s.top;
+                var sink = buried ? new Vector2(Mathf.Cos(h1 * 40), Mathf.Sin(h1 * 40)) * .07f : Vector2.zero;
+                if (buried) k *= 1.3f;
                 Vector2 Turn(Vector2 q) => new Vector2(cs * q.x - sn * q.y, sn * q.x + cs * q.y);
                 Vector3 W(Vector2 q, float lift) => new Vector3(q.x, SurfaceHeightAt(q.x, q.y) + lift, -q.y);
                 int centre = v.Count;
-                v.Add(W(s.c, s.top)); uv.Add(cell);
+                v.Add(W(s.c, top)); uv.Add(cell + sink);
                 int topRing = v.Count;
                 foreach (var q in s.poly)
                 {
                     var d = q - s.c; var inner = s.c + d * Mathf.Max(0, 1 - Bevel / Mathf.Max(d.magnitude, 1e-4f));
-                    v.Add(W(inner, s.top)); uv.Add(cell + Turn(inner - s.c) * k);
+                    var at = Turn(inner - s.c) * k + sink;
+                    if (at.magnitude > .25f * .93f) at *= .25f * .93f / at.magnitude;   // stay inside the cell's painted rim
+                    v.Add(W(inner, top)); uv.Add(cell + at);
                 }
                 int lip = v.Count;
-                foreach (var q in s.poly) { v.Add(W(q, s.top * .38f)); uv.Add(cell + Turn((q - s.c).normalized) * (.25f * .93f)); }
+                foreach (var q in s.poly) { v.Add(W(q, top * .38f)); uv.Add(cell + Turn((q - s.c).normalized) * (.25f * .93f)); }
                 int skirt = v.Count;
                 if (!Flush) foreach (var q in s.poly)
                 {

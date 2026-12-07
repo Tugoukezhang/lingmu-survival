@@ -520,12 +520,13 @@ public static class LingmuScenes
         FenceRail(patch, 1.85f, .76f);
         // 12-07 (QI, both round-5 reviews: "three loaves / little boats laid on the grass"): one low rounded bed of damp soil under
         // the rows meets the turf with a single soft edge, and each row is three overlapping humps (round ends, a rolling top) 建议
-        var tilled = Resources.Load<Material>("Materials/SoilWet") ?? soil;
+        // 12-08 (QK, round 6: "dark-rimmed buns" / "the bed reads black-grey"): dry warm soil, and lower humps that melt into the bed
+        var tilled = soil;
         patch.Put(pebble, tilled, new(0, -.02f, 0), new(1.78f, .09f, 1.72f));
         for (int i = -1; i <= 1; i++)
         {
             for (int j = -1; j <= 1; j++)
-                patch.Put(pebble, tilled, new(i * .51f, .03f, j * .44f), new(.44f, .14f, .60f), new(0, i * 17 + j * 29, 0));
+                patch.Put(pebble, tilled, new(i * .51f, .02f, j * .44f), new(.46f, .11f, .62f), new(0, i * 17 + j * 29, 0));
             for (int j = -1; j <= 1; j++)
             {
                 // 12-07 (GPT review): Cup each cabbage head in overlapping outer leaves.

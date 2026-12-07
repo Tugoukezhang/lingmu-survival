@@ -150,7 +150,7 @@ Shader "Lingmu/Leaves"
                 half3 crown = lerp(_ShadeColor.rgb, _MidColor.rgb, smoothstep(0.0, 0.5, lit));
                 crown = lerp(crown, _LitColor.rgb, smoothstep(0.5, 1.0, lit));
                 crown = lerp(_DeepColor.rgb, crown, saturate(i.color.r * 1.2));  // deep inside the crown is darker
-                crown *= 0.92 + 0.16 * i.color.g;                               // each card a touch different
+                crown *= 0.95 + 0.10 * i.color.g;                               // each card a touch different (12-08 QK: narrower)
                 // the underside (normals turned down) sinks into a cool, bluer shade: the crown reads round, not a flat sheet
                 half under = smoothstep(0.05, 0.75, -n.y);
                 crown = lerp(crown, crown * half3(0.70, 0.80, 0.88), under * _Underside * 1.4);
@@ -161,7 +161,9 @@ Shader "Lingmu/Leaves"
                 crown *= 1 + _TreeVary * (half3(0.10, 0.04, -0.10) * t1 + 0.10 * t2);
                 // the painted clump's own strokes show through, keeping the crown's light and shade
                 half lum = dot(tex.rgb, half3(0.3, 0.59, 0.11));
-                half3 col = lerp(crown, crown * (0.62 + lum * 0.7), _TexMix);
+                // 12-08 (QK, GPT round 6 #3: "each clump has its own emphatic mint patch, little shared light across a tree"): the
+                // strokes keep the same mean but about 60% of the old value swing, so the crown-wide light leads 建议
+                half3 col = lerp(crown, crown * (0.80 + lum * 0.42), _TexMix);
                 col *= lerp(half3(1, 1, 1), sun.color, 0.25);
                 col += SampleSH(n) * 0.07;   // 11-28 review: more sky light washed the crowns to a pale mint
                 col = MixFog(col, i.fog);
