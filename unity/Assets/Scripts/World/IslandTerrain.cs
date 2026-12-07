@@ -444,19 +444,22 @@ namespace Lingmu.World
                     pathGeometry.Add(seg);
                     var pad = Vector2.one * (seg.half + .85f);
                     Bin(roads, seg, Vector2.Min(p, prev) - pad, Vector2.Max(p, prev) + pad);
-                    if (pave && w > 0 && width < 2.5f)
+                    // 12-07: the town's 2.5 m main street too (its separate slab course in LingmuScenes is gone: GPT review
+                    // "oversized slabs ... reuse the cottage path stones, laid tighter and sunk flush"): a 1.3 m flagged walk
+                    // down the middle, dirt verges either side
+                    if (pave && w > 0 && width < 2.6f)
                     {
                         // rough courses across the track: as many stones as fit at the paver pitch, each nudged along and across
                         var forward = d / len; var side = new Vector2(-forward.y, forward.x);
-                        float half = seg.visibleHalf + .03f;
-                        int across = Mathf.Max(1, Mathf.RoundToInt(2 * half / PaverSize));
+                        float half = (Flush ? Mathf.Min(seg.visibleHalf, .62f) : seg.visibleHalf) + .03f;   // 建议
+                        int across = Mathf.Max(1, Mathf.RoundToInt(2 * half / Pitch));
                         float pitch = 2 * half / across;
                         while (next <= arc + len)
                         {
                             var at = prev + forward * (next - arc);
                             for (int k = 0; k < across; ++k)
                                 seeds.Add(at + forward * ((R() - .5f) * .15f) + side * (-half + pitch * (k + .5f) + (R() - .5f) * pitch * .42f));
-                            next += PaverSize * (.90f + .22f * R());   // 建议
+                            next += Pitch * (.90f + .22f * R());   // 建议
                         }
                     }
                     arc += len; prev = p;
@@ -472,6 +475,11 @@ namespace Lingmu.World
         }
 
         const float PaverSize = .34f, Joint = .035f, Bevel = .028f;   // 建议: stone pitch, soil joint, rounded lip (m)
+        // 12-07: the town's stones sit flush in the street (no skirt below the lip, a lower top, plain cell corners: a 2 cm
+        // rounding is sub-pixel at the phone camera's distance) and are a little larger (town flags, 建议 .40 m pitch), so
+        // the long main streets can be paved within the town budget
+        bool Flush => preset == "town";
+        float Pitch => Flush ? .40f : PaverSize;
 
         // Fit one flagstone around every seed: the seed's Voronoi cell, shrunk by half a joint on each side, capped by a
         // rough octagon so the outermost stones end in rounded shapes, with its corners rounded off.
@@ -504,7 +512,7 @@ namespace Lingmu.World
             {
                 var q = keep[s];
                 poly.Clear();
-                float spin = R() * Tau, cap = PaverSize * (.60f + .14f * R());   // 12-06 (2nd): roomier, so neighbours, not the cap, shape most edges
+                float spin = R() * Tau, cap = Pitch * (.60f + .14f * R());   // 12-06 (2nd): roomier, so neighbours, not the cap, shape most edges
                 for (int k = 0; k < 8; ++k)
                 {
                     float ang = spin + k * Tau / 8;
@@ -518,7 +526,7 @@ namespace Lingmu.World
                             {
                                 if (t == s) continue;
                                 var dl = keep[t] - q; float dd = dl.magnitude;
-                                if (dd < 1e-4f || dd > PaverSize * 2.4f) continue;
+                                if (dd < 1e-4f || dd > Pitch * 2.4f) continue;
                                 var nrm = dl / dd;
                                 ClipHalf(poly, tmp, nrm, Vector2.Dot(nrm, (q + keep[t]) * .5f) - Joint * .5f);
                                 if (poly.Count < 3) break;
@@ -534,7 +542,7 @@ namespace Lingmu.World
                     Vector2 v = poly[i], pv = poly[(i + c - 1) % c], nv = poly[(i + 1) % c];
                     float lp = (pv - v).magnitude, ln = (nv - v).magnitude;
                     float cut = Mathf.Min(.022f, .18f * Mathf.Min(lp, ln));   // 建议 (12-06 2nd: .05 rounded every slab into a pebble)
-                    if (cut < .004f) { tmp.Add(v); continue; }
+                    if (cut < .004f || Flush) { tmp.Add(v); continue; }
                     Vector2 a1 = v + (pv - v) * (cut / lp), a2 = v + (nv - v) * (cut / ln);
                     tmp.Add(a1); tmp.Add(.25f * a1 + .5f * v + .25f * a2); tmp.Add(a2);
                 }
@@ -550,7 +558,7 @@ namespace Lingmu.World
                 if (area < 0) tmp.Reverse();
                 float reach = 0; foreach (var v in tmp) reach = Mathf.Max(reach, (v - cen).magnitude);
                 float tone = R();
-                var slab = new Slab { c = cen, poly = tmp.ToArray(), tone = tone, top = .016f + .012f * tone, reach = reach };   // 建议
+                var slab = new Slab { c = cen, poly = tmp.ToArray(), tone = tone, top = Flush ? .008f + .006f * tone : .016f + .012f * tone, reach = reach };   // 建议
                 Bin(stones, slab, cen - Vector2.one * (reach + .12f), cen + Vector2.one * (reach + .12f));
                 slabs.Add(slab);
             }
@@ -657,7 +665,7 @@ namespace Lingmu.World
                 int lip = v.Count;
                 foreach (var q in s.poly) { v.Add(W(q, s.top * .38f)); uv.Add(cell + Turn((q - s.c).normalized) * (.25f * .93f)); }
                 int skirt = v.Count;
-                foreach (var q in s.poly)
+                if (!Flush) foreach (var q in s.poly)
                 {
                     var dir = (q - s.c).normalized;
                     v.Add(W(q + dir * .012f, -.03f)); uv.Add(cell + Turn(dir) * (.25f * .97f));
@@ -670,7 +678,7 @@ namespace Lingmu.World
                     int j = (i + 1) % n;
                     T(centre, topRing + i, topRing + j);
                     T(topRing + i, lip + i, lip + j); T(topRing + i, lip + j, topRing + j);
-                    T(lip + i, skirt + i, skirt + j); T(lip + i, skirt + j, lip + j);
+                    if (!Flush) { T(lip + i, skirt + i, skirt + j); T(lip + i, skirt + j, lip + j); }
                 }
                 index++;
             }

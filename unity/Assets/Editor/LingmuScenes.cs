@@ -234,36 +234,9 @@ public static class LingmuScenes
         lampGlass.SetColor("_BaseColor", new Color(1f, .86f, .57f));
         lampGlass.SetColor("_EmissionColor", new Color(.52f, .29f, .11f));
 
-        var paving = Group(street, "引路铺石", Vector3.zero);
-        var centre = new Vector2(TownArea.W * .5f, TownArea.H * .5f);
-        int row = 0;
-        foreach (var (start, end, width) in TownArea.Shape().PathSegments())
-        {
-            if (width != TownArea.StreetWidth) continue;
-            // Let the plaza's radial stone course take over exactly at its outer kerb.
-            float ra = Vector2.Distance(centre, start), rb = Vector2.Distance(centre, end);
-            if (rb <= 3.58f) continue;
-            var a = Vector2.Lerp(start, end, Mathf.InverseLerp(ra, rb, 3.58f));
-            var d = end - a; float length = d.magnitude;
-            if (length < .045f) continue;
-            var along = new Vector3(d.x, 0, -d.y).normalized;
-            var side = Vector3.Cross(Vector3.up, along);
-            var mid = new Vector3((a.x + end.x) / 2, 0, -(a.y + end.y) / 2);
-            mid.y = terrain.SurfaceHeightAt(mid.x, -mid.z);
-            var turn = new Vector3(0, Mathf.Atan2(along.x, along.z) * Mathf.Rad2Deg, 0);
-            int count = 2 + row % 2;
-            float cell = 1.72f / count;
-            for (int i = 0; i < count; i++)
-                paving.Put(cube, (row + i) % 4 == 0 ? slate : stone, mid + side * ((i + .5f) * cell - .86f),
-                    new(cell - .025f, .048f, length - .021f), turn);
-            for (int edge = -1; edge <= 1; edge += 2)
-                paving.Put(cube, slate, mid + side * (edge * .98f) + Vector3.up * (.004f * (row % 3)),
-                    new(.19f, .066f, length - .031f), turn);
-            row++;
-        }
-        var threshold = Plot("店前落脚石", 9, 7.45f);
-        for (int i = -1; i <= 1; i++)
-            threshold.Put(cube, stone, new(i * .52f, .008f, 0), new(.49f, .052f, 1.12f));
+        // 12-07 (GPT review "oversized slabs with razor-straight raised edges read as loose panels, especially where they meet
+        // the rounded cobbles; reuse the cottage path stones"): the street's slab course, its slate kerbs and the three
+        // door slabs are gone; IslandTerrain lays the same fitted flagstones on the town's paths as on the home island.
 
         var gate = Plot("北桥风铃门", north.x, north.y + .48f);
         for (int s = -1; s <= 1; s += 2)

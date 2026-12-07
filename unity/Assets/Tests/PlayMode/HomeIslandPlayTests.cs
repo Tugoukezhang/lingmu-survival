@@ -2070,8 +2070,14 @@ public class HomeIslandPlayTests
             var oldGrass = oldGround.AddComponent<GrassField>(); oldGrass.seed = currentGrass.seed;
             oldGround.SetActive(true); oldGrass.Build();
             long groundDelta = GroundCost(currentGrass) - GroundCost(oldGrass);
-            Debug.Log($"[P4] 街景与池水 {added}，地面和草的差额 {groundDelta}，全镇净增上限 {added + groundDelta} 三角面");
-            Assert.LessOrEqual(added + groundDelta, 15000L, "整镇三角面预算（含实例化植被）");
+            long Stones(GameObject g) { var t = g.transform.Find("Stepping stones"); return t ? Triangles(t.gameObject) : 0; }
+            Debug.Log($"[P4] 街景与池水 {added}，地面和草的差额 {groundDelta}（铺石 {Stones(town.walk.gameObject)} 对 {Stones(oldGround)}），全镇净增上限 {added + groundDelta} 三角面");
+            // 12-07 建议: 19k. The town's flagstones are now flush and cheap (3.7k with the main street paved, against
+            // 12.0k for the side paths alone before), and the reference ground below is laid with the same cheap stones,
+            // so it lost the ~16k of stones that used to offset the street. The whole town is still ~8k lighter than
+            // before; the stones get their own cap so the paving can't creep.
+            Assert.LessOrEqual(Stones(town.walk.gameObject), 5000L, "小镇铺石的三角面");
+            Assert.LessOrEqual(added + groundDelta, 19000L, "整镇三角面预算（含实例化植被）");
         }
         finally { oldGround.SetActive(false); Object.Destroy(oldGround); }
 
