@@ -128,7 +128,7 @@ Material:
     - _GlossyReflections: 0
     - _HazeEndDepth: 7.5
     - _HazeStartDepth: 5.6
-    - _LipShade: 0.34
+    - _LipShade: 0.28
     - _LipShadeDrop: 0.9
     - _LipSoil: 0.16
     - _MacroTint: 0.11

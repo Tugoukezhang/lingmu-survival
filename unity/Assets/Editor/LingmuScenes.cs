@@ -406,9 +406,33 @@ public static class LingmuScenes
         {
             var g = Plot(name, x, y, yaw);
             FenceRail(g, 2.36f, .41f);
-            for (int i = 0; i < 3; i++)
-                g.Put(pebble, i == 1 ? green : moss, new(-.79f + i * .67f, .25f - i * .035f, .09f),
-                    new(1.13f - i * .10f, .65f - i * .09f, .87f), new(0, i * 51, 0));
+            // 12-07 (GPT review): Vary the field shrubs along each rail and tuck their bases into the turf.
+            int offset = Animator.StringToHash(name) % 360;
+            void Shrub(int i, string folder, float width)
+            {
+                Vector3 local = new(-.79f + i * .67f, 0, .09f);
+                var asset = Asset(Props + folder);
+                if (!asset)
+                {
+                    g.Put(pebble, i == 1 ? green : moss, local + Vector3.up * (.25f - i * .035f),
+                        new(1.13f - i * .10f, .65f - i * .09f, .87f), new(0, i * 51, 0));
+                    return;
+                }
+                var shrub = (GameObject)PrefabUtility.InstantiatePrefab(asset, g.root);
+                var t = shrub.transform;
+                t.localRotation = Quaternion.Euler(0, 51 * i + offset, 0) * t.localRotation;
+                var b = Bounds(shrub);
+                t.localScale *= width / Mathf.Max(1e-4f, Mathf.Max(b.size.x, b.size.z));
+                b = Bounds(shrub); var at = g.root.TransformPoint(local);
+                Vector3 shift = new(at.x - b.center.x, at.y - .03f - b.min.y, at.z - b.center.z);
+                t.position += shift;
+                PrefabUtility.RecordPrefabInstancePropertyModifications(t);
+            }
+            // the bush, not the leafy shrub: at runtime Foliage swaps its Tripo mesh (~4k triangles) for a painted card crown
+            // (~900), the same soft crowns as the island's trees
+            Shrub(0, "C41_bush", .95f);
+            Shrub(1, "C41_bush", .80f);
+            Shrub(2, "C41_bush", .85f);
             Flowers(g, new(.52f, .04f, -.41f), .60f, petals);
         }
         Bed("西草坪花篱", 7, 12.20f, -19, pink);
@@ -421,9 +445,16 @@ public static class LingmuScenes
             patch.Put(cube, soil, new(i * .51f, .057f, 0), new(.44f, .15f, 1.43f));
             for (int j = -1; j <= 1; j++)
             {
-                var plant = new Vector3(i * .51f, .21f, j * .44f);
-                patch.Put(pebble, green, plant, new(.29f, .23f, .30f), new(0, i * 31 + j * 23, 0));
-                patch.Put(card, leaf, plant + Vector3.up * .08f, new(.39f, .32f, 1), new(30, 38 + j * 33, 0));
+                // 12-07 (GPT review): Cup each cabbage head in overlapping outer leaves.
+                Vector3 plant = new(i * .51f, .19f, j * .44f);
+                patch.Put(pebble, green, plant, new(.20f, .17f, .21f), new(0, i * 31 + j * 23, 0));
+                for (int k = 0; k < 5; k++)
+                {
+                    float turn = k * 72 + i * 13 + j * 7, a = turn * Mathf.Deg2Rad;
+                    patch.Put(card, leaf, new(plant.x + .07f * Mathf.Sin(a), .15f, plant.z + .07f * Mathf.Cos(a)),
+                        new(.30f, .24f, 1), new(60, turn, 0));
+                }
+                patch.Put(card, leaf, plant + Vector3.up * .04f, new(.24f, .21f, 1), new(0, 38 + j * 33, 0));
             }
         }
         foreach (var group in groups) group.Bake();

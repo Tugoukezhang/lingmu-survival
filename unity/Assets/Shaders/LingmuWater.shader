@@ -20,9 +20,10 @@ Shader "Lingmu/Water"
         _Sky ("Reflected sky", Color) = (0.62, 0.8, 0.96, 1)
         _Foam ("Foam colour", Color) = (1, 1, 1, 1)
         _Bank ("Mirrored bank", Color) = (0.22, 0.34, 0.22, 1)
-        _RippleScale ("Ripple size (tiles per metre)", Float) = 0.45
+        // 12-07 建议 (GPT review "tight silver ripples: the water reads like a shiny insert"): broader, weaker ripples
+        _RippleScale ("Ripple size (tiles per metre)", Float) = 0.3
         _RippleSpeed ("Ripple drift", Float) = 0.05
-        _RippleStrength ("Ripple strength", Range(0, 1.5)) = 0.7
+        _RippleStrength ("Ripple strength", Range(0, 1.5)) = 0.5
         _Rings ("Ring ripples", Range(0, 1)) = 1
         _Gloss ("Sun glint sharpness", Float) = 220
         _Glint ("Sun glint strength", Float) = 2.2

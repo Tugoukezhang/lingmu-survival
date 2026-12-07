@@ -38,6 +38,9 @@ Shader "Lingmu/Grass"
         // 12-06 (GPT review "tufts end in straight-edged strips"): the bottom of a tuft picture is a flat line; cut it at a
         // ragged height (value noise across the card) and let the last part take the ground colour, so tufts grow out of it
         _RootFray ("Ragged root (share of the picture)", Range(0, 0.4)) = 0
+        // 12-07 (GPT review "tiny yellow blade marks cover the clearings as densely as the margins; at phone size flowers and
+        // small creatures compete with lawn noise"): x..y metres from the camera the blades melt into the ground colour by z
+        _DistCalm ("Far lawn melts into the ground (near, far, amount)", Vector) = (0, 0, 0, 0)
     }
     SubShader
     {
@@ -76,6 +79,7 @@ Shader "Lingmu/Grass"
                 half _GustSheen, _SideShade;
                 half4 _TipColor;
                 half _TipMix;
+                float4 _DistCalm;
                 half _RootFray;
             CBUFFER_END
             // global wind (World/WindField.cs): xy = direction across the ground (world x, z), z = a steady lean along it (m),
@@ -202,8 +206,15 @@ Shader "Lingmu/Grass"
                 albedo = lerp(albedo, albedo * _TipColor.rgb * 1.3h, _TipMix * tipT * tipT);
                 half shade = lerp(_RootShade, 1.05, saturate(tipT * 1.4));
                 if (_RootFray > 0) shade = lerp(0.92h, shade, saturate(rootT / (_RootFray * 1.8)));   // the root no darker than the ground it melts into
+                half calm = 0;
+                if (_DistCalm.z > 0)
+                {
+                    calm = smoothstep(_DistCalm.x, _DistCalm.y, distance(i.positionWS, GetCameraPositionWS())) * _DistCalm.z;
+                    albedo = lerp(albedo, i.ground * 1.03h, calm);
+                    shade = lerp(shade, 0.97h, calm);
+                }
                 half3 col = albedo * light * shade;
-                col *= 1 + _GustSheen * i.extra.y * saturate(tipT * 1.3);
+                col *= 1 + _GustSheen * i.extra.y * saturate(tipT * 1.3) * (1 - calm);
                 col = MixFog(col, i.fog);
                 return half4(col, 1);
             }

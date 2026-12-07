@@ -9,6 +9,11 @@ Shader "Lingmu/SightlineLeaves"
         _ShadeColor ("Shade", Color) = (0.21, 0.41, 0.34, 1)
         _DeepColor ("Deep inside", Color) = (0.12, 0.26, 0.23, 1)
         _TexMix ("How much the painted clump shows through", Range(0, 1)) = 0.72
+        // 12-07: kept in step with Shaders/LingmuLeaves (the orbit camera swaps every crown to this copy, see
+        // World/ExplorationOcclusion): cool underside, wider sun/shade band, per-tree tint, solid lobes
+        _Underside ("Underside shade", Range(0, 1)) = 0.32
+        _Band ("Sun/shade band width", Range(0.1, 0.5)) = 0.20
+        _TreeVary ("Per-tree tint", Range(0, 1)) = 0.5
         _Wind ("Wind sway (m)", Float) = 0.06
         _WindSpeed ("Wind speed", Float) = 1.3
     }
@@ -22,7 +27,7 @@ Shader "Lingmu/SightlineLeaves"
         TEXTURE2D(_BaseMap); SAMPLER(sampler_BaseMap);
         CBUFFER_START(UnityPerMaterial)
             float4 _BaseMap_ST;
-            half _Cutoff, _TexMix;
+            half _Cutoff, _TexMix, _Underside, _Band, _TreeVary;   // the same layout as Lingmu/Leaves (its ShadowCaster is used here)
             half4 _LitColor, _MidColor, _ShadeColor, _DeepColor;
             float _Wind, _WindSpeed;
         CBUFFER_END
@@ -122,6 +127,7 @@ Shader "Lingmu/SightlineLeaves"
             half4 frag(Varyings i) : SV_Target
             {
                 half4 tex = SAMPLE_TEXTURE2D(_BaseMap, sampler_BaseMap, i.uv);
+                tex = i.color.b > 0.5 ? half4(0.5h, 0.5h, 0.5h, 1) : tex;   // a solid lobe (TreeCanopy) takes no picture
                 clip(tex.a - _Cutoff * 0.5);
                 ClipSight(i.positionCS.xy, i.coverage);
                 half coverage = saturate((tex.a - _Cutoff) / max(fwidth(tex.a), 1e-4) + 0.5);   // sharp yet anti-aliased edge
@@ -129,11 +135,17 @@ Shader "Lingmu/SightlineLeaves"
                 float3 n = normalize(i.normalWS);
                 half ndl = dot(n, sun.direction) * 0.5 + 0.5;                 // wrapped: the shade side is not black
                 half shadow = lerp(0.45, 1, sun.shadowAttenuation);
-                half lit = smoothstep(0.36, 0.64, ndl * shadow);               // a soft band between sun and shade
+                half lit = smoothstep(0.5 - _Band, 0.5 + _Band, ndl * shadow);  // a soft band between sun and shade
                 half3 crown = lerp(_ShadeColor.rgb, _MidColor.rgb, smoothstep(0.0, 0.5, lit));
                 crown = lerp(crown, _LitColor.rgb, smoothstep(0.5, 1.0, lit));
                 crown = lerp(_DeepColor.rgb, crown, saturate(i.color.r * 1.2));  // deep inside the crown is darker
                 crown *= 0.92 + 0.16 * i.color.g;                               // each card a touch different
+                half under = smoothstep(0.05, 0.75, -n.y);                       // the underside sinks into a cool shade
+                crown = lerp(crown, crown * half3(0.70, 0.80, 0.88), under * _Underside * 1.4);
+                float3 origin = TransformObjectToWorld(float3(0, 0, 0));         // every tree a touch different
+                half t1 = frac(sin(dot(origin.xz, float2(12.9898, 78.233))) * 43758.5453) - 0.5;
+                half t2 = frac(sin(dot(origin.xz, float2(39.346, 11.135))) * 24634.6345) - 0.5;
+                crown *= 1 + _TreeVary * (half3(0.10, 0.04, -0.10) * t1 + 0.10 * t2);
                 // the painted clump's own strokes show through, keeping the crown's light and shade
                 half lum = dot(tex.rgb, half3(0.3, 0.59, 0.11));
                 half3 col = lerp(crown, crown * (0.62 + lum * 0.7), _TexMix);
@@ -169,7 +181,7 @@ Shader "Lingmu/SightlineLeaves"
             }
             half4 frag(Varyings i) : SV_Target
             {
-                clip(SAMPLE_TEXTURE2D(_BaseMap, sampler_BaseMap, i.uv).a - _Cutoff);
+                clip(max(SAMPLE_TEXTURE2D(_BaseMap, sampler_BaseMap, i.uv).a, i.color.b) - _Cutoff);
                 ClipSight(i.positionCS.xy, i.coverage); return 0;
             }
             ENDHLSL

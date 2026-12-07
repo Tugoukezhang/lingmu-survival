@@ -85,6 +85,11 @@ namespace Lingmu.World
                     mat.SetColor("_LitColor", new Color(.58f, .78f, .42f)); mat.SetColor("_MidColor", new Color(.32f, .56f, .36f));
                     mat.SetColor("_ShadeColor", new Color(.18f, .37f, .31f)); mat.SetColor("_DeepColor", new Color(.11f, .23f, .21f));
                 }
+                if (key == "bush")   // 12-07 建议: the default sunlit yellow washed the bed bushes out; the trees' calmer palette, greener
+                {
+                    mat.SetColor("_LitColor", new Color(.70f, .82f, .44f)); mat.SetColor("_MidColor", new Color(.45f, .66f, .32f));
+                    mat.SetColor("_ShadeColor", new Color(.27f, .44f, .32f)); mat.SetColor("_DeepColor", new Color(.17f, .31f, .25f));
+                }
                 if (key == "tree")
                 {
                     mat.SetColor("_LitColor", new Color(.80f, .86f, .49f));
@@ -154,6 +159,9 @@ namespace Lingmu.World
             var rnd = new System.Random(seed);
             float R() => (float)rnd.NextDouble();
             bool pine = spec.key == "pine", broad = spec.key == "tree";
+            // 12-07: Trees/leaves_bush is one whole painted bush, not a 2×2 sheet of clumps; read as four cells, every card
+            // showed a quarter of it, a nearly solid square (the town's flower-bed bushes were pale square stacks)
+            bool whole = spec.key == "bush" && string.IsNullOrEmpty(spec.texture);
             var clumps = new List<(Vector3 centre, float radius)>(spec.clusters.Length + twigTips.Length);
             float lowY = float.MaxValue, highY = float.MinValue;
             var top = Vector3.zero;
@@ -230,6 +238,11 @@ namespace Lingmu.World
                     }
                     stemCards = Mathf.Min(n, Mathf.Clamp(Mathf.CeilToInt((c - stem).magnitude / Mathf.Max(.001f, .04f * spec.height)), 3, 9));
                 }
+                // 12-07 (GPT review "sky shows through the centres of crowns above bare angular forks: sprays of cut paper"):
+                // a solid lobe inside each clump, behind the cards. It goes through the same card shader with no corner offset
+                // (each vertex stays where it is) and a uv in the opaque middle of an atlas cell, so it takes the crown's light,
+                // shade and wind; colour b marks it for the sightline cut (Shaders/LingmuLeaves CardCut).
+                if ((broad || spec.key == "bush") && !twig) Lobe(c, radius * (broad ? .56f : .52f));   // 建议: first try .64 peeked out as smooth patches
                 for (int i = 0; i < n; i++)
                 {
                     // a direction biased up and away from the crown's centre (where the light and the eye are); a pine instead
@@ -273,12 +286,35 @@ namespace Lingmu.World
                     {
                         var u = new Vector2(q == 1 || q == 2 ? 1 : 0, q >= 2 ? 1 : 0);
                         var off = (u - new Vector2(.5f, .5f)) * size;
-                        pos.Add(p); nrm.Add(n0); uv.Add(o + u * .5f);
+                        pos.Add(p); nrm.Add(n0); uv.Add(whole ? u : o + u * .5f);
                         corner.Add(new Vector2(off.x * cs - off.y * sn, off.x * sn + off.y * cs));
                         col.Add(new Color(open, R(), 0, 1));
                     }
                     tri.Add(b0); tri.Add(b0 + 2); tri.Add(b0 + 1); tri.Add(b0); tri.Add(b0 + 3); tri.Add(b0 + 2);
                 }
+            }
+            void Lobe(Vector3 centre, float r)
+            {
+                const int rings = 5, segs = 9;   // 建议: low enough to hide behind the cards (90 triangles a clump)
+                int b0 = pos.Count;
+                for (int y = 0; y <= rings; y++)
+                    for (int x = 0; x <= segs; x++)
+                    {
+                        float lat = Mathf.PI * y / rings, lon = 2 * Mathf.PI * x / segs;
+                        var d = new Vector3(Mathf.Sin(lat) * Mathf.Cos(lon), Mathf.Cos(lat), Mathf.Sin(lat) * Mathf.Sin(lon));
+                        var p = centre + Vector3.Scale(d, new Vector3(r, r * .86f, r)) - Vector3.up * (.12f * r);
+                        pos.Add(p);
+                        nrm.Add(Vector3.Lerp(d, (p - crownCentre).normalized, .55f).normalized);
+                        uv.Add(new Vector2(.25f, .25f)); corner.Add(Vector2.zero);
+                        float open = .45f * Mathf.Clamp01((p - crownCentre).magnitude / Mathf.Max(.01f, crownR));
+                        col.Add(new Color(open, (x * 7 + y * 3) % 10 / 10f, 1, 1));   // no draw from rnd: the cards keep their places
+                    }
+                for (int y = 0; y < rings; y++)
+                    for (int x = 0; x < segs; x++)
+                    {
+                        int a = b0 + y * (segs + 1) + x, b = a + segs + 1;
+                        tri.Add(a); tri.Add(a + 1); tri.Add(b); tri.Add(a + 1); tri.Add(b + 1); tri.Add(b);
+                    }
             }
             var m = new Mesh { name = spec.key + " crown", indexFormat = pos.Count > 60000 ? IndexFormat.UInt32 : IndexFormat.UInt16 };
             m.SetVertices(pos); m.SetNormals(nrm); m.SetUVs(0, uv); m.SetUVs(1, corner); m.SetColors(col); m.SetTriangles(tri, 0);

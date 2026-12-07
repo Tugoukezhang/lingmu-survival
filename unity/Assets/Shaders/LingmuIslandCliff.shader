@@ -37,7 +37,7 @@ Shader "Lingmu/IslandCliff"
         // 12-06 (GPT review "cut-foam island edges: a thin green lid stops against bare tan facets"): under the turf a strip
         // of dark earth, and the shade the overhanging sod throws on the wall below it
         _LipSoil ("Earth strip under the turf (m)", Float) = 0.16
-        _LipShade ("Shade under the turf", Range(0, 1)) = 0.34
+        _LipShade ("Shade under the turf", Range(0, 1)) = 0.28
         _LipShadeDrop ("Shade reaches down (m)", Float) = 0.9
     }
 
@@ -185,7 +185,9 @@ Shader "Lingmu/IslandCliff"
                 half below = half(i.uv.y + vergeWave - _VergeHeight) + (macro - 0.5h) * 0.08h;
                 half underLip = step(0.0h, below);
                 half soil = underLip * (1.0h - smoothstep(half(_LipSoil) * 0.55h, half(_LipSoil) * (0.8h + 0.6h * macro), below));
-                half lipAO = underLip * (1.0h - smoothstep(0.0h, half(_LipShadeDrop), below));
+                // 12-07 (GPT re-review "the shade follows every scallop at nearly constant width, like another stripe"): how far
+                // the shade reaches wanders with the big noise, from a short lip to a long drip down the wall
+                half lipAO = underLip * (1.0h - smoothstep(0.0h, half(_LipShadeDrop) * (0.35h + 1.3h * macro * macro2), below));
                 stoneRGB = lerp(stoneRGB, half3(0.40h, 0.29h, 0.20h) * (0.9h + 0.2h * macro), soil * 0.85h);
                 stoneRGB *= lerp(half3(1, 1, 1), half3(0.80h, 0.82h, 0.92h), lipAO * _LipShade * 1.6h) * (1.0h - lipAO * _LipShade * 0.45h);
                 half3 albedo = lerp(lerp(stoneRGB, vergeCol.rgb, vergeMask), bark, root) * _BaseColor.rgb;

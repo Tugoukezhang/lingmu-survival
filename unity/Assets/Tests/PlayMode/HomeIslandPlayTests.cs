@@ -2033,11 +2033,13 @@ public class HomeIslandPlayTests
         yield return new WaitForSeconds(.16f);
         Assert.Greater(wave.particleCount, 0, "落水点的波纹持续扩散");
 
+        // 12-07: what is drawn (a bush's hidden Tripo mesh, swapped for its card crown by Foliage, costs nothing)
         long Triangles(GameObject root) => root.GetComponentsInChildren<MeshFilter>(true)
-            .Where(f => f.sharedMesh).Sum(f => Enumerable.Range(0, f.sharedMesh.subMeshCount)
+            .Where(f => f.sharedMesh && f.TryGetComponent(out MeshRenderer r) && r.enabled && f.gameObject.activeInHierarchy).Sum(f => Enumerable.Range(0, f.sharedMesh.subMeshCount)
                 .Sum(i => (long)f.sharedMesh.GetIndexCount(i) / 3));
         long added = Triangles(street) + Triangles(pool.gameObject);
-        Assert.LessOrEqual(added, 15000L, "街景与整套池水的三角面");
+        // 12-07 建议: 22k with the bed bushes' card crowns; the whole town's net cap below stays 15k
+        Assert.LessOrEqual(added, 22000L, "街景与整套池水的三角面");
         // Wider paths also change the seeded ground stones and instanced grass. Measure the old
         // widths on the same grid. Including the entire replacement fountain gives an upper bound.
         long GroundCost(GrassField grass)

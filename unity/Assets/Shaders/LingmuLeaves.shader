@@ -67,7 +67,9 @@ Shader "Lingmu/Leaves"
         // a random number from its centre, and it is cut when that number falls under the fade there, so a crown thins
         // leaf by leaf (cleanly) where it would hide the hero, and leaves within a few metres of the lens go the same way.
         // Only while the gameplay camera says how far the hero is (_LingmuFocusDist > 0); other cameras see full crowns.
-        float CardCut(float3 centreWS)
+        // 12-07: a solid lobe inside a clump (colour b = 1, see TreeCanopy) has no single centre, so it takes one fixed draw
+        // and goes before most cards: it never shows as a dark solid where the leaves around it are thinning out.
+        float CardCut(float3 centreWS, half lobe)
         {
             if (_LingmuFocusDist <= 0.1) return 1;
             float dist = distance(centreWS, _WorldSpaceCameraPos);
@@ -81,7 +83,7 @@ Shader "Lingmu/Leaves"
             float before = saturate((_LingmuFocusDist - 0.4 - dist) / 1.2);
             float nearLens = 1 - smoothstep(2.5, 5.5, dist);
             float fade = max(aim * before, nearLens);
-            float h = frac(sin(dot(centreWS, float3(12.9898, 78.233, 37.719))) * 43758.5453);
+            float h = lobe > 0.5 ? 0.3 : frac(sin(dot(centreWS, float3(12.9898, 78.233, 37.719))) * 43758.5453);
             return h - fade * 1.05;
         }
 
@@ -125,7 +127,7 @@ Shader "Lingmu/Leaves"
                 o.normalWS = TransformObjectToWorldNormal(v.normalOS);
                 o.uv = TRANSFORM_TEX(v.uv, _BaseMap); o.color = v.color;
                 o.fog = ComputeFogFactor(o.positionCS.z);   // in the vertex stage: SV_POSITION.z in the fragment is depth, not clip z
-                o.cut = CardCut(TransformObjectToWorld(v.positionOS.xyz));   // the rest position: the wind sway must not flicker the cut
+                o.cut = CardCut(TransformObjectToWorld(v.positionOS.xyz), v.color.b);   // the rest position: the wind sway must not flicker the cut
                 // 11-29: a card faces the camera here but the sun in the shadow pass, so the two copies cross through its
                 // middle and one half sat in its own shadow: a hard straight lit/shade split across many cards. The whole
                 // card now takes one shadow value, read at its centre a little towards the sun (out of its own caster).
@@ -136,6 +138,7 @@ Shader "Lingmu/Leaves"
             half4 frag(Varyings i) : SV_Target
             {
                 half4 tex = SAMPLE_TEXTURE2D(_BaseMap, sampler_BaseMap, i.uv);
+                tex = i.color.b > 0.5 ? half4(0.5h, 0.5h, 0.5h, 1) : tex;   // a solid lobe (TreeCanopy) takes no picture: same in every atlas
                 clip(tex.a - _Cutoff * 0.5);
                 clip(i.cut);   // the whole card or none of it (CardCut)
                 half coverage = saturate((tex.a - _Cutoff) / max(fwidth(tex.a), 1e-4) + 0.5);   // sharp yet anti-aliased edge
@@ -195,7 +198,7 @@ Shader "Lingmu/Leaves"
                 o.uv = TRANSFORM_TEX(v.uv, _BaseMap); o.normalWS = n; o.positionWS = ws; o.color = v.color; o.fog = 0;
                 return o;
             }
-            half4 frag(Varyings i) : SV_Target { clip(SAMPLE_TEXTURE2D(_BaseMap, sampler_BaseMap, i.uv).a - _Cutoff); return 0; }
+            half4 frag(Varyings i) : SV_Target { clip(max(SAMPLE_TEXTURE2D(_BaseMap, sampler_BaseMap, i.uv).a, i.color.b) - _Cutoff); return 0; }
             ENDHLSL
         }
 
@@ -218,7 +221,7 @@ Shader "Lingmu/Leaves"
                 o.normalWS = 0; o.positionWS = ws; o.color = v.color; o.fog = 0;
                 return o;
             }
-            half4 frag(Varyings i) : SV_Target { clip(SAMPLE_TEXTURE2D(_BaseMap, sampler_BaseMap, i.uv).a - _Cutoff); return 0; }
+            half4 frag(Varyings i) : SV_Target { clip(max(SAMPLE_TEXTURE2D(_BaseMap, sampler_BaseMap, i.uv).a, i.color.b) - _Cutoff); return 0; }
             ENDHLSL
         }
     }
