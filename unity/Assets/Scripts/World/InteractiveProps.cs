@@ -47,6 +47,9 @@ namespace Lingmu.World
             {
                 var sh = Shader.Find("Universal Render Pipeline/Lit") ?? Shader.Find("Standard");
                 if (sh) solid = new Material(sh) { name = "Prop wood and hardware" };
+                // 12-07: matte like the painted props around them (URP Lit's default .5 put a white sheen streak on the
+                // dock's fishing-ledge planks at noon) 建议
+                if (solid && solid.HasProperty("_Smoothness")) solid.SetFloat("_Smoothness", .12f);
             }
             if (solid) r.sharedMaterial = solid;
             Tint(r, tint);

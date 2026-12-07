@@ -111,8 +111,10 @@ namespace Lingmu.UI
             ring.gameObject.SetActive(on);
             if (on)
             {
-                ring.transform.position = spot.pos + Vector3.up * .06f;
-                ring.transform.localScale = Vector3.one * (1.5f + .065f * Mathf.Sin(Time.unscaledTime * 4));
+                var at = spot.pos + Vector3.up * .06f; float size = 1.5f + .065f * Mathf.Sin(Time.unscaledTime * 4);
+                Lingmu.World.OutdoorFixture.FitDeck(ref at, ref size, .48f);   // 12-07: stays on a dock's boards
+                ring.transform.position = at;
+                ring.transform.localScale = Vector3.one * size;
             }
             if (duskActions.gameObject.activeSelf && Time.unscaledTime > stripUntil) nightStrip.gameObject.SetActive(false);
             UpdateSeedPicker();

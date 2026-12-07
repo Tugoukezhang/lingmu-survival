@@ -16,6 +16,24 @@ namespace Lingmu.World
         bool ready, burning = true;
         internal Bounds Deck { get; set; }
         const float BoardSlope = .027f; // rise per metre along the imported C13 boards
+        static readonly List<OutdoorFixture> decks = new List<OutdoorFixture>();
+
+        // 12-07 (GPT review: "a bright arc shows beneath the first planks"): a ground ring standing on a dock is narrowed
+        // and centred so it stays on the boards. outer = the ring's outer radius per unit of scale.
+        public static void FitDeck(ref Vector3 at, ref float scale, float outer)
+        {
+            foreach (var f in decks)
+            {
+                if (!f) continue;
+                var d = f.Deck;
+                if (at.x < d.min.x - .4f || at.x > d.max.x + .4f || at.z < d.min.z - .4f || at.z > d.max.z + .4f) continue;
+                scale = Mathf.Min(scale, d.extents.x * .96f / outer);
+                float r = outer * scale;
+                at.x = d.center.x;
+                at.z = Mathf.Clamp(at.z, d.min.z + r, d.max.z - r);
+                return;
+            }
+        }
         internal float DeckHeight(float z) => Deck.center.y +
             (surface == Surface.Dock ? BoardSlope * (z - Deck.center.z) : 0);
 
@@ -94,6 +112,7 @@ namespace Lingmu.World
                 p.z += bounds.size.z * .17f;
                 p.y = DeckHeight(p.z);
                 diameter = new Vector2(Deck.size.x, bounds.size.z * .43f);
+                decks.Add(this); LanternBracket();
             }
             else if (surface == Surface.Lamp && Deck.size.z > 0)
             {
@@ -165,8 +184,40 @@ namespace Lingmu.World
             if (pool) pool.enabled = visible;
             if (shorePool) shorePool.enabled = visible;
         }
+        // 12-07 (GPT review: "the left lantern has no visible support"): C13's second lantern hangs in the air beside the
+        // mooring post. A short side arm off the post, a brace under it and a hook carry it. Points are fractions of the
+        // model's own box (Blender listing of C13's parts: post centre .07 along / .645 across, the loose lantern's loop top
+        // .035 / .365 / .75 up). The mesh keeps Blender's axes under a turned node: along = x, across = y, up = -z
+        // (checked against the two lamp pools below, which sit under the lanterns).
+        void LanternBracket()
+        {
+            MeshFilter body = null;
+            foreach (var mf in GetComponentsInChildren<MeshFilter>())
+                if (mf.sharedMesh && (!body || mf.sharedMesh.vertexCount > body.sharedMesh.vertexCount)) body = mf;
+            if (!body) return;
+            var mb = body.sharedMesh.bounds;
+            Vector3 At(float along, float across, float up) => body.transform.TransformPoint(new Vector3(
+                Mathf.Lerp(mb.min.x, mb.max.x, along), Mathf.Lerp(mb.min.y, mb.max.y, across), Mathf.Lerp(mb.max.z, mb.min.z, up)));
+            Vector3 post = At(.07f, .645f, .80f), loop = At(.035f, .365f, .75f), tip = new Vector3(loop.x, post.y, loop.z);
+            var flat = tip - post; float reach = flat.magnitude;
+            if (reach < .05f) return;
+            var dir = flat / reach;
+            var holder = new GameObject("lantern bracket").transform;   // world-aligned, so the bars are sized in metres
+            holder.SetParent(transform, true);
+            var wood = new Color(.40f, .27f, .18f);   // 建议: the post's dark cedar
+            Bar(holder, "arm", post - dir * .04f, tip + dir * .05f, .065f, wood);
+            Bar(holder, "brace", post + Vector3.down * .20f, post + dir * (reach * .45f) + Vector3.down * .02f, .045f, wood);
+            Bar(holder, "hook", tip + Vector3.down * .02f, loop, .016f, new Color(.24f, .21f, .19f));
+        }
+        static void Bar(Transform parent, string name, Vector3 a, Vector3 b, float thick, Color c)
+        {
+            var g = PropFx.Piece(parent, name, (a + b) * .5f, new Vector3(thick, thick, (b - a).magnitude), c);
+            g.transform.rotation = Quaternion.LookRotation(b - a, Mathf.Abs((b - a).normalized.y) > .9f ? Vector3.forward : Vector3.up);
+        }
+
         void OnDestroy()
         {
+            decks.Remove(this);
             foreach (var m in owned) Destroy(m);
             if (poolMaterial) Destroy(poolMaterial);
         }

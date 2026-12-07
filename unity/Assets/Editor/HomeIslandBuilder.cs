@@ -105,21 +105,8 @@ public static class HomeIslandBuilder
             LingmuDressKit.Pebble(root, "corner shingle", a + outwards * .16f + Vector3.up * .017f,
                 new Vector3(.18f,.085f,.15f), R()*360, ivory);
         }
-        // TileToWorld takes centre indices. These are on the approach, not under the door or on the dock deck.
-        var c = L.CottageRect;
-        void Steps(string label, float x, float y, float pitch)
-        {
-            for (int i = 0; i < 3; ++i)
-            {
-                float tx = x + (i % 2 == 0 ? -.095f : .09f), ty = y + i * pitch;
-                if (!L.IsLand(Mathf.FloorToInt(tx + .5f), Mathf.FloorToInt(ty + .5f))) continue;
-                var p = HomeIslandLayout.TileToWorld(tx, ty) + Vector3.up * .011f;
-                LingmuDressKit.Pebble(props, label, p, new Vector3(.64f + R() * .13f, .087f, .39f + R() * .07f),
-                    -15 + R() * 30, i == 1 ? ivory : grey);
-            }
-        }
-        Steps("cottage stepping stone", c.x + c.w * .5f - .5f, c.y + c.h - .12f, .53f);
-        Steps("dock stepping stone", L.DockTile.x, L.DockTile.y + .28f, -.52f);
+        // 12-07: the cottage and dock stepping stones are gone. IslandTerrain lays fitted flagstones on every path, and these
+        // untextured pebbles lay on top of them as pale blobs (one poked through the dock's fishing-ledge planks).
     }
 
     static void ExpandLotDressing(Transform props, HomeIslandLayout L)

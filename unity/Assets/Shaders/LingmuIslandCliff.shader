@@ -148,7 +148,14 @@ Shader "Lingmu/IslandCliff"
 
             half4 frag(Varyings i) : SV_Target
             {
-                float2 rockUV = float2(i.uv.x, -i.uv.y / max(_RockTile, 0.1f));
+                // 12-07 (GPT review "parallel ochre bands trace the entire rim; the island reads as stacked sheets"): the strata
+                // dip and wander with a slow world-space wave, and over broad stretches fade into the sandstone's plain wash
+                // (the texture's own high mip), so a band crosses some faces instead of tracing every metre of the rim. 建议
+                half drift = VNoise(half2(i.positionWS.xz * 0.06h + 11.0h));
+                half drift2 = VNoise(half2(i.positionWS.xz * 0.15h - 5.3h));
+                float dip = (drift - 0.5h) * 0.9h + (drift2 - 0.5h) * 0.35h;
+                half wash = smoothstep(0.40h, 0.70h, drift2 * 0.6h + drift * 0.4h) * 0.7h;
+                float2 rockUV = float2(i.uv.x, -(i.uv.y + dip) / max(_RockTile, 0.1f));
                 float2 baseUV = rockUV * _BaseScale;
 
                 // Macro noise in world space to break horizontal rock repetition & wave the strata boundary
@@ -159,9 +166,11 @@ Shader "Lingmu/IslandCliff"
                 float vergeV = saturate(1.0f - (i.uv.y + vergeWave) / max(_VergeHeight, 0.1f));
                 float2 vergeUV = float2(i.uv.x, vergeV);
 
-                // 5 texture samples total
+                // 6 texture samples total
                 half4 rockCol  = SAMPLE_TEXTURE2D(_CliffRockMap,  sampler_CliffRockMap, rockUV);
                 half3 rockN    = UnpackNormalScale(SAMPLE_TEXTURE2D(_CliffRockNormal, sampler_CliffRockMap, rockUV), _RockBump);
+                rockCol.rgb = lerp(rockCol.rgb, SAMPLE_TEXTURE2D_LOD(_CliffRockMap, sampler_CliffRockMap, rockUV, 6).rgb, wash);
+                rockN = normalize(lerp(rockN, half3(0.0h, 0.0h, 1.0h), wash * 0.6h));
                 half4 vergeCol = SAMPLE_TEXTURE2D(_CliffVergeMap, sampler_CliffVergeMap, vergeUV);
                 half4 baseCol  = SAMPLE_TEXTURE2D(_CliffBaseMap,  sampler_CliffRockMap, baseUV);
                 half3 baseN    = UnpackNormalScale(SAMPLE_TEXTURE2D(_CliffBaseNormal, sampler_CliffRockMap, baseUV), _BaseBump);
