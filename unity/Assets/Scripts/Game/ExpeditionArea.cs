@@ -68,7 +68,7 @@ namespace Lingmu.Game
             mist = GroundMist.Create(ground.transform, bounds);
             props = new GameObject("Props").transform;
             BuildProps(); RefreshBlocking();
-            var grass = ground.AddComponent<GrassField>(); grass.seed = isl.seed; grass.flowersPerTile = .12f;
+            var grass = ground.AddComponent<GrassField>(); grass.seed = isl.seed; grass.flowersPerTile = .12f; grass.quietOpenTurf = true;
             mover = FindAnyObjectByType<Player.PlayerMover>(); if (mover) mover.map = walk;
             Session.Changed += InventoryChanged;
         }

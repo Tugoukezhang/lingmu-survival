@@ -4,6 +4,8 @@ Shader "Lingmu/Outdoor Ground"
     {
         _Mode("Path / lantern / fire", Float) = 0
         _SplatMap("Island path mask", 2D) = "black" {}
+        // 12-07: lantern pools default to .62; the dock lifts its own (dark night planks barely warmed at .62) 建议
+        _Gain("Lantern gain", Float) = .62
         // 12-06 (GPT review "two yellow dabs draw attention to the dock"): lantern and coal glows light the ground under
         // them (DstColor One: the surface gets brighter and warmer) instead of laying orange paint over it
         [HideInInspector] _SrcBlend("Src blend", Float) = 5
@@ -23,7 +25,7 @@ Shader "Lingmu/Outdoor Ground"
             #pragma multi_compile_fog
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
             CBUFFER_START(UnityPerMaterial)
-                half _Mode;
+                half _Mode, _Gain;
             CBUFFER_END
             half _LingmuWetness, _LingmuLamplight;
             TEXTURE2D(_SplatMap); SAMPLER(sampler_SplatMap);
@@ -50,7 +52,7 @@ Shader "Lingmu/Outdoor Ground"
                 {
                     float2 p = i.uv * 2 - 1;
                     half falloff = 1 - smoothstep(.04h,1.0h,dot(p,p));
-                    half k = falloff * falloff * (_Mode < 1.5h ? .62h * _LingmuLamplight :
+                    half k = falloff * falloff * (_Mode < 1.5h ? _Gain * _LingmuLamplight :
                         (.24h + .30h * _LingmuLamplight) * (.94h + .06h*sin(_Time.y*5.6h)));
                     // light, not paint: added on top of the surface's own colour (blend DstColor One), faded by the fog
                     color = half3(1.45h, .80h, .30h) * k * ComputeFogIntensity(i.fog);

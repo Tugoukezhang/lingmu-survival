@@ -29,6 +29,8 @@ namespace Lingmu.World
         readonly List<Object> owned = new List<Object>();
         static readonly int Base = Shader.PropertyToID("_BaseColor"), Map = Shader.PropertyToID("_BaseMap"), Haze = Shader.PropertyToID("_Haze");
         const float HorizonDrift = .035f;   // degrees per second, shared by the far cumulus and high streaks
+        const float SeaLift = 1.16f;        // 建议 (see LateUpdate)
+        static Color Lift(Color c, float k, float alpha = 1) => new Color(c.r * k, c.g * k, c.b * k, c.a * alpha);
         Material sea, layer, ridge, sky, oldSky, wisps;
         Color seaInk, layerInk;
         float initialTurn, cloudStart;
@@ -342,8 +344,12 @@ namespace Lingmu.World
                 if (dusk > morn) beamInk = new Color(1, .79f, .56f);
             }
             tint.a = 1;
-            if (sea) sea.SetColor(Base, seaInk * tint);
-            if (layer) layer.SetColor(Base, layerInk * tint);
+            // 12-07 night (Antigravity, two rounds: "the cloud sea is a flat grey-white floor; the whole picture looks hazy"):
+            // the painted sea is bright and billowy (mean 230 237 245), but the grading's neutral tone mapping pulls an unlit
+            // white down to about 214 grey and flattens the billows. Only the sea and its veil are lifted to make up for it
+            // (still under the bloom threshold), and the veil thins so the billows show through. 建议
+            if (sea) sea.SetColor(Base, Lift(seaInk * tint, SeaLift));
+            if (layer) layer.SetColor(Base, Lift(layerInk * tint, SeaLift, .80f));
             if (ridge) ridge.SetColor(Base, tint);
             if (wisps) wisps.SetColor(Base, Color.Lerp(Color.white, tint, .87f));
             var cam = Camera.main; var cp = cam ? cam.transform.position : centre;

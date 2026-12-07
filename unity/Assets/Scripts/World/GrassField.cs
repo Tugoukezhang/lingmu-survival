@@ -13,6 +13,7 @@ namespace Lingmu.World
         // 11-28 (owner: grass "一簇一簇的", fields in 原神 / 塞尔达 are continuous): a dense lawn of small camera-facing cards
         // cut from one painted strip of blades (Art/Ground/grass_lawn.png) covers the grass; the old tufts stay as accents
         // 12-06 (质感大修, owner: "草的纹理也很小了，也不见了"): a thicker, taller lawn and fuller tufts   // 建议
+        public bool quietOpenTurf;        // expedition islands: lawn gathered round the resources (OpenTurf)
         public float lawnPerTile = 26f;   // cards are twice as wide since half of each is buried (LawnBury)
         const float LawnBury = .5f;   // must match GrassLawn.mat _Bury
         const float TuftShare = .62f;   // 建议 (bigger clumps, gathered in patches)
@@ -115,6 +116,16 @@ namespace Lingmu.World
                 (!mapped || walk.IsFree((int)x, (int)y));
             bool Blocked(int x, int y) => mapped && x >= 0 && y >= 0 && x < terrain.Cols && y < terrain.Rows &&
                 walk.IsLand(x, y) && !walk.IsFree(x, y);
+            // 12-07 night (GPT round 4 #2: "the pale wild partner nearly disappears into grass flecks ... gather the fine grass
+            // into patches around the fixed resource nodes, leaving the open turf quiet"): with quietOpenTurf the lawn cards
+            // keep their full count within two tiles of a tree, rock or bush and thin to about half in the open 建议
+            float OpenTurf(int x, int y, float patch)
+            {
+                if (!quietOpenTurf) return 1;
+                for (int dy = -2; dy <= 2; dy++) for (int dx = -2; dx <= 2; dx++)
+                    if (dx * dx + dy * dy <= 5 && Blocked(x + dx, y + dy)) return 1;
+                return .38f + .3f * patch;
+            }
 
             for (int cy = 0; cy < terrain.Rows; cy += Chunk) for (int cx = 0; cx < terrain.Cols; cx += Chunk)
             {
@@ -172,7 +183,7 @@ namespace Lingmu.World
                     if (lawnMat)
                     {
                         // even cover, a little thinner and shorter on worn ground; taller sweeps where the "tall" noise is high
-                        int n = Count(rnd, lawnPerTile * (.72f + .4f * patch));
+                        int n = Count(rnd, lawnPerTile * (.72f + .4f * patch) * OpenTurf(tx, ty, patch));
                         for (int j = 0; j < n; ++j)
                         {
                             float x = tx + R(), y = ty + R(), g = terrain.GrassAt(x, y);

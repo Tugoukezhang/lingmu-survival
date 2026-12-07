@@ -12,7 +12,7 @@ namespace Lingmu.World
         [HideInInspector] public Vector3 lampGroundNormal = Vector3.up;
         readonly List<Material> owned = new List<Material>();
         Material poolMaterial;
-        MeshRenderer pool, shorePool;
+        MeshRenderer pool, shorePool, landPool;
         bool ready, burning = true;
         internal Bounds Deck { get; set; }
         const float BoardSlope = .027f; // rise per metre along the imported C13 boards
@@ -134,6 +134,8 @@ namespace Lingmu.World
                     poolMaterial.SetFloat("_Mode", fire ? 2 : 1);
                     // 12-06: the glow lights the boards and grass under it (multiply-add) instead of painting them orange
                     poolMaterial.SetFloat("_SrcBlend", (float)BlendMode.DstColor); poolMaterial.SetFloat("_DstBlend", (float)BlendMode.One);
+                    // 12-07: night planks are dark (sRGB ~65), so .62 only nudged them (+5..18 red); the dock's pools light harder 建议
+                    if (surface == Surface.Dock) poolMaterial.SetFloat("_Gain", 1.05f);
                     if (Deck.size.z == 0 && !transform.GetComponentInParent<IslandTerrain>())
                     {
                         var terrain = FindAnyObjectByType<IslandTerrain>();
@@ -150,6 +152,14 @@ namespace Lingmu.World
                         shore.y = DeckHeight(shore.z) + .018f;
                         shorePool = GroundQuad(transform, "shore lantern pool", shore,
                             new Vector2(Deck.size.x * .83f, bounds.size.z * .18f), poolMaterial, BoardSlope);
+                        // 12-07 night (GPT round 4 #6: "the lantern panes glow, but the boards beneath stay cool; distant crystals
+                        // make a stronger beacon than the return dock"): one feathered patch across the path-to-plank join, on the
+                        // ground just shoreward of the first boards, so the way back reads lit from the path 建议
+                        var land = new Vector3(shore.x, 0, Deck.max.z + bounds.size.z * .09f);
+                        var ground = FindAnyObjectByType<IslandTerrain>();
+                        land.y = (ground ? ground.SurfaceHeightAt(land.x, -land.z) : DeckHeight(Deck.max.z)) + .02f;
+                        landPool = GroundQuad(transform, "landing lantern pool", land,
+                            new Vector2(Deck.size.x * 1.3f, bounds.size.z * .26f), poolMaterial);
                     }
                 }
             }
@@ -184,6 +194,7 @@ namespace Lingmu.World
             bool visible = Shader.GetGlobalFloat("_LingmuLamplight") > .005f;
             if (pool) pool.enabled = visible;
             if (shorePool) shorePool.enabled = visible;
+            if (landPool) landPool.enabled = visible;
         }
         // 12-07 (GPT review: "the left lantern has no visible support"): C13's second lantern hangs in the air beside the
         // mooring post. A short side arm off the post, a brace under it and a hook carry it. Points are fractions of the
