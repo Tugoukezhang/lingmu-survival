@@ -204,6 +204,33 @@ public static class LingmuScenes
     // edges the crates' small bevel"): a board of real size (put it with scale 1) whose twelve edges are cut at 45° by
     // `chamfer` metres, flat shaded, so each edge catches its own light. 44 triangles; uv 0–1 across each face like a cube.
     static readonly System.Collections.Generic.Dictionary<(Vector3, float), Mesh> planks = new();
+    // 12-08: a low unit sphere (12 x 5, 96 triangles) for soft cloth scallops; the built-in sphere is 768 and the street
+    // has a triangle budget (HomeIslandPlayTests: street + pond water <= 22,000)
+    static Mesh pillow;
+    static Mesh Pillow()
+    {
+        if (pillow) return pillow;
+        const int lon = 12, lat = 5;
+        var v = new System.Collections.Generic.List<Vector3>(); var uv = new System.Collections.Generic.List<Vector2>();
+        var t = new System.Collections.Generic.List<int>();
+        for (int j = 0; j <= lat; ++j)
+            for (int i = 0; i <= lon; ++i)
+            {
+                float th = Mathf.PI * j / lat, ph = 2 * Mathf.PI * i / lon;
+                v.Add(.5f * new Vector3(Mathf.Sin(th) * Mathf.Cos(ph), Mathf.Cos(th), Mathf.Sin(th) * Mathf.Sin(ph)));
+                uv.Add(new Vector2((float)i / lon, 1 - (float)j / lat));
+            }
+        for (int j = 0; j < lat; ++j)
+            for (int i = 0; i < lon; ++i)
+            {
+                int a = j * (lon + 1) + i, b = a + lon + 1;
+                if (j > 0) { t.Add(a); t.Add(a + 1); t.Add(b); }
+                if (j < lat - 1) { t.Add(a + 1); t.Add(b + 1); t.Add(b); }
+            }
+        pillow = new Mesh { name = "pillow" };
+        pillow.SetVertices(v); pillow.SetUVs(0, uv); pillow.SetTriangles(t, 0);
+        pillow.RecalculateNormals(); pillow.RecalculateBounds(); return pillow;
+    }
     static Mesh Plank(Vector3 size, float chamfer)
     {
         if (planks.TryGetValue((size, chamfer), out var made) && made) return made;
@@ -415,14 +442,20 @@ public static class LingmuScenes
         }
 
         var stall = Plot("杂货铺遮阳货摊", 11.78f, 6.40f, -6);
+        // 12-08 (QJ, GPT round 5 #4: "a ruler-straight striped canopy and plain supports look unfinished beside the thick
+        // scalloped shop awning"): turned posts with a brass knob, a bevelled beam, and one soft rounded scallop per stripe
+        // along the canopy's front edge, like the shopfront's valance (low pillows: the town has a triangle budget) 建议
         for (int s = -1; s <= 1; s += 2)
-            stall.Put(cube, bark, new(s * .79f, .88f, .22f), new(.08f, 1.76f, .09f));
-        stall.Put(cube, wood, new(0, 1.67f, .21f), new(1.80f, .09f, .12f));
+        {
+            stall.Put(cylinder, bark, new(s * .79f, .88f, .22f), new(.085f, .88f, .085f));
+            stall.Put(pebble, brass, new(s * .79f, 1.79f, .22f), new(.11f, .10f, .11f));
+        }
+        stall.Put(Plank(new(1.86f, .09f, .12f), .015f), wood, new(0, 1.67f, .21f), Vector3.one);
         for (int i = -2; i <= 2; i++)
         {
             var cloth = (i & 1) == 0 ? red : cream;
             stall.Put(cube, cloth, new(i * .36f, 1.59f, -.04f), new(.36f, .055f, .92f), new(-13, 0, 0));
-            stall.Put(cube, cloth, new(i * .36f, 1.44f, -.48f), new(.351f, .135f, .035f));
+            stall.Put(Pillow(), cloth, new(i * .36f, 1.43f, -.50f), new(.34f, .22f, .07f));   // a soft pillow scallop (a thin disc shadow-acned)
         }
         for (int s = -1; s <= 1; s += 2)
         {

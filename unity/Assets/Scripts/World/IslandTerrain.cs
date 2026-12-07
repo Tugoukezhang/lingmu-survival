@@ -1378,6 +1378,7 @@ x * .21f + 31.7f, y * .21f + 8.3f));
                 }
                 return new Vector3(q.x, Rings[ring].x, -q.y);
             }
+            var wall = new List<int>();   // the ring strips (not the outcrops and roots), for the shared normals below
             void EmitEdge(Vector2 p, Vector2 q, float u0, float u1)
             {
                 for (int k = 0; k < Rings.Length; ++k)
@@ -1385,6 +1386,7 @@ x * .21f + 31.7f, y * .21f + 8.3f));
                     // At docked islands the deep, cloud-covered slope uses one strip for its last two courses.
                     if (k == 5 && dockSegment >= 0) continue;
                     int b = verts.Count - 2;
+                    wall.Add(verts.Count); wall.Add(verts.Count + 1);
                     verts.Add(Wall(p, k)); verts.Add(Wall(q, k));
                     uv.Add(new Vector2(u0, ringDist[k])); uv.Add(new Vector2(u1, ringDist[k]));
                     if (k == 0) continue;
@@ -1463,7 +1465,18 @@ x * .21f + 31.7f, y * .21f + 8.3f));
                 }
             }
             var mesh = NewMesh("IslandCliff"); mesh.SetVertices(verts); mesh.SetUVs(0, uv); mesh.SetTriangles(tri, 0);
-            mesh.RecalculateNormals(); mesh.RecalculateTangents(); mesh.RecalculateBounds(); return mesh;
+            mesh.RecalculateNormals();
+            // 12-08 (QI, GPT round 5 #7 + Antigravity #3: "the rim looks extruded; hard triangular facets"): every outline
+            // segment emits its own strip, so each marching-squares turn (45 degree steps every ~25 cm) shaded as a separate
+            // flat face all the way down. Average the strips' normals where their corners meet: the lip and the rock read as
+            // one rounded surface; the silhouette and UVs are unchanged.
+            var normals = mesh.normals;
+            var shared = new Dictionary<Vector3Int, Vector3>(wall.Count);
+            Vector3Int At(Vector3 v) => new Vector3Int(Mathf.RoundToInt(v.x * 400), Mathf.RoundToInt(v.y * 400), Mathf.RoundToInt(v.z * 400));
+            foreach (int i in wall) { var key = At(verts[i]); shared[key] = (shared.TryGetValue(key, out var sum) ? sum : Vector3.zero) + normals[i]; }
+            foreach (int i in wall) normals[i] = shared[At(verts[i])].normalized;
+            mesh.normals = normals;
+            mesh.RecalculateTangents(); mesh.RecalculateBounds(); return mesh;
         }
     }
 }

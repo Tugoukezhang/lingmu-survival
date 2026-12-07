@@ -74,6 +74,9 @@ namespace Lingmu.World
             // open lawn's thin blades take a third of the ground colour, so their value range sits close to the turf; the
             // tufts along banks and paths keep their bright tips. 建议
             if (lawnMat) lawnMat.SetFloat("_GroundMix", .35f);
+            // 12-08 (QJ, GPT round 5 #2: "lemon blade strokes stay distinct all the way back to the pets"): the expedition camera
+            // stands farther off, so its open lawn melts into the turf sooner and more fully; the clumps by resources keep their tips 建议
+            if (lawnMat && quietOpenTurf) { lawnMat.SetVector("_DistCalm", new Vector4(2.5f, 10, .82f, 0)); lawnMat.SetFloat("_GroundMix", .45f); }
             // Water-edge reeds stay muted olive-sage with wet root shade and never mix bright pond-sand ground colour
             // 12-07: the pond beds have their own painted sheet (Materials/Reed: reeds, cattails, iris, rush); the tinted grass
             // sheet is only the fallback

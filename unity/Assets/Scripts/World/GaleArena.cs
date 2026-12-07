@@ -207,6 +207,12 @@ namespace Lingmu.World
                 var rk = g.field.rocks[i];
                 var rock = StoneKit.Rock(transform, W(rk.p, -.05f), seed * 7 + i * 31, rk.r * 2.15f);
                 rock.name = "rock " + i;
+                // 12-08 (QJ, GPT round 5 #8: "the patterned moss boulder is wider than either pet and claims the clearest patch of
+                // arena"): where and how wide the rocks are is the rules' (Gale), so the bigger ones only sit lower, as mossy
+                // mounds: same footprint for the bounces, less height to outweigh the pets 建议
+                var lowered = rock.transform.localScale;
+                lowered.y *= Mathf.Lerp(.95f, .70f, Mathf.InverseLerp(.42f, .72f, rk.r));
+                rock.transform.localScale = lowered;
                 ContactShadow.AddStatic(rock, .85f);
                 rockViews.Add((rock.transform, rock.transform.localScale));
             }
