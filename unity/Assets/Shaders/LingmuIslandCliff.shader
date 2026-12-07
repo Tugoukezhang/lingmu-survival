@@ -161,7 +161,10 @@ Shader "Lingmu/IslandCliff"
                 // Macro noise in world space to break horizontal rock repetition & wave the strata boundary
                 half macro = VNoise(half2(i.positionWS.xz * 0.09h + i.positionWS.y * 0.07h));
                 half macro2 = VNoise(half2(i.positionWS.xz * 0.21h - 3.7h));
-                half vergeWave = (macro2 - 0.5h) * 0.14h;
+                // 12-08 (QN, GPT round 7 #4 + Antigravity #1: "a green lip and a narrow, even soil stripe follow every bend; the
+                // island reads as stacked sheets"): a broad wander (~16 m) on top of the small one moves the turf's lower edge
+                // ±17 cm, so some stretches of green run further down the rock and others stop short over more earth 建议
+                half vergeWave = (macro2 - 0.5h) * 0.14h + (VNoise(half2(i.positionWS.xz * 0.062h + 5.3h)) - 0.5h) * 0.34h;
 
                 float vergeV = saturate(1.0f - (i.uv.y + vergeWave) / max(_VergeHeight, 0.1f));
                 float2 vergeUV = float2(i.uv.x, vergeV);

@@ -798,10 +798,12 @@ namespace Lingmu.World
                 var f = home.FarmRect; var e = home.ExpandRect; var c = home.CottageRect;
                 Foot(home.Tent.x + .5f, home.Tent.y + .98f, 1.12f, .84f);
                 var chest = IslandShape.HomeChestCentre(home);
-                Foot(chest.x, chest.y + .11f, .64f, .58f);
+                // 12-08 (QN, Antigravity round 7 #2: "oversized blurry soil halos under the mailbox and chest, like decals"): the
+                // two smallest props' trampled patches shrink by about a quarter; the tent door and campfire keep theirs 建议
+                Foot(chest.x, chest.y + .11f, .50f, .45f);
                 Foot(home.Campfire.x + .5f, home.Campfire.y + .52f, 1.13f, .91f);
                 Foot(c.x + c.w * .5f, c.y + c.h + .48f, 1.16f, .90f);
-                Foot(c.x + c.w - .5f, c.y + c.h + .52f, .65f, .54f);
+                Foot(c.x + c.w - .5f, c.y + c.h + .52f, .48f, .40f);
                 Foot(home.ShipBox.x + .5f, home.ShipBox.y + .65f, .80f, .69f);
                 Foot(home.SeedStand.x + .5f, home.SeedStand.y + .73f, .89f, .77f);
                 var bowl = IslandShape.HomeBowlCentre(home);

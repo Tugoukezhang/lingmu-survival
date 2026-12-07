@@ -45,9 +45,11 @@ namespace Lingmu.World
                     if (Inland(tile.x, tile.y)) break;
                     radius -= .05f; p = island.center + radius * spoke;
                 }
-                p.y += .32f + .36f * R();
+                // 12-08 (QN, Antigravity round 7 #8: "blurry white fog stripes lying across the grass"): from the game camera a
+                // 3.7:1 card reads as a thin strip. Taller, softer cards (≈2:1), raised so their feet stay clear of the turf 建议
+                p.y += .44f + .30f * R();
                 var t = new GameObject("mist card").transform; t.SetParent(root, false);
-                t.localPosition = p; t.localScale = new Vector3(1.7f + 1.1f * R(), .50f + .26f * R(), 1);
+                t.localPosition = p; t.localScale = new Vector3(1.7f + 1.1f * R(), .82f + .36f * R(), 1);
                 t.gameObject.AddComponent<MeshFilter>().sharedMesh = quad;
                 var view = t.gameObject.AddComponent<MeshRenderer>(); view.sharedMaterial = mist.material;
                 view.shadowCastingMode = ShadowCastingMode.Off; view.receiveShadows = false; view.enabled = false;
@@ -74,8 +76,11 @@ namespace Lingmu.World
                 view.enabled = near > 0; if (!view.enabled) continue;
                 // 11-28 review: yaw alone keeps the wisps low and broad as the camera pitches down.
                 delta.y = 0; if (delta.sqrMagnitude > .0001f) card.rotation = Quaternion.LookRotation(delta);
-                float alpha = Mathf.SmoothStep(0, 1, amount) * near * (.24f + .05f * Mathf.Sin(t * .36f + phase));
-                block.SetColor(Base, new Color(.84f, .83f, .98f, alpha));
+                float alpha = Mathf.SmoothStep(0, 1, amount) * near * (.17f + .04f * Mathf.Sin(t * .36f + phase));   // QN: was .24 ± .05
+                // QN: half-way to the fog colour, so at night the wisps are a lighter blue haze, not white cut-outs on the dark
+                // grass (the same rule as the battle's cloud banks) 建议
+                var tint = Color.Lerp(RenderSettings.fogColor, new Color(.84f, .83f, .98f), .55f); tint.a = alpha;
+                block.SetColor(Base, tint);
                 block.SetVector(MapST, new Vector4(.498f, .498f, .001f + i % 2 * .5f, .001f + i / 2 % 2 * .5f));
                 view.SetPropertyBlock(block);
             }

@@ -198,8 +198,10 @@ Shader "Lingmu/IslandTop"
                 #ifndef UNITY_COLORSPACE_GAMMA
                     stroke = FastLinearToSRGB(stroke);
                 #endif
-                half nearW = 1.0h - smoothstep(10.0h, 34.0h, half(distance(GetCameraPositionWS(), i.positionWS)));
-                grassCol *= 1.0h + (stroke - 0.5h) * _DetailStrength * nearW;
+                // 12-08 (QN, GPT round 7 #3: "fine lime ticks cover the turf almost uniformly and compete with the wind streak and
+                // small animals; fade them before they fall below a pixel"): 70% strength, gone between 8 and 24 m 建议
+                half nearW = 1.0h - smoothstep(8.0h, 24.0h, half(distance(GetCameraPositionWS(), i.positionWS)));
+                grassCol *= 1.0h + (stroke - 0.5h) * _DetailStrength * 0.7h * nearW;
 
                 // Height-eroded transitions: path -> grass, slotG (farm soil / town plaza) -> grass+path, sand -> shoreline
                 half pathW = lerp(HeightMask(splat.r, grassH, pathTex.a, _BlendDepth), splat.r, 0.54h * _GroundZones);

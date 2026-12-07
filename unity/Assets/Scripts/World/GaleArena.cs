@@ -170,7 +170,10 @@ namespace Lingmu.World
             // Distant floating mini-islets & visible cloud banks around the horizon so the arena reads as high above the cloud sea
             var isletSpots = new[]
             {
-                (new Vector3(-7.6f, -1.45f, 8.2f), 1.45f, true),
+                // 12-08 (QN, Antigravity rounds 6-7 #8: "the islet with the tree sits right behind the enemy and pulls focus"):
+                // further out, lower and to the screen's left (the camera looks along about (-.68, .73) here), into the empty sky
+                // between the pet card and the enemy, so it reads as distance, not as a second stage 建议 (was -7.6, -1.45, 8.2, size 1.45)
+                (new Vector3(-15.5f, -2.5f, 7.1f), 1.30f, true),
                 (new Vector3(8.2f, -1.65f, 7.6f), 1.35f, false),
                 (new Vector3(-8.8f, -2.05f, 1.4f), 1.20f, false),
             };
