@@ -123,7 +123,15 @@ namespace Lingmu.Game
                 things[c.id] = go;
                 if (S.expedition.changes.chests.Contains(c.id)) chest.SetOpened();
             }
-            foreach (var t in isl.thorns) things[t.id] = ModelLibrary.Place("thorn", props, W(t.tx, t.ty), .95f, true, Hash(t.id, isl.seed) % 360);
+            // 12-08 (QL, Antigravity round 6 #4: "a charred dirty blot on the bright grass"): the brambles' texture is a mid
+            // brown (124,77,58), but under PBR their tangle shadowed itself to (49,40,47). They light like the ground they
+            // grow in (Outdoor Surface, stone role: the island top's half-Lambert and cool, lifted cast shadows)
+            foreach (var t in isl.thorns)
+            {
+                var bramble = ModelLibrary.Place("thorn", props, W(t.tx, t.ty), .95f, true, Hash(t.id, isl.seed) % 360);
+                OutdoorFixture.Attach(bramble, OutdoorFixture.Surface.Stone);
+                things[t.id] = bramble;
+            }
             var lily = Resources.Load<Material>("Materials/LilyPad");
             var rng = new System.Random(isl.seed * 17 + 9);
             for (int y = 1; y < isl.rows - 1; y++)

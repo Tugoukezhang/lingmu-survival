@@ -249,7 +249,8 @@ namespace Lingmu.World
             }
             if (!atFire) return;
             float distance = Vector3.ProjectOnPlane(target-session.player.position,Vector3.up).magnitude;
-            var c = ordinaryRing; c.a *= .44f * (1-Mathf.SmoothStep(0,1,Mathf.InverseLerp(.83f,1.26f,distance)));
+            // 12-08 (QL): the ring's ordinary alpha went .52 → .74 (honey gold); at the fire it stays as faint as before (~.23)
+            var c = ordinaryRing; c.a *= .31f * (1-Mathf.SmoothStep(0,1,Mathf.InverseLerp(.83f,1.26f,distance)));
             actionRing.color = c; actionRing.forceRenderingOff = c.a < .005f;
         }
 

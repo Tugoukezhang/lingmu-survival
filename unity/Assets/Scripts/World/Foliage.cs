@@ -85,6 +85,10 @@ namespace Lingmu.World
                         m.SetFloat("_Wind", k.wind); m.SetFloat("_Flutter", k.flutter); m.SetFloat("_WindSpeed", k.speed);
                         m.SetFloat("_CanopyAt", k.canopy); m.SetFloat("_Sphere", k.sphere);
                         m.enableInstancing = true;
+                        // 12-08 (QL): the trunks' Tripo UVs are cut on almost every edge, so below the crown the bark is painted
+                        // (Shaders/LingmuFoliage.shader). Colours: the mean of each trunk texture's bark pixels (sRGB) 建议
+                        if (kind == "tree") { m.SetColor("_BarkColor", new Color32(146, 98, 53, 255)); m.SetFloat("_BarkFlat", .75f); }
+                        else if (kind == "pine") { m.SetColor("_BarkColor", new Color32(124, 70, 54, 255)); m.SetFloat("_BarkFlat", .75f); }
                         made[(src, kind)] = m;
                     }
                     mats[i] = m; changed = true;

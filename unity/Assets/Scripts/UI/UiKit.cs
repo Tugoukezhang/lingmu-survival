@@ -198,6 +198,9 @@ namespace Lingmu.UI
         public static Sprite BarFill => Kit5("bar_fill_white") ?? Kit4("bar_fill_white") ?? Capsule;
         public static Sprite SignTag => Kit5("tag") ?? Surface("map sign", 12, Cream, Finish.Stroke, Edge, 2.2f);
         internal static Sprite MiniRing => Surface("map bezel", 64, WoodMid, Finish.Bezel, whole: true);
+        // 12-08 (QL, Antigravity round 6 #6: "the joystick is a cold grey translucent disc, cut off from the warm cream-and-wood
+        // UI"): a cream disc (55%) inside a soft light-wood rim; the Image alpha fades both when the stick is idle 建议
+        internal static Sprite JoyDisc => Surface("joy disc", 64, Hex("fff6e4", .55f), Finish.Stroke, Hex("b8946e"), 3f, whole: true);
         internal static Sprite GoalWash => Surface("goal cream", 22, Hex("faf5ea", .93f), Finish.Stroke, Edge, 2.4f);
 
         static Sprite Field(string key, Func<float, float, Color> pixel, float ppu = 100)
@@ -228,7 +231,9 @@ namespace Lingmu.UI
         {
             float r = Mathf.Sqrt(x * x + y * y);
             // 11-28 review: feather both sides of a wider band so the spot reads softly on the ground.
-            return new Color(1, 1, 1, Mathf.SmoothStep(1, 0, Mathf.Abs(r - .87f) / .09f));
+            // 12-08 (QL, Antigravity round 6 #3: "a thin pure-white ring like a debug collider"): 20 soft dashes 建议
+            float dash = Mathf.SmoothStep(0, 1, Mathf.Clamp01(.5f + 2.2f * Mathf.Cos(Mathf.Atan2(y, x) * 20)));
+            return new Color(1, 1, 1, Mathf.SmoothStep(1, 0, Mathf.Abs(r - .87f) / .09f) * dash);
         }, N);
         public static Sprite Pointer => Field("pointer", (x, y) =>
         {

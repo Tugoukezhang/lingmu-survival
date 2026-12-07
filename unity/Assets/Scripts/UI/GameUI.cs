@@ -33,7 +33,6 @@ namespace Lingmu.UI
         RectTransform dreamChip;
         TextMeshProUGUI dreamText;
         Image phaseIcon, actionIcon, joyBaseImg;
-        Outline joyRing;
         string shownVerb, shownKind, shownDetail;
         RectTransform actionHint;
         TextMeshProUGUI actionHintText;
@@ -65,7 +64,8 @@ namespace Lingmu.UI
             BuildGuide();
             BuildWorldLabels();
             // 11-28 review: a translucent cream tint keeps the interaction cue quiet against the ground.
-            ring.color = Hex("fff3d6", .52f);
+            // 12-08 (QL, Antigravity round 6 #3: the cream read pure white on pale dirt and boards): a warm honey-gold 建议
+            ring.color = Hex("f6cf78", .74f);
             session.Changed += RefreshHud; session.Toast += ShowToast; session.Hurt += HurtFlash;
             session.DayEnded += ShowReport; session.BattleStarted += ShowBattle;
             OrbitCamera.OverUi = OverUi;
@@ -187,9 +187,8 @@ namespace Lingmu.UI
             moreTray.gameObject.SetActive(false);
 
             joyRest = new Vector2(224, 205);
-            joyBaseImg = Panel(hudRoot, "joystick", Hex("faf5ea", .28f), Circle, false);
+            joyBaseImg = Panel(hudRoot, "joystick", new Color(1, 1, 1, .62f), JoyDisc, false);
             joyBase = joyBaseImg.Dock(0, 0, .5f, .5f, joyRest.x, joyRest.y, 232, 232);
-            joyRing = joyBase.gameObject.AddComponent<Outline>(); joyRing.effectDistance = new Vector2(2, -2); joyRing.effectColor = Hex("6b4e3d", .45f);
             joyKnob = Panel(joyBase, "knob", Color.white, Kit5("circle_cream") ?? FlatCircle, false).Middle(0, 0, 82, 82);
             joyKnobGroup = joyKnob.gameObject.AddComponent<CanvasGroup>();
             joyKnobGroup.alpha = .55f;
@@ -311,8 +310,7 @@ namespace Lingmu.UI
             else joyBase.anchoredPosition = joyRest;
             joyKnob.anchoredPosition = stick * JoyRadius; PlayerMover.Stick = stick;
             joyKnobGroup.alpha = active ? .92f : .55f;
-            joyBaseImg.color = new Color(1f, .98f, .94f, active ? .44f : .26f);
-            joyRing.effectColor = Hex("6b4e3d", active ? .72f : .45f);
+            joyBaseImg.color = new Color(1, 1, 1, active ? 1f : .62f);   // 12-08 (QL): the rim is in the sprite (UiKit.JoyDisc)
         }
 
         void RenderMinimap()

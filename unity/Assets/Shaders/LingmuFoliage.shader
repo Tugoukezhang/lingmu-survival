@@ -18,6 +18,8 @@ Shader "Lingmu/Foliage"
         _Sphere ("Round canopy shading", Range(0, 1)) = 0.72
         _CanopyAt ("Canopy centre (share of the height)", Range(0.2, 0.9)) = 0.62
         _Bands ("Light / shade bands", Range(0, 1)) = 0.58
+        _BarkColor ("Bark colour (trunks)", Color) = (0.57, 0.38, 0.21, 1)
+        _BarkFlat ("Painted bark over the texture (trunks)", Range(0, 1)) = 0
     }
     SubShader
     {
@@ -32,6 +34,7 @@ Shader "Lingmu/Foliage"
             float _Height, _Base, _Wind, _WindSpeed, _Flutter;
             float _Sphere, _CanopyAt, _Bands;
             half _Wrap, _Translucency;
+            half4 _BarkColor; half _BarkFlat;
         CBUFFER_END
 
         float _LingmuFocusDist;
@@ -148,10 +151,22 @@ Shader "Lingmu/Foliage"
                 CameraFade(i.positionWS, i.positionCS);
                 half4 c = SAMPLE_TEXTURE2D(_BaseMap, sampler_BaseMap, i.uv) * _BaseColor;
                 half3 n = normalize(i.normalWS);
-                Light sun = GetMainLight(TransformWorldToShadowCoord(i.positionWS), i.positionWS, half4(1, 1, 1, 1));
+                half crown = i.treeInfo.y;
+                // 12-08 (QL, Antigravity round 6 #4: "sharp triangular facets on the roots"): the Tripo trunk has a UV seam on
+                // 564 of its 1,305 inner edges, so almost every face shows an unrelated stretch of bark and the faces read as a
+                // patchwork (smoothing the normals changed nothing). Below the crown the trunk is painted instead: the bark's
+                // mean colour (measured on the texture, Foliage.cs) with soft vertical streaks, a quarter of the texture left
+                // in (_BarkFlat .75). Its shadow is looked up a few centimetres out along the normal, so the big triangles
+                // don't shade themselves in patches 建议
+                half trunk = 1 - saturate(crown * 4);
+                float3 grain = i.positionWS * float3(7.0, 0.9, 7.0);
+                half streak = GouacheDapple(grain) * 0.7 + GouacheDapple(grain * 2.3 + 17.0) * 0.3;
+                half3 bark = _BarkColor.rgb * (0.84h + 0.30h * streak);
+                c.rgb = lerp(c.rgb, bark, trunk * _BarkFlat);
+                float3 shadowAt = i.positionWS + n * (0.07 * trunk);
+                Light sun = GetMainLight(TransformWorldToShadowCoord(shadowAt), i.positionWS, half4(1, 1, 1, 1));
 
                 // Painterly gouache dapple on foliage (leaves trunk untouched)
-                half crown = i.treeInfo.y;
                 float dapple = GouacheDapple(i.positionWS * 3.8) * 0.65 + GouacheDapple(i.positionWS * 9.2) * 0.35;
                 half ndl = dot(n, sun.direction) + (dapple - 0.5) * 0.22 * saturate(crown * 2.0);
                 half wrap = saturate((ndl + _Wrap) / (1 + _Wrap));

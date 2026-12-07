@@ -160,14 +160,22 @@ namespace Lingmu.Game
             {
                 if (t.name == "corner cobble") cobbles.Add(t);
                 else if (t.name == "corner shingle") t.gameObject.SetActive(false);   // the pale chip at the post's foot read as part of the "ball"
-                else if (!bark && t.name == "raised bed log" && t.TryGetComponent<MeshRenderer>(out var log)) bark = log.sharedMaterial;
+                else if (t.name == "raised bed log")
+                {
+                    if (!bark && t.TryGetComponent<MeshRenderer>(out var log)) bark = log.sharedMaterial;
+                    // 12-08 (QL, Antigravity round 6 #3: "four thin straight sticks frame a flat brown board"): stout, half-sunk
+                    // logs, 1.45× as thick (15–20 cm), their axis lifted so they still rest on the turf 建议
+                    var s = t.localScale; float grow = .45f * s.x;
+                    t.localScale = new Vector3(s.x * 1.45f, s.y, s.z * 1.45f);
+                    t.position += Vector3.up * grow * .35f;
+                }
             }
             foreach (var cobble in cobbles)
             {
-                // 22 cm tall, 17 cm across: a hand's width over the 11–14 cm logs   建议
-                var post = PropFx.Piece(edging.transform, "corner post", Vector3.zero, new Vector3(.17f, .11f, .17f),
+                // 28 cm tall, 22 cm across: a hand's width over the stouter logs (12-08 QL; was 22 × 17 cm)   建议
+                var post = PropFx.Piece(edging.transform, "corner post", Vector3.zero, new Vector3(.22f, .14f, .22f),
                     new Color(.60f, .42f, .26f), PrimitiveType.Cylinder);
-                post.transform.position = new Vector3(cobble.position.x, .11f, cobble.position.z);
+                post.transform.position = new Vector3(cobble.position.x, .14f, cobble.position.z);
                 post.transform.rotation = Quaternion.Euler(0, cobble.eulerAngles.y, 0);
                 if (bark) post.GetComponent<MeshRenderer>().sharedMaterial = bark;
                 cobble.gameObject.SetActive(false);

@@ -9,8 +9,10 @@ namespace Lingmu.World
     public sealed class AirshipMooring : MonoBehaviour
     {
         const int Segments = 7;
-        const float Swell = .045f, SwellHz = .32f, Thick = .04f, Sag = .14f;    // 建议 (first render: .032 read as a hair)
-        static readonly Color Hemp = new Color(.70f, .57f, .38f);              // 建议: a shade under the balloon's rope netting
+        // 12-08 (QL, Antigravity round 6 #7: "the mooring line reads as a straight grey iron rod"): under the pale sky fill the
+        // light hemp went grey, and the steep run hid its sag. A deeper, warmer hemp, a little thicker, sagging about twice as far 建议
+        const float Swell = .045f, SwellHz = .32f, Thick = .05f, Sag = .26f;    // 建议 (first render: .032 read as a hair)
+        static readonly Color Hemp = new Color(.62f, .45f, .27f);              // 建议: between the balloon's netting and the bollard rope
 
         Vector3 rest, shipEnd, bollard;
         Transform[] pieces;
