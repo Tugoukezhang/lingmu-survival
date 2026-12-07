@@ -231,6 +231,40 @@ public static class LingmuScenes
         pillow.SetVertices(v); pillow.SetUVs(0, uv); pillow.SetTriangles(t, 0);
         pillow.RecalculateNormals(); pillow.RecalculateBounds(); return pillow;
     }
+    // 12-08 (QO, GPT round 7 #7: "nearly every mound has a closed contour, so the bed looks laid on the earth rather than set
+    // into it"): a soil mound of real size (put it with scale 1) whose slope is zero at its rim, so it rises out of the ground
+    // with no steep side to shade into a ring: a flat top inside `flat` of the radius, a smoothstep shoulder out to the rim.
+    // Built at size (not scaled), so its normals follow the real shape. 5 rings x 14: 126 triangles
+    static readonly System.Collections.Generic.Dictionary<(Vector3, float), Mesh> mounds = new();
+    static Mesh Mound(Vector3 size, float flat)
+    {
+        if (mounds.TryGetValue((size, flat), out var made) && made) return made;
+        const int rings = 5, seg = 14;
+        var v = new System.Collections.Generic.List<Vector3> { new(0, size.y, 0) };
+        var uv = new System.Collections.Generic.List<Vector2> { new(.5f, .5f) };
+        var t = new System.Collections.Generic.List<int>();
+        for (int r = 1; r <= rings; ++r)
+        {
+            float k = (float)r / rings, h = 1 - Mathf.Clamp01((k - flat) / (1 - flat)); h = h * h * (3 - 2 * h);
+            for (int i = 0; i < seg; ++i)
+            {
+                float a = 2 * Mathf.PI * i / seg, x = Mathf.Cos(a) * k * .5f, z = Mathf.Sin(a) * k * .5f;
+                v.Add(new Vector3(x * size.x, h * size.y, z * size.z)); uv.Add(new Vector2(.5f + x, .5f + z));
+            }
+        }
+        // clockwise from above (Unity's front face): centre, next, this
+        for (int i = 0; i < seg; ++i) { t.Add(0); t.Add(1 + (i + 1) % seg); t.Add(1 + i); }
+        for (int r = 1; r < rings; ++r)
+            for (int i = 0; i < seg; ++i)
+            {
+                int a = 1 + (r - 1) * seg + i, b = 1 + (r - 1) * seg + (i + 1) % seg, c = a + seg, d = b + seg;
+                t.Add(a); t.Add(b); t.Add(d); t.Add(a); t.Add(d); t.Add(c);
+            }
+        var m = new Mesh { name = "soil mound" };
+        m.SetVertices(v); m.SetUVs(0, uv); m.SetTriangles(t, 0);
+        m.RecalculateNormals(); m.RecalculateBounds(); m.RecalculateTangents();
+        return mounds[(size, flat)] = m;
+    }
     static Mesh Plank(Vector3 size, float chamfer)
     {
         if (planks.TryGetValue((size, chamfer), out var made) && made) return made;
@@ -521,12 +555,15 @@ public static class LingmuScenes
         // 12-07 (QI, both round-5 reviews: "three loaves / little boats laid on the grass"): one low rounded bed of damp soil under
         // the rows meets the turf with a single soft edge, and each row is three overlapping humps (round ends, a rolling top) 建议
         // 12-08 (QK, round 6: "dark-rimmed buns" / "the bed reads black-grey"): dry warm soil, and lower humps that melt into the bed
+        // 12-08 (QO, GPT round 7 #7: "nearly every mound has a closed contour"): the bed and its humps are soil mounds that
+        // rise out of the ground (Mound: zero slope at the rim) instead of squashed pebbles, whose steep sides shaded into a
+        // dark ring round each one. The bed's rim sinks just under the turf, the humps' rims under the bed 建议
         var tilled = soil;
-        patch.Put(pebble, tilled, new(0, -.02f, 0), new(1.78f, .09f, 1.72f));
+        patch.Put(Mound(new(1.78f, .06f, 1.72f), .55f), tilled, new(0, -.015f, 0), Vector3.one);
         for (int i = -1; i <= 1; i++)
         {
             for (int j = -1; j <= 1; j++)
-                patch.Put(pebble, tilled, new(i * .51f, .02f, j * .44f), new(.46f, .11f, .62f), new(0, i * 17 + j * 29, 0));
+                patch.Put(Mound(new(.46f, .075f, .62f), .2f), tilled, new(i * .51f, .02f, j * .44f), Vector3.one, new(0, i * 17 + j * 29, 0));
             for (int j = -1; j <= 1; j++)
             {
                 // 12-07 (GPT review): Cup each cabbage head in overlapping outer leaves.

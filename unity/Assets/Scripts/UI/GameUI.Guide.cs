@@ -147,13 +147,35 @@ namespace Lingmu.UI
                     local.y = Mathf.Min(size.y - inset, head.yMax + 12);
             }
             goalMarker.gameObject.SetActive(inside); goalArrow.gameObject.SetActive(!inside);
-            if (inside) { goalMarker.anchoredPosition = local; return; }
+            if (inside) { goalMarker.anchoredPosition = BelowToasts(local, 34, 6, 71); return; }
             var c = size * .5f; var d = local - c; if (d.sqrMagnitude < 1) d = Vector2.up;
             float t = Mathf.Min((c.x - inset) / Mathf.Max(.0001f, Mathf.Abs(d.x)), (c.y - inset) / Mathf.Max(.0001f, Mathf.Abs(d.y)));
-            goalArrow.anchoredPosition = c + d * t;
+            goalArrow.anchoredPosition = BelowToasts(c + d * t, 39, 39, 39);
             float angle = Mathf.Atan2(d.y, d.x) * Mathf.Rad2Deg;
             goalArrow.localEulerAngles = new Vector3(0, 0, angle); goalArrow.GetChild(0).localEulerAngles = new Vector3(0, 0, -angle);
         }
+        // 12-08 (QO, Antigravity round 7 #8: "the 起雾了 capsule's lower edge is covered by the yellow ! pointer"): the goal
+        // marker and the edge arrow step down under the fog strip and any toast that is showing (both hang from the top).
+        // `at` is in flyLayer units from its lower-left corner; half-width, and the reach below and above that point
+        static readonly Vector3[] toastCorners = new Vector3[4];
+        Vector2 BelowToasts(Vector2 at, float half, float below, float above)
+        {
+            foreach (var toast in toasts)
+                if (!toast.g || toast.g.alpha > .02f) at = BelowStrip(toast.r, at, half, below, above);
+            return BelowStrip(nightStrip, at, half, below, above);
+        }
+        Vector2 BelowStrip(RectTransform strip, Vector2 at, float half, float below, float above)
+        {
+            if (!strip || !strip.gameObject.activeInHierarchy) return at;
+            strip.GetWorldCorners(toastCorners);
+            Vector2 lo = flyLayer.InverseTransformPoint(toastCorners[0]), hi = lo;
+            for (int i = 1; i < 4; i++) { Vector2 q = flyLayer.InverseTransformPoint(toastCorners[i]); lo = Vector2.Min(lo, q); hi = Vector2.Max(hi, q); }
+            lo -= flyLayer.rect.min; hi -= flyLayer.rect.min;
+            if (at.x + half > lo.x && at.x - half < hi.x && at.y + above > lo.y - 4 && at.y - below < hi.y)
+                at.y = Mathf.Max(below + 8, lo.y - 4 - above);
+            return at;
+        }
+
         void CheckFog()
         {
             var s = session.S;

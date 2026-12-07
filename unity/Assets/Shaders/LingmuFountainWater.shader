@@ -35,8 +35,9 @@ Shader "Lingmu/FountainWater"
                 float _ScrollSpeed, _Wobble, _EndFade;
             CBUFFER_END
 
-            struct Attributes { float4 positionOS : POSITION; float3 normalOS : NORMAL; float2 uv : TEXCOORD0; };
-            struct Varyings { float4 positionCS : SV_POSITION; float2 uv : TEXCOORD0; float3 positionWS : TEXCOORD1; float3 normalWS : TEXCOORD2; half fog : TEXCOORD3; };
+            // 12-08 (QO): uv1.x hides the surface (the battle's wind ribbon behind edge stones); meshes without uv1 read 0, all shown
+            struct Attributes { float4 positionOS : POSITION; float3 normalOS : NORMAL; float2 uv : TEXCOORD0; float2 uv1 : TEXCOORD1; };
+            struct Varyings { float4 positionCS : SV_POSITION; float3 uv : TEXCOORD0; float3 positionWS : TEXCOORD1; float3 normalWS : TEXCOORD2; half fog : TEXCOORD3; };
 
             float Hash(float2 p) { return frac(sin(dot(p, float2(127.1, 311.7))) * 43758.5453); }
             float Noise(float2 p)
@@ -57,7 +58,7 @@ Shader "Lingmu/FountainWater"
                 o.positionWS = TransformObjectToWorld(positionOS);
                 o.positionCS = TransformWorldToHClip(o.positionWS);
                 o.normalWS = TransformObjectToWorldNormal(v.normalOS);
-                o.uv = v.uv;
+                o.uv = float3(v.uv, v.uv1.x);
                 o.fog = ComputeFogFactor(o.positionCS.z);
                 return o;
             }
@@ -78,7 +79,7 @@ Shader "Lingmu/FountainWater"
                 half3 col = lerp(_ShallowColor.rgb, _HighlightColor.rgb, saturate(streak * 0.8 + fres * 0.5 + spec));
                 float endFade = lerp(1.0, smoothstep(0.0, 0.12, v) * smoothstep(1.0, 0.82, v), _EndFade);
                 float sideFade = sin(saturate(u) * 3.14159265);
-                half a = saturate(_ShallowColor.a * 0.70 + streak * 0.25 + fres * 0.22 + spec * 0.25) * endFade * (0.45 + 0.55 * sideFade);
+                half a = saturate(_ShallowColor.a * 0.70 + streak * 0.25 + fres * 0.22 + spec * 0.25) * endFade * (0.45 + 0.55 * sideFade) * (1.0 - saturate(i.uv.z));
                 return half4(MixFog(col, i.fog), a);
             }
             ENDHLSL

@@ -178,7 +178,7 @@ namespace Lingmu.Game
                     new Color(.60f, .42f, .26f), PrimitiveType.Cylinder);
                 post.transform.position = new Vector3(cobble.position.x, .14f, cobble.position.z);
                 post.transform.rotation = Quaternion.Euler(0, cobble.eulerAngles.y, 0);
-                if (bark) post.GetComponent<MeshRenderer>().sharedMaterial = bark;
+                if (bark) post.GetComponent<MeshRenderer>().sharedMaterial = PaintedTimber.For(bark) ?? bark;
                 cobble.gameObject.SetActive(false);
             }
         }

@@ -129,32 +129,13 @@ namespace Lingmu.World
             terrain = ground.AddComponent<IslandTerrain>(); terrain.shape = shape; ground.SetActive(true);
             var grass = ground.AddComponent<GrassField>(); grass.terrain = terrain; grass.seed = seed; grass.flowersPerTile = .55f;
 
-            // Delicate translucent wind-ribbon boundary around the bounce radius (replaces the heavy cotton-ball ring)
-            BuildWindRibbon(g.field.radius);
-
-            // Rustic wooden rim posts with small pastel wind pennants, perimeter shrubs & edge pebbles outside the bounce ring
+            // Perimeter shrubs & edge pebbles outside the bounce ring, then rustic wooden rim posts with small pastel wind pennants.
+            // 12-08 (QO, Antigravity round 7 #4: "a hard white ring cuts straight through the rock at the lower right; the flag
+            // posts are thin as toothpicks and one stands in a bush"): a stone cluster spreads up to ~.8 m, so where the turf
+            // outside the ring is narrow its pebbles reach the ring. The shrubs and stones now come first: the posts step aside
+            // from them, and the wind ribbon fades out where one reaches it (a broken wind line passing behind the stones) 建议
             var rnd = new System.Random(seed);
-            var cedar = new Color(.64f, .47f, .33f);
-            Color[] flagColors = { new Color(.94f, .86f, .64f), new Color(.89f, .55f, .47f), new Color(.65f, .82f, .88f) };
-            int postCount = 11;
-            for (int i = 0; i < postCount; i++)
-            {
-                float ang = (i + .25f + (float)rnd.NextDouble() * .45f) / postCount * Mathf.PI * 2f;
-                float rr = g.field.radius + .22f + (float)rnd.NextDouble() * .14f;
-                var localPos = new Vector3(Mathf.Cos(ang), 0, Mathf.Sin(ang)) * rr;
-                float h = .36f + (float)rnd.NextDouble() * .14f;
-                var post = PropFx.Piece(transform, "rim post", localPos + Vector3.up * (h * .46f), new Vector3(.085f, h * .5f, .085f), cedar, PrimitiveType.Cylinder);
-                post.transform.localRotation = Quaternion.Euler(((float)rnd.NextDouble() - .5f) * 8f, 0, ((float)rnd.NextDouble() - .5f) * 8f);
-                if (i % 2 == 0)
-                {
-                    var pivot = new GameObject("wind flag").transform;
-                    pivot.SetParent(transform, false);
-                    pivot.localPosition = localPos + Vector3.up * (h * .86f);
-                    var cloth = PropFx.Piece(pivot, "pennant", new Vector3(0, 0, .16f), new Vector3(.02f, .12f, .32f), flagColors[i % flagColors.Length]);
-                    cloth.GetComponent<Renderer>().shadowCastingMode = ShadowCastingMode.Off;
-                    flags.Add((pivot, 0f));
-                }
-            }
+            var keepClear = new List<(Vector3 at, float reach)>();
             for (int i = 0; i < 6; i++)
             {
                 float ang = (i + .4f + (float)rnd.NextDouble() * .35f) / 6f * Mathf.PI * 2f;
@@ -162,9 +143,54 @@ namespace Lingmu.World
                 if (edgeR <= g.field.radius + .28f) continue;
                 var pos = W(new GV(Mathf.Cos(ang), Mathf.Sin(ang)) * edgeR, 0);
                 if (i % 2 == 0)
+                {
                     ModelLibrary.Place("shrub", transform, pos, .44f + (float)rnd.NextDouble() * .14f, true, (float)rnd.NextDouble() * 360f);
+                    keepClear.Add((transform.InverseTransformPoint(pos), .45f));
+                }
                 else
+                {
                     StoneKit.ShoreStones(transform, pos, seed * 19 + i * 43);
+                    keepClear.Add((transform.InverseTransformPoint(pos), .82f));
+                }
+            }
+            bool Crowded(Vector3 p)
+            {
+                foreach (var (at, reach) in keepClear)
+                    if (new Vector2(p.x - at.x, p.z - at.z).magnitude < reach + .14f) return true;
+                return false;
+            }
+
+            // Delicate translucent wind-ribbon boundary around the bounce radius (replaces the heavy cotton-ball ring)
+            BuildWindRibbon(g.field.radius, keepClear);
+
+            var cedar = new Color(.64f, .47f, .33f);
+            Color[] flagColors = { new Color(.94f, .86f, .64f), new Color(.89f, .55f, .47f), new Color(.65f, .82f, .88f) };
+            int postCount = 11;
+            for (int i = 0; i < postCount; i++)
+            {
+                float ang = (i + .25f + (float)rnd.NextDouble() * .45f) / postCount * Mathf.PI * 2f;
+                float rr = g.field.radius + .22f + (float)rnd.NextDouble() * .14f;
+                float h = .36f + (float)rnd.NextDouble() * .14f;
+                var tilt = Quaternion.Euler(((float)rnd.NextDouble() - .5f) * 8f, 0, ((float)rnd.NextDouble() - .5f) * 8f);
+                var localPos = new Vector3(Mathf.Cos(ang), 0, Mathf.Sin(ang)) * rr;
+                for (int step = 1; step <= 4 && Crowded(localPos); step++)   // ±.6 m, then ±1.2 m along the rim
+                {
+                    float a = ang + (step % 2 == 1 ? 1 : -1) * ((step + 1) / 2) * .11f;
+                    localPos = new Vector3(Mathf.Cos(a), 0, Mathf.Sin(a)) * rr;
+                }
+                if (Crowded(localPos)) continue;
+                // QO: 8.5 → 11 cm thick, pennants a fifth bigger, so they still read as posts on a phone 建议
+                var post = PropFx.Piece(transform, "rim post", localPos + Vector3.up * (h * .46f), new Vector3(.11f, h * .5f, .11f), cedar, PrimitiveType.Cylinder);
+                post.transform.localRotation = tilt;
+                if (i % 2 == 0)
+                {
+                    var pivot = new GameObject("wind flag").transform;
+                    pivot.SetParent(transform, false);
+                    pivot.localPosition = localPos + Vector3.up * (h * .86f);
+                    var cloth = PropFx.Piece(pivot, "pennant", new Vector3(0, 0, .2f), new Vector3(.025f, .15f, .39f), flagColors[i % flagColors.Length]);
+                    cloth.GetComponent<Renderer>().shadowCastingMode = ShadowCastingMode.Off;
+                    flags.Add((pivot, 0f));
+                }
             }
 
             // Distant floating mini-islets & visible cloud banks around the horizon so the arena reads as high above the cloud sea
@@ -419,13 +445,14 @@ namespace Lingmu.World
             PropFx.Emit(litStars, pet.holder.position + Vector3.up * .38f, Vector3.up * .32f, PropFx.Gold, .16f, .52f);
         }
 
-        void BuildWindRibbon(float radius)
+        void BuildWindRibbon(float radius, List<(Vector3 at, float reach)> keepClear)
         {
             var go = new GameObject("wind ribbon");
             go.transform.SetParent(transform, false);
             const int seg = 72;
             var verts = new Vector3[(seg + 1) * 2];
             var uvs = new Vector2[verts.Length];
+            var hide = new Vector2[verts.Length];
             var tris = new int[seg * 6];
             for (int i = 0; i <= seg; i++)
             {
@@ -437,13 +464,20 @@ namespace Lingmu.World
                 verts[i * 2 + 1] = dir * rOut + Vector3.up * (.13f + .03f * Mathf.Cos(a * 4f));
                 uvs[i * 2] = new Vector2(0, u * 4f);
                 uvs[i * 2 + 1] = new Vector2(1, u * 4f);
+                // QO: second channel = how much is hidden: all of it within a stone cluster's or shrub's reach, none .45 m past it
+                for (int side = 0; side < 2; side++)
+                {
+                    var p = verts[i * 2 + side]; float gap = 99;
+                    foreach (var (at, reach) in keepClear) gap = Mathf.Min(gap, new Vector2(p.x - at.x, p.z - at.z).magnitude - reach);
+                    hide[i * 2 + side] = new Vector2(1 - Mathf.SmoothStep(0, 1, gap / .45f), 0);
+                }
                 if (i == seg) continue;
                 int b = i * 2, k = i * 6;
                 tris[k] = b; tris[k + 1] = b + 2; tris[k + 2] = b + 1;
                 tris[k + 3] = b + 1; tris[k + 4] = b + 2; tris[k + 5] = b + 3;
             }
             var mesh = new Mesh { name = "wind ribbon" };
-            mesh.SetVertices(verts); mesh.SetUVs(0, uvs); mesh.SetTriangles(tris, 0); mesh.RecalculateNormals(); mesh.RecalculateBounds();
+            mesh.SetVertices(verts); mesh.SetUVs(0, uvs); mesh.SetUVs(1, hide); mesh.SetTriangles(tris, 0); mesh.RecalculateNormals(); mesh.RecalculateBounds();
             arenaOwned.Add(mesh);
             go.AddComponent<MeshFilter>().sharedMesh = mesh;
             ribbonRenderer = go.AddComponent<MeshRenderer>();
@@ -451,8 +485,9 @@ namespace Lingmu.World
             if (wShader)
             {
                 ribbonMat = new Material(wShader) { name = "wind ribbon mat" };
-                ribbonMat.SetColor("_ShallowColor", new Color(0.90f, 0.96f, 1.0f, 0.24f));   // 建议: all round now, so fainter
-                ribbonMat.SetColor("_HighlightColor", new Color(1.0f, 0.99f, 0.94f, 0.50f));
+                // QO: warm white instead of a cool blue-white (it read as a debug wire on the lime turf), a little fainter 建议
+                ribbonMat.SetColor("_ShallowColor", new Color(0.98f, 0.96f, 0.90f, 0.21f));
+                ribbonMat.SetColor("_HighlightColor", new Color(1.0f, 0.97f, 0.89f, 0.44f));
                 ribbonMat.SetFloat("_ScrollSpeed", 0.9f);
                 ribbonMat.SetFloat("_EndFade", 0);   // 12-06: the whole ring, not one quarter of it (GPT review: "a white sweep along the empty edge")
                 arenaOwned.Add(ribbonMat);

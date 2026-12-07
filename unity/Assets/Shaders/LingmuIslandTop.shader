@@ -34,6 +34,7 @@ Shader "Lingmu/IslandTop"
         _SandTile ("Inv Tile Metres (Sand)", Float) = 0.4
         _GrassBump ("Grass Normal Scale", Range(0, 2)) = 0.35
         _SlotGBump ("Soil/Stone Normal Scale", Range(0, 2)) = 0.75
+        _FieldFurrows ("Raked furrows on the soil slot (home farm)", Range(0, 1)) = 0
         _MacroMix ("Macro Meadow Variation", Range(0, 1)) = 0.42
         _MacroTint ("Macro Warm/Cool Tint Strength", Range(0, 0.3)) = 0.09
         _BlendDepth ("Height Blend Depth", Range(0.05, 0.6)) = 0.24
@@ -73,6 +74,7 @@ Shader "Lingmu/IslandTop"
                 half _DetailStrength;
                 half _GrassBump;
                 half _SlotGBump;
+                half _FieldFurrows;
                 half _MacroMix;
                 half _MacroTint;
                 half _BlendDepth;
@@ -213,6 +215,16 @@ Shader "Lingmu/IslandTop"
                 half slotGW = HeightMask(splat.g, curH, slotGTex.a, _BlendDepth * 0.85h);
                 half fountainCourse = _GroundZones * smoothstep(0.50h, 0.90h, min(splat.g, splat.a));
                 half3 paving = lerp(slotGTex.rgb, baseMap.rgb, fountainCourse);
+                // 12-08 (QO, Antigravity round 7 #5: "the field is one flat grey-brown noise sheet with no turned furrows"): on
+                // the home farm the soil is raked: three furrows a metre running east-west like the tilled mounds' rows, wavering
+                // a little, broad light crests and narrower darker troughs, gone by 45 m where they would shimmer 建议
+                if (_FieldFurrows > 0.0h)
+                {
+                    float row = i.positionWS.z * 3.0 + 0.07 * sin(i.positionWS.x * 2.3) + 0.04 * sin(i.positionWS.x * 5.1 + 1.7);
+                    half crest = pow(0.5h + 0.5h * half(cos(row * 6.2831853)), 0.55h);
+                    half rake = _FieldFurrows * (1.0h - smoothstep(25.0h, 45.0h, half(distance(GetCameraPositionWS(), i.positionWS))));
+                    paving *= lerp(1.0h, 0.84h + 0.24h * crest, rake);
+                }
                 albedo = lerp(albedo, paving, slotGW);
                 curH = lerp(curH, slotGTex.a, slotGW);
 

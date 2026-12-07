@@ -256,7 +256,9 @@ namespace Lingmu.UI
                 // The spot the action button acts on always keeps its label, whatever its reach.
                 if (pet ? !active && !aiming && d > WildPet.TagRange * WildPet.TagRange : !active && d > range * range) return;
                 var anchor = LabelAnchor(s, a, owner, feet);
-                int priority = active ? 0 : aiming || pet && pet.Alarmed ? 1 : 2;
+                // 12-08 (QO, Antigravity round 6 #6: "the 果蔬筐 label sits right against Granny's speech line"): a resident's
+                // line or name is placed before a plain place label, and a place label keeps a gap from it (TryLabelRect)
+                int priority = active ? 0 : aiming || pet && pet.Alarmed ? 1 : a != null ? 2 : 3;
                 var item = new WorldLabel { spot = s, actor = a, anchor = anchor, active = active || aiming, distance = d, priority = priority };
                 if (!ProjectLabel(cam, anchor, out item.screen)) return;
                 foreach (var previous in labelCandidates) if (item.Same(previous)) return;
@@ -467,14 +469,19 @@ namespace Lingmu.UI
             var p = item.screen;
             p.y += size.y * .5f + (name ? 0 : 9);
             rect = new UnityEngine.Rect(p - size * .5f, size);
-            if (!ClearOfHud(rect) || TouchesLabelRects(rect, labelRects)) return false;
+            // QO: a plain place label (priority 3) keeps 14 units clear of the labels already placed, or yields, so two chips
+            // never read as one cluster; the others only need to clear them 建议
+            float gap = item.priority >= 3 ? 14 : 0;
+            if (!ClearOfHud(rect) || TouchesLabelRects(Grown(rect, gap), labelRects)) return false;
             if (!rect.Overlaps(head)) return true;
             // 12-05 (review): a label that would cover the hero's head (a pet just ahead of the hero, a place behind it)
             // lifts clear above it instead of vanishing.
             p.y = Mathf.Max(item.screen.y, head.yMax) + size.y * .5f + 12;
             rect.center = p;
-            return ClearOfHud(rect) && !TouchesLabelRects(rect, labelRects);
+            return ClearOfHud(rect) && !TouchesLabelRects(Grown(rect, gap), labelRects);
         }
+        static UnityEngine.Rect Grown(UnityEngine.Rect r, float by) =>
+            by <= 0 ? r : new UnityEngine.Rect(r.x - by, r.y - by, r.width + 2 * by, r.height + 2 * by);
 
         LabelLook MeasureLabel(WorldLabel item)
         {

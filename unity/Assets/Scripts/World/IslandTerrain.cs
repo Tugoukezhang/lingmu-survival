@@ -205,6 +205,8 @@ namespace Lingmu.World
             topMat.SetColor("_BaseColor", Color.white); topMat.SetTexture("_BaseMap", ground);
             if (splatMap && topMat.HasProperty("_SplatMap")) topMat.SetTexture("_SplatMap", splatMap);
             if (topMat.HasProperty("_Cutoff")) topMat.SetFloat("_Cutoff", .5f);
+            // 12-08 (QO): the home farm's soil is raked into furrows (Shaders/LingmuIslandTop.shader, _FieldFurrows)
+            if (topMat.HasProperty("_FieldFurrows")) topMat.SetFloat("_FieldFurrows", preset == "home" ? 1 : 0);
             if (preset == "town" && topMat.HasProperty("_PlazaTex"))
             {
                 var plazaTex = topMat.GetTexture("_PlazaTex");
@@ -595,7 +597,12 @@ namespace Lingmu.World
         // The ground under the paving: dark damp soil (a little moss) in the joints and hugging the outer stones, so each
         // stone reads as bedded in, not laid on top.
         static readonly Color JointSoil = Ink(0x6c583f), JointMoss = Ink(0x5d6a3b);
-        static Color StoneSeat(Color under, Slab s, Vector2 p, float fine, out float coverage)
+        // 12-08 (QO, GPT round 7 #7: "nearly every slab has a closed contour, so the paving looks laid on the earth rather than
+        // set into it; lose whole stretches of outline"): one mask in tile space (~.9 m blobs, about two stones across), so
+        // neighbouring stones lose the same stretch: there the dark seat fades to the path's own soil and the slab's lip keeps
+        // its face colour instead of the darker painted rim. About two-fifths of the outline goes 建议
+        static float OutlineLoss(Vector2 p) => Fade(.44f, .58f, Mathf.PerlinNoise(p.x * 1.15f + 23.7f, p.y * 1.15f + 61.3f));
+        static Color StoneSeat(Color under, Slab s, Vector2 p, float fine, float loss, out float coverage)
         {
             float e = s.Edge(p);
             coverage = 1 - Fade(-.012f, .004f, e);
@@ -603,7 +610,7 @@ namespace Lingmu.World
             // damp soil and moss, so the path reads as one paved surface instead of light stones dotted on light dirt
             float joint = 1 - Fade(.004f, .09f, e);
             if (joint <= 0) return under;
-            return Color.Lerp(under, Color.Lerp(JointSoil, JointMoss, Fade(.40f, .75f, fine) * .7f), joint * joint * .9f);
+            return Color.Lerp(under, Color.Lerp(JointSoil, JointMoss, Fade(.40f, .75f, fine) * .7f), joint * joint * .9f * (1 - .85f * loss));
         }
 
         Mesh stoneMesh; Material stoneMat;
@@ -675,12 +682,13 @@ namespace Lingmu.World
                     v.Add(W(inner, top)); uv.Add(cell + at);
                 }
                 int lip = v.Count;
-                foreach (var q in s.poly) { v.Add(W(q, top * .38f)); uv.Add(cell + Turn((q - s.c).normalized) * (.25f * .93f)); }
+                // QO: where the outline is lost (OutlineLoss) the lip stays on the face colour, not the darker painted rim
+                foreach (var q in s.poly) { v.Add(W(q, top * .38f)); uv.Add(cell + Turn((q - s.c).normalized) * (.25f * Mathf.Lerp(.93f, .66f, OutlineLoss(q)))); }
                 int skirt = v.Count;
                 if (!Flush) foreach (var q in s.poly)
                 {
                     var dir = (q - s.c).normalized;
-                    v.Add(W(q + dir * .012f, -.03f)); uv.Add(cell + Turn(dir) * (.25f * .97f));
+                    v.Add(W(q + dir * .012f, -.03f)); uv.Add(cell + Turn(dir) * (.25f * Mathf.Lerp(.97f, .70f, OutlineLoss(q))));
                 }
                 // the tile -> world flip (z = -y) mirrors the outline: pick the winding that faces up
                 bool flip = Vector3.Cross(v[topRing] - v[centre], v[topRing + 1] - v[centre]).y < 0;
@@ -989,11 +997,12 @@ namespace Lingmu.World
                         verge = Fade(.01f, .18f, d) * (1 - Fade(.30f, .64f, d));
                     }
                     bool paved = false;
+                    float outlineLoss = stones[bin] != null ? OutlineLoss(p) : 0;
                     if (stones[bin] != null)
                         foreach (var s in stones[bin])
                         {
                             if ((p - s.c).sqrMagnitude > (s.reach + .07f) * (s.reach + .07f)) continue;
-                            c = StoneSeat(c, s, p, fine, out float coverage);
+                            c = StoneSeat(c, s, p, fine, outlineLoss, out float coverage);
                             g *= 1 - coverage; paved |= coverage > .5f;
                         }
                     if (town)

@@ -63,6 +63,7 @@ namespace Lingmu.World
                         wetStone[source] = painted = OutdoorFixture.Painted(source, OutdoorFixture.Surface.Stone, default);
                     if (painted) r.sharedMaterial = painted;
                 }
+                PaintedTimber.ApplyTo(r);   // 12-08 (QO): flat timber colours get a painted grain
             }
             var props = GameObject.Find("Props");
             if (props) foreach (Transform prop in props.transform)
