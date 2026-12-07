@@ -295,17 +295,40 @@ public static class LingmuScenes
                 g.Put(cube, wood, new(0, h, .12f + (h - .42f) * rake), new(1.56f, .11f, .04f), new(10, 0, 0));
             }
             g.Put(cube, wood, new(0, .945f, .16f + .525f * rake), new(1.62f, .06f, .06f), new(10, 0, 0));
-            float lx = lampSide * 1.18f;
-            g.Put(cylinder, slate, new(lx, .05f, .05f), new(.30f, .05f, .30f));
+            // 12-07 (GPT + Antigravity review: "a drum lamp on a grey puck looks like a blockout prop beside the carved
+            // storefront; reuse the shop's lamp head"): a slim dark post on a stepped wooden foot, a square glass lantern
+            // with corner posts and a pyramid roof under the brass finial, like the lamp on Granny's porch.
+            float lx = lampSide * 1.18f, lz = .05f;
             g.Put(pebble, moss, new(lx + lampSide * .16f, .036f, -.02f), new(.20f, .08f, .16f), new(0, lampSide * 24, 0));
-            g.Put(cylinder, bark, new(lx, .50f, .05f), new(.11f, .40f, .11f));
-            g.Put(cylinder, bark, new(lx, 1.20f, .05f), new(.084f, .30f, .084f));
-            g.Put(cylinder, brass, new(lx, 1.52f, .05f), new(.15f, .02f, .15f));
-            g.Put(cylinder, lampGlass, new(lx, 1.66f, .05f), new(.20f, .12f, .20f));
+            g.Put(cube, bark, new(lx, .03f, lz), new(.17f, .06f, .17f));
+            g.Put(cube, bark, new(lx, .085f, lz), new(.115f, .05f, .115f));
+            g.Put(cylinder, bark, new(lx, .78f, lz), new(.07f, .67f, .07f));
+            g.Put(cube, bark, new(lx, 1.465f, lz), new(.09f, .04f, .09f));
+            g.Put(cube, bark, new(lx, 1.495f, lz), new(.20f, .024f, .20f));
+            g.Put(cube, lampGlass, new(lx, 1.605f, lz), new(.15f, .20f, .15f));
             for (int sx = -1; sx <= 1; sx += 2) for (int sz = -1; sz <= 1; sz += 2)
-                g.Put(cylinder, brass, new(lx + sx * .07f, 1.665f, .05f + sz * .07f), new(.024f, .125f, .024f));
-            g.Put(cylinder, brass, new(lx, 1.80f, .05f), new(.32f, .015f, .32f));
-            g.Put(cylinder, brass, new(lx, 1.84f, .05f), new(.20f, .025f, .20f));
+                g.Put(cube, bark, new(lx + sx * .076f, 1.605f, lz + sz * .076f), new(.024f, .22f, .024f));
+            g.Put(cube, bark, new(lx, 1.715f, lz), new(.20f, .024f, .20f));
+            // a four-sided roof, flat shaded (each face its own corners and normal)
+            Vector3[] corner = { new(-.5f, 0, -.5f), new(.5f, 0, -.5f), new(.5f, 0, .5f), new(-.5f, 0, .5f) };
+            var roofV = new System.Collections.Generic.List<Vector3>(); var roofN = new System.Collections.Generic.List<Vector3>();
+            var roofT = new System.Collections.Generic.List<int>();
+            var apex = new Vector3(0, 1, 0);
+            for (int i = 0; i < 4; i++)
+            {
+                Vector3 p0 = corner[i], p1 = corner[(i + 1) % 4];
+                var nrm = Vector3.Cross(apex - p0, p1 - p0).normalized;
+                if (Vector3.Dot(nrm, (p0 + p1) * .5f) < 0) nrm = -nrm;
+                int k = roofV.Count; roofV.AddRange(new[] { p0, apex, p1 }); roofN.AddRange(new[] { nrm, nrm, nrm });
+                if (Vector3.Dot(Vector3.Cross(apex - p0, p1 - p0), nrm) > 0) roofT.AddRange(new[] { k, k + 1, k + 2 });
+                else roofT.AddRange(new[] { k, k + 2, k + 1 });
+            }
+            int baseAt = roofV.Count;
+            foreach (var c in corner) { roofV.Add(c); roofN.Add(Vector3.down); }
+            roofT.AddRange(new[] { baseAt, baseAt + 1, baseAt + 2, baseAt, baseAt + 2, baseAt + 3 });
+            var roof = new Mesh { name = "Lantern roof", vertices = roofV.ToArray(), normals = roofN.ToArray(),
+                uv = new Vector2[roofV.Count], triangles = roofT.ToArray() };   // uv: merges with the textured wood parts
+            g.Put(roof, bark, new(lx, 1.727f, lz), new(.27f, .13f, .27f));
 
             const int slices = 7;
             var unit = new Vector3[2 + 3 * slices]; var faces = new System.Collections.Generic.List<int>(18 * slices);
@@ -320,7 +343,7 @@ public static class LingmuScenes
                     k + 1, n + 1, k + 2, n + 1, n + 2, k + 2, 1, k + 2, n + 2 });
             }
             var sphere = new Mesh { name = "Lantern finial", vertices = unit, normals = unit, uv = new Vector2[unit.Length], triangles = faces.ToArray() };   // uv: merges with the textured brass parts
-            g.Put(sphere, brass, new(lx, 1.89f, .05f), new(.03f, .03f, .03f));
+            g.Put(sphere, brass, new(lx, 1.885f, lz), new(.03f, .03f, .03f));
             float tub = -lampSide * 1.16f;
             g.Put(cylinder, clay, new(tub, .19f, 0), new(.55f, .20f, .55f));
             g.Put(cylinder, wood, new(tub, .34f, 0), new(.59f, .042f, .59f));

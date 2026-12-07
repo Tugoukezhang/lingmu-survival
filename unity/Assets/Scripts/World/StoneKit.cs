@@ -56,7 +56,9 @@ namespace Lingmu.World
                     float width = band == 0 ? .82f : band == 1 ? 1 : .68f;
                     float nose = s.y * reach * width - (band == 2 ? reach * .47f : 0);
                     var q = rim + along * (s.x * span * width + skew * (s.y + band * .14f)) + outward * nose;
-                    float top = .04f + (.07f * s.x - .09f * s.y) * span;
+                    // 12-07 (GPT + Antigravity review: "two flat ochre wedges cut up through the green lip"): the shelf's top
+                    // stays at or just under the turf (it rose ~.2 m above it at the high corner), so the lip overlaps it. 建议
+                    float top = -.11f + (.05f * s.x - .06f * s.y) * span;
                     float y = top - (band == 0 ? 0 : band == 1 ? .32f + s.y * .10f : 1.08f - .19f * s.x) * depth;
                     v.Add(new Vector3(q.x, y, -q.y));
                     uv.Add(new Vector2(.41f + s.x * .34f + s.y * .17f, .75f - y + s.y * .16f));

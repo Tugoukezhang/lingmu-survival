@@ -1434,7 +1434,9 @@ namespace Lingmu.World
                     StoneKit.CliffOutcrop(verts, uv, tri, b.p, b.outward, .94f * strength, .92f * strength, 1.13f * strength, -.18f);
                     var root = Bank(west + 1.08f);
                     StoneKit.CliffRoot(verts, uv, tri, root.p, root.outward, strength, 1);
-                    root = Bank(other - .91f);
+                    // 12-07 (Antigravity review: "a dark spike sticks out under the expedition dock"): on the expedition island
+                    // this root sat .5 m along the rim from the pier, under its first planks; it hangs past the outcrop instead
+                    root = Bank(home ? other - .91f : other + .95f);
                     StoneKit.CliffRoot(verts, uv, tri, root.p, root.outward, .85f * strength, -1);
                     if (home)
                     {

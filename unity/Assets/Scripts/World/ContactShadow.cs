@@ -9,7 +9,7 @@ namespace Lingmu.World
     [DefaultExecutionOrder(180)]
     public class ContactShadow : MonoBehaviour
     {
-        static Material roundShadow, boxShadow;
+        static Material roundShadow, boxShadow, roundCore, boxCore;
 
         public bool staticProp;
         public float scaleMult = 0.85f;
@@ -64,9 +64,15 @@ namespace Lingmu.World
             {
                 var centre = b.center; centre.y = b.min.y;
                 float spread = weather ? 1.48f : 1;
+                bool box = name is "C07_tent" or "C10_storage" or "tent" or "chest";
                 quad = OutdoorFixture.GroundQuad(transform, "contact shadow", Ground(centre),
-                    new Vector2(wx * spread, wz * spread),
-                    Shared(name is "C07_tent" or "C10_storage" or "tent" or "chest")).transform;
+                    new Vector2(wx * spread, wz * spread), Shared(box)).transform;
+                // 12-07 (GPT review: "dark painted undersides meet almost unchanged grass, so the props lack weight"): outdoors a
+                // tight olive-brown core sits right under the footprint, inside the wide soft blob. Same name, so everything
+                // that skips contact shadows skips it too.
+                if (weather)
+                    OutdoorFixture.GroundQuad(transform, "contact shadow", Ground(centre) + Vector3.up * .002f,
+                        new Vector2(wx * .9f, wz * .9f), Shared(box, core: true));
                 enabled = false;   // zero per-frame cost on non-moving scenery
             }
             else
@@ -134,12 +140,12 @@ namespace Lingmu.World
             return feetShadow;
         }
 
-        static Material Shared(bool box)
+        static Material Shared(bool box, bool core = false)
         {
-            var mat = box ? boxShadow : roundShadow;
+            var mat = core ? (box ? boxCore : roundCore) : box ? boxShadow : roundShadow;
             if (mat) return mat;
             const int n = 64;
-            var tex = new Texture2D(n, n, TextureFormat.RGBA32, false) { wrapMode = TextureWrapMode.Clamp, name = "contact shadow" };
+            var tex = new Texture2D(n, n, TextureFormat.RGBA32, false) { wrapMode = TextureWrapMode.Clamp, name = core ? "contact core" : "contact shadow" };
             var px = new Color32[n * n];
             for (int y = 0; y < n; y++)
             {
@@ -149,16 +155,18 @@ namespace Lingmu.World
                     float d = Mathf.Sqrt(dx * dx + dy * dy);
                     // The four tent poles and the chest corners stand outside an inscribed ellipse.
                     if (box) d = Mathf.Lerp(Mathf.Max(Mathf.Abs(dx), Mathf.Abs(dy)), d, .16f);
-                    float a = 1 - Mathf.SmoothStep(0, 1, Mathf.InverseLerp(box ? .53f : .18f, 1, d));
+                    float a = 1 - Mathf.SmoothStep(0, 1, Mathf.InverseLerp(box ? (core ? .62f : .53f) : core ? .30f : .18f, 1, d));
                     px[y * n + x] = new Color32(255, 255, 255, (byte)(a * 255));
                 }
             }
             tex.SetPixels32(px); tex.Apply(false, true);
             var tpl = Resources.Load<Material>("Materials/TransparentUnlit");
             mat = tpl ? new Material(tpl) : new Material(Shader.Find("Universal Render Pipeline/Unlit"));
-            mat.name = "Contact shadow";
-            mat.SetTexture("_BaseMap", tex); mat.SetColor("_BaseColor", new Color(.12f,.115f,.13f,.52f));
-            if (box) boxShadow = mat; else roundShadow = mat;
+            mat.name = core ? "Contact core" : "Contact shadow";
+            mat.SetTexture("_BaseMap", tex);
+            mat.SetColor("_BaseColor", core ? new Color(.19f, .15f, .06f, .34f) : new Color(.12f,.115f,.13f,.52f));   // 建议 core
+            if (core) { if (box) boxCore = mat; else roundCore = mat; }
+            else if (box) boxShadow = mat; else roundShadow = mat;
             return mat;
         }
     }

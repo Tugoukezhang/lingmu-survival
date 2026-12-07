@@ -181,5 +181,19 @@ public static class LingmuTools
         Debug.Log("[Lingmu] turntable written");
     }
 
+    // 12-07: the bold font's material uses TMP's mobile SDF shader, whose outline is a shader_feature (OUTLINE_ON). A
+    // keyword switched on at runtime is stripped from phone builds, so the floating numbers get a saved material with it.
+    public static void MakeFloatTextMaterial()
+    {
+        var font = AssetDatabase.LoadAssetAtPath<TMPro.TMP_FontAsset>("Assets/Resources/Fonts/WarmCloud-Bold SDF.asset");
+        var m = new Material(font.material) { name = "FloatTextBold" };
+        m.EnableKeyword("OUTLINE_ON");
+        m.SetFloat("_OutlineWidth", .38f);
+        m.SetColor("_OutlineColor", new Color32(66, 36, 44, 255));
+        m.renderQueue = 4000;
+        AssetDatabase.CreateAsset(m, "Assets/Resources/Materials/FloatTextBold.mat");
+        AssetDatabase.SaveAssets();
+    }
+
     public static void ReportAndPreview() { AssetDatabase.Refresh(ImportAssetOptions.ForceUpdate); LingmuModelImport.FixClips(); ImportReport(); PreviewShot(); }
 }

@@ -53,7 +53,7 @@ namespace Lingmu.World
                 if (r.gameObject.scene != gameObject.scene) continue;
                 if (r.name == "crown") crowns.Add(r);
                 if (shape != null && (r.name == "Stepping stones" || r.name.EndsWith("stepping stone") ||
-                    r.name == "cedar plank" || r.name == "plank" || (r.sharedMaterial && r.sharedMaterial.name is "Stone" or
+                    r.name.StartsWith("cedar plank") || r.name == "plank" || (r.sharedMaterial && r.sharedMaterial.name is "Stone" or
                     // 12-05 (R3): the baked trim stones (farm edging, lot stones, bridge stones) too, so no stone turns navy at dusk
                     "Warm river stone" or "River slate" or "Islet moss" or "Dressed sandstone")))
                 {

@@ -31,6 +31,7 @@ namespace Lingmu.World
                 float r = outer * scale;
                 at.x = d.center.x;
                 at.z = Mathf.Clamp(at.z, d.min.z + r, d.max.z - r);
+                at.y = Mathf.Max(at.y, f.DeckHeight(at.z) + .05f);   // on the boards, not under the first plank
                 return;
             }
         }
@@ -198,7 +199,7 @@ namespace Lingmu.World
             var mb = body.sharedMesh.bounds;
             Vector3 At(float along, float across, float up) => body.transform.TransformPoint(new Vector3(
                 Mathf.Lerp(mb.min.x, mb.max.x, along), Mathf.Lerp(mb.min.y, mb.max.y, across), Mathf.Lerp(mb.max.z, mb.min.z, up)));
-            Vector3 post = At(.07f, .645f, .80f), loop = At(.035f, .365f, .75f), tip = new Vector3(loop.x, post.y, loop.z);
+            Vector3 post = At(.07f, .645f, .775f), loop = At(.035f, .365f, .75f), tip = new Vector3(loop.x, post.y, loop.z);
             var flat = tip - post; float reach = flat.magnitude;
             if (reach < .05f) return;
             var dir = flat / reach;
@@ -207,7 +208,9 @@ namespace Lingmu.World
             var wood = new Color(.40f, .27f, .18f);   // 建议: the post's dark cedar
             Bar(holder, "arm", post - dir * .04f, tip + dir * .05f, .065f, wood);
             Bar(holder, "brace", post + Vector3.down * .20f, post + dir * (reach * .45f) + Vector3.down * .02f, .045f, wood);
-            Bar(holder, "hook", tip + Vector3.down * .02f, loop, .016f, new Color(.24f, .21f, .19f));
+            // 12-07 (GPT re-review "the hoop still reads detached beneath the new arm"): the arm sits just above the hoop and a
+            // stout hook reaches into it
+            Bar(holder, "hook", tip, loop + Vector3.down * .02f, .028f, new Color(.24f, .21f, .19f));
         }
         static void Bar(Transform parent, string name, Vector3 a, Vector3 b, float thick, Color c)
         {
