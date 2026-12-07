@@ -44,8 +44,11 @@ public static class HomeIslandBuilder
         Place(props, Props + "C11_shipbox", L.ShipBox.x, L.ShipBox.y, .82f, Fit.Width, FrontSouth); walk.Block(L.ShipBox.x, L.ShipBox.y);
         Place(props, Props + "C12_seedstand", L.SeedStand.x, L.SeedStand.y, 1.5f, Fit.Width, FrontSouth); walk.Block(L.SeedStand.x, L.SeedStand.y);
         Place(props, Props + "C13_dock", L.DockTile.x, L.DockTile.y + 1.9f, 3.2f, Fit.Width, 90);
-        var ship = Place(props, Props + "C05_airship", L.DockTile.x + 2.2f, L.DockTile.y + 2.2f, 3.4f, Fit.Width, 90);
-        ship.transform.position += Vector3.up * .6f;
+        // 12-07 night (GPT review 4: "the deck leads past the basket into open sky ... passing rather than berthed"; Antigravity
+        // worked out the numbers): the gondola nosed in beside the outer two planks and the east bollard, its floor a little
+        // above the boards; World/AirshipMooring adds the swell and the line. 建议 (was +2.2, +2.2, up .6)
+        var ship = Place(props, Props + "C05_airship", L.DockTile.x + 2.4f, L.DockTile.y + 3.15f, 3.4f, Fit.Width, 90);
+        ship.transform.position += Vector3.up * .25f;
         var rnd = new System.Random(L.Seed);
         var shape = IslandShape.Home(L);
         bool OffPath(PlacedProp p) => shape.PathClearance(new Vector2(p.x + .5f, p.y + .5f)) > .9f;

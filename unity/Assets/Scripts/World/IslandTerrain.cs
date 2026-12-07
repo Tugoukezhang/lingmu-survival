@@ -1021,14 +1021,19 @@ namespace Lingmu.World
                         {
                             // dry sand up the bank, darker wet sand at the waterline (~.28), then the bed: olive silt going
                             // dark green-brown in the middle. The water shader adds the colour of the water itself on top.
-                            float sandF = Fade(.015f, .22f, wd);
+                            // 12-07 (GPT + Antigravity review: "a nearly continuous cream collar ... the pond reads as a lined
+                            // basin"): along two or three broad stretches the turf runs down to the water, damp moss at the
+                            // waterline instead of sand. 建议
+                            float turfBank = Fade(.40f, .54f, Mathf.PerlinNoise(   // first try .50–.64 broke only the far edge
+x * .21f + 31.7f, y * .21f + 8.3f));
+                            float sandF = Fade(.015f, .22f, wd) * (1 - turfBank);
                             float waterF = Fade(.30f, .40f, wd);
                             c = Color.Lerp(c, sand * (.96f + .07f * fine), sandF);
-                            c = Color.Lerp(c, Ink(0xb59c6c) * (.94f + .1f * fine), Fade(.20f, .29f, wd));
+                            c = Color.Lerp(c, Color.Lerp(Ink(0xb59c6c), Ink(0x6f7745), turfBank) * (.94f + .1f * fine), Fade(.20f, .29f, wd));
                             c = Color.Lerp(c, Color.Lerp(Ink(0x7c7a52), Ink(0x34402f), Fade(.42f, .95f, wd)) * (.92f + .14f * mid), Fade(.30f, .46f, wd));
                             bSandWater = sandF * .5f + waterF * .5f;
                             rPath *= 1 - sandF; gSlot *= 1 - sandF; meadowW *= 1 - sandF;
-                            g *= 1 - Fade(.03f, .22f, wd);
+                            g *= 1 - Fade(.03f, .22f, wd) * (1 - .85f * turfBank);
                         }
                     }
                     c.a = alpha; px[k] = c;

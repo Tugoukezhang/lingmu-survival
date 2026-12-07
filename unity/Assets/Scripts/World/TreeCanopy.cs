@@ -87,8 +87,13 @@ namespace Lingmu.World
                 }
                 if (key == "bush")   // 12-07 建议: the default sunlit yellow washed the bed bushes out; the trees' calmer palette, greener
                 {
-                    mat.SetColor("_LitColor", new Color(.70f, .82f, .44f)); mat.SetColor("_MidColor", new Color(.45f, .66f, .32f));
-                    mat.SetColor("_ShadeColor", new Color(.27f, .44f, .32f)); mat.SetColor("_DeepColor", new Color(.17f, .31f, .25f));
+                    // 12-07 night (Antigravity review 3: "the bush right in front of the lens is whitish and see-through"): seen
+                    // from above a bush shows only its lit tops, and the painted sheet's light leaves lift them over 1, paler than
+                    // the lawn. A bush is now a deeper mass than the turf it stands on, with a lighter top. 建议 (first try
+                    // .60 .75 .36 / .38 .58 .28 still came out 163 181 127 against the lawn's 159 180 117: the sky light and the
+                    // sheet's highlights lift it, so a clearly deeper, more saturated green)
+                    mat.SetColor("_LitColor", new Color(.48f, .66f, .27f)); mat.SetColor("_MidColor", new Color(.30f, .50f, .22f));
+                    mat.SetColor("_ShadeColor", new Color(.17f, .33f, .22f)); mat.SetColor("_DeepColor", new Color(.10f, .22f, .17f));
                 }
                 if (key == "tree")
                 {
@@ -242,7 +247,7 @@ namespace Lingmu.World
                 // a solid lobe inside each clump, behind the cards. It goes through the same card shader with no corner offset
                 // (each vertex stays where it is) and a uv in the opaque middle of an atlas cell, so it takes the crown's light,
                 // shade and wind; colour b marks it for the sightline cut (Shaders/LingmuLeaves CardCut).
-                if ((broad || spec.key == "bush") && !twig) Lobe(c, radius * (broad ? .56f : .52f));   // 建议: first try .64 peeked out as smooth patches
+                if ((broad || spec.key == "bush") && !twig) Lobe(c, radius * (broad ? .56f : .60f));   // 建议: first try .64 peeked out as smooth patches; bush .52 → .60 (12-07 night: the lawn showed through)
                 for (int i = 0; i < n; i++)
                 {
                     // a direction biased up and away from the crown's centre (where the light and the eye are); a pine instead

@@ -79,6 +79,23 @@ namespace Lingmu.Game
         { unchecked { int h = seed * 31; foreach (char c in id) h = h * 131 + c; return h & 0x7fffffff; } }
         static float D(Vector3 a, Vector3 b) { float x = a.x - b.x, z = a.z - b.z; return Mathf.Sqrt(x * x + z * z); }
 
+        // 12-07 night (GPT review 5: "isolated copies at similar intervals read as spawn positions rather than a glade"): the
+        // tiles stay IslandGen's (gathering, cover and reach still use the tile centre); only the look gathers. A shrub leans
+        // toward the nearest tree, rock or bush within two tiles, and shrubs and bushes each take their own size. 建议
+        Vector3 Gathered(Vector3 at)
+        {
+            Vector3 anchor = at; float best = 2.2f;
+            foreach (var o in Island.resources)
+            {
+                if (o.type is not ("tree" or "rock" or "bush")) continue;
+                var w = W(o.tx, o.ty); float d = D(w, at);
+                if (d > .1f && d < best) { best = d; anchor = w; }
+            }
+            if (best >= 2.2f) return at;
+            var lean = anchor - at; lean.y = 0;
+            return at + lean.normalized * Mathf.Clamp(best - .8f, 0, .34f);
+        }
+
         void BuildProps()
         {
             var isl = Island;
@@ -88,8 +105,8 @@ namespace Lingmu.Game
                 things[r.id] = r.type switch
                 {
                     "tree" => ModelLibrary.Place(h % 3 == 0 ? "pine" : "tree", props, at, (h % 3 == 0 ? 3.4f : 2.8f) * (.85f + h % 30 / 100f), true, h % 360),
-                    "bush" => ModelLibrary.Place("bush", props, at, .95f, true, h % 360),
-                    "grass" => ModelLibrary.Place("shrub", props, at, .55f, true, h % 360),
+                    "bush" => ModelLibrary.Place("bush", props, at, .95f * (.82f + h % 29 / 80f), true, h % 360),
+                    "grass" => ModelLibrary.Place("shrub", props, Gathered(at), .55f * (.8f + h % 41 / 82f), true, h % 360),
                     "rock" => StoneKit.Rock(props, at, h, .85f + h % 25 / 100f),
                     _ => StoneKit.Crystal(props, at, h, r.rare)
                 };

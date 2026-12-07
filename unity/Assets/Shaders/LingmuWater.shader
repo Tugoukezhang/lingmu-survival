@@ -157,8 +157,11 @@ Shader "Lingmu/Water"
                 // foam at the shoreline (where the bank meets the water, ~.28) and a second, fainter line that laps in and out
                 half lap = sin(t * 1.3 + p.x * 0.9 + p.y * 0.7) * 0.025;
                 half broken = saturate(0.55 + (n1.y - n2.x) * 2.5);
-                half shore = smoothstep(0.035, 0.0, abs(d - 0.285 + (n1.x + n2.y) * 0.02)) * 0.85;
-                half wave = smoothstep(0.022, 0.0, abs(d - 0.34 - lap + (n1.x + n2.y) * 0.04)) * broken * 0.5;
+                // 12-07 night (GPT review 7: "a thin white line ... the pond looks like a lined basin"): the shore line comes and
+                // goes along the bank in stretches of a few metres (fixed in the world, so it does not crawl), and is fainter 建议
+                half gaps = smoothstep(-0.15, 0.45, sin(p.x * 0.83 + 1.3 * sin(p.y * 0.61)) * cos(p.y * 0.57 - 0.8));
+                half shore = smoothstep(0.035, 0.0, abs(d - 0.285 + (n1.x + n2.y) * 0.02)) * lerp(0.12, 0.62, gaps);
+                half wave = smoothstep(0.022, 0.0, abs(d - 0.34 - lap + (n1.x + n2.y) * 0.04)) * broken * 0.38;
                 half foam = saturate(shore + wave);
                 col = lerp(col, _Foam.rgb * (sun.color * shadow * 0.8 + ambient * 0.4), foam);
                 // see-through in the shallows (the bed shows), nearly solid in the middle

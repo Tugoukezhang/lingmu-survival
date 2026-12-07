@@ -127,6 +127,7 @@ namespace Lingmu.Game
             // The baked 3.2 m C13 deck starts .3 m beyond the last land centre.
             // Its boards measure .58–.64 m above the bottom of the pilings; seat them level with the shore.
             deck.transform.position += Vector3.down * .61f;
+            Lingmu.World.AirshipMooring.Attach(GameObject.Find("Props/C05_airship"), deck);   // 12-07 night: berthed, not passing
             int cols = walk.Cols, rows = walk.Rows;
             var land = new bool[rows, cols];
             var blocked = new List<Vector2Int>();

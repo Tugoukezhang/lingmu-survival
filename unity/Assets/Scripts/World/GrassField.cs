@@ -68,7 +68,11 @@ namespace Lingmu.World
             grass.SetFloat("_TipMix", .22f);   // 建议
             if (lawnMat) lawnMat.SetFloat("_TipMix", .07f);   // 建议: GPT review "yellow-green ticks"
             // 12-07 建议 (GPT review "lawn noise competes with pets and flowers"): far blades melt into the ground, a softer sheen
-            if (lawnMat) { lawnMat.SetVector("_DistCalm", new Vector4(4, 15, .6f, 0)); lawnMat.SetFloat("_GustSheen", .14f); }
+            if (lawnMat) { lawnMat.SetVector("_DistCalm", new Vector4(3, 13, .65f, 0)); lawnMat.SetFloat("_GustSheen", .14f); }
+            // 12-07 (GPT + Antigravity review: "yellow stitches over mottled green compete with flowers and creatures"): the
+            // open lawn's thin blades take a third of the ground colour, so their value range sits close to the turf; the
+            // tufts along banks and paths keep their bright tips. 建议
+            if (lawnMat) lawnMat.SetFloat("_GroundMix", .35f);
             // Water-edge reeds stay muted olive-sage with wet root shade and never mix bright pond-sand ground colour
             // 12-07: the pond beds have their own painted sheet (Materials/Reed: reeds, cattails, iris, rush); the tinted grass
             // sheet is only the fallback
