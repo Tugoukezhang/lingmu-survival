@@ -940,8 +940,10 @@ namespace Lingmu.World
             {
                 var root = PropFx.Child(transform, "calm ring", Vector3.zero);
                 root.rotation = Quaternion.Euler(90, 0, 0); root.localScale = Vector3.one * foe.circleScale;
-                Stamp(root, "track", Solid, new Color(.36f, .24f, .27f, .72f), Vector3.one, Arc(0, 1, .66f, .81f));
-                var mesh = Arc(0, 1, .676f, .796f);
+                // 12-07 night (GPT round 4 #7: "thick charcoal hoops pull the eye off the animals and make them look mounted
+                // on counters"): a thin, faint track; the pink fill is the one crisp coloured edge 建议 (was .66–.81, alpha .72)
+                Stamp(root, "track", Solid, new Color(.40f, .28f, .31f, .34f), Vector3.one, Arc(0, 1, .695f, .785f));
+                var mesh = Arc(0, 1, .705f, .775f);
                 var fill = Stamp(root, "fill", Solid, Color.white, Vector3.one, mesh);
                 fill.transform.localPosition = Vector3.back * .008f;
                 ui = new CalmUi { root = root, fill = mesh, renderer = fill, segments = (int)mesh.GetIndexCount(0) / 6, shown = calm };

@@ -200,6 +200,54 @@ public static class LingmuScenes
         }
     }
 
+    // 12-07 night (GPT round 4 #1: "the bare bench slats sit beside rounded, shaded produce crates ... give the exposed timber
+    // edges the crates' small bevel"): a board of real size (put it with scale 1) whose twelve edges are cut at 45° by
+    // `chamfer` metres, flat shaded, so each edge catches its own light. 44 triangles; uv 0–1 across each face like a cube.
+    static readonly System.Collections.Generic.Dictionary<(Vector3, float), Mesh> planks = new();
+    static Mesh Plank(Vector3 size, float chamfer)
+    {
+        if (planks.TryGetValue((size, chamfer), out var made) && made) return made;
+        var h = size * .5f; float c = Mathf.Min(chamfer, .45f * Mathf.Min(size.x, Mathf.Min(size.y, size.z)));
+        var v = new System.Collections.Generic.List<Vector3>(); var n = new System.Collections.Generic.List<Vector3>();
+        var uv = new System.Collections.Generic.List<Vector2>(); var t = new System.Collections.Generic.List<int>();
+        Vector3 Axis(int a, float s) { var e = Vector3.zero; e[a] = s; return e; }
+        void Poly(Vector3 normal, params Vector3[] p)
+        {
+            int dom = Mathf.Abs(normal.x) >= Mathf.Abs(normal.y) && Mathf.Abs(normal.x) >= Mathf.Abs(normal.z) ? 0 : Mathf.Abs(normal.y) >= Mathf.Abs(normal.z) ? 1 : 2;
+            int ua = dom == 0 ? 2 : 0, va = dom == 1 ? 2 : 1;
+            int k = v.Count;
+            foreach (var q in p) { v.Add(q); n.Add(normal); uv.Add(new Vector2((q[ua] + h[ua]) / size[ua], (q[va] + h[va]) / size[va])); }
+            for (int i = 1; i + 1 < p.Length; i++)
+            {
+                bool flip = Vector3.Dot(Vector3.Cross(p[i] - p[0], p[i + 1] - p[0]), normal) < 0;
+                t.AddRange(flip ? new[] { k, k + i, k + i + 1 } : new[] { k, k + i + 1, k + i });
+            }
+        }
+        for (int a = 0; a < 3; a++)
+        {
+            int b = (a + 1) % 3, d = (a + 2) % 3;
+            for (int s = -1; s <= 1; s += 2)
+            {
+                // the face, inset by the chamfer on all four sides
+                Vector3 F(float sb, float sd) => Axis(a, s * h[a]) + Axis(b, sb * (h[b] - c)) + Axis(d, sd * (h[d] - c));
+                Poly(Axis(a, s), F(-1, -1), F(1, -1), F(1, 1), F(-1, 1));
+                // the edge strip between this face and the next axis' face (each strip once: a with b)
+                for (int sb = -1; sb <= 1; sb += 2)
+                {
+                    Vector3 E(float sd, bool onA) => Axis(a, s * (onA ? h[a] : h[a] - c)) + Axis(b, sb * (onA ? h[b] - c : h[b])) + Axis(d, sd * (h[d] - c));
+                    Poly((Axis(a, s) + Axis(b, sb)).normalized, E(-1, true), E(1, true), E(1, false), E(-1, false));
+                }
+            }
+        }
+        for (int sx = -1; sx <= 1; sx += 2) for (int sy = -1; sy <= 1; sy += 2) for (int sz = -1; sz <= 1; sz += 2)
+            Poly(new Vector3(sx, sy, sz).normalized,
+                new Vector3(sx * h.x, sy * (h.y - c), sz * (h.z - c)), new Vector3(sx * (h.x - c), sy * h.y, sz * (h.z - c)),
+                new Vector3(sx * (h.x - c), sy * (h.y - c), sz * h.z));
+        var m = new Mesh { name = $"Plank {size.x:0.###}×{size.y:0.###}×{size.z:0.###}" };
+        m.SetVertices(v); m.SetNormals(n); m.SetUVs(0, uv); m.SetTriangles(t, 0); m.RecalculateBounds(); m.RecalculateTangents();
+        return planks[(size, chamfer)] = m;
+    }
+
     static void BuildTownStreet(Transform props, IslandTerrain terrain, Vector2Int north, TownArea area)
     {
         var street = PropFx.Child(props, "示范街", Vector3.zero);
@@ -281,20 +329,20 @@ public static class LingmuScenes
                 g.Put(cylinder, bark, new(side, .21f, .175f), new(.07f, .213f, .07f), new(-4, 0, 0));
                 g.Put(cylinder, bark, new(side, .67f, .16f + .25f * rake), new(.07f, .256f, .07f), new(10, 0, 0));
                 g.Put(cylinder, bark, new(side, .383f, 0), new(.05f, .21f, .05f), new(90, 0, 0));
-                g.Put(cube, wood, new(side, .64f, .015f), new(.07f, .05f, .46f));
+                g.Put(Plank(new(.07f, .05f, .46f), .01f), wood, new(side, .64f, .015f), Vector3.one);
             }
             for (int i = 0; i < 4; i++)
             {
                 float z = (i - 1.5f) * .12f, top = .44f + (i == 0 || i == 3 ? .012f : 0);
-                g.Put(cube, wood, new(0, top - .0225f, z), new(1.56f, .045f, .10f));
+                g.Put(Plank(new(1.56f, .045f, .10f), .011f), wood, new(0, top - .0225f, z), Vector3.one);   // 12-07 night: bevelled boards (Plank)
                 g.Put(cylinder, wood, new(0, top - .033f, z - .035f), new(.044f, .778f, .044f), new(0, 0, 90));
             }
             for (int i = 0; i < 2; i++)
             {
                 float h = .62f + i * .18f;
-                g.Put(cube, wood, new(0, h, .12f + (h - .42f) * rake), new(1.56f, .11f, .04f), new(10, 0, 0));
+                g.Put(Plank(new(1.56f, .11f, .04f), .01f), wood, new(0, h, .12f + (h - .42f) * rake), Vector3.one, new(10, 0, 0));
             }
-            g.Put(cube, wood, new(0, .945f, .16f + .525f * rake), new(1.62f, .06f, .06f), new(10, 0, 0));
+            g.Put(Plank(new(1.62f, .06f, .06f), .012f), wood, new(0, .945f, .16f + .525f * rake), Vector3.one, new(10, 0, 0));
             // 12-07 (GPT + Antigravity review: "a drum lamp on a grey puck looks like a blockout prop beside the carved
             // storefront; reuse the shop's lamp head"): a slim dark post on a stepped wooden foot, a square glass lantern
             // with corner posts and a pyramid roof under the brass finial, like the lamp on Granny's porch.
@@ -401,7 +449,8 @@ public static class LingmuScenes
         void Bed(string name, float x, float y, float yaw, Material petals)
         {
             var g = Plot(name, x, y, yaw);
-            FenceRail(g, 2.36f, .41f);
+            // 12-07 night (Antigravity round 4: "a lone short stake pokes out at the bush's edge"): the painted crowns hide the
+            // bed's rail, leaving only its end post; the beds have no rail now (Granny's vegetable patch keeps its fence)
             // 12-07 (GPT review): Vary the field shrubs along each rail and tuck their bases into the turf.
             int offset = Animator.StringToHash(name) % 360;
             void Shrub(int i, string folder, float width)
@@ -438,7 +487,8 @@ public static class LingmuScenes
         FenceRail(patch, 1.85f, .76f);
         for (int i = -1; i <= 1; i++)
         {
-            patch.Put(cube, soil, new(i * .51f, .057f, 0), new(.44f, .15f, 1.43f));
+            // 12-07 night (GPT round 4 #1: "sharp cabbage trays"): each row a soft rounded mound of soil, not a box 建议
+            patch.Put(pebble, soil, new(i * .51f, .035f, 0), new(.50f, .17f, 1.52f));
             for (int j = -1; j <= 1; j++)
             {
                 // 12-07 (GPT review): Cup each cabbage head in overlapping outer leaves.

@@ -149,7 +149,10 @@ namespace Lingmu.Game
                     }
                 }
             PlaceLandingDock(isl);
-            ModelLibrary.Place("airship", props, W(isl.airship.tx + 2.35f, isl.airship.ty + 1.25f) + Vector3.up * .35f, 3.2f, false, 90);
+            // 12-07 night (Antigravity round 4: "the expedition airship sits by the cliff, not moored"): the home berth, beside the
+            // outer planks (the dock's centre is .9 tile out, the home ship 1.25 beyond its dock's centre), and the same line 建议
+            var ship = ModelLibrary.Place("airship", props, W(isl.airship.tx + 2.35f, isl.airship.ty + 2.1f) + Vector3.up * .35f, 3.2f, false, 90);
+            AirshipMooring.Attach(ship, props.Find("dock") ? props.Find("dock").gameObject : null);
             for (int i = 0; i < isl.pets.Count; i++)
             {
                 var w = isl.pets[i]; int lv = PetMath.WildLevel(S.day, new Mulberry32((long)isl.seed * 31 + i).Next);

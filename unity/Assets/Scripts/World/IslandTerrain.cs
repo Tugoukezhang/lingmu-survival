@@ -1437,14 +1437,15 @@ x * .21f + 31.7f, y * .21f + 8.3f));
                     (notch, notchNormal) = Bank(home ? 1.85f : 3.05f);
                     StoneKit.CliffOutcrop(verts, uv, tri, a.p, a.outward, 1.21f * strength, 1.12f * strength, 1.46f * strength, .16f);
                     StoneKit.CliffOutcrop(verts, uv, tri, b.p, b.outward, .94f * strength, .92f * strength, 1.13f * strength, -.18f);
-                    var root = Bank(west + 1.08f);
-                    StoneKit.CliffRoot(verts, uv, tri, root.p, root.outward, strength, 1);
-                    // 12-07 (Antigravity review: "a dark spike sticks out under the expedition dock"): on the expedition island
-                    // this root sat .5 m along the rim from the pier, under its first planks; it hangs past the outcrop instead
-                    root = Bank(home ? other - .91f : other + .95f);
-                    StoneKit.CliffRoot(verts, uv, tri, root.p, root.outward, .85f * strength, -1);
+                    // 12-07 night (Antigravity round 4: "a bent brown stick juts from the cliff left of the expedition dock"; the
+                    // round before: "a dark spike under the dock"): the roots arc out over the rim and hang in the air (the
+                    // cliff tapers in below them), so against the cloud sea they read as broken sticks. Home keeps its three.
                     if (home)
                     {
+                        var root = Bank(west + 1.08f);
+                        StoneKit.CliffRoot(verts, uv, tri, root.p, root.outward, strength, 1);
+                        root = Bank(other - .91f);
+                        StoneKit.CliffRoot(verts, uv, tri, root.p, root.outward, .85f * strength, -1);
                         root = Bank(west + 1.44f);
                         StoneKit.CliffRoot(verts, uv, tri, root.p, root.outward, .63f, -1);
                     }

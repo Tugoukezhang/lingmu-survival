@@ -159,6 +159,7 @@ namespace Lingmu.World
 #else
         const int PineCards = 54;
 #endif
+        const float CrownLean = .80f;   // 建议 (was .55)
         static Mesh Build(Spec spec, int seed, Form form, Vector3 path)
         {
             var rnd = new System.Random(seed);
@@ -274,8 +275,10 @@ namespace Lingmu.World
                         float distance = offset.magnitude, limit = .92f * crownR;
                         if (distance > limit) p = crownCentre + offset * (limit / distance);
                     }
-                    // the crown's normal: the clump's own, leaned towards the whole crown's (one soft mass)
-                    var n0 = Vector3.Lerp(d, (p - crownCentre).normalized, .55f).normalized;
+                    // the crown's normal: the clump's own, leaned towards the whole crown's (one soft mass). 12-07 night (GPT
+                    // round 4 "pale scalloped clumps stack like paper; give each crown one broad top-to-underside shade ramp",
+                    // Antigravity "spherical normals"): round crowns and bushes lean .80 to the crown, pines keep their tiers 建议
+                    var n0 = Vector3.Lerp(d, (p - crownCentre).normalized, pine ? .55f : CrownLean).normalized;
                     float open = Mathf.Clamp01((p - crownCentre).magnitude / Mathf.Max(.01f, crownR)) * (inner ? .4f : 1);
                     if (broad) open *= (inner ? .66f : 1) * (1 - .19f * Mathf.Max(0, -pathSide));
                     float size = radius * (spec.key == "bush" ? 1.5f : pine ? 1.7f : 2.1f) * (.8f + .45f * R());
@@ -309,7 +312,7 @@ namespace Lingmu.World
                         var d = new Vector3(Mathf.Sin(lat) * Mathf.Cos(lon), Mathf.Cos(lat), Mathf.Sin(lat) * Mathf.Sin(lon));
                         var p = centre + Vector3.Scale(d, new Vector3(r, r * .86f, r)) - Vector3.up * (.12f * r);
                         pos.Add(p);
-                        nrm.Add(Vector3.Lerp(d, (p - crownCentre).normalized, .55f).normalized);
+                        nrm.Add(Vector3.Lerp(d, (p - crownCentre).normalized, CrownLean).normalized);
                         uv.Add(new Vector2(.25f, .25f)); corner.Add(Vector2.zero);
                         float open = .45f * Mathf.Clamp01((p - crownCentre).magnitude / Mathf.Max(.01f, crownR));
                         col.Add(new Color(open, (x * 7 + y * 3) % 10 / 10f, 1, 1));   // no draw from rnd: the cards keep their places

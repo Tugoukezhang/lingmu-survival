@@ -144,23 +144,9 @@ namespace Lingmu.Game
             tipFishing.key = "pier tip";
             tipFishing.data = new Vector3(tipFishing.pos.x - .7f, seaHeight, tipFishing.pos.z - 1.15f);
 
-            // A short west ledge gives the original south-facing fishing tile a visible edge of its own.
-            // 12-07 (Antigravity review: "an untextured flat brown board stuck into the grass"): three separate boards with
-            // soil gaps, their own tones, lengths and a slight skew, a dark edge under each and two nail heads, like the dock's
-            var ledge = PropFx.Child(transform, "shore fishing ledge", Vector3.zero); ledge.position = dockFishing.pos;
-            float[] lengths = { .72f, .78f, .68f }, skews = { -2.5f, 1.5f, 3f };   // 建议
-            Color[] tones = { new Color(.56f, .37f, .23f), new Color(.47f, .30f, .19f), new Color(.52f, .35f, .22f) };
-            for (int i = -1; i <= 1; i++)
-            {
-                var board = PropFx.Child(ledge, "board", new Vector3(-.1f + i * .025f, 0, i * .19f));
-                board.localRotation = Quaternion.Euler(0, skews[i + 1], 0);
-                float len = lengths[i + 1];
-                PropFx.Piece(board, "cedar plank edge", new Vector3(0, .022f, 0), new Vector3(len + .02f, .044f, .162f), Color.Lerp(Color.black, tones[i + 1], .62f));
-                PropFx.Piece(board, "cedar plank", new Vector3(0, .032f, 0), new Vector3(len, .046f, .146f), tones[i + 1]);
-                foreach (float end in new[] { -.5f, .5f })
-                    PropFx.Piece(board, "cedar plank nail", new Vector3(end * (len - .09f), .057f, 0), new Vector3(.026f, .008f, .026f),
-                        new Color(.42f, .40f, .38f));
-            }
+            // 12-07 night: the short west ledge that marked the shore fishing tile is gone. Two review rounds read it as clutter:
+            // first "an untextured flat brown board stuck into the grass", then (as three boards) "two flat boards hovering
+            // beside the lamp post". It was not part of the dock's structure; the fishing spot is unchanged.
         }
         // 12-05 (round-3 review: "a grey ball sticks out of the farm's corner"): where the raised bed's logs meet, a short
         // cedar post, as on a real raised bed, instead of the squashed river stone that read as a pale disc.

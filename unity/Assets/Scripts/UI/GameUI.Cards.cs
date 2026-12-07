@@ -116,11 +116,22 @@ namespace Lingmu.UI
             var id = f.id;
             var add = Button(b, $"添一根柴 · 多烧 {Camp.FirePerWood / 60} 小时", Picked, WoodDark, FsSub, () => ex.AddWood(id), Capsule); ((RectTransform)add.transform).Place(new Vector2(0.5f, 0), new Vector2(1, 0), new Vector2(-14, 40), new Vector2(420, 96));
             add.interactable = have > 0;
-            var sleep = Button(b, "在帐篷里睡到天亮", Cream, WoodDark, FsBody, () => { var c = Camp.CanCampSleep(s, id); if (c.ok) { openPanel = null; poppedFor = null; modal.gameObject.SetActive(false); SetHud(true); session.ResumeFor("menu"); if (mover) mover.enabled = true; } ex.CampSleep(id); }, Capsule);
+            var sleep = Button(b, "在帐篷里睡到天亮", Cream, WoodDark, FsSub, () => { var c = Camp.CanCampSleep(s, id); if (c.ok) { openPanel = null; poppedFor = null; modal.gameObject.SetActive(false); SetHud(true); session.ResumeFor("menu"); if (mover) mover.enabled = true; } ex.CampSleep(id); }, Capsule);
             ((RectTransform)sleep.transform).Place(new Vector2(0.5f, 0), new Vector2(0, 0), new Vector2(14, 40), new Vector2(420, 96));
             var eligibility = Camp.CanCampSleep(s, id); sleep.interactable = eligibility.ok;
-            void Hint(Button button, string text) => Single(Label(button.transform, text, FsMin, Muted))
-                .Dock(.5f, 1, .5f, 0, 0, 0, 420, 54);
+            // 12-07 night (GPT round 4 #8: "disabled Sleep has larger, heavier type than the available Add wood, so the
+            // unavailable choice looks primary"): both buttons in the same small type; a button that can't be used now has
+            // its label muted and moved up, and what it needs written inside it (was a line floating above it)
+            void Hint(Button button, string text)
+            {
+                var main = button.GetComponentInChildren<TMP_Text>();
+                if (main)
+                {
+                    var rt = main.rectTransform; rt.anchorMin = new Vector2(0, .40f); rt.anchorMax = Vector2.one;
+                    rt.offsetMin = rt.offsetMax = Vector2.zero; main.color = Muted;
+                }
+                Single(Label(button.transform, text, FsMin, Muted)).Dock(.5f, 0, .5f, 0, 0, 8, 400, 42);
+            }
             if (!add.interactable) Hint(add, "到树林采一根木材");
             if (!sleep.interactable) Hint(sleep, eligibility.reason == "no-tent" ? "在家园工作台做一顶帐篷" : $"往营火再添 {wood} 根木材");
         }
