@@ -518,10 +518,32 @@ public static class SceneKit
 
         var pv = new List<Vector3>(); var pt = new List<Vector2>(); var pn = new List<Vector3>(); var corners = new List<Vector3Int>();
         float F(string x) => float.Parse(x, System.Globalization.CultureInfo.InvariantCulture);
+        // 12-12 (QT, H2): tools/blender/h2_far.py writes "# bone2 <obj vertex> <bone A> <bone B> <share of A>" where the
+        // nearest-vertex copy plus the two-bone limit stretched the far mesh (226 vertices over seven models). Match the
+        // FBX bone by full name, then by the namespace-free name; an unknown bone keeps the nearest-vertex weights.
+        var overrides = new Dictionary<int, BoneWeight>();
+        var bones = skin.bones;
+        int SkinBone(string raw)
+        {
+            int i = System.Array.FindIndex(bones, x => x && x.name == raw);
+            if (i >= 0) return i;
+            string ShortName(string n) => n.Substring(n.LastIndexOf(':') + 1);
+            var matches = Enumerable.Range(0, bones.Length).Where(j => bones[j] && ShortName(bones[j].name) == ShortName(raw)).ToArray();
+            return matches.Length == 1 ? matches[0] : -1;
+        }
+        int unknown = 0;
         foreach (var raw in File.ReadLines(obj))
         {
             var f = raw.Split(new[] { ' ' }, System.StringSplitOptions.RemoveEmptyEntries);
             if (f.Length == 0) continue;
+            if (f.Length == 6 && f[0] == "#" && f[1] == "bone2")
+            {
+                int a0 = SkinBone(f[3]), a1 = SkinBone(f[4]); float share = F(f[5]);
+                if (a0 < 0 || a1 < 0) { unknown++; continue; }
+                if (share < .5f) { (a0, a1) = (a1, a0); share = 1 - share; }   // Unity expects the heavier bone first
+                overrides[int.Parse(f[2]) - 1] = new BoneWeight { boneIndex0 = a0, weight0 = share, boneIndex1 = a1, weight1 = 1f - share };
+                continue;
+            }
             if (f[0] == "v") pv.Add(new Vector3(F(f[1]), F(f[2]), F(f[3])));
             else if (f[0] == "vt") pt.Add(new Vector2(F(f[1]), F(f[2])));
             else if (f[0] == "vn") pn.Add(new Vector3(F(f[1]), F(f[2]), F(f[3])));
@@ -552,6 +574,7 @@ public static class SceneKit
                 foreach (var x in sample) err += (q[Nearest(m.MultiplyPoint3x4(x))] - m.MultiplyPoint3x4(x)).sqrMagnitude;
                 if (err < bestErr) { bestErr = err; axes = a; fit = m; }
             }
+        if (unknown > 0) Debug.LogWarning($"[Lingmu] LOD1 {asset}: {unknown} weight corrections name unknown bones, kept nearest-vertex weights");
         float rms = Mathf.Sqrt(bestErr / sample.Length) / qBox.size.magnitude;
         if (rms > .01f) { Debug.LogWarning($"[Lingmu] LOD1 {asset}: fit error {rms:P1} of its size, skipped"); return null; }
 
@@ -565,7 +588,7 @@ public static class SceneKit
                 v = index[c] = verts.Count;
                 var p = fit.MultiplyPoint3x4(pv[c.x]); int near = Nearest(p);
                 verts.Add(p); norms.Add(axes.MultiplyVector(pn[c.z]).normalized); uvs.Add(pt[c.y]);
-                weights.Add(qWeight[near]); source.Add(near);
+                weights.Add(overrides.TryGetValue(c.x, out var corrected) ? corrected : qWeight[near]); source.Add(near);
                 if (qColor.Length == q.Length) colors.Add(qColor[near]);
                 if (qTangent.Length == q.Length) tangents.Add(qTangent[near]);
             }
