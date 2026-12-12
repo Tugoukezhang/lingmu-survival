@@ -200,29 +200,29 @@ MonoBehaviour:
     animator: {fileID: 9100000, guid: b36400484a63d734da4a9fffb9113f46, type: 2}
     yaw: 0
     eyesClosed: {fileID: 0}
-    lod1: {fileID: 0}
-    lod1Material: {fileID: 0}
+    lod1: {fileID: 4300000, guid: 95e76fea9ad73214da1b4daef62d586c, type: 2}
+    lod1Material: {fileID: 2100000, guid: f611b6bf46f636047823a6895da6c8a3, type: 2}
   - key: npc_ali
     model: {fileID: 919132149155446097, guid: c6a333ee3b41b1f4fb01b08e8ff25512, type: 3}
     animator: {fileID: 9100000, guid: a0a4be16a10ec7747bb78672dcf54ada, type: 2}
     yaw: 0
     eyesClosed: {fileID: 0}
-    lod1: {fileID: 0}
-    lod1Material: {fileID: 0}
+    lod1: {fileID: 4300000, guid: 078f890a7ced9c84796927a930020e25, type: 2}
+    lod1Material: {fileID: 2100000, guid: 7929b31cdfa49384abb80c2c2e9f06fe, type: 2}
   - key: npc_lumi
     model: {fileID: 919132149155446097, guid: 628ea4db5327d6043830e540eee936b6, type: 3}
     animator: {fileID: 9100000, guid: a2b9c6becbf715d45bff91ad17d3c5e2, type: 2}
     yaw: 0
     eyesClosed: {fileID: 0}
-    lod1: {fileID: 0}
-    lod1Material: {fileID: 0}
+    lod1: {fileID: 4300000, guid: 3518e8696d706bd4f82c1e895ef58417, type: 2}
+    lod1Material: {fileID: 2100000, guid: 259a3f86c55ea7a4fa40c0593d06a782, type: 2}
   - key: npc_innkeeper
     model: {fileID: 919132149155446097, guid: ead702dfbf136b648aae4f6203001f57, type: 3}
     animator: {fileID: 9100000, guid: 553fa15b1e6f0d149a5e5ff90bc1464e, type: 2}
     yaw: 0
     eyesClosed: {fileID: 0}
-    lod1: {fileID: 0}
-    lod1Material: {fileID: 0}
+    lod1: {fileID: 4300000, guid: b142a5ca396f1004a90907b75a67582d, type: 2}
+    lod1Material: {fileID: 2100000, guid: 18cf966dc5cc300419b66d7fc5ec9b1e, type: 2}
   - key: player
     model: {fileID: 919132149155446097, guid: a23c948097f908b40902dfe97a07be9e, type: 3}
     animator: {fileID: 9100000, guid: 892c35fd85951c9419b9081f70ded2b9, type: 2}
@@ -235,8 +235,8 @@ MonoBehaviour:
     animator: {fileID: 9100000, guid: 4cec34a80e7b01646a3a6d56d57b0741, type: 2}
     yaw: 180
     eyesClosed: {fileID: 2800000, guid: cba876a3178cad14c9e161fa4784c24f, type: 3}
-    lod1: {fileID: 0}
-    lod1Material: {fileID: 0}
+    lod1: {fileID: 4300000, guid: cb10e409fc83fd340a789dff27523256, type: 2}
+    lod1Material: {fileID: 2100000, guid: cd43c58f2a397704e8cd974b174528c3, type: 2}
   - key: tool_axe
     model: {fileID: 919132149155446097, guid: 236b474477f35454f9bb5fe2c9aafcca, type: 3}
     animator: {fileID: 0}

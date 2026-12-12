@@ -485,7 +485,8 @@ public static class SceneKit
             var model = Asset(folder);
             if (!model) { Debug.LogWarning("[Lingmu] library: missing " + folder); continue; }
             Mesh far = null; Material farPaint = null;
-            if (key.StartsWith("pet_")) far = Lod1(folder, model, out farPaint);
+            // 12-13 (QT, H1): the hero and the four townsfolk got 2,400-triangle far meshes too (art/lod1, tools/blender/h1_people.py)
+            if (key.StartsWith("pet_") || key is "hero" or "npc_granny" or "npc_ali" or "npc_lumi" or "npc_innkeeper") far = Lod1(folder, model, out farPaint);
             lib.entries.Add(new ModelLibrary.Entry { key = key, model = model, animator = animated ? Locomotion(folder) : null, yaw = TurnAround.Contains(key) ? 180 : 0, eyesClosed = EyesClosed(folder),
                 lod1 = far, lod1Material = farPaint });
         }
