@@ -174,19 +174,25 @@ namespace Lingmu.UI
             var legend = new List<(string icon, string label)>();
             var signed = new HashSet<string>(); var taken = new List<UnityEngine.Rect>(); var pins = new List<(Vector2 uv, string icon)>();
             // 12-12 (QR, review round 9): Reserve the whole inset paper including its legend when placing map labels. 建议
-            bool cardRight = destination.HasValue && destination.Value.x * w < 612 && destination.Value.y * h < 410;
-            taken.Add(new UnityEngine.Rect(cardRight ? w - 572 : 16, 16, 556, 378));
+            // 12-12 (QT, precision round): Reserve space for the journal edge and the actual legend footprint. 建议
+            float goalOffset = 0;
+            bool cardRight = destination.HasValue && destination.Value.x * w < 632 && destination.Value.y * h < 450;
+            taken.Add(new UnityEngine.Rect(cardRight ? w - 604 : 24, 18, 580, 410));
             if (destination.HasValue)
             {
                 var uv = destination.Value;
                 destination = new Vector2(Mathf.Clamp(uv.x, 68 / w, 1 - 100 / w), Mathf.Clamp(uv.y, 64 / h, 1 - 100 / h));
                 var p = destination.Value;
-                taken.Add(new UnityEngine.Rect(p.x * w - 42, p.y * h - 12, 84, 90));
+                // 12-12 (QT, precision round): Leave a wider berth for the offset pin when the goal and player coincide. 建议
+                if (session.player && Vector2.Scale(p - meUv, new Vector2(w, h)).sqrMagnitude < 124 * 124)
+                    goalOffset = p.x * w > w - 176 || p.x < meUv.x && p.x * w > 176 ? -124 : 124;
+                taken.Add(new UnityEngine.Rect(p.x * w + Mathf.Min(0, goalOffset) - 46, p.y * h - 22, 92 + Mathf.Abs(goalOffset), 116));
             }
             if (session.player) taken.Add(new UnityEngine.Rect(meUv.x * w - 82, meUv.y * h - 18, 164, 116));
             // 12-12 (QR, review round 9): Reserve the enlarged zoom and heading targets. 建议
-            taken.Add(new UnityEngine.Rect(w - 168, h * .5f - 260, 168, 500));
-            taken.Add(new UnityEngine.Rect(24, h - 112, 366, 100));
+            // 12-12 (QT, precision round): Protect the cloud thumb and wider title scroll during sign placement. 建议
+            taken.Add(new UnityEngine.Rect(w - 188, h * .5f - 292, 188, 552));
+            taken.Add(new UnityEngine.Rect(24, h - 150, 568, 144));
             taken.Add(new UnityEngine.Rect(w - 154, h - 150, 154, 150));
             var islandCenter = spotsProjected.Count > 0
                 ? new Vector2(spotsProjected.Average(x => x.uv.x) * w, spotsProjected.Average(x => x.uv.y) * h)
@@ -205,66 +211,69 @@ namespace Lingmu.UI
             }
             if (session.player && meUv.x > .02f && meUv.x < .98f && meUv.y > .02f && meUv.y < .96f)
             {
+                // 12-12 (QT, precision round): Give the heading arrow a cream sticker edge and a readable caption. 建议
+                Medal(marks, "location", 52, Picked).Dock(meUv.x, meUv.y, .5f, .5f, 0, 18, 52, 52);
                 var you = Panel(marks, "you", Yellow, UiKit.Pointer, false).Dock(meUv.x, meUv.y, .5f, .5f, 0, 18, 46, 46);
                 you.localEulerAngles = new Vector3(0, 0, mover ? Mathf.Atan2(mover.Facing.z * sinP, mover.Facing.x) * Mathf.Rad2Deg : 90);
-                var here = Panel(marks, "chip here", Hex("fff3d6"), Capsule, false, true).Dock(meUv.x, meUv.y, .5f, 0, 0, 42, 134, 40);
-                Single(Label(here, "你在这里", FsMin, WoodDark, true)).Pad(8, 0, 8, 0);
+                var here = Panel(marks, "chip here", WoodMid, Capsule, false, true).Dock(meUv.x, meUv.y, .5f, 0, 0, 48, 156, 48);
+                Single(Label(here, "你在这里", FsMin, Ivory, true)).Pad(8, 0, 8, 0);
             }
 
             if (destination.HasValue)
             {
                 var uv = destination.Value;
-                bool nearMe = Vector2.Scale(uv - meUv, new Vector2(w, h)).sqrMagnitude < 112 * 112;
+                // 12-12 (QT, precision round): The same offset reserves space and positions the connector. 建议
+                float dx = goalOffset;
+                // 12-12 (QT, precision round): Use the original destination anchor and displace the illustrated badge only. 建议
                 var dot = Panel(marks, "map goal", WoodDark, FlatCircle, false).Dock(uv.x, uv.y, .5f, .5f, 0, 0, 18, 18);
-                var pin = Panel(dot, "goal pin", Picked, FlatCircle, false).Middle(nearMe ? 38 : 0, 29, 52, 52);
-                KitImage(pin, "quest_mark", 36).Middle(0, 0, 36, 36);
+                if (dx != 0) Panel(dot, "connector", WoodMid, Capsule, false).Middle(dx * .5f, 0, Mathf.Abs(dx), 3);
+                KitGlyph(dot, "goal pin", Kit6("map_pin_goal") ?? Kit("badge_exclaim_circle")).Middle(dx, 42, 78, 92);
             }
 
             bool hint = id == "expedition" && Explore.TreasureSense(session.S) == 0;
-            // 12-12 (QR, review round 9): Lead with the objective and place area copy on its own lines, clear of the legend. Preserve the single-line return warning. 建议
-            float cardH = id == "expedition" ? 316 : 358;
+            // 12-12 (QT, precision round): Fold the navigation note over an oat backing, with a protruding quest seal. 建议
+            float cardH = id == "expedition" ? 350 : 392;
             var card = Framed(scr, "card", false).rectTransform;
-            if (cardRight) card.LowR(28, 24, 530, cardH); else card.LowL(28, 24, 530, cardH);
+            if (cardRight) card.LowR(48, 32, 530, cardH); else card.LowL(48, 32, 530, cardH);
+            Panel(card, "binding", Red, Capsule, false).TopL(10, 20, 14, cardH - 42);
             var body = card;
-            KitImage(body, "quest_mark", 36).TopL(24, 16, 36, 36);
-            Label(body, "下一步", FsMin, WoodMid, true, TextAlignmentOptions.Left).TopL(68, 14, 414, 40);
+            var seal = Medal(body, "task", 74, SeaTint).TopL(20, -12, 74, 74);
+            KitImage(seal, "badge_exclaim_circle", 62).rectTransform.Fill(7);
+            Label(body, "下一步", FsSub, WoodMid, true, TextAlignmentOptions.Left).TopL(108, 10, 242, 48);
+            KitGlyph(body, "fold", Kit5("deco_corner_fold")).TopR(3, 3, 54, 54);
             var next = Label(body, goal != null ? goalText.text : "在岛上自由探索", FsBody, WoodDark, true, TextAlignmentOptions.Left);
-            next.TopL(32, 54, 466, 84); next.enableAutoSizing = true; next.fontSizeMin = FsMin; next.fontSizeMax = FsBody;
+            // 12-12 (QT, precision round): Separate wrapped guidance, area text and legend above the lower rim. 建议
+            next.TopL(44, 62, 462, 84); next.enableAutoSizing = true; next.fontSizeMin = FsMin; next.fontSizeMax = FsBody;
             var ab = Label(body, about, FsMin, Ink, false, TextAlignmentOptions.Left);
-            float rule = cardH - 118;
-            ab.TopL(32, 138, 466, rule - 142);
+            float rule = cardH - 126;
+            ab.TopL(44, 146, 462, rule - 148);
+            ab.enableAutoSizing = true; ab.fontSizeMin = FsMin; ab.fontSizeMax = FsSub;
             if (id == "expedition") Single(ab);
             DashedLine(body, -rule, 466);
             int count = Mathf.Min(hint ? 2 : 4, legend.Count);
             for (int i = 0; i < count; i++)
             {
-                // 12-12 (QR, review round 9): Use two regular legend rows, a slim matte track and larger isolated zoom controls. 建议
-                float x = 32 + i % 2 * 234, y = rule + 10 + i / 2 * 42;
-                KitImage(body, legend[i].icon, 34).TopL(x, y + 3, 34, 34);
-                Single(Label(body, legend[i].label, FsMin, Ink, false, TextAlignmentOptions.Left)).TopL(x + 44, y, 186, 40);
+                // 12-12 (QT, precision round): Group each map legend symbol with its own white-rimmed disc. 建议
+                float x = 42 + i % 2 * 234, y = rule + 14 + i / 2 * 48;
+                var key = Medal(body, "legend", 44, i % 2 == 0 ? SeaTint : Picked).TopL(x, y, 44, 44);
+                KitImage(key, legend[i].icon, 36).rectTransform.Fill(4);
+                Single(Label(body, legend[i].label, FsMin, Ink, false, TextAlignmentOptions.Left)).TopL(x + 50, y, 176, 44);
             }
-            if (hint) Single(Label(body, "寻宝伙伴能标出云下的宝箱", FsMin, Muted, false, TextAlignmentOptions.Left)).LowL(32, 24, 466, 40);
+            if (hint) Single(Label(body, "寻宝伙伴能标出云下的宝箱", FsMin, Muted, false, TextAlignmentOptions.Left)).LowL(42, 18, 466, 40);
 
-            var zoomBar = Rect("zoom bar", scr).Dock(1, .5f, 1, .5f, -34, -24, 96, 412);
-            Panel(zoomBar, "track", CreamDark, Capsule, false).Middle(0, 0, 18, 256);
-            Panel(zoomBar, "track groove", Hex("bba589"), Capsule, false).Middle(0, 0, 6, 224);
-            float kt = Mathf.InverseLerp(0.85f, 1.65f, zoom);
-            var knob = Panel(zoomBar, "knob", Milk, FlatCircle, false).Middle(0, Mathf.Lerp(-96f, 96f, kt), 40, 40);
-            Panel(knob, "knob core", Yellow, Circle, false).Middle(0, 0, 20, 20);
-            var plusBtn = Panel(zoomBar, "zoom in", Color.white, HudFrost);
-            plusBtn.Dock(.5f, 1, .5f, 1, 0, 0, TouchMin, TouchMin);
-            Single(Label(plusBtn.transform, "+", FsTitle, WoodDark, true)).rectTransform.Fill();
-            // 12-12 (QR, review round 9): Use the existing zoom limit to show when another tap would have no effect. 建议
-            KitClick(plusBtn, () => { mapZoom = Mathf.Clamp(mapZoom + .20f, .85f, 1.65f); Fill("map"); }).interactable = zoom < 1.65f;
-            var minusBtn = Panel(zoomBar, "zoom out", Color.white, HudFrost);
-            minusBtn.Dock(.5f, 0, .5f, 0, 0, 0, TouchMin, TouchMin);
-            Single(Label(minusBtn.transform, "−", FsTitle, WoodDark, true)).rectTransform.Fill();
-            // 12-12 (QR, review round 9): Show the same inactive state at the wide end of the track. 建议
-            KitClick(minusBtn, () => { mapZoom = Mathf.Clamp(mapZoom - .20f, .85f, 1.65f); Fill("map"); }).interactable = zoom > .85f;
-
-            var topPill = Panel(scr, "map heading", Color.white, GoalWash, false).TopL(28, 24, 344, 80);
-            Single(Label(topPill, "地图 · " + title, FsBody, WoodDark, true)).Pad(18, 10, 18, 2);
-            CloseButton(scr, Close, 96).TopR(32, 26, 96, 96);
+            // 12-12 (QT, precision round): Use full-size zoom buttons with the unchanged limits and a single raised cloud thumb. 建议
+            var zoomBar = Rect("zoom bar", scr).Dock(1, .5f, 1, .5f, -52, -16, 110, 488);
+            Panel(zoomBar, "track", Milk, Capsule, false, true).Middle(0, 0, 42, 292);
+            Panel(zoomBar, "track groove", Color.white, BarTrack, false).Middle(0, 0, 24, 266);
+            float kt = Mathf.InverseLerp(.85f, 1.65f, zoom);
+            KitGlyph(zoomBar, "knob", Kit5("slider_knob_cloud") ?? Kit("orn_cloud")).Middle(0, Mathf.Lerp(-110, 110, kt), 106, 72);
+            var plusBtn = Button(zoomBar, "+", CreamDark, Ink, FsTitle, () => { mapZoom = Mathf.Clamp(mapZoom + .20f, .85f, 1.65f); Fill("map"); });
+            plusBtn.name = "zoom in"; plusBtn.TopL(2, 0, Target, Target); plusBtn.interactable = zoom < 1.65f;
+            var minusBtn = Button(zoomBar, "−", CreamDark, Ink, FsTitle, () => { mapZoom = Mathf.Clamp(mapZoom - .20f, .85f, 1.65f); Fill("map"); });
+            minusBtn.name = "zoom out"; minusBtn.LowL(2, 0, Target, Target); minusBtn.interactable = zoom > .85f;
+            var heading = Ribbon(scr, "地图 · " + title, "hud_map", 548, false);
+            heading.name = "map heading"; heading.TopL(36, 16, 548, 132);
+            CloseButton(scr, Close, Target).TopR(48, 30, Target, Target);
             if (poppedFor != openPanel) UiMotion.PopIn(card);
             poppedFor = openPanel;
         }
@@ -272,10 +281,12 @@ namespace Lingmu.UI
         void Sign(RectTransform parent, Vector2 uv, string icon, string label, List<UnityEngine.Rect> taken, Vector2 islandCenter, float w, float h)
         {
             // 11-29 M-14: radial outward + vertical leader search lets dense island labels spill cleanly into open sea margins.
-            var chip = Panel(parent, "sign " + label, Hex("fff3d6"), Capsule, false, true).rectTransform;
-            var t = Single(Label(chip, label, FsMin, WoodDark, true, TextAlignmentOptions.Left)); t.Pad(28, 0, 10, 0);
-            float width = Mathf.Max(92, t.GetPreferredValues(label).x + 46);
-            const float signH = 42f, pad = 10f;
+            // 12-12 (QT, precision round): Include the white die-cut and action symbol in the label collision width. 建议
+            var chip = Panel(parent, "sign " + label, Milk, Capsule, false, true).rectTransform;
+            Panel(chip, "ink", WoodMid, Capsule, false).rectTransform.Fill(3);
+            var t = Single(Label(chip, label, FsMin, Ivory, true, TextAlignmentOptions.Left)); t.Pad(52, 0, 14, 0);
+            float width = Mathf.Max(106, t.GetPreferredValues(label).x + 72);
+            const float signH = 52f, pad = 10f;
             var at = new Vector2(uv.x * w, uv.y * h);
             var outDir = (at - islandCenter).sqrMagnitude > 4f ? (at - islandCenter).normalized : Vector2.up;
             float outAngle = Mathf.Atan2(outDir.y, outDir.x);
@@ -287,7 +298,9 @@ namespace Lingmu.UI
                 float y = Mathf.Clamp(center.y - signH * .5f, 20f, h - signH - 20f);
                 var r = new UnityEngine.Rect(x, y, width, signH);
                 var padded = new UnityEngine.Rect(x - pad, y - pad, width + pad * 2f, signH + pad * 2f);
-                int overlaps = taken.Count(o => o.Overlaps(padded));
+                // 12-12 (QT, precision round): Avoid creating a predicate for each trial position in crowded maps. 建议
+                int overlaps = 0;
+                foreach (var other in taken) if (other.Overlaps(padded)) overlaps++;
                 float dist = Vector2.Distance(r.center, at);
                 float cost = overlaps * 5000f + dist + extraCost;
                 if (cost < score) { best = r; score = cost; }
@@ -310,7 +323,9 @@ namespace Lingmu.UI
             taken.Add(best);
             var delta = best.center - at;
             chip.Dock(uv.x, uv.y, .5f, .5f, delta.x, delta.y, width, signH);
-            Panel(chip, "dot", Yellow, Circle, false).Dock(0, .5f, .5f, .5f, 15, 0, 9, 9);
+            // 12-12 (QT, precision round): Use the requested landmark icon, reserving the painted dock sticker for airships. 建议
+            var seal = Panel(chip, "dot", Picked, FlatCircle, false).Dock(0, .5f, .5f, .5f, 26, 0, 42, 42);
+            KitGlyph(seal, "landmark", icon == "act_airship" ? Kit6("map_pin_dock") ?? Kit(icon) : Kit(icon)).rectTransform.Fill(icon == "act_airship" ? -4 : 2);
             var end = new Vector2(Mathf.Clamp(at.x, best.xMin, best.xMax), Mathf.Clamp(at.y, best.yMin, best.yMax));
             var d = end - at;
             if (d.magnitude > 20f)
@@ -323,8 +338,9 @@ namespace Lingmu.UI
         }
         void Pin(RectTransform parent, Vector2 uv, string icon)
         {
-            var p = Panel(parent, "pin", Hex("fffcf4", .86f), FlatCircle, false).Dock(uv.x, uv.y, .5f, .5f, 0, 0, 36, 36);
-            KitImage(p, icon, 26).Middle(0, 0, 26, 26);
+            // 12-12 (QT, precision round): Use a sticker disc on minor landmarks. 建议
+            var p = Medal(parent, "pin", 42, SeaTint).Dock(uv.x, uv.y, .5f, .5f, 0, 0, 42, 42);
+            KitImage(p, icon, 34).rectTransform.Fill(4);
         }
 
         string decoTab = "bag", selectedFurn;
@@ -332,10 +348,11 @@ namespace Lingmu.UI
         RectTransform NewDrawer(string title, float width)
         {
             RetireBox(); dim.color = new Color(.1f, .08f, .06f, .11f);
-            // 12-12 (QR, review round 9): Anchor the drawer to the safe edge with room for the longest comfort message. 建议
+            // 12-12 (QT, precision round): Bleed the drawer off the safe edge while keeping the controls inset. 建议
             box = Rect("decorate screen", modalSafe).Fill();
-            var d = Framed(box, "drawer").Dock(1, .5f, 1, .5f, -24, 0, width, 1016);
-            KitHeading(d, title, width); CloseButton(d, Close, 96).TopR(18, 12, 96, 96);
+            var d = Framed(box, "drawer").Pad(0, 8, -48, 8);
+            d.anchorMin = new Vector2(1, 0); d.offsetMin = new Vector2(-width, 8);
+            KitHeading(d, title, width + 48); CloseButton(d, Close, Target).TopR(92, 0, Target, Target);
             if (poppedFor != openPanel) { UiMotion.PopIn(d); poppedFor = openPanel; }
             return d;
         }
@@ -347,27 +364,25 @@ namespace Lingmu.UI
             var bag = s.inventory.Where(st => House.IsFurniture(st.id)).ToList();
             var placed = House.Of(s).items;
             if (selectedPlaced >= placed.Count) selectedPlaced = -1;
+            // 12-12 (QT, precision round): Use a connected pair of tab keys for inventory and placed furniture. 建议
+            Panel(b, "tab well", Color.white, SlotFilled, false).TopL(18, 110, 354, 112);
             void Tab(string key, string label, string icon, int i)
             {
-                // 12-12 (QR, review round 9): Keep each icon and label inside a separate pressable face on short screens. 建议
-                var hit = Panel(b, "button " + label, Color.clear, FlatSmall); hit.TopL(20 + i * 152, 86, 148, 140);
-                var face = Panel(hit.transform, "face", Color.white, decoTab == key ? TabOn : TabOff, false);
-                face.Middle(0, 0, 128, 112);
-                KitClick(hit, () => { decoTab = key; selectedFurn = null; selectedPlaced = -1; Fill("decorate"); }, face);
-                KitImage(face.transform, icon, 48).Middle(0, 20, 48, 48);
-                Single(Label(hit.transform, key == "bag" ? "背包里" : "已摆好", FsMin, WoodDark, true)).Middle(0, -28, 116, 42);
+                Segment(b, "button " + label, key == "bag" ? "背包里" : "已摆好", decoTab == key,
+                    () => { decoTab = key; selectedFurn = null; selectedPlaced = -1; Fill("decorate"); }, 18 + i * 177, 110, 177, 112, Kit(icon));
             }
             Tab("bag", $"背包里  {bag.Sum(x => x.count)}", "hud_bag", 0);
             Tab("placed", $"已摆好  {placed.Count}", "act_build", 1);
             // 12-05 (polish): show what this room will give on waking while there is still time to rearrange it.
             int comfort = Comfort.Of(s); var (cosy, bonus) = Comfort.Level(comfort);
-            // 12-12 (QR, review round 9): Keep three bonus lines above the scroll mask. Align the grid and the action card. 建议
+            // 12-12 (QT, precision round): Keep the real comfort description above the four-column furniture shelf. 建议
+            Panel(b, "comfort", CreamDark, FlatSmall, false).TopL(384, 108, 270, 120);
             var reward = Label(b, $"舒适度 {comfort} · {cosy}\n{Comfort.RewardText(bonus)}", FsMin, Muted,
-                false, TextAlignmentOptions.Right);
-            reward.TopR(36, 90, 314, 130);
-            reward.enableAutoSizing = true; reward.fontSizeMin = 24; reward.fontSizeMax = FsMin * TextScale;
+                false, TextAlignmentOptions.Center);
+            reward.TopL(392, 106, 254, 124);
+            reward.enableAutoSizing = true; reward.fontSizeMin = FsMin; reward.fontSizeMax = FsMin * TextScale;
             // 12-12 (QR, review round 9): Keep the original four columns at the reference density and centre them within the drawer. 建议
-            var grid = SlotGrid(b, "deco " + decoTab, new Vector2(36, -232), new Vector2(596, 568), Vector2.one * 132, 12, 4);
+            var grid = SlotGrid(b, "deco " + decoTab, new Vector2(36, -246), new Vector2(596, 568), Vector2.one * 132, 12, 4);
             if (decoTab == "bag")
             {
                 if (!bag.Any(st => st.id == selectedFurn)) selectedFurn = bag.FirstOrDefault()?.id;
@@ -394,7 +409,9 @@ namespace Lingmu.UI
                     Vector2.one * .5f, Vector2.zero, new Vector2(532, 146)); return;
             }
             // 12-12 (QR, review round 9): Centre the illustration vertically alongside the furniture description. 建议
-            KitGlyph(info, "art", Icon(pick)).TopL(16, 38, 96, 96);
+            // 12-12 (QT, precision round): Give the selected piece its own sky seal. 建议
+            var token = Medal(info, "furniture", 100, SeaTint).TopL(12, 36, 100, 100);
+            KitGlyph(token, "art", Icon(pick)).rectTransform.Fill(8);
             Single(Label(info, Name(pick), FsBody, Ink, true, TextAlignmentOptions.Left)).TopL(124, 12, 266, 50);
             if (decoTab != "bag" && selectedPlaced >= 0 && placed[selectedPlaced].smallWelcome)
                 Single(Label(info, "奶奶的旧物", FsMin, Hex("9e5f14"), true, TextAlignmentOptions.Right)).TopR(16, 20, 160, 42);
@@ -403,12 +420,13 @@ namespace Lingmu.UI
             if (decoTab == "bag")
             {
                 // 12-12 (QR, review round 9): Keep the place button beside the instructions so it never covers the last line. Space edit tools by thumb pitch. 建议
-                var tip = Label(info, room != null ? "放在面前的格子上；放不下时换个位置再试。" : "进小屋后才能摆放",
-                    FsMin, Muted, false, TextAlignmentOptions.Left);
-                tip.TopL(124, 64, 286, 92);
-                tip.enableAutoSizing = true; tip.fontSizeMin = FsMin; tip.fontSizeMax = FsMin * TextScale;
-                var put = Button(info, "放在面前", Yellow, WoodDark, FsBody, () => room?.PlaceInFront(pick));
-                put.SetLabel("放置"); put.LowR(16, 20, 160, TouchMin); put.interactable = room != null; return;
+                // 12-12 (QT, precision round): Put the placement hint over the room instead of squeezing the main action against the instructions. 建议
+                var bubble = Panel(scr, "placement hint", FloatInk, Capsule, false).LowR(702, 76, 576, 100);
+                var cloud = KitImage(bubble, "orn_cloud", 82); cloud.TopL(-14, 10, 82, 78);
+                UiMotion.Bob(cloud, 3, .55f);
+                Label(bubble, room != null ? "放在面前的格子上；放不下时换个位置再试。" : "进小屋后才能摆放", FsMin, Ivory, true).Pad(78, 4, 20, 4);
+                var put = Button(info, "放在面前", Yellow, WoodDark, FsTitle, () => room?.PlaceInFront(pick));
+                put.SetLabel("放置"); put.LowR(22, 12, 300, Target); put.interactable = room != null; return;
             }
             int index = selectedPlaced; var it = placed[index];
             Label(info, $"第 {it.x + 1} 列 · 第 {it.y + 1} 行\n用左侧工具调整位置", FsMin, Muted, false, TextAlignmentOptions.Left).TopL(124, 62, 438, 94);
@@ -421,12 +439,12 @@ namespace Lingmu.UI
             for (int i = 0; i < tools.Length; i++)
             {
                 var (label, icon, act) = tools[i];
-                // 12-12 (QR, review round 9): Give the left tools the same centred icon and caption rhythm as the HUD. 建议
-                var hit = Panel(strip, "button " + label, Color.clear, FlatSmall); hit.TopL(9, 12 + i * 152, 148, 148);
-                var glyph = KitImage(hit.transform, icon, 52); glyph.Middle(0, 24, 52, 52);
-                var bt = KitClick(hit, act, glyph); bt.interactable = room != null;
-                Single(Label(hit.transform, label, FsMin, WoodDark, true)).LowL(4, 20, 140, 42);
-                if (i < 2) Panel(strip, "rule", Rule, FlatSmall, false).TopL(24, 162 + i * 152, 118, 2);
+                // 12-12 (QT, precision round): Keep the tool strip on the same four-state family as the tabs. 建议
+                var bt = Button(strip, label, CreamDark, Ink, FsMin, act);
+                bt.TopL(10, 16 + i * 152, 146, 132);
+                KitImage(bt.transform, icon, 52).Middle(0, 24, 52, 52);
+                bt.GetComponentInChildren<TextMeshProUGUI>().Pad(6, 8, 6, 62);
+                bt.interactable = room != null;
             }
         }
     }

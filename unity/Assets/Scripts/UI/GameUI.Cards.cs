@@ -112,19 +112,34 @@ namespace Lingmu.UI
             var s = session.S;
             var f = Camp.Fires(s).Find(x => x.id == ex?.CampFireId);
             if (f == null) { Close(); return; }
-            var b = NewBox("营火", new Vector2(1160, 590));
+            // 12-12 (QT, precision round): Fit the fuel summary on the 760-pixel camp sheet. 建议
+            var b = NewBox("营火", new Vector2(912, 472));
             int left = Camp.FireLeft(s, f), wood = Camp.WoodToDawn(s, f), have = Inventory.CountOf(s.inventory, "item_wood");
-            var fire = Art(b, Icon("item_campfire"), new Vector2(0, 1), new Vector2(0, 1), new Vector2(60, -110), new Vector2(230, 230));   // the painted campfire, not the dark action glyph
+            // 12-12 (QT, precision round): Group the painted campfire with a honey medal. 建议
+            var stamp = Medal(b, "embers", 204, Picked).TopL(24, 98, 204, 204);
+            var fire = Art(stamp, Icon("item_campfire"), Vector2.one * .5f, Vector2.one * .5f, Vector2.zero, Vector2.one * 182);
             if (left > 0) UiMotion.Pulse(fire, 0.04f, 1.3f); else fire.color = new Color(1, 1, 1, 0.45f);
             string fuel = wood == 0 ? $"营火够烧到 6:00（持有 {have} 根木材）" : $"撑到 6:00 还需 {wood} 根木材（持有 {have}）";
-            Single(Label(b, fuel, FsBody, WoodDark, true, TextAlignmentOptions.Left)).TopL(306, 116, 814, 80);
+            // 12-12 (QT, precision round): Read the real fire-to-dawn ratio, preserving both tested fuel strings. Fit the long primary verb to the available width. 建议
+            var status = Panel(b, "fuel status", wood == 0 ? LeafTint : CreamDark, Capsule, false).TopL(244, 106, 642, 66);
+            var fuelText = Single(Label(status, fuel, FsSub, WoodDark, true));
+            fuelText.Pad(12, 0, 12, 0); fuelText.enableAutoSizing = true; fuelText.fontSizeMin = FsMin; fuelText.fontSizeMax = FsBody;
+            var bar = MakeBar(b, "fuel", Orange); bar.root.TopL(266, 194, 582, 32);
+            SetBar(bar, left / (float)Mathf.Max(1, Camp.NextDawn(s) - Night.AbsMinute(s)), "");
+            bar.tip.sprite = Kit("act_fire"); bar.tip.rectTransform.sizeDelta = Vector2.one * 50;
+            UiMotion.Pulse(bar.tip, .06f, 1.3f);
             Label(b, left > 0 ? $"余火还能烧 {left / 60} 小时 {left % 60} 分" : "添一根柴就能重新点火",
-                FsSub, Muted, false, TextAlignmentOptions.Left).TopL(306, 200, 814, 54); // 建议：次行置于 y=200
+                FsSub, Muted, false, TextAlignmentOptions.Left).TopL(266, 240, 600, 54);
             var id = f.id;
-            var add = Button(b, $"添一根柴 · 多烧 {Camp.FirePerWood / 60} 小时", Picked, WoodDark, FsSub, () => ex.AddWood(id), Capsule); ((RectTransform)add.transform).Place(new Vector2(0.5f, 0), new Vector2(1, 0), new Vector2(-14, 40), new Vector2(420, 96));
+            var add = Button(b, $"添一根柴 · 多烧 {Camp.FirePerWood / 60} 小时", Yellow, WoodDark, FsTitle, () => ex.AddWood(id), Capsule);
+            add.LowL(24, 30, 448, 112);
+            var caption = Single(add.GetComponentInChildren<TextMeshProUGUI>());
+            caption.enableAutoSizing = true; caption.fontSizeMax = FsTitle; caption.fontSizeMin = FsSub;
+            caption.margin = new Vector4(28, 0, 28, 0);   // 12-13 (G4 merge): the auto-sized caption ran into the capsule ends 建议
             add.interactable = have > 0;
-            var sleep = Button(b, "在帐篷里睡到天亮", Cream, WoodDark, FsSub, () => { var c = Camp.CanCampSleep(s, id); if (c.ok) { openPanel = null; poppedFor = null; modal.gameObject.SetActive(false); SetHud(true); session.ResumeFor("menu"); if (mover) mover.enabled = true; } ex.CampSleep(id); }, Capsule);
-            ((RectTransform)sleep.transform).Place(new Vector2(0.5f, 0), new Vector2(0, 0), new Vector2(14, 40), new Vector2(420, 96));
+            // 12-12 (QT, precision round): Keep tent eligibility and disabled explanations on the original button. 建议
+            var sleep = Button(b, "在帐篷里睡到天亮", Grass, WoodDark, FsBody, () => { var c = Camp.CanCampSleep(s, id); if (c.ok) { openPanel = null; poppedFor = null; modal.gameObject.SetActive(false); SetHud(true); session.ResumeFor("menu"); if (mover) mover.enabled = true; } ex.CampSleep(id); }, Capsule);
+            sleep.LowR(24, 30, 394, 112);
             var eligibility = Camp.CanCampSleep(s, id); sleep.interactable = eligibility.ok;
             // 12-07 night (GPT round 4 #8: "disabled Sleep has larger, heavier type than the available Add wood, so the
             // unavailable choice looks primary"): both buttons in the same small type; a button that can't be used now has
@@ -137,7 +152,8 @@ namespace Lingmu.UI
                     var rt = main.rectTransform; rt.anchorMin = new Vector2(0, .40f); rt.anchorMax = Vector2.one;
                     rt.offsetMin = rt.offsetMax = Vector2.zero; main.color = Muted;
                 }
-                Single(Label(button.transform, text, FsMin, Muted)).Dock(.5f, 0, .5f, 0, 0, 8, 400, 42);
+                // 12-12 (QT, precision round): Leave padding on the narrower tent action. 建议
+                Single(Label(button.transform, text, FsMin, Muted)).Dock(.5f, 0, .5f, 0, 0, 8, 366, 42);
             }
             if (!add.interactable) Hint(add, "到树林采一根木材");
             if (!sleep.interactable) Hint(sleep, eligibility.reason == "no-tent" ? "在家园工作台做一顶帐篷" : $"往营火再添 {wood} 根木材");
@@ -224,38 +240,62 @@ namespace Lingmu.UI
             var b = NewBox($"第 {r.endedDay} 天的日记", new Vector2(1440, 840));
             var s = session.S;
             // a notebook: the left page is the day, the right page what happened
-            var spineArt = Kit5("deco_spine");
-            Panel(b, "spine", spineArt ? Color.white : Hex("eadfca"), spineArt ? spineArt : FlatSmall, false).rectTransform.Place(new Vector2(0.5f, 1), new Vector2(0.5f, 1), new Vector2(-80, -100), new Vector2(spineArt ? 28 : 8, 560));
-            var day = Label(b, $"第 {r.endedDay} 天", FsTitle + 28, WoodDark, true); day.rectTransform.Place(new Vector2(0, 1), new Vector2(0.5f, 1), new Vector2(320, -110), new Vector2(520, 90));
-            var sun = KitImage(b, "sun", 130); sun.rectTransform.Place(new Vector2(0, 1), new Vector2(0.5f, 1), new Vector2(320, -210), new Vector2(130, 130)); sun.rectTransform.localRotation = Quaternion.Euler(0, 0, -8);
-            UiMotion.Bob(sun, 4, 0.6f);
-            var mood = Label(b, "辛苦啦，今天也过得很充实！", FsSub, Note); mood.rectTransform.Place(new Vector2(0, 1), new Vector2(0.5f, 1), new Vector2(320, -356), new Vector2(520, 50));
+            // 12-12 (QT, precision round): Bind two pages over a linen cover with a calendar leaf and opposite index tabs. 建议
+            var cloth = Panel(b, "cover", Hex("DFCFB6"), FlatSmall, false).rectTransform.Fill(10);
+            Paper(cloth, inset: 8, checks: true);
+            var left = Panel(b, "calendar page", Color.white, MilkCard, false).TopL(28, 34, 604, 762);
+            var right = Panel(b, "journal page", Color.white, MilkCard, false).TopR(28, 34, 768, 762);
+            Paper(left, true, 14); Paper(right, true, 14);
+            Panel(b, "spine", Rule, Capsule, false).TopL(629, 58, 18, 714);
+            // 12-13 (G4 merge): the tabs sat on top of the pages and read as stray blocks; tuck them under the pages so only
+            // ~22 px peeks out above the page edge, like real index tabs 建议
+            var bookmark = Panel(b, "bookmark", Red, FlatSmall, false).TopL(550, 12, 50, 60);
+            var index = Panel(b, "index", Sky, FlatSmall, false).TopR(76, 12, 100, 54);
+            index.SetSiblingIndex(cloth.GetSiblingIndex() + 1); bookmark.SetSiblingIndex(cloth.GetSiblingIndex() + 1);
+            b.Find("title").SetAsLastSibling();
+            var leaf = SubPanel(left, "day leaf").TopL(78, 86, 448, 270);
+            Label(b, $"第 {r.endedDay} 天", FsTitle + 16, WoodDark, true).TopL(96, 130, 460, 78);
+            DashedLine(leaf, -100, 392);
+            KitImage(leaf, "orn_cloud", 138).LowL(72, 18, 138, 92);
+            var sun = KitImage(b, "sun", 144); sun.TopL(256, 230, 144, 144);
+            UiMotion.Bob(sun, 4, .6f);
+            Label(b, "辛苦啦，今天也过得很充实！", FsSub, Note).TopL(60, 402, 534, 50);
             // the party, asleep in a row
             var party = s.party.Select(s.Pet).Where(p => p != null).ToList();
             var turf = FrameArt("pet_turf_pad") ?? Resources.Load<Sprite>("UI/Frame/pet_turf_pad");   // 11-28 review: the painted pad is a resource outside the frame lookup.
             for (int i = 0; i < party.Count; i++)
             {
-                float x = 320 + (i - (party.Count - 1) / 2f) * 130;
-                if (turf) KitGlyph(b, "turf", turf).Dock(0, 1, .5f, 1, x, -466, 168, 92);   // ends above the "四叶草余额" caption   // 11-28 review: ground each bobbing portrait on its own stationary pad.
-                var a = Rect("pet", b).Place(new Vector2(0, 1), new Vector2(0.5f, 1), new Vector2(x, -420), new Vector2(120, 120)).gameObject.AddComponent<Image>();
+                // 12-12 (QT, precision round): Seat the day's party between the calendar and balance stamp. 建议
+                float x = 328 + (i - (party.Count - 1) / 2f) * 130;
+                if (turf) KitGlyph(b, "turf", turf).Dock(0, 1, .5f, 1, x, -518, 168, 92);   // ends above the "四叶草余额" caption   // 11-28 review: ground each bobbing portrait on its own stationary pad.
+                var a = Rect("pet", b).Place(new Vector2(0, 1), new Vector2(0.5f, 1), new Vector2(x, -461), new Vector2(138, 138)).gameObject.AddComponent<Image>();
                 a.sprite = PetSprite(party[i]); a.preserveAspect = true; a.raycastTarget = false;
                 UiMotion.Bob(a, 3, 0.4f, i * 0.3f);
             }
-            Label(b, "四叶草余额", FsMin, Note).rectTransform.Place(new Vector2(0, 1), new Vector2(0.5f, 1), new Vector2(320, -560), new Vector2(300, 36));
-            var cl = Rect("clover", b).Place(new Vector2(0, 1), new Vector2(0.5f, 1), new Vector2(320, -596), new Vector2(300, 60));
-            Clover(cl, 50).Place(new Vector2(0, 0.5f), new Vector2(0, 0.5f), new Vector2(30, 0), new Vector2(50, 50));
-            Label(cl, s.clover.ToString(), FsTitle, WoodDark, true, TextAlignmentOptions.Left).rectTransform.Place(new Vector2(0, 0.5f), new Vector2(0, 0.5f), new Vector2(96, 0), new Vector2(200, 56));
+            // 12-12 (QT, precision round): Present the actual balance on a leaf-green stamp. 建议
+            var cl = Panel(b, "clover", LeafTint, Capsule, false).TopL(88, 650, 478, 98);
+            var coin = Medal(cl, "stamp", 106, Picked).TopL(-8, -4, 106, 106);
+            Clover(coin, 88).Fill(9);
+            Label(cl, "四叶草余额", FsMin, Note, true).TopL(100, 24, 156, 52);
+            Single(Label(cl, s.clover.ToString(), FsTitle, WoodDark, true)).TopR(12, 14, 206, 68);
             // the right page: one line per thing that happened, with an icon
-            var page = ScrollList(b, new Vector2(680, -100), new Vector2(700, 560), 10);
+            // 12-12 (QT, precision round): Keep scrolling below the index and above the new-day action. 建议
+            var page = ScrollList(b, new Vector2(680, -92), new Vector2(692, 552), 10);
             foreach (var line in r.lines)
             {
-                var row = Rect("line", page); row.sizeDelta = new Vector2(0, 76);
-                var ic = ReportIcon(line);
-                KitImage(row, ic, 56).rectTransform.Place(new Vector2(0, 0.5f), new Vector2(0, 0.5f), new Vector2(0, 0), new Vector2(56, 56));
-                var t = Label(row, line, FsSub, Ink, false, TextAlignmentOptions.Left); t.rectTransform.Fill(); t.rectTransform.offsetMin = new Vector2(72, 0);
+                // 12-12 (QT, precision round): Measure each event at the chosen font scale and separate entries with one dotted sprite. 建议
+                var row = Rect("line", page);
+                var seal = Medal(row, "event", 78, CreamDark).TopL(8, 8, 78, 78);
+                KitImage(seal, ReportIcon(line), 62).rectTransform.Fill(8);
+                var t = Label(row, line, FsSub * TextScale, Ink, false, TextAlignmentOptions.Left);
+                t.enableAutoSizing = false; t.fontSize = FsSub * TextScale;
+                float height = Mathf.Max(118, t.GetPreferredValues(line, 578, 0).y + 42);
+                row.sizeDelta = new Vector2(0, height); t.Pad(102, 28, 12, 4);
+                DashedLine(row, -height + 14, 658);
             }
             if (r.lines.Count == 0) { var row = Rect("line", page); row.sizeDelta = new Vector2(0, 76); Label(row, "平平静静的一天。", FsSub, Ink).rectTransform.Fill(); }
-            var go = Button(b, $"开始第 {r.day} 天", Yellow, WoodDark, 36, Close); ((RectTransform)go.transform).Place(new Vector2(1, 0), new Vector2(1, 0), new Vector2(-60, 40), new Vector2(380, 100));
+            // 12-12 (QT, precision round): Put the next-day key on the right-hand page. 建议
+            Button(b, $"开始第 {r.day} 天", Yellow, WoodDark, FsTitle, Close).LowR(104, 72, 444, 112);
         }
 
         // ---------- the celebration card ----------
@@ -266,13 +306,18 @@ namespace Lingmu.UI
         {
             if (celebration) Destroy(celebration.gameObject);
             celebration = Rect("celebration", transform).Fill();
-            // 12-12 (QT, precision round): Give the full-screen reward the same cocoa dimmer.
+            // 12-12 (QT, precision round): Replace hard rotating rays with stationary, layered painted clouds and a warm feathered centre. 建议
             var dimC = celebration.gameObject.AddComponent<Image>(); dimC.color = Scrim;
-            var rays = Rect("rays", celebration).Place(new Vector2(0.5f, 0.56f), new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(900, 900)).gameObject.AddComponent<Image>();
-            var sunArt = Kit5("deco_sunburst");
-            rays.sprite = sunArt ? sunArt : Rays; rays.color = sunArt ? new Color(1, 1, 1, 0.85f) : new Color(1, 0.9f, 0.6f, 0.55f); rays.raycastTarget = false;
-            UiMotion.Add(rays, UiMotion.Kind.Spin, 10);
-            var glow = Panel(celebration, "glow", new Color(1, 0.96f, 0.85f, 0.5f), FlatCircle, false).rectTransform.Place(new Vector2(0.5f, 0.56f), new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(460, 460));
+            Panel(celebration, "gold wash", Hex("F5CE80", .16f), Vignette, false).rectTransform.Fill();
+            var halo = Rect("rays", celebration).Dock(.5f, .56f, .5f, .5f, 0, 32, 820, 820);
+            Panel(halo, "glow", Hex("FFF1C9", .88f), SoftBlob, false).rectTransform.Fill();
+            for (int i = 0; i < 8; i++)
+            {
+                float angle = i * Mathf.PI * .25f;
+                var cloud = KitImage(halo, "orn_cloud", 246);
+                cloud.Middle(Mathf.Cos(angle) * 236, Mathf.Sin(angle) * 196, 246, 154);
+                cloud.color = new Color(1, 1, 1, .64f);
+            }
             var pet = Rect("art", celebration).Place(new Vector2(0.5f, 0.56f), new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(440, 440)).gameObject.AddComponent<Image>();
             pet.sprite = art; pet.preserveAspect = true; pet.raycastTarget = false;
             UiMotion.PopIn(pet); UiMotion.Bob(pet, 10, 0.6f);
@@ -282,15 +327,21 @@ namespace Lingmu.UI
                 UiMotion.Bob(sp, 9, 1.2f, i * 0.4f);
             }
             // 12-12 (QT, precision round): Reuse the reward ribbon and keep its subheading legible over pale grass. 建议
-            var crown = Rect("crown", celebration).Dock(.5f, .56f, .5f, 1, 0, -248, 800, 132);
+            // 12-12 (QT, precision round): Keep the star caption clear of the title and the continue target on shorter screens. 建议
+            var crown = Rect("crown", celebration).Dock(.5f, .56f, .5f, 1, 0, -210, 800, 132);
             var plate = Ribbon(crown, title, null, 560, true);
             UiMotion.PopIn(plate);
-            var linePlate = Panel(celebration, "caption", FloatInk, Capsule, false).Dock(.5f, .56f, .5f, .5f, 0, -377, 1000, 66);
-            Label(linePlate, line, FsSub, Ivory, true).Pad(26, 0, 26, 0);
+            var linePlate = Panel(celebration, "caption", Hex("4A372B", .78f), Capsule, false).Dock(.5f, .56f, .5f, .5f, 0, -350, 1100, 92);
+            var stitch = KitGlyph(linePlate, "stitches", Kit5("deco_rule_dots"));
+            stitch.preserveAspect = false; stitch.Middle(0, -31, 882, 20);
+            Label(linePlate, line, FsSub, Ivory, true).Pad(82, 10, 82, 0);
+            KitImage(linePlate, "badge_star_gold", 54).Middle(-498, 0, 54, 54);
+            KitImage(linePlate, "badge_star_gold", 54).Middle(498, 0, 54, 54);
             // 12-12 (QR, review round 9): Let the celebration clear with the shared fade and release input immediately. 建议
             var sheet = celebration;
             var ok = Button(celebration, "继续", Yellow, WoodDark, FsTitle,   /* 12-13 (QT, G3 review): primary key at title size 建议 */ () => { if (sheet) UiMotion.PopOut(sheet, sheet, true); });
-            ((RectTransform)ok.transform).Place(new Vector2(0.5f, 0), new Vector2(0.5f, 0), new Vector2(0, 48), new Vector2(300, 96));
+            // 12-12 (QT, precision round): Retain the title-sized action and a generous tap area. 建议
+            ok.Dock(.5f, 0, .5f, 0, 0, 40, 414, 112);
             GameAudio.Play("levelup", 0.9f);
         }
     }

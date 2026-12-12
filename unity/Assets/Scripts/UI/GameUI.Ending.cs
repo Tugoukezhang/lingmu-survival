@@ -75,14 +75,16 @@ namespace Lingmu.UI
         {
             Open("ending");
             EndingPage("ending captions", Color.clear, skip);
-            var paper = Cream; paper.a = .94f;
-            captionPlate = Panel(endingSafe, "caption", paper, Capsule, false)
-                .Dock(.5f, 0, .5f, 0, 0, 42, Mathf.Min(1060, safe.rect.width - 80), 86);
-            captionText = Label(captionPlate, "", FsBody, WoodDark); captionText.Pad(32, 4, 32, 4);
-            speakerPlate = Panel(endingSafe, "resident bubble", paper, FlatSmall, false).Middle(0, 0, 640, 94);
-            speakerText = Label(speakerPlate, "", FsSub, WoodDark); speakerText.Pad(24, 4, 24, 4);
+            // 12-12 (QT, precision round): Give the voiced lines a contrast-safe plate and resident replies a separate cream speech tail. 建议
+            captionPlate = Panel(endingSafe, "caption", FloatInk, Capsule, false)
+                .Dock(.5f, 0, .5f, 0, 0, 42, Mathf.Min(1160, safe.rect.width - 80), 106);
+            captionText = Label(captionPlate, "", FsBody, Ivory); captionText.Pad(38, 4, 38, 4);
+            speakerPlate = Panel(endingSafe, "resident bubble", Color.white, GoalWash, false).Middle(0, 0, 660, 108);
+            Tail(speakerPlate, 120, Cream, WoodMid);
+            speakerText = Label(speakerPlate, "", FsSub, WoodDark); speakerText.Pad(24, 8, 24, 6);
             speakerPlate.gameObject.SetActive(false);
-            Button(endingSafe, "跳过", Cream, WoodDark, FsMin, skip, Capsule).TopR(28, 24, 150, TouchMin);
+            // 12-12 (QT, precision round): Maintain the same skip path and dark quiet action on both story pages. 建议
+            StoryExit("跳过", skip);
         }
 
         internal void EndingCaption(string line, Transform speaker = null)
@@ -100,31 +102,62 @@ namespace Lingmu.UI
                 Mathf.Clamp(p.y + half.y, bounds.yMin + half.y, bounds.yMax - half.y));
         }
 
+        // 12-12 (QT, precision round): Keep the visible return pill smaller than its padded hit area. 建议
+        void StoryExit(string title, Action next)
+        {
+            var key = Button(endingSafe, title, FloatInk, Ivory, FsSub, next, Capsule);
+            key.TopR(52, 32, 206, 84);
+            key.GetComponentInChildren<TextMeshProUGUI>().color = Ivory;
+        }
+
         internal void ShowEndingPhoto(Action next, bool journal)
         {
             var w = session.S.world; var copy = EndingLines.Text.photo_card;
-            EndingPage("ending photo", new Color(.19f, .16f, .14f, .40f), next);
-            var card = Panel(endingSafe, "print", Cream, FlatSmall, false).Middle(0, 22, 1008, 704);
+            // 12-12 (QT, precision round): Mount the untouched camera print above a soft paper shadow. 建议
+            EndingPage("ending photo", Scrim, next);
+            var card = Panel(endingSafe, "print", Milk, FlatSmall, false, true).Middle(0, 22, 1008, 704);
             var image = Rect("camera still", card).TopL(24, 24, 960, 540).gameObject.AddComponent<RawImage>();
             image.raycastTarget = false;
             endingPrint = new Texture2D(2, 2, TextureFormat.RGB24, false);
             endingPrint.LoadImage(w.endingPhotoJpeg, true);
             image.texture = endingPrint;
+            // 12-12 (QT, precision round): Place textile tape above the photograph and a cloud postmark beside the original day line. 建议
+            for (int i = 0; i < 2; i++)
+            {
+                var tape = Panel(card, "tape", i == 0 ? LeafTint : Picked, FlatSmall, false).Dock(i, 1, .5f, .5f, i == 0 ? 50 : -50, -18, 168, 46);
+                tape.localRotation = Quaternion.Euler(0, 0, i == 0 ? 26 : -26);
+                Paper(tape, inset: 4, checks: true);
+            }
+            Panel(card, "rule", Rule, FlatSmall, false).LowL(82, 74, 838, 2);
+            KitImage(card, "orn_cloud", 92).LowR(16, 10, 92, 64);
             Label(card, copy.title, FsTitle, WoodDark, true).LowL(24, 77, 960, 50);
             Label(card, EndingLines.Pick(copy.lines, w.endingPhotoDay).Replace("{day}", w.endingPhotoDay.ToString()), FsSub, WoodDark)
-                .LowL(24, 16, 960, 58);
-            Button(endingSafe, journal ? "回到手记" : "跳过", Cream, WoodDark, FsMin, next, Capsule).TopR(28, 24, 180, TouchMin);
+                .LowL(64, 10, 830, 64);
+            StoryExit(journal ? "回到手记" : "跳过", next);
         }
 
         internal void ShowChapterEnd(Action close)
         {
             var chapter = EndingLines.Text.chapter_end;
-            // 12-12 (QT, precision round): Tile the approved 5% motif only on the opaque full-screen page. 建议
+            // 12-12 (QT, precision round): Frame the chapter title with the existing painted sea, island and foliage, keeping text on the cream centre. 建议
             EndingPage("ending chapter", Hex("DDEBF0"), close);
+            var sky = KitGlyph(box, "cloud sea", Resources.Load<Sprite>("UI/Frame/expedition_cloud_sea"));
+            sky.preserveAspect = false; sky.rectTransform.Fill(); sky.color = new Color(1, 1, 1, .74f);
+            Panel(box, "cream centre", Cream, SoftBlob, false).Middle(0, 0, 2320, 1580);
             Paper(box, true);
-            Label(endingSafe, chapter.title, FsTitle, WoodDark, true).Middle(0, 72, 1120, 94);
-            Label(endingSafe, chapter.teaser, FsBody, WoodDark).Middle(0, -24, 1280, 90);
-            Button(endingSafe, "回到小镇", Picked, WoodDark, FsBody, close, Capsule).Middle(0, -188, 260, TouchMin);
+            var island = KitGlyph(box, "island", Resources.Load<Sprite>("UI/Title/title_island"));
+            island.Dock(.5f, .5f, .5f, .5f, 0, 306, 414, 280);
+            var leaves = KitGlyph(box, "leaves", Resources.Load<Sprite>("UI/Title/title_leaves"));
+            leaves.preserveAspect = false; leaves.rectTransform.Fill(); leaves.color = new Color(1, 1, 1, .52f);
+            endingSafe.SetAsLastSibling();
+            var tab = Panel(endingSafe, "title slip", Color.white, GoalWash, false).Middle(0, 106, 750, 104);
+            KitImage(tab, "orn_cloud", 152).Middle(-344, 0, 152, 110);
+            KitImage(tab, "orn_cloud", 152).Middle(344, 0, 152, 110);
+            Single(Label(tab, chapter.title, FsTitle, WoodDark, true)).Pad(84, 4, 84, 0);
+            KitGlyph(endingSafe, "upper rule", Kit5("deco_rule_wave")).Middle(0, 14, 552, 48);
+            Label(endingSafe, chapter.teaser, FsBody, WoodDark).Middle(0, -66, 1280, 90);
+            KitGlyph(endingSafe, "lower rule", Kit5("deco_rule_wave")).Middle(0, -142, 552, 48);
+            Button(endingSafe, "回到小镇", Yellow, WoodDark, FsTitle, close).Middle(0, -266, 396, 112);
         }
 
         internal void CloseEnding()

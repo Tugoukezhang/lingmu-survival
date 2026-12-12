@@ -127,6 +127,8 @@ namespace Lingmu.UI
             if (summary.firstWin)
             {
                 var first = Row(firstH, Picked, 584);
+                // 12-12 (QT, precision round): Distinguish the daily seal from regular experience rows. 建议
+                Paper(first, inset: 10, checks: true);
                 KitImage(first, "badge_first_win_seal", 96).Middle(-232, 0, 96, 96);
                 Label(first, "今日首胜：经验 ×2！", 33, Ink, true).Pad(94, 4, 24, 0);
             }
@@ -162,11 +164,15 @@ namespace Lingmu.UI
             // 12-12 (QT, precision round): The new friend precedes currency. Never infer rewards from the outcome heading. 建议
             if (summary.caught != null)
             {
+                // 12-12 (QT, precision round): Make the capture the hero row while leaving the direct art child for GaleView's replacement pass. 建议
                 var row = Row(catchH, RoseTint);
+                KitImage(row, "orn_cloud", 112).TopR(32, 26, 112, 76);
+                KitImage(row, "badge_star_gold", 54).TopR(22, 8, 54, 54);
                 var caught = s.Pet(summary.caught.uid) ?? s.pets.LastOrDefault(p => PetMath.DisplayName(p) == summary.caught.name);
                 if (caught != null) Portrait(row, Kit6("pet_" + caught.species) ?? Resources.Load<Sprite>("Icons/Pets/pet_" + caught.species));
                 Label(row, summary.caught.joined ? $"{summary.caught.name} 加入了队伍（好感 {summary.caught.affection}）" :
-                    $"{summary.caught.name} 去家园等你了", FsBody, Ink, true, TextAlignmentOptions.Left).Pad(174, 4, 24, 0);
+                    // 12-12 (QT, precision round): Leave a safe gutter for the new companion's sticker. 建议
+                    $"{summary.caught.name} 去家园等你了", FsBody, Ink, true, TextAlignmentOptions.Left).Pad(174, 4, 154, 0);
             }
             if (summary.clover > 0)
             {

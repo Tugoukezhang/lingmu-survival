@@ -27,43 +27,59 @@ namespace Lingmu.UI
             OrbitCamera.Close = true;
             var s = session.S; var n = GameData.Npcs[npc];
             bool first = poppedFor != openPanel; poppedFor = openPanel;
+            // 12-12 (QT, precision round): Dim only when reading a request or choosing a gift. 建议
             var scr = NewScreen();
+            if (npcTab != "talk") dim.color = Scrim;
             if (npcTab == "quest")
             {
                 QuestBox(scr, s, npc, n); subFor = npcTab; return;
             }
-            var portrait = Resources.Load<Sprite>("UI/Portraits/npc_" + npc) ?? Resources.Load<Sprite>("Icons/Npcs/npc_" + npc);
-            var art = KitGlyph(scr, "portrait", portrait); art.LowL(44, 0, 536, 818); UiMotion.Bob(art, 3, .35f);
-
-            // 12-12 (QR, review round 9): Put name, role and affinity on a single level header with flat colour tabs. 建议
-            var note = Panel(scr, "note", Color.white, SpeechCard, true).Dock(.56f, 0, .5f, 0, 0, 28, 1024, 270);
-            if (first) UiMotion.PopIn(note);
-            var plate = Panel(note, "name", Picked, FlatSmall, false).TopL(36, 22, 212, 56);
-            Single(Label(plate, n.name, FsBody, WoodDark, true)).Pad(16, 0, 16, 0);
-            Chip(note, n.role, CreamDark, 164, 42).TopL(264, 29, 164, 42);
-
-            int f = Town.FriendOf(s, npc), hearts = Town.Hearts(f);
-            var row = Rect("hearts", note).TopR(40, 32, 176, 36);
-            for (int i = 0; i < 5; i++)
+            // 12-12 (QT, precision round): Keep a single speaking surface. Leave room for the full-length resident and a raised name across the edge. 建议
+            var portrait = Kit6("npc_" + npc) ?? Resources.Load<Sprite>("UI/Portraits/npc_" + npc) ?? Resources.Load<Sprite>("Icons/Npcs/npc_" + npc);
+            float portraitW = npcTab == "gift" ? Mathf.Clamp(scr.rect.width - 1370, 312, 510) : 550;
+            Panel(scr, "contact", Hex("3E2F26", .24f), SoftBlob, false).LowL(32, 0, portraitW, 96);
+            var art = KitGlyph(scr, "portrait", portrait);
+            art.LowL(32, 0, portraitW, portraitW * 1.58f); UiMotion.Bob(art, 3, .35f);
+            if (npcTab == "talk")
             {
-                // 12-12 (QR, review round 9): Make individual hearts legible at phone scale. 建议
-                var h = KitImage(row, "heart", 32); h.TopL(i * 36, 2, 32, 32);
-                if (i >= hearts) h.color = new Color(.72f, .65f, .61f, .29f);
+                var note = Panel(scr, "note", Color.white, SpeechCard).LowR(58, 42, Mathf.Clamp(scr.rect.width - 594, 1110, 1360), 288);
+                if (first) UiMotion.PopIn(note);
+                var plate = Panel(note, "name", Color.white, BtnYellow, false, true).TopL(34, -44, 288, 86);
+                KitImage(plate, "orn_cloud", 60).TopL(12, 13, 60, 56);
+                Single(Label(plate, n.name, FsTitle, WoodDark, true)).Pad(68, 6, 16, 0);
+                Chip(note, n.role, LeafTint, 190, 50).TopL(334, 8, 190, 50);
+                int f = Town.FriendOf(s, npc), hearts = Town.Hearts(f);
+                var row = Panel(note, "hearts", CreamDark, Capsule, false).TopL(540, 8, 408, 50);
+                Label(note, $"好感 {f}/100", FsMin, Ink, true, TextAlignmentOptions.Right).TopL(548, 9, 172, 48);
+                for (int i = 0; i < 5; i++)
+                {
+                    var h = KitImage(row, "heart", 40); h.TopL(190 + i * 42, 5, 40, 40);
+                    if (i >= hearts) h.color = new Color(.85f, .72f, .67f, .43f);
+                }
+                Label(note, "”", 84, Rule, true).TopR(30, 20, 76, 86);
+                KitImage(note, "deco_rule_wave_dots", 200).LowL(62, 12, 200, 36);
+                string line = talkNpc == npc ? talkLine : "";
+                var text = Label(note, "「" + line + "」", 35, Ink, false, TextAlignmentOptions.TopLeft);
+                text.Pad(50, 36, 92, 86); text.lineSpacing = 3;
+                text.enableAutoSizing = true; text.fontSizeMin = FsMin; text.fontSizeMax = 35 * TextScale;
+                if (first || typedFor != line) { typedFor = line; StartCoroutine(TypeOut(text)); }
+                var skip = note.gameObject.AddComponent<Button>(); skip.transition = Selectable.Transition.None;
+                skip.onClick.AddListener(() => text.maxVisibleCharacters = int.MaxValue);
+                var more = KitImage(note, "badge_star_gold", 62); more.LowR(32, 18, 62, 62); UiMotion.Bob(more, 4, .55f);
             }
-            // 12-12 (QR, review round 9): Leave a clear right gutter for the advance sparkle and room for wrapped lines. 建议
-            Label(note, $"好感 {f}/100", FsMin, Muted, false, TextAlignmentOptions.Right).TopR(232, 29, 184, 42);
-            string line = talkNpc == npc ? talkLine : "";
-            var text = Label(note, "「" + line + "」", FsBody, Ink, false, TextAlignmentOptions.TopLeft);
-            text.Pad(40, 28, 78, 96); text.lineSpacing = 3;
-            if (first || typedFor != line) { typedFor = line; StartCoroutine(TypeOut(text)); }
-            var skip = note.gameObject.AddComponent<Button>(); skip.transition = Selectable.Transition.None;
-            skip.onClick.AddListener(() => text.maxVisibleCharacters = int.MaxValue);
-            // the little "there's more / your turn" sparkle every cosy talk box has, bobbing in the corner
-            var more = KitImage(note, "sparkle", 30); more.LowR(34, 26, 30, 30); more.raycastTarget = false; UiMotion.Bob(more, 4, .55f);
-
             var errand = Errands.Today(s, npc);
+            // 12-12 (QT, precision round): Preview today's actual request on the conversation screen without changing availability. 建议
             bool ready = Town.Offers(s, npc).Any() || Town.ActiveOf(s, npc).Any(q => Town.Missing(s, q.id).Count == 0)
                 || errand != null && !errand.done && Inventory.CountOf(s.inventory, errand.item) >= errand.n;
+            if (npcTab == "talk" && errand != null && !errand.done)
+            {
+                var slip = Framed(scr, "request slip", false).Dock(.5f, 1, .5f, 1, 22, -120, 502, 144);
+                var token = Medal(slip, "sample", 126, Picked).TopL(10, 8, 126, 126);
+                KitGlyph(token, "item", Icon(errand.item)).rectTransform.Fill(16);
+                Label(slip, "委托", FsBody, WoodDark, true, TextAlignmentOptions.Left).TopL(154, 14, 240, 50);
+                Single(Label(slip, $"{Name(errand.item)} ×{errand.n}", FsSub, Ink, false, TextAlignmentOptions.Left)).TopL(154, 70, 312, 46);
+                KitGlyph(slip, "fold", Kit5("deco_corner_fold")).TopR(5, 4, 52, 52);
+            }
             var acts = new List<(string key, string label)>
             {
                 ("gift", $"送礼（剩 {Town.GiftsLeft(s, npc)} 次）"), ("quest", "委托")
@@ -72,27 +88,27 @@ namespace Lingmu.UI
             for (int i = 0; i < acts.Count; i++)
             {
                 var (key, label) = acts[i]; bool on = npcTab == key;
-                // 12-12 (QR, review round 9): Use full-size flat reply keys with consistent icon gutters, clear selection and enough vertical pitch. 建议
-                var bt = Button(scr, label, on ? Yellow : Cream, WoodDark, FsMin, () =>
+                // 12-12 (QT, precision round): Place each branch on cocoa, using the selected colour only for the open gift sheet. 建议
+                var bt = Button(scr, label, on ? Yellow : WoodMid, Ivory, key == "gift" ? KeyType : 35, () =>
                 {
                     if (key == "bye") { Close(); return; }
                     if (key == "shop") { Open("shop"); return; }
                     npcTab = npcTab == key ? "talk" : key; selectedGift = null; questPage = null; Fill(openPanel);
                 });
-                bt.LowR(32, 346 + (acts.Count - 1 - i) * 154, 324, 116);
-                var ico = KitImage(bt.transform, key switch { "gift" => "heart", "quest" => "hud_quest", "shop" => "hud_shop", _ => "act_door" }, 44);
-                ico.Dock(0, .5f, 0, .5f, 26, 4, 44, 44); ico.raycastTarget = false;
-                bt.GetComponentInChildren<TextMeshProUGUI>().Pad(76, 10, 22, 2);
-                if (key == "quest" && ready)
-                {
-                    var d = Panel(bt.transform, "dot", Color.white, Kit5("dot_red") ?? Circle, false).TopR(12, 8, 18, 18);
-                    if (!Kit5("dot_red")) d.GetComponent<Image>().color = Red;
-                }
+                // 12-12 (QT, precision round): Stagger the bubbles by their tails. Keep the exit operational at lower visual weight. 建议
+                bt.LowR(i % 2 == 0 ? 66 : 48, 398 + (acts.Count - 1 - i) * 150, 356, 116);
+                Tail((RectTransform)bt.transform, 48, on ? Yellow : WoodMid, Edge);
+                var ico = KitImage(bt.transform, key switch { "gift" => "heart", "quest" => "hud_quest", "shop" => "hud_shop", _ => "act_door" }, 54);
+                ico.Dock(0, .5f, 0, .5f, 20, 3, 54, 54);
+                bt.GetComponentInChildren<TextMeshProUGUI>().Pad(78, 8, 14, 0);
+                bt.GetComponent<UiPress>().Icon(ico);
+                if (key == "bye") bt.gameObject.AddComponent<CanvasGroup>().alpha = .78f;
+                if (key == "quest" && ready) KitImage(bt.transform, "dot_red_sticker", 36).TopR(2, -6, 36, 36);
             }
             if (npcTab == "gift") GiftBox(scr, s, npc, n);
             subFor = npcTab;
         }
-        static readonly Color ivoryOption = Hex("fcf8ef");
+        // 12-12 (QT, precision round): Option text now uses the shared Ivory ink. Preserve the original typewriter timing. 建议
         IEnumerator TypeOut(TextMeshProUGUI t)
         {
             t.maxVisibleCharacters = 0; t.ForceMeshUpdate();
@@ -102,17 +118,19 @@ namespace Lingmu.UI
         }
         RectTransform SubBox(RectTransform scr, string title)
         {
-            // 12-12 (QR, review round 9): Give the gift sheet a full gap above the dialogue and beside the action keys. 建议
-            var r = Panel(scr, "sub", Color.white, PanelFrame).LowR(380, 324, 912, 668);
+            // 12-12 (QT, precision round): Center the gift page in the gap between character and choices. 建议
+            var r = Panel(scr, "sub", Color.white, PanelFrame).Dock(1, .5f, 1, .5f, -438, 20, 912, 700);
             if (subFor != npcTab) UiMotion.PopIn(r);
-            KitHeading(r, title, 912);
-            CloseButton(r, () => { npcTab = "talk"; Fill(openPanel); }, 92).TopR(14, 6, 92, 92);
+            Ribbon(r, title, "heart", 640, false);
+            CloseButton(r, () => { npcTab = "talk"; Fill(openPanel); }, Target).TopR(8, 0, Target, Target);
             return r;
         }
         void GiftBox(RectTransform scr, GameState s, string npc, NpcDef n)
         {
             var bx = SubBox(scr, $"送{n.name}一件礼物");
-            float x = 34;
+            // 12-12 (QT, precision round): Group the preference stickers above the gift scroll. 建议
+            Panel(bx, "preferences", CreamDark, Capsule, false).TopL(26, 86, 860, 72);
+            float x = 40;
             void Likes(string word, Color c, IEnumerable<string> ids)
             {
                 Chip(bx, word, c, 90, 38).TopL(x, 102, 90, 38); x += 100;
@@ -135,14 +153,20 @@ namespace Lingmu.UI
             {
                 var id = st.id; string taste = Town.GiftTaste(npc, id);
                 var cell = Slot(grid, id, st.count, id == selectedGift, () => { selectedGift = id; Fill(openPanel); });
-                if (taste == "love" || taste == "like")
-                    Chip(cell, taste == "love" ? "最爱" : "喜欢", taste == "love" ? Hex("f2c8ca") : Picked, 66, 34).TopL(2, 2, 66, 34);
+                // 12-12 (QT, precision round): Mark favourites independently of the selected check. 建议
+                if (taste == "love")
+                {
+                    Chip(cell, "最爱", RoseTint, 84, 38).TopL(10, 4, 84, 38);
+                    KitImage(cell, "heart", 34).TopL(-2, 26, 34, 34);
+                }
+                else if (taste == "like") Chip(cell, "喜欢", Picked, 78, 38).TopL(4, 4, 78, 38);
             }
             if (items.Count == 0) Hint(bx, "背包里没有能送的东西", Vector2.one * .5f, Vector2.zero, new Vector2(640, 60));
             string status = !can ? (today ? "今天已经送过了，明天再来吧" : "这周已经送了 2 次") : selectedGift == null ? "选一件礼物" : GiftLine(npc, selectedGift);
             // 12-12 (QR, review round 9): Allow a two-line gift explanation at the larger text setting. 建议
             Label(bx, status, FsSub, Ink, false, TextAlignmentOptions.Left).LowL(38, 24, 542, 100);
-            var give = Button(bx, "送给" + n.name, Yellow, Ink, FsBody, () =>
+            // 12-12 (QT, precision round): Keep the gift action at title size. 建议
+            var give = Button(bx, "送给" + n.name, Yellow, Ink, FsTitle, () =>
             {
                 if (selectedGift == null) return;
                 var r = Town.Gift(s, npc, selectedGift);
@@ -152,7 +176,8 @@ namespace Lingmu.UI
                 if (r.ok && r.gain > 0 && toasts.Count > 0) Lingmu.World.GameplayFx.Celebrate(toasts[toasts.Count - 1].r);   // 12-12 (QT, F5 wiring): a warm celebration burst at the new toast (no burst when the gift fell flat)
                 selectedGift = null; session.AfterAction();
             });
-            give.LowR(38, 30, 250, TouchMin); give.interactable = can && selectedGift != null;
+            // 12-12 (QT, precision round): Keep a full thumb target and space for long names. 建议
+            give.LowR(38, 30, 286, Target); give.interactable = can && selectedGift != null;
         }
         static string GiftLine(string npc, string id) => $"送出{Name(id)}：" + (Town.GiftTaste(npc, id) switch
         { "love" => "最喜欢！好感 +10", "like" => "喜欢，好感 +5", "dislike" => "不太喜欢，好感 −3", _ => "好感 +2" });
@@ -161,10 +186,11 @@ namespace Lingmu.UI
         {
             var bx = Framed(scr, "errand panel").Middle(0, 0, 1050, 640);
             if (subFor != npcTab) UiMotion.PopIn(bx);
-            var portrait = Resources.Load<Sprite>("Icons/Npcs/npc_" + npc) ?? Resources.Load<Sprite>("UI/Portraits/npc_" + npc);
-            KitGlyph(bx, "resident", portrait).TopL(28, 16, 92, 88);
-            Label(bx, $"{n.name}的委托", FsTitle, WoodDark, true, TextAlignmentOptions.Left).TopL(134, 24, 720, 64);
-            CloseButton(bx, () => { npcTab = "talk"; Fill(openPanel); }, 92).TopR(18, 10, 92, 92);
+            // 12-12 (QT, precision round): Pin the resident and folded note to a single commission page. 建议
+            var portrait = Kit6("npc_" + npc) ?? Resources.Load<Sprite>("Icons/Npcs/npc_" + npc) ?? Resources.Load<Sprite>("UI/Portraits/npc_" + npc);
+            var heading = Ribbon(bx, $"{n.name}的委托", "hud_quest", 580, false);
+            if (portrait) heading.Find("emblem/icon").GetComponent<Image>().sprite = portrait;
+            CloseButton(bx, () => { npcTab = "talk"; Fill(openPanel); }, Target).TopR(12, 2, Target, Target);
 
             var pages = new List<string>();
             var today = Errands.Today(s, npc);
@@ -174,7 +200,9 @@ namespace Lingmu.UI
             var locked = Town.HeartLocked(s, npc);
             if (locked != null) pages.Add("locked");
             int index = Mathf.Max(0, pages.IndexOf(questPage));
-            var card = Rect("current task", bx).TopL(32, 122, 986, 342);
+            // 12-12 (QT, precision round): The request paper owns the fold and blank states as well as active tasks. 建议
+            var card = Panel(bx, "current task", Color.white, MilkCard, false).TopL(32, 112, 986, 352);
+            KitGlyph(card, "fold", Kit5("deco_corner_fold")).TopR(4, 4, 46, 46);
             questPage = pages.Count > 0 ? pages[index] : null;
             if (questPage == "daily") ErrandCard(card, s, npc, n);
             else if (questPage == "locked")
@@ -182,37 +210,52 @@ namespace Lingmu.UI
             else if (questPage != null) QuestCard(card, s, GameData.Quest(questPage), Town.QuestState(s, questPage) == "active", n);
             else Hint(card, "今天没有委托", Vector2.one * .5f, Vector2.zero, new Vector2(800, 60));
 
-            Button(bx, "送礼", CreamDark, Ink, FsSub, () => { npcTab = "gift"; Fill(openPanel); }).LowL(34, 44, 166, TouchMin);
+            // 12-12 (QT, precision round): Keep all pager keys above the minimum hit size. 建议
+            Button(bx, "送礼", CreamDark, Ink, FsSub, () => { npcTab = "gift"; Fill(openPanel); }).LowL(34, 34, 166, Target);
             if (pages.Count < 2) return;
             void Turn(int delta) { questPage = pages[index + delta]; Fill(openPanel); }
             var prev = Button(bx, "上一张", CreamDark, Ink, FsSub, () => Turn(-1));
-            prev.LowR(374, 44, 168, TouchMin); prev.interactable = index > 0;
-            Label(bx, $"{index + 1} / {pages.Count}", FsSub, WoodDark, true).LowR(216, 52, 146, TouchMin - 16);
+            prev.LowR(374, 34, 168, Target); prev.interactable = index > 0;
+            Label(bx, $"{index + 1} / {pages.Count}", FsSub, WoodDark, true).LowR(216, 42, 146, Target - 16);
             var next = Button(bx, "下一张", CreamDark, Ink, FsSub, () => Turn(1));
-            next.LowR(34, 44, 168, TouchMin); next.interactable = index + 1 < pages.Count;
+            next.LowR(34, 34, 168, Target); next.interactable = index + 1 < pages.Count;
         }
 
         // 11-29 (WP-2A): the resident's small request of the day, on top of the story quests; new every morning.
         // 12-04: the lines and measure words come from Resources/Data/town_lines.json (Rules/TownLines)
         string ErrandAsk(string npc, Errands.Errand e) =>
             TownLines.Fill(TownLines.Pick(session.S, $"errands.{npc}.ask", "今天想要 {n}{unit}{item}。", npc.Length), e.item, e.n);
+        // 12-12 (QT, precision round): Use a single dotted divider and a separate green reward strip on both kinds of commission. 建议
+        static void RewardSlip(RectTransform c, string text)
+        {
+            KitGlyph(c, "reward rule", Kit5("deco_rule_dots")).TopL(32, 219, 620, 36);
+            var strip = Panel(c, "reward strip", LeafTint, FlatSmall, false).LowL(22, 16, 942, 88);
+            KitImage(strip, "clover", 56).TopL(12, 16, 56, 56);
+            KitImage(strip, "heart", 44).TopR(14, 22, 44, 44);
+            var caption = Label(strip, text, FsSub, GrassDark, true, TextAlignmentOptions.Left);
+            caption.Pad(80, 2, 66, 2); caption.enableAutoSizing = true;
+            caption.fontSizeMin = FsMin; caption.fontSizeMax = FsSub;
+        }
+
         void ErrandCard(RectTransform list, GameState s, string npc, NpcDef n)
         {
             var e = Errands.Today(s, npc);
             if (e == null) return;
             int have = Inventory.CountOf(s.inventory, e.item);
-            var c = SubPanel(list, "errand " + npc).rectTransform.Fill();
-            // 12-12 (QR, review round 9): Align the daily request and delivery state. Separate the reward from the progress with a fine rule. 建议
-            KitGlyph(c, "request", Icon(e.item)).TopL(32, 20, 64, 64);
-            Single(Label(c, $"{Name(e.item)} ×{e.n}", FsBody, WoodDark, true, TextAlignmentOptions.Left)).TopL(110, 20, 596, 64);
+            // 12-12 (QT, precision round): Raise the requested item inside a sky seal above its progress. 建议
+            var c = Rect("errand " + npc, list).Fill();
+            var token = Medal(c, "sample", 82, SeaTint).TopL(22, 4, 82, 82);
+            KitGlyph(token, "request", Icon(e.item)).rectTransform.Fill(9);
+            Single(Label(c, $"{Name(e.item)} ×{e.n}", FsBody, WoodDark, true, TextAlignmentOptions.Left)).TopL(122, 14, 570, 64);
             Label(c, e.done ? TownLines.Pick(s, $"errands.{npc}.done", "谢谢你！明天还会有新的小委托。", npc.Length) : ErrandAsk(npc, e),
                 FsSub, Ink, false, TextAlignmentOptions.Left).TopL(36, 88, 668, 96);
-            Label(c, e.done ? "今日已交付" : $"背包里有 {have} 件", FsSub, Ink, true, TextAlignmentOptions.Left).TopL(36, 186, 584, 48);
+            // 12-12 (QT, precision round): Keep the count clear of the sprout divider. 建议
+            Label(c, e.done ? "今日已交付" : $"背包里有 {have} 件", FsSub, Ink, true, TextAlignmentOptions.Left).TopL(36, 174, 584, 48);
             string status = e.done ? "已完成" : have >= e.n ? "可以交付" : $"还差 {e.n - have} 件";
-            Chip(c, status, e.done || have >= e.n ? Hex("dae9cd") : Hex("f6ddd3"), 202, 48).TopR(34, 60, 202, 48);
-            Panel(c, "reward rule", Rule, FlatSmall, false).TopL(36, 246, 914, 2);
-            Label(c, $"奖励　四叶草 +{e.clover}　好感 +{e.friend}", FsSub, GrassDark, true, TextAlignmentOptions.Left).LowL(36, 16, 914, 64);
-            var bt = Button(c, e.done ? "明天再来" : "交付", e.done ? CreamDark : Yellow, Ink, FsSub, () =>
+            // 12-12 (QT, precision round): Stack amount and delivery tightly over the reward. 建议
+            Chip(c, status, e.done || have >= e.n ? Hex("dae9cd") : Hex("f6ddd3"), 202, 48).TopR(34, 44, 202, 48);
+            RewardSlip(c, $"奖励　四叶草 +{e.clover}　好感 +{e.friend}");
+            var bt = Button(c, e.done ? "明天再来" : "交付", e.done ? CreamDark : Yellow, Ink, FsTitle, () =>
             {
                 var r = Errands.Fulfil(s, npc);
                 string thanks = TownLines.Pick(s, $"errands.{npc}.thanks", "太好了，帮大忙了！", npc.Length);
@@ -221,12 +264,13 @@ namespace Lingmu.UI
                 if (r.ok && toasts.Count > 0) Lingmu.World.GameplayFx.Celebrate(toasts[toasts.Count - 1].r);   // 12-12 (QT, F5 wiring): a warm celebration burst at the new toast
                 session.AfterAction();
             });
-            // 12-12 (QR, review round 9): Centre the action under its state and align its base with the other tasks. 建议
-            bt.Dock(1, .5f, 1, .5f, -34, 0, 202, 96); bt.interactable = !e.done && have >= e.n;
+            // 12-12 (QT, precision round): Align the request action with the story action. 建议
+            bt.Dock(1, .5f, 1, .5f, -34, 12, 202, Target); bt.interactable = !e.done && have >= e.n;
         }
         void QuestCard(RectTransform list, GameState s, QuestDef q, bool active, NpcDef n)
         {
-            var c = SubPanel(list, "quest " + q.id).rectTransform.Fill();
+            // 12-12 (QT, precision round): Use the existing milk sheet instead of covering the fold. 建议
+            var c = Rect("quest " + q.id, list).Fill();
             // 12-12 (QR, review round 9): Align the story request with the daily card and leave two full lines for long requests. 建议
             KitImage(c, active ? "quest_mark" : "sparkle", 44).TopL(32, 20, 44, 44);
             Single(Label(c, (active ? "进行中 · " : "新委托 · ") + q.title, FsBody, WoodDark, true, TextAlignmentOptions.Left)).TopL(88, 16, 608, 52);
@@ -238,7 +282,8 @@ namespace Lingmu.UI
                 {
                     string sp = (string)kv.Value;
                     // 12-12 (QR, review round 9): Keep the companion requirement below the request. 建议
-                    KitGlyph(c, "pet", Resources.Load<Sprite>("Icons/Pets/pet_" + sp)).TopL(x, 174, 48, 48);
+                    // 12-12 (QT, precision round): Match the party portrait on companion requirements while retaining the species icon fallback. 建议
+                    KitGlyph(c, "pet", Kit6("pet_" + sp) ?? Resources.Load<Sprite>("Icons/Pets/pet_" + sp)).TopL(x, 174, 48, 48);
                     Label(c, "带上" + GameData.Species(sp).name, FsMin, s.party.Any(u => s.Pet(u)?.species == sp) ? Ink : WoodMid,
                         true, TextAlignmentOptions.Left).TopL(x + 52, 177, 192, 42);
                     x += 248;
@@ -257,18 +302,19 @@ namespace Lingmu.UI
             if (q.reward?.items != null) parts.AddRange(q.reward.items.Select(kv => $"{Name(kv.Key)} ×{kv.Value}"));
             if (q.reward?.recipe != null) parts.Add("配方：" + (GameData.Recipe(q.reward.recipe) is RecipeDef rd ? Name(rd.@out) : q.reward.recipe));
             if (q.reward?.friend != null) parts.Add($"好感 +{q.reward.friend}");
-            // 12-12 (QR, review round 9): Separate rewards from needs using the daily card rhythm. 建议
-            Panel(c, "reward rule", Rule, FlatSmall, false).TopL(36, 238, 914, 2);
-            Label(c, "奖励　" + string.Join("　", parts), FsSub, GrassDark, true, TextAlignmentOptions.Left).LowL(36, 8, 914, 90);
+            // 12-12 (QT, precision round): Keep the dynamic story reward intact on its own paper. 建议
+            RewardSlip(c, "奖励　" + string.Join("　", parts));
             string id = q.id; var missing = Town.Missing(s, id); bool ready = !active || missing.Count == 0;
             if (active && missing.Count > 0)
             {
                 var m = missing[0];
                 string reason = m.party != null ? "需要" + GameData.Species(m.party).name : $"{Name(m.id)}还差 {m.need - m.have}";
                 // 12-12 (QR, review round 9): Use a pastel shortage tag directly above the disabled action. 建议
-                Chip(c, reason, Hex("f6ddd3"), 250, 48).TopR(10, 60, 250, 48);
+                // 12-12 (QT, precision round): Leave room for the accept button. 建议
+                Chip(c, reason, Hex("f6ddd3"), 250, 48).TopR(10, 44, 250, 48);
             }
-            var bt = Button(c, active ? "交委托" : "接受", active ? Yellow : Grass, active ? Ink : Color.white, FsSub, () =>
+            // 12-12 (QT, precision round): Keep one large action for an available story. 建议
+            var bt = Button(c, active ? "交委托" : "接受", active ? Yellow : Grass, active ? Ink : Color.white, FsTitle, () =>
             {
                 if (active)
                 {
@@ -280,8 +326,8 @@ namespace Lingmu.UI
                 else { Town.Accept(s, id); talkLine = q.ask; }
                 session.AfterAction();
             });
-            // 12-12 (QR, review round 9): Align the action across quest pages. 建议
-            bt.Dock(1, .5f, 1, .5f, -34, 0, 202, 96); bt.interactable = ready;
+            // 12-12 (QT, precision round): Match the daily request target. 建议
+            bt.Dock(1, .5f, 1, .5f, -34, 12, 202, Target); bt.interactable = ready;
         }
     }
 }

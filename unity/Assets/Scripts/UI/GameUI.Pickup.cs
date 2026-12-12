@@ -16,12 +16,14 @@ namespace Lingmu.UI
 {
     public partial class GameUI
     {
-        const float FeedLife = 2.6f, FeedRowH = 50, FeedStep = 58, FeedX = 30;
+        // 12-12 (QT, precision round): Leave clearance around the overhanging pickup seal. 建议
+        const float FeedLife = 2.6f, FeedRowH = 60, FeedStep = 74, FeedX = 54;
         const int FeedMax = 4, DropsPerGain = 3;
         RectTransform feedRoot;
         class FeedRow { public string id; public int n; public RectTransform r; public TextMeshProUGUI label; public CanvasGroup g; public float born, until, punch; }
         readonly List<FeedRow> feed = new List<FeedRow>();
-        static readonly Color feedCount = Hex("5b5044");
+        // 12-12 (QT, precision round): Keep the total distinct on cocoa. 建议
+        static readonly Color feedCount = Picked;
 
         void BuildFeed()
         {
@@ -60,10 +62,12 @@ namespace Lingmu.UI
             if (row != null) { row.n += n; row.until = now + FeedLife; row.punch = now; SetFeedText(row); return; }
             while (feed.Count >= FeedMax) RemoveFeed(0);
             row = new FeedRow { id = itemId, n = n, born = now, until = now + FeedLife, punch = -9 };
-            var r = Panel(feedRoot, "pickup " + itemId, Cream, Capsule, false).rectTransform;
-            KitGlyph(r, "icon", Icon(itemId)).rectTransform.Dock(0, .5f, 0, .5f, 8, 0, 42, 42);
-            row.label = Single(Label(r, "", FsMin, WoodDark, true, TextAlignmentOptions.Left));
-            row.label.richText = true; row.label.Pad(58, 0, 18, 0);
+            // 12-12 (QT, precision round): Use the same rimmed seal and smoke pill as the HUD, with a non-interactive counter. 建议
+            var r = Panel(feedRoot, "pickup " + itemId, FloatInk, Capsule, false).rectTransform;
+            var seal = Medal(r, "item seal", 66, Picked).Dock(0, .5f, .5f, .5f, 18, 0, 66, 66);
+            KitGlyph(seal, "icon", Icon(itemId)).rectTransform.Fill(8);
+            row.label = Single(Label(r, "", FsMin, Ivory, true, TextAlignmentOptions.Left));
+            row.label.richText = true; row.label.Pad(60, 0, 18, 0);
             row.r = r;
             row.g = r.gameObject.AddComponent<CanvasGroup>(); row.g.alpha = 0; row.g.interactable = row.g.blocksRaycasts = false;
             feed.Add(row);
@@ -75,10 +79,11 @@ namespace Lingmu.UI
         {
             int have = session.S != null ? Inventory.CountOf(session.S.inventory, row.id) : 0;
             string name = GameData.Item(row.id)?.name ?? row.id;
+            // 12-12 (QT, precision round): Keep both gain and inventory total at the phone minimum. 建议
             // 12-05 (review): a bare count after the gain read as "木材 +1 1"; say what it is
-            string text = $"{name} +{row.n}" + (have > 0 ? $"  <size=80%><color=#{ColorUtility.ToHtmlStringRGB(feedCount)}>共 {have}</color></size>" : "");
+            string text = $"{name} +{row.n}" + (have > 0 ? $"  <color=#{ColorUtility.ToHtmlStringRGB(feedCount)}>共 {have}</color>" : "");
             row.label.text = text;
-            float w = Mathf.Clamp(row.label.GetPreferredValues(text).x + 80, 150, 360);
+            float w = Mathf.Clamp(row.label.GetPreferredValues(text).x + 80, 176, 448);
             row.r.sizeDelta = new Vector2(w, FeedRowH);
         }
 
@@ -98,6 +103,9 @@ namespace Lingmu.UI
             float y = Mathf.Min(topLimit, Mathf.Max(height * .47f, aboveHand));
             float x = aboveHand > y && joyBase.anchoredPosition.x < 500
                 ? joyBase.anchoredPosition.x + joyBase.rect.width * .5f + 38 : FeedX;
+            // 12-12 (QT, precision round): Keep the gain badge clear of a left-pointing objective arrow. 建议
+            if (goalArrow && goalArrow.gameObject.activeInHierarchy && goalArrow.anchoredPosition.x < 180)
+                x = Mathf.Max(x, goalArrow.anchoredPosition.x + 76);
             return new Vector2(x, y);
         }
 

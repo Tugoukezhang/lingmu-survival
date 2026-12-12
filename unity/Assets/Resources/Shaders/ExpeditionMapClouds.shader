@@ -59,7 +59,12 @@ Shader "Lingmu/ExpeditionMapClouds"
                     seaUV.y = 1.0 - seaUV.y;
                 #endif
                 half3 sea = SAMPLE_TEXTURE2D(_Sea, sampler_Sea, seaUV).rgb;
-                return half4(lerp(sea, half3(1,1,1), (1 - mask) * .45h), mask * edge * i.opacity);
+                // 12-12 (QT, precision round): Feather only pigment along the cloud bank over about 24 reference pixels. Reuse the five existing reads and leave coverage intact. 建议
+                float slope = max(length(float2(ddx(m), ddy(m))), 0.0001);
+                float width = 24.0 * _ScaledScreenParams.y / 900.0;
+                float shore = max(0.0, m - 0.5 + (puff - 0.5) * 0.35);
+                half foam = (1.0h - smoothstep(0.0, max(0.001, slope * width), shore)) * (1.0h - smoothstep(0.86h, 1.0h, m));
+                return half4(lerp(sea, half3(0.96h, 0.98h, 1.0h), foam * 0.72h), mask * edge * i.opacity);
             }
             ENDHLSL
         }

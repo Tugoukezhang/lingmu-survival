@@ -52,7 +52,9 @@ namespace Lingmu.UI
 
         sealed class LabelSlot
         {
-            public Image plate, icon;
+            // 12-12 (QT, precision round): Cache the speech paper, medal and pointer with the pooled world label. 建议
+            public Image plate, icon, tail;
+            public RectTransform speech, nameTint, seal;
             public RectTransform meter;
             public TextMeshProUGUI text;
             public CanvasGroup group;
@@ -106,11 +108,15 @@ namespace Lingmu.UI
                 var v = labelSlots[i] = new LabelSlot();
                 v.plate = Panel(labelLayer, "world label", Cream, Capsule, false);
                 v.plate.Dock(0, 0, .5f, .5f, 0, 0, 160, 44);
-                // 12-12 (QT, precision round): Keep the tail and action stamp within the label pool, with no extra raycasts. 建议
-                var tail = Panel(v.plate.transform, "tail", FloatInk, Direction, false).Dock(.5f, 0, .5f, 1, 0, 1, 15, 8);
-                tail.localRotation = Quaternion.Euler(0, 0, 180);
+                // 12-12 (QT, precision round): A cream speech bubble replaces only the resident's backing. Keep the pooled hit and the original caption. 建议
+                v.tail = Panel(v.plate.transform, "tail", FloatInk, Direction, false);
+                v.tail.Dock(.5f, 0, .5f, .5f, 0, -4, 26, 12).localRotation = Quaternion.Euler(0, 0, 180);
+                v.speech = Panel(v.plate.transform, "speech", Color.white, GoalWash, false).rectTransform.Fill();
+                Tail(v.speech, 46, Cream, WoodMid);
+                v.nameTint = Panel(v.speech, "name tint", Picked, Capsule, false).rectTransform;
+                v.seal = Medal(v.plate.transform, "seal", 42, Milk).Dock(0, .5f, .5f, .5f, 21, 0, 42, 42);
                 v.icon = KitImage(v.plate.transform, "quest_mark", 36);
-                v.icon.Dock(0, .5f, 0, .5f, 6, 0, 36, 36);
+                v.icon.Dock(0, .5f, .5f, .5f, 21, 0, 36, 36);
                 v.text = Single(Label(v.plate.transform, "", FsMin, WoodDark, true));
                 v.text.richText = false;
                 v.meter = Panel(v.plate.transform, "notice", WoodMid, Capsule, false).LowL(12, 2, 0, 4);
@@ -301,7 +307,8 @@ namespace Lingmu.UI
             {
                 if (orbit && orbit.HidesAnchor(item.anchor)) continue;
                 var look = MeasureLabel(item);
-                var size = new Vector2(Mathf.Min(look.width, Mathf.Max(1, labelLayer.rect.width - 24)), item.active ? 48 : 40);
+                // 12-12 (QT, precision round): Reserve the taller paper in the existing collision solve. 建议
+                var size = new Vector2(Mathf.Min(look.width, Mathf.Max(1, labelLayer.rect.width - 24)), item.spot?.kind == "npc" ? 56 : item.active ? 48 : 40);
                 if (!TryLabelRect(item, size, head, out var rect)) continue;
                 LabelSlot slot = null;
                 foreach (var v in labelSlots)
@@ -413,7 +420,8 @@ namespace Lingmu.UI
                     for (int j = 0; j < r.childCount; j++) AddLabelBlock(r.GetChild(j) as RectTransform);
                 }
                 else if (r == joyBase) { AddLabelBlock(joyBase); AddLabelBlock(joyKnob); }
-                else if (r == actionBtn.transform) { AddLabelBlock(r); AddLabelBlock(actionHint); }
+                // 12-12 (QT, precision round): Keep labels clear of the animated water rim. 建议
+                else if (r == actionBtn.transform) { AddLabelBlock(r); AddLabelBlock(actionHint); AddLabelBlock(biteRing); }
                 else if (r == toastRoot)
                 {
                     for (int j = 0; j < toasts.Count; j++) AddLabelBlock(toasts[j].r);
@@ -494,14 +502,16 @@ namespace Lingmu.UI
                 "fish" => s.verb == "钓鱼" ? "钓点" : s.label == "!" ? "咬钩了" : "浮漂",
                 "dock" => "飞艇码头", _ => s?.label
             };
-            if (string.IsNullOrEmpty(raw)) raw = s != null && MapKinds.TryGetValue(s.kind, out var kind) ? kind.label : item.actor?.Words ?? s?.verb;
+            // 12-12 (QT, precision round): Actor-only labels do not always have a spot kind. 建议
+            if (string.IsNullOrEmpty(raw)) raw = s?.kind != null && MapKinds.TryGetValue(s.kind, out var kind) ? kind.label : item.actor?.Words ?? s?.verb;
             if (string.IsNullOrEmpty(raw)) raw = s?.kind == "lighthouse" ? "灯塔" : "目的地";
             // Keep a resident's short greeting and a wild pet's alert visible even when that actor is the selected spot.
             var wild = item.actor?.tag.Wild;
             if (wild) raw = wild.DisplayName;
             string mood = wild ? wild.StateMark : item.actor?.Words;
             // 12-05 (review): test exact widths without rebinding a visible slot or rebuilding unchanged strings.
-            bool rich = wild, icon = item.active && !wild, withSpot = s != null;
+            // 12-12 (QT, precision round): Give recognised places their landmark stamp even when not selected. Keep wild mood marks readable. 建议
+            bool rich = wild, icon = !wild && (item.active || s?.kind != null && MapKinds.ContainsKey(s.kind)), withSpot = s != null;
             for (int i = 0; i < labelLooks.Count; i++)
             {
                 var cached = labelLooks[i];
@@ -522,17 +532,31 @@ namespace Lingmu.UI
         {
             var s = item.spot;
             var wild = item.actor?.tag.Wild;
-            if (!v.occupied || v.caption != look.caption || v.verb != s?.verb || v.text.richText != look.rich || v.source.active != item.active)
+            // 12-12 (QT, precision round): Rebind the paper even if a different actor has an identical caption. 建议
+            if (!v.occupied || v.source.spot?.kind != s?.kind || v.caption != look.caption || v.verb != s?.verb || v.text.richText != look.rich || v.source.active != item.active)
             {
                 bool icon = look.icon;
                 v.text.richText = look.rich;
+                // 12-12 (QT, precision round): Reuse map pictograms in the same icon gutter without changing the string that the tests read. 建议
+                bool resident = s?.kind == "npc";
+                v.speech.gameObject.SetActive(resident);
+                v.seal.gameObject.SetActive(icon);
                 v.icon.enabled = icon;
-                if (icon) v.icon.sprite = Kit(ActionIcon(s?.verb ?? "")) ?? Kit("quest_mark");
+                if (icon) v.icon.sprite = s?.kind != null && MapKinds.TryGetValue(s.kind, out var kind)
+                    ? Kit(kind.icon) : Kit(ActionIcon(s?.verb ?? "")) ?? Kit("quest_mark");
+                if (resident)
+                {
+                    int stop = look.caption.IndexOf(" ·", System.StringComparison.Ordinal);
+                    float width = (stop > 0 ? stop : look.caption.Length) * FsMin * TextScale + 12;
+                    v.nameTint.Dock(0, .5f, 0, .5f, icon ? 40 : 6, 0, Mathf.Min(rect.width - (icon ? 46 : 12), width), 38);
+                }
                 v.text.text = look.caption; v.text.Pad(icon ? 46 : 12, 0, 12, 0);
                 // 12-12 (QT, precision round): Preserve the active Picked colour contract. Other labels float on cocoa at 72%. 建议
                 v.plate.color = item.active ? Picked : FloatInk;
-                v.text.color = item.active ? WoodDark : Ivory;
-                v.plate.transform.Find("tail").GetComponent<Image>().color = v.plate.color;
+                // 12-12 (QT, precision round): Resident text stays dark on paper even before interaction. 建议
+                v.text.color = resident || item.active ? WoodDark : Ivory;
+                // 12-12 (QT, precision round): Do not draw a second pointer below speech. 建议
+                v.tail.enabled = !resident; v.tail.color = v.plate.color;
                 v.caption = look.caption; v.verb = s?.verb;
             }
             SetLabelRect(v, rect);

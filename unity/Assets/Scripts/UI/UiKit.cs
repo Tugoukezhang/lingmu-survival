@@ -63,7 +63,8 @@ namespace Lingmu.UI
         {
             var px = new Color32[N * N];
             for (int j = 0; j < N; j++)
-                for (int i = 0; i < N; i++)
+                // 12-12 (QT, precision round): Surface and shadow contours mirror horizontally, so sample each pair once. 建议
+            for (int i = 0; i < N / 2; i++)
                 {
                     float x = (i + .5f) * .5f, y = (j + .5f) * .5f;
                     var c = sample(x, y, out float e);
@@ -79,7 +80,8 @@ namespace Lingmu.UI
                         if (a > 0) c = new Color(r / a, g / a, b / a, a / 16);
                         else c.a = 0;
                     }
-                    px[j * N + i] = c;
+                    // 12-12 (QT, precision round): Keep both gutter edges identical for stretched slices. 建议
+                px[j * N + i] = px[j * N + N - 1 - i] = c;
                 }
             return TextureSprite(key, px, border, ppu);
         }
@@ -211,7 +213,8 @@ namespace Lingmu.UI
         public static Sprite BtnRed => KeyFace(Red);
         public static Sprite HudFrost => Surface("frost cream", 63, Cream, Finish.Stroke, Milk, 4, capsule: true);
         public static Sprite DarkGlass => Surface("hud cream", Corner, Cream, Finish.Stroke, rim, Stroke);
-        public static Sprite SpeechCard => PanelFrame;
+        // 12-12 (QT, precision round): Reserve a rounder top edge for the raised speaker tab. 建议
+        public static Sprite SpeechCard => Surface("speech", 46, Cream, Finish.Raised, rim, 2.5f, lip: 4, baseInk: Rule);
         public static Sprite HeaderRibbon => Kit6("header_ribbon_honey") ?? Kit5("nameplate") ?? SubCardSprite;
         public static Sprite BarTrack => Surface("bar track", 11.5f, empty, Finish.Inset, Hex("BFA88F"), 1.5f, true, baseInk: Hex("C4B59A"));
         public static Sprite BarFill => Surface("bar fill", 9, Color.white, capsule: true);
@@ -292,7 +295,8 @@ namespace Lingmu.UI
             "btn_yellow" => BtnYellow, "btn_green" => BtnGreen, "btn_red" => BtnRed,
             "btn_cream" => BtnCream, "round_button" => FlatCircle, "minimap_ring" => MiniRing,
             "sign_tag" => SignTag, "npc_ribbon" => SubCard, "polaroid_card" => FlatSmall,
-            "pet_turf_pad" => Resources.Load<Sprite>("UI/Frame/pet_turf_pad"), _ => null
+            // 12-12 (QT, precision round): Reuse the grass mat without reloading it for each portrait. 建议
+            "pet_turf_pad" => Load(kit, "UI/Frame/", name), _ => null
         };
         public static Sprite SlicedFrame(string name, Vector4 border) => FrameArt(name);
 
@@ -321,15 +325,17 @@ namespace Lingmu.UI
         }
 
         // 12-12 (QT, precision round): Limit grain to the paper, not the text. Inverse grey in alpha gives dst × (1 − .045 × (1 − grey)). 建议
-        internal static void Paper(Transform parent, bool pattern = false, float inset = 0)
+        // 12-12 (QT, precision round): Tile the approved gingham at its native repeat on textile panels. 建议
+        internal static void Paper(Transform parent, bool pattern = false, float inset = 0, bool checks = false)
         {
-            var art = Kit6(pattern ? "pattern_clouds_sprouts_cream" : "paper_grain");
+            var art = Kit6(checks ? "pattern_oat_check" : pattern ? "pattern_clouds_sprouts_cream" : "paper_grain");
             if (!art) return;
             var t = Rect(pattern ? "pattern" : "fibre", parent).Fill(inset).gameObject.AddComponent<UiPaperTile>();
             t.raycastTarget = false;
             t.texture = art.texture;
             t.texture.wrapMode = TextureWrapMode.Repeat;
-            t.color = pattern ? Hex("937250", .05f) : new Color(0, 0, 0, .045f);
+            // 12-12 (QT, precision round): Keep the gingham subordinate to overlaid type and element washes. 建议
+            t.color = checks ? new Color(1, 1, 1, .32f) : pattern ? Hex("937250", .05f) : new Color(0, 0, 0, .045f);
             t.Fit();
         }
 
@@ -436,7 +442,9 @@ namespace Lingmu.UI
             if (capsules.Contains(im.sprite)) im.gameObject.AddComponent<UiKitCapsuleFit>().Bind(im);
             switch (im.sprite.name)
             {
+                // 12-12 (QT, precision round): Match the bubble's shadow to its rim and inset the grain from the corners. 建议
                 case "panel": Cast(im, SheetCorner, 8, 18, .18f); Paper(im.transform, inset: 12); break;
+                case "speech": Cast(im, 46, 6, 10, .18f); Paper(im.transform, inset: 18); break;
                 case "paper": case "milk card": case "toast":
                     Cast(im, Corner, 3, 8, .10f); Paper(im.transform, inset: 8); break;
                 case "empty":
@@ -524,7 +532,9 @@ namespace Lingmu.UI
             else if ((tab && selected) || Same(bg, Yellow)) { family = "honey"; fill = Yellow; lip = Hex("D19D32"); line = Edge; }
             else if (Same(bg, Grass)) { family = "leaf"; fill = Grass; lip = Hex("6E994F"); line = Edge; }
             else if (Same(bg, WoodMid)) { family = "cocoa"; fill = WoodMid; lip = Hex("4E392C"); line = Edge; }
+            // 12-12 (QT, precision round): Offer a soft blush family for pet care distinct from the coral danger key. 建议
             else if (Same(bg, Red)) { family = "coral"; fill = Red; lip = Hex("C46758"); line = Edge; }
+            else if (Same(bg, RoseTint)) { family = "blush"; fill = Hex("F3B9AD"); lip = Hex("CE8876"); line = Hex("B27561"); }
             else { family = "oat"; fill = CreamDark; lip = Hex("D4BFA2"); line = Hex("B8A28B"); }
             if (selected && !disabled) line = SelectedEdge;
             string key = family + (tab ? " tab" : " key") + (down ? " down" : "") + (selected ? " on" : "");
@@ -574,12 +584,15 @@ namespace Lingmu.UI
         }
         static Button NavButton(Transform p, Action a, float size, bool back)
         {
-            size = Mathf.Max(TouchMin, size);
+            // 12-12 (QT, precision round): Keep the artwork small while retaining a full-size touch target. 建议
+            size = Mathf.Max(Target, size);
             var hit = Panel(p, back ? "back" : "close", Color.clear, FlatSmall);
             hit.rectTransform.sizeDelta = Vector2.one * size;
             var b = KitClick(hit, a);
             float d = Mathf.Clamp(size * .72f, 52, 74);
             string key5 = back ? "btn_back" : "btn_close";
+            // 12-12 (QT, precision round): Give cloud navigation the same soft contact shadow as the header badge. 建议
+            Panel(hit.transform, "cloud shadow", Hex("3E2F26", .23f), SoftBlob, false).Middle(0, -8, d * 1.6f, d * 1.25f);
             var sp5 = Kit5(key5);
             if (sp5)
             {
@@ -606,12 +619,80 @@ namespace Lingmu.UI
         }
         public static Button CloseButton(Transform parent, Action onClick, float size = 96) => NavButton(parent, onClick, size, false);
         public static Button BackButton(Transform parent, Action onClick, float size = 96) => NavButton(parent, onClick, size, true);
+        // 12-12 (QT, precision round): Bind a shared cocoa cover, with a separate title so tabs and back buttons can move independently. 建议
         internal static RectTransform KitHeading(RectTransform p, string title, float width)
         {
-            var h = Rect("title", p).TopL(40, 18, width - 80, 64);
-            Single(Label(h, title, FsTitle, WoodDark, true, TextAlignmentOptions.Left)).Pad(2, 6, 92, 0);
-            Panel(h, "rule", Rule, FlatSmall, false).LowL(0, 0, Mathf.Max(120, width - 172), 2f);
+            var cap = Panel(p, "cover", WoodMid, FlatSmall, false).TopL(3, 3, width - 6, 94);
+            Paper(cap, true, 6);
+            var h = Rect("title", p).TopL(40, 12, width - 180, 74);
+            Single(Label(h, title, FsTitle, Ivory, true, TextAlignmentOptions.Left)).Pad(2, 4, 0, 0);
             return h;
+        }
+
+        // 12-12 (QT, precision round): The visible switch floats inside the well while its hit area keeps the whole segment. 建议
+        internal static void Segment(RectTransform p, string name, string text, bool on, Action click, float x, float y, float width, float height, Sprite icon = null)
+        {
+            var hit = Panel(p, name, Color.clear, FlatSmall);
+            hit.TopL(x, y, width, height);
+            var face = Panel(hit.transform, "face", Color.white, on ? TabOn : TabOff, false);
+            face.Pad(7, 12, 7, 12);
+            var key = KitClick(hit, click, face);
+            var label = Single(Label(face.transform, text, KeyType, on ? WoodDark : Muted, true));
+            label.Pad(icon ? 54 : 6, 4, 6, 0);
+            Dress(key, face, label, CreamDark, true, on);
+            if (icon)
+            {
+                var glyph = KitGlyph(face.transform, "icon", icon);
+                glyph.Dock(0, .5f, 0, .5f, 8, 2, 44, 44);
+                key.GetComponent<UiPress>().Icon(glyph);
+            }
+        }
+
+        // 12-12 (QT, precision round): Reuse the HUD triangle for decorative tails, never for input. 建议
+        internal static void Tail(RectTransform parent, float x, Color fill, Color rimColor)
+        {
+            Panel(parent, "tail edge", rimColor, Direction, false).Dock(0, 0, .5f, .5f, x, -3, 52, 25).localRotation = Quaternion.Euler(0, 0, 180);
+            Panel(parent, "tail", fill, Direction, false).Dock(0, 0, .5f, .5f, x, 0, 40, 21).localRotation = Quaternion.Euler(0, 0, 180);
+        }
+
+        // 12-12 (QT, precision round): Warm at most one shared cut per frame between interactions, including first presses. 建议
+        static bool paperReady;
+        internal static System.Collections.IEnumerator WarmPaper()
+        {
+            if (paperReady) yield break;
+            yield return null;
+            _ = PanelFrame; yield return null;
+            _ = ShadowShape(SheetCorner, 8, 18, 26); yield return null;
+            _ = ShadowShape(Corner, 3, 8, 11); yield return null;
+            _ = SlotIdle; yield return null;
+            _ = SlotFilled; yield return null;
+            _ = SlotActive; yield return null;
+            _ = MilkCard; yield return null;
+            _ = SubCard; yield return null;
+            _ = TabOn; yield return null;
+            _ = TabOff; yield return null;
+            _ = SpeechCard; yield return null;
+            _ = ShadowShape(46, 6, 10, 16); yield return null;
+            _ = KeyFace(CreamDark, disabled: true); yield return null;
+            _ = KeyShadow(false, true); yield return null;
+            _ = KeyShadow(true, false); yield return null;
+            _ = KeyShadow(true, true); yield return null;
+            _ = KeyFace(CreamDark, true, tab: true); yield return null;
+            _ = KeyFace(CreamDark, true, true, tab: true); yield return null;
+            foreach (var color in new[] { Yellow, CreamDark, WoodMid, Grass, Red, RoseTint })
+            {
+                _ = KeyFace(color); yield return null;
+                _ = KeyFace(color, true); yield return null;
+            }
+            _ = Kit6("pattern_oat_check"); yield return null;
+            _ = Vignette; yield return null;
+            _ = Pointer; yield return null;
+            _ = MapWash; yield return null;
+            foreach (var tint in new[] { Sky, Grass, Red, Orange, Hex("B9A0D0") })
+            {
+                _ = MeterFill(tint); yield return null;
+            }
+            paperReady = true;
         }
         public static RectTransform Stars(Transform parent, int n, float size, int total = 5)
         {
@@ -664,6 +745,13 @@ namespace Lingmu.UI
                 : Has("修", "扩建", "布置", "过桥", "工程") ? "act_build"
                 : Has("卖") ? "act_ship" : Has("愿") ? "sparkle" : Has("观察") ? "hud_dex" : null;   // 11-29 WP-2A town spots
         }
+// 12-12 (QT, precision round): Share the same cached colour key in warm-up and during bar updates. 建议
+        static Sprite MeterFill(Color c)
+        {
+            var ink = Same(c, Sky) ? Hex("6FB9CE") : Same(c, Grass) ? Hex("8BC06A") : c;
+            return Surface("meter " + ColorUtility.ToHtmlStringRGB(ink), 9, ink, Finish.Meter, capsule: true);
+        }
+
 
         // 12-12 (QT, precision round): Keep the real fill transform for tests and animations. The end sticker rides it. 建议
         public class Bar
@@ -678,8 +766,8 @@ namespace Lingmu.UI
             {
                 if (tinted && c == lastTint) return;
                 tinted = true; lastTint = c;
-                var ink = Same(c, Sky) ? Hex("6FB9CE") : Same(c, Grass) ? Hex("8BC06A") : c;
-                fill.sprite = Surface("meter " + ColorUtility.ToHtmlStringRGB(ink), 9, ink, Finish.Meter, capsule: true);
+                // 12-12 (QT, precision round): Use the prewarmed meter cut only on tint changes. 建议
+                fill.sprite = MeterFill(c);
             }
         }
         public static Bar MakeBar(Transform parent, string name, Color fillColor)
@@ -690,10 +778,10 @@ namespace Lingmu.UI
             f.rectTransform.Fill(3); f.rectTransform.pivot = new Vector2(0, .5f);
             f.rectTransform.offsetMin = new Vector2(3, 3);
             var t = Label(root, "", FsMin, WoodDark, true); t.rectTransform.Fill();
-            // 12-12 (QT, precision round): Only larger pilot meters carry an end sticker. 建议
+            // 12-12 (QT, precision round): Give the larger partner meters the same moving endpoint as the HUD. 建议
             var bar = new Bar { root = root, fill = f, value = t };
             bar.Tint(fillColor);
-            if (name is "hp" or "hunger" or "exp" or "calm" or "vigor")
+            if (name is "hp" or "hunger" or "exp" or "calm" or "vigor" or "经验" or "好感" or "生命" or "攻击" or "防御" or "速度" or "caught" or "fuel")
             {
                 bar.tip = KitGlyph(f.transform, "tip", Kit6("badge_star_gold"));
                 bar.tip.Dock(1, .5f, .5f, .5f, -3, 0, 27, 27);

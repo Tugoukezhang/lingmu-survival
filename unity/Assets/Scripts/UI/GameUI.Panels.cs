@@ -72,17 +72,18 @@ namespace Lingmu.UI
         void FillWorks()
         {
             var s = session.S;
-            var b = NewBox("阿栗的工作台", new Vector2(1000, 660));
+            // 12-12 (QT, precision round): Reserve one uninterrupted row for up to four live costs and preserve the bridge preview even with missing stock. 建议
+            var b = NewBox("阿栗的工作台", new Vector2(1480, 728));
             var list = List(b, 110);
-            string Need(Progress.Cost c) => $"四叶草 {s.clover}/{c.clover}  " + string.Join("  ", c.items.Select(kv => $"{GameData.Item(kv.Key).name} {Inventory.CountOf(s.inventory, kv.Key)}/{kv.Value}"));
             bool bridge = s.world?.bridge ?? false;
-            Row(list, "item_wood", "修好小镇的桥", bridge ? "已经修好了，每天去桥头祈愿吧" : Need(Progress.BridgeCost), bridge ? null : "去看看", !bridge, () => Open("repair"));
+            Row(list, "item_wood", "修好小镇的桥", bridge ? "已经修好了，每天去桥头祈愿吧" : null, bridge ? null : Progress.BridgeCost, bridge ? null : "去看看", !bridge, () => Open("repair"));
             foreach (var up in ToolUpgrades.All)
             {
                 bool done = ToolUpgrades.Has(s, up.id), hasTool = Inventory.CountOf(s.inventory, up.tool) > 0;
-                string detail = done ? "已经升级好了" : !hasTool ? $"先要有{GameData.Item(up.tool).name}" : Need(up.cost);
+                // 12-12 (QT, precision round): Keep the original no-tool hint and pass actual costs to the paper chips. 建议
+                string detail = done ? "已经升级好了" : !hasTool ? $"先要有{GameData.Item(up.tool).name}" : null;
                 string id = up.id, name = up.name;
-                Row(list, up.tool, $"{up.name} · {up.about}", detail, done ? null : "升级", !done && hasTool && Progress.MissingFor(s, up.cost).Count == 0, () =>
+                Row(list, up.tool, $"{up.name} · {up.about}", detail, done || !hasTool ? null : up.cost, done ? null : "升级", !done && hasTool && Progress.MissingFor(s, up.cost).Count == 0, () =>
                 {
                     var r = ToolUpgrades.Buy(s, id);
                     if (r.ok) { GameAudio.Play("craft"); session.Save(); }
@@ -95,13 +96,16 @@ namespace Lingmu.UI
         void FillBuild(string title, Progress.Cost cost, string about, Func<Progress.BuildResult> act, bool done)
         {
             var s = session.S;
-            var b = NewBox(title, new Vector2(1000, 660));
+            // 12-12 (QT, precision round): Carry the same supply chips into the project page, preserving conditions and callback. 建议
+            var b = NewBox(title, new Vector2(1140, 488));
             var miss = Progress.MissingFor(s, cost);
-            string need = $"四叶草 {s.clover}/{cost.clover}　" + string.Join("　", cost.items.Select(kv => $"{GameData.Item(kv.Key).name} {Inventory.CountOf(s.inventory, kv.Key)}/{kv.Value}"));
-            var t = Label(b, done ? "已经完成了！" : $"{about}\n\n需要：{need}", FsBody, Ink); t.rectTransform.Fill(); t.rectTransform.offsetMin = new Vector2(50, 160); t.rectTransform.offsetMax = new Vector2(-50, -110);
+            var plan = SubPanel(b, "plan").TopL(38, 114, 1064, done ? 298 : 188);
+            Label(plan, done ? "已经完成了！" : about, FsBody, Ink, true).TopL(24, done ? 100 : 18, 1016, 64);
+            if (!done) WorkCosts(Rect("materials", plan).TopL(32, 98, 1000, 56), cost, 1000);
             if (done) return;
-            var go = Button(b, "开工", Yellow, WoodDark, 34, () => { var r = act(); session.Say(r.ok ? "完成了！" : r.reason == "ali" ? "要先完成阿栗的「工坊的木料」，他才肯帮忙" : r.reason == "away" ? "要在家园才能扩建" : "材料还不够"); session.AfterAction(); });
-            ((RectTransform)go.transform).Place(new Vector2(0.5f, 0), new Vector2(0.5f, 0), new Vector2(0, 40), new Vector2(320, 96));
+            // 12-12 (QT, precision round): Use the standard action type and touch height. 建议
+            var go = Button(b, "开工", Yellow, WoodDark, FsTitle, () => { var r = act(); session.Say(r.ok ? "完成了！" : r.reason == "ali" ? "要先完成阿栗的「工坊的木料」，他才肯帮忙" : r.reason == "away" ? "要在家园才能扩建" : "材料还不够"); session.AfterAction(); });
+            ((RectTransform)go.transform).Place(new Vector2(0.5f, 0), new Vector2(0.5f, 0), new Vector2(0, 40), new Vector2(352, Target));
             go.interactable = miss.Count == 0;
         }
 

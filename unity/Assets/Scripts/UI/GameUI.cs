@@ -33,7 +33,9 @@ namespace Lingmu.UI
         RectTransform dreamChip;
         TextMeshProUGUI dreamText;
         // 12-12 (QT, precision round): Fade the stick as a group. The context plate changes with the current verb.
+        // 12-12 (QT, precision round): Keep one bite alert and ring for the lifetime of the HUD. 建议
         Image phaseIcon, actionIcon, actionPlate;
+        RectTransform biteAlert, biteRing;
         string shownVerb, shownKind, shownDetail;
         RectTransform actionHint;
         TextMeshProUGUI actionHintText;
@@ -66,7 +68,9 @@ namespace Lingmu.UI
             orbit = Camera.main ? Camera.main.GetComponent<OrbitCamera>() : null;
             Build();
             BuildGuide();
+            // 12-12 (QT, precision round): Spread the shared slice cache across idle HUD frames. 建议
             BuildWorldLabels();
+            StartCoroutine(WarmPaper());
             // 11-28 review: a translucent cream tint keeps the interaction cue quiet against the ground.
             // 12-08 (QL, Antigravity round 6 #3: the cream read pure white on pale dirt and boards): a warm honey-gold 建议
             ring.color = Hex("f6cf78", .74f);
@@ -194,7 +198,10 @@ namespace Lingmu.UI
             var clover = Panel(hudRoot, "clover", Hex("6B5140", .82f), Capsule, false).TopR(54, 160, 202, 62);
             cloverIcon = Clover(clover, 54).TopL(5, 4, 54, 54);
             cloverText = Single(Label(clover, "", 32, Ivory, true, TextAlignmentOptions.Right)); cloverText.Pad(62, 0, 21, 0);
+            // 12-12 (QT, precision round): Anchor the expanded sticker row to More with a contrasting paper inset. 建议
             moreTray = Panel(hudRoot, "more", Color.white, PanelFrame).TopR(36, 236, MenuPitch * 5, MenuPitch);
+            Panel(moreTray, "menu inset", CreamDark, FlatSmall, false).rectTransform.Fill(10);
+            Panel(moreTray, "menu pointer", Cream, Direction, false).TopR(55, -13, 42, 22);
             MenuCell(moreTray, "hud_quest", "任务", () => Open("daily"), 0);
             var pets = MenuCell(moreTray, "hud_pets", "伙伴", () => OpenParty("care"), 1);
             // 12-12 (QT, precision round): A tiny cream rim keeps the coral alert legible. 建议
@@ -230,7 +237,15 @@ namespace Lingmu.UI
             actionIcon = KitImage(actionBtn.transform, "act_pick", 84); actionIcon.Middle(0, 23, 84, 84);
             actionHint = Panel(actionBtn.transform, "action detail", FloatInk, Capsule, false).Dock(1, 1, 1, 0, 12, 10, 220, 46);
             actionHintText = Single(Label(actionHint, "", FsMin, Ivory, true)); actionHintText.Pad(14, 0, 14, 0);
+            // 12-12 (QT, precision round): The rod operates on pointer down. Keep the hint and moving water clear of the hit surface. 建议
             actionHint.gameObject.SetActive(false); actionBtn.gameObject.SetActive(false);
+            biteRing = Panel(actionBtn.transform, "ripple", SeaTint, GroundRing, false).Middle(0, 0, 244, 244);
+            UiMotion.Pulse(biteRing, .055f, 1.6f);
+            biteRing.gameObject.SetActive(false);
+            biteAlert = Panel(hudRoot, "bite alert", Color.white, BtnYellow, false, true).Dock(.5f, 1, .5f, 1, 56, -122, 484, 86);
+            KitGlyph(biteAlert, "hook", Icon("item_rod") ?? Icon("item_fish")).TopL(12, 6, 70, 70);
+            Single(Label(biteAlert, "鱼儿咬钩啦！现在收竿", FsBody, WoodDark, true)).Pad(82, 4, 18, 0);
+            biteAlert.gameObject.SetActive(false);
 
             modal = Rect("modal", transform).Fill();
             // 12-12 (QR, review round 9): Keep gameplay overlays on the usable part of notched screens. 建议
@@ -272,7 +287,12 @@ namespace Lingmu.UI
                 actionBtn.interactable = spot != null && spot.verb != "等待";
                 actionBtn.gameObject.SetActive(actionBtn.interactable);
                 if (actionBtn.interactable) ShowVerb(spot.verb);
-                else holdPress = fishingPress = false;
+                // 12-12 (QT, precision round): Retire the banner if the player moves off the fishing spot. 建议
+                else
+                {
+                    holdPress = fishingPress = false;
+                    if (biteAlert.gameObject.activeSelf) biteAlert.gameObject.SetActive(false);
+                }
                 UpdateMinimapPins();
                 if (Time.unscaledTime >= nextMini) { nextMini = Time.unscaledTime + .25f; RenderMinimap(); }
             }
@@ -295,6 +315,10 @@ namespace Lingmu.UI
             cloverIcon.localRotation = Quaternion.Euler(0, 0, Time.unscaledTime < wiggleUntil ?
                 Mathf.Sin((wiggleUntil - Time.unscaledTime) * 27) * 5 : 0);
             // 12-12 (QR, review round 9): Size the objective before coroutine screenshots and label avoidance. 建议
+            // 12-12 (QT, precision round): Let dusk controls and the more tray keep their tap area during a bite. 建议
+            if (biteAlert.gameObject.activeInHierarchy)
+                biteAlert.anchoredPosition = duskActions.gameObject.activeInHierarchy
+                    ? new Vector2(moreTray.gameObject.activeSelf ? -100 : 0, -218) : new Vector2(56, -122);
             FitGoalCard(); TickToasts();
             // 12-12 (QT, precision round): Project all UI before the screenshot coroutine, after the input and camera updates.
             if (labelLayer) { UpdateGoalMarker(); UpdateGuide(); LayoutWorldLabels(); }
@@ -469,6 +493,12 @@ namespace Lingmu.UI
         }
         void ShowVerb(string verb)
         {
+            // 12-12 (QT, precision round): Clear stale pulses on a lost prompt even if the last matching spot is shown again. 建议
+            bool bite = spot.kind == "fish" && verb == "收竿" && spot.label == "!";
+            if (biteAlert.gameObject.activeSelf != bite || biteRing.gameObject.activeSelf != bite)
+            {
+                biteAlert.gameObject.SetActive(bite); biteRing.gameObject.SetActive(bite);
+            }
             if (shownKind != spot.kind || shownDetail != spot.label || shownVerb != verb)
             {
                 shownDetail = spot.label;
@@ -484,7 +514,9 @@ namespace Lingmu.UI
             shownKind = spot.kind;
             shownVerb = verb; actionText.text = verb;
             bool bridge = spot?.kind is "home" or "bridge" or "north";
-            var s = Kit(bridge ? "act_build" : ActionIcon(verb)); actionIcon.sprite = s; actionIcon.enabled = s;
+            // 12-12 (QT, precision round): Show the rod on both fishing states; preserve existing verb labels. 建议
+            var s = spot.kind == "fish" ? Icon("item_rod") ?? Icon("item_fish") : Kit(bridge ? "act_build" : ActionIcon(verb));
+            actionIcon.sprite = s; actionIcon.enabled = s;
             // 12-12 (QT, precision round): Theme only the inner disc and preserve variable verb text. 建议
             actionPlate.color = spot.kind == "fish" || verb.Contains("睡") ? Sky :
                 verb.Contains("砍") || verb.Contains("敲") ? Hex("EAB477") : Hex("BBD99E");
@@ -534,12 +566,13 @@ namespace Lingmu.UI
             while (toasts.Count >= 1) RemoveToast(0);
             text = text.Replace('\r', ' ').Replace('\n', ' ').Trim();
             toastRoot.SetAsLastSibling();
-            // 12-12 (QT, precision round): Show rewards on a double medallion without intercepting the next input. 建议
+            // 12-12 (QT, precision round): Separate the reward seal from the paper and highlight friendship gains without altering toast copy. 建议
+            bool bond = text.Contains("好感 +");
             var r = Panel(toastRoot, "toast", Color.white, GoalWash, false).rectTransform;
-            var stamp = Medal(r, "medallion", 70, Picked).Dock(0, .5f, .5f, .5f, 31, 0, 70, 70);
-            KitImage(stamp, text.Contains("四叶草") ? "clover" : "orn_sprout", 56).rectTransform.Fill(7);
-            var t = Label(r, text, FsSub, WoodDark, true); t.richText = false;
-            t.Pad(80, 8, 28, 4);
+            var stamp = Medal(r, "medallion", 82, bond ? RoseTint : Picked).Dock(0, .5f, .5f, .5f, 20, 0, 82, 82);
+            KitImage(stamp, bond ? "heart" : text.Contains("四叶草") ? "clover" : "orn_sprout", 60).rectTransform.Fill(9);
+            var t = Label(r, text, FsSub, bond ? Hex("925414") : WoodDark, true); t.richText = false;
+            t.Pad(76, 8, 28, 4);
             float preferred = t.GetPreferredValues(text).x + 112;
             float w = Mathf.Clamp(preferred, 176, Mathf.Max(176, Mathf.Min(920, safe.rect.width - 80)));
             t.overflowMode = TextOverflowModes.Ellipsis;
@@ -581,6 +614,8 @@ namespace Lingmu.UI
                         else y = moreTray.gameObject.activeSelf ? -378 : -334;
                     }
                 }
+                // 12-12 (QT, precision round): Avoid stacking the fishing instruction underneath an incoming reward. 建议
+                if (hudRoot.gameObject.activeSelf && biteAlert.gameObject.activeSelf && y < 0) y = Mathf.Min(moreTray.gameObject.activeSelf ? -404 : -326, y);
                 r.anchoredPosition = new Vector2(x, y - (1 - enter) * 8 + (1 - exit) * 6);
             }
         }
@@ -662,10 +697,19 @@ namespace Lingmu.UI
                 bool centre = openPanel is "confirm" or "leave";
                 string icon = store ? "hud_shop" : openPanel switch
                 {
+                    // 12-12 (QT, precision round): Give each remaining sheet its own existing action seal. 建议
                     "bag" => "hud_bag", "goals" => "hud_quest", "daily" => "hud_daily", "craft" => "hud_craft",
+                    "storage" => "act_chest", "ship" => "act_ship", "camp" => "act_fire", "works" => "act_build",
+                    "report" => "hud_daily",
                     "confirm" or "leave" => "badge_exclaim_circle", _ => "orn_sprout"
                 };
-                Ribbon(box, title, icon, Mathf.Clamp(238 + title.Length * 46, 404, size.x - 238), centre);
+                // 12-12 (QT, precision round): Use the resident portrait on the workbench with the hammer as fallback. 建议
+                var header = Ribbon(box, title, icon, Mathf.Clamp(238 + title.Length * 46, 404, size.x - 238), centre);
+                if (openPanel == "works" && header.Find("emblem/icon") is RectTransform stamp)
+                {
+                    var img = stamp.GetComponent<Image>();
+                    img.sprite = Kit6("npc_ali") ?? Resources.Load<Sprite>("Icons/Npcs/npc_ali") ?? img.sprite;
+                }
             }
             if (openPanel != "report") CloseButton(box, Close, 106).TopR(8, -4, 106, 106);
             if (poppedFor != openPanel) { UiMotion.PopIn(box); poppedFor = openPanel; }
@@ -710,16 +754,33 @@ namespace Lingmu.UI
             sr.viewport = view; sr.content = content; sr.horizontal = false; sr.movementType = ScrollRect.MovementType.Clamped; sr.scrollSensitivity = 40;
             return content;
         }
-        void Row(RectTransform list, string icon, string name, string detail, string button, bool enabled, Action onClick)
+        // 12-12 (QT, precision round): Split workbench costs into measured material chips, reusing live counts and eligibility. 建议
+        void WorkCosts(RectTransform parent, Progress.Cost cost, float width)
         {
-            // 12-12 (QR, review round 9): Give consecutive action rows room for padded hits. 建议
-            var r = SubPanel(list, "row").rectTransform; r.sizeDelta = new Vector2(0, 142);
-            KitGlyph(r, "icon", Icon(icon)).TopL(18, 14, 92, 92);
-            Label(r, name, FsBody, WoodDark, true, TextAlignmentOptions.Left).Pad(128, 56, button == null ? 20 : 250, 8);
-            Label(r, detail, FsMin, Ink, false, TextAlignmentOptions.Left).Pad(128, 8, button == null ? 20 : 250, 62);
+            var state = session.S;
+            float pitch = width / (cost.items.Count + 1);
+            int index = 0;
+            void Amount(string label, int have, int need)
+            {
+                var chip = Panel(parent, "cost", have >= need ? LeafTint : RoseTint, Capsule, false).TopL(index++ * pitch, 0, pitch - 8, 56);
+                Single(Label(chip, $"{label} {have}/{need}", FsMin, have >= need ? GrassDark : Hex("95452E"), true)).Pad(6, 0, 6, 0);
+            }
+            Amount("四叶草", state.clover, cost.clover);
+            foreach (var kv in cost.items) Amount(Name(kv.Key), Inventory.CountOf(state.inventory, kv.Key), kv.Value);
+        }
+
+        void Row(RectTransform list, string icon, string name, string detail, Progress.Cost cost, string button, bool enabled, Action onClick)
+        {
+            var r = Panel(list, "row", Color.white, enabled ? MilkCard : SubCard, false).rectTransform;
+            r.sizeDelta = new Vector2(0, 176);
+            var pad = Medal(r, "tool", 120, enabled ? Picked : SeaTint).TopL(18, 26, 120, 120);
+            KitGlyph(pad, "icon", Icon(icon)).rectTransform.Fill(12);
+            Single(Label(r, name, FsBody, WoodDark, true, TextAlignmentOptions.Left)).TopL(158, 18, 930, 58);
+            if (cost != null) WorkCosts(Rect("materials", r).TopL(152, 88, 952, 58), cost, 952);
+            else Label(r, detail, FsMin, Muted, false, TextAlignmentOptions.Left).TopL(158, 88, 930, 58);
             if (button == null) return;
-            var bt = Button(r, button, enabled ? Yellow : CreamDark, WoodDark, FsSub, onClick);
-            bt.Dock(1, .5f, 1, .5f, -16, 0, 216, TouchMin); bt.interactable = enabled;
+            var bt = Button(r, button, button == "去看看" ? Yellow : Grass, WoodDark, FsTitle, onClick);
+            bt.Dock(1, .5f, 1, .5f, -22, 2, 224, Target); bt.interactable = enabled;
         }
         static string Name(string id) => GameData.Item(id)?.name ?? id;
     }
