@@ -7,28 +7,15 @@ namespace Lingmu.World
 {
     internal sealed partial class GaleFx
     {
-        // 12-12 (QR, review round 9): Gather three small spirals, then pull the outer flecks inward along the winding path. 建议
+        // 12-12 (QT, precision round): A single soft underwash follows the strength band. Leave the launch end of the dotted path clear. 建议
         void Gather(Pet pet)
         {
-            float k = pet.pull;
-            var feet = Ground(pet.jelly.position);
-            // 12-12 (QS, review round 10): Keep three curls and one follower each so the guide has room. 建议
-            for (int i = 0; i < 6; i++)
-            {
-                float u = Mathf.Repeat(i / 6f + clock * .84f, 1);
-                var dir = Radial(i * Tau / 3 + u * 3.7f);
-                var at = feet + dir * (1.33f - .62f * u - .13f * k) + Up * (.12f + u * .38f);
-                var tint = Alpha(Milk, (.45f + .54f * k) * Mathf.Sin(u * Mathf.PI));
-                // 12-12 (QS, review round 10): Alternate the broad and fine marks around the pull. 建议
-                bool curl = i % 2 == 0;
-                Card(curl ? Brush.Curl : Brush.Streak, at, (.48f + .36f * k) * (curl ? 1 : .26f), tint, u * 3);
-            }
-            float size = 2.6f - .53f * k;
-            var axis = Radial(clock * 2.8f) * size;
-            paint.Stamp(Brush.Halo, feet, axis, Vector3.Cross(axis, Up), Alpha(Milk, .52f + .46f * k));
+            float diameter = 2 * Mathf.Lerp(.8f, 1.4f, pet.pull);
+            paint.Stamp(Brush.Haze, Ground(pet.jelly.position), Vector3.right * diameter, Vector3.forward * diameter,
+                Alpha(Milk, .25f + .14f * pet.pull));
         }
 
-        // 12-12 (QT, precision round): Lift two counter-curving strokes from the paws. Leave the windward side clear. 建议
+        // 12-12 (QT, precision round): Leave the launch kick to the sweeping paws. The eye follows only once the runner moves. 建议
         internal void Launch(Pet p, Vector3 forward)
         {
             var feet = Ground(p.jelly.position);
@@ -43,16 +30,15 @@ namespace Lingmu.World
                     -forward * 1.8f + wing * .58f + wind * .23f + Up * .72f, .29f, .32f, Alpha(Color.white, .76f), end: .68f);
                 Emit(Brush.Leaf, feet + wing * .58f, wing * 1.74f - forward + Up * 2.42f, .34f, .41f, Color.white, 10, side * 8);
             }
-            Shake(.024f, -forward);
         }
 
-        // 12-12 (QT, precision round): Bank a small star fan off the recorded normal, clearing the moss without moving the rock. 建议
+        // 12-12 (QT, precision round): Keep a bank local to the moss and star fan so it cannot shake the next aim. 建议
         internal void Bank(Vector3 at, Vector3 normal, float hard)
         {
             var spot = Ground(at) + Up * .55f + front * .22f;
             var toward = new Vector2(-Vector3.Dot(right, normal), -Vector3.Dot(up, normal));
+            // 12-12 (QT, precision round): The fan alone marks the rebound without moving the camera. 建议
             Fan(spot, spot, toward, .53f + .24f * hard, 4, Color.white, false, false);
-            Shake(.015f + .03f * hard, normal);
         }
 
         // 12-12 (QT, precision round): Speed and affinity select the artwork only. A relay remembers the actual passing partner. 建议
@@ -71,14 +57,15 @@ namespace Lingmu.World
             if (pass) target.relayFrom = hitter;
             if (tier == Weight.Combo) comboUntil = Time.unscaledTime + .45f;
             if (pending < bonks.Length) bonks[pending++] = (hitter, target, partner, tier);
-            bool boss = hitter.boss || target.boss;
+            // 12-12 (QT, precision round): Use the same measured speed threshold for guardian and ordinary contacts.
             float power = Power(tier);
             target.struckBy = hitter;
             target.hitAt = Time.unscaledTime;
-            target.press = power * (target.boss ? .083f : .125f);
+            // 12-12 (QT, precision round): Keep the camera still on light touches. Freeze only the contacting pair, including a relay. 建议
+            target.press = power * (target.boss ? .083f : .165f);
             Flash(target, .22f * power);
-            Shake(power * (boss ? .055f : .041f), -normal);
-            if (!pass && !settled) Stop();
+            if (tier == Weight.Crit || tier == Weight.Combo) Shake(.06f, -normal, hit.speed);
+            if (!settled) hitter.holdUntil = target.holdUntil = target.hitAt + .05f;
         }
 
         // 12-12 (QT, precision round): Start the four layers at the actual gap. Even the slow guardian puff ends inside the beat. 建议
@@ -155,8 +142,8 @@ namespace Lingmu.World
             paint.Stamp(Brush.Halo, feet, axis, Vector3.Cross(axis, Up), Alpha(Milk, 1 - remain / .36f));
         }
 
-        // 12-12 (QR, review round 9): Anchor the warm wash and the ground sparkle ring to the actual friend even if it is still sliding. 建议
-        const float CheerTime = 1.24f;
+        // 12-12 (QT, precision round): Let the last warm wave end with the happy take, without another presentation wait. 建议
+        const float CheerTime = .85f;
         void Cheer(Pet pet, Vector3 feet)
         {
             float t = 1 - (pet.cheerUntil - clock) / CheerTime;
@@ -165,14 +152,16 @@ namespace Lingmu.World
             var head = pet.Head;
             for (int i = 0; i < 4; i++)
             {
-                float age = t * CheerTime - .13f * i;
-                float u = age / (1.02f - .08f * i);
+                // 12-12 (QT, precision round): Stagger the four hearts inside the shorter wave. 建议
+                float age = t * CheerTime - .06f * i;
+                float u = age / (.82f - .06f * i);
                 if (u <= 0 || u >= 1) continue;
                 float side = (i & 1) == 0 ? -1 : 1;
                 float size = i == 0 ? .35f : i == 1 ? .26f : .19f;
                 float swing = Mathf.Sin(4 * u + i);
                 float x = (.47f + .08f * i + .055f * swing) * pet.DisplayHeight;
-                var at = head + right * (x * side) + up * (.54f * u - .08f);
+                // 12-12 (QT, precision round): Keep the rising hearts alongside the happy pose. 建议
+                var at = head + right * (x * side) + up * (.70f * u - .08f);
                 float alpha = Mathf.SmoothStep(0, 1, u * 5) * (1 - Mathf.SmoothStep(0, 1, (u - .59f) / .41f));
                 Card(Brush.Haze, at, size * 2.18f, Alpha(Honey, alpha * .27f));
                 Card(Brush.Heart, at, size, Alpha(Color.white, alpha * .95f), side * (.13f + .15f * swing));
@@ -198,6 +187,11 @@ namespace Lingmu.World
         // 12-12 (QT, precision round): Anchor the painted hearts to this hop instead of spraying heart-shaped petals through the face.
         internal void Celebrate(Pet target, Pet friend)
         {
+            // 12-12 (QT, precision round): A final biscuit or quick calm has no contact timer. Give the last expression the same beat. 建议
+            if (target.snackFriend != null || target.revealedCalm < Gale.CalmMax)
+            {
+                target.reactionPose = target.pose; target.reactionSpeed = 1; target.reaction = .5f;
+            }
             target.cheerUntil = clock + CheerTime;
             GaleArena.Bump(target, default, -.12f, .42f);
             GaleArena.Twirl(target);
@@ -232,6 +226,7 @@ namespace Lingmu.World
             if (pet.pose == pet.snackPose && pet.stretch <= 0 && !pet.tail.live) GaleArena.Act(pet, "eat");
             if (pet.snackFriend != null)
             {
+                // 12-12 (QT, precision round): Finish the bite before the happy take, even when the net phase already started. 建议
                 Celebrate(pet, pet.snackFriend);
                 pet.snackFriend = null;
             }
@@ -299,9 +294,8 @@ namespace Lingmu.World
                 Emit(Brush.Mist, at + dir * 1.1f, dir * 1.95f + Up * 1.5f, .91f, .96f,
                     Color.Lerp(Mist, Milk, i % 2), 1.7f, 2.5f, i, 1.84f, delay: .11f);
             }
+            // 12-12 (QT, precision round): Carry the cast on the guardian's body only. Save the camera for a strong contact. 建议
             GaleArena.Bump(p, default, .32f);
-            // 12-12 (QT, precision round): Apply the same directional cap and motion preference to the cast. 建议
-            Shake(.05f, -p.holder.forward);
         }
     }
 }

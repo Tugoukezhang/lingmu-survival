@@ -27,22 +27,25 @@ namespace Lingmu.World
         internal readonly Material strokeInk;
         readonly Material white;
         readonly GaleBrush impact;
-        // 12-12 (QS, review round 10): Keep the visible band separate from its rule-space anchor during a frozen frame.
-        Transform shooterRing, power;
+        // 12-12 (QT, precision round): GaleArena owns the painted strength band. The effects only need the current shooter.
+        Transform shooterRing;
         readonly Vector3 centre;
         readonly System.Random random;
         // 12-12 (QS, review round 10): Share the projected camera basis across all low cards in this draw.
         Vector3 right, up, front, alongTurf;
-        float clock, thaw;
-        internal bool Frozen => Time.unscaledTime < thaw;
+        // 12-12 (QT, precision round): Only the colliding pair stops. The camera, other pet poses and ambient ink keep time.
+        float clock;
         internal float Clock => clock;
         internal Vector3 wind;
+        // 12-12 (QT, precision round): Integrate field travel once, even when a recorded hit repaints the same frame.
         internal float strength;
+        float windTravel;
         // 12-12 (QT, precision round): Keep a dense chronological prefix and share the cap with directly drawn accents.
         readonly Fleck[] pool = new Fleck[ComboLimit];
         int live, accents;
-        float kick, kickStart;
-        Vector3 kickDir, offset, lastEye, baseEye;
+        // 12-12 (QT, precision round): Keep an absolute rest frame so small tracking offsets never accumulate. 建议
+        Vector3 baseEye, lastEye, follow;
+        float pushStart = -1;
         bool reduced;
 
         // 12-12 (QR, review round 9): Ballistic sprites, expanding washes and flat circles all use the same bounded store. 建议
@@ -86,10 +89,20 @@ namespace Lingmu.World
         {
             var root = arena.transform;
             shooterRing = root.Find("shooter ring");
-            power = shooterRing.Find("power ring");
-            PropFx.Tint(power.GetComponent<Renderer>(), new Color(.66f, .46f, .27f, .88f));
-            PropFx.Tint(power.Find("warm band").GetComponent<Renderer>(), new Color(1, .87f, .58f));
-            // 12-12 (QT, precision round): Contact light now draws in the pooled batch after silhouette separation.
+            // 12-12 (QT, precision round): The entire guide lies inside the already fitted rim. Also fit the farthest head plus its marker once, before input. 建议
+            if (cam)
+            {
+                var eye = cam.transform;
+                if (!leadFoe.boss)
+                {
+                    var far = Vector3.ProjectOnPlane(eye.forward, Up).normalized;
+                    var head = centre + far * (Gale.Radius - Gale.PetR) + Up * (GaleArena.PetHeight * 1.21f + .55f);
+                    var local = eye.InverseTransformPoint(head);
+                    float back = local.y * cam.projectionMatrix.m11 / .80f - local.z;
+                    if (back > 0) eye.position -= eye.forward * back;
+                }
+                baseEye = lastEye = eye.position;
+            }
 
             // 12-12 (QT, precision round): Project the exact lamp sector once for the wreaths, floating dust and oval on the turf.
             var dir = arena.Dir(Gale.BeamDir);
@@ -207,10 +220,8 @@ namespace Lingmu.World
             }
         }
 
-        // 12-12 (QT, precision round): Hold only the model and its local clock. Replay holds and timeScale stay untouched. 建议
-        void Stop() => thaw = Time.unscaledTime + .04f;
-
-        // 12-12 (QT, precision round): Read OS preferences at entry and on return from Settings, never in the draw loop. 建议
+        // 12-12 (QT, precision round): Only the participants hold their poses, so no arena clock or system setting needs to pause.
+        // 12-12 (QR, review round 9): Read OS preferences at entry and on return from Settings, never in the draw loop. 建议
 #if UNITY_IOS && !UNITY_EDITOR
         [System.Runtime.InteropServices.DllImport("__Internal")]
         [return: System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.I1)]
@@ -242,36 +253,47 @@ namespace Lingmu.World
 #else
             reduced = false;
 #endif
-            if (reduced) kick = 0;
+            // 12-12 (QT, precision round): Clear a pending push immediately on a reduced-motion preference change. 建议
+            if (reduced) pushStart = -1;
         }
 
-        // 12-12 (QT, precision round): Defer a bounded directional impulse to Update, preserving the pose on the Fire call. 建议
-        const float KickTime = .12f;
-        internal void Shake(float amp, Vector3 direction)
+        // 12-12 (QT, precision round): Only a measured fast impact may push in. Unrated UI cues and overlapping pushes never snap the eye. 建议
+        const float PushTime = .24f;
+        internal void Shake(float amp, Vector3 direction, float speed = 0)
         {
-            if (reduced || amp < kick * (1 - (Time.unscaledTime - kickStart) / KickTime)) return;
-            kick = Mathf.Min(.06f, amp); kickStart = Time.unscaledTime; kickDir = direction;
+            if (!reduced && speed >= 7.2f && amp >= .06f && direction.sqrMagnitude > 0 && Time.unscaledTime - pushStart >= PushTime)
+                pushStart = Time.unscaledTime;
         }
 
         // 12-12 (QR, review round 9): Age once per frame even if a coroutine repaints the just-resolved pose later this frame. 建议
-        internal void Advance(Camera cam)
+        // 12-12 (QT, precision round): Follow the fastest travelling body, including the receiver of a pass.
+        internal void Advance(Camera cam, List<Pet> pets)
         {
-            clock += Mathf.Max(0, Time.deltaTime - Mathf.Max(0, thaw - (Time.unscaledTime - Time.unscaledDeltaTime)));
+            // 12-12 (QT, precision round): The held pair no longer pauses unrelated trails and field animation. Keep wind phase continuous across turns. 建议
+            clock += Time.deltaTime;
+            windTravel += Mathf.Lerp(1.5f, 4.5f, strength) * Time.deltaTime;
             // 12-12 (QT, precision round): Return expired slots even if there is no active camera.
             Expire();
             if (!cam) return;
             var eye = cam.transform;
             right = eye.right; up = eye.up; front = -eye.forward;
-            // 12-12 (QT, precision round): Restore the exact eye between impulses and project the incoming direction into screen space. 建议
-            if (offset != Vector3.zero && eye.position == lastEye) eye.position = baseEye;
-            offset = Vector3.zero;
-            float t = (Time.unscaledTime - kickStart) / KickTime;
-            if (reduced || kick <= 0 || t >= 1) return;
-            var axis = Vector3.ProjectOnPlane(kickDir, front).normalized;
-            offset = axis * (kick * (1 - t) * (1 - t) * Mathf.Sin(t * Tau));
-            baseEye = eye.position;
-            eye.position = baseEye + offset;
-            lastEye = eye.position;
+            // 12-12 (QT, precision round): Never own the entry close-up or a restored exploration camera. Return exactly to the fitted eye before input. 建议
+            if (eye.position != lastEye) return;
+            Pet runner = null;
+            foreach (var p in pets)
+                if (p.tail.live && p.jelly && p.holder.gameObject.activeInHierarchy && (runner == null || p.gait > runner.gait)) runner = p;
+            var goal = Vector3.zero;
+            if (!reduced && runner != null)
+            {
+                var track = Vector3.ProjectOnPlane(runner.jelly.position - centre, front);
+                goal = Vector3.ClampMagnitude(track * .055f, .18f) * Mathf.InverseLerp(.6f, 5f, runner.gait);
+            }
+            float dt = Time.unscaledDeltaTime;
+            follow = Vector3.MoveTowards(Vector3.Lerp(follow, goal, 1 - Mathf.Exp(-10 * dt)), goal, dt * .45f);
+            float t = Mathf.Clamp01((Time.unscaledTime - pushStart) / PushTime);
+            float push = reduced || t >= 1 ? 0 : .18f * Mathf.Pow(Mathf.Sin(t * Mathf.PI), 2);
+            lastEye = baseEye + follow - front * push;
+            eye.position = lastEye;
         }
 
         // 12-12 (QS, review round 10): Tilt low cards toward the turf. Bound both rolled axes and ease out a returning fleck instead of pinning it. 建议
@@ -349,9 +371,7 @@ namespace Lingmu.World
                 // 12-12 (QS, review round 10): Non-shooters had no team marker. Centre gold on the same visible feet as the shadow. 建议
                 if (!p.foe && shooter && shooter != p.holder)
                     paint.Stamp(Brush.Ring, Ground(feet), Vector3.right * 1.91f, Vector3.forward * 1.91f, new Color(1, .87f, .58f, .88f));
-                // 12-12 (QS, review round 10): The arena skips its band placement on a locked pose while the replay holder can keep moving. 建议
-                if (shooter == p.holder && Frozen)
-                    power.position = new Vector3(feet.x, centre.y + .10f, feet.z);
+                // 12-12 (QT, precision round): Draw from the resolved pose even while the holder advances through a pass. 建议
                 if (p.pull > 0) Gather(p);
                 // 12-12 (QT, precision round): Follow the guardian through entry, recoil and the final clearing.
                 if (p.boss) Shield(p, fogCount);
@@ -396,7 +416,7 @@ namespace Lingmu.World
         // 12-12 (QR, review round 9): Reuse the visible guide samples plus the few live pet positions. Never sample the simulated end state. 建议
         internal readonly List<Vector3> windGaps = new List<Vector3>(64);
 
-        // 12-12 (QR, review round 9): Four to eight long air strokes and four rolling light washes replace the bright pinpoints and comb-like sheen. 建议
+        // 12-12 (QT, precision round): Six to ten light ribbons follow the actual turn vector. The former perpendicular washes obscured the direction. 建议
         void Wind(List<Pet> pets)
         {
             float speed = wind.magnitude;
@@ -404,35 +424,27 @@ namespace Lingmu.World
             int guideCount = windGaps.Count;
             foreach (var p in pets)
                 if (p.jelly && p.holder.gameObject.activeInHierarchy) windGaps.Add(p.jelly.position);
-
+            // 12-12 (QT, precision round): Modulate the same pooled strokes by turn strength, with no crosswind layer. 建议
             var dir = wind / speed; var cross = Vector3.Cross(Up, dir);
-            int count = 4 + Mathf.RoundToInt(4 * strength);
-            // 12-12 (QT, precision round): Reserve each airborne mark and the four rolling washes even when the guide masks them. 建议
-            accents += count + 4;
+            int count = 6 + Mathf.RoundToInt(4 * strength);
+            float alpha = Mathf.Lerp(.30f, .45f, strength) * Mathf.Clamp01(speed / Gale.WindMin);
+            accents += count;
             for (int i = 0; i < count; i++)
             {
-                float u = Mathf.Repeat(clock * speed * (.023f + .002f * (i % 3)) + .18f + i * .38197f, 1);
-                float side = (Mathf.Repeat(.08f + i * .724f, 1) - .5f) * 10;
-                var at = centre + dir * ((u - .5f) * 14) + cross * side + Up * .32f;
-                float fade = Mathf.Clamp01(Mathf.Min(u, 1 - u) * 5);
-                WindStroke(at, dir, cross, 2.65f + .28f * (i % 3), .19f, i % 2 == 0 ? .13f : -.13f, Alpha(Milk, .21f * fade));
-            }
-
-            // 12-12 (QR, review round 9): Stagger two warm washes per side so the open turf still catches light when the centre is masked. 建议
-            for (int i = 0; i < 4; i++)
-            {
-                float y = (i < 2 ? -1 : 1) * (i % 2 == 0 ? 3.25f : 1.85f);
-                float span = Mathf.Sqrt(Gale.Radius * Gale.Radius - y * y);
-                float x = Mathf.Repeat(clock * speed * .39f + (1 + i * .60f) * span, 2 * span) - span;
-                float fade = Mathf.Clamp01((span - Mathf.Abs(x)) / 1.35f);
-                WindStroke(Ground(centre + dir * x + cross * y), cross, dir, 4.1f, .74f, .22f,
-                    new Color(1, .96f, .72f, .14f * fade));
+                float side = (Mathf.Repeat(.08f + i * .724f, 1) - .5f) * 8;
+                float span = Mathf.Sqrt(Gale.Radius * Gale.Radius - side * side);
+                float u = Mathf.Repeat(windTravel / (2 * span) + .18f + i * .38197f, 1);
+                var at = centre + dir * ((2 * u - 1) * span) + cross * side + Up * (.26f + .08f * (i % 3));
+                float fade = Mathf.SmoothStep(0, 1, Mathf.Min(u, 1 - u) * 6);
+                float length = 2 + .75f * strength + .36f * (i % 3);
+                WindStroke(at, dir, cross, length, .045f + .025f * strength, i % 2 == 0 ? .10f : -.10f,
+                    Alpha(Milk, alpha * fade), guideCount);
             }
             windGaps.RemoveRange(guideCount, windGaps.Count - guideCount);
         }
 
-        // 12-12 (QR, review round 9): Curve the soft radial brush across four joined sections. Its alpha feathers both the sides and the tapered ends. 建议
-        void WindStroke(Vector3 at, Vector3 along, Vector3 across, float length, float halfWidth, float bow, Color ink)
+        // 12-12 (QT, precision round): Taper the trailing edge and mask the guide more narrowly than a body.
+        void WindStroke(Vector3 at, Vector3 along, Vector3 across, float length, float halfWidth, float bow, Color ink, int guideCount)
         {
             Vector3 low = default, high = default;
             Color previous = default;
@@ -441,18 +453,18 @@ namespace Lingmu.World
                 float u = i * .25f, arc = 4 * u * (1 - u);
                 var axis = at + along * ((u - .5f) * length);
                 var mid = axis + across * (arc * bow);
-                var edge = across * (halfWidth * (.5f + .5f * arc));
-
-                // 12-12 (QR, review round 9): Cover both adjacent sections at each seam. Leave a 1.25 m clear radius and feather back to full opacity by 1.75 m. 建议
-                float nearest = float.MaxValue;
-                foreach (var spot in windGaps)
+                // 12-12 (QT, precision round): Feather around the head or aiming point without erasing a whole lane on a busy field. 建议
+                var edge = across * (halfWidth * (.22f + .78f * u));
+                float visibility = 1;
+                for (int j = 0; j < windGaps.Count; j++)
                 {
-                    var d = spot - axis;
-                    float a = Mathf.Max(0, Mathf.Abs(Vector3.Dot(d, along)) - length * .25f);
-                    float b = Mathf.Max(0, Mathf.Abs(Vector3.Dot(d, across) - bow * .5f) - halfWidth - Mathf.Abs(bow) * .5f);
-                    nearest = Mathf.Min(nearest, a * a + b * b);
+                    var d = windGaps[j] - mid;
+                    float a = Vector3.Dot(d, along), b = Vector3.Dot(d, across);
+                    float gap = a * a + b * b;
+                    visibility = Mathf.Min(visibility, j < guideCount ? (gap - .10f) / .25f : (gap - .49f) / .76f);
+                    if (visibility <= 0) break;
                 }
-                var tint = Alpha(ink, (nearest - 1.25f * 1.25f) / 1.5f);
+                var tint = Alpha(ink, visibility);
                 if (i > 0 && (previous.a > 0 || tint.a > 0))
                     paint.Strip(Brush.Haze, low, high, mid + edge, mid - edge, previous, tint, u - .25f, u);
                 low = mid - edge; high = mid + edge; previous = tint;
@@ -478,7 +490,8 @@ namespace Lingmu.World
         void Ribbon(Pet p)
         {
             var tail = p.tail;
-            const float life = .37f;
+            // 12-12 (QT, precision round): Let the wake clear the contact before the runner comes to rest. 建议
+            const float life = .30f;
             int n = tail.points.Length;
             while (tail.count > 0 && clock - tail.times[tail.first] >= life)
             {
@@ -491,7 +504,8 @@ namespace Lingmu.World
                 var head = p.jelly.position + Up * (p.height * .41f);
                 int end = (tail.first + tail.count) % n;
                 var delta = head - tail.points[(end + n - 1) % n];
-                if (tail.count == 0 || delta.sqrMagnitude > .0064f)
+                // 12-12 (QT, precision round): Skip short jitter at a settling paw. 建议
+                if (tail.count == 0 || delta.sqrMagnitude > .15f * .15f)
                 {
                     if (tail.count != 0 && clock >= tail.next && p.stretch > .016f)
                     {

@@ -58,7 +58,13 @@ namespace Lingmu.World
             internal bool favourite;
             internal int snackPose;
             internal PetView snackFriend;
-            internal float priorSpeed;
+            // 12-12 (QT, precision round): Store the desired rate separately from a per-contact animator hold. Preserve the live feet on release. 建议
+            internal float playback = 1, holdUntil, gait, drive, crouch, windUp, coat, radius, clearance;
+            internal bool locked, charging;
+            internal Vector3 planted;
+            // 12-12 (QT, precision round): Keep a level support sample plus the eight principal lean directions. 建议
+            internal Quaternion facing = Quaternion.identity;
+            internal readonly Vector3[] soles = new Vector3[9];
             // 12-12 (QR, review round 9): Keep the projected ellipse and visual-only recoil separate from the replay holder.
             internal Vector3 centre, screen, setback;
             internal Vector2 axes, travel;
@@ -85,10 +91,8 @@ namespace Lingmu.World
         // 12-12 (QR, review round 9): One set of batches lives and dies with this island. 建议
         internal GaleFx fx;
         GaleGarden garden;
-        // 12-12 (QT, precision round): Hold only the active forecast references. Keep the six pooled groups for the shot and both partners. 建议
+        // 12-12 (QT, precision round): Each existing forecast group draws a cocoa edge and a cream centre in the same mesh. 建议
         readonly GaleBrush[] guide = new GaleBrush[6];
-        readonly List<(List<GV> path, int budget, float total)> guidePaths = new List<(List<GV>, int, float)>(3);
-        bool poseLocked;
         // Billboard-plane centres and full sizes, in units of the rules body's radius.
         static readonly (float x, float y, float width, float height)[] FogPuffs = {
             (0f, 0f, 3.4f, 2.1f), (-1.4f, .24f, 3.2f, 1.92f), (1.32f, -.10f, 2.95f, 1.64f),
@@ -118,7 +122,9 @@ namespace Lingmu.World
         Material ribbonMat;
         class CalmUi { public Transform root; public Mesh fill; public Renderer renderer; public float shown; public int segments, drawn = -1; }
         // 12-12 (QR, review round 9): Keep the tested shooter anchor on the body and slide only its painted rings to the visible feet. 建议
+        // 12-12 (QT, precision round): Keep the tested ring on the holder and tint the existing inner band, without another draw.
         Transform aimRoot, shooterRing, shooterPaint, landing;
+        Renderer warmBand;
         // 12-12 (QR, review round 9): Cache mark type, avoiding Unity name string copies on every pulse. 建议
         readonly List<Renderer> activeMarks = new List<Renderer>(8);
         readonly List<Renderer> heartMarks = new List<Renderer>(3);
@@ -207,7 +213,7 @@ namespace Lingmu.World
             grass.quietOpenTurf = true; grass.flowersPerTile = grass.tuftsPerTile = 0; grass.lawnPerTile = 20; grass.tickContrast = .38f;
             var ink = GaleBrush.Ink(arenaOwned);
             garden = new GaleGarden(transform, g.field.radius, ink, arenaOwned, g.team.Count + g.foes.Count);
-            // 12-12 (QT, precision round): The cream feather replaces the old triangle in the shared arena sheet. 建议
+            // 12-12 (QT, precision round): Reference the existing round dot cell, with two quads per point. 建议
             fx = new GaleFx(transform, seed, ink, arenaOwned);
             for (int i = 0; i < guide.Length; i++)
                 guide[i] = new GaleBrush(transform, "dot", ink, arenaOwned, MaxDots * 2 / guide.Length, 1);
@@ -216,6 +222,9 @@ namespace Lingmu.World
             fieldRadius = g.field.radius;
             garden.Plant(terrain, seed, g.Boss, keepClear);
             BuildWindRibbon(fieldRadius, keepClear);
+            // 12-12 (QT, precision round): The verge is outside the playable disc. Only the lighthouse needs clearance inside it. 建议
+            int fixedCount = g.Boss ? 1 : 0;
+            keepClear.RemoveRange(fixedCount, keepClear.Count - fixedCount);
 
             // Distant floating mini-islets & visible cloud banks around the horizon so the arena reads as high above the cloud sea
             var isletSpots = new[]
@@ -254,7 +263,9 @@ namespace Lingmu.World
             cloudFloor = GaleCloudFloor.Build(transform);
 
             // 12-12 (QR, review round 9): All playable stones keep the island's own moss texture, UVs and silhouette. Soften normal detail only. 建议
+            // 12-12 (QT, precision round): Reuse a vertex list while fitting the seeded stone clusters at build time.
             Material moss = null;
+            var stoneVertices = new List<Vector3>();
             for (int i = 0; i < g.field.rocks.Count; i++)
             {
                 var rk = g.field.rocks[i];
@@ -266,9 +277,21 @@ namespace Lingmu.World
                 var lowered = rock.transform.localScale;
                 lowered.y *= Mathf.Lerp(.95f, .70f, Mathf.InverseLerp(.42f, .72f, rk.r));
                 rock.transform.localScale = lowered;
-                // 12-12 (QQ, Antigravity round 8 #8): 从成品石块取占地，横移也避开主石旁的小石头。
+                // 12-12 (QT, precision round): Keep the rule centre. Pull each satellite in and fit its actual radial support before seating its shade. 建议
+                keepClear.Add((new Vector3(rk.p.x, 0, rk.p.y), rk.r));
                 foreach (var piece in rock.GetComponentsInChildren<MeshRenderer>())
                 {
+                    var part = piece.transform;
+                    part.localPosition = Vector3.ClampMagnitude(part.localPosition, .72f * rk.r);
+                    part.GetComponent<MeshFilter>().sharedMesh.GetVertices(stoneVertices);
+                    float span = 0;
+                    foreach (var vertex in stoneVertices)
+                    {
+                        var delta = part.TransformVector(vertex);
+                        span = Mathf.Max(span, delta.x * delta.x + delta.z * delta.z);
+                    }
+                    float room = .96f * rk.r - part.localPosition.magnitude;
+                    if (span > room * room) part.localScale *= room / Mathf.Sqrt(span);
                     // 12-12 (QR, review round 9): One shared arena copy avoids changing StoneKit materials on the host island. 建议
                     if (piece.sharedMaterial && piece.sharedMaterial.HasProperty("_BumpScale"))
                     {
@@ -280,12 +303,8 @@ namespace Lingmu.World
                         }
                         piece.sharedMaterial = moss;
                     }
-                    var bounds = piece.bounds;
-                    var at = transform.InverseTransformPoint(bounds.center);
-                    at.y = 0;
-                    keepClear.Add((at, new Vector2(bounds.extents.x, bounds.extents.z).magnitude));
-                    // 12-12 (QS, review round 10): Ground each piece at turf height. The generic shadow used the buried mesh bottom. 建议
-                    garden.SeatStone(bounds, piece.transform == rock.transform.GetChild(0), i);
+                    // 12-12 (QT, precision round): Keep the painted pebbles inside the same circle as their parent.
+                    garden.SeatStone(piece.bounds, part == rock.transform.GetChild(0), i, W(rk.p), rk.r);
                 }
                 rockViews.Add((rock.transform, rock.transform.localScale));
             }
@@ -467,13 +486,9 @@ namespace Lingmu.World
         public void LaunchFx(PetView v, GV dir)
         {
             if (v == null || !v.holder) return;
-            // 12-12 (QR, review round 9): Release from compressed to long on the launch frame itself. 建议
-            Face(v, dir, true);
-            var cam = Camera.main;
-            var right = cam ? Vector3.ProjectOnPlane(cam.transform.right, Vector3.up).normalized : transform.right;
-            v.jelly.localPosition = SideOffset(v, right) + Vector3.up * v.hop;
-            v.pull = 0; v.stretch = .22f;
-            Wobble(v, 0);
+            // 12-12 (QT, precision round): The drag or charge already compressed the spring. Release it on the recorded launch without a second wait.
+            v.pull = 0; v.charging = false;
+            Face(v, dir);
             fx.Launch(v, Dir(dir));
         }
 
@@ -580,23 +595,30 @@ namespace Lingmu.World
         void Update()
         {
             var cam = Camera.main;
-            fx.Advance(cam);
+            // 12-12 (QT, precision round): Resolve the battle camera before the visible contact and head projections.
+            fx.Advance(cam, pets);
             float dt = Mathf.Min(Time.deltaTime, .05f);
-            bool frozen = fx.Frozen;
+            // 12-12 (QT, precision round): Thaw only the struck pair. A relay can move its logical holder during the hold. Ease the visible gap away. 建议
             pets.RemoveAll(p => p == null || !p.holder);
-            // 12-12 (QR, review round 9): Two exponential time constants release 86% of the setback during the ease 建议
             float release = Mathf.Exp(-2f * dt / GapEase);
             foreach (var p in pets)
             {
-                // 12-12 (QR, review round 9): A contact locks the model and spring, never the simulation or HUD. 建议
-                if (frozen) continue;
-                if (poseLocked && p.anim && p.anim.speed == 0) p.anim.speed = p.priorSpeed;
+                if (!p.jelly || !p.holder.gameObject.activeInHierarchy) continue;
+                if (p.locked)
+                {
+                    if (Time.unscaledTime < p.holdUntil) continue;
+                    p.locked = false;
+                    if (p.anim) p.anim.speed = p.playback;
+                    p.setback = Vector3.ProjectOnPlane(p.frozenAt - p.holder.position, Vector3.up);
+                    p.jelly.localRotation = Quaternion.Inverse(p.holder.rotation) * p.frozenFacing;
+                }
                 if (p.reaction > 0) Settle(p);
-                if (p.jelly) Wobble(p, dt);
+                Stride(p, dt);
+                Wobble(p, dt);
+                // 12-12 (QT, precision round): Add the last few centimetres of breathing room as the runner comes to rest. 建议
+                p.clearance = Mathf.MoveTowards(p.clearance, p.gait <= Gale.StopSpeed ? .0175f : 0, .0175f * dt / GapEase);
                 p.setback *= release;
             }
-            // 12-12 (QR, review round 9): Keep the sky moving during a bonk. The next sample only repaints models and trails. 建议
-            if (!frozen) poseLocked = false;
             PlacePets(cam);
             float t = Time.time;
             for (int i = 0; i < rockViews.Count; i++)
@@ -614,7 +636,9 @@ namespace Lingmu.World
                 rockSquish[i] = Mathf.Clamp(rockSquish[i], -.35f, .35f);
                 if (Mathf.Abs(rockSquish[i]) < 1e-4f && Mathf.Abs(rockVel[i]) < 1e-3f) rockSquish[i] = rockVel[i] = 0;
                 float q = rockSquish[i];
-                rockViews[i].t.localScale = Vector3.Scale(rockViews[i].scale, new Vector3(1 + q * .5f, 1 - q, 1 + q * .5f));
+                // 12-12 (QT, precision round): Limit lateral bulge so the fitted 96% envelope stays inside the rule circle at peak rebound. 建议
+                float width = 1 + Mathf.Min(.04f, q * .5f);
+                rockViews[i].t.localScale = Vector3.Scale(rockViews[i].scale, new Vector3(width, 1 - q, width));
             }
             UpdateFog(cam, t);
             if (!cam) return;
@@ -627,11 +651,12 @@ namespace Lingmu.World
                 p.x = Mathf.Repeat(p.x + 18, 36) - 18; p.z = Mathf.Repeat(p.z + 18, 36) - 18;
                 cloud.localPosition = p; cloud.rotation = cam.transform.rotation;
             }
-            // 12-12 (QS, review round 10): The cloth now starts with the first camera pose. Pulse the predictive hearts on the update clock. 建议
+            // 12-12 (QT, precision round): Keep the static dots cached and follow each visible head as it leans or steps away. 建议
+            if (activeMarks.Count > 0)
+                foreach (var pet in pets)
+                    if (pet.aimMark && pet.aimMark.gameObject.activeSelf) pet.aimMark.transform.position = pet.Head + Vector3.up * .31f;
             float breathe = .66f * (1 + .09f * Mathf.Sin(t * 6.3f));
             foreach (var mark in heartMarks) if (mark) mark.transform.localScale = Vector3.one * breathe;
-            // 12-12 (QT, precision round): Keep the feathers moving during a held drag without asking for another prediction. 建议
-            if (guidePaths.Count != 0) FlowGuide(false);
         }
 
         // ---- pets ----
@@ -649,13 +674,17 @@ namespace Lingmu.World
             if (winged) v.height = ModelLibrary.Bounds(model.gameObject).size.y;
             var jelly = new GameObject("jelly").transform; jelly.SetParent(holder, false);
             // 12-12 (QR, review round 9): Replace the model's LateUpdate blob with a pooled ground wash that stays on the turf through jumps. 建议
+            // 12-12 (QT, precision round): The arena supplies its own level ground and shadow. The exploration ground probe runs after capture.
             if (model.TryGetComponent<ContactShadow>(out var blob)) blob.Remove();
+            if (model.TryGetComponent<GroundContact>(out var ground)) ground.enabled = false;
             model.SetParent(jelly, true);
             // 12-12 (QT, precision round): Resolve the authored skin and probes before adding any split-mesh overlay.
             v.model = model; v.jelly = jelly;
             v.skin = model.GetComponentInChildren<SkinnedMeshRenderer>();
             v.anim = model.GetComponentInChildren<Animator>();
+            // 12-12 (QT, precision round): Measure the fitted rest mesh once before animation, LOD overlays or the first recoil.
             v.modelScale = model.localScale;
+            if (v.skin && v.skin.sharedMesh && !boss) MeasurePet(v);
             pets.Add(v);
             if (boss)
             {
@@ -714,11 +743,47 @@ namespace Lingmu.World
             return v;
         }
 
+        // 12-12 (QT, precision round): Cache the widest body point and low supporting vertices around the feet. No per-frame skin baking. 建议
+        static void MeasurePet(PetView pet)
+        {
+            var baked = new Mesh();
+            // 12-12 (QT, precision round): Match ModelLibrary.Lowest's scaled bake including rigs with a rotated importer root.
+            pet.skin.BakeMesh(baked, true);
+            var rig = pet.skin.transform;
+            var toFeet = pet.jelly.worldToLocalMatrix * Matrix4x4.TRS(rig.position, rig.rotation, Vector3.one);
+            var verts = baked.vertices;
+            Destroy(baked);
+            // 12-12 (QT, precision round): The lowest level vertex can be different from all eight leaning toe tips. 建议
+            float widest = 0, low = float.MaxValue;
+            for (int i = 0; i < verts.Length; i++)
+            {
+                var v = verts[i] = toFeet.MultiplyPoint3x4(verts[i]);
+                if (v.y < low) { low = v.y; pet.soles[0] = v; }
+                widest = Mathf.Max(widest, v.x * v.x + v.z * v.z);
+            }
+            pet.coat = Mathf.Sqrt(widest);
+            // 12-12 (QT, precision round): Fit the tilt supports once, in the same local coordinates as the upright paw. 建议
+            for (int i = 1; i < pet.soles.Length; i++)
+            {
+                float a = i * (2 * Mathf.PI / (pet.soles.Length - 1));
+                var downhill = new Vector3(.25f * Mathf.Cos(a), -1, .25f * Mathf.Sin(a));
+                float best = float.NegativeInfinity;
+                foreach (var v in verts)
+                {
+                    float score = Vector3.Dot(v, downhill);
+                    if (score <= best) continue;
+                    best = score;
+                    pet.soles[i] = v;
+                }
+            }
+        }
+
         public static void Face(PetView v, GV dir, bool snap = false)
         {
+            // 12-12 (QT, precision round): Only the initial placement snaps. Remember turns during hit-stop without rotating a held skeleton. 建议
             if (dir.Len2 < 1e-4f) return;
-            var want = Quaternion.Euler(0, Mathf.Atan2(dir.x, dir.y) * Mathf.Rad2Deg, 0);
-            v.holder.localRotation = snap ? want : Quaternion.Slerp(v.holder.localRotation, want, 1 - Mathf.Exp(-14 * Time.deltaTime));
+            v.facing = Quaternion.Euler(0, Mathf.Atan2(dir.x, dir.y) * Mathf.Rad2Deg, 0);
+            if (snap && !v.foe && !v.locked) v.holder.localRotation = v.facing;
         }
 
         // move a pet to a field position this frame: faces where it goes, runs with its feet keeping pace, stretches a little
@@ -726,21 +791,32 @@ namespace Lingmu.World
         {
             v.holder.position = W(p);
             if (speed > .2f) Face(v, dir);
-            // 12-12 (QR, review round 9): A new movement must not advance a held skeletal pose. 建议
-            if (v.speedParam && v.reaction <= 0 && !poseLocked)
-            {
-                // 12-12 (QS, review round 10): Match the visible leg length without moving the holder. 建议
-                var (param, rate) = PetClips.Stride(v.species, Mathf.Min(speed, 6f), v.DisplayHeight);
-                v.anim.SetFloat("Speed", param); v.anim.speed = rate;
-            }
-            v.stretch = Mathf.Clamp01(speed / 12f) * .16f;
-            v.lean = Mathf.Clamp01(speed / 8f) * 7f;   // 建议: leans into a fast slide, degrees
+            // 12-12 (QT, precision round): Cache the motion target even during contact. Ease the gait and spine once per Update.
+            v.gait = speed;
         }
 
         public static void Rest(PetView v)
         {
-            if (v.speedParam) { v.anim.SetFloat("Speed", 0); v.anim.speed = 1; }
-            v.stretch = 0; v.lean = 0;   // the jelly keeps ringing until it settles by itself
+            // 12-12 (QT, precision round): Cancel the stride without unlocking the skeleton or overwriting an active emote.
+            v.gait = 0;
+        }
+
+        // 12-12 (QT, precision round): Ease into travel and recover over a few frames without breaking the Move blend tree. 建议
+        static void Stride(PetView v, float dt)
+        {
+            // 12-12 (QT, precision round): Replay and input can request a turn twice in one frame. Apply it only once before seating the paws. 建议
+            if (v.holder.localRotation != v.facing)
+                v.holder.localRotation = Quaternion.Slerp(v.holder.localRotation, v.facing, 1 - Mathf.Exp(-14 * dt));
+            v.drive = Mathf.MoveTowards(v.drive, v.gait, dt * 96);
+            if (v.speedParam && v.reaction <= 0)
+            {
+                var (param, rate) = PetClips.Stride(v.species, Mathf.Min(v.drive, 6f), v.DisplayHeight);
+                float value = Mathf.MoveTowards(v.anim.GetFloat(PetClips.SpeedId), param, dt * 18);
+                v.anim.SetFloat(PetClips.SpeedId, value);
+                v.playback = v.anim.speed = rate;
+            }
+            v.stretch = Mathf.MoveTowards(v.stretch, Mathf.Clamp01(v.drive / 12f) * .16f, dt * 1.9f);
+            v.lean = Mathf.MoveTowards(v.lean, Mathf.Clamp01(v.drive / 8f) * 7f, dt * 90);
         }
 
         // ---- QB-3 / QB-4: the soft body ----
@@ -787,18 +863,21 @@ namespace Lingmu.World
             var j = v.squish; float st = v.stretch;
             // a squeeze along one axis bulges the other two by half as much, so the body keeps its volume
             var scale = new Vector3(1 - j.x + .5f * (j.y + j.z) - st * .45f, 1 - j.y + .5f * (j.x + j.z) - st * .3f, 1 - j.z + .5f * (j.x + j.y) + st);
-            // 12-12 (QR, review round 9): Pull into a broad low crouch, keeping the jelly pivot on the turf. 建议
-            scale = Vector3.Scale(scale, new Vector3(1 + .16f * v.pull, 1 - .19f * v.pull, 1 - .10f * v.pull));
+            // 12-12 (QT, precision round): Wind up during real input or the wild charge, and unfold into the moving stride. 建议
+            v.windUp = Mathf.MoveTowards(v.windUp, v.charging ? 1 : 0, dt / (v.charging ? .15f : .09f));
+            v.crouch = Mathf.SmoothStep(0, 1, v.windUp);
+            scale = Vector3.Scale(scale, new Vector3(1 + .16f * v.crouch, 1 - .19f * v.crouch, 1 - .10f * v.crouch));
             // 12-12 (QT, precision round): The short contact pulse always works from the current unpulsed scale. 建议
             v.springScale = v.jelly.localScale = Vector3.Max(scale, Vector3.one * .55f);
 
             if (v.hop > 0 || v.hopVel > 0)
             {
-                v.hopVel -= HopGravity * dt; v.hop += v.hopVel * dt;
+                // 12-12 (QT, precision round): Integrate the ballistic arc to its actual apex and clamp only on touchdown. 建议
+                v.hop += (v.hopVel - HopGravity * dt * .5f) * dt; v.hopVel -= HopGravity * dt;
                 if (v.hop <= 0) { if (v.hopVel < -.6f) v.squishVel.y += -v.hopVel * .55f; v.hop = 0; v.hopVel = 0; }   // lands with a squish
             }
-            // 12-12 (QR, review round 9): Let the soft pose lean away from the shot before the spring releases. 建议
-            float yaw = 0, roll = 0, pitch = v.lean - 11f * v.pull;
+            // 12-12 (QT, precision round): Align the lean with the same eased compression as the paws. 建议
+            float yaw = 0, roll = 0, pitch = v.lean - 11f * v.crouch;
             v.twirlCool -= dt;
             if (v.twirl > 0)
             {
@@ -826,39 +905,35 @@ namespace Lingmu.World
                 fx.ContactPose(pet);
                 if (pet.struckBy != null) moving = true;
             }
-            if (poseLocked && fx.Frozen)
-            {
-                foreach (var p in pets)
-                    if (p.jelly && p.holder.gameObject.activeInHierarchy)
-                    {
-                        p.jelly.SetPositionAndRotation(p.frozenAt, p.frozenFacing);
-                        if (p.anim) p.anim.speed = 0;
-                    }
-                // 12-12 (QS, review round 10): The replay holder can move under a pinned pose. Keep the shadow and rings at the pinned feet.
-                if (cam) DrawPose(cam);
-                return;
-            }
+            // 12-12 (QT, precision round): Resting pets only need ground distances. Moving silhouettes also get a screen-space gap.
             var right = cam ? Vector3.ProjectOnPlane(cam.transform.right, Vector3.up).normalized : transform.right;
-            // 12-12 (QR, review round 9): Idle, aiming and entrance poses need no ellipse projections or pair checks.
             // 12-12 (QT, precision round): Still project stationary targets while their hit pulse is active.
             foreach (var p in pets) if (p.stretch > 0 && p.holder.gameObject.activeInHierarchy) { moving = true; break; }
             float pixels = cam && moving ? cam.pixelHeight * .5f * cam.projectionMatrix.m11 : 0;
             foreach (var p in pets)
             {
                 p.screen.z = 0;
+                // 12-12 (QT, precision round): Inactive party slots must not block a pet still in play.
+                p.radius = 0;
                 if (!p.jelly || !p.holder.gameObject.activeInHierarchy) continue;
-                p.jelly.localPosition = SideOffset(p, right) + Vector3.up * p.hop;
-                // 12-12 (QR, review round 9): A friendship hop approaches by up to 32 cm, clipped to rocks and rim and back to zero on landing. 建议
-                if (p.greet != Vector3.zero)
+                // 12-12 (QT, precision round): Tilt around the lowest paw, keeping the authored hop and the replay holder's elevation independent.
+                if (p.locked) p.jelly.SetPositionAndRotation(p.frozenAt, p.frozenFacing);
+                else
                 {
+                    // 12-12 (QT, precision round): Correct either sign of foot drift with one transform read for every support on the body.
+                    var pose = p.jelly.localToWorldMatrix;
+                    float lift = float.NegativeInfinity;
+                    foreach (var sole in p.soles) lift = Mathf.Max(lift, -pose.MultiplyVector(sole).y);
+                    p.planted = p.holder.position + Vector3.up * (lift + p.hop * p.holder.localScale.y);
+                    // 12-12 (QT, precision round): Let the friendship step return with the last centimetres of the hop. 建议
                     if (p.hop <= 0 && p.hopVel <= 0) p.greet = Vector3.zero;
-                    else p.jelly.position += ClearStep(p, p.greet * Mathf.Min(.32f, p.hop * .92f));
+                    p.planted += p.greet * Mathf.Min(.32f, p.hop * .92f);
+                    p.jelly.position = p.planted + p.setback;
                 }
-                if (p.setback != Vector3.zero)
-                {
-                    p.setback = ClearStep(p, p.setback);
-                    p.jelly.position += p.setback;
-                }
+                // 12-12 (QT, precision round): Keep even a shrinking farewell on the safe side of the posts until it disappears.
+                var scale = p.jelly.localScale;
+                p.radius = (Mathf.Max(p.Footprint, p.coat * Mathf.Max(scale.x, scale.z)) + p.clearance) * p.holder.localScale.x;
+                if (p.radius > 0 && !p.locked) Constrain(p);
                 if (!cam || !moving) { p.lastPos = p.holder.position; continue; }
                 ProjectPet(p, cam, pixels);
                 var step = p.holder.position - p.lastPos;
@@ -866,22 +941,37 @@ namespace Lingmu.World
                 p.lastPos = p.holder.position;
             }
             if (!cam) return;
-            // 12-12 (QR, review round 9): A second pass accounts for changed perspective and adjacent partners. Only the first anticipates motion 建议
+            // 12-12 (QT, precision round): Retain the projected contact gap, then settle real footprints even on an idle frame. 建议
             for (int pass = 0; moving && pass < 2; pass++)
                 for (int i = 0; i < pets.Count; i++)
                     for (int j = i + 1; j < pets.Count; j++)
                         Separate(pets[i], pets[j], cam, pass == 0);
-            // 12-12 (QT, precision round): The pooled contact reads these separated silhouettes in DrawPose.
-            if (fx.Frozen)
-            {
-                poseLocked = true;
+            // 12-12 (QT, precision round): Reserve stationary contacts first. Share a nudge, then fit each pose against all earlier ones together. 建议
+            for (int i = 0; i < pets.Count; i++)
+                for (int j = i + 1; j < pets.Count; j++) Part(pets[i], pets[j], right);
+            int count = keepClear.Count;
+            for (int pass = 0; pass < 2; pass++)
                 foreach (var p in pets)
                 {
-                    p.frozenAt = p.jelly.position; p.frozenFacing = p.jelly.rotation;
-                    if (p.anim) { p.priorSpeed = p.anim.speed; p.anim.speed = 0; }
+                    bool fixedPose = p.locked || p.boss;
+                    if (p.radius <= 0 || fixedPose != (pass == 0)) continue;
+                    if (!fixedPose) Constrain(p);
+                    var at = transform.InverseTransformPoint(p.jelly.position);
+                    at.y = 0;
+                    keepClear.Add((at, p.radius));
                 }
+            keepClear.RemoveRange(count, keepClear.Count - count);
+            // 12-12 (QT, precision round): Freeze only after the visible roots have separated. Reproject the contact for the pooled stamps.
+            foreach (var p in pets)
+            {
+                if (!p.jelly || !p.holder.gameObject.activeInHierarchy || p.locked) continue;
+                p.setback = Vector3.ProjectOnPlane(p.jelly.position - p.planted, Vector3.up);
+                if (moving) ProjectPet(p, cam, pixels);
+                if (Time.unscaledTime >= p.holdUntil) continue;
+                p.frozenAt = p.jelly.position; p.frozenFacing = p.jelly.rotation;
+                p.locked = true;
+                if (p.anim) p.anim.speed = 0;
             }
-            // 12-12 (QS, review round 10): Use the final separated positions on both Update and coroutine repaints.
             DrawPose(cam);
         }
 
@@ -938,7 +1028,8 @@ namespace Lingmu.World
         // 12-12 (QR, review round 9): Prefer the actual hitter during hit-stop, then the launching pet or faster sliding partner.
         void Separate(PetView a, PetView b, Camera cam, bool anticipate)
         {
-            if (a.screen.z <= 0 || b.screen.z <= 0) return;
+            // 12-12 (QT, precision round): Leave the held pose alone until its own thaw.
+            if (a.screen.z <= 0 || b.screen.z <= 0 || a.locked || b.locked || a.radius <= 0 || b.radius <= 0) return;
             // 12-12 (QT, precision round): Apply the existing gap to each real striking pair independently.
             bool hit = a.struckBy == b || b.struckBy == a;
             if (!hit && a.stretch == 0 && b.stretch == 0) return;
@@ -966,63 +1057,86 @@ namespace Lingmu.World
             var ray = cam.ScreenPointToRay(mover.screen + (Vector3)axis * (mover == a ? push : -push));
             if (ray.direction.y >= 0) return;
             var desired = ray.GetPoint((mover.centre.y - ray.origin.y) / ray.direction.y);
-            var step = ClearStep(mover, desired - mover.centre);
-            mover.setback += step;
-            mover.jelly.position += step;
-            mover.centre += step;
+            // 12-12 (QT, precision round): Bound the perspective correction to avoid an exaggerated slide along the camera axis. 建议
+            var old = mover.jelly.position;
+            mover.jelly.position += Vector3.ClampMagnitude(Vector3.ProjectOnPlane(desired - mover.centre, Vector3.up), .24f);
+            Constrain(mover);
+            mover.centre += mover.jelly.position - old;
             float depth = mover.screen.z;
             mover.screen = cam.WorldToScreenPoint(mover.centre);
             if (!cam.orthographic && mover.screen.z > 0) mover.axes *= depth / mover.screen.z;
         }
 
-        // 12-12 (QR, review round 9): Clip the visual step to the rim and the near edge of each rock, allowing a pet to move away.
-        Vector3 ClearStep(PetView p, Vector3 step)
+        // 12-12 (QT, precision round): Outside a single obstacle the nearest free point lies on its normal. In a pinch check circle intersections too. 建议
+        void Constrain(PetView p)
         {
-            step.y = 0;
-            float length = step.magnitude;
-            if (step == Vector3.zero) return Vector3.zero;
-            var dir = transform.InverseTransformDirection(step / length);
-            var feet = transform.InverseTransformPoint(p.jelly.position); feet.y = 0;
-            // 12-12 (QS, review round 10): Clip only the art with the visible paw radius. No change to replay or collision geometry.
-            float radius = p.Footprint;
-            float rim = fieldRadius - radius, along = Vector3.Dot(feet, dir);
-            float limit = Mathf.Sqrt(along * along + Mathf.Max(0, rim * rim - feet.sqrMagnitude)) - along;
-            foreach (var (at, reach) in keepClear)
+            var wanted = transform.InverseTransformPoint(p.jelly.position);
+            float y = wanted.y, rim = fieldRadius - p.radius;
+            wanted.y = 0;
+            var best = Vector3.ClampMagnitude(wanted, rim);
+            bool Fits(Vector3 at)
             {
-                var to = at - feet;
-                float forward = Vector3.Dot(to, dir);
-                if (forward <= 0) continue;
-                float chord = (reach + radius) * (reach + radius) - (to.sqrMagnitude - forward * forward);
-                if (chord > 0) limit = Mathf.Min(limit, forward - Mathf.Sqrt(chord));
+                if (at.sqrMagnitude > rim * rim + .00001f) return false;
+                foreach (var item in keepClear)
+                {
+                    float gap = item.reach + p.radius;
+                    if ((at - item.at).sqrMagnitude < gap * gap - .00001f) return false;
+                }
+                return true;
             }
-            return step * Mathf.Clamp01(limit / length);
+            // 12-12 (QT, precision round): A clear pose needs no transform write. Most blocked poses touch just one rock or one neighbour. 建议
+            if (Fits(best))
+            {
+                if (best == wanted) return;
+            }
+            else
+            {
+                float distance = float.MaxValue;
+                void TryPoint(Vector3 point)
+                {
+                    float cost = (point - wanted).sqrMagnitude;
+                    if (cost >= distance || !Fits(point)) return;
+                    best = point; distance = cost;
+                }
+                // 12-12 (QT, precision round): Treat the rim as the first circle. Check both sides to avoid pushing back into the previous stone. 建议
+                for (int i = 0; i < keepClear.Count; i++)
+                {
+                    var (a, size) = keepClear[i];
+                    float r = size + p.radius;
+                    var d = wanted - a;
+                    var edge = a + (d.sqrMagnitude > .000001f ? d.normalized : Vector3.right) * r;
+                    // 12-12 (QT, precision round): A valid nearest point on a violated circle is already the global minimum.
+                    if (d.sqrMagnitude < r * r && Fits(edge)) { best = edge; break; }
+                    for (int j = -1; j < i; j++)
+                    {
+                        var delta = (j < 0 ? Vector3.zero : keepClear[j].at) - a;
+                        float s = j < 0 ? rim : keepClear[j].reach + p.radius;
+                        float len = delta.magnitude;
+                        if (len < .0001f || len > r + s || len < Mathf.Abs(r - s)) continue;
+                        var axis = delta / len;
+                        float x = (r * r + len * len - s * s) / (2 * len);
+                        var side = Vector3.Cross(Vector3.up, axis) * Mathf.Sqrt(Mathf.Max(0, r * r - x * x));
+                        TryPoint(a + axis * x + side);
+                        TryPoint(a + axis * x - side);
+                    }
+                }
+            }
+            best.y = y;
+            p.jelly.position = transform.TransformPoint(best);
         }
 
-        // 12-12 (QQ, Antigravity round 8 #8): 按镜头方向投影模型宽度，双方各挪四分之一身宽 建议
-        Vector3 SideOffset(PetView pet, Vector3 screenRight)
+        // 12-12 (QT, precision round): Split the distance between free bodies. Never displace the guardian or a frozen pose. 建议
+        static void Part(PetView a, PetView b, Vector3 right)
         {
-            // 12-12 (QS, review round 10): Use the same fallback for side clearance as for projected separation.
-            float radius = pet.Footprint;
-            float halfWidth = radius;
-            if (pet.skin)
-            {
-                var axis = pet.skin.localToWorldMatrix.transpose.MultiplyVector(screenRight);
-                var extents = pet.skin.localBounds.extents;
-                halfWidth = Mathf.Abs(axis.x) * extents.x + Mathf.Abs(axis.y) * extents.y + Mathf.Abs(axis.z) * extents.z;
-                var footprint = pet.skin.bounds.extents;
-                radius = Mathf.Max(radius, new Vector2(footprint.x, footprint.z).magnitude);
-            }
-            var side = pet.foe ? screenRight : -screenRight;
-            var localSide = transform.InverseTransformDirection(side);
-            var feet = pet.holder.localPosition; feet.y = 0;
-            float shift = halfWidth * .5f, rim = Mathf.Max(0, fieldRadius - radius);
-            if ((feet + localSide * shift).sqrMagnitude > rim * rim) shift = Mathf.Min(shift, rim - feet.magnitude);
-            foreach (var (at, reach) in keepClear)
-            {
-                var toProp = at - feet;
-                if (Vector3.Dot(localSide, toProp) > 0) shift = Mathf.Min(shift, toProp.magnitude - reach - radius);
-            }
-            return pet.holder.InverseTransformDirection(side) * Mathf.Max(0, shift);
+            if (a.radius <= 0 || b.radius <= 0) return;
+            var d = a.jelly.position - b.jelly.position; d.y = 0;
+            float clear = a.radius + b.radius;
+            if (d.sqrMagnitude >= clear * clear) return;
+            bool fixedA = a.locked || a.boss, fixedB = b.locked || b.boss;
+            float length = d.magnitude;
+            var step = (length > .0001f ? d / length : right) * ((clear - length) * (fixedA || fixedB ? 1 : .5f));
+            if (!fixedA) a.jelly.position += step;
+            if (!fixedB) b.jelly.position -= step;
         }
 
         // rocks give a little too when a pet bounces off them
@@ -1036,17 +1150,32 @@ namespace Lingmu.World
 
         public static void Act(PetView v, string act)
         {
-            v.pose++;
-            if (v.boss) PetClips.Guardian(v.anim, act switch { "hit" => "hurt", "attack" => "fog_cast", _ => act });
-            else if (v.anim) PetClips.Play(v.anim, act, .12f);
+            // 12-12 (QT, precision round): A simultaneous circle request must not skip the surprised beat or an incoming biscuit. 建议
+            if (act == "happy" && v.foe)
+            {
+                if (v.snackFriend != null || (v.reaction > 0 && (v.revealedCalm >= Gale.CalmMax || v.cheerUntil > 0))) return;
+                // 12-12 (QT, precision round): The circle can open during a happy take. Avoid restarting the same smile mid-blend. 建议
+                var joy = PetClips.State(v.anim, act);
+                if (joy != null)
+                {
+                    var pose = v.anim.IsInTransition(0) ? v.anim.GetNextAnimatorStateInfo(0) : v.anim.GetCurrentAnimatorStateInfo(0);
+                    if (pose.shortNameHash == Animator.StringToHash(joy) && pose.normalizedTime < 1) return;
+                }
+            }
+            v.pose++; v.reaction = 0; v.playback = 1;
+            v.charging = act == "attack" && !v.boss;
+            if (v.boss) PetClips.Guardian(v.anim, act switch { "hit" => "hurt", "attack" => "fog_cast", _ => act }, fade: .12f, held: v.locked);
+            else if (v.anim) PetClips.Play(v.anim, act, .12f, v.locked);
         }
 
-        // 12-12 (QR, review round 9): Keep the old hit, nibble and settle intervals on the pet, with no new coroutine per contact. 建议
+        // 12-12 (QT, precision round): Let the happy take start on the actual full-calm hit, even if the final circle comes much later.
         public void Soothe(PetView pet, float speed)
         {
             Act(pet, "hit");
-            pet.reactionPose = pet.pose; pet.reactionSpeed = pet.boss ? 1 : speed;
-            pet.reaction = pet.boss ? .5f : .66f;
+            // 12-12 (QT, precision round): Shorten the ordinary nibble. Keep the last emotional beat readable at either replay speed. 建议
+            pet.reactionPose = pet.pose;
+            pet.reactionSpeed = pet.boss || pet.revealedCalm >= Gale.CalmMax ? 1 : speed;
+            pet.reaction = .5f;
             // 12-12 (QT, precision round): Do not start a longer settling spring on top of the timed contact pulse. 建议
             if (!pet.boss && pet.struckBy == null) Sigh(pet, .12f);
         }
@@ -1055,17 +1184,34 @@ namespace Lingmu.World
         static void Settle(PetView pet)
         {
             if (pet.pose != pet.reactionPose) { pet.reaction = 0; return; }
+            // 12-12 (QT, precision round): Hold the first expression for 150 ms after thaw before opening into joy or relaxing. 建议
             float before = pet.reaction;
             pet.reaction -= Time.deltaTime * pet.reactionSpeed;
-            if (!pet.boss && before > .53f && pet.reaction <= .53f) PetClips.Play(pet.anim, "eat", .16f);
+            if (before > .35f && pet.reaction <= .35f)
+            {
+                if (pet.revealedCalm >= Gale.CalmMax)
+                {
+                    pet.reaction = 0;
+                    Act(pet, "happy");
+                    return;
+                }
+                if (!pet.boss) PetClips.Play(pet.anim, "eat", .12f);
+            }
             if (pet.reaction <= 0) BackToMove(pet);
         }
 
         public static void BackToMove(PetView v)
         {
+            // 12-12 (QT, precision round): Restore the gait through a short blend. Preserve the launch crouch until LaunchFx. 建议
             if (v.boss) { Act(v, "hover"); return; }
+            v.reaction = 0;
             if (v.anim && v.anim.runtimeAnimatorController && v.anim.HasState(0, Animator.StringToHash("Move")))
-            { v.anim.speed = 1; v.anim.CrossFadeInFixedTime("Move", .2f, 0); }
+            {
+                v.playback = 1; v.anim.speed = v.locked ? 0 : v.playback;
+                // 12-12 (QT, precision round): An automatic return may already have reached the locomotion blend tree. 建议
+                var pose = v.anim.IsInTransition(0) ? v.anim.GetNextAnimatorStateInfo(0) : v.anim.GetCurrentAnimatorStateInfo(0);
+                if (pose.shortNameHash != Animator.StringToHash("Move")) v.anim.CrossFadeInFixedTime("Move", .14f, 0);
+            }
         }
 
         // ---- shot preview ----
@@ -1078,8 +1224,10 @@ namespace Lingmu.World
 
             // 12-12 (QR, review round 9): Preserve the public marker transform. Both painted arcs can tighten toward the actual feet. 建议
             shooterRing = PropFx.Child(transform, "shooter ring", Vector3.zero);
-            shooterPaint = Stamp(shooterRing, "power ring", Solid, new Color(.62f, .38f, .20f), Vector3.one, Arc(0, 1, .66f, .84f)).transform;
-            Stamp(shooterPaint, "warm band", Solid, new Color(1, .81f, .44f), Vector3.one, Arc(0, 1, .69f, .81f)).transform.localPosition = Vector3.back * .006f;
+            // 12-12 (QT, precision round): Cache the inner band so live pressure changes only its existing property block. 建议
+            shooterPaint = Stamp(shooterRing, "power ring", Solid, new Color(.66f, .46f, .27f, .88f), Vector3.one, Arc(0, 1, .66f, .84f)).transform;
+            warmBand = Stamp(shooterPaint, "warm band", Solid, new Color(1, .87f, .58f), Vector3.one, Arc(0, 1, .69f, .81f));
+            warmBand.transform.localPosition = Vector3.back * .006f;
             shooterRing.gameObject.SetActive(false);
             landing = Stamp(aimRoot, "wind landing", Soft, new Color(1, .84f, .57f, .58f), Vector3.one * 1.08f).transform;
             landing.localRotation = Quaternion.Euler(90, 0, 0);
@@ -1098,56 +1246,47 @@ namespace Lingmu.World
             shooterRing.localRotation = Quaternion.Euler(90, 0, 0); shooterRing.gameObject.SetActive(true);
         }
 
-        // 12-12 (QT, precision round): Measure only when a forecast changes, retaining the actual path through every bank. 建议
-        void GuidePath(List<GV> path, int budget)
+        // 12-12 (QT, precision round): Use only this runner's recorded contact times. Breaking a fog wreath does not bounce the pet. 建议
+        void GuidePath(GaleShot shot, List<GV> path, int slot, int budget, ref int used)
         {
-            float total = 0;
-            for (int i = 1; i < path.Count; i++) total += (path[i] - path[i - 1]).Len;
-            guidePaths.Add((path, budget, total));
-        }
-
-        // 12-12 (QT, precision round): Advect soft heads at 1.2 m/s along arc length. Reuse the same six buffers without replaying the shot. 建议
-        void FlowGuide(bool markWind)
-        {
-            int used = 0;
-            for (int p = 0; p < guidePaths.Count; p++)
+            int bounce = path.Count, end = path.Count - 1;
+            foreach (var h in shot.hits)
             {
-                var (path, budget, total) = guidePaths[p];
-                bool partner = p > 0;
-                float first = partner ? .14f : .48f;
-                if (budget <= 0 || total <= first) continue;
-                int count = Mathf.Min(budget, Mathf.CeilToInt((total - first) / .61f));
-                float spacing = (total - first) / count;
-                float walked = 0, next = first + Mathf.Repeat(fx.Clock * 1.2f, spacing);
-                int limit = Mathf.Min(MaxDots, used + count);
-                // 12-12 (QT, precision round): A faint offset only on the ground leaves both sides of the painted feather open. 建议
-                var ink = partner ? new Color(.78f, 1, .94f) : new Color(1, .98f, .895f);
-                for (int i = 1; i < path.Count && used < limit; i++)
+                if (h.by != slot || h.kind == "fogbreak") continue;
+                int index = Mathf.RoundToInt(h.t / Gale.Dt);
+                if (bounce == path.Count) bounce = index;
+                else { end = Mathf.Min(end, index); break; }
+            }
+            // 12-12 (QT, precision round): Use arc length, independent of the 120 Hz simulation's speed. Show at most 1.2 m of the rebound. 建议
+            var cam = Camera.main;
+            if (!cam) return;
+            var right = cam.transform.right; var up = cam.transform.up;
+            float walked = 0, next = slot < 0 ? .55f : .38f;
+            int limit = Mathf.Min(MaxDots, used + budget);
+            for (int i = 1; i <= end && used < limit; i++)
+            {
+                bool after = i > bounce;
+                if (i == bounce + 1) { walked = 0; next = .40f; }
+                var step = path[i] - path[i - 1];
+                float length = step.Len;
+                if (length < .00001f) continue;
+                walked += length;
+                while (next <= walked && used < limit)
                 {
-                    var step = path[i] - path[i - 1];
-                    float length = step.Len;
-                    walked += length;
-                    if (length < .0001f || walked < next) continue;
-                    var dir = Dir(step);
-                    while (next <= walked && used < limit)
-                    {
-                        var at = path[i] - step * ((walked - next) / length);
-                        var point = W(at, .17f);
-                        if (markWind) fx.windGaps.Add(point);
-                        float fade = Mathf.Clamp01(Mathf.Min(next - first, total - next) * 3 / spacing);
-                        float taper = Mathf.Lerp(1, .81f, next / total);
-                        var along = dir * (Mathf.Min(.97f, spacing) * 1.46f * taper);
-                        var across = Vector3.Cross(dir, Vector3.up) * ((.26f + .16f * shooter.pull) * taper * (partner ? .87f : 1));
-                        var group = guide[used % guide.Length];
-                        group.Stamp(Brush.Feather, point - Vector3.up * .032f, along, across, new Color(.55f, .47f, .36f, .22f * fade));
-                        ink.a = fade;
-                        group.Stamp(Brush.Feather, point, along, across, ink);
-                        next += spacing;
-                        used++;
-                    }
+                    if (after && next > 1.2f) return;
+                    var point = W(path[i] - step * ((walked - next) / length), .17f);
+                    fx.windGaps.Add(point);
+                    // 12-12 (QT, precision round): Compensate the dot cell's padded edge. Screen-facing discs stay round on shallow cameras. 建议
+                    float fade = after ? Mathf.Lerp(.50f, .35f, (next - .40f) / .80f) : .93f;
+                    float diameter = (after ? .125f : .155f) / .78f;
+                    var group = guide[used++ % guide.Length];
+                    var fill = slot < 0 ? new Color(1, .98f, .89f, fade) : new Color(.86f, 1, .94f, fade);
+                    float edge = diameter + .045f;
+                    group.Stamp(Brush.Dot, point, right * edge, up * edge, new Color(.36f, .28f, .24f, .68f * fade));
+                    group.Stamp(Brush.Dot, point, right * diameter, up * diameter, fill);
+                    next += after ? .40f : .32f;
                 }
             }
-            foreach (var group in guide) group.Flush();
         }
 
         void Mark(ref Renderer mark, string shape, Vector3 at, Color ink)
@@ -1206,23 +1345,26 @@ namespace Lingmu.World
             // 12-12 (QR, review round 9): Update the charged silhouette and ring even for a scripted aim with no pointer down. 建议
             activeMarks.Clear(); heartMarks.Clear();
             SetShooter(team[g.b.me.active]);
+            // 12-12 (QT, precision round): Fit the actual outer radius despite the inherited pet scale. Mark the three pull tiers without a global colour change. 建议
             shooter.pull = Mathf.Clamp01(power);
-            shooterPaint.localScale = Vector3.one * (1 - .19f * shooter.pull);
+            shooter.charging = true;
+            float radius = Mathf.Lerp(.8f, 1.4f, shooter.pull);
+            shooterPaint.localScale = Vector3.one * (radius / (.84f * shooter.circleScale));
+            var tint = shooter.pull < .4f ? new Color(1, .97f, .86f) : shooter.pull < .75f ?
+                new Color(1, .88f, .57f) : new Color(1, .69f, .51f);
+            PropFx.Tint(warmBand, tint);
             // 12-12 (QT, precision round): Store the same input point and let only the pressure of the stroke vary.
             pullAnchor = pullWorld;
-            Wobble(shooter, 0);
             // 12-12 (QR, review round 9): Replace the previous wind mask on each drag. Include the pull band and the landing between the last dashes. 建议
             fx.windGaps.Clear();
             fx.windGaps.Add(pullWorld);
             fx.windGaps.Add(Vector3.Lerp(pullWorld, shooter.jelly.position, .33f));
             fx.windGaps.Add(Vector3.Lerp(pullWorld, shooter.jelly.position, .67f));
             fx.windGaps.Add(W(shot.end));
-            // 12-12 (QT, precision round): Replace every retained path on a new drag, including superseded relays.
-            guidePaths.Clear();
-            // Leave enough strokes for both relay paths, even on a long tailwind shot.
+            // 12-12 (QT, precision round): The fixed camera basis lets the guide stay resident until the next prediction. 建议
+            int used = 0;
             int reserve = shot.hits.Exists(h => h.kind == "mate") ? (team.Count - 1) * 8 : 0;
-            // 12-12 (QT, precision round): Keep the original guide budget per forecast.
-            GuidePath(shot.path, MaxDots - reserve);
+            GuidePath(shot, shot.path, -1, MaxDots - reserve, ref used);
             foreach (var h in shot.hits)
             {
                 if (h.kind == "body" && !g.foes[h.index].fled)
@@ -1244,8 +1386,8 @@ namespace Lingmu.World
                     if (h.kind == "mate" && (h.index == slot || h.by == slot)) { linked = true; break; }
                 if (!linked) continue;
                 var pet = team[slot];
-                // 12-12 (QT, precision round): Retain this partner's own path, including its stationary start. 建议
-                GuidePath(shot.partners[slot], 8);
+                // 12-12 (QT, precision round): Start a separate contact count for each relay receiver. 建议
+                GuidePath(shot, shot.partners[slot], slot, 8, ref used);
                 // 12-12 (QQ, Antigravity round 8 #8): 接力标记对齐队友的可见轮廓。
                 Mark(ref pet.aimMark, "link", pet.Head + Vector3.up * .31f, new Color(.72f, 1, .89f));
             }
@@ -1263,8 +1405,8 @@ namespace Lingmu.World
                     if ((point - orb.p).Len < Gale.PetR + Gale.OrbR) { picked = true; break; }
                 if (picked) Mark(ref orbMarks[i], "star", W(orb.p, 1.02f), PropFx.Gold);
             }
-            // 12-12 (QT, precision round): Draw immediately for screenshot coroutines, independently of the exact endpoint below.
-            FlowGuide(true);
+            // 12-12 (QT, precision round): Submit once per changed shot. Preserve the simulation's uncut end marker.
+            foreach (var group in guide) group.Flush();
             landing.localScale = Vector3.one * (1.08f + .33f * shooter.pull);
             landing.position = W(shot.end, .10f); landing.gameObject.SetActive(true);
             // 12-12 (QT, precision round): Include the pull in the first scripted preview.
@@ -1287,7 +1429,8 @@ namespace Lingmu.World
         public void ShowRail(List<GV> path)
         {
             if (path.Count < 2) { HideAim(); return; }
-            // 12-12 (QT, precision round): Measure arc length so slow and fast gestures have the same painted taper. 建议
+            // 12-12 (QT, precision round): A drawn rail gives the same anticipation window as a drag.
+            if (shooter != null) shooter.charging = true;
             float total = 0, walked = 0;
             for (int i = 1; i < path.Count; i++) total += (path[i] - path[i - 1]).Len;
             if (total <= 0) { HideAim(); return; }
@@ -1325,15 +1468,15 @@ namespace Lingmu.World
 
         public void HideAim()
         {
-            // 12-12 (QT, precision round): Release forecast references before clearing the groups so Update cannot revive an old guide.
-            guidePaths.Clear();
+            // 12-12 (QT, precision round): The cached batches need only an empty submission on cancel or fire.
             foreach (var group in guide) group.Flush();
             // 12-12 (QR, review round 9): Release the aim corridor immediately when the guide goes away. 建议
             fx.windGaps.Clear();
             heartMarks.Clear();
-            if (shooter != null && shooter.pull > 0) { shooter.pull = 0; Wobble(shooter, 0); }
-            // 12-12 (QT, precision round): An empty submission clears either gesture immediately on Fire.
+            // 12-12 (QT, precision round): Reset only the gesture. Let the spring unfold through the first travel frames. 建议
+            if (shooter != null) { shooter.pull = 0; shooter.charging = false; }
             shooterPaint.localScale = Vector3.one;
+            PropFx.Tint(warmBand, new Color(1, .87f, .58f));
             band.Flush();
             foreach (var mark in activeMarks) mark.gameObject.SetActive(false);
             activeMarks.Clear();

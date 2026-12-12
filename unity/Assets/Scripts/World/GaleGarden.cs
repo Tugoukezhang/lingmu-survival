@@ -82,6 +82,8 @@ namespace Lingmu.World
             if (clothFrame == Time.frameCount) return;
             clothFrame = Time.frameCount;
             float time = Time.time, dt = Mathf.Min(Time.deltaTime, .05f);
+            // 12-12 (QT, precision round): When a turn is still, let the flags rest too. A rim hit can still lift the nearest one.
+            float speed = wind.magnitude, flutter = Mathf.Clamp01(speed / Gale.WindMin);
             var flow = wind.normalized;
             var across = Vector3.ProjectOnPlane(cam.transform.right, Vector3.up).normalized;
             for (int j = 0; j < flags.Count; j++)
@@ -91,7 +93,8 @@ namespace Lingmu.World
                 cloth.Stamp(Brush.Cedar, f.root, cam.transform.right * .24f, cam.transform.up * .21f, daylight);
                 if (f.size <= 0) continue;
                 f.kick = Mathf.MoveTowards(f.kick, 0, dt * 3.5f);
-                float phase = time * (5.3f + wind.magnitude) + j * 1.64f;
+                // 12-12 (QT, precision round): Reuse the field speed for the whole row of flags. 建议
+                float phase = time * (5.3f + speed) + j * 1.64f;
                 var tangent = Vector3.Cross(Vector3.up, f.outward);
                 if (Vector3.Dot(flow, tangent) < 0) tangent = -tangent;
                 var dir = flow + tangent * .27f;
@@ -107,7 +110,8 @@ namespace Lingmu.World
                 for (int i = 1; i <= 5; i++)
                 {
                     float u = i * .2f;
-                    float wave = Mathf.Sin(phase - u * 4.3f);
+                    // 12-12 (QT, precision round): Fade the ambient ripple with the ribbons, independently of a local kick. 建议
+                    float wave = flutter * Mathf.Sin(phase - u * 4.3f);
                     float lift = .05f * wave + .14f * f.kick * Mathf.Sin(time * 34 - u * 3);
                     // 12-12 (QS, review round 10): Vary reach with sleeve length and keep the old wind response. 建议
                     var step = (dir * .61f + cross * (.078f * wave) + Vector3.up * lift) * (u * f.size);
@@ -176,13 +180,27 @@ namespace Lingmu.World
             var straw = new Color(.94f, .86f, .64f);
             var rose = new Color(.89f, .55f, .47f);
             var blue = new Color(.65f, .82f, .88f);
-            // 12-12 (QS, review round 10): Anchor the ropes near the caps, high enough to separate them from the wind ribbon. 建议
+            // 12-12 (QT, precision round): Posts have no collider. Find turf beyond the rim, sliding a garland's ends together to keep its chord outside. 建议
+            bool Room(int k) => lip[k] >= .32f && (!boss || (dirs[k] * radius - tower).sqrMagnitude > 1.6f);
+            int Shelf(int k, int pair = 0)
+            {
+                for (int i = 0; i <= 4; i++)
+                {
+                    int j = k + ((i + 1) / 2) * (i % 2 == 0 ? 1 : -1);
+                    if (Room(j) && Room(j + pair)) return j;
+                }
+                return -1;
+            }
             Vector3 Post(int k, float height, Color tint, float lean = 0)
             {
-                var d = dirs[k];
-                // 12-12 (QS, review round 10): Limit the paired supports' depth so the near hems project above the ribbon on broad ledges. 建议
+                // 12-12 (QT, precision round): Leave a 22 cm margin for caps, flags and the lantern arm. Shorten the near rail below a pet's face. 建议
                 float gap = tint.a > 0 ? .22f + .22f * R() : .26f;
-                var foot = d * (radius + Mathf.Min(lip[k] - .10f, gap));
+                if (k < 0) return default;
+                var d = dirs[k];
+                var foot = d * (radius + Mathf.Max(.22f, Mathf.Min(lip[k] - .10f, gap)));
+                bool foreground = Vector3.Dot(root.TransformDirection(d), front) > .5f;
+                if (foreground) height *= .44f;
+                reserved.Add((foot, .16f));
                 var axis = (Vector3.up + Vector3.Cross(d, Vector3.up) * lean).normalized;
                 var pose = Matrix4x4.TRS(foot + axis * ((height - .08f) * .5f), Quaternion.FromToRotation(Vector3.up, axis),
                     new Vector3(.17f, (height + .08f) * .5f, .17f));
@@ -190,23 +208,26 @@ namespace Lingmu.World
                 var basePos = root.TransformPoint(foot);
                 var top = root.TransformPoint(pose.MultiplyPoint3x4(Vector3.up));
                 flags.Add(new Flag { root = top, outward = root.TransformDirection(d), tint = tint,
-                    size = tint.a * Mathf.Lerp(.90f, 1.20f, Mathf.InverseLerp(.58f, .98f, height)) });
+                    // 12-12 (QT, precision round): Leave the same share of a short pole clear under a drooping flag. 建议
+                    size = tint.a * (foreground ? .55f : Mathf.Lerp(.90f, 1.20f, Mathf.InverseLerp(.58f, .98f, height))) });
                 bed.Stamp(Brush.Haze, basePos + Soil, right * .46f, front * .35f, new Color(.18f, .19f, .14f, .58f));
                 return top - root.TransformDirection(axis) * .10f;
             }
-            // 12-12 (QS, review round 10): Leave the rear target marker clear and arrange the singles around the two garlands. 建议
-            Post(14, .86f, rose);
-            var hook = Post(21, 1.24f, Color.clear);
-            Post(34, .92f, straw, -.32f);
-            Rope(Post(41, .98f, Color.clear), Post(46, 1.16f, Color.clear), rose, straw, blue);
-            Post(boss ? 65 : 63, .84f, blue, .08f);
-            Post(69, .65f, straw);
-            // 12-12 (QS, review round 10): Lift the near pair against the steeper projection at the bottom of the phone frame. 建议
-            Rope(Post(86, 1.10f, Color.clear), Post(91, .99f, Color.clear), blue, rose, straw);
+            // 12-12 (QT, precision round): Omit a support only if its entire local shelf is too narrow. Never plant it in the lane. 建议
+            Post(Shelf(14), .86f, rose);
+            int lanternPost = Shelf(21);
+            var hook = Post(lanternPost, 1.24f, Color.clear);
+            Post(Shelf(34), .92f, straw, -.32f);
+            int rear = Shelf(41, 5), near = Shelf(86, 5);
+            if (rear >= 0) Rope(Post(rear, .98f, Color.clear), Post(rear + 5, 1.16f, Color.clear), rose, straw, blue);
+            Post(Shelf(boss ? 65 : 63), .84f, blue, .08f);
+            Post(Shelf(69), .65f, straw);
+            if (near >= 0) Rope(Post(near, 1.10f, Color.clear), Post(near + 5, .99f, Color.clear), blue, rose, straw, .44f);
 
             // 12-12 (QS, review round 10): Hang the painted lantern from a cedar arm. Its soft glow needs no realtime light. 建议
             var lamp = Resources.Load<Texture2D>("UI/Kit5/icon_lantern");
-            if (lamp)
+            // 12-12 (QT, precision round): The arm must have a seated support.
+            if (lamp && lanternPost >= 0)
             {
                 var arm = Matrix4x4.TRS(root.InverseTransformPoint(hook) + Across * .21f,
                     Quaternion.FromToRotation(Vector3.up, Across), new Vector3(.085f, .28f, .085f));
@@ -225,7 +246,8 @@ namespace Lingmu.World
                 glass.SetPropertyBlock(block);
                 bed.Stamp(Brush.Haze, at, right * .92f, Vector3.up * .92f, new Color(1, .83f, .58f, .25f));
             }
-            cedar.CombineMeshes(timber.ToArray());
+            // 12-12 (QT, precision round): An island with no shelf still gets an empty batch, never the original cylinder at centre. 建议
+            if (timber.Count > 0) cedar.CombineMeshes(timber.ToArray());
             filter.sharedMesh = cedar;
         }
 
@@ -347,15 +369,17 @@ namespace Lingmu.World
         }
 
         // 12-12 (QS, review round 10): Hang forked pennants by the sewn edge at matching points on the sagging hemp cord. 建议
-        void Rope(Vector3 a, Vector3 b, Color first, Color middle, Color last)
+        // 12-12 (QT, precision round): The low front rope keeps the same clearance under its hems as the rear garland. 建议
+        void Rope(Vector3 a, Vector3 b, Color first, Color middle, Color last, float scale = 1)
         {
-            Vector3 Knot(float t) => Vector3.Lerp(a, b, t) - Vector3.up * (.78f * t * (1 - t));
+            Vector3 Knot(float t) => Vector3.Lerp(a, b, t) - Vector3.up * (.78f * scale * t * (1 - t));
             for (int i = 1; i <= 3; i++)
             {
                 float t = i * .25f;
                 var left = Knot(t - .078f) + Vector3.up * .02f;
                 var rightEnd = Knot(t + .078f) + Vector3.up * .02f;
-                var hem = right * .04f - Vector3.up * (i == 2 ? .34f : .29f);
+                // 12-12 (QT, precision round): Keep fabric clear of the turf on shortened posts. 建议
+                var hem = right * .04f - Vector3.up * (scale * (i == 2 ? .34f : .29f));
                 var tint = (i == 1 ? first : i == 2 ? middle : last) * daylight;
                 bed.Strip(Brush.Flag, left, rightEnd, rightEnd + hem, left + hem, tint, tint);
             }
@@ -374,17 +398,19 @@ namespace Lingmu.World
         }
 
         // 12-12 (QS, review round 10): Fit ground shade to each real stone. Only the main boulder gets a broken moss skirt and low accents. 建议
-        internal void SeatStone(Bounds bounds, bool main, int index)
+        // 12-12 (QT, precision round): Constrain solid accents by the rule disc, independently of the soft shadow.
+        internal void SeatStone(Bounds bounds, bool main, int index, Vector3 origin, float radius)
         {
             var at = bounds.center; at.y = root.position.y;
             var shade = new Color(.15f, .22f, .16f, .63f);
             bed.Stamp(Brush.Haze, at + Soil, Vector3.right * (bounds.size.x * 1.62f), Vector3.forward * (bounds.size.z * 1.62f), shade);
             if (!main) return;
-            float r = Mathf.Min(bounds.extents.x, bounds.extents.z);
-            float size = Mathf.Clamp(r, .42f, .73f);
+            // 12-12 (QT, precision round): Even the outer chip and grass tips stay inside this radius. 建议
+            float r = radius * .62f;
+            float size = radius * .64f;
             var side = index % 2 == 0 ? right : -right;
-            var tuft = at + (side * .84f + front * .48f) * r;
-            var stone = at + (front * .76f - side * .67f) * r;
+            var tuft = origin + (side * .84f + front * .48f) * r;
+            var stone = origin + (front * .76f - side * .67f) * r;
             var moss = new Color(.77f, .86f, .79f) * daylight;
             bed.Stamp(Brush.Clover, tuft + Soil, side * size, front * (.74f * size), moss);
             bed.Stamp(Brush.Clover, stone + Soil, side * (.83f * size), front * (.67f * size), moss);

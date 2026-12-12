@@ -113,8 +113,9 @@ namespace Lingmu.World
         {
             if (p.flashFrame >= 0 && p.flashFrame != Time.frameCount) Flash(p, 0);
             if (p.struckBy == null || !p.jelly) return;
-            float u = Mathf.Clamp01((Time.unscaledTime - p.hitAt) / .08f);
-            float squash = u < .5f ? Mathf.SmoothStep(1, -.48f, u * 2) : Mathf.SmoothStep(-.48f, 0, u * 2 - 1);
+            // 12-12 (QT, precision round): The initial compression holds briefly, then overshoots and settles within the 150 ms pulse. 建议
+            float u = Mathf.Clamp01((Time.unscaledTime - p.hitAt - .05f) / .10f);
+            float squash = u < .5f ? Mathf.SmoothStep(1, -.40f, u * 2) : Mathf.SmoothStep(-.40f, 0, u * 2 - 1);
             float y = 1 - p.press * squash, width = 1 / Mathf.Sqrt(y);
             p.jelly.localScale = Vector3.Scale(p.springScale, new Vector3(width, y, width));
             if (u >= 1) p.struckBy = null;

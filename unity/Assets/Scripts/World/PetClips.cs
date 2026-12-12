@@ -95,7 +95,8 @@ namespace Lingmu.World
         }
 
         // The guardian's controller exposes the eight authored takes directly. The star bear uses its own equivalents.
-        public static void Guardian(Animator an, string pose, float start = 0)
+        // 12-12 (QT, precision round): Blend battle transitions, keeping explicit normalized-time seeks for the town and initial spawn. 建议
+        public static void Guardian(Animator an, string pose, float start = 0, float fade = 0, bool held = false)
         {
             if (!an || !an.runtimeAnimatorController) return;
             int state = Animator.StringToHash("Base Layer." + pose);
@@ -108,15 +109,19 @@ namespace Lingmu.World
                 state = Animator.StringToHash("Base Layer." + (State(an, act) ?? "Move"));
                 if (!an.HasState(0, state)) return;
             }
-            an.speed = 1;
-            an.Play(state, 0, start);
+            // 12-12 (QT, precision round): The incoming state must not release a contact hold. 建议
+            an.speed = held ? 0 : 1;
+            if (fade > 0) an.CrossFadeInFixedTime(state, fade, 0, 0);
+            else an.Play(state, 0, start);
         }
 
-        public static bool Play(Animator an, string act, float fade = 0.08f)
+        // 12-12 (QT, precision round): Battle can queue an emote during hit-stop. Other actors keep their ordinary playback. 建议
+        public static bool Play(Animator an, string act, float fade = 0.08f, bool held = false)
         {
             var s = State(an, act);
             if (s == null) return false;
-            an.speed = 1;
+            // 12-12 (QT, precision round): Never thaw a locked pair when a second contact requests a new clip. 建议
+            an.speed = held ? 0 : 1;
             an.CrossFadeInFixedTime(s, fade, 0, 0);
             return true;
         }
