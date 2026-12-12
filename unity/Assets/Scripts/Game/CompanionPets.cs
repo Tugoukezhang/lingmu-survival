@@ -11,6 +11,8 @@ namespace Lingmu.Game
         public string Uid { get; private set; }
         public PetInstance Pet { get; private set; }
         public float Speed { get; private set; }
+        // 12-12 (QR, review round 9): Measure the standing coat once, before gestures or a turn change its bounds.
+        internal Vector2 BodySize { get; private set; }
         GameSession session;
         Transform pose, head, earL, earR;
         GameObject skin;
@@ -72,6 +74,10 @@ namespace Lingmu.Game
             height = h ? 1.04f : (species is "starbear" or "shark" ? .71f : .59f) * (e ? 1.22f : 1);
             pose.localPosition = Vector3.zero; pose.localRotation = Quaternion.identity; pose.localScale = Vector3.one;
             skin = ModelLibrary.Place(SkinKey(species, e, h), pose, transform.position, height, true, 0);
+            // 12-12 (QR, review round 9): Size the idle step to the pet, excluding the contact shadow and mood tag.
+            var body = skin.GetComponentInChildren<SkinnedMeshRenderer>();
+            var size = body ? body.bounds.size : Vector3.one * height;
+            BodySize = new Vector2(Mathf.Max(size.x, size.z), height);
             foreach (var c in skin.GetComponentsInChildren<Collider>()) c.enabled = false;
             // Companions steer around the player; unlike wild encounters they must never displace the player from a spot.
             foreach (var solid in skin.GetComponentsInChildren<SolidBody>()) solid.enabled = false;
@@ -281,6 +287,11 @@ namespace Lingmu.Game
         Player.PlayerMover mover;
         Vector3 lastHero, interestAt;
         float nextBind, idleAt, nextScan, stuck, lookUntil, signalAt, heroSpeed;
+        // 12-12 (QR, review round 9): Keep one clear stop through camera drift, idle turns and the pet's own sidestep.
+        List<(Vector3 foot, Vector3 top, float radius)> posts;
+        Vector3 idleAnchor, idleSpot, lastCameraRight;
+        bool pickedSpot;
+        float nextPostCheck;
         bool dirty = true;
         public Spot RestingAt { get; private set; }
         Animator sitAnimator;
@@ -296,6 +307,8 @@ namespace Lingmu.Game
         {
             var s = session.S;
             var p = s.party.Count > 0 ? s.Pet(s.party[0]) : null;
+            // 12-12 (QR, review round 9): A new lead may have a different body width.
+            if (!Actor || Actor.Uid != p?.uid) pickedSpot = false;
             dirty = false; nextBind = Time.time + .55f;
             if (p == null)
             {
@@ -359,6 +372,93 @@ namespace Lingmu.Game
             var f = mover ? mover.Facing : session.player.forward;
             return session.player.position - 1.26f * f + .88f * Vector3.Cross(Vector3.up, f);
         }
+
+        // 12-12 (QR, review round 9): Read fixed scenery once after OutdoorWeather attaches the home dock. Use the narrow C14 stem 建议
+        void CachePosts()
+        {
+            posts = new List<(Vector3, Vector3, float)>();
+            foreach (var f in FindObjectsByType<OutdoorFixture>(FindObjectsSortMode.None))
+            {
+                if (f.gameObject.scene != gameObject.scene) continue;
+                if (f.surface == OutdoorFixture.Surface.Dock) AirshipMooring.DockPosts(f.gameObject, posts);
+                else if (f.surface == OutdoorFixture.Surface.Lamp)
+                {
+                    var lamp = f.GetComponentInChildren<MeshRenderer>();
+                    if (!lamp) continue;
+                    var b = lamp.bounds;
+                    var half = Vector3.up * b.extents.y;
+                    posts.Add((b.center - half, b.center + half, .08f));
+                    if (f.Deck.size.z <= 0 || !f.transform.parent) continue;
+                    foreach (Transform t in f.transform.parent)
+                        if (t.name == "mooring post" && t.TryGetComponent<Renderer>(out var post))
+                        {
+                            var span = Vector3.up * post.bounds.extents.y;
+                            posts.Add((post.bounds.center - span, post.bounds.center + span, post.bounds.extents.x));
+                        }
+                }
+            }
+        }
+
+        // 12-12 (QR, review round 9): Test the middle 50% of the coat against foreground segments within 5 m in screen pixels 建议
+        bool BehindPost(Camera cam, Vector3 feet)
+        {
+            var mid = cam.WorldToScreenPoint(feet + Vector3.up * (Actor.BodySize.y * .5f));
+            if (mid.z <= 0) return false;
+            float pixels = cam.pixelHeight * .5f * cam.projectionMatrix.m11;
+            float middle = Actor.BodySize.x * .25f / (cam.orthographic ? 1 : mid.z);
+            foreach (var (foot, top, radius) in posts)
+            {
+                if ((feet - foot).sqrMagnitude > 25f) continue;
+                var a = cam.WorldToScreenPoint(foot); var b = cam.WorldToScreenPoint(top);
+                if (a.z <= 0 || b.z <= 0) continue;
+                Vector2 line = b - a;
+                float t = Mathf.Clamp01(Vector2.Dot(mid - a, line) / Mathf.Max(1, line.sqrMagnitude));
+                var at = Vector3.Lerp(a, b, t);
+                if (at.z > mid.z + radius) continue;
+                float clearance = pixels * (middle + radius / (cam.orthographic ? 1 : at.z));
+                if (((Vector2)(mid - at)).sqrMagnitude < clearance * clearance) return true;
+            }
+            return false;
+        }
+
+        // 12-12 (QR, review round 9): Enter below .20 m/s, release above .45 or a .25 m slot move. Let the camera settle while stopped 建议
+        Vector3 IdleGoal(Vector3 goal)
+        {
+            if (session.indoor) return goal;
+            if (pickedSpot && (heroSpeed > .45f || (goal - idleAnchor).sqrMagnitude > .25f * .25f || !Actor.Fits(idleSpot)))
+                pickedSpot = false;
+            if (pickedSpot) return idleSpot;
+            if (heroSpeed > .20f || Actor.Speed > .20f || Time.time < nextPostCheck ||
+                (Actor.transform.position - goal).sqrMagnitude > .25f * .25f) return goal;
+            // 12-12 (QR, review round 9): Sample at 10 Hz and defer seaward fallback if the dock camera is still swinging by over 2.6° 建议
+            nextPostCheck = Time.time + .10f;
+            if (posts == null) CachePosts();
+            if (posts.Count == 0) return goal;
+            var cam = Camera.main;
+            if (!cam) return goal;
+            var side = Vector3.ProjectOnPlane(cam.transform.right, Vector3.up).normalized;
+            bool steady = Vector3.Dot(side, lastCameraRight) > .999f;
+            lastCameraRight = side;
+            if (!BehindPost(cam, goal)) return goal;
+
+            // 12-12 (QR, review round 9): Both piers run south. Try inland first, allowing another half width to clear a hanging lamp 建议
+            if (side.z < 0) side = -side;
+            float width = Mathf.Max(Actor.BodySize.x, Actor.BodySize.y);
+            for (int i = 0; i < (steady ? 4 : 2); i++)
+            {
+                var spot = goal + (i < 2 ? side : -side) * (width * (i % 2 == 0 ? 1 : 1.5f));
+                // 12-12 (QR, review round 9): Leave the hero 30 cm plus the pet's half-width, then check the adjusted feet 建议
+                var away = spot - session.player.position;
+                float space = .30f + Actor.BodySize.x * .5f;
+                if (away == Vector3.zero) continue;
+                if (away.sqrMagnitude < space * space) spot = session.player.position + away.normalized * space;
+                if (!Actor.Fits(spot) || BehindPost(cam, spot)) continue;
+                idleAnchor = goal; idleSpot = spot; pickedSpot = true;
+                return idleSpot;
+            }
+            return goal;
+        }
+
         void Update()
         {
             if (!session || !session.player) return;
@@ -377,12 +477,14 @@ namespace Lingmu.Game
                 if (!mover.Acting || Player.PlayerMover.Stick != Vector2.zero || (pad != null && pad.leftStick.ReadValue() != Vector2.zero)) EndRest();
                 else { RestAtBed(hero, dt); lastHero = session.player.position; return; }
             }
-            var goal = Actor.SafeNear(Slot(), hero);
+            // 12-12 (QR, review round 9): Resolve the standing spot before walking, preserving SafeNear for ordinary travel.
+            var goal = IdleGoal(Actor.SafeNear(Slot(), hero));
             float gap = Vector3.Distance(Actor.transform.position, goal);
             if (gap > 8 || displacement > 5 || stuck > 1.9f) { Actor.Warp(goal); stuck = 0; }
             else
             {
-                Actor.Walk(goal, Mathf.Clamp(.48f + heroSpeed * 1.13f + gap * .92f, .6f, 4.4f), dt);
+                // 12-12 (QR, review round 9): Clear the upright at up to 2.8 m/s with the existing damped feet and collision checks 建议
+                Actor.Walk(goal, Mathf.Clamp(.48f + heroSpeed * 1.13f + gap * .92f, pickedSpot ? 2.8f : .6f, 4.4f), dt);
                 stuck = gap > 1.45f && Actor.Speed < .24f ? stuck + dt : 0;
             }
             lastHero = hero;

@@ -1,6 +1,7 @@
 // Rocks and crystals made in code (until modelled ones arrive): a rock is a lumpy, rounded boulder sunk a little
 // into the ground, mapped so the stone texture's moss sits on its top (Art/Stone, tools/art/make_stone.py), often with
-// a smaller stone or two beside it; a crystal is a cluster of glowing hexagonal shards with pointed tips.
+// a smaller stone or two beside it.
+// 12-12 (QR, review round 9): Glowing crystals use broad bevelled caps to soften the silhouette without losing the facets.
 // Twelve rock shapes and six crystal shapes are made once and shared. RockView builds one when a scene starts, so
 // scenes saved in the editor only store the component.
 using System.Collections.Generic;
@@ -395,7 +396,7 @@ namespace Lingmu.World
             return d.sqrMagnitude < 1e-4f ? Vector3.up : d.normalized;
         }
 
-        // a crystal cluster: one tall shard and three or four smaller ones leaning out, each a hexagonal prism with a point
+        // 12-12 (QR, review round 9): Keep the tall hexagon and use pentagonal leaners to pay for closed bevels within the cluster's triangle budget.
         static Mesh ShardMesh(int variant)
         {
             if (shards.TryGetValue(variant, out var hit)) return hit;
@@ -412,22 +413,39 @@ namespace Lingmu.World
                 float h = s == 0 ? 0.60f + R() * 0.16f : 0.3f + R() * 0.3f, r = s == 0 ? 0.145f : 0.08f + R() * 0.05f;
                 var tilt = s == 0 ? Quaternion.Euler(R() * 8, R() * 360, 0) : Quaternion.Euler(20 + R() * 25, s * (360f / (count - 1)) + R() * 30, 0);
                 var basePos = s == 0 ? Vector3.zero : tilt * Vector3.forward * 0.02f + new Vector3(Mathf.Cos(s * 2.1f) * 0.12f, 0, Mathf.Sin(s * 2.1f) * 0.12f);
-                var top = basePos + tilt * Vector3.up * h; var tip = basePos + tilt * Vector3.up * (h + r * 1.8f);
-                for (int k = 0; k < 6; k++)
-                {
-                    float a0 = k * Mathf.PI / 3, a1 = (k + 1) * Mathf.PI / 3;
-                    var o0 = tilt * new Vector3(Mathf.Cos(a0) * r, 0, Mathf.Sin(a0) * r); var o1 = tilt * new Vector3(Mathf.Cos(a1) * r, 0, Mathf.Sin(a1) * r);
-                    Quad(v, tri, basePos + o0 + Vector3.down * 0.05f, basePos + o1 + Vector3.down * 0.05f, top + o1, top + o0);   // side
-                    Tri(v, tri, top + o0, top + o1, tip);                                                                          // point
-                }
-                // 12-12 (QQ, Antigravity round 8 #6): Project onto this shard's tilted axis, not the cluster origin. Normalize from its sunk foot to its own tip; the zero-radius tip uses the common axial direction.
+                // 12-12 (QR, review round 9): Measure the old peak before widening by 25%; start the short bevel at 85% of that unchanged height. 建议
+                float peak = h + r * 1.8f;
+                r *= 1.25f;
                 var axis = tilt * Vector3.up;
-                float foot = Vector3.Dot(v[first] - basePos, axis), peak = Vector3.Dot(tip - basePos, axis);
+                var bottom = basePos + Vector3.down * 0.05f;
+                var shoulder = basePos + axis * (peak * .85f); var crest = basePos + axis * peak;
+                // 12-12 (QR, review round 9): Put the cap's rear edge through the old peak (half-width .36r); its .62r forward corner leans down, never above the peak. 建议
+                var right = tilt * Vector3.right * r; var forward = tilt * Vector3.forward * r;
+                var cap = new[] { crest + forward * .62f, crest - right * .36f, crest + right * .36f };
+                // 12-12 (QR, review round 9): Align the first shoulder with the forward cap corner and wrap exactly at the seam, with 6 sides on the lead and 5 on the leaners. 建议
+                int sides = s == 0 ? 6 : 5;
+                var o0 = forward;
+                for (int k = 0; k < sides; k++)
+                {
+                    float a = (k + 1) % sides * (2f * Mathf.PI / sides);
+                    var o1 = forward * Mathf.Cos(a) - right * Mathf.Sin(a);
+                    // 12-12 (QR, review round 9): Give each shoulder edge a separate bevel face; fill the gap only when crossing a cap edge.
+                    Quad(v, tri, bottom + o0, bottom + o1, shoulder + o1, shoulder + o0);
+                    int c0 = k * cap.Length / sides, c1 = (k + 1) * cap.Length / sides;
+                    var corner = cap[c1 % cap.Length];
+                    Tri(v, tri, shoulder + o0, shoulder + o1, corner);
+                    if (c0 != c1) Tri(v, tri, shoulder + o0, corner, cap[c0]);
+                    o0 = o1;
+                }
+                // 12-12 (QR, review round 9): Close the crown with an outward facet; all its corners reach the same axial peak for the full milky wash.
+                Tri(v, tri, cap[0], cap[1], cap[2]);
+                float foot = Vector3.Dot(v[first] - basePos, axis);
                 for (int j = first; j < v.Count; j++)
                 {
                     var delta = v[j] - basePos;
                     float along = Vector3.Dot(delta, axis);
-                    radial.Add(v[j] == tip ? axis : (delta - axis * along).normalized);
+                    // 12-12 (QR, review round 9): Every cap corner is off-axis, so the existing radial normal easing works without a needle-tip exception.
+                    radial.Add((delta - axis * along).normalized);
                     shardUV.Add(new Vector2(0f, Mathf.InverseLerp(foot, peak, along)));
                 }
             }

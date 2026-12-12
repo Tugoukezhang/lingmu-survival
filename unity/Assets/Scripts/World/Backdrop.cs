@@ -31,7 +31,9 @@ namespace Lingmu.World
         const float HorizonDrift = .035f;   // degrees per second, shared by the far cumulus and high streaks
         const float SeaLift = 1.16f;        // 建议 (see LateUpdate)
         static Color Lift(Color c, float k, float alpha = 1) => new Color(c.r * k, c.g * k, c.b * k, c.a * alpha);
-        Material sea, layer, ridge, sky, oldSky, wisps;
+        // 12-12 (QR, review round 9): Borrow the cool end of the horizon shelf's palette for the atmospheric wash, capped at 15% opacity. 建议
+        static readonly Color ShadeInk = new Color(.76f, .81f, .89f, .15f);
+        Material sea, layer, ridge, sky, oldSky, wisps, shade;
         Color seaInk, layerInk;
         float initialTurn, cloudStart;
         Transform root;
@@ -68,7 +70,8 @@ namespace Lingmu.World
             var m = Own(new Material(sh)); m.SetTexture(Map, tex); m.SetColor(Base, Color.white);
             m.SetFloat("_UseFog", 1); Melt(m); m.renderQueue = 3000; return m;
         }
-        void Melt(Material m) { if (m && m.HasProperty("_SeaFade")) { m.SetFloat("_SeaY", seaHeight); m.SetFloat("_SeaFade", 3.5f); } }
+        // 12-12 (QR, review round 9): Dissolve low cloud-card feet over 4.5 m so their overlaps near the cliff cannot mark a sharp sea contact. 建议
+        void Melt(Material m) { if (m && m.HasProperty("_SeaFade")) { m.SetFloat("_SeaY", seaHeight); m.SetFloat("_SeaFade", 4.5f); } }
         static void Unshadow(Renderer r) { r.receiveShadows = false; r.shadowCastingMode = ShadowCastingMode.Off; }
 
         Texture2D Picture(string label, int w, int h, System.Func<float, float, Color> paint, bool repeat = false)
@@ -110,20 +113,21 @@ namespace Lingmu.World
                 layer.renderQueue = 2949;
                 layerInk = layer.GetColor(Base); Plane("cloud layer", seaHeight + 1f, layer);
             }
-            // 12-08 (QM, GPT round 7 #1: "below the gondola, cliff, piling and hull all end against the same wash; there's no
-            // depth cue for the drop"): the island keeps some sky light off the cloud sea under it. A soft, cool shade on
-            // the sea (between it and the cloud layer, which still drifts over it) ~2.7 island radii across 建议
+            // 12-12 (QR, review round 9): Keep the depth cue between the sea and its drifting veil as a broad pocket of cooler air, not a cast shadow.
             {
                 var shadeTex = Picture("island shade", 64, 64, (u, v) =>
                 {
-                    float x = u * 2 - 1, y = v * 2 - 1, a = 1 - E(.30f, 1f, Mathf.Sqrt(x * x + y * y));
-                    return new Color(1, 1, 1, a * a);
+                    // 12-12 (QR, review round 9): A broad exp(-2r²) falloff with its outer half feathered reaches zero with no slope at the rim. 建议
+                    float x = u * 2 - 1, y = v * 2 - 1, d = x * x + y * y;
+                    float a = Mathf.Exp(-2f * d) * (1 - E(.25f, 1f, d));
+                    return new Color(1, 1, 1, a);
                 });
-                var shade = Soft(shadeTex); shade.SetColor(Base, new Color(.46f, .54f, .72f, .26f)); shade.renderQueue = 2948;
+                shade = Soft(shadeTex); shade.SetColor(Base, ShadeInk); shade.renderQueue = 2948;
                 var go = GameObject.CreatePrimitive(PrimitiveType.Quad); go.name = "island shade";
                 Destroy(go.GetComponent<Collider>()); go.transform.SetParent(root, false);
                 go.transform.SetPositionAndRotation(new Vector3(centre.x, seaHeight + .5f, centre.z), Quaternion.Euler(90, 0, 0));
-                float across = LandRadius() * 2.7f; go.transform.localScale = new Vector3(across, across, 1);
+                // 12-12 (QR, review round 9): Spread the wash across 3.4 island radii so it extends gently beyond the hull and cliff. 建议
+                float across = LandRadius() * 3.4f; go.transform.localScale = new Vector3(across, across, 1);
                 var r = go.GetComponent<Renderer>(); r.sharedMaterial = shade; Unshadow(r);
             }
 
@@ -389,6 +393,8 @@ namespace Lingmu.World
             // (still under the bloom threshold), and the veil thins so the billows show through. 建议
             if (sea) sea.SetColor(Base, Lift(seaInk * tint, SeaLift));
             if (layer) layer.SetColor(Base, Lift(layerInk * tint, SeaLift, .80f));
+            // 12-12 (QR, review round 9): Follow the horizon's changing light so the wash cannot become a fixed patch at dusk or night.
+            if (shade) shade.SetColor(Base, ShadeInk * tint);
             if (ridge) ridge.SetColor(Base, tint);
             if (wisps) wisps.SetColor(Base, Color.Lerp(Color.white, tint, .87f));
             var cam = Camera.main; var cp = cam ? cam.transform.position : centre;

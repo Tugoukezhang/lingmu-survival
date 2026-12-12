@@ -41,6 +41,8 @@ Shader "Lingmu/Grass"
         // 12-07 (GPT review "tiny yellow blade marks cover the clearings as densely as the margins; at phone size flowers and
         // small creatures compete with lawn noise"): x..y metres from the camera the blades melt into the ground colour by z
         _DistCalm ("Far lawn melts into the ground (near, far, amount)", Vector) = (0, 0, 0, 0)
+        // 12-12 (QR, review round 9): GrassField can quiet one island without changing the shared grass assets. 建议
+        _TickContrast ("Grass stroke contrast", Range(0, 1)) = 1
     }
     SubShader
     {
@@ -51,6 +53,8 @@ Shader "Lingmu/Grass"
         {
             Name "ForwardLit"
             Tags { "LightMode" = "UniversalForward" }
+            // 12-12 (QR, review round 9): Let the actual turf show through fading blades on MSAA targets.
+            AlphaToMask On
             HLSLPROGRAM
             #pragma vertex vert
             #pragma fragment frag
@@ -81,6 +85,8 @@ Shader "Lingmu/Grass"
                 half _TipMix;
                 float4 _DistCalm;
                 half _RootFray;
+                // 12-12 (QR, review round 9): Only grounded grass draws override this multiplier.
+                half _TickContrast;
             CBUFFER_END
             // global wind (World/WindField.cs): xy = direction across the ground (world x, z), z = a steady lean along it (m),
             // w = gust strength multiplier. Unset (zero) = the island's usual wind.
@@ -174,6 +180,13 @@ Shader "Lingmu/Grass"
             half4 frag(Varyings i) : SV_Target
             {
                 UNITY_SETUP_INSTANCE_ID(i);
+                // 12-12 (QR, review round 9): Fine blades span ~8/266 of a strip window or ~15/512 of a tuft cell. Fade by projected width before clipping. 建议
+                half bladeFade = 1.0h;
+                if (_GroundMix > 0)
+                {
+                    float du = length(float2(ddx(i.extra.x), ddy(i.extra.x)));
+                    bladeFade = smoothstep(0.5, 1.5, 0.03 / max(du, 1e-5)) * _TickContrast;
+                }
                 half4 c = SAMPLE_TEXTURE2D(_BaseMap, sampler_BaseMap, i.uv) * _Color;
                 if (_Strip > 0) c.a *= smoothstep(0, 0.16, i.extra.x) * smoothstep(1, 0.84, i.extra.x);
                 // height in the picture above the ground line (lawn cards: _Bury of the card is under the ground, and the
@@ -186,7 +199,8 @@ Shader "Lingmu/Grass"
                     float edge = _RootFray * (0.25 + 0.75 * (vnoise1(i.extra.x * 9 + seed) * 0.65 + vnoise1(i.extra.x * 23 + seed * 1.7) * 0.35));
                     clip(rootT - edge);
                 }
-                clip(c.a - _Cutoff);
+                // 12-12 (QR, review round 9): Drop unresolved strokes entirely so flat card pixels cannot mask the turf. 建议
+                clip(min(c.a - _Cutoff, bladeFade - 1e-4h));
                 float4 shadowCoord = TransformWorldToShadowCoord(i.positionWS);
                 Light sun = GetMainLight(shadowCoord, i.positionWS, half4(1, 1, 1, 1));
                 half3 up = half3(0, 1, 0);
@@ -218,8 +232,16 @@ Shader "Lingmu/Grass"
                 }
                 half3 col = albedo * light * shade;
                 col *= 1 + _GustSheen * i.extra.y * saturate(tipT * 1.3) * (1 - calm);
+                // 12-12 (QR, review round 9): On single-sample targets fade the full tip and gust contrast against the root colour with IslandTop's sun cap. 建议
+                if (_AlphaToMaskAvailable == 0 && _GroundMix > 0)
+                {
+                    half peak = max(sun.color.r, max(sun.color.g, sun.color.b));
+                    half3 turf = i.ground * light / max(1.0h, peak * 0.90h);
+                    col = lerp(turf, col, bladeFade);
+                    bladeFade = 1.0h;
+                }
                 col = MixFog(col, i.fog);
-                return half4(col, 1);
+                return half4(col, bladeFade);
             }
             ENDHLSL
         }

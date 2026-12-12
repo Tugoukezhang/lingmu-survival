@@ -25,6 +25,8 @@ Shader "Lingmu/IslandTop"
         _DetailMap ("Near Grass Strokes (R, painted value 0.5 = none)", 2D) = "gray" {}
         _DetailTile ("Inv Tile Metres (Strokes)", Float) = 0.8
         _DetailStrength ("Stroke Strength", Range(0, 4)) = 0
+        // 12-12 (QR, review round 9): Match the local GrassField without touching the other terrain layers. 建议
+        _TickContrast ("Grass stroke contrast", Range(0, 1)) = 1
 
         // Town plaza textures serialized here so IslandTerrain can swap _SlotGMap/_SlotGNormal at runtime (never sampled directly).
         _PlazaTex ("Town Plaza (Ref)", 2D) = "white" {}
@@ -72,6 +74,8 @@ Shader "Lingmu/IslandTop"
                 float _SandTile;
                 float _DetailTile;
                 half _DetailStrength;
+                // 12-12 (QR, review round 9): Keep the stroke multiplier local to this island's material.
+                half _TickContrast;
                 half _GrassBump;
                 half _SlotGBump;
                 half _FieldFurrows;
@@ -207,7 +211,12 @@ Shader "Lingmu/IslandTop"
                 // with the creatures; mask them into broad patches with clean base green between"): the strokes live in ~3 m
                 // patches (about half the lawn) and fade to the plain base green between them 建议
                 half strokePatch = smoothstep(0.42h, 0.62h, VNoise(half2(wxz * 0.33h + 13.1h)));
-                grassCol *= 1.0h + (stroke - 0.5h) * _DetailStrength * 0.7h * nearW * strokePatch;
+                // 12-12 (QR, review round 9): The painted fans run up V. Measure their width across U to keep nearby marks when viewed low. 建议
+                float strokeU = lawnUV.x * _DetailTile;
+                float du = length(float2(ddx(strokeU), ddy(strokeU)));
+                float strokePx = (3.3 / 512.0) / max(du, 1e-5);
+                half resolved = smoothstep(0.5, 1.5, strokePx);
+                grassCol *= 1.0h + (stroke - 0.5h) * _DetailStrength * 0.7h * nearW * strokePatch * resolved * _TickContrast;
 
                 // Height-eroded transitions: path -> grass, slotG (farm soil / town plaza) -> grass+path, sand -> shoreline
                 half pathW = lerp(HeightMask(splat.r, grassH, pathTex.a, _BlendDepth), splat.r, 0.54h * _GroundZones);

@@ -25,7 +25,8 @@ namespace Lingmu.World
         static readonly Vector3[] branchTips = {
             new Vector3(-.2733f, .4111f, -.0755f), new Vector3(.3496f, .4273f, -.2997f),
             new Vector3(-.1521f, .4448f, -.427f), new Vector3(.060f, .6828f, .2849f),
-            new Vector3(-.2655f, .6767f, .1364f), new Vector3(.2278f, .5859f, -.2341f),
+            // 12-12 (QR, review round 9): Centre the sixth cover between both ends of the cut T01 fork so it stays buried in wind. 建议
+            new Vector3(-.2655f, .6767f, .1364f), new Vector3(.2413f, .5898f, -.2328f),
             new Vector3(-.0202f, .7398f, -.0079f)
         };
         static readonly Vector3[] twigTips = {
@@ -87,6 +88,8 @@ namespace Lingmu.World
                 }
                 if (key == "bush")   // 12-07 建议: the default sunlit yellow washed the bed bushes out; the trees' calmer palette, greener
                 {
+                    // 12-12 (QR, review round 9): Only the bush material gets mound lighting and contact at its foot. 建议
+                    mat.SetFloat("_Bush", 1);
                     // 12-07 night (Antigravity review 3: "the bush right in front of the lens is whitish and see-through"): seen
                     // from above a bush shows only its lit tops, and the painted sheet's light leaves lift them over 1, paler than
                     // the lawn. A bush is now a deeper mass than the turf it stands on, with a lighter top. 建议 (first try
@@ -279,11 +282,16 @@ namespace Lingmu.World
                     // round 4 "pale scalloped clumps stack like paper; give each crown one broad top-to-underside shade ramp",
                     // Antigravity "spherical normals"): round crowns and bushes lean .80 to the crown, pines keep their tiers 建议
                     var n0 = Vector3.Lerp(d, (p - crownCentre).normalized, pine ? .55f : CrownLean).normalized;
-                    float open = Mathf.Clamp01((p - crownCentre).magnitude / Mathf.Max(.01f, crownR)) * (inner ? .4f : 1);
+                    // 12-12 (QR, review round 9): Use the final card centre to restrict the extra fill to the inner crown. 建议
+                    float radial = Mathf.Clamp01((p - crownCentre).magnitude / Mathf.Max(.01f, crownR));
+                    bool interior = broad && radial < .60f;
+                    float open = radial * (inner ? .4f : 1);
                     if (broad) open *= (inner ? .66f : 1) * (1 - .19f * Mathf.Max(0, -pathSide));
                     float size = radius * (spec.key == "bush" ? 1.5f : pine ? 1.7f : 2.1f) * (.8f + .45f * R());
                     if (i < stemCards) size *= Mathf.Lerp(.52f, .98f, alongStem);
                     else if (twig) size *= 1.16f;
+                    // 12-12 (QR, review round 9): Overlap the inner discs without changing the painted outline or random sequence. 建议
+                    if (interior) size *= 1.15f;
                     int cell = rnd.Next(4);
                     if (broad && i == 0 && cell == 1) cell = 2;  // atlas cell 1 has a hole exactly over the twig end
                     var o = new Vector2(cell % 2, cell / 2) * .5f;
@@ -296,14 +304,20 @@ namespace Lingmu.World
                         var off = (u - new Vector2(.5f, .5f)) * size;
                         pos.Add(p); nrm.Add(n0); uv.Add(whole ? u : o + u * .5f);
                         corner.Add(new Vector2(off.x * cs - off.y * sn, off.x * sn + off.y * cs));
-                        col.Add(new Color(open, R(), 0, 1));
+                        // 12-12 (QR, review round 9): Alpha zero marks only inner cards for rim softening in both leaf shaders.
+                        col.Add(new Color(open, R(), 0, interior ? 0 : 1));
                     }
                     tri.Add(b0); tri.Add(b0 + 2); tri.Add(b0 + 1); tri.Add(b0); tri.Add(b0 + 3); tri.Add(b0 + 2);
                 }
             }
-            void Lobe(Vector3 centre, float r)
+            // 12-12 (QR, review round 9): A flat card through a tip can expose the wood from either side. Bury the measured ends inside small solid leaf cores. 建议
+            if (broad)
             {
-                const int rings = 5, segs = 9;   // 建议: low enough to hide behind the cards (90 triangles a clump)
+                foreach (var tip in branchTips) Lobe(tip * spec.height, .045f * spec.height, 3, 5);
+                foreach (var tip in twigTips) Lobe(tip * spec.height, .036f * spec.height, 3, 5);
+            }
+            void Lobe(Vector3 centre, float r, int rings = 5, int segs = 9)
+            {
                 int b0 = pos.Count;
                 for (int y = 0; y <= rings; y++)
                     for (int x = 0; x <= segs; x++)
@@ -321,13 +335,17 @@ namespace Lingmu.World
                     for (int x = 0; x < segs; x++)
                     {
                         int a = b0 + y * (segs + 1) + x, b = a + segs + 1;
-                        tri.Add(a); tri.Add(a + 1); tri.Add(b); tri.Add(a + 1); tri.Add(b + 1); tri.Add(b);
+                        // 12-12 (QR, review round 9): Skip the collapsed triangles at both poles to offset the new cores and bush shadow.
+                        if (y > 0) { tri.Add(a); tri.Add(a + 1); tri.Add(b); }
+                        if (y < rings - 1) { tri.Add(a + 1); tri.Add(b + 1); tri.Add(b); }
                     }
             }
             var m = new Mesh { name = spec.key + " crown", indexFormat = pos.Count > 60000 ? IndexFormat.UInt32 : IndexFormat.UInt16 };
             m.SetVertices(pos); m.SetNormals(nrm); m.SetUVs(0, uv); m.SetUVs(1, corner); m.SetColors(col); m.SetTriangles(tri, 0);
             // 12-12 (QQ, GPT round 8 #2): Fill after both emitters so cards and solid lobes share one local lighting sphere. A negative radius marks pine tiers.
             var sphere = new Vector4(crownCentre.x, crownCentre.y, crownCentre.z, pine ? -crownR : crownR);
+            // 12-12 (QR, review round 9): Fit bush lighting vertically from its planted pivot to its top, independent of the wider outer clusters. 建议
+            if (spec.key == "bush") sphere.y = sphere.w = spec.height * .5f;
             var crownUV = new Vector4[pos.Count];
             for (int i = 0; i < crownUV.Length; ++i) crownUV[i] = sphere;
             m.SetUVs(2, crownUV);   // first free UV channel 2 建议

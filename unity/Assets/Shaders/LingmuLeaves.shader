@@ -21,6 +21,8 @@ Shader "Lingmu/Leaves"
         _Underside ("Underside shade", Range(0, 1)) = 0.32
         _Band ("Sun/shade band width", Range(0.1, 0.5)) = 0.20
         _TreeVary ("Per-tree tint", Range(0, 1)) = 0.5
+        // 12-12 (QR, review round 9): TreeCanopy marks only planted bushes for the low mound and foot shading. 建议
+        [HideInInspector] _Bush ("Bush", Float) = 0
         _Wind ("Wind sway (m)", Float) = 0.06
         _WindSpeed ("Wind speed", Float) = 1.3
     }
@@ -38,6 +40,8 @@ Shader "Lingmu/Leaves"
             half _Cutoff, _TexMix, _Underside, _Band, _TreeVary;
             half4 _LitColor, _MidColor, _ShadeColor, _DeepColor;
             float _Wind, _WindSpeed;
+            // 12-12 (QR, review round 9): Match both leaf passes, including the shared shadow caster.
+            half _Bush;
         CBUFFER_END
         float4 _LingmuWind;
         float _LingmuFocusDist;   // camera → hero distance (Player/OrbitCamera), 0 when unknown
@@ -145,15 +149,23 @@ Shader "Lingmu/Leaves"
             {
                 half4 tex = SAMPLE_TEXTURE2D(_BaseMap, sampler_BaseMap, i.uv);
                 tex = i.color.b > 0.5 ? half4(0.5h, 0.5h, 0.5h, 1) : tex;   // a solid lobe (TreeCanopy) takes no picture: same in every atlas
+                // 12-12 (QR, review round 9): Widen coverage only on inner cards. Read derivatives before any sightline discard. 建议
+                half innerCard = 1.0h - i.color.a;
+                half edgeWidth = max(fwidth(tex.a) * (1.0h + innerCard), 1e-4h);
+                half coverage = saturate((tex.a - _Cutoff) / edgeWidth + 0.5h);
                 clip(tex.a - _Cutoff * 0.5);
                 clip(i.cut);   // the whole card or none of it (CardCut)
-                half coverage = saturate((tex.a - _Cutoff) / max(fwidth(tex.a), 1e-4) + 0.5);   // sharp yet anti-aliased edge
+                // 12-12 (QR, review round 9): Even without MSAA, let the shared crown light replace individual paint at the inner atlas rims. 建议
+                half2 cell = frac(i.uv * 2.0) - 0.5h;
+                half rim = innerCard * max(1.0h - tex.a, smoothstep(0.035h, 0.125h, dot(cell, cell)));
                 Light sun = GetMainLight(TransformWorldToShadowCoord(i.shadowAt));
                 // 12-12 (QQ, GPT round 8 #2): Evaluate the ramp at each opened billboard pixel so it spans cut edges. Keep more of the tier normal on pines.
                 float3 cardN = normalize(i.normalWS);
                 float3 radial = (i.positionWS - crownWS.xyz) * abs(crownWS.w);
-                float3 sphereN = SafeNormalize(radial + float3(0, 0.25, 0));   // top lift 0.25 建议
-                half k = crownWS.w < 0 ? 0.35h : 0.75h;   // pines 0.35 建议, round crowns and bushes 0.75 建议
+                // 12-12 (QR, review round 9): The wider bush has a steeper top-to-base gradient. Trees keep their lift and pines their tier normals. 建议
+                float up = _Bush > 0.5h ? radial.y * 1.3 : radial.y + 0.25;
+                float3 sphereN = SafeNormalize(float3(radial.x, up, radial.z));
+                half k = crownWS.w < 0 ? 0.35h : lerp(0.75h, 0.95h, rim);
                 float3 n = normalize(lerp(cardN, sphereN, k));
                 half ndl = dot(n, sun.direction) * 0.5 + 0.5;                 // wrapped: the shade side is not black
                 half shadow = lerp(0.45, 1, sun.shadowAttenuation);
@@ -162,9 +174,11 @@ Shader "Lingmu/Leaves"
                 crown = lerp(crown, _LitColor.rgb, smoothstep(0.5, 1.0, lit));
                 // 12-12 (QQ, GPT round 8 #2): Soften card-to-card depth steps with the unbiased pixel radius while retaining the authored inner shade.
                 half pixelOpen = saturate(length(radial));
-                half openness = lerp(i.color.r, pixelOpen, 0.5h);   // radial share 0.5 建议
+                // 12-12 (QR, review round 9): Fade the card's own depth step toward the continuous pixel radius at its rim. 建议
+                half openness = lerp(i.color.r, pixelOpen, lerp(0.5h, 1.0h, rim));
                 crown = lerp(_DeepColor.rgb, crown, saturate(openness * 1.2));  // deep inside the crown is darker
-                crown *= 0.95 + 0.10 * i.color.g;                               // each card a touch different (12-08 QK: narrower)
+                // 12-12 (QR, review round 9): Halve clump value jitter about unity, preserving the pine sprays and independent per-tree tint. 建议
+                crown *= 1.0h + (i.color.g - 0.5h) * (crownWS.w < 0 ? 0.10h : 0.05h);
                 // the underside (normals turned down) sinks into a cool, bluer shade: the crown reads round, not a flat sheet
                 half under = smoothstep(0.05, 0.75, -n.y);
                 crown = lerp(crown, crown * half3(0.70, 0.80, 0.88), under * _Underside * 1.4);
@@ -180,9 +194,20 @@ Shader "Lingmu/Leaves"
                 // 12-08 (QM, GPT round 7 #2: "pale centres still repeat on individual clumps well into the shaded side"): on the
                 // shaded side the strokes keep 40% of their swing, so the shaded lobes share one connected midtone 建议
                 half swing = lerp(0.40h, 1.0h, smoothstep(0.30h, 0.80h, lit));
-                half3 col = lerp(crown, crown * (1.0h + (lum * 0.42h - 0.20h) * swing), _TexMix);
+                // 12-12 (QR, review round 9): Keep the centre brushwork, lose the printed seam at overlaps. 建议
+                half3 col = lerp(crown, crown * (1.0h + (lum * 0.42h - 0.20h) * swing), _TexMix * (1.0h - rim));
                 col *= lerp(half3(1, 1, 1), sun.color, 0.25);
                 col += SampleSH(n) * 0.07;   // 11-28 review: more sky light washed the crowns to a pale mint
+                // 12-12 (QR, review round 9): Warm the mound top and shade its underside. The fitted sphere bottom is the planted pivot, even on raised islands. 建议
+                if (_Bush > 0.5h)
+                {
+                    half top = smoothstep(-0.65h, 0.75h, half(radial.y));
+                    col *= lerp(half3(0.78h, 0.82h, 0.87h), half3(1.07h, 1.04h, 1.04h), top);
+                    // 12-12 (QR, review round 9): Match OutdoorSurface's cool contact tint and squared falloff over the shorter bush foot. 建议
+                    float height = (radial.y + 1.0) / max(crownWS.w, FLT_EPS);
+                    half contact = 1 - smoothstep(0.0h, 0.25h, half(height));
+                    col *= lerp(half3(1, 1, 1), half3(.70h, .73h, .86h), contact * contact * .55h);
+                }
                 col = MixFog(col, i.fog);
                 return half4(col, coverage);
             }

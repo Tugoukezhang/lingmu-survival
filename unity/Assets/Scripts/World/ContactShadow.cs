@@ -51,11 +51,15 @@ namespace Lingmu.World
                 weather = session.GetComponent<OutdoorWeather>();
                 if (!island || island.gameObject.scene != gameObject.scene) island = FindAnyObjectByType<IslandTerrain>();
             }
+            // 12-12 (QR, review round 9): Measure the planted C41 mesh. The replacement crown's billboard padding reaches below the turf.
+            bool bush = staticProp && Foliage.KindOf(name) == "bush";
             var b = new Bounds(); bool found = false;
-            foreach (var r in GetComponentsInChildren<Renderer>())
+            foreach (var r in GetComponentsInChildren<Renderer>(bush))
             {
                 if (!(r is MeshRenderer || r is SkinnedMeshRenderer) || r.name == "contact shadow" ||
                     r.GetComponentInParent<FxEmitter>() || r.GetComponentInParent<WorldTag>()) continue;
+                // 12-12 (QR, review round 9): The original renderer is still present when its leaves are hidden.
+                if (bush && r.name == "crown") continue;
                 if (found) b.Encapsulate(r.bounds); else { b = r.bounds; found = true; }
             }
             float wx = b.size.x * scaleMult, wz = b.size.z * scaleMult;
@@ -63,14 +67,16 @@ namespace Lingmu.World
             if (staticProp)
             {
                 var centre = b.center; centre.y = b.min.y;
-                float spread = weather ? 1.48f : 1;
+                // 12-12 (QR, review round 9): Keep a soft margin around the bush even on islets without weather.
+                float spread = weather || bush ? 1.48f : 1;
                 bool box = name is "C07_tent" or "C10_storage" or "tent" or "chest";
                 quad = OutdoorFixture.GroundQuad(transform, "contact shadow", Ground(centre),
                     new Vector2(wx * spread, wz * spread), Shared(box)).transform;
                 // 12-07 (GPT review: "dark painted undersides meet almost unchanged grass, so the props lack weight"): outdoors a
                 // tight olive-brown core sits right under the footprint, inside the wide soft blob. Same name, so everything
                 // that skips contact shadows skips it too.
-                if (weather)
+                // 12-12 (QR, review round 9): Bushes have a shaded base in the leaf shader and need just the outer ellipse.
+                if (weather && !bush)
                     OutdoorFixture.GroundQuad(transform, "contact shadow", Ground(centre) + Vector3.up * .002f,
                         new Vector2(wx * .9f, wz * .9f), Shared(box, core: true));
                 enabled = false;   // zero per-frame cost on non-moving scenery

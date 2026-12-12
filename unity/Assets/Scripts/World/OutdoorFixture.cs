@@ -10,6 +10,11 @@ namespace Lingmu.World
         public enum Surface { Stone, Dock, Lamp, Windows, Fire, Lighthouse }
         public Surface surface;
         [HideInInspector] public Vector3 lampGroundNormal = Vector3.up;
+        // 12-12 (QR, review round 9): Only the street posts have room for a wide pool. Bridge and pier lamps keep their fitted patches.
+        [HideInInspector] public bool streetLamp;
+        bool widened, shop;
+        // 12-12 (QR, review round 9): The window wash spans the porch and stall but fades before the lawn beyond them (8.2 × 4.8 m) 建议
+        static readonly Vector2 ShopSize = new(8.2f, 4.8f);
         readonly List<Material> owned = new List<Material>();
         Material poolMaterial;
         MeshRenderer pool, shorePool, landPool;
@@ -124,7 +129,14 @@ namespace Lingmu.World
                 p.y = Deck.center.y;
             }
             if (surface == Surface.Fire) diameter = Vector2.one * Mathf.Max(bounds.size.x, bounds.size.z) * 1.88f;
-            if (surface is Surface.Dock or Surface.Lamp or Surface.Fire)
+            // 12-12 (QR, review round 9): OutdoorWeather attaches the shop windows. Centre the pool between Granny and the stall (.65 m east, 2.90 m south) 建议
+            shop = surface == Surface.Windows && name == "C02_bld_shop_granny";
+            if (shop)
+            {
+                p += new Vector3(.65f, 0, -2.90f);
+                diameter = ShopSize;
+            }
+            if (shop || surface is Surface.Dock or Surface.Lamp or Surface.Fire)
             {
                 var shader = Resources.Load<Shader>("Shaders/OutdoorGround");
                 if (shader)
@@ -137,10 +149,11 @@ namespace Lingmu.World
                     // 12-07: night planks are dark (sRGB ~65), so a multiply-add barely moved them (GPT round 5: "warmth reads on the
                     // last paving stone, much less on the boards"). The dock's pools screen their glow instead (One, OneMinusSrcColor):
                     // a light lifts dark wood the most and never blows out pale stone 建议
-                    if (surface == Surface.Dock)
+                    // 12-12 (QR, review round 9): Screen amber onto dark paving like the dock, softer over the broad shop frontage (.12 gain) 建议
+                    if (surface == Surface.Dock || streetLamp || shop)
                     {
                         poolMaterial.SetFloat("_SrcBlend", (float)BlendMode.One); poolMaterial.SetFloat("_DstBlend", (float)BlendMode.OneMinusSrcColor);
-                        poolMaterial.SetFloat("_Gain", .14f);
+                        poolMaterial.SetFloat("_Gain", shop ? .12f : .14f);
                     }
                     if (Deck.size.z == 0 && !transform.GetComponentInParent<IslandTerrain>())
                     {
@@ -148,8 +161,10 @@ namespace Lingmu.World
                         if (terrain && p.x >= 0 && p.x < terrain.Cols && -p.z >= 0 && -p.z < terrain.Rows)
                             p.y = Mathf.Max(p.y, terrain.SurfaceHeightAt(p.x, -p.z));
                     }
-                    pool = GroundQuad(transform, fire ? "fire pool" : "lantern pool",
+                    // 12-12 (QR, review round 9): Keep the wide decal out of the shop bounds used for doorway framing and contact shadows.
+                    pool = GroundQuad(shop ? transform.parent : transform, shop ? "shop window pool" : fire ? "fire pool" : "lantern pool",
                         p + Vector3.up * .018f, diameter, poolMaterial, surface == Surface.Dock ? BoardSlope : 0);
+                    if (shop) pool.enabled = false;
                     if (surface == Surface.Lamp)
                         pool.transform.rotation = Quaternion.FromToRotation(Vector3.up, lampGroundNormal) * pool.transform.rotation;
                     if (surface == Surface.Dock)
@@ -171,7 +186,8 @@ namespace Lingmu.World
             }
             ready = true;
             SetBurning(burning);
-            enabled = surface is Surface.Dock or Surface.Lamp;
+            // 12-12 (QR, review round 9): Keep the shop's single pool on the same light clock as the lanterns.
+            enabled = shop || surface is Surface.Dock or Surface.Lamp;
         }
 
         internal static MeshRenderer GroundQuad(Transform parent, string label, Vector3 at, Vector2 size, Material material, float slope = 0)
@@ -195,9 +211,41 @@ namespace Lingmu.World
             if (pool) pool.enabled = on;
         }
 
-        void LateUpdate()
+        // 12-12 (QR, review round 9): One soft ellipsoid for Toon and FurShell. Pack inverse squared radii in w, sharing the depth radius vertically (.85 m, linear amber) 建议
+        void ShopLight(bool on)
+        {
+            if (!shop) return;
+            if (on)
+            {
+                var p = pool.transform.position;
+                Shader.SetGlobalVector("_LingmuShopLight", new Vector4(p.x, p.y + .85f, p.z, 4 / (ShopSize.x * ShopSize.x)));
+                Shader.SetGlobalVector("_LingmuShopTint", new Vector4(.38f, .21f, .085f, 4 / (ShopSize.y * ShopSize.y)));
+            }
+            else
+            {
+                Shader.SetGlobalVector("_LingmuShopLight", Vector4.zero);
+                Shader.SetGlobalVector("_LingmuShopTint", Vector4.zero);
+            }
+        }
+
+        // 12-12 (QR, review round 9): The window quad is a sibling. Hide it and clear the global fill when leaving town.
+        void OnDisable()
+        {
+            if (shop && pool) pool.enabled = false;
+            ShopLight(false);
+        }
+
+        // 12-12 (QR, review round 9): GameSession sets lamplight in Update, before the screenshot coroutines. Publish only on visibility changes.
+        void Update()
         {
             bool visible = Shader.GetGlobalFloat("_LingmuLamplight") > .005f;
+            // 12-12 (QR, review round 9): ContactShadow measures the original footprint in Start. Double only the light afterwards (3.89 m diameter) 建议
+            if (streetLamp && pool && !widened)
+            {
+                pool.transform.localScale *= 2;
+                widened = true;
+            }
+            if (shop && pool && pool.enabled != visible) ShopLight(visible);
             if (pool) pool.enabled = visible;
             if (shorePool) shorePool.enabled = visible;
             if (landPool) landPool.enabled = visible;
@@ -237,6 +285,8 @@ namespace Lingmu.World
 
         void OnDestroy()
         {
+            // 12-12 (QR, review round 9): Remove the sibling decal with its owner even if just the shop is removed.
+            if (shop && pool) Destroy(pool.gameObject);
             decks.Remove(this);
             foreach (var m in owned) Destroy(m);
             if (poolMaterial) Destroy(poolMaterial);

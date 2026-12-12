@@ -113,11 +113,12 @@ Shader "Lingmu/IslandCliff"
                 half fog : TEXCOORD5;
             };
 
-            half Hash21(half2 p)
+            // 12-12 (QR, review round 9): Keep the hash products in float; mobile half can round away the fractions that select bare lobes.
+            half Hash21(float2 p)
             {
-                p = frac(p * half2(123.34h, 456.21h));
-                p += dot(p, p + 45.32h);
-                return frac(p.x * p.y);
+                p = frac(p * float2(123.34f, 456.21f));
+                p += dot(p, p + 45.32f);
+                return half(frac(p.x * p.y));
             }
 
             half VNoise(half2 p)
@@ -160,13 +161,15 @@ Shader "Lingmu/IslandCliff"
 
                 // Macro noise in world space to break horizontal rock repetition & wave the strata boundary
                 half macro = VNoise(half2(i.positionWS.xz * 0.09h + i.positionWS.y * 0.07h));
-                half macro2 = VNoise(half2(i.positionWS.xz * 0.21h - 3.7h));
-                // 12-08 (QN, GPT round 7 #4 + Antigravity #1: "a green lip and a narrow, even soil stripe follow every bend; the
-                // island reads as stacked sheets"): a broad wander (~16 m) on top of the small one moves the turf's lower edge
-                // ±17 cm, so some stretches of green run further down the rock and others stop short over more earth 建议
-                half vergeWave = (macro2 - 0.5h) * 0.14h + (VNoise(half2(i.positionWS.xz * 0.062h + 5.3h)) - 0.5h) * 0.34h;
+                // 12-12 (QR, review round 9): Reserve the 6 m noise for shade width; only the broad 16 m roll bends the turf and its undercut. 建议
+                half shadeNoise = VNoise(half2(i.positionWS.xz / 6.0h - 3.7h));
+                half vergeWave = (VNoise(half2(i.positionWS.xz * 0.062h + 5.3h)) - 0.5h) * 0.34h;
+                half below = half(i.uv.y + vergeWave - _VergeHeight);
 
-                float vergeV = saturate(1.0f - (i.uv.y + vergeWave) / max(_VergeHeight, 0.1f));
+                // 12-12 (QR, review round 9): Stretch the painted fold through a wider fade, from 26 cm above the lip to 14 cm below it, rather than thinning the grass. 建议
+                const half skirtTail = 0.14h;
+                half skirtFade = smoothstep(-0.26h, skirtTail, below);
+                float vergeV = saturate((skirtTail - below) / max(_VergeHeight + skirtTail, 0.1f));
                 float2 vergeUV = float2(i.uv.x, vergeV);
 
                 // 6 texture samples total
@@ -174,7 +177,9 @@ Shader "Lingmu/IslandCliff"
                 half3 rockN    = UnpackNormalScale(SAMPLE_TEXTURE2D(_CliffRockNormal, sampler_CliffRockMap, rockUV), _RockBump);
                 rockCol.rgb = lerp(rockCol.rgb, SAMPLE_TEXTURE2D_LOD(_CliffRockMap, sampler_CliffRockMap, rockUV, 6).rgb, wash);
                 rockN = normalize(lerp(rockN, half3(0.0h, 0.0h, 1.0h), wash * 0.6h));
-                half4 vergeCol = SAMPLE_TEXTURE2D(_CliffVergeMap, sampler_CliffVergeMap, vergeUV);
+                // 12-12 (QR, review round 9): Filter the fine alpha teeth toward the fold (+1.5 mip bias) and lift its dark green toward paper by up to 16%. 建议
+                half4 vergeCol = SAMPLE_TEXTURE2D_BIAS(_CliffVergeMap, sampler_CliffVergeMap, vergeUV, skirtFade * 1.5h);
+                vergeCol.rgb = lerp(vergeCol.rgb, half3(1.0h, 1.0h, 1.0h), skirtFade * 0.16h);
                 half4 baseCol  = SAMPLE_TEXTURE2D(_CliffBaseMap,  sampler_CliffRockMap, baseUV);
                 half3 baseN    = UnpackNormalScale(SAMPLE_TEXTURE2D(_CliffBaseNormal, sampler_CliffRockMap, baseUV), _BaseBump);
 
@@ -191,26 +196,26 @@ Shader "Lingmu/IslandCliff"
 
                 // Roots share the wall mesh. Negative V marks bark; U varies across its lit ridges.
                 half root = step(half(i.uv.y), -0.1h);
-                half vergeMask = vergeCol.a * saturate(half((_VergeHeight - i.uv.y - vergeWave) * 5.0f));
+                // 12-12 (QR, review round 9): Share the smooth skirt edge with the earth and ease the undercut in over 8 cm instead of stamping a dark line. 建议
+                half vergeMask = vergeCol.a * (1.0h - skirtFade);
                 half3 bark = lerp(half3(.115h,.064h,.038h), half3(.31h,.185h,.09h), saturate(half(i.uv.x)));
-                // earth and shade under the turf lip (metres below the verge's ragged bottom edge)
-                half below = half(i.uv.y + vergeWave - _VergeHeight) + (macro - 0.5h) * 0.08h;
-                half underLip = step(0.0h, below);
+                half underLip = smoothstep(0.0h, 0.08h, below);
                 // 12-12 (QQ, GPT round 8 #4): Fade the paired cliff strokes across whole bays using a world-space noise cell of 9 m 建议
                 half rimNoise = VNoise(half2(i.positionWS.xz / 9.0h));
-                // 12-12 (QQ, GPT round 8 #4): Ease both strokes into the sandstone without erasing them. Ramp .30–.70 建议, minimum 35% 建议
+                // 12-12 (QR, review round 9): Let both contrast and physical reach disappear in the same bays, with no minimum stripe.
                 half presence = smoothstep(0.30h, 0.70h, rimNoise);
-                half stripeGate = underLip * lerp(0.35h, 1.0h, presence);
+                half stripeGate = underLip * presence;
                 // 12-12 (QQ, GPT round 8 #4): Reuse the slower XZ drift to move the ochre falloff without moving the sod edge. Shift ±12% 建议
                 half shiftFraction = (drift * 2.0h - 1.0h) * 0.12h;
-                half soilDrop = half(_LipSoil) * (0.8h + 0.6h * macro);
-                half soil = stripeGate * (1.0h - smoothstep(half(_LipSoil) * 0.55h, soilDrop, below - shiftFraction * soilDrop));
-                // 12-07 (GPT re-review "the shade follows every scallop at nearly constant width, like another stripe"): how far
-                // the shade reaches wanders with the big noise, from a short lip to a long drip down the wall
-                // 12-12 (QQ, GPT round 8 #4): Shift the dark stroke by its own reach and fade both lipAO darkening factors with the ochre shelf.
-                half shadeDrop = half(_LipShadeDrop) * (0.35h + 1.3h * macro * macro2);
-                half lipAO = stripeGate * (1.0h - smoothstep(0.0h, shadeDrop, below - shiftFraction * shadeDrop));
-                stoneRGB = lerp(stoneRGB, half3(0.40h, 0.29h, 0.20h) * (0.9h + 0.2h * macro), soil * 0.85h);
+                // 12-12 (QR, review round 9): Taper the shelf and its 45% feather together, with ±15% macro variation. The 1 mm guard protects only the smoothstep interval. 建议
+                half soilDrop = half(_LipSoil) * presence * (0.85h + 0.30h * macro);
+                half soil = stripeGate * smoothstep(0.0h, max(soilDrop * 0.45h, 0.001h), soilDrop * (1.0h + shiftFraction) - below);
+                // 12-12 (QR, review round 9): Give the shade its own ±15% width variation and 65% strength so it neither parallels the shelf nor inks the turf edge. 建议
+                half shadeDrop = half(_LipShadeDrop) * presence * (0.85h + 0.30h * shadeNoise);
+                half lipAO = stripeGate * 0.65h * smoothstep(0.0h, max(shadeDrop, 0.001h), shadeDrop * (1.0h + shiftFraction) - below);
+                // 12-12 (QR, review round 9): Leave at most an 8% diffuse earth wash across bare sandstone, not a residual band of fixed width. 建议
+                half earthHint = (1.0h - presence) * (1.0h - rockToBase) * 0.08h;
+                stoneRGB = lerp(stoneRGB, half3(0.40h, 0.29h, 0.20h) * (0.9h + 0.2h * macro), soil * 0.85h + earthHint);
                 stoneRGB *= lerp(half3(1, 1, 1), half3(0.80h, 0.82h, 0.92h), lipAO * _LipShade * 1.6h) * (1.0h - lipAO * _LipShade * 0.45h);
                 half3 albedo = lerp(lerp(stoneRGB, vergeCol.rgb, vergeMask), bark, root) * _BaseColor.rgb;
 

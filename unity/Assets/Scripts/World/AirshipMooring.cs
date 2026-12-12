@@ -11,14 +11,16 @@ namespace Lingmu.World
         const float Swell = .045f, SwellHz = .32f;
         const float Diameter = .055f;                  // .055 m 建议
         const float ControlAlong = .42f;               // .42 建议
-        const float BaseSag = .30f, LengthSag = .18f;  // .30 m 建议, .18 建议
+        // 12-12 (QR, review round 9): Double the downward bow and bring its midpoint 5 cm toward the dock view 建议
+        const float BaseSag = .60f, LengthSag = .36f, SideSag = .10f;
         static readonly Color Hemp = new Color32(223, 161, 85, 255); // median sRGB of the four C13 rope coils
 
         // 12-12 (QQ, review round 8): Use the dock's existing light signal and the shared soft additive stamp.
         static readonly int Lamplight = Shader.PropertyToID("_LingmuLamplight");
         static readonly int Wetness = Shader.PropertyToID("_LingmuWetness");
-        static readonly Color LanternColor = new Color32(0xff, 0xc9, 0x79, 255); // #ffc979 建议
-        MeshRenderer halo;
+        // 12-12 (QR, review round 9): Use amber #ffad4e for the soft pool and the smaller glass highlight 建议
+        static readonly Color LanternColor = new Color32(0xff, 0xad, 0x4e, 255);
+        MeshRenderer halo, core;
         Transform lanternFrame;
         Vector3 lanternLocal, lanternHalfSize;
         Camera eye;
@@ -62,6 +64,22 @@ namespace Lingmu.World
         static Vector3 ShipAt(MeshFilter ship, float blenderX, float blenderY, float blenderZ) =>
             At(ship, 1f - blenderX, blenderY, blenderZ);
 
+        // 12-12 (QR, review round 9): Share C13's measured post centres with the follower. They have no separate colliders.
+        static Vector3 BollardFoot(MeshFilter pier, bool far) => far
+            ? At(pier, .86642f, .86738f, .29167f) : At(pier, .85384f, .13453f, .29167f);
+
+        // 12-12 (QR, review round 9): Cache narrow spans of the baked post, hanging lanterns and wraps. Allow for their painted rims 建议
+        internal static void DockPosts(GameObject dock, System.Collections.Generic.List<(Vector3 foot, Vector3 top, float radius)> posts)
+        {
+            var pier = Body(dock);
+            if (!pier) return;
+            posts.Add((At(pier, .07f, .645f, .32f), At(pier, .07f, .645f, .90f), .085f));
+            posts.Add((At(pier, .04f, .365f, .50f), At(pier, .04f, .365f, .75f), .12f));
+            posts.Add((At(pier, .32f, .65f, .70f), At(pier, .32f, .65f, .95f), .12f));
+            posts.Add((BollardFoot(pier, false), At(pier, .85384f, .13453f, .478f), .19f));
+            posts.Add((BollardFoot(pier, true), At(pier, .86642f, .86738f, .499f), .19f));
+        }
+
         bool Init(GameObject dock)
         {
             // 12-12 (QQ, review round 8): Reattaching a ship must not duplicate its rope or enlarge its measured bounds.
@@ -72,10 +90,9 @@ namespace Lingmu.World
             rest = transform.position;
             phase = (rest.x * .37f + rest.z * .21f) % 6.28f;
 
-            // 12-12 (QQ, review round 8): The two upper wraps sit over the tip plank. Use its measured top and the ship-facing side.
-            const float BoardAtPosts = .29167f; // measured Blender Z fraction at the outer plank
-            var a = At(pier, .85384f, .13453f, BoardAtPosts);
-            var b = At(pier, .86642f, .86738f, BoardAtPosts);
+            // 12-12 (QR, review round 9): Keep the original tip plank anchors shared with the post visibility test.
+            var a = BollardFoot(pier, false);
+            var b = BollardFoot(pier, true);
             var center = ShipAt(ship, .5f, .5f, .5f);
             bollard = (a - center).sqrMagnitude < (b - center).sqrMagnitude ? a : b;
             bollard += Vector3.up * .15f; // .15 m above boards 建议
@@ -90,7 +107,8 @@ namespace Lingmu.World
             float across = pier.transform.TransformVector(Vector3.up * pier.sharedMesh.bounds.size.y).magnitude;
             // 12-12 (QQ, review round 8): Assume a round post with the wooden radius measured at wrap height, then enter the outer rope strand.
             bollard += outward * (across * .0963f + .02f); // radius / across .0963 建议, strand offset .02 m 建议
-            side = outward == Vector3.zero ? Vector3.right : Vector3.Cross(Vector3.up, outward);
+            // 12-12 (QR, review round 9): Both east berths face the southwest dock camera. Keep the bow fixed when the player orbits.
+            side = outward == Vector3.zero ? Vector3.back : Vector3.Cross(Vector3.up, outward);
 
             CacheDeck(pier, end);
             MakeTube(end - bollard);
@@ -107,6 +125,8 @@ namespace Lingmu.World
             deck.Encapsulate(At(pier, Left, Far, Top));
             deck.Encapsulate(At(pier, Right, Near, Top));
             deck.Expand(Diameter);
+            // 12-12 (QR, review round 9): The lateral Bézier term peaks at half SideSag. Pad both sides before clipping the straight run.
+            deck.Expand(new Vector3(Mathf.Abs(side.x), 0, Mathf.Abs(side.z)) * SideSag);
             deckFloor = deck.max.y - bollard.y;
             var start = bollard;
             start.y = end.y = deck.center.y;
@@ -126,7 +146,8 @@ namespace Lingmu.World
         // 12-12 (QQ, review round 8): Use the requested slack unless the continuous curve would intersect a plank between rings.
         Vector3 Control(Vector3 end)
         {
-            var c = end * ControlAlong + Vector3.down * (BaseSag + LengthSag * end.magnitude);
+            // 12-12 (QR, review round 9): Bend the middle toward the near side, keeping both measured attachments fixed.
+            var c = end * ControlAlong + Vector3.down * (BaseSag + LengthSag * end.magnitude) + side * SideSag;
             if (deckEnter > deckExit) return c;
             // B is the local origin above the boards. The strongest lower bound on C occurs at this t or a clipped endpoint.
             float a = Mathf.Sqrt(Mathf.Max(0, -deckFloor));
@@ -166,27 +187,32 @@ namespace Lingmu.World
             var high = end + Vector3.up * Swell;
             var bounds = new Bounds(Vector3.zero, Vector3.zero);
             bounds.Encapsulate(low); bounds.Encapsulate(high);
-            bounds.Encapsulate(low * ControlAlong + Vector3.down * (BaseSag + LengthSag * low.magnitude));
+            // 12-12 (QR, review round 9): Include the sideways bow at the lowest point of the ship's swell.
+            bounds.Encapsulate(low * ControlAlong + Vector3.down * (BaseSag + LengthSag * low.magnitude) + side * SideSag);
             bounds.Encapsulate(Control(low)); bounds.Encapsulate(Control(high));
             bounds.Expand(Diameter);
             tube.bounds = bounds;
             line.GetComponent<MeshFilter>().sharedMesh = tube;
         }
 
-        // 12-12 (QQ, review round 8): The line bends in one vertical plane. Its tangent and fixed side give smooth radial normals without mesh readback.
         void WriteTube(Vector3 end)
         {
             var c = Control(end);
+            // 12-12 (QR, review round 9): The curve plane now tilts. Its normal stays perpendicular to every tangent along the tube.
+            var radial = Vector3.Cross(end, c).normalized;
+            if (radial == Vector3.zero) radial = side;
             for (int i = 0; i <= Segments; i++)
             {
                 float t = (float)i / Segments, u = 1 - t;
                 var middle = 2 * u * t * c + t * t * end;
                 var tangent = u * c + t * (end - c);
-                var across = Vector3.Cross(tangent, side).normalized;
+                // 12-12 (QR, review round 9): Keep the hemp cross-section round through the dip.
+                var across = Vector3.Cross(tangent, radial).normalized;
                 for (int j = 0; j < Sides; j++)
                 {
                     int index = i * Sides + j;
-                    var normal = side * circle[j].x + across * circle[j].y;
+                    // 12-12 (QR, review round 9): Use the tilted frame for both positions and smooth normals.
+                    var normal = radial * circle[j].x + across * circle[j].y;
                     normals[index] = normal;
                     vertices[index] = middle + normal * (Diameter * .5f);
                 }
@@ -195,23 +221,29 @@ namespace Lingmu.World
             tube.SetNormals(normals, 0, normals.Length, MeshUpdateFlags.DontRecalculateBounds);
         }
 
-        // 12-12 (QQ, review round 8): The box beneath the bow hook has a separate roof and foot. Use their combined bounds, excluding the hook.
+        // 12-12 (QR, review round 9): Centre on the measured glass between roof and foot. C05 uses one non-readable mesh and atlas.
         void MakeLantern(MeshFilter ship)
         {
             var mat = Resources.Load<Material>("Materials/FxAdd");
             if (!mat) return;
             lanternFrame = ship.transform;
-            var center = ShipAt(ship, .492474f, .049341f, .275872f);
+            // 12-12 (QR, review round 9): Aim at the pane centre while keeping the full box clearance for oblique views.
+            var center = ShipAt(ship, .492f, .039f, .2685f);
             lanternLocal = lanternFrame.InverseTransformPoint(center);
             var size = Vector3.Scale(ship.sharedMesh.bounds.size, new Vector3(.192850f, .098681f, .156089f));
             lanternHalfSize = new Vector3(lanternFrame.TransformVector(Vector3.right * size.x).magnitude,
                 lanternFrame.TransformVector(Vector3.up * size.y).magnitude, lanternFrame.TransformVector(Vector3.forward * size.z).magnitude) * .5f;
-            float width = 2 * lanternHalfSize.x * 2.4f; // 2.4 × measured box width 建议
+            // 12-12 (QR, review round 9): Halve the halo to 1.2 box widths so the wood remains visible 建议
+            float width = 2 * lanternHalfSize.x * 1.2f;
             halo = FogSmoke.Quad(null, "gondola lantern glow", mat);
             halo.transform.position = center;
             halo.transform.localScale = new Vector3(width, width, 1);
             halo.transform.SetParent(lanternFrame, true);
-            halo.enabled = false;
+            // 12-12 (QR, review round 9): Share the facing transform and FxAdd falloff, with the core at 55% of the halo width 建议
+            core = FogSmoke.Quad(halo.transform, "gondola lantern core", mat);
+            core.transform.localScale = new Vector3(.55f, .55f, 1);
+            halo.enabled = core.enabled = false;
+            UpdateLantern();
         }
 
         // 12-12 (QQ, review round 8): Recover GameSession's dock-lamp time curve from its wet-day floor, so rain alone cannot light this lantern.
@@ -220,8 +252,11 @@ namespace Lingmu.World
             if (!halo) return;
             float wetFloor = .34f * Shader.GetGlobalFloat(Wetness); // mirrored from GameSession.OutdoorLight
             float night = Mathf.InverseLerp(wetFloor, 1, Shader.GetGlobalFloat(Lamplight));
+            // 12-12 (QR, review round 9): Bring the glass up gently by dusk (0.36 → 0.648) while keeping wet daylight dark 建议
+            night = Mathf.SmoothStep(0, 1, Mathf.Sqrt(night));
             if (night > 0 && (!eye || !eye.isActiveAndEnabled)) eye = Camera.main;
-            halo.enabled = night > 0 && eye && eye.isActiveAndEnabled;
+            // 12-12 (QR, review round 9): Both renderers must turn off in daylight.
+            halo.enabled = core.enabled = night > 0 && eye && eye.isActiveAndEnabled;
             if (!halo.enabled) return;
 
             // 12-12 (QQ, review round 8): Project the box centre onto its camera-facing surface so its opaque baked panes cannot hide the glow.
@@ -235,14 +270,18 @@ namespace Lingmu.World
             if (night != lastLamplight)
             {
                 var tint = LanternColor;
-                tint.a = night;
+                // 12-12 (QR, review round 9): Limit the soft surround to 32% so the wood grain reads 建议
+                tint.a = .32f * night;
                 PropFx.Tint(halo, tint);
+                // 12-12 (QR, review round 9): Add 46% only at the glass for a combined 78% peak 建议
+                tint.a = .46f * night;
+                PropFx.Tint(core, tint);
                 lastLamplight = night;
             }
         }
 
-        // 12-12 (QQ, review round 8): Keep the original heave and update only the existing tube streams and lantern.
-        void LateUpdate()
+        // 12-12 (QR, review round 9): Move the ship, line and lantern together before coroutine captures.
+        void Update()
         {
             if (!tube) return;
             transform.position = rest + Vector3.up * (Swell * Mathf.Sin(Time.time * 2 * Mathf.PI * SwellHz + phase));

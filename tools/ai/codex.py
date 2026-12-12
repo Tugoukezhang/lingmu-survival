@@ -8,7 +8,7 @@ built-in image_gen tool; the preamble below tells it to paint with that tool (ne
 image under --cwd with the file name the brief asks for, and to finish with a plain list of saved paths.
 By default it may only write inside --cwd (sandbox workspace-write); --write is the same, kept for readability.
 The Codex binary is a copy of the one bundled with the Codex desktop app (D:/ClaudeTools/codex/codex.exe, refreshed
-12-12 from app 26.1209 = CLI 0.177), since the WindowsApps original cannot be executed from outside the app.
+12-12 10:42 from app 26.1209.2770 = CLI 0.177.1, the first that runs gpt-6.3-astra on the ChatGPT plan), since the WindowsApps original cannot be executed from outside the app.
 """
 import argparse, json, os, subprocess, sys, time
 

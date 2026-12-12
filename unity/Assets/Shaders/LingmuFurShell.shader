@@ -28,6 +28,9 @@ Shader "Lingmu/FurShell"
         // 12-12 (QQ, GPT round 8 #1): Keep cached shell materials unchanged unless a wild renderer opts in.
         _FogKeep ("Unfogged colour retained", Range(0, 1)) = 0
         _Dorsal ("Dorsal shade", Range(0, 1)) = 0
+        // 12-12 (QR, review round 9): Only WildPet supplies the facing plane and contour strength.
+        _WildAxis ("Wild front to back (object space)", Vector) = (0, 0, 0, 0)
+        _OutlineFogKeep ("Unfogged outline retained", Range(0, 1)) = 0
     }
     SubShader
     {
@@ -47,6 +50,17 @@ Shader "Lingmu/FurShell"
             #pragma multi_compile_fog
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
+            // 12-12 (QR, review round 9): One soft shop fill matching the ground wash, using squared distance and the existing lamp clock (.04–1 fade) 建议
+            float4 _LingmuShopLight, _LingmuShopTint;
+            half _LingmuLamplight;
+            half3 LingmuShopWash(float3 ws)
+            {
+                if (_LingmuShopLight.w <= 0.0 || _LingmuLamplight <= 0.0h) return half3(0, 0, 0);
+                float3 d = ws - _LingmuShopLight.xyz;
+                float r2 = d.x * d.x * _LingmuShopLight.w + dot(d.yz, d.yz) * _LingmuShopTint.w;
+                half k = 1.0h - smoothstep(0.04, 1.0, r2);
+                return half3(_LingmuShopTint.rgb) * (k * k * _LingmuLamplight);
+            }
 
             TEXTURE2D(_BaseMap); SAMPLER(sampler_BaseMap);
             TEXTURE2D(_FurMask); SAMPLER(sampler_FurMask);
@@ -57,6 +71,9 @@ Shader "Lingmu/FurShell"
                 half _Inner, _Step, _Soft, _Ambient;
                 // 12-12 (QQ, GPT round 8 #1): Append the wild controls without disturbing existing material offsets.
                 half _FogKeep, _Dorsal;
+                // 12-12 (QR, review round 9): Use float for the plane so imported mesh scales cancel accurately.
+                float4 _WildAxis;
+                half _OutlineFogKeep;
             CBUFFER_END
 
             // tangentOS: the volume normal (Editor/LingmuModelImport.VolumeNormals); uv3: bind-pose position in model heights
@@ -65,7 +82,8 @@ Shader "Lingmu/FurShell"
             {
                 float4 positionCS : SV_POSITION; float2 uv : TEXCOORD0; float3 positionWS : TEXCOORD1;
                 // 12-12 (QQ, GPT round 8 #1): Share the fog interpolator with the dorsal mask to keep the mobile slot count unchanged.
-                half3 grow : TEXCOORD2; float3 bind : TEXCOORD3; half2 fogDorsal : TEXCOORD4;
+                // 12-12 (QR, review round 9): Pack facing into the existing fog interpolator.
+                half3 grow : TEXCOORD2; float3 bind : TEXCOORD3; half3 fogDorsal : TEXCOORD4;
             };
 
             Varyings vert(Attributes v)
@@ -87,6 +105,8 @@ Shader "Lingmu/FurShell"
                 // 12-12 (QQ, GPT round 8 #1): Match the body's soft shape using the base object normal, independent of shell growth and combing (0.30 建议 to 0.85 建议).
                 o.fogDorsal.x = ComputeFogFactor(o.positionCS.z);
                 o.fogDorsal.y = smoothstep(0.30h, 0.85h, TransformObjectToWorldNormal(v.normalOS).y);   // world up: pets stand upright, and their FBX meshes may keep Blender axes (12-12 review)
+                // 12-12 (QR, review round 9): Sample the same unexpanded vertex for the body and every fur layer.
+                o.fogDorsal.z = clamp(dot(float4(v.positionOS.xyz, 1.0), _WildAxis), -1.0, 1.0);
                 return o;
             }
 
@@ -139,8 +159,17 @@ Shader "Lingmu/FurShell"
                 // the sun catches the strand tips at the edge facing it: a soft plush fringe, matte, in the fur's own colour
                 col += base * sunCol * (edge * saturate(dot(n, sun.direction) * 1.3h) * 0.28h * k * shadow);
                 // 12-12 (QQ, GPT round 8 #1): Match the body's matte darkening (0.14 建议) and fog retention without changing strand coverage.
+                // 12-12 (QR, review round 9): Warm the painted body and fur together before dorsal shading and fog.
+                col += base.rgb * LingmuShopWash(i.positionWS);
                 col *= 1.0h - 0.14h * i.fogDorsal.y * _Dorsal;
                 col = lerp(MixFog(col, i.fogDorsal.x), col, _FogKeep);
+                // 12-12 (QR, review round 9): Keep the ±8% cue through fog, warming only the front by 1–2% 建议
+                half front = i.fogDorsal.z;
+                col *= 1.0h + 0.08h * front + half3(0.01h, 0.0h, -0.02h) * max(front, 0.0h);
+                // 12-12 (QR, review round 9): Feather roughly one pixel inward on rounded edges, capped at 20% shade on wild coats 建议
+                half grazing = abs(dot(n, v));
+                half contour = 1.0h - smoothstep(0.0h, clamp(2.0h * fwidth(grazing), 0.08h, 0.45h), grazing);
+                col *= 1.0h - 0.20h * contour * _OutlineFogKeep;
                 return half4(col, saturate(a));
             }
             ENDHLSL

@@ -36,10 +36,17 @@ namespace Lingmu.Game
         static readonly int FogKeepId = Shader.PropertyToID("_FogKeep");
         static readonly int DorsalId = Shader.PropertyToID("_Dorsal");
 
-        // 12-12 (QQ, GPT round 8 #1): Share fog retention across body, ink and fur (0.45 建议); enable the full soft dorsal shape (1 建议).
-        static void SetWildValues(MaterialPropertyBlock block)
+        // 12-12 (QR, review round 9): Keep the ink clearer than the coat and pass the same facing plane to both LODs.
+        static readonly int OutlineFogKeepId = Shader.PropertyToID("_OutlineFogKeep");
+        static readonly int WildAxisId = Shader.PropertyToID("_WildAxis");
+
+        // 12-12 (QR, review round 9): Keep the wild facing data in the same block as the existing coat controls.
+        static void SetWildValues(MaterialPropertyBlock block, Vector4 axis)
         {
             block.SetFloat(FogKeepId, 0.45f);
+            // 12-12 (QR, review round 9): Retain 85% of the outline colour, leaving the coat at 45% 建议
+            block.SetFloat(OutlineFogKeepId, 0.85f);
+            block.SetVector(WildAxisId, axis);
             block.SetFloat(DorsalId, 1f);
         }
 
@@ -49,6 +56,13 @@ namespace Lingmu.Game
             var block = new MaterialPropertyBlock();
             foreach (var r in model.GetComponentsInChildren<Renderer>(true))
             {
+                // 12-12 (QR, review round 9): Map the pet's forward to signed mesh depth once, including import turns and scale.
+                if (r.name == "contact shadow") continue;
+                var forward = r.localToWorldMatrix.transpose.MultiplyVector(transform.forward);
+                var box = r.localBounds;
+                var e = Vector3.Scale(forward, box.extents);
+                float reach = Mathf.Abs(e.x) + Mathf.Abs(e.y) + Mathf.Abs(e.z);
+                var axis = reach > 0 ? new Vector4(forward.x, forward.y, forward.z, -Vector3.Dot(forward, box.center)) / reach : Vector4.zero;
                 // 12-12 (QQ, GPT round 8 #1): Existing per-slot blocks take precedence; merge only those already present so other slots still inherit renderer overrides.
                 if (r.HasPropertyBlock())
                 {
@@ -57,13 +71,15 @@ namespace Lingmu.Game
                     {
                         r.GetPropertyBlock(block, slot);
                         if (block.isEmpty) continue;
-                        SetWildValues(block);
+                        // 12-12 (QR, review round 9): Existing slot overrides need the same axis as the renderer.
+                        SetWildValues(block, axis);
                         r.SetPropertyBlock(block, slot);
                     }
                 }
                 // 12-12 (QQ, GPT round 8 #1): Preserve existing renderer properties while covering the body, its Toon ink pass and all appended fur slots.
                 r.GetPropertyBlock(block);
-                SetWildValues(block);
+                // 12-12 (QR, review round 9): Cover shared coat slots without mutating the cached materials.
+                SetWildValues(block, axis);
                 r.SetPropertyBlock(block);
             }
         }

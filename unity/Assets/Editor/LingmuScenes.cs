@@ -83,6 +83,9 @@ public static class LingmuScenes
         AddGame(player, sun); SaveScene(scene, "Expedition");
     }
 
+    // 12-12 (QR, review round 9): Give the sign the old lamp tile, clear of the bench lantern (11.10, 8.05) 建议
+    static readonly Vector2 ShopSign = new(11.10f, 8.05f);
+
     [MenuItem("Lingmu/Build Town")]
     public static void BuildTown()
     {
@@ -117,12 +120,19 @@ public static class LingmuScenes
         var fountain = Place(props, Props + "C06_fountain", plaza.x - .5f, plaza.y - .5f, 2.2f, Fit.Width, 0);
         BuildTownFountain(fountain);
         foreach (var (x, y) in new[] { (-1, -1), (0, -1), (-1, 0), (0, 0) }) walk.Block((int)plaza.x + x, (int)plaza.y + y);
-        // 12-12 (QQ, review round 8): set the shop lamp along the path edge to clear the crates and sign (dx -5.10 建议, dy -2.01 建议).
-        foreach (var (dx, dy) in new[] { (-5.10f, -2.01f), (5.5f, -3f), (-5.5f, 3f), (5.5f, 3f) })
+        // 12-12 (QR, review round 9): Light the plaza end of the walk, leaving just the bench lantern by the stall (-3.95, .80) 建议
+        foreach (var (dx, dy, byKerb) in new[] { (-3.95f, .80f, true), (5.5f, -3f, false), (-5.5f, 3f, false), (5.5f, 3f, false) })
         {
             float x = plaza.x + dx - .5f, y = plaza.y + dy - .5f;
-            OutdoorFixture.Attach(Place(props, Props + "C14_lamp", x, y, 1.8f, Fit.Height, 0), OutdoorFixture.Surface.Lamp);
-            walk.Block(Mathf.FloorToInt(x + .5f), Mathf.FloorToInt(y + .5f));
+            var lamp = Place(props, Props + "C14_lamp", x, y, 1.8f, Fit.Height, 0);
+            OutdoorFixture.Attach(lamp, OutdoorFixture.Surface.Lamp).streetLamp = true;
+            // 12-12 (QR, review round 9): Keep the sign's blocked tile and seeded grass. Only the fitted foot blocks the kerb (.13 m radius) 建议
+            if (byKerb)
+            {
+                SolidBody.Add(lamp, .13f).prop = true;
+                walk.Block(Mathf.FloorToInt(ShopSign.x + .5f), Mathf.FloorToInt(ShopSign.y + .5f));
+            }
+            else walk.Block(Mathf.FloorToInt(x + .5f), Mathf.FloorToInt(y + .5f));
         }
         RopeBridge(props, east.x + .5f, east.y, 1); RopeBridge(props, north.x, north.y - .5f, 0, broken: true);
         ground.SetActive(true);
@@ -313,6 +323,31 @@ public static class LingmuScenes
         return planks[(size, chamfer)] = m;
     }
 
+    // 12-12 (QR, review round 9): Overlap four rounded washes of meadow green, with a broken light vein and a soft cutout edge 建议
+    static Color FlowerRosette(float u, float v)
+    {
+        var p = new Vector2(u - .5f, v - .5f);
+        float grain = Mathf.PerlinNoise(u * 19, v * 24) - .5f;
+        Color result = Color.clear;
+        for (int i = 0; i < 4; i++)
+        {
+            float a = .48f + i * 1.61f;
+            var axis = new Vector2(Mathf.Cos(a), Mathf.Sin(a));
+            float t = Vector2.Dot(p, axis) / (i % 2 == 0 ? .46f : .40f);
+            float side = (p.y * axis.x - p.x * axis.y) / .155f + .09f * Mathf.Sin(t * 4 + i);
+            float end = (t - .45f) / .55f;
+            float alpha = 1 - E(.92f, 1.06f, end * end + side * side + .07f * grain);
+            if (alpha <= 0) continue;
+            float wash = .20f + .58f * t - .12f * side + .15f * grain;
+            var c = Color.Lerp(LingmuDressKit.Ink(0x426741), LingmuDressKit.Ink(0x87aa60), wash);
+            float vein = (1 - E(.02f, .13f, Mathf.Abs(side))) * E(.04f, .28f, t) * (1 - E(.62f, .91f, t));
+            c = Color.Lerp(c, LingmuDressKit.Ink(0xb9ca82), vein * (.52f + grain * .36f));
+            c.a = Mathf.Max(result.a, alpha);
+            result = Color.Lerp(result, c, result.a > 0 ? alpha : 1);
+        }
+        return result;
+    }
+
     static void BuildTownStreet(Transform props, IslandTerrain terrain, Vector2Int north, TownArea area)
     {
         var street = PropFx.Child(props, "示范街", Vector3.zero);
@@ -341,6 +376,9 @@ public static class LingmuScenes
         var red = Paint("Book rose", bark); var clay = Paint("Terracotta", wood);
         var soil = Resources.Load<Material>("Materials/SoilDry");
         var leaf = Resources.Load<Material>("Materials/CropLeaf");
+        // 12-12 (QR, review round 9): Share one flower-only cutout across the beds and tubs. Keep the crop and sign artwork intact (128 px) 建议
+        var rosette = new Material(leaf) { name = "花叶丛" };
+        rosette.SetTexture("_BaseMap", Illustration("Assets/Resources/Textures/Town", "flower_rosette", 128, 128, true, FlowerRosette));
         var daisy = Resources.Load<Material>("Materials/FlowerDaisy");
         var pink = Resources.Load<Material>("Materials/FlowerPink");
         var lampGlass = new Material(Resources.Load<Material>("Materials/LitEmissive")) { name = "广场灯玻璃" };
@@ -378,8 +416,10 @@ public static class LingmuScenes
             {
                 float a = i * 2.40f, r = spread * Mathf.Sqrt(i / 6f);
                 var p = at + new Vector3(Mathf.Cos(a) * r, .04f * Mathf.Sin(a), Mathf.Sin(a) * r * .70f);
-                g.Put(card, leaf, p + Vector3.up * .10f, new(.33f, .28f, 1), new(0, i * 49, -12));
-                g.Put(card, petals, p + Vector3.up * .24f, new(.19f, .19f, 1), new(52, i * 34, 0));
+                // 12-12 (QR, review round 9): Nest heads in low rosettes facing the walk (60° tilt, ±45° yaw, .36 × .34 m, .07/.14 m) 建议
+                float turn = 45 * Mathf.Sin(a);
+                g.Put(card, rosette, p + Vector3.up * .07f, new(.36f, .34f, 1), new(60, turn, 0));
+                g.Put(card, petals, p + Vector3.up * .14f, new(.19f, .19f, 1), new(52, turn, 0));
             }
         }
         void Bench(string label, float x, float y, float yaw, int lampSide)
@@ -509,7 +549,8 @@ public static class LingmuScenes
                 stall.Put(pebble, s < 0 ? clay : green, at + new Vector3((k % 3 - 1) * .205f, .38f, (k / 3 - .5f) * .19f),
                     new(.20f, .21f + k % 2 * .035f, .19f), new(0, k * 37, 0));
         }
-        var sign = Plot("杂货木牌", 12.20f, 7.58f, -23);
+        // 12-12 (QR, review round 9): Set the board on its reserved tile between the crates and the walk.
+        var sign = Plot("杂货木牌", ShopSign.x, ShopSign.y, -23);
         for (int s = -1; s <= 1; s += 2)
             sign.Put(cube, wood, new(0, .40f, s * .11f), new(.54f, .80f, .075f), new(s * 12, 0, 0));
         sign.Put(cube, moss, new(0, .45f, -.144f), new(.46f, .54f, .035f), new(-12, 0, 0));

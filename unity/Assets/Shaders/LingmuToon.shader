@@ -34,6 +34,9 @@ Shader "Lingmu/Toon"
         // 12-12 (QQ, GPT round 8 #1): Default both effects off so shared materials keep their original look outside wild encounters.
         _FogKeep ("Unfogged colour retained", Range(0, 1)) = 0
         _Dorsal ("Dorsal shade", Range(0, 1)) = 0
+        // 12-12 (QR, review round 9): Only WildPet supplies the facing plane and contour strength.
+        _WildAxis ("Wild front to back (object space)", Vector) = (0, 0, 0, 0)
+        _OutlineFogKeep ("Unfogged outline retained", Range(0, 1)) = 0
     }
     SubShader
     {
@@ -48,6 +51,9 @@ Shader "Lingmu/Toon"
                 half _Step, _Soft, _Ambient, _Rim, _OutlineWidth, _Blink, _Cavity, _Volume, _Brush, _SkyRim, _TopLift, _AlwaysRim, _LitRim;
                 // 12-12 (QQ, GPT round 8 #1): Append to the shared layout so every Toon pass agrees without moving existing fields.
                 half _FogKeep, _Dorsal;
+                // 12-12 (QR, review round 9): Use float for the plane so imported mesh scales cancel accurately.
+                float4 _WildAxis;
+                half _OutlineFogKeep;
             CBUFFER_END
         ENDHLSL
 
@@ -64,11 +70,23 @@ Shader "Lingmu/Toon"
             #pragma multi_compile_fog
             #pragma multi_compile_fragment _ _LIGHT_COOKIES
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
+            // 12-12 (QR, review round 9): One soft shop fill matching the ground wash, using squared distance and the existing lamp clock (.04–1 fade) 建议
+            float4 _LingmuShopLight, _LingmuShopTint;
+            half _LingmuLamplight;
+            half3 LingmuShopWash(float3 ws)
+            {
+                if (_LingmuShopLight.w <= 0.0 || _LingmuLamplight <= 0.0h) return half3(0, 0, 0);
+                float3 d = ws - _LingmuShopLight.xyz;
+                float r2 = d.x * d.x * _LingmuShopLight.w + dot(d.yz, d.yz) * _LingmuShopTint.w;
+                half k = 1.0h - smoothstep(0.04, 1.0, r2);
+                return half3(_LingmuShopTint.rgb) * (k * k * _LingmuLamplight);
+            }
 
             // tangentOS: the "volume normal" of the soft overall shape (Editor/LingmuModelImport.VolumeNormals), skinned with the bones
             struct Attributes { float4 positionOS : POSITION; float3 normalOS : NORMAL; float4 tangentOS : TANGENT; float2 uv : TEXCOORD0; };
             // 12-12 (QQ, GPT round 8 #1): Pack the dorsal mask alongside fog to avoid another mobile interpolator slot.
-            struct Varyings { float4 positionCS : SV_POSITION; float2 uv : TEXCOORD0; float3 positionWS : TEXCOORD1; float3 normalWS : TEXCOORD2; half2 fogDorsal : TEXCOORD3; float3 volWS : TEXCOORD4; };
+            // 12-12 (QR, review round 9): Pack facing into the existing fog interpolator.
+            struct Varyings { float4 positionCS : SV_POSITION; float2 uv : TEXCOORD0; float3 positionWS : TEXCOORD1; float3 normalWS : TEXCOORD2; half3 fogDorsal : TEXCOORD3; float3 volWS : TEXCOORD4; };
 
             Varyings vert(Attributes v)
             {
@@ -81,6 +99,8 @@ Shader "Lingmu/Toon"
                 // 12-12 (QQ, GPT round 8 #1): Follow the pet's own up so the painted back turns with it; feather from 0.30 建议 to 0.85 建议
                 o.fogDorsal.x = ComputeFogFactor(o.positionCS.z);
                 o.fogDorsal.y = smoothstep(0.30h, 0.85h, TransformObjectToWorldNormal(v.normalOS).y);   // world up: pets stand upright, and their FBX meshes may keep Blender axes (12-12 review)
+                // 12-12 (QR, review round 9): Sample the same unexpanded vertex for the body and every fur layer.
+                o.fogDorsal.z = clamp(dot(float4(v.positionOS.xyz, 1.0), _WildAxis), -1.0, 1.0);
                 return o;
             }
 
@@ -142,8 +162,17 @@ Shader "Lingmu/Toon"
                 }
                 #endif
                 // 12-12 (QQ, GPT round 8 #1): Darken the finished lighting as matte paint (0.14 建议), then restore a share of that colour through fog.
+                // 12-12 (QR, review round 9): Warm the painted body and fur together before dorsal shading and fog.
+                col += base.rgb * LingmuShopWash(i.positionWS);
                 col *= 1.0h - 0.14h * i.fogDorsal.y * _Dorsal;
                 col = lerp(MixFog(col, i.fogDorsal.x), col, _FogKeep);
+                // 12-12 (QR, review round 9): Keep the ±8% cue through fog, warming only the front by 1–2% 建议
+                half front = i.fogDorsal.z;
+                col *= 1.0h + 0.08h * front + half3(0.01h, 0.0h, -0.02h) * max(front, 0.0h);
+                // 12-12 (QR, review round 9): Feather roughly one pixel inward on rounded edges, capped at 20% shade on wild coats 建议
+                half grazing = abs(dot(nl, v));
+                half contour = 1.0h - smoothstep(0.0h, clamp(2.0h * fwidth(grazing), 0.08h, 0.45h), grazing);
+                col *= 1.0h - 0.20h * contour * _OutlineFogKeep;
                 return half4(col, 1);
             }
             ENDHLSL
@@ -188,8 +217,9 @@ Shader "Lingmu/Toon"
             {
                 half3 base = SAMPLE_TEXTURE2D(_BaseMap, sampler_BaseMap, i.uv).rgb * _BaseColor.rgb;
                 half3 warmInk = lerp(half3(0.36, 0.25, 0.20), base * _OutlineColor.rgb, 0.65);
-                // 12-12 (QQ, GPT round 8 #1): Preserve the silhouette through fog using the same material override as the body, without shading the ink.
-                warmInk = lerp(MixFog(warmInk, i.fog), warmInk, _FogKeep);
+                // 12-12 (QR, review round 9): Hold more ink through fog and deepen it by up to 12%, without widening the geometry 建议
+                warmInk = lerp(MixFog(warmInk, i.fog), warmInk, max(_FogKeep, _OutlineFogKeep));
+                warmInk *= 1.0h - 0.12h * _OutlineFogKeep;
                 return half4(warmInk, 1);
             }
             ENDHLSL

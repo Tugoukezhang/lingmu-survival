@@ -811,6 +811,8 @@ namespace Lingmu.UI
                     TakesThrough(h.t); hold = Mathf.Max(hold, Hit(h, mover, others, mine));
                 }
                 TakesThrough(t);
+                // 12-12 (QR, review round 9): Resolve this replay sample and any new flash before a capture can see the moved holders.
+                arena.PlacePets(cam);
                 if (i >= n - 1 && next == shot.hits.Count && nextTake == takes.Length) break;
                 yield return null;
             }
@@ -854,8 +856,8 @@ namespace Lingmu.UI
                 var mate = teamViews[h.index];
                 GaleArena.Bump(hitter, along, .14f + .12f * hard);
                 GaleArena.Bump(mate, along, .22f, .28f); GaleArena.Twirl(mate);   // the partner pops up and spins: 连携!
-                // 12-12 (QQ, Antigravity round 8 #8): 风在接力的队友身上亮起，文字与星星跟随其外观。
-                arena.WindHit(mate);
+                // 12-12 (QR, review round 9): Anchor the relay flash between the two participating models.
+                arena.WindHit(hitter, mate);
                 var at = mate.Head + Vector3.up * .2f;
                 var link = ShowPetText(mate, .2f, "连携！", new Color(.79f, 1, .91f), 3.8f);
                 link.GetComponent<TextMeshPro>().outlineColor = new Color32(36, 69, 65, 255);
@@ -887,8 +889,8 @@ namespace Lingmu.UI
             GaleArena.Bump(hitter, along, .16f + .16f * hard);
             GaleArena.Bump(other, along, .18f + .16f * hard, .05f + .08f * hard);
             if (h.blocked) { if (other.boss) arena.Soothe(other, Speed); Say("浓雾挡住了，先驱散它"); GameAudio.Play("hit_weak", .5f); return .04f; }
-            // 12-12 (QQ, Antigravity round 8 #8): 风迹碰到宠物时，在受击一方显示柔光。
-            arena.WindHit(other);
+            // 12-12 (QR, review round 9): The partner may land this hit instead of the launching pet.
+            arena.WindHit(hitter, other);
             if (mine)
             {
                 // 12-12 (QQ, Antigravity round 8 #8): 让安心反馈对准被撞宠物的可见头顶。
@@ -1114,6 +1116,8 @@ namespace Lingmu.UI
             {
                 float k = t / .5f; var p = from + (to - from) * k;
                 arena.Move(v, p, 3, to - from); v.holder.position += Vector3.up * (Mathf.Sin(k * Mathf.PI) * .55f);
+                // 12-12 (QR, review round 9): Project at the actual hop height when the coroutine moves after Update.
+                arena.PlacePets(cam);
                 yield return null;
             }
             arena.Move(v, to, 0, to - from); GaleArena.Rest(v); GaleArena.BackToMove(v);
@@ -1128,6 +1132,8 @@ namespace Lingmu.UI
                 float k = t / .8f; arena.Move(v, from + (to - from) * k, 5, dir);
                 v.holder.position += Vector3.up * (Mathf.Abs(Mathf.Sin(k * Mathf.PI * 2)) * .4f);
                 v.holder.localScale = Vector3.one * (1 - k);
+                // 12-12 (QR, review round 9): Refresh the shrinking silhouette before this frame is sampled.
+                arena.PlacePets(cam);
                 yield return null;
             }
             v.holder.gameObject.SetActive(false);

@@ -60,6 +60,8 @@ namespace Lingmu.World
                 foreach (var island in Object.FindObjectsByType<IslandTerrain>(FindObjectsSortMode.None))
                     if (island.gameObject.scene == root.scene) { terrain = island; break; }
             }
+            // 12-12 (QR, review round 9): Town beds bypass ModelLibrary. Use its footprint before hiding the original bush. 建议
+            if (kind == "bush" && !root.GetComponent<ContactShadow>()) ContactShadow.AddStatic(root, .85f);
             TreeCanopy.Upgrade(root, kind, kind == "tree" ? terrain : null);
             if (!template) template = Resources.Load<Material>("Materials/Foliage");
             if (!template) return;

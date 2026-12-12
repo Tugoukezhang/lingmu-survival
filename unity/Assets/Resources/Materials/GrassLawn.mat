@@ -44,6 +44,7 @@ Material:
     - _RootShade: 0.68
     - _SideShade: 0
     - _Strip: 0.26
+    - _TickContrast: 1
     - _TipMix: 0
     - _Vary: 0.8
     - _Wind: 0.035

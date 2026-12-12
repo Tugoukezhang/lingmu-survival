@@ -433,6 +433,8 @@ namespace Lingmu.World
             float R() => (float)rnd.NextDouble();
             bool pave = S.home != null || preset == "town";
             var seeds = new List<Vector2>();
+            // 12-12 (QR, review round 9): Remember the last shop course inside the normal plaza exclusion, including its unjittered edges.
+            (int first, int count, Vector2 at, Vector2 forward, float half) shopEnd = default;
             // 12-12 (QQ, GPT round 8 #5): Remember the original courses and their tangents before filtering can separate a pair.
             var pairs = new List<(int first, int path, Vector2 at, Vector2 forward)>();
             var spans = new List<(int start, int end)>();
@@ -469,6 +471,9 @@ namespace Lingmu.World
                             var at = prev + forward * (next - arc);
                             for (int k = 0; k < across; ++k)
                                 seeds.Add(at + forward * ((R() - .5f) * .15f) + side * (-half + pitch * (k + .5f) + (R() - .5f) * pitch * .42f));
+                            // 12-12 (QR, review round 9): Only the wide westbound street needs a fitted course against the kerb.
+                            if (Flush && w == Lingmu.Game.TownArea.StreetWidth && b.x < a.x && next < PlazaStart)
+                                shopEnd = (seeds.Count - across, across, at, forward, half);
                             // 12-12 (QQ, GPT round 8 #5): Only a two-slot course has the zipper seam; retain both original jitter draws per slot.
                             if (across == 2) pairs.Add((seeds.Count - across, spans.Count, at, forward));
                             next += Pitch * (.90f + .22f * R());   // 建议
@@ -506,7 +511,8 @@ namespace Lingmu.World
                     var mid = (seeds[first] + seeds[first + 1]) * .5f;
                     if (InOpenRun(path, at) && InOpenRun(path, mid)) wideRows.Add(first, (mid, forward));
                 }
-                LayPavers(seeds, stones, R, wideRows);
+                // 12-12 (QR, review round 9): Fit the kerb after the regular flags so other streets keep their seeded shapes and tones.
+                LayPavers(seeds, stones, R, wideRows, shopEnd);
             }
             for (int i = 0; i < roads.Length; ++i)
             {
@@ -522,12 +528,15 @@ namespace Lingmu.World
         // the long main streets can be paved within the town budget
         bool Flush => preset == "town";
         float Pitch => Flush ? .40f : PaverSize;
+        // 12-12 (QR, review round 9): Retain the existing seed exclusion for all ordinary town stones.
+        const float PlazaStart = 3.95f;
 
         // Fit one flagstone around every seed: the seed's Voronoi cell, shrunk by half a joint on each side, capped by a
         // rough octagon so the outermost stones end in rounded shapes, with its corners rounded off.
-        // 12-12 (QQ, GPT round 8 #5): Keep the position list intact and pass only the sparse midpoint replacements and their path directions.
+        // 12-12 (QR, review round 9): The shop end uses its original seeds and the street's own width and tangent.
         void LayPavers(List<Vector2> raw, List<Slab>[] stones, System.Func<float> R,
-            Dictionary<int, (Vector2 mid, Vector2 forward)> wideRows)
+            Dictionary<int, (Vector2 mid, Vector2 forward)> wideRows,
+            (int first, int count, Vector2 at, Vector2 forward, float half) shopEnd)
         {
             var plaza = new Vector2(S.cols * .5f, S.rows * .5f);
             var keep = new List<Vector2>();
@@ -535,19 +544,21 @@ namespace Lingmu.World
             long Key(int x, int y) => ((long)x << 32) ^ (uint)y;
             // 12-12 (QQ, GPT round 8 #5): Consume both slots together so just their midpoint goes through the usual land, plaza, clearing and near tests.
             var wideAxes = new Dictionary<int, Vector2>();
-            for (int i = 0; i < raw.Count; ++i)
+            // 12-12 (QR, review round 9): Revisit only the omitted shop row at the end, keeping the land and duplicate checks.
+            for (int i = 0; i < raw.Count + shopEnd.count; ++i)
             {
                 bool wide = wideRows.TryGetValue(i, out var row);
-                var q = wide ? row.mid : raw[i];
+                bool terminal = i >= raw.Count;
+                var q = wide ? row.mid : raw[terminal ? shopEnd.first + (i - raw.Count) : i];
                 if (wide) ++i;
                 if (q.x < 0 || q.y < 0 || q.x >= S.cols || q.y >= S.rows || !S.land((int)q.x, (int)q.y)) continue;
-                // 12-12 (QQ, Antigravity round 8 #5: "between the grocery's pale slab path and the warm round-stone plaza the paving stops,
-                // leaving bare soil"): the plaza is painted out to r 3.63 but street stones started at 4.3, a ~.45 m ring of soil. They
-                // now start where their caps (~.27 m) end just outside the plaza kerb 建议
-                if (preset == "town" && (q - plaza).magnitude < 3.95f) continue;   // the plaza has its own paving
+                // 12-12 (QR, review round 9): Accept the shop seeds up to the painted kerb at 3.60 m 建议
+                if (Flush && (q - plaza).magnitude < (terminal ? 3.60f : PlazaStart)) continue;
+                // 12-12 (QR, review round 9): The town's oblong dirt clearing swallows this row. Its circular cut below is the boundary here.
                 bool clearing = false;   // the camp clearing stays bare soil; the paths start at its edge
-                foreach (var (a, b, bend, w) in S.curves)
-                    if (w < 0 && SegDistance(q, a, b) < -w * .5f - .05f) { clearing = true; break; }
+                if (!terminal)
+                    foreach (var (a, b, bend, w) in S.curves)
+                        if (w < 0 && SegDistance(q, a, b) < -w * .5f - .05f) { clearing = true; break; }
                 if (clearing) continue;
                 int gx = Mathf.FloorToInt(q.x * 2), gy = Mathf.FloorToInt(q.y * 2);
                 bool near = false;   // two paths meeting: one stone where their seeds crowd
@@ -592,6 +603,17 @@ namespace Lingmu.World
                     float ang = spin + k * Tau / CapSides;
                     var offset = axisX * Mathf.Cos(ang) + axisY * Mathf.Sin(ang);
                     poly.Add(q + offset * (.90f + .20f * R()));
+                }
+                // 12-12 (QR, review round 9): Clip the full strip to each flag's kerb tangent before cutting joints (3.57 m radius, .55/.30 m reach) 建议
+                if (Flush && (q - plaza).magnitude < PlazaStart)
+                {
+                    var side = new Vector2(-shopEnd.forward.y, shopEnd.forward.x) * shopEnd.half;
+                    var inner = shopEnd.at - shopEnd.forward * .55f;
+                    var outer = shopEnd.at + shopEnd.forward * .30f;
+                    poly.Clear();
+                    poly.Add(inner - side); poly.Add(outer - side); poly.Add(outer + side); poly.Add(inner + side);
+                    var inward = (plaza - q).normalized;
+                    ClipHalf(poly, tmp, inward, Vector2.Dot(inward, plaza) - 3.57f);
                 }
                 int gx = Mathf.FloorToInt(q.x * 2), gy = Mathf.FloorToInt(q.y * 2);
                 for (int y = gy - 2; y <= gy + 2 && poly.Count >= 3; ++y)

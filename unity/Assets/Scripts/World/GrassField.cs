@@ -10,6 +10,8 @@ namespace Lingmu.World
         public IslandWalkMap walk;
         public int seed = 1;
         public float tuftsPerTile = 6.5f, flowersPerTile = .45f, meadowFlowers = 4f;
+        // 12-12 (QR, review round 9): Set before Build to calm this island's grass cards and painted turf together. 建议
+        [Range(0, 1)] public float tickContrast = 1f;
         // 11-28 (owner: grass "一簇一簇的", fields in 原神 / 塞尔达 are continuous): a dense lawn of small camera-facing cards
         // cut from one painted strip of blades (Art/Ground/grass_lawn.png) covers the grass; the old tufts stay as accents
         // 12-06 (质感大修, owner: "草的纹理也很小了，也不见了"): a thicker, taller lawn and fuller tufts   // 建议
@@ -108,6 +110,11 @@ namespace Lingmu.World
             groundProps.SetTexture("_GroundMap", builtFor);
             groundProps.SetVector("_GroundST", new Vector4(1 / sx, 1 / sz, -tr.position.x / sx, 1 - tr.position.z / sz));
             groundProps.SetFloat("_GroundMix", .56f);   // 建议 (was .68): the blades keep more of their own painted green
+            // 12-12 (QR, review round 9): Only grass and lawn draws use this block. IslandTerrain also gives each Top its own material clone.
+            float contrast = Mathf.Clamp01(tickContrast);
+            groundProps.SetFloat("_TickContrast", contrast);
+            var top = tr.Find("Top")?.GetComponent<MeshRenderer>()?.sharedMaterial;
+            if (top && top.HasProperty("_TickContrast")) top.SetFloat("_TickContrast", contrast);
             var meadow = terrain.Meadow;
             bool zones = terrain.UsesGroundZones;
             var rnd = new System.Random(seed ^ 0x4825);
