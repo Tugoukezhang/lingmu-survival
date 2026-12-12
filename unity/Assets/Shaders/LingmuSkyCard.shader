@@ -69,9 +69,10 @@ Shader "Lingmu/SkyCard"
                 }
                 half4 c = SAMPLE_TEXTURE2D(_BaseMap, sampler_BaseMap, TRANSFORM_TEX(lv, _BaseMap));
                 c.a *= 1 - 0.3 * wisp * (1 - c.a);                     // only the soft fringe thins and fills
-                c.rgb = lerp(c.rgb, _HazeColor.rgb, _Haze);
+                // 12-12 (QT, precision round): Cloud haze follows the live horizon. Backdrop already compensates the island cards' tint.
+                half3 air = _Billow > 0 ? unity_FogColor.rgb : _HazeColor.rgb * _BaseColor.rgb;
                 if (_SeaFade > 0) c.a *= saturate((i.positionWS.y - _SeaY) / _SeaFade);
-                half3 rgb = c.rgb * _BaseColor.rgb;
+                half3 rgb = lerp(c.rgb * _BaseColor.rgb, air, _Haze);
                 if (_UseFog > 0.5) rgb = MixFog(rgb, i.fog);
                 return half4(rgb, c.a * _BaseColor.a);
             }

@@ -26,7 +26,13 @@ namespace Lingmu.World
             // holder and the artwork, at the feet; Wobble() rings its scale after every knock and adds the bounce, the
             // twirl, the dizzy sway and the lean into speed (QB-4: "宠物动作多样化")
             internal Transform jelly;
-            // 12-12 (QQ, Antigravity round 8 #8): 头顶随可见模型走，根节点继续提供场地坐标。
+            // 12-12 (QT, precision round): Only the art root carries hit stretch, with a snapshot of the ordinary spring and its renderers. 建议
+            internal PetView struckBy, relayFrom;
+            internal float hitAt, press;
+            internal int flashFrame = -1;
+            internal Vector3 springScale = Vector3.one;
+            // 12-12 (QT, precision round): Split renderers alone need a prewarmed second surface for whole-pet contact light.
+            internal Renderer[] surfaces, flashLayers;
             internal bool foe;
             // 12-12 (QS, review round 10): Only the visual step limiter and the unskinned projection need a scaled fallback footprint.
             internal float Footprint => boss ? Gale.BossR : (foe ? Gale.FoeR : Gale.PetR) * PetScale;
@@ -79,8 +85,9 @@ namespace Lingmu.World
         // 12-12 (QR, review round 9): One set of batches lives and dies with this island. 建议
         internal GaleFx fx;
         GaleGarden garden;
-        // 12-12 (QR, review round 9): Six visible dot groups carry one moving highlight down the aim path. 建议
+        // 12-12 (QT, precision round): Hold only the active forecast references. Keep the six pooled groups for the shot and both partners. 建议
         readonly GaleBrush[] guide = new GaleBrush[6];
+        readonly List<(List<GV> path, int budget, float total)> guidePaths = new List<(List<GV>, int, float)>(3);
         bool poseLocked;
         // Billboard-plane centres and full sizes, in units of the rules body's radius.
         static readonly (float x, float y, float width, float height)[] FogPuffs = {
@@ -107,12 +114,7 @@ namespace Lingmu.World
         Vector3 windDrift;
         readonly List<Object> arenaOwned = new List<Object>();
         MeshRenderer ribbonRenderer, beamRenderer;
-        // 12-12 (QR, review round 9): Keep the original warm-white core over the new air burst. 建议
-        static readonly Color32 WindWhite = new Color32(255, 246, 227, 255);
-        // 12-12 (QR, review round 9): Keep one shared pair of model-anchored flash stamps. 建议
-        MeshRenderer hitGlow, hitCore;
-        PetView glowTarget, glowSource;
-        float glowStarted;
+        // 12-12 (QT, precision round): A projected contact now lives on each struck pet so concurrent hits cannot steal a shared glow.
         Material ribbonMat;
         class CalmUi { public Transform root; public Mesh fill; public Renderer renderer; public float shown; public int segments, drawn = -1; }
         // 12-12 (QR, review round 9): Keep the tested shooter anchor on the body and slide only its painted rings to the visible feet. 建议
@@ -122,7 +124,9 @@ namespace Lingmu.World
         readonly List<Renderer> heartMarks = new List<Renderer>(3);
         readonly Renderer[] orbMarks = new Renderer[Gale.OrbMax];
         Mesh linkLoop;
-        LineRenderer band, railGlow;
+        // 12-12 (QT, precision round): Pull and freehand wind share a prewarmed strip, independent of the landing marker.
+        GaleBrush band;
+        Vector3 pullAnchor;
         readonly Dictionary<PetView, CalmUi> calmUis = new Dictionary<PetView, CalmUi>();
         readonly Dictionary<PetView, Transform> circleHints = new Dictionary<PetView, Transform>();
         float hintPulse;
@@ -203,9 +207,10 @@ namespace Lingmu.World
             grass.quietOpenTurf = true; grass.flowersPerTile = grass.tuftsPerTile = 0; grass.lawnPerTile = 20; grass.tickContrast = .38f;
             var ink = GaleBrush.Ink(arenaOwned);
             garden = new GaleGarden(transform, g.field.radius, ink, arenaOwned, g.team.Count + g.foes.Count);
-            for (int i = 0; i < guide.Length; i++)
-                guide[i] = new GaleBrush(transform, "dot", ink, arenaOwned, MaxDots / guide.Length, 1);
+            // 12-12 (QT, precision round): The cream feather replaces the old triangle in the shared arena sheet. 建议
             fx = new GaleFx(transform, seed, ink, arenaOwned);
+            for (int i = 0; i < guide.Length; i++)
+                guide[i] = new GaleBrush(transform, "dot", ink, arenaOwned, MaxDots * 2 / guide.Length, 1);
 
             // 12-12 (QS, review round 10): The baked turf includes the grid's scallops. Seat each bed and post there before fading the ribbon.
             fieldRadius = g.field.radius;
@@ -288,11 +293,7 @@ namespace Lingmu.World
             garden.Finish();
             rockSquish = new float[rockViews.Count]; rockVel = new float[rockViews.Count];
             if (g.Boss) BuildLighthouse(g);
-            // 12-12 (QR, review round 9): Prewarm the contact stamps so a first bonk costs no object creation. 建议
-            hitGlow = Stamp(transform, "wind hit glow", Soft, WindWhite, Vector3.one);
-            hitCore = Stamp(hitGlow.transform, "wind hit core", Soft, WindWhite, Vector3.one * .44f);
-            hitGlow.sortingOrder = 2; hitCore.sortingOrder = 3;
-            hitGlow.enabled = hitCore.enabled = false;
+            // 12-12 (QT, precision round): Both contact stamps now share the dynamic impact mesh.
             BuildAim(); SetWind(g.field.wind);
         }
 
@@ -311,43 +312,30 @@ namespace Lingmu.World
                 float fraction = i / 4f;
                 var ray = Gale.BeamDir.Rotate((fraction - .5f) * Gale.BeamAngle * Mathf.Deg2Rad);
                 vertices[i + 1] = new Vector3(ray.x * Gale.BeamLength, .055f, ray.y * Gale.BeamLength);
-                uv[i + 1] = new Vector2(1 - Mathf.Abs(2 * fraction - 1), 1);
+                // 12-12 (QT, precision round): Signed transverse coordinate for the curved light profile. Keep the sector vertices exact. 建议
+                uv[i + 1] = new Vector2(2 * fraction - 1, 1);
             }
             fan.vertices = vertices; fan.uv = uv;
             fan.triangles = new[] { 0,1,2, 0,2,3, 0,3,4, 0,4,5 };
             beam.gameObject.AddComponent<MeshFilter>().sharedMesh = fan;
-            beamRenderer = beam.gameObject.AddComponent<MeshRenderer>(); beamRenderer.sharedMaterial = LampInk();
+            // 12-12 (QT, precision round): Submit the fitted beam axis from the lens through the middle turf sample. 建议
+            beamRenderer = beam.gameObject.AddComponent<MeshRenderer>();
+            beamRenderer.sharedMaterial = LampInk(transform.TransformDirection((vertices[3] - vertices[0]).normalized));
             beamRenderer.shadowCastingMode = ShadowCastingMode.Off; beamRenderer.receiveShadows = false;
 
             var mist = PropFx.Ink("mist");
             foreach (var cloud in g.fog) AddFog(cloud, mist);
         }
 
-        Material LampInk()
+        // 12-12 (QT, precision round): Feather the fan in the view-dependent shader instead of allocating a fixed ramp texture. 建议
+        Material LampInk(Vector3 axis)
         {
-            const int n = 48;
-            var tex = new Texture2D(n, n, TextureFormat.RGBA32, false) {
-                name = "lighthouse wash", wrapMode = TextureWrapMode.Clamp, filterMode = FilterMode.Bilinear
-            };
-            var pixels = new Color32[n * n];
-            // 12-05: U and V grow together from the apex, so U/V feathers the angle independently of distance.
-            for (int y = 0; y < n; y++)
-            {
-                float depth = y / (n - 1f), along = .68f * Mathf.SmoothStep(1, 0, depth);
-                var gold = Color.Lerp(PropFx.Gold, PropFx.Cream, .4f * depth);
-                for (int x = 0; x < n; x++)
-                {
-                    gold.a = y == 0 ? 0 : along * Mathf.SmoothStep(0, 1, x / (float)y);
-                    pixels[y * n + x] = gold;
-                }
-            }
-            tex.SetPixels32(pixels); tex.Apply(false, true);
-            var mat = new Material(Solid) { name = "lighthouse ink" };
-            if (mat.HasProperty("_BaseMap")) mat.SetTexture("_BaseMap", tex);
-            if (mat.HasProperty("_MainTex")) mat.SetTexture("_MainTex", tex);
-            if (mat.HasProperty("_DstBlend")) mat.SetFloat("_DstBlend", (float)BlendMode.One);
-            if (mat.HasProperty("_Cull")) mat.SetFloat("_Cull", (float)CullMode.Off);
-            arenaOwned.Add(tex); arenaOwned.Add(mat);
+            var mat = new Material(Resources.Load<Shader>("Shaders/GaleInk")) { name = "lighthouse ink" };
+            mat.EnableKeyword("GALE_LAMP");
+            mat.SetVector("_Beam", axis);
+            mat.SetColor("_Gold", new Color(1, .941f, .71f, 1));
+            mat.SetFloat("_DstBlend", (float)BlendMode.One);
+            arenaOwned.Add(mat);
             return mat;
         }
 
@@ -452,37 +440,12 @@ namespace Lingmu.World
         {
             if (v == null || !v.jelly) return;
             if (on) v.tail.Start(v.jelly.position + Vector3.up * (v.height * .41f), fx.Clock);
-            else v.tail.live = false;
+            // 12-12 (QT, precision round): A relay only remembers who passed to it during the current replay.
+            else { v.tail.live = false; v.relayFrom = null; }
         }
 
-        // 12-12 (QR, review round 9): Remember the actual hitter, including a relay. Nest a 44% warm-white core inside the same flash 建议
-        public void WindHit(PetView source, PetView target)
-        {
-            // 12-12 (QR, review round 9): The glow and the outgoing fan share one visual clock through the stop. 建议
-            glowSource = source; glowTarget = target; glowStarted = fx.Clock;
-            hitGlow.enabled = hitCore.enabled = true;
-        }
-
-        // 12-12 (QR, review round 9): Bridge the two visible edges at contact, then let the flash settle onto the target.
-        void UpdateHitGlow(Camera cam, float time)
-        {
-            if (!hitGlow || !hitGlow.enabled) return;
-            float age = (time - glowStarted) / .28f;
-            // 12-12 (QR, review round 9): Limit the bridge to half the intended gap as the hitter bounces away.
-            if (age >= 1 || !glowTarget.holder.gameObject.activeInHierarchy || !glowSource.holder.gameObject.activeInHierarchy)
-            { hitGlow.enabled = hitCore.enabled = false; return; }
-            // 12-12 (QR, review round 9): Use the same point on the resolved silhouettes for both core and surrounding brush fan. 建议
-            hitGlow.transform.SetPositionAndRotation(Contact(cam, glowSource, glowTarget, age), cam.transform.rotation);
-            // 12-12 (QR, review round 9): Size the bridge from the smaller pet so a guardian collision never whites out the player. 建议
-            hitGlow.transform.localScale = Vector3.one * (Mathf.Min(glowSource.height, glowTarget.height) * Mathf.Lerp(.65f, .95f, age));
-            Color ink = WindWhite; ink.a = .81f * (1 - age);
-            PropFx.Tint(hitGlow, ink);
-            // 12-12 (QR, review round 9): A near-white centre at 96% fades faster than the outer wash 建议
-            PropFx.Tint(hitCore, new Color(1, .985f, .94f, .96f * (1 - age) * (1 - age)));
-        }
-
-        // 12-12 (QR, review round 9): Resolve individual close contacts after screen separation, including several hits in one replay sample. 建议
-        internal static Vector3 Contact(Camera cam, PetView source, PetView target, float age)
+        // 12-12 (QT, precision round): Anchor each burst once in the resolved gap so it lingers at impact when the pets separate. 建议
+        internal static Vector3 Contact(Camera cam, PetView source, PetView target, out Vector3 core)
         {
             var pixel = target.screen;
             Vector2 delta = source.screen - pixel;
@@ -490,10 +453,14 @@ namespace Lingmu.World
             float edge = target.Reach(toward);
             float middle = (delta.magnitude + edge - source.Reach(toward)) * .5f;
             float bridge = Mathf.Clamp(middle, 0, edge + HeadGap(target, source) * .5f);
-            pixel += (Vector3)toward * (bridge * Mathf.SmoothStep(1, 0, age));
-            // 12-12 (QS, review round 10): Match the fallback flash depth to the projected art. 建议
+            // 12-12 (QT, precision round): Both core frames now stay at the visible point of contact.
+            pixel += (Vector3)toward * bridge;
+            // 12-12 (QT, precision round): Only the flash clears the whole coat. Let the face occlude passing bristles at body depth. 建议
+            var at = cam.ScreenToWorldPoint(pixel);
             pixel.z -= target.skin ? target.skin.bounds.extents.magnitude : target.DisplayHeight * .5f;
-            return cam.ScreenToWorldPoint(pixel);
+            core = cam.ScreenToWorldPoint(pixel);
+            at.y = Mathf.Max(at.y, target.jelly.position.y + .44f);
+            return at;
         }
 
         // 12-06 (GaleFx): the kick-off: a ring of wind and dust under the feet, opposite the launch direction
@@ -597,6 +564,9 @@ namespace Lingmu.World
             fx.strength = Mathf.InverseLerp(Gale.WindMin, Gale.WindMax, s);
         }
 
+        // 12-12 (QT, precision round): Respect motion changes made in phone settings during a battle.
+        void OnApplicationFocus(bool focused) { if (focused) fx?.ReadMotion(); }
+
         void OnDestroy()
         {
             WindField.Clear();
@@ -660,9 +630,8 @@ namespace Lingmu.World
             // 12-12 (QS, review round 10): The cloth now starts with the first camera pose. Pulse the predictive hearts on the update clock. 建议
             float breathe = .66f * (1 + .09f * Mathf.Sin(t * 6.3f));
             foreach (var mark in heartMarks) if (mark) mark.transform.localScale = Vector3.one * breathe;
-            // 12-12 (QR, review round 9): Send a bright wave along the six interleaved groups without moving any predicted point. 建议
-            if (shooter != null && shooter.pull > 0)
-                for (int i = 0; i < guide.Length; i++) guide[i].Pulse(.5f + .5f * Mathf.Cos(i * (2 * Mathf.PI / guide.Length) - t * 8));
+            // 12-12 (QT, precision round): Keep the feathers moving during a held drag without asking for another prediction. 建议
+            if (guidePaths.Count != 0) FlowGuide(false);
         }
 
         // ---- pets ----
@@ -682,7 +651,7 @@ namespace Lingmu.World
             // 12-12 (QR, review round 9): Replace the model's LateUpdate blob with a pooled ground wash that stays on the turf through jumps. 建议
             if (model.TryGetComponent<ContactShadow>(out var blob)) blob.Remove();
             model.SetParent(jelly, true);
-            // 12-12 (QS, review round 10): Cache the fitted skin for QR's oriented bounds and head projection.
+            // 12-12 (QT, precision round): Resolve the authored skin and probes before adding any split-mesh overlay.
             v.model = model; v.jelly = jelly;
             v.skin = model.GetComponentInChildren<SkinnedMeshRenderer>();
             v.anim = model.GetComponentInChildren<Animator>();
@@ -738,6 +707,8 @@ namespace Lingmu.World
                 v.anim.applyRootMotion = false;
                 foreach (var p in v.anim.parameters) if (p.name == "Speed" && p.type == AnimatorControllerParameterType.Float) v.speedParam = true;
             }
+            // 12-12 (QT, precision round): Prepare the original fitted surfaces once, including inactive LODs.
+            fx.PrepareFlash(v);
             if (boss) PetClips.Guardian(v.anim, "hover");
             Face(v, facing, true);
             return v;
@@ -818,7 +789,8 @@ namespace Lingmu.World
             var scale = new Vector3(1 - j.x + .5f * (j.y + j.z) - st * .45f, 1 - j.y + .5f * (j.x + j.z) - st * .3f, 1 - j.z + .5f * (j.x + j.y) + st);
             // 12-12 (QR, review round 9): Pull into a broad low crouch, keeping the jelly pivot on the turf. 建议
             scale = Vector3.Scale(scale, new Vector3(1 + .16f * v.pull, 1 - .19f * v.pull, 1 - .10f * v.pull));
-            v.jelly.localScale = Vector3.Max(scale, Vector3.one * .55f);
+            // 12-12 (QT, precision round): The short contact pulse always works from the current unpulsed scale. 建议
+            v.springScale = v.jelly.localScale = Vector3.Max(scale, Vector3.one * .55f);
 
             if (v.hop > 0 || v.hopVel > 0)
             {
@@ -847,7 +819,13 @@ namespace Lingmu.World
         // 12-12 (QR, review round 9): Replay may move holders again after Update. Always start from the current feet, never the last pose.
         internal void PlacePets(Camera cam)
         {
-            // 12-12 (QR, review round 9): At double speed the recorded holders may advance before the visual stop ends. Pin just their art. 建议
+            // 12-12 (QT, precision round): Run before projection and through the held pose, including same-frame replay redraws.
+            bool moving = false;
+            foreach (var pet in pets)
+            {
+                fx.ContactPose(pet);
+                if (pet.struckBy != null) moving = true;
+            }
             if (poseLocked && fx.Frozen)
             {
                 foreach (var p in pets)
@@ -862,7 +840,7 @@ namespace Lingmu.World
             }
             var right = cam ? Vector3.ProjectOnPlane(cam.transform.right, Vector3.up).normalized : transform.right;
             // 12-12 (QR, review round 9): Idle, aiming and entrance poses need no ellipse projections or pair checks.
-            bool moving = hitGlow && hitGlow.enabled;
+            // 12-12 (QT, precision round): Still project stationary targets while their hit pulse is active.
             foreach (var p in pets) if (p.stretch > 0 && p.holder.gameObject.activeInHierarchy) { moving = true; break; }
             float pixels = cam && moving ? cam.pixelHeight * .5f * cam.projectionMatrix.m11 : 0;
             foreach (var p in pets)
@@ -893,8 +871,7 @@ namespace Lingmu.World
                 for (int i = 0; i < pets.Count; i++)
                     for (int j = i + 1; j < pets.Count; j++)
                         Separate(pets[i], pets[j], cam, pass == 0);
-            // 12-12 (QR, review round 9): Latch the separated contact silhouette, including relay hits. Repaint after coroutine moves as well. 建议
-            UpdateHitGlow(cam, fx.Clock);
+            // 12-12 (QT, precision round): The pooled contact reads these separated silhouettes in DrawPose.
             if (fx.Frozen)
             {
                 poseLocked = true;
@@ -913,13 +890,15 @@ namespace Lingmu.World
         {
             garden.Flutter(cam, fx.wind);
             garden.Contact(pets);
-            fx.Draw(pets, cam);
+            // 12-12 (QT, precision round): The same visible count drives the shield and the HUD on this exact sample.
+            fx.Draw(pets, cam, FogCount);
             // 12-12 (QR, review round 9): A sidestepping plush still stands inside the power ring, while the anchor stays on the field sample. 建议
             if (shooter != null && shooter.jelly)
             {
                 var at = shooter.jelly.position; at.y = transform.position.y + .10f;
                 shooterPaint.position = at;
-                if (shooter.pull > 0) band.SetPosition(0, at + Vector3.up * .15f);
+                // 12-12 (QT, precision round): Keep the inner bristles attached to the visible paw during the crouch.
+                if (shooter.pull > 0) PullStroke();
             }
             foreach (var pair in calmUis)
             {
@@ -960,10 +939,12 @@ namespace Lingmu.World
         void Separate(PetView a, PetView b, Camera cam, bool anticipate)
         {
             if (a.screen.z <= 0 || b.screen.z <= 0) return;
-            bool hit = hitGlow && hitGlow.enabled && (glowSource == a && glowTarget == b || glowSource == b && glowTarget == a);
+            // 12-12 (QT, precision round): Apply the existing gap to each real striking pair independently.
+            bool hit = a.struckBy == b || b.struckBy == a;
             if (!hit && a.stretch == 0 && b.stretch == 0) return;
             var mover = a.stretch >= b.stretch ? a : b;
-            if (hit) mover = glowSource;
+            // 12-12 (QT, precision round): Step the incoming plush back, preserving the target and both logical holders.
+            if (hit) mover = a.struckBy == b ? b : a;
             // 12-12 (QR, review round 9): Prefer the active ribbon carrier when deciding which silhouette to back up. 建议
             else if (a.stretch > 0 && a.tail.live) mover = a;
             else if (b.stretch > 0 && b.tail.live) mover = b;
@@ -1066,7 +1047,8 @@ namespace Lingmu.World
             Act(pet, "hit");
             pet.reactionPose = pet.pose; pet.reactionSpeed = pet.boss ? 1 : speed;
             pet.reaction = pet.boss ? .5f : .66f;
-            if (!pet.boss) Sigh(pet, .12f);
+            // 12-12 (QT, precision round): Do not start a longer settling spring on top of the timed contact pulse. 建议
+            if (!pet.boss && pet.struckBy == null) Sigh(pet, .12f);
         }
 
         // 12-12 (QR, review round 9): Honor newer poses such as the guardian cast even if they interrupt a settling reaction. 建议
@@ -1090,17 +1072,9 @@ namespace Lingmu.World
         void BuildAim()
         {
             aimRoot = PropFx.Child(transform, "aim", Vector3.zero);
-            // 12-12 (QR, review round 9): The 48 strokes share six phase meshes. Prewarm the stretch band and freehand rail. 建议
-            band = new GameObject("pull band").AddComponent<LineRenderer>(); band.transform.SetParent(aimRoot, false);
-            band.sharedMaterial = Solid; band.widthMultiplier = .07f; band.numCapVertices = 4;
-            band.shadowCastingMode = ShadowCastingMode.Off; band.receiveShadows = false; band.enabled = false;
-            SetPullBand();
-            railGlow = PropFx.Child(aimRoot, "rail glow", Vector3.zero).gameObject.AddComponent<LineRenderer>();
-            railGlow.sharedMaterial = Solid; railGlow.numCapVertices = 4;
-            railGlow.shadowCastingMode = ShadowCastingMode.Off; railGlow.receiveShadows = false; railGlow.enabled = false;
-            railGlow.widthMultiplier = .24f; railGlow.numCornerVertices = 4;
-            railGlow.startColor = railGlow.endColor = new Color(.59f, .96f, 1, .42f);
-            railGlow.sortingOrder = band.sortingOrder - 1;
+            // 12-12 (QT, precision round): Reserve the longest gesture at the input sampler's minimum step, plus its end cuts. 建议
+            int sections = Mathf.CeilToInt(Gale.RailLength / (Gale.RailSpeed * Gale.Dt)) + 4;
+            band = new GaleBrush(aimRoot, "pull band", fx.strokeInk, arenaOwned, sections, 1);
 
             // 12-12 (QR, review round 9): Preserve the public marker transform. Both painted arcs can tighten toward the actual feet. 建议
             shooterRing = PropFx.Child(transform, "shooter ring", Vector3.zero);
@@ -1124,33 +1098,56 @@ namespace Lingmu.World
             shooterRing.localRotation = Quaternion.Euler(90, 0, 0); shooterRing.gameObject.SetActive(true);
         }
 
-        // 12-12 (QR, review round 9): Follow the existing samples. The outlined cream seeds turn honey-gold and widen as the band loads. 建议
-        void DrawDashes(List<GV> path, int budget, bool partner, ref int used)
+        // 12-12 (QT, precision round): Measure only when a forecast changes, retaining the actual path through every bank. 建议
+        void GuidePath(List<GV> path, int budget)
         {
             float total = 0;
             for (int i = 1; i < path.Count; i++) total += (path[i] - path[i - 1]).Len;
-            float walked = 0, next = partner ? .30f : .77f;
-            // 12-12 (QR, review round 9): Leave air between strokes, including at the broad end of a full pull. 建议
-            float spacing = Mathf.Max(.47f, (total - next) / Mathf.Max(1, budget - 1));
-            int limit = Mathf.Min(MaxDots, used + budget);
-            for (int i = 1; i < path.Count && used < limit; i++)
+            guidePaths.Add((path, budget, total));
+        }
+
+        // 12-12 (QT, precision round): Advect soft heads at 1.2 m/s along arc length. Reuse the same six buffers without replaying the shot. 建议
+        void FlowGuide(bool markWind)
+        {
+            int used = 0;
+            for (int p = 0; p < guidePaths.Count; p++)
             {
-                var step = path[i] - path[i - 1]; float length = step.Len;
-                walked += length;
-                if (walked < next || length < .0001f) continue;
-                var at = path[i] - step * ((walked - next) / length);
-                next += spacing;
-                // 12-12 (QR, review round 9): An upright tip along the recorded tangent survives foreshortening. Partners keep a mint tint. 建议
-                float taper = Mathf.Lerp(1, .79f, i / (float)(path.Count - 1));
-                float size = (.25f + .145f * shooter.pull) * taper * (partner ? .88f : 1);
-                var dir = Dir(step);
-                var tint = partner ? new Color(.73f, 1, .91f, .93f) : Color.Lerp(Color.white, new Color(1, .85f, .53f), shooter.pull);
-                // 12-12 (QR, review round 9): Exclude wind at exactly the visible dots, including partner paths. 建议
-                var point = W(at, .17f);
-                fx.windGaps.Add(point);
-                guide[used % guide.Length].Stamp(Brush.Aim, point, Vector3.Cross(Vector3.up, dir) * size, dir * (1.24f * size), tint);
-                used++;
+                var (path, budget, total) = guidePaths[p];
+                bool partner = p > 0;
+                float first = partner ? .14f : .48f;
+                if (budget <= 0 || total <= first) continue;
+                int count = Mathf.Min(budget, Mathf.CeilToInt((total - first) / .61f));
+                float spacing = (total - first) / count;
+                float walked = 0, next = first + Mathf.Repeat(fx.Clock * 1.2f, spacing);
+                int limit = Mathf.Min(MaxDots, used + count);
+                // 12-12 (QT, precision round): A faint offset only on the ground leaves both sides of the painted feather open. 建议
+                var ink = partner ? new Color(.78f, 1, .94f) : new Color(1, .98f, .895f);
+                for (int i = 1; i < path.Count && used < limit; i++)
+                {
+                    var step = path[i] - path[i - 1];
+                    float length = step.Len;
+                    walked += length;
+                    if (length < .0001f || walked < next) continue;
+                    var dir = Dir(step);
+                    while (next <= walked && used < limit)
+                    {
+                        var at = path[i] - step * ((walked - next) / length);
+                        var point = W(at, .17f);
+                        if (markWind) fx.windGaps.Add(point);
+                        float fade = Mathf.Clamp01(Mathf.Min(next - first, total - next) * 3 / spacing);
+                        float taper = Mathf.Lerp(1, .81f, next / total);
+                        var along = dir * (Mathf.Min(.97f, spacing) * 1.46f * taper);
+                        var across = Vector3.Cross(dir, Vector3.up) * ((.26f + .16f * shooter.pull) * taper * (partner ? .87f : 1));
+                        var group = guide[used % guide.Length];
+                        group.Stamp(Brush.Feather, point - Vector3.up * .032f, along, across, new Color(.55f, .47f, .36f, .22f * fade));
+                        ink.a = fade;
+                        group.Stamp(Brush.Feather, point, along, across, ink);
+                        next += spacing;
+                        used++;
+                    }
+                }
             }
+            foreach (var group in guide) group.Flush();
         }
 
         void Mark(ref Renderer mark, string shape, Vector3 at, Color ink)
@@ -1211,7 +1208,8 @@ namespace Lingmu.World
             SetShooter(team[g.b.me.active]);
             shooter.pull = Mathf.Clamp01(power);
             shooterPaint.localScale = Vector3.one * (1 - .19f * shooter.pull);
-            band.widthMultiplier = .085f + .06f * shooter.pull;
+            // 12-12 (QT, precision round): Store the same input point and let only the pressure of the stroke vary.
+            pullAnchor = pullWorld;
             Wobble(shooter, 0);
             // 12-12 (QR, review round 9): Replace the previous wind mask on each drag. Include the pull band and the landing between the last dashes. 建议
             fx.windGaps.Clear();
@@ -1219,11 +1217,12 @@ namespace Lingmu.World
             fx.windGaps.Add(Vector3.Lerp(pullWorld, shooter.jelly.position, .33f));
             fx.windGaps.Add(Vector3.Lerp(pullWorld, shooter.jelly.position, .67f));
             fx.windGaps.Add(W(shot.end));
-            int used = 0;
+            // 12-12 (QT, precision round): Replace every retained path on a new drag, including superseded relays.
+            guidePaths.Clear();
             // Leave enough strokes for both relay paths, even on a long tailwind shot.
             int reserve = shot.hits.Exists(h => h.kind == "mate") ? (team.Count - 1) * 8 : 0;
-            // 12-12 (QR, review round 9): Reserve the original relay share of the guide. 建议
-            DrawDashes(shot.path, MaxDots - reserve, false, ref used);
+            // 12-12 (QT, precision round): Keep the original guide budget per forecast.
+            GuidePath(shot.path, MaxDots - reserve);
             foreach (var h in shot.hits)
             {
                 if (h.kind == "body" && !g.foes[h.index].fled)
@@ -1245,7 +1244,8 @@ namespace Lingmu.World
                     if (h.kind == "mate" && (h.index == slot || h.by == slot)) { linked = true; break; }
                 if (!linked) continue;
                 var pet = team[slot];
-                DrawDashes(shot.partners[slot], 8, true, ref used);
+                // 12-12 (QT, precision round): Retain this partner's own path, including its stationary start. 建议
+                GuidePath(shot.partners[slot], 8);
                 // 12-12 (QQ, Antigravity round 8 #8): 接力标记对齐队友的可见轮廓。
                 Mark(ref pet.aimMark, "link", pet.Head + Vector3.up * .31f, new Color(.72f, 1, .89f));
             }
@@ -1263,30 +1263,37 @@ namespace Lingmu.World
                     if ((point - orb.p).Len < Gale.PetR + Gale.OrbR) { picked = true; break; }
                 if (picked) Mark(ref orbMarks[i], "star", W(orb.p, 1.02f), PropFx.Gold);
             }
-            // 12-12 (QR, review round 9): Upload all paths at once. The landing still sits on the exact simulated endpoint. 建议
-            foreach (var group in guide) group.Flush();
+            // 12-12 (QT, precision round): Draw immediately for screenshot coroutines, independently of the exact endpoint below.
+            FlowGuide(true);
             landing.localScale = Vector3.one * (1.08f + .33f * shooter.pull);
             landing.position = W(shot.end, .10f); landing.gameObject.SetActive(true);
-            band.enabled = true;
-            // 12-12 (QR, review round 9): Start the elastic at the visible paw position. 建议
-            band.SetPosition(0, shooter.jelly.position + Vector3.up * .25f);
-            band.SetPosition(1, pullWorld + Vector3.up * .25f);
+            // 12-12 (QT, precision round): Include the pull in the first scripted preview.
+            PullStroke();
         }
 
-        void SetPullBand()
+        // 12-12 (QT, precision round): Press a single split-tipped swash from the finger towards the visible pet. 建议
+        void PullStroke()
         {
-            band.positionCount = 2; band.numCornerVertices = 0;
-            band.startColor = new Color(1, .97f, .86f, .25f); band.endColor = new Color(1, .97f, .86f, .85f);
+            var at = shooter.jelly.position;
+            at.y = pullAnchor.y;
+            var d = at - pullAnchor;
+            var side = Vector3.Cross(d.normalized, Vector3.up);
+            band.Stamp(Brush.Gust, (at + pullAnchor) * .5f + Vector3.up * .25f, d * 1.16f,
+                side * (.25f + .21f * shooter.pull), new Color(1, .97f, .86f, .94f));
+            band.Flush();
         }
 
-        // 12-05 (WP-2C): the pull band supplies the bright centre; one wider, translucent line softens its edges.
+        // 12-12 (QT, precision round): Map a single gust continuously along the existing freehand samples. 建议
         public void ShowRail(List<GV> path)
         {
             if (path.Count < 2) { HideAim(); return; }
-            // 12-12 (QR, review round 9): The wide stroke is already allocated, even on the first rail gesture. 建议
-            band.startColor = new Color(.85f, 1, .98f); band.endColor = new Color(1, .98f, .78f);
-            band.numCornerVertices = 4;
-            band.positionCount = railGlow.positionCount = path.Count;
+            // 12-12 (QT, precision round): Measure arc length so slow and fast gestures have the same painted taper. 建议
+            float total = 0, walked = 0;
+            for (int i = 1; i < path.Count; i++) total += (path[i] - path[i - 1]).Len;
+            if (total <= 0) { HideAim(); return; }
+            var edge = Vector3.zero;
+            var color = new Color(.76f, 1, .99f);
+            var prev = W(path[0], .18f);
             // 12-12 (QR, review round 9): Even a fast finger can draw a long segment. Space wind exclusions by distance along the existing rail. 建议
             fx.windGaps.Clear();
             var last = W(path[0], .18f);
@@ -1299,24 +1306,39 @@ namespace Lingmu.World
                     last = Vector3.MoveTowards(last, at, .36f);
                     fx.windGaps.Add(last);
                 }
-                railGlow.SetPosition(i, at); band.SetPosition(i, at + Vector3.up * .01f);
+                // 12-12 (QT, precision round): Keep the textured centre visible through a sharp turn, including the last partial segment. 建议
+                if (i == 0) continue;
+                float u = walked / total;
+                walked += (at - prev).magnitude;
+                float v = Mathf.Clamp01(walked / total);
+                var side = Vector3.Cross((at - prev).normalized, Vector3.up);
+                if (Vector3.Dot(side, edge) < 0) side = -side;
+                if (i == 1) edge = side * .12f;
+                var next = side * (.11f + .105f * Mathf.Sin(v * Mathf.PI));
+                var tint = Color.Lerp(new Color(.76f, 1, .99f), new Color(1, .98f, .76f), v);
+                band.Strip(Brush.Gust, prev - edge, prev + edge, at + next, at - next, color, tint,
+                    .16f + .69f * u, .16f + .69f * v);
+                edge = next; color = tint; prev = at;
             }
-            band.enabled = railGlow.enabled = true;
+            band.Flush();
         }
 
         public void HideAim()
         {
-            // 12-12 (QR, review round 9): Cancel the crouch and the guide together for release, rail and end transitions. 建议
+            // 12-12 (QT, precision round): Release forecast references before clearing the groups so Update cannot revive an old guide.
+            guidePaths.Clear();
             foreach (var group in guide) group.Flush();
             // 12-12 (QR, review round 9): Release the aim corridor immediately when the guide goes away. 建议
             fx.windGaps.Clear();
             heartMarks.Clear();
             if (shooter != null && shooter.pull > 0) { shooter.pull = 0; Wobble(shooter, 0); }
-            shooterPaint.localScale = Vector3.one; band.widthMultiplier = .07f;
-            if (railGlow && railGlow.enabled) { railGlow.enabled = false; SetPullBand(); }
+            // 12-12 (QT, precision round): An empty submission clears either gesture immediately on Fire.
+            shooterPaint.localScale = Vector3.one;
+            band.Flush();
             foreach (var mark in activeMarks) mark.gameObject.SetActive(false);
             activeMarks.Clear();
-            band.enabled = false; landing.gameObject.SetActive(false);
+            // 12-12 (QT, precision round): Preserve the tested landing marker lifetime.
+            landing.gameObject.SetActive(false);
         }
 
         // One fixed mesh per fill: reveal triangle pairs without allocating geometry as the ring grows.

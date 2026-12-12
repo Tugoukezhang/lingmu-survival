@@ -18,6 +18,8 @@ namespace Lingmu.Game
         public IslandWalkMap walk;
         public GameObject dockPrefab;
         IslandTerrain terrain;
+        // 12-12 (QT, precision round): Night pickups and new fires can hide verge cards without changing the island.
+        GrassField grass;
         Player.PlayerMover mover;
         GroundMist mist;
         Transform props;
@@ -60,8 +62,9 @@ namespace Lingmu.Game
             var landing = new Vector2(isl.landing.tx + .5f, isl.landing.ty + .5f);
             shape.curves.Add((landing + new Vector2(-.9f, .4f), landing + new Vector2(.9f, .4f), 0, -1.4f));
             foreach (var c in isl.camps) shape.curves.Add((landing, new Vector2(c.tx + .5f, c.ty + .5f), (c.tx % 3 - 1) * .08f, .7f));
-            // 12-12 (QS, review round 10): The paint and grass share the same clear spots before the terrain first builds.
-            shape.edgePlants = EdgePlants(shape);
+            // 12-12 (QT, precision round): Share the existing visual reservations, including the dry boarding route and the saved bag.
+            var clear = new HashSet<(int, int)>(landingPath);
+            shape.edgePlants = EdgePlants(shape, clear);
             var ground = new GameObject("Island"); ground.SetActive(false);
             terrain = ground.AddComponent<IslandTerrain>(); terrain.shape = shape; ground.SetActive(true);
             walk = ground.AddComponent<IslandWalkMap>(); walk.Init(isl.cols, isl.rows, (x, y) => isl.walk[y][x]);
@@ -70,7 +73,14 @@ namespace Lingmu.Game
             mist = GroundMist.Create(ground.transform, bounds);
             props = new GameObject("Props").transform;
             BuildProps(); RefreshBlocking();
-            var grass = ground.AddComponent<GrassField>(); grass.seed = isl.seed; grass.flowersPerTile = .12f; grass.quietOpenTurf = true;
+            // 12-12 (QT, precision round): Keep even harvested cells clear on return. Use the original seed layout, including nonblocking pickups.
+            grass = ground.AddComponent<GrassField>(); grass.seed = isl.seed; grass.flowersPerTile = .12f; grass.quietOpenTurf = true;
+            grass.keepClear.UnionWith(clear);
+            foreach (var o in original.resources.Concat(original.pets).Concat(original.thorns))
+            {
+                grass.keepClear.Add((o.tx, o.ty));
+                if (o.type is "tree" or "rock") grass.vergeProps.Add((new Vector2(o.tx + .5f, o.ty + .5f), o.type == "tree"));
+            }
             mover = FindAnyObjectByType<Player.PlayerMover>(); if (mover) mover.map = walk;
             Session.Changed += InventoryChanged;
         }
@@ -98,11 +108,10 @@ namespace Lingmu.Game
             return at + lean.normalized * Mathf.Clamp(best - .8f, 0, .34f);
         }
 
-        // 12-12 (QS, review round 10): Reserve the landing, camp clearings, interaction tiles and spawns on a visual copy only. 建议
-        List<(Vector2 at, bool floating)> EdgePlants(IslandShape shape)
+        // 12-12 (QT, precision round): Populate the shared visual copy only. LandingPath remains unchanged for the camp rules.
+        List<(Vector2 at, bool floating)> EdgePlants(IslandShape shape, HashSet<(int, int)> clear)
         {
             var isl = Island;
-            var clear = new HashSet<(int, int)>(landingPath);
             void Reserve(int x, int y, int r)
             {
                 for (int j = y - r; j <= y + r; j++) for (int i = x - r; i <= x + r; i++) clear.Add((i, j));
@@ -202,7 +211,23 @@ namespace Lingmu.Game
             }
             // 12-12 (QR, review round 9): ModelLibrary shares the outdoor stone paint directly. Attaching a fixture would clone it for every tile. 建议
             foreach (var t in isl.thorns)
-                things[t.id] = ModelLibrary.Place("thorn", props, W(t.tx, t.ty), .95f, true, Hash(t.id, isl.seed) % 360);
+            {
+                var thorn = ModelLibrary.Place("thorn", props, W(t.tx, t.ty), .95f, true, Hash(t.id, isl.seed) % 360);
+                // 12-12 (QT collision audit): fitted by its height the bramble spread ~3 m over the one tile it blocks, so the
+                // hero could stand inside the thorns. Pull the spread in to 1.25 m on the model's two level axes (height kept),
+                // then re-centre it on its tile: it now looks exactly as wide as what stops you. 建议
+                var b = ModelLibrary.Bounds(thorn); float spread = Mathf.Max(b.size.x, b.size.z);
+                if (spread > 1.25f)
+                {
+                    var tf = thorn.transform; var up = tf.InverseTransformDirection(Vector3.up);
+                    int axis = Mathf.Abs(up.x) > Mathf.Abs(up.y) ? (Mathf.Abs(up.x) > Mathf.Abs(up.z) ? 0 : 2) : (Mathf.Abs(up.y) > Mathf.Abs(up.z) ? 1 : 2);
+                    var s = tf.localScale; float k = 1.25f / spread;
+                    tf.localScale = new Vector3(axis == 0 ? s.x : s.x * k, axis == 1 ? s.y : s.y * k, axis == 2 ? s.z : s.z * k);
+                    var nb = ModelLibrary.Bounds(thorn); var at = W(t.tx, t.ty);
+                    tf.position += new Vector3(at.x - nb.center.x, b.min.y - nb.min.y, at.z - nb.center.z);
+                }
+                things[t.id] = thorn;
+            }
             var lily = Resources.Load<Material>("Materials/LilyPad");
             var rng = new System.Random(isl.seed * 17 + 9);
             for (int y = 1; y < isl.rows - 1; y++)
@@ -695,6 +720,8 @@ namespace Lingmu.Game
             var b = ModelLibrary.Bounds(go); var fx = new GameObject("fire").AddComponent<FxEmitter>();
             fx.transform.SetParent(go.transform, true); fx.transform.position = new Vector3(b.center.x, b.min.y + .22f * b.size.y, b.center.z);
             fx.kind = "fire"; fx.size = .55f * b.size.y; fx.addLight = false; walk.Block(f.tx, f.ty);
+            // 12-12 (QT, precision round): Read the new blocker after the camp has already been placed.
+            if (grass) grass.RefreshDetails();
         }
         public void AddWood(string fireId)
         {
@@ -893,6 +920,8 @@ namespace Lingmu.Game
                 {
                     var m = new Night.Monster { x = at.Value.x, y = at.Value.y, nextAttack = nightMs + 2000 };
                     monsters.Add((m, Placeholder.FogMonster(transform)));
+                    // 12-12 (QT, precision round): Clear the chosen spawn tile for the night, never influence the spawn roll.
+                    if (grass && grass.temporaryClear.Add(((int)(m.x / Night.TilePx), (int)(m.y / Night.TilePx)))) grass.RefreshDetails();
                 }
             }
             float dt = Mathf.Min(Time.deltaTime, .05f), now = nightMs;
@@ -934,6 +963,12 @@ namespace Lingmu.Game
             {
                 wicksNight = S.day;
                 var tiles = Night.WickTiles(S, Island, (x, y) => walk.IsFree(x, y) && Vector3.Distance(W(x, y), Player.position) >= 4);
+                // 12-12 (QT, precision round): Respect the already rolled pickup cells, including restored wicks.
+                if (grass)
+                {
+                    foreach (int tile in tiles) grass.temporaryClear.Add((tile % Island.cols, tile / Island.cols));
+                    grass.RefreshDetails();
+                }
                 foreach (int tile in tiles)
                     wicks.Add((Placeholder.Wick(transform, W(tile % Island.cols, tile / Island.cols)), tile));
             }
@@ -961,6 +996,8 @@ namespace Lingmu.Game
             foreach (var w in wicks) Destroy(w.view);
             wickBagFull = false;
             monsters.Clear(); warnings.Clear(); wicks.Clear();
+            // 12-12 (QT, precision round): Reveal the same pockets when the night objects leave.
+            if (grass) { grass.temporaryClear.Clear(); grass.RefreshDetails(); }
         }
         public override void OnDayEnded() { Dissolve(); lastSpawn = null; }
     }

@@ -108,7 +108,5 @@ MonoBehaviour:
   m_EditorClassIdentifier: 
   m_Active: 1
   shader: {fileID: 4800000, guid: 2f99fb62fb244260add8500636be48a9, type: 3}
-  focus: 0.44
-  sharp: 0.2
-  falloff: 0.32
-  radius: 2.4
+  # // 12-12 (QT, precision round): Keep the editor capture's skyline radius identical to mobile. 建议
+  radius: 1.2

@@ -1,10 +1,6 @@
 // Hand-painted gouache floating-island cliff shader:
-// - Three height-stratified layers (no hardcoded full-strip repeat):
-//     1) Top overhanging grass & earth verge (_CliffVergeMap, world-aligned top rim)
-//     2) Mid layered warm sandstone (_CliffRockMap + _CliffRockNormal) with macro color variation
-//     3) Deep cool slate bedrock (_CliffBaseMap + _CliffBaseNormal) fading gently into cloud-sea haze at the keel
+// 12-12 (QT, precision round): A rolled turf verge above sand, rock and slate. Keep the existing six forward texture reads. 建议
 // - Uses arc-length U & slope-distance V from IslandTerrain.CliffMesh to eliminate polar-angle stretching.
-// - Mobile budget: 5 material texture samples per pixel in ForwardLit, half precision, no loops/dynamic branches, SRP Batcher ready.
 Shader "Lingmu/IslandCliff"
 {
     Properties
@@ -105,7 +101,8 @@ Shader "Lingmu/IslandCliff"
             struct Varyings
             {
                 float4 positionCS : SV_POSITION;
-                float2 uv : TEXCOORD0;      // x: integer-wrapped perimeter U, y: slope distance in metres
+                // 12-12 (QT, precision round): Separate distance down the mesh from vertical depth below this island's own lawn.
+                float3 uv : TEXCOORD0;
                 float3 positionWS : TEXCOORD1;
                 half3 normalWS : TEXCOORD2;
                 half3 tangentWS : TEXCOORD3;
@@ -142,7 +139,8 @@ Shader "Lingmu/IslandCliff"
                 o.normalWS = half3(nrm.normalWS);
                 o.tangentWS = half3(nrm.tangentWS);
                 o.bitangentWS = half3(nrm.bitangentWS);
-                o.uv = v.uv;
+                // 12-12 (QT, precision round): Raised islands share the geology. Only the cloud fade uses world altitude.
+                o.uv = float3(v.uv, -v.positionOS.y);
                 o.fog = half(ComputeFogFactor(o.positionCS.z));
                 return o;
             }
@@ -156,20 +154,18 @@ Shader "Lingmu/IslandCliff"
                 half drift2 = VNoise(half2(i.positionWS.xz * 0.15h - 5.3h));
                 float dip = (drift - 0.5h) * 0.9h + (drift2 - 0.5h) * 0.35h;
                 half wash = smoothstep(0.40h, 0.70h, drift2 * 0.6h + drift * 0.4h) * 0.7h;
-                float2 rockUV = float2(i.uv.x, -(i.uv.y + dip) / max(_RockTile, 0.1f));
-                float2 baseUV = rockUV * _BaseScale;
+                // 12-12 (QT, precision round): Shorten the painted grain vertically, break up vertical columns and keep integer U repeats at both seams. 建议
+                float2 rockUV = float2(i.uv.x + .045f * i.uv.z + .12f * drift2, -(i.uv.y + dip) * 1.38f / max(_RockTile, .1f));
+                float2 baseUV = float2(rockUV.x, rockUV.y * _BaseScale);
 
                 // Macro noise in world space to break horizontal rock repetition & wave the strata boundary
                 half macro = VNoise(half2(i.positionWS.xz * 0.09h + i.positionWS.y * 0.07h));
-                // 12-12 (QR, review round 9): Reserve the 6 m noise for shade width; only the broad 16 m roll bends the turf and its undercut. 建议
+                // 12-12 (QT, precision round): The painted verge turns transparent about 65% down the sheet. Place that edge on the undercut. 建议
                 half shadeNoise = VNoise(half2(i.positionWS.xz / 6.0h - 3.7h));
-                half vergeWave = (VNoise(half2(i.positionWS.xz * 0.062h + 5.3h)) - 0.5h) * 0.34h;
-                half below = half(i.uv.y + vergeWave - _VergeHeight);
-
-                // 12-12 (QR, review round 9): Stretch the painted fold through a wider fade, from 26 cm above the lip to 14 cm below it, rather than thinning the grass. 建议
-                const half skirtTail = 0.14h;
-                half skirtFade = smoothstep(-0.26h, skirtTail, below);
-                float vergeV = saturate((skirtTail - below) / max(_VergeHeight + skirtTail, 0.1f));
+                float roll = max(.1f, _VergeHeight * 1.16f + (shadeNoise - .5h) * .17h);
+                half below = half(i.uv.y - roll);
+                half skirtFade = smoothstep(-.14h, .12h, below);
+                float vergeV = saturate(1.0f - .65f * i.uv.y / roll);
                 float2 vergeUV = float2(i.uv.x, vergeV);
 
                 // 6 texture samples total
@@ -177,20 +173,26 @@ Shader "Lingmu/IslandCliff"
                 half3 rockN    = UnpackNormalScale(SAMPLE_TEXTURE2D(_CliffRockNormal, sampler_CliffRockMap, rockUV), _RockBump);
                 rockCol.rgb = lerp(rockCol.rgb, SAMPLE_TEXTURE2D_LOD(_CliffRockMap, sampler_CliffRockMap, rockUV, 6).rgb, wash);
                 rockN = normalize(lerp(rockN, half3(0.0h, 0.0h, 1.0h), wash * 0.6h));
-                // 12-12 (QR, review round 9): Filter the fine alpha teeth toward the fold (+1.5 mip bias) and lift its dark green toward paper by up to 16%. 建议
+                // 12-12 (QT, precision round): Catch a soft light across the crown and cool the underside. Keep the mip bias on the ragged hem. 建议
                 half4 vergeCol = SAMPLE_TEXTURE2D_BIAS(_CliffVergeMap, sampler_CliffVergeMap, vergeUV, skirtFade * 1.5h);
-                vergeCol.rgb = lerp(vergeCol.rgb, half3(1.0h, 1.0h, 1.0h), skirtFade * 0.16h);
+                half crown = 1.0h - smoothstep(.03h, .29h, half(i.uv.y));
+                vergeCol.rgb = lerp(vergeCol.rgb, half3(.85h, .90h, .57h), .115h * crown);
+                vergeCol.rgb *= lerp(half3(1, 1, 1), half3(.70h, .74h, .86h), smoothstep(-.30h, -.04h, below));
                 half4 baseCol  = SAMPLE_TEXTURE2D(_CliffBaseMap,  sampler_CliffRockMap, baseUV);
                 half3 baseN    = UnpackNormalScale(SAMPLE_TEXTURE2D(_CliffBaseNormal, sampler_CliffRockMap, baseUV), _BaseBump);
 
-                // Mid sandstone -> deep slate bedrock stratification
+                // 12-12 (QT, precision round): Separate a pale sand cap and muted middle course. Bring cool slate above the haze, wandering with the painted grain. 建议
                 float depth = -i.positionWS.y;
-                half rockToBase = smoothstep(_BaseStartDepth, _BaseEndDepth, half(depth) + (macro - 0.5h) * 0.85h);
-                half3 stoneRGB = lerp(rockCol.rgb, baseCol.rgb, rockToBase);
+                half bed = half(i.uv.z) + (rockCol.a - .68h) * .22h;
+                half sandToRock = smoothstep(1.24h, 1.68h, bed + half(dip) * .72h);
+                half rockToBase = smoothstep(half(_BaseStartDepth) * .78h, half(_BaseEndDepth) * .78h, bed + (macro - .5h) * .85h);
+                half3 courses = rockCol.rgb * lerp(half3(1.04h, 1.15h, 1.30h), half3(.78h, .84h, .98h), sandToRock);
+                half3 stoneRGB = lerp(courses, baseCol.rgb * half3(.83h, .88h, .96h), rockToBase);
                 half3 stoneDrift = lerp(half3(0.93h, 0.91h, 0.96h), half3(1.07h, 1.03h, 0.94h), macro);
                 stoneRGB *= lerp(half3(1.0h, 1.0h, 1.0h), stoneDrift, _MacroTint * 5.0h);
 
-                half cool = smoothstep(0.38h, half(_BaseEndDepth), half(depth)) * _CoastalCooling;
+                // 12-12 (QT, precision round): Keep the dock's cool wash relative to the rock.
+                half cool = smoothstep(0.38h, half(_BaseEndDepth), half(i.uv.z)) * _CoastalCooling;
                 half grey = dot(stoneRGB, half3(0.30h, 0.59h, 0.11h));
                 stoneRGB = lerp(stoneRGB, grey * half3(0.78h, 0.91h, 1.06h), cool * 0.83h);
 
@@ -199,7 +201,8 @@ Shader "Lingmu/IslandCliff"
                 // 12-12 (QR, review round 9): Share the smooth skirt edge with the earth and ease the undercut in over 8 cm instead of stamping a dark line. 建议
                 half vergeMask = vergeCol.a * (1.0h - skirtFade);
                 half3 bark = lerp(half3(.115h,.064h,.038h), half3(.31h,.185h,.09h), saturate(half(i.uv.x)));
-                half underLip = smoothstep(0.0h, 0.08h, below);
+                // 12-12 (QT, precision round): Let the soft shadow begin behind the painted hem, closing the bright gap. 建议
+                half underLip = smoothstep(-.12h, .06h, below);
                 // 12-12 (QQ, GPT round 8 #4): Fade the paired cliff strokes across whole bays using a world-space noise cell of 9 m 建议
                 half rimNoise = VNoise(half2(i.positionWS.xz / 9.0h));
                 // 12-12 (QR, review round 9): Let both contrast and physical reach disappear in the same bays, with no minimum stripe.
@@ -210,9 +213,9 @@ Shader "Lingmu/IslandCliff"
                 // 12-12 (QR, review round 9): Taper the shelf and its 45% feather together, with ±15% macro variation. The 1 mm guard protects only the smoothstep interval. 建议
                 half soilDrop = half(_LipSoil) * presence * (0.85h + 0.30h * macro);
                 half soil = stripeGate * smoothstep(0.0h, max(soilDrop * 0.45h, 0.001h), soilDrop * (1.0h + shiftFraction) - below);
-                // 12-12 (QR, review round 9): Give the shade its own ±15% width variation and 65% strength so it neither parallels the shelf nor inks the turf edge. 建议
-                half shadeDrop = half(_LipShadeDrop) * presence * (0.85h + 0.30h * shadeNoise);
-                half lipAO = stripeGate * 0.65h * smoothstep(0.0h, max(shadeDrop, 0.001h), shadeDrop * (1.0h + shiftFraction) - below);
+                // 12-12 (QT, precision round): Even where the earth breaks up, a short reflected shadow remains under the overhang. 建议
+                half shadeDrop = half(_LipShadeDrop) * (.48h + .44h * presence + .18h * drift2);
+                half lipAO = underLip * (.61h + .32h * presence) * (1.0h - smoothstep(0.0h, max(shadeDrop, .001h), below));
                 // 12-12 (QR, review round 9): Leave at most an 8% diffuse earth wash across bare sandstone, not a residual band of fixed width. 建议
                 half earthHint = (1.0h - presence) * (1.0h - rockToBase) * 0.08h;
                 stoneRGB = lerp(stoneRGB, half3(0.40h, 0.29h, 0.20h) * (0.9h + 0.2h * macro), soil * 0.85h + earthHint);

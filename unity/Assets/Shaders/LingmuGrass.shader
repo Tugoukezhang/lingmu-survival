@@ -103,7 +103,8 @@ Shader "Lingmu/Grass"
             {
                 float4 positionOS : POSITION;
                 float3 normalOS : NORMAL;
-                float2 uv : TEXCOORD0;
+                // 12-12 (QT, precision round): Combined meadow cards carry their horizontal offset in metres in uv.z.
+                float3 uv : TEXCOORD0;
                 UNITY_VERTEX_INPUT_INSTANCE_ID
             };
             struct Varyings
@@ -125,6 +126,18 @@ Shader "Lingmu/Grass"
                 UNITY_SETUP_INSTANCE_ID(v);
                 UNITY_TRANSFER_INSTANCE_ID(v, o);
                 float3 ws = TransformObjectToWorld(v.positionOS.xyz);
+                // 12-12 (QT, precision round): Turn each little clump about its own planted foot, skipping wind and player push on stones and litter. 建议
+                if (_Billboard > 1.5)
+                {
+                    ws += UNITY_MATRIX_V[0].xyz * v.uv.z;
+                    o.positionWS = ws;
+                    o.positionCS = TransformWorldToHClip(ws);
+                    o.normalWS = half3(0, 1, 0);
+                    o.uv = v.uv.xy;
+                    o.tint = half3(.91h, .94h, .93h);
+                    o.fog = ComputeFogFactor(o.positionCS.z);
+                    return o;
+                }
                 float3 origin = TransformObjectToWorld(float3(0, 0, 0));   // where this clump stands
                 if (_Billboard > 0.5)
                 {

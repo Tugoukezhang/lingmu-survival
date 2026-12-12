@@ -9,10 +9,13 @@ namespace Lingmu.World
     // 12-12 (QR, review round 9): Top to bottom in Resources/Gale/Brushes, eight 128 px cells per row, default sRGB import. 建议
     internal enum Brush
     {
-        Solid, Haze, Puff, Curl, Heart, Star, Burst, Petal,
+        // 12-12 (QT, precision round): Reuse the retired burst, triangle and flash cells for soft shield, feather and pool washes.
+        Solid, Haze, Puff, Curl, Heart, Star, FogBank, Petal,
         Leaf, Drop, Flame, Wisp, Pebble, Biscuit, Ribbon, Streak,
-        Ring, Aim, Dot, Flash, Sprig, Clover, Daisies, Caps,
-        Bush, Grass, Sheen, Flag, Mist, Poppies, Cedar, Halo
+        Ring, Feather, Dot, SunPool, Sprig, Clover, Daisies, Caps,
+        Bush, Grass, Sheen, Flag, Mist, Poppies, Cedar, Halo,
+        // 12-12 (QT, precision round): The separate impact sheet keeps the old garden and veil UVs intact.
+        Pearl, DryRing, MilkCloud, Blossom, StarChip, Gust, GoldSilk, Sweep, Violet
     }
 
     // 12-12 (QS, review round 10): Keep the arena batch, with a separate height mask for airborne ink.
@@ -74,12 +77,6 @@ namespace Lingmu.World
             renderer.gameObject.SetActive(false);
         }
 
-        // 12-12 (QR, review round 9): Each of the six aim phases pulses in sequence on the shared material. 建议
-        internal void Pulse(float k)
-        {
-            if (renderer.enabled) PropFx.Tint(renderer, new Color(1, 1, 1, .78f + .22f * k));
-        }
-
         // 12-12 (QR, review round 9): Upload only the live prefix. No mesh clears, changing buffer sizes or per-stamp renderers. 建议
         internal void Flush()
         {
@@ -97,25 +94,29 @@ namespace Lingmu.World
         internal void Strip(Brush shape, Vector3 a, Vector3 b, Vector3 c, Vector3 d, Color left, Color right, float u0 = 0, float u1 = 1, bool air = false)
         {
             if (count >= verts.Length) return;
-            float x = (int)shape % 8, y = 3 - (int)shape / 8;
+            // 12-12 (QT, precision round): Address the nine padded gouache stamps in the same fixed vertex format. 建议
+            int tile = (int)shape - (int)Brush.Pearl;
+            int cols = tile >= 0 ? 3 : 8, rows = tile >= 0 ? 3 : 4;
+            if (tile < 0) tile = (int)shape;
+            float x = tile % cols, y = rows - 1 - tile / cols;
             float pad = shape is Brush.Solid or Brush.Ribbon ? .42f : .032f;
-            float l = (x + pad + u0 * (1 - 2 * pad)) / 8, r = (x + pad + u1 * (1 - 2 * pad)) / 8;
-            float bottom = (y + .032f) / 4, top = (y + .968f) / 4;
+            float l = (x + pad + u0 * (1 - 2 * pad)) / cols, r = (x + pad + u1 * (1 - 2 * pad)) / cols;
+            float bottom = (y + .032f) / rows, top = (y + .968f) / rows;
             // 12-12 (QR, review round 9): Keep thin solid strips on a single white texel even under extreme foreshortening. 建议
             if (shape == Brush.Solid) { l = r = (x + .5f) / 8; bottom = top = (y + .5f) / 4; }
             Color32 from = linear ? left.linear : left;
             Color32 to = left == right ? from : (Color32)(linear ? right.linear : right);
-            // 12-12 (QS, review round 10): Apply ink corrections to the named stamps only, including the six pulsing guide batches. 建议
-            var masks = new Color32((byte)(air ? 255 : 0), (byte)(shape is Brush.Heart or Brush.Petal ? 255 : 0),
-                (byte)(shape == Brush.Puff ? 255 : 0), (byte)(shape == Brush.Aim ? 255 : 0));
+            // 12-12 (QT, precision round): Preserve the heart's soft painted alpha. Only legacy petals need rose correction. 建议
+            var masks = new Color32((byte)(air ? 255 : 0), (byte)(shape is Brush.Petal or Brush.DryRing ? 255 : 0),
+                (byte)(shape == Brush.Puff ? 255 : 0), (byte)(shape == Brush.SunPool ? 255 : 0));
             verts[count++] = new Vertex { point = a - origin, color = from, uv = new Vector2(l, bottom), masks = masks };
             verts[count++] = new Vertex { point = b - origin, color = from, uv = new Vector2(l, top), masks = masks };
             verts[count++] = new Vertex { point = c - origin, color = to, uv = new Vector2(r, top), masks = masks };
             verts[count++] = new Vertex { point = d - origin, color = to, uv = new Vector2(r, bottom), masks = masks };
         }
 
-        // 12-12 (QS, review round 10): Allow for the added gutters on the round washes, rings and the small predictive seeds. 建议
-        internal static float HalfSpan(Brush shape) => shape is Brush.Haze or Brush.Ring or Brush.Halo or Brush.Aim ? .58f : .5f;
+        // 12-12 (QT, precision round): Feather and light cells are padded at packing time. 建议
+        internal static float HalfSpan(Brush shape) => shape is Brush.Haze or Brush.Ring or Brush.Halo ? .58f : .5f;
 
         // 12-12 (QS, review round 10): Keep the rolled extent used for the lift identical to the rendered size.
         internal void Stamp(Brush shape, Vector3 centre, Vector3 across, Vector3 up, Color ink, bool air = false)

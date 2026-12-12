@@ -14,7 +14,10 @@ namespace Lingmu.UI
         public static int Quality { get => Mathf.Clamp(PlayerPrefs.GetInt(KQuality, DefaultQuality), 0, QualitySettings.names.Length - 1); set { PlayerPrefs.SetInt(KQuality, value); PlayerPrefs.Save(); Apply(); } }
         static int DefaultQuality => Application.isMobilePlatform ? 0 : QualitySettings.names.Length - 1;
 
-        public static bool Fps60 { get => PlayerPrefs.GetInt(KFps, 1) == 1; set { PlayerPrefs.SetInt(KFps, value ? 1 : 0); PlayerPrefs.Save(); Apply(); } }
+        // 12-12 (QT review, F6): a first launch on a low or mid phone asks for 30 fps (steady pacing, cooler, longer battery);
+        // high-tier phones and the editor/PC keep 60. A choice the player already saved is kept. 建议
+        static int DefaultFps60 => !Application.isMobilePlatform || World.DeviceTier.Current == World.DeviceTier.Level.High ? 1 : 0;
+        public static bool Fps60 { get => PlayerPrefs.GetInt(KFps, DefaultFps60) == 1; set { PlayerPrefs.SetInt(KFps, value ? 1 : 0); PlayerPrefs.Save(); Apply(); } }
 
         public static float Music { get => PlayerPrefs.GetFloat(KMusic, 0.7f); set { PlayerPrefs.SetFloat(KMusic, Mathf.Clamp01(value)); PlayerPrefs.Save(); } }
         public static float Sfx { get => PlayerPrefs.GetFloat(KSfx, 0.8f); set { PlayerPrefs.SetFloat(KSfx, Mathf.Clamp01(value)); PlayerPrefs.Save(); } }

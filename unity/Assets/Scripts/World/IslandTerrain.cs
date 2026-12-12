@@ -133,6 +133,8 @@ namespace Lingmu.World
         public int Rows => S?.rows ?? 0;
         public Vector2? Meadow => S?.meadow;
         public Texture2D Ground => ground;
+        // 12-12 (QT, precision round): Use the actual generated curves and field reservations for verge placement, including baked scenes.
+        internal IslandShape Layout => S;
         /// <summary>"grass", "dirt" (paths, the field, sand), "stone" (the town plaza), or null off the painted ground
         /// (piers, bridges), for footsteps.</summary>
         public string GroundAt(Vector3 world)
@@ -1440,7 +1442,8 @@ x * .21f + 31.7f, y * .21f + 8.3f));
 
         static readonly Vector2[] Rings =
         {
-            new Vector2(-.006f,.045f), new Vector2(-.23f,-.11f), new Vector2(-.72f,-.06f),
+            // 12-12 (QT, precision round): Roll the same two courses out over the rock and back under the sod. Keep the top contact fixed. 建议
+            new Vector2(-.006f,.045f), new Vector2(-.18f,-.20f), new Vector2(-.53f,.045f),
             new Vector2(-1.55f,.16f), new Vector2(-2.95f,.72f), new Vector2(-4.85f,1.8f), new Vector2(-6.9f,3.5f)
         };
 
@@ -1517,9 +1520,7 @@ x * .21f + 31.7f, y * .21f + 8.3f));
                 if (!byStart.TryGetValue(k, out var list)) byStart[k] = list = new List<int>(2);
                 list.Add(i);
             }
-            var ringDist = new float[Rings.Length];
-            for (int k = 1; k < Rings.Length; ++k) ringDist[k] = ringDist[k - 1] + Vector2.Distance(Rings[k - 1], Rings[k]);
-
+            // 12-12 (QT, precision round): Measure the actual sloping wall in EmitEdge, including the dock notch.
             int dockSegment = -1; float dockT = 0;
             if (S.dock is Vector2 dock)
             {
@@ -1537,7 +1538,9 @@ x * .21f + 31.7f, y * .21f + 8.3f));
             Vector3 Wall(Vector2 p, int ring)
             {
                 var inward = (centre - p).normalized;
-                float wob = ring < 2 ? 0 : .14f * Mathf.Sin(p.x * 1.3f + ring) + .09f * Mathf.Sin(p.y * 1.7f - ring);
+                // 12-12 (QT, precision round): Taper the rock wobble at the fold so it never pokes through the outer roll. 建议
+                float wob = ring == 0 ? 0 : .14f * Mathf.Sin(p.x * 1.3f + ring) + .09f * Mathf.Sin(p.y * 1.7f - ring);
+                if (ring <= 2) wob *= .22f;
                 var q = p + inward * (Rings[ring].y + wob);
                 if (strength > 0 && (p - notch).sqrMagnitude < 1.45f)
                 {
@@ -1558,7 +1561,9 @@ x * .21f + 31.7f, y * .21f + 8.3f));
                         q -= notchNormal * (inset * weight);
                     }
                 }
-                return new Vector3(q.x, Rings[ring].x, -q.y);
+                // 12-12 (QT, precision round): Dip the soft shoulder a few centimetres without moving the ground or the dock cut. 建议
+                float drop = ring == 1 || ring == 2 ? .036f * Mathf.Sin(p.x * 1.7f + p.y * 1.1f) : 0;
+                return new Vector3(q.x, Rings[ring].x + drop, -q.y);
             }
             var wall = new List<int>();   // the ring strips (not the outcrops and roots), for the shared normals below
             void EmitEdge(Vector2 p, Vector2 q, float u0, float u1)
@@ -1570,7 +1575,9 @@ x * .21f + 31.7f, y * .21f + 8.3f));
                     int b = verts.Count - 2;
                     wall.Add(verts.Count); wall.Add(verts.Count + 1);
                     verts.Add(Wall(p, k)); verts.Add(Wall(q, k));
-                    uv.Add(new Vector2(u0, ringDist[k])); uv.Add(new Vector2(u1, ringDist[k]));
+                    // 12-12 (QT, precision round): Advance V separately down both sides, including the long strip on docked islands.
+                    uv.Add(new Vector2(u0, k == 0 ? 0 : uv[b].y + Vector3.Distance(verts[b], verts[b + 2])));
+                    uv.Add(new Vector2(u1, k == 0 ? 0 : uv[b + 1].y + Vector3.Distance(verts[b + 1], verts[b + 3])));
                     if (k == 0) continue;
                     Tri(tri, b, b + 2, b + 1); Tri(tri, b + 1, b + 2, b + 3);
                 }

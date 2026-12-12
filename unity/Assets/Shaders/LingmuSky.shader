@@ -44,11 +44,12 @@ Shader "Lingmu/Sky"
                 // tonemap. Reach the azure sooner; the horizon line itself (the cloud-sea seam, the fog colour) is unchanged. 建议
                 half3 sky = lerp(_Horizon.rgb, _MidSky.rgb, smoothstep(0.0, 0.15, u));
                 sky = lerp(sky, _Zenith.rgb, pow(saturate((u - 0.14) / 0.86), 0.72));
-                sky = lerp(sky, _Warm.rgb, exp(-abs(y) * 16.0) * 0.34);
-                sky = lerp(sky, _Below.rgb, smoothstep(0.015, -0.055, y));
+                // 12-12 (QT, precision round): Keep the warm band and sun above the fog-coloured seam, including low dusk angles. 建议
+                sky = lerp(sky, _Warm.rgb, exp(-u * 16.0) * 0.34);
                 Light sun = GetMainLight();
                 float s = saturate(dot(d, sun.direction));
                 sky += sun.color * (pow(s, 520) * 2.2 + pow(s, 36) * 0.38 + pow(s, 5) * 0.14) * _SunGlow;
+                sky = lerp(_Below.rgb, sky, smoothstep(0.0, 0.035, u));
                 // 12-05 (R4): a 0.5 grey colour property reaches the shader in linear space as 0.214, so the old "* 2"
                 // drew the whole sky at 43%: grey instead of blue, and darker than the fogged cloud sea right under it
                 // (the straight seam both reviews saw). Unity's own skyboxes double it with unity_ColorSpaceDouble.

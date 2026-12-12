@@ -1,7 +1,4 @@
-// 12-06 (QB-2, the last of the 星布谷地 list, docs/参考资料/星布谷地_画面参考.md #5): a tilt-shift "miniature" look.
-// The top and bottom of the screen go a little soft and the island in the middle stays sharp, so the world reads like
-// a toy diorama. Screen position only (phones have no depth texture), one 12-tap pass before post-processing, skipped
-// where it is fully sharp. Phones get it only when they have plenty of memory (a proxy for a strong GPU).
+// 12-12 (QT, precision round): Only soften the distant skyline. No depth texture, history or blur on the near pier.
 using UnityEngine;
 using UnityEngine.Rendering;
 using UnityEngine.Rendering.RenderGraphModule;
@@ -13,15 +10,13 @@ namespace Lingmu.World
     public class TiltShiftFeature : ScriptableRendererFeature
     {
         public Shader shader;
-        [Range(0, 1)] public float focus = .44f;       // 建议: centre of the sharp band, 0 = bottom of the screen, 1 = top
-        [Range(0, .5f)] public float sharp = .20f;     // 建议: half-height of the band that stays fully sharp
-        [Range(.05f, .6f)] public float falloff = .32f;
-        [Range(0, 6)] public float radius = 2.4f;      // 建议: blur radius at the screen edge, in pixels at 1080 lines
-
-        public static bool Allowed = !Application.isMobilePlatform || SystemInfo.systemMemorySize >= 7000;   // 建议
+        // 12-12 (QT, precision round): Share the startup decision and cap the radius at 1080 lines. 建议
+        [Range(0, 1.5f)] public float radius = 1.2f;
+        public static bool Allowed => DeviceTier.Current != DeviceTier.Level.Low;
         public static bool Off;   // a cut-in or a test can switch it off
 
-        static readonly int Params = Shader.PropertyToID("_TiltShift");
+        // 12-12 (QT, precision round): The shader fixes the top band so serialized data cannot blur the bottom.
+        static readonly int Radius = Shader.PropertyToID("_TiltShiftRadius");
         Material material;
         Pass pass;
 
@@ -33,10 +28,12 @@ namespace Lingmu.World
 
         public override void AddRenderPasses(ScriptableRenderer renderer, ref RenderingData renderingData)
         {
+            // 12-12 (QT, precision round): Skip before requesting an intermediate target, including UI and pet previews.
             if (!material || !Allowed || Off || radius <= 0) return;
-            var cam = renderingData.cameraData.camera;
-            if (renderingData.cameraData.cameraType != CameraType.Game || !cam || cam.orthographic) return;
-            material.SetVector(Params, new Vector4(focus, sharp, falloff, radius));
+            var data = renderingData.cameraData;
+            if (data.cameraType != CameraType.Game || !data.camera || data.camera.orthographic ||
+                !data.postProcessEnabled || !data.resolveFinalTarget || data.renderType != CameraRenderType.Base) return;
+            material.SetFloat(Radius, radius);
             pass.material = material;
             renderer.EnqueuePass(pass);
         }
@@ -55,6 +52,9 @@ namespace Lingmu.World
                 var source = res.activeColorTexture;
                 var desc = graph.GetTextureDesc(source);
                 desc.name = "_TiltShiftColor"; desc.clearBuffer = false;
+                // 12-12 (QT, precision round): This blit samples resolved colour. Avoid storing identical MSAA samples again.
+                desc.msaaSamples = MSAASamples.None;
+                desc.bindTextureMS = false;
                 var target = graph.CreateTexture(desc);
                 graph.AddBlitPass(new RenderGraphUtils.BlitMaterialParameters(source, target, material, 0), "Tilt shift");
                 res.cameraColor = target;

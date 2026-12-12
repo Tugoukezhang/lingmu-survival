@@ -23,6 +23,8 @@ namespace Lingmu.Game
         PlayerMover mover;
         IslandShape shape;
         IslandTerrain terrain;
+        // 12-12 (QT, precision round): Keep daily dig spots legible even after the lawn has been built.
+        GrassField grass;
         readonly Dictionary<Spot, GameObject> mounds = new Dictionary<Spot, GameObject>();
         sealed class YardPet
         {
@@ -108,9 +110,42 @@ namespace Lingmu.Game
                 SolidBody.Footprint(props.transform.Find("C10_storage"), .80f);         // 建议
                 SolidBody.Footprint(props.transform.Find("C15_campfire_lit"), .70f);    // 建议
             }
+            // 12-12 (QT, owner: "碰撞等等"): the four billets beside the campfire (IslandTerrain's camp mesh, a 0.6 m square
+            // centred on the same point) blocked nothing, so the hero's feet sank into the logs. One prop circle covers the pile. 建议
+            var woodpile = new GameObject("woodpile footprint").transform; woodpile.SetParent(transform, false);
+            woodpile.position = new Vector3(L.Campfire.x - .26f, 0, -(L.Campfire.y + .24f));
+            SolidBody.Add(woodpile.gameObject, .30f).prop = true;
             Add("bridge", "过桥", "吊桥 · 去风铃小镇（10 分钟）", L.BridgeTile.x, L.BridgeTile.y + .5f);
             Add("campfire", "制作", "营火 · 在这儿制作工具和食物", L.Campfire.x, L.Campfire.y);
             Add("expand", "扩建", "扩建用地 · 买下变成第二块农田", L.ExpandRect.x + L.ExpandRect.w / 2f - .5f, L.ExpandRect.y + L.ExpandRect.h);
+            // 12-12 (QT, precision round): Protect arrivals, facilities and both plots before GrassField.Start. Match HomeIslandBuilder's path exclusion. 建议
+            grass = walk ? walk.GetComponent<GrassField>() : null;
+            if (grass)
+            {
+                void Reserve(Vector3 at)
+                {
+                    var t = IslandWalkMap.TileAt(at);
+                    grass.keepClear.Add((t.x, t.y));
+                }
+                foreach (var spot in spots) Reserve(spot.pos);
+                foreach (var rect in shape.levelGround) foreach (var t in rect.allPositionsWithin) grass.keepClear.Add((t.x, t.y));
+                foreach (var t in shape.field.Value.allPositionsWithin) grass.keepClear.Add((t.x, t.y));
+                grass.keepClear.Add((L.Spawn.x, L.Spawn.y));
+                Reserve(HomeIslandLayout.TileToWorld(L.Tent.x, L.Tent.y + 1.2f));
+                Reserve(HomeIslandLayout.TileToWorld(L.DockTile.x, L.DockTile.y - .6f));
+                Reserve(HomeIslandLayout.TileToWorld(L.BridgeTile.x + .7f, L.BridgeTile.y + .2f));
+                Reserve(HomeIslandLayout.TileToWorld(L.CottageRect.x + L.CottageRect.w / 2f - .5f, L.CottageRect.y + L.CottageRect.h + .6f));
+                var bowl = IslandShape.HomeBowlCentre(L);
+                grass.keepClear.Add(((int)bowl.x, (int)bowl.y));
+                var segments = shape.PathSegments();
+                void Anchor(PlacedProp prop, bool tree)
+                {
+                    var p = new Vector2(prop.x + .5f, prop.y + .5f);
+                    if (IslandShape.PathClearance(p, segments) > .9f) grass.vergeProps.Add((p, tree));
+                }
+                foreach (var t in L.Trees) Anchor(t, true);
+                foreach (var r in L.Rocks) Anchor(r, false);
+            }
             // 12-05 (WP-3C): a dawn flight or faint brings its overnight report here before the HUD opens it.
             if (GameSession.PendingReport != null)
             {
@@ -277,6 +312,23 @@ namespace Lingmu.Game
                 glint.Emit(1);
                 mounds.Add(spot, root.gameObject);
             }
+            // 12-12 (QT, precision round): Mask today's actual mound tiles, leaving the daily roll and walk grid alone.
+            RefreshYardGrass();
+        }
+
+        // 12-12 (QT, precision round): Reserve both possible arrival points the pet actor found, including a fallback away from the bowl.
+        void RefreshYardGrass()
+        {
+            if (!grass) return;
+            grass.temporaryClear.Clear();
+            void Reserve(Vector3 at)
+            {
+                var t = IslandWalkMap.TileAt(at);
+                grass.temporaryClear.Add((t.x, t.y));
+            }
+            foreach (var mound in mounds.Keys) Reserve(mound.pos);
+            foreach (var pet in yard.Values) { Reserve(pet.den); Reserve(pet.seat); }
+            grass.RefreshDetails();
         }
         void FindWild()
         {
@@ -546,11 +598,15 @@ namespace Lingmu.Game
 
         void SyncYard()
         {
+            // 12-12 (QT, precision round): Refresh the decoration only when the roster changes, never on each step or inventory update.
+            bool yardChanged = false;
             string leader = S.party.Count > 0 ? S.party[0] : null;
             foreach (string uid in yard.Keys.Where(id => id == leader || S.Pet(id) == null).ToArray())
             {
                 var actor = yard[uid].actor.gameObject;
                 actor.SetActive(false); Destroy(actor); yard.Remove(uid);
+                // 12-12 (QT, precision round): Release the departed pet's tiles.
+                yardChanged = true;
             }
             var l = Layout;
             var bowl = IslandShape.HomeBowlCentre(l);
@@ -574,6 +630,8 @@ namespace Lingmu.Game
                         r.goal = r.den;
                         actor.Warp(GameTime.PhaseAt(S.clock) == "night" ? r.seat : r.den);
                         yard.Add(pet.uid, r);
+                        // 12-12 (QT, precision round): Protect this arrival before the next grass draw.
+                        yardChanged = true;
                     }
                     else { actor = r.actor; actor.Bind(pet); }
                     if (r.rng == null || r.day != S.day)
@@ -592,6 +650,8 @@ namespace Lingmu.Game
                 }
                 lastCare[pet.uid] = (pet.fedDay, pet.pettedDay);
             }
+            // 12-12 (QT, precision round): Apply all changed pet reservations in one index update.
+            if (yardChanged) RefreshYardGrass();
         }
 
         void WalkYard()

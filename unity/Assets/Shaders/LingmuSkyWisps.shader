@@ -4,7 +4,7 @@
 // with clear sky between, and drift faster than the cumulus, so the whole sky reads as moving air.
 // Painted, not airbrushed: the density is cut into two soft-edged value steps (a thin veil and a brighter core) with a cooler
 // underside, like the high wisps in a hand-painted background. Value noise is periodic round the band, so there is no seam.
-// _BaseColor carries the time-of-day tint (Backdrop.LateUpdate).
+// 12-12 (QT, precision round): Backdrop.Update supplies the tint before the camera capture.
 Shader "Lingmu/SkyWisps"
 {
     Properties
@@ -62,6 +62,8 @@ Shader "Lingmu/SkyWisps"
                 half veil = smoothstep(0.44, 0.49, d), core = smoothstep(0.56, 0.61, d);
                 half a = (veil * 0.5 + core * 0.5) * _Opacity;
                 half3 col = lerp(_ShadeColor.rgb, half3(1, 1, 1), 0.6 + 0.4 * core) * _BaseColor.rgb;   // thin veil only faintly cool
+                // 12-12 (QT, precision round): Pick up the same horizon as the cumulus in the thin veil. Keep painted cores intact. 建议
+                col = lerp(col, unity_FogColor.rgb, 0.15h * (1.0h - core));
                 return half4(col, a);
             }
             ENDHLSL

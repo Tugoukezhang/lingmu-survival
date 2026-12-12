@@ -972,7 +972,8 @@ namespace Lingmu.UI
                 var puff = arena.W(h.fog.p, .55f);
                 // 12-12 (QR, review round 9): The last lit contact clears the actual wreath, with a contrasting gold wash. 建议
                 arena.fx.Ring(puff, new Color(1, .95f, .75f, .88f), 3.7f, .55f);
-                arena.fx.Shake(.06f, .2f);
+                // 12-12 (QT, precision round): Route the fog impulse through the same capped motion preference. 建议
+                arena.fx.Shake(.06f, -along);
                 // 12-12 (QS, review round 10): Open the star fan after the fog starts to break. 建议
                 arena.fx.Scatter(Brush.Star, puff, 9, .38f, 1.85f, Color.white, .09f);
                 ShowPop(null, puff + Vector3.up * .4f, "雾散了！", Yellow, 4f); GameAudio.Play("sparkle", .55f);
@@ -991,18 +992,17 @@ namespace Lingmu.UI
             {
                 var mate = teamViews[h.index];
                 GaleArena.Bump(hitter, along, .14f + .12f * hard);
-                GaleArena.Bump(mate, along, .22f, .28f); GaleArena.Twirl(mate);   // the partner pops up and spins: 连携!
+                // 12-12 (QT, precision round): Preserve the hand-off hop and twirl, and let the short visual pulse own compression. 建议
+                GaleArena.Bump(mate, along, 0, .28f); GaleArena.Twirl(mate);
                 // 12-12 (QS, review round 10): Show the relay only after contact and never overwrite an earlier hit multiplier.
                 if (string.IsNullOrEmpty(hint.text)) Say("伙伴接力中");
-                arena.fx.WindHit(arena, hitter, mate);
-                var at = mate.Head + Vector3.up * .2f;
+                // 12-12 (QT, precision round): Only connect the two partners that actually touched on this sample.
+                arena.fx.Bonk(hitter, mate, h, along, mate);
                 // 12-12 (QR, review round 9): The new runner inherits the motion but keeps its own elemental wake. 建议
                 if (!mate.tail.live) arena.Trail(mate, true, Color.white);
                 ShowPetText(mate, .2f, "连携！", new Color(.79f, 1, .91f), 3.8f);
                 GameAudio.Play("happy", .45f);
-                // 12-12 (QS, review round 10): Let the short centre flash lead the relay stars and wave. 建议
-                arena.fx.Scatter(Brush.Star, at, 7, .31f, 1.42f, Color.white, .10f);
-                arena.fx.Ring(mate.jelly.position, new Color(.72f, 1, .88f, .72f), 2.5f, .45f, .08f);
+                // 12-12 (QT, precision round): The four pooled layers replace the separate long star fan and relay wave. 建议
                 return 0;
             }
             if (h.kind != "body")
@@ -1025,15 +1025,17 @@ namespace Lingmu.UI
             var other = others[h.index];
             GaleArena.Bump(hitter, along, .16f + .16f * hard);
             // 12-12 (QR, review round 9): A shielded bump rolls off in violet mist, never a false gain or a new turn. 建议
-            GaleArena.Bump(other, along, .20f + .18f * hard, .09f + .14f * hard);
+            // 12-12 (QT, precision round): Keep the shield response and hop, without ringing a second spring after the contact pulse. 建议
+            GaleArena.Bump(other, along, h.blocked ? .20f + .18f * hard : 0, .09f + .14f * hard);
             if (h.blocked)
             {
                 if (other.boss) arena.Soothe(other, Speed);
                 arena.fx.Scatter(Brush.Mist, arena.W(h.at, .72f), 6, .72f, 1.64f, new Color(.8f, .72f, .95f));
                 Say("浓雾挡住了，先驱散它"); GameAudio.Play("hit_weak", .5f); return .04f;
             }
-            // 12-12 (QS, review round 10): Cap the shared glow along with the pooled flash, including hits from a partner.
-            arena.fx.WindHit(arena, hitter, other);
+            // 12-12 (QT, precision round): Read only this replay hit. A shielded touch never starts a successful impact.
+            var partner = h.combo && h.calm > 0 ? hitter.relayFrom ?? mover : null;
+            arena.fx.Bonk(hitter, other, h, along, partner);
             if (mine)
             {
                 // 12-12 (QQ, Antigravity round 8 #8): 让安心反馈对准被撞宠物的可见头顶。
@@ -1046,7 +1048,7 @@ namespace Lingmu.UI
                     arena.Soothe(other, Speed);
                     // 12-12 (QR, review round 9): Fire only on contact, including relay hits. Full calm reuses the number's space for the friend message. 建议
                     SendHeart(top, other.revealedCalm);
-                    arena.fx.Bonk(hitter, other, true, hard);
+                    // 12-12 (QT, precision round): The skin and the four layers already started with this contact. 建议
                     // 12-12 (QR, review round 9): Celebrate intermediate friends at contact. Only the last revealed one waits for the circle, keeping its immediate gain. 建议
                     bool celebrateHere = h.calmed && others.Exists(p => p.holder.gameObject.activeSelf && p.revealedCalm < Gale.CalmMax);
                     if (celebrateHere) arena.fx.Celebrate(other, hitter);
@@ -1070,14 +1072,13 @@ namespace Lingmu.UI
                 }
                 // 12-12 (QR, review round 9): A settled friend still acknowledges a tap but never shows a second reward. 建议
                 if (other.reaction <= 0) GaleArena.Act(other, "happy");
-                arena.fx.Ring(arena.W(h.at), new Color(1, 1, 1, .56f), 1.46f, .34f);
+                // 12-12 (QT, precision round): A settled pet receives the graze without a second ring or reward.
                 return 0;
             }
             // a wild pet's charge reached my pet
             GaleArena.Act(other, "hit"); GameAudio.Play("hit");
             GaleArena.Dizzy(other, h.bondSaved ? 1.6f : .6f + .7f * hard);   // 建议: seconds of woozy sway
-            // 12-12 (QR, review round 9): A wild charge uses the same soft impact in the attacker's palette, without hearts. 建议
-            arena.fx.Bonk(hitter, other, false, hard);
+            // 12-12 (QT, precision round): The same contact dispatch above selects star flecks for a wild charge.
             // 12-12 (QQ, Antigravity round 8 #8): 挡下冲撞和损失活力的提示都避开脸。
             if (h.bondSaved) ShowPetText(other, .25f, "羁绊撑住了！", Yellow, 3.6f);
             else if (h.vigor > 0) ShowPetText(other, .2f, $"活力 -{h.vigor}", new Color(1, .62f, .5f), 3.2f);

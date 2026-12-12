@@ -55,7 +55,8 @@ Shader "Lingmu/Leaves"
             float2 corner : TEXCOORD1;      // the corner's offset from the centre, in metres (x right, y up)
             // 12-12 (QS, review round 10): All passes need the same signed crown radius for the card scale and wind.
             float4 crownOS : TEXCOORD2;
-            half4 color : COLOR;            // r: cap offset or bush openness, g: value jitter
+            // 12-12 (QT, precision round): Bush openness, pigment, solid core and outer-leaf wind weight.
+            half4 color : COLOR;
             UNITY_VERTEX_INPUT_INSTANCE_ID
         };
         struct Varyings
@@ -97,7 +98,7 @@ Shader "Lingmu/Leaves"
             return h - fade * 1.05;
         }
 
-        // 12-12 (QS, review round 10): Match the trunk's height-weighted gust. Only the painted tips flutter, never the cores. 建议
+        // 12-12 (QT, precision round): Use the same deformed position for colour, depth and shadow.
         float3 CardWorld(Attributes v, out float3 centreWS)
         {
             centreWS = TransformObjectToWorld(v.positionOS.xyz);
@@ -108,20 +109,15 @@ Shader "Lingmu/Leaves"
             float2 corner = v.corner;
             if (_Bush < 0.5h)
             {
-                float wave = sin(dot(origin.xz, dir) * 0.42 - t);
-                centreWS.xz += dir * (_Wind * wave * smoothstep(0.10, 0.95, v.positionOS.y));
-                float tip = saturate(0.5 + v.corner.y * 3.0) * (1 - v.color.b);
-                float flutter = sin(t * 4.1 + dot(v.positionOS.xyz, float3(7, 13, 9)));
-                float3 eye = _WorldSpaceCameraPos - origin;
-                tip *= 1 - smoothstep(100.0, 400.0, dot(eye, eye));
-                centreWS.xz += dir * (0.01 * flutter * tip);
-                // 12-12 (QS, review round 10): Scale with the fitted model, capped to bound pixel cost on tall trees. 建议
+                // 12-12 (QT, precision round): Only the outer sprays receive wind. Keep cores and tucked cards fixed in every pass. 建议
+                float gale = saturate(_LingmuWind.w - 1.0);
+                float wave = sin(dot(origin.xz, dir) * 0.42 - t * (1.0 + gale));
+                centreWS.xz += dir * (v.color.a * lerp(_Wind, 0.09, gale) * wave);
+                // 12-12 (QT, precision round): Keep the outer scallops in the same size range across fitted models. 建议
                 if (v.crownOS.w > 0)
                 {
                     float fit = length(TransformObjectToWorldDir(float3(0, 1, 0), false));
                     corner *= clamp(fit * 0.38, 1.0, 1.14);
-                    // 12-12 (QS, review round 10): Draw the anchored painted spray in front of its small seal in each view. 建议
-                    centreWS += UNITY_MATRIX_V[2].xyz * (v.color.r * (1 - v.color.b) * fit);
                 }
             }
             else
@@ -151,7 +147,18 @@ Shader "Lingmu/Leaves"
             #pragma multi_compile_fragment _ _SHADOWS_SOFT
             #pragma multi_compile_fog
 
-            // 12-12 (QS, review round 10): Keep the light volume in the rest pose as the tree sways, including instanced trees. 建议
+            // 12-12 (QT, precision round): Use the current outdoor keys even before LateUpdate reapplies the old dark palette. 建议
+            float _LingmuLamplight, _LingmuWetness;
+            float2 CrownTime()
+            {
+                float rain = 0.34 * _LingmuWetness;
+                float lamps = saturate((_LingmuLamplight - rain) / (1.0 - rain));
+                // 12-12 (QT, precision round): The low evening sun separates dusk from dawn at equal lamp levels. 建议
+                float lowSun = (0.755 - 0.153 * lamps - _MainLightPosition.y) / 0.342;
+                float dusk = clamp(lowSun, 0.0, min(lamps / 0.36, (1.0 - lamps) / 0.64));
+                return float2(dusk, saturate(lamps - 0.36 * dusk));
+            }
+
             Varyings vert(Attributes v)
             {
                 UNITY_SETUP_INSTANCE_ID(v);
@@ -169,10 +176,14 @@ Shader "Lingmu/Leaves"
                     o.normalWS = TransformObjectToWorldNormal(v.normalOS);
                 o.uv = TRANSFORM_TEX(v.uv, _BaseMap); o.color = v.color;
                 o.fogTint.x = ComputeFogFactor(o.positionCS.z);
-                // 12-12 (QS, review round 10): Compute the per-tree variation where the instance ID is available. 建议
-                float2 root = TransformObjectToWorld(float3(0, 0, 0)).xz;
-                o.fogTint.yz = frac(sin(float2(dot(root, float2(12.9898, 78.233)), dot(root, float2(39.346, 11.135)))) *
-                              float2(43758.5453, 24634.6345)) - 0.5;
+                // 12-12 (QT, precision round): Reuse the two tint lanes for tree lighting. Bushes keep their instance hash. 建议
+                if (_Bush < 0.5h) o.fogTint.yz = CrownTime();
+                else
+                {
+                    float2 root = TransformObjectToWorld(float3(0, 0, 0)).xz;
+                    o.fogTint.yz = frac(sin(float2(dot(root, float2(12.9898, 78.233)), dot(root, float2(39.346, 11.135)))) *
+                                   float2(43758.5453, 24634.6345)) - 0.5;
+                }
                 o.shadowAt = centre + _MainLightPosition.xyz * 0.35;
                 o.cut = CardCut(rest, v.color.b);
                 return o;
@@ -187,6 +198,46 @@ Shader "Lingmu/Leaves"
                 return offset + view * ((front - depth) * 0.72);
             }
 
+            // 12-12 (QT, precision round): Let the light move the bands instead of adding sun and sky on top of painted light. 建议
+            half3 TreeLight(Varyings i, Light sun, float3 radial, half3 paint)
+            {
+                bool pine = i.crownWS.w < 0;
+                float3 view = UNITY_MATRIX_V[2].xyz;
+                float3 body = RoundedVolume(radial, view);
+                body.y *= 1.25;
+                float3 lobe = pine ? i.normalWS : RoundedVolume(i.normalWS * 3.35, view);
+                half3 n = SafeNormalize(body + lobe * (pine ? 0.32 : 0.56));
+                half facing = dot(n, sun.direction);
+                half ao = smoothstep(0.15h, 0.88h, half(length(radial)));
+                // 12-12 (QT, precision round): Remove the facing bias of the opened cards so the midtone survives a camera orbit. 建议
+                half key = 0.25h * (facing - 0.60h * dot(view, sun.direction)) + 0.60h * half(radial.y);
+                key += 0.21h * clamp(half(lobe.y), -1.0h, 1.0h) - 0.14h * half(view.y);
+                key -= 0.10h * (1.0h - ao) + 0.06h * (1.0h - sun.shadowAttenuation);
+                // 12-12 (QT, precision round): Centre the two soft transitions on the projected shade and cap percentiles. 建议
+                half bodyBand = smoothstep(-0.40h, -0.06h, key);
+                half capBand = smoothstep(0.055h, 0.395h, key);
+
+                // 12-12 (QT, precision round): Linear pigments compensate the island's Neutral, split tone and yellow-green curve. 建议
+                half dusk = i.fogTint.y, night = i.fogTint.z;
+                half day = 1.0h - dusk - night;
+                half3 shade = day * half3(0.064h, 0.163h, 0.119h) + dusk * half3(0.060h, 0.121h, 0.116h) + night * half3(0.041h, 0.084h, 0.128h);
+                half3 mid = day * half3(0.134h, 0.381h, 0.096h) + dusk * half3(0.141h, 0.224h, 0.103h) + night * half3(0.069h, 0.145h, 0.178h);
+                half3 top = day * half3(0.378h, 0.660h, 0.104h) + dusk * half3(0.324h, 0.346h, 0.073h) + night * half3(0.115h, 0.237h, 0.359h);
+                half3 col = lerp(lerp(shade, mid, bodyBand), top, capBand);
+                if (pine) col *= lerp(half3(0.76h, 0.85h, 0.92h), half3(1, 1, 1), night);
+
+                // 12-12 (QT, precision round): Honey on the sunward silhouette, silver on upper tips. Keep the ink in the shade. 建议
+                half edge = smoothstep(0.42h, 0.94h, 1.0h - abs(dot(n, view)));
+                half side = edge * smoothstep(0.0h, 0.62h, facing) * sun.shadowAttenuation;
+                col = lerp(col, half3(0.888h, 0.491h, 0.178h), 0.22h * dusk * side);
+                col = lerp(col, half3(0.170h, 0.324h, 0.657h), 0.15h * night * edge * capBand);
+                half ink = dot(paint, half3(0.30h, 0.59h, 0.11h)) - (pine ? 0.25h : 0.36h);
+                half stroke = ink * _TexMix * (1.0h - i.color.b) + (i.color.g - 0.5h) * 0.035h;
+                // 12-12 (QT, precision round): Reserve headroom for the daylight grade and a night floor through the corner vignette. 建议
+                col *= (1.0h + clamp(stroke, -0.16h + 0.06h * night, 0.11h)) * (1.0h - 0.14h * _LingmuWetness * (1.0h - night));
+                return MixFog(col, i.fogTint.x);
+            }
+
             // 12-12 (QS, review round 10): Read derivatives before the sightline clip. Solid cores stay opaque at every mip. 建议
             half4 frag(Varyings i) : SV_Target
             {
@@ -194,49 +245,23 @@ Shader "Lingmu/Leaves"
                 tex = i.color.b > 0.5h ? half4(0.5h, 0.5h, 0.5h, 1) : tex;
                 half coverage = AlphaClip(tex.a, _Cutoff);
                 clip(i.cut);
-                // 12-12 (QS, review round 10): Fade the painted seam on every card while keeping the brushwork near its centre. 建议
-                half innerCard = 1.0h - i.color.a;
-                half2 cell = frac(i.uv * 2.0) - 0.5h;
-                half rim = max(1.0h - tex.a, smoothstep(0.035h, 0.125h, dot(cell, cell)));
-                rim *= _Bush > 0.5h ? innerCard : lerp(0.65h, 1.0h, innerCard);
+                // 12-12 (QT, precision round): Keep the weather material's old lighting only on planted bushes. 建议
                 Light sun = GetMainLight(TransformWorldToShadowCoord(i.shadowAt));
                 float3 radial = (i.positionWS - i.crownWS.xyz) * abs(i.crownWS.w);
-                float3 view = UNITY_MATRIX_V[2].xyz;
-                float3 n;
-                half lit, openness;
-                half through = 0;
-                if (_Bush > 0.5h)
-                {
-                    // 12-12 (QS, review round 10): Preserve the mound lighting and contact calibration of the beds.
-                    float3 sphereN = SafeNormalize(float3(radial.x, radial.y * 1.3, radial.z));
-                    n = SafeNormalize(lerp(normalize(i.normalWS), sphereN, lerp(0.75h, 0.95h, rim)));
-                    half ndl = dot(n, sun.direction) * 0.5h + 0.5h;
-                    lit = smoothstep(0.5h - _Band, 0.5h + _Band, ndl * lerp(0.45h, 1.0h, sun.shadowAttenuation));
-                    openness = lerp(i.color.r, saturate(length(radial)), lerp(0.5h, 1.0h, rim)) * 1.2h;
-                }
-                else
-                {
-                    // 12-12 (QS, review round 10): Transfer the whole ellipsoid plus a softer local turn. Pines keep their tiers. 建议
-                    float3 body = RoundedVolume(radial, view);
-                    body.y = body.y * 1.35 + 0.055;
-                    float3 lobe = i.crownWS.w < 0 ? i.normalWS : RoundedVolume(i.normalWS * 3.35, view);
-                    n = SafeNormalize(body + lobe * (i.crownWS.w < 0 ? 0.32 : 0.60));
-                    // 12-12 (QS, review round 10): A continuous side band separates sun and shade. Limit the shadow step between cards. 建议
-                    half value = 0.415h + 0.235h * (dot(n, sun.direction) + clamp(body.y, -1.0, 1.0));
-                    value += (i.crownWS.w < 0 ? 0.065h : 0.145h) * clamp(lobe.y, -1.0, 1.0);
-                    value -= 0.07h * (1.0h - sun.shadowAttenuation);
-                    lit = 0.5h * (saturate((value - 0.14h) / 0.32h) + saturate((value - 0.46h) / 0.43h));
-                    openness = 0.73h + 0.27h * saturate(length(body));
-                    // 12-12 (QS, review round 10): Backlight only the thin, sun-facing perimeter, never every alpha edge. 建议
-                    half edge = saturate(1.0h - abs(dot(n, view)));
-                    half back = saturate(-dot(view, sun.direction));
-                    through = 0.045h * back * edge * edge * saturate(0.5h + dot(n, sun.direction)) * sun.shadowAttenuation;
-                }
+                if (_Bush < 0.5h) return half4(TreeLight(i, sun, radial, tex.rgb), coverage);
+
+                half2 cell = frac(i.uv * 2.0) - 0.5h;
+                half rim = max(1.0h - tex.a, smoothstep(0.035h, 0.125h, dot(cell, cell))) * (1.0h - i.color.a);
+                float3 sphereN = SafeNormalize(float3(radial.x, radial.y * 1.3, radial.z));
+                float3 n = SafeNormalize(lerp(normalize(i.normalWS), sphereN, lerp(0.75h, 0.95h, rim)));
+                half ndl = dot(n, sun.direction) * 0.5h + 0.5h;
+                half lit = smoothstep(0.5h - _Band, 0.5h + _Band, ndl * lerp(0.45h, 1.0h, sun.shadowAttenuation));
+                half openness = lerp(i.color.r, saturate(length(radial)), lerp(0.5h, 1.0h, rim)) * 1.2h;
                 half3 crown = lerp(_ShadeColor.rgb, _MidColor.rgb, smoothstep(0.0, 0.5, lit));
                 crown = lerp(crown, _LitColor.rgb, smoothstep(0.5, 1.0, lit));
                 crown = lerp(_DeepColor.rgb, crown, saturate(openness));
-                // 12-12 (QS, review round 10): Restrain the independent flecks and keep the cool underside and per-tree tint. 建议
-                crown *= 1.0h + (i.color.g - 0.5h) * (_Bush > 0.5h ? 0.05h : 0.025h);
+                // 12-12 (QT, precision round): Preserve the bush paint variation after separating the tree ramp. 建议
+                crown *= 1.0h + (i.color.g - 0.5h) * 0.05h;
                 half under = smoothstep(0.05, 0.75, -n.y);
                 crown = lerp(crown, crown * half3(0.70, 0.80, 0.88), under * _Underside * 1.4);
                 crown *= 1 + _TreeVary * (half3(0.10, 0.04, -0.10) * i.fogTint.y + 0.10 * i.fogTint.z);
@@ -250,20 +275,13 @@ Shader "Lingmu/Leaves"
                 // 12-12 (QR, review round 9): Keep the centre brushwork, lose the printed seam at overlaps. 建议
                 half3 col = lerp(crown, crown * (1.0h + (lum * 0.42h - 0.20h) * swing), _TexMix * (1.0h - rim));
                 col *= lerp(half3(1, 1, 1), sun.color, 0.25);
-                // 12-12 (QS, review round 10): Let the sun tint the transmitted light, including at dusk. 建议
-                col += SampleSH(n) * 0.07 + sun.color * half3(1.0h, 0.90h, 0.66h) * through;
-                // 12-12 (QR, review round 9): Warm the mound top and shade its underside. The fitted sphere bottom is the planted pivot, even on raised islands. 建议
-                if (_Bush > 0.5h)
-                {
-                    half top = smoothstep(-0.65h, 0.75h, half(radial.y));
-                    col *= lerp(half3(0.78h, 0.82h, 0.87h), half3(1.07h, 1.04h, 1.04h), top);
-                    // 12-12 (QR, review round 9): Match OutdoorSurface's cool contact tint and squared falloff over the shorter bush foot. 建议
-                    // 12-12 (QS, review round 10): Use the packed reciprocal radius for foot height.
-                    float height = (radial.y + 1.0) / max(i.crownWS.w, FLT_EPS);
-                    half contact = 1 - smoothstep(0.0h, 0.25h, half(height));
-                    col *= lerp(half3(1, 1, 1), half3(.70h, .73h, .86h), contact * contact * .55h);
-                }
-                // 12-12 (QS, review round 10): Read the fog component of the packed varying.
+                // 12-12 (QT, precision round): The bush still receives its original ambient fill and foot shade. 建议
+                col += SampleSH(n) * 0.07;
+                half top = smoothstep(-0.65h, 0.75h, half(radial.y));
+                col *= lerp(half3(0.78h, 0.82h, 0.87h), half3(1.07h, 1.04h, 1.04h), top);
+                float height = (radial.y + 1.0) / max(i.crownWS.w, FLT_EPS);
+                half contact = 1 - smoothstep(0.0h, 0.25h, half(height));
+                col *= lerp(half3(1, 1, 1), half3(.70h, .73h, .86h), contact * contact * .55h);
                 col = MixFog(col, i.fogTint.x);
                 return half4(col, coverage);
             }

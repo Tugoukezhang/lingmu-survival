@@ -92,11 +92,7 @@ namespace Lingmu.World
 
         void Start()
         {
-            // 12-12 (QS, review round 10): GrassField.Start has cloned the tuft material. Skip the detached root strips at rows 6–9 of the lower 512 px cells, with mip padding. 建议
-            foreach (var m in Resources.FindObjectsOfTypeAll<Material>())
-                if (m.hideFlags == HideFlags.DontSave && m.name == "Grass" && m.shader.name == "Lingmu/Grass" &&
-                    m.GetTexture(Map) is Texture2D atlas && atlas.name == "grass_tufts")
-                    m.SetTextureScale("_BaseMap", new Vector2(1, 1 - 16f / 512f));
+            // 12-12 (QT, precision round): GrassField now trims its own atlas clones, including those built after the sky starts.
             cloudStart = Time.time;
             root = new GameObject("cloud banks").transform; root.SetParent(transform, false);
             block = new MaterialPropertyBlock();

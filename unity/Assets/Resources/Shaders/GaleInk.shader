@@ -6,13 +6,15 @@ Shader "Lingmu/GaleInk"
         _BaseMap ("Brushes", 2D) = "white" {}
         _BaseColor ("Tint", Color) = (1,1,1,1)
         _GroundY ("Turf height", Float) = 0
-        _FlashEnd ("Contact end", Float) = 0
+        // 12-12 (QT, precision round): The single-frame skin overlay uses additive blending at the original opaque depth. 建议
+        [HideInInspector] _HitFlash ("Contact white", Range(0,.35)) = 0
+        [HideInInspector] _DstBlend ("Ink destination", Float) = 10
+        [HideInInspector] _DepthTest ("Ink depth", Float) = 4
         _Lamp ("Lantern", Vector) = (0,0,0,0)
         _Beam ("Direction, reach, slope", Vector) = (0,0,1,0)
         _Gold ("Lantern gold", Color) = (1,.82,.51,1)
         _Rose ("Heart", Color) = (1,.65,.69,1)
         _Cream ("Dust", Color) = (1,.945,.81,1)
-        _Umber ("Guide edge", Color) = (.49,.30,.18,1)
     }
     SubShader
     {
@@ -20,35 +22,76 @@ Shader "Lingmu/GaleInk"
         Tags { "Queue"="Transparent" "RenderType"="Transparent" "RenderPipeline"="UniversalPipeline" }
         Pass
         {
-            Blend SrcAlpha OneMinusSrcAlpha, One OneMinusSrcAlpha
+            // 12-12 (QT, precision round): Only the one-frame contact and the local lighthouse wash add light.
+            Blend SrcAlpha [_DstBlend], One OneMinusSrcAlpha
             Cull Off
             ZWrite Off
-            ZTest LEqual
+            ZTest [_DepthTest]
             HLSLPROGRAM
             #pragma target 3.5
             #pragma vertex vert
             #pragma fragment frag
-            #pragma multi_compile_local _ GALE_GLOW GALE_VEIL
+            // 12-12 (QT, precision round): Keep the lamp texture-free and independent of the ink sheet.
+            #pragma multi_compile_local _ GALE_STROKE GALE_FLASH GALE_VEIL GALE_LAMP
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
 
             // 12-12 (QS, review round 10): Preserve the existing property blocks for pulses, contact and wreath breakup. 建议
             TEXTURE2D(_BaseMap);
             SAMPLER(sampler_BaseMap);
             CBUFFER_START(UnityPerMaterial)
-                half4 _BaseColor, _Gold, _Rose, _Cream, _Umber;
+                // 12-12 (QT, precision round): Retire the brown seed outline, retaining the cream and pink corrections.
+                half4 _BaseColor, _Gold, _Rose, _Cream;
                 float4 _Lamp, _Beam;
-                float _GroundY, _FlashEnd;
+                // 12-12 (QT, precision round): One per-renderer pulse, independent of replay time. 建议
+                float _GroundY, _HitFlash;
             CBUFFER_END
 
+            // 12-12 (QT, precision round): Use the already skinned surface, without expanding or sampling the coat. 建议
+            #if defined(GALE_FLASH)
+            float4 vert(float3 pos : POSITION) : SV_POSITION
+            {
+                // 12-12 (QT, precision round): Match the coat vertex transform order for the equal-depth test.
+                return TransformWorldToHClip(TransformObjectToWorld(pos));
+            }
+            half4 frag() : SV_Target
+            {
+                return half4(1, 1, 1, clamp(_HitFlash, 0.0, .35));
+            }
+            // 12-12 (QT, precision round): Project each camera ray onto the beam axis for an analytic rounded cross-section. 建议
+            #elif defined(GALE_LAMP)
+            struct LampVaryings
+            {
+                float4 pos : SV_POSITION;
+                float2 uv : TEXCOORD0;
+                half axial : TEXCOORD1;
+            };
+            LampVaryings vert(float3 pos : POSITION, float2 uv : TEXCOORD0)
+            {
+                LampVaryings o;
+                float3 world = TransformObjectToWorld(pos);
+                o.pos = TransformWorldToHClip(world);
+                o.uv = uv;
+                o.axial = dot(GetWorldSpaceNormalizeViewDir(world), _Beam.xyz);
+                return o;
+            }
+            half4 frag(LampVaryings i) : SV_Target
+            {
+                // 12-12 (QT, precision round): pow(abs(N dot V), 1.8) squared form, zero at either rail and at the landing. 建议
+                float d = saturate(i.uv.y);
+                float side = saturate(abs(i.uv.x) / max(d, .0001));
+                float facing2 = saturate((1 - i.axial * i.axial) * (1 - side * side));
+                half feather = pow(facing2, .9) * (1 - smoothstep(.52, 1, side));
+                half falloff = smoothstep(0, .06, d) * (1 - smoothstep(.22, 1, d));
+                return half4(_Gold.rgb, .36h * _BaseColor.a * feather * falloff);
+            }
+            #else
             struct Input
             {
                 float3 pos : POSITION;
                 float2 uv : TEXCOORD0;
-                #if !defined(GALE_GLOW)
-                    half4 color : COLOR;
-                    #if !defined(GALE_VEIL)
-                        half4 masks : TEXCOORD1;
-                    #endif
+                half4 color : COLOR;
+                #if !defined(GALE_VEIL)
+                    half4 masks : TEXCOORD1;
                 #endif
             };
 
@@ -60,7 +103,8 @@ Shader "Lingmu/GaleInk"
                 half3 card : TEXCOORD1;
                 #if defined(GALE_VEIL)
                     float2 fromLamp : TEXCOORD2;
-                #elif !defined(GALE_GLOW)
+                // 12-12 (QT, precision round): Both paint batches supply the same packed mask channels.
+                #else
                     half3 masks : TEXCOORD2;
                 #endif
             };
@@ -80,9 +124,7 @@ Shader "Lingmu/GaleInk"
                     p.xy += float2(0,.12) + v.color.g * float2(.63,-.34);
                     o.uv = (lerp(float2(1,3), float2(4,0), core) + .032 + .936 * v.uv) / float2(8,4);
                     o.tint.a *= lerp(.37, 2.58, core);
-                #elif defined(GALE_GLOW)
-                    o.uv = (float2(1,3) + .032 + .936 * v.uv) / float2(8,4);
-                    o.tint.a *= smoothstep(0, .10, _FlashEnd - _Time.y);
+                // 12-12 (QT, precision round): The pooled flash now uses the same UV and tint stream as other marks.
                 #else
                     o.uv = v.uv;
                     o.tint *= v.color;
@@ -92,7 +134,12 @@ Shader "Lingmu/GaleInk"
                 #endif
                 float3 world = TransformObjectToWorld(p);
                 o.pos = TransformWorldToHClip(world);
-                o.card.xy = (frac(o.uv * float2(8,4)) - .5) * guard;
+                // 12-12 (QT, precision round): Mask mip bleed at the new cell boundary without trimming the brush hairs. 建议
+                #if defined(GALE_STROKE)
+                    o.card.xy = (frac(o.uv * 3) - .5) * .84;
+                #else
+                    o.card.xy = (frac(o.uv * float2(8,4)) - .5) * guard;
+                #endif
                 o.card.z = lerp(1.0, world.y - _GroundY, air);
                 #if defined(GALE_VEIL)
                     o.fromLamp = world.xz - _Lamp.xz;
@@ -117,8 +164,13 @@ Shader "Lingmu/GaleInk"
                     rim *= 1 - smoothstep(.26, 1.46, abs(i.card.z - beamY));
                     rgb = lerp(rgb * half3(.86,.79,1), _Gold.rgb, rim);
                     tex.a *= 1 + rim * .72;
-                #elif !defined(GALE_GLOW)
-                    // 12-12 (QS, review round 10): Retain the painted highlights but lift muddy edges and give the cream seed a warm outline. 建议
+                // 12-12 (QT, precision round): Thin the broken ring along its painted grain as its vertex opacity falls. 建议
+                #elif defined(GALE_STROKE)
+                    half threshold = (1 - i.tint.a) * 1.20h;
+                    half grain = tex.a * .36h + tex.b * .64h;
+                    tex.a *= lerp(1.0h, smoothstep(threshold, threshold + .14h, grain), i.masks.x);
+                #else
+                    // 12-12 (QT, precision round): Leave the borderless heart and wind feather at their painted colour.
                     if (i.masks.x > .5)
                     {
                         rgb = max(rgb, _Rose.rgb);
@@ -126,11 +178,14 @@ Shader "Lingmu/GaleInk"
                     }
                     if (i.masks.y > .5)
                         rgb = lerp(_Cream.rgb, half3(1,1,1), saturate((tex.b - .8) * 5));
+                    // 12-12 (QT, precision round): Fade the elliptical landing into the lawn before its atlas gutter. 建议
                     if (i.masks.z > .5)
-                        rgb = lerp(_Umber.rgb, rgb, smoothstep(.15, .69, tex.r));
+                        fade *= 1 - smoothstep(.014, .124, dot(i.card.xy, i.card.xy));
                 #endif
                 return half4(rgb, saturate(tex.a * i.tint.a) * fade);
             }
+            // 12-12 (QT, precision round): End the textured variants.
+            #endif
             ENDHLSL
         }
     }

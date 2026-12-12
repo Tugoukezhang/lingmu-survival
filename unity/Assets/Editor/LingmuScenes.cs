@@ -95,7 +95,15 @@ public static class LingmuScenes
         var ground = new GameObject("Island"); ground.SetActive(false);
         ground.AddComponent<IslandTerrain>().preset = "town";
         var walk = ground.AddComponent<IslandWalkMap>(); walk.Init(W, H, TownArea.Land);
-        ground.AddComponent<GrassField>().seed = 777;
+        // 12-12 (QT, precision round): Hand-place the pockets in terrain metres between the north gate, shop, benches and bridge approach. 建议
+        var grass = ground.AddComponent<GrassField>(); grass.seed = 777;
+        grass.streetPockets = new Vector2[]
+        {
+            new(14.95f, 3.5f), new(19.8f, 5.25f), new(15.02f, 6.1f), new(19.5f, 6.85f),
+            new(7.4f, 9.9f), new(9.2f, 11.1f), new(11.35f, 12.12f), new(12.6f, 12.93f),
+            new(13f, 14.8f), new(20.35f, 14.9f), new(21.9f, 12.68f), new(23.8f, 12.7f),
+            new(25.2f, 12.52f), new(27.2f, 9.4f), new(28.7f, 12.8f), new(29.1f, 9.72f)
+        };
         CloudSea(gen, new Vector3(plaza.x, 0, -plaza.y));
         var props = new GameObject("Props").transform;
         foreach (var h in TownArea.Houses)
@@ -681,6 +689,20 @@ public static class LingmuScenes
             }
         }
         foreach (var group in groups) group.Bake();
+        // 12-12 (QT collision audit, owner: "模型一定要调优，还有碰撞等等"): none of the street's furniture blocked anything —
+        // the hero walked through the benches, the stall, the notice board, granny's bed and stood inside the hedges with
+        // only the head showing. Prop circles along each piece (companions keep out too); the gate gets its two posts only,
+        // so the bridge passage stays open. Shares are a little under the drawn size so paths past them stay wide. 建议
+        void Solid(string label, float share) { var t = street.Find(label); if (t) SolidBody.Footprint(t, share); }
+        Solid("广场北长椅", .80f); Solid("广场南长椅", .80f);
+        Solid("杂货铺遮阳货摊", .62f); Solid("小镇重建告示板", .70f); Solid("奶奶的菜畦", .85f);
+        Solid("西草坪花篱", .74f); Solid("东草坪花篱", .74f); Solid("桥边矮花床", .74f);
+        for (int s = -1; s <= 1; s += 2)
+        {
+            var post = new GameObject("footprint"); post.transform.SetParent(gate.root, false);
+            post.transform.localPosition = new Vector3(s * 1.34f, 0, 0);
+            SolidBody.Add(post, .26f).prop = true;
+        }
         // 12-12 (QS, review round 10): The scene owns only the material batches.
         Object.DestroyImmediate(timber); Object.DestroyImmediate(wrap);
         Object.DestroyImmediate(footing); Object.DestroyImmediate(tube);
@@ -1095,7 +1117,8 @@ public static class LingmuScenes
 
         // 12-12 (QS, review round 10): Match IslandCliff's integer perimeter repeats and metre slope UVs from sod through deep slate. 建议
         v.Clear(); uv.Clear(); tri.Clear();
-        var rings = new[] { new Vector2(1, 0), new Vector2(1.038f, -.21f), new Vector2(1.012f, -.61f),
+        // 12-12 (QT, precision round): Roll the far bank out and tuck the next course inside it at the same height as the main island. 建议
+        var rings = new[] { new Vector2(1, 0), new Vector2(1.055f, -.18f), new Vector2(.986f, -.53f),
             new Vector2(.93f, -1.38f), new Vector2(.78f, -2.72f), new Vector2(.48f, -4.18f), new Vector2(.18f, -5.48f) };
         float scale = Mathf.Round(arc[sides] / 4.3f) / arc[sides];
         int stride = sides + 1;

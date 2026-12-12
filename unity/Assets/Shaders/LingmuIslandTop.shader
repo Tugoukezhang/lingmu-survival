@@ -121,11 +121,12 @@ Shader "Lingmu/IslandTop"
                 half fog : TEXCOORD5;
             };
 
-            half Hash21(half2 p)
+            // 12-12 (QT, precision round): As on the cliff, keep the fractional hash bits that half loses on phones.
+            half Hash21(float2 p)
             {
-                p = frac(p * half2(123.34h, 456.21h));
-                p += dot(p, p + 45.32h);
-                return frac(p.x * p.y);
+                p = frac(p * float2(123.34f, 456.21f));
+                p += dot(p, p + 45.32f);
+                return half(frac(p.x * p.y));
             }
 
             half VNoise(half2 p)
@@ -198,8 +199,21 @@ Shader "Lingmu/IslandTop"
                 half grassH = lerp(grassTex.a, meadowTex.a, meadowW);
                 half3 macroShift = lerp(half3(0.94h, 0.97h, 1.00h), half3(1.06h, 1.04h, 0.94h), macro);
                 grassCol *= lerp(half3(1.0h, 1.0h, 1.0h), macroShift, _MacroTint * 5.0h);
-                // 10: leafy strokes, strongest at the hero's feet and gone by ~34 m (they would only shimmer further out)
-                half stroke = SAMPLE_TEXTURE2D(_DetailMap, sampler_GrassMap, lawnUV * _DetailTile).r;
+                // 12-12 (QT, precision round): Reuse the stroke noise on a rotated 5.2 x 3.9 m grid. Fray the wash with painted height. 建议
+                float2 washUV = float2(wxz.x * .16f + wxz.y * .105f, wxz.y * .215f - wxz.x * .14f);
+                half wash = VNoise(half2(washUV + float2(8.1f, -1.9f)));
+                half pigment = .88h * wash + .12h * macro + .45h * (grassTex.a - .56h);
+                // 12-12 (QT, precision round): Bring red toward green for straw, lifting blue too. The canopy/rim growth mask keeps cool pockets local. 建议
+                half cool = meadowW * _GroundZones * (1.0h - smoothstep(.34h, .65h, pigment));
+                half warm = smoothstep(.58h, .76h, pigment) * (1.0h - meadowW * .53h);
+                // 12-12 (QT, precision round): Offset the amber sun's extra saturation only in straw. The unshadowed light colour is uniform. 建议
+                half3 daylight = GetMainLight().color;
+                half amber = saturate(daylight.r - daylight.g);
+                half3 straw = lerp(grassCol, grassCol.ggg, half3(.80h, 0, .085h + .36h * amber)) * 1.15h;
+                grassCol = lerp(grassCol, straw, warm) * lerp(half3(1, 1, 1), half3(.69h, .82h, .98h), cool);
+                // 12-12 (QT, precision round): Stretch the existing fans along the warped mowing direction, still one detail fetch. 建议
+                float2 brushUV = float2(.84f * lawnUV.x + .54f * lawnUV.y, .55f * lawnUV.y - .35f * lawnUV.x) * _DetailTile;
+                half stroke = SAMPLE_TEXTURE2D(_DetailMap, sampler_GrassMap, brushUV).r;
                 // Art/Ground imports as sRGB (Editor/LingmuModelImport), so a painted 0.5 samples as ~0.21: back to the painted value
                 #ifndef UNITY_COLORSPACE_GAMMA
                     stroke = FastLinearToSRGB(stroke);
@@ -207,12 +221,9 @@ Shader "Lingmu/IslandTop"
                 // 12-08 (QN, GPT round 7 #3: "fine lime ticks cover the turf almost uniformly and compete with the wind streak and
                 // small animals; fade them before they fall below a pixel"): 70% strength, gone between 8 and 24 m 建议
                 half nearW = 1.0h - smoothstep(8.0h, 24.0h, half(distance(GetCameraPositionWS(), i.positionWS)));
-                // 12-08 (QP, GPT round 8 #3: "fine bright strokes cover the gaps between tufts, so even empty ground competes
-                // with the creatures; mask them into broad patches with clean base green between"): the strokes live in ~3 m
-                // patches (about half the lawn) and fade to the plain base green between them 建议
-                half strokePatch = smoothstep(0.42h, 0.62h, VNoise(half2(wxz * 0.33h + 13.1h)));
-                // 12-12 (QR, review round 9): The painted fans run up V. Measure their width across U to keep nearby marks when viewed low. 建议
-                float strokeU = lawnUV.x * _DetailTile;
+                // 12-12 (QT, precision round): Follow the warm patches with the same noise and measure the rotated strokes across U.
+                half strokePatch = smoothstep(0.42h, 0.62h, wash);
+                float strokeU = brushUV.x;
                 float du = length(float2(ddx(strokeU), ddy(strokeU)));
                 float strokePx = (3.3 / 512.0) / max(du, 1e-5);
                 half resolved = smoothstep(0.5, 1.5, strokePx);

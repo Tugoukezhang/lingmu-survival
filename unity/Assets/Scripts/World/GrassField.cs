@@ -26,11 +26,28 @@ namespace Lingmu.World
         readonly List<Draw> draws = new List<Draw>();
         readonly List<Material> owned = new List<Material>();
         Mesh tuft, petal, quad;
+        // 12-12 (QT, precision round): Keep decoration separate from walk blockers. Only the street pockets are baked into Town.
+        [HideInInspector] public Vector2[] streetPockets;
+        internal readonly List<(Vector2 at, bool tree)> vergeProps = new();
+        internal readonly HashSet<(int, int)> keepClear = new(), temporaryClear = new();
+        readonly List<Vector2> detailFeet = new();
+        readonly List<int> detailIndices = new();
+        Mesh details;
         Texture2D builtFor;
         MaterialPropertyBlock groundProps;
         public int TuftCount { get; private set; }
 
-        void Start() => Build();
+        // 12-12 (QT, precision round): GameSession has chosen the arrival or restored feet. Reserve that tile once, never the player's later route.
+        void Start()
+        {
+            var session = Lingmu.Game.GameSession.I;
+            if (session && session.player)
+            {
+                var tile = IslandWalkMap.TileAt(session.player.position);
+                keepClear.Add((tile.x, tile.y));
+            }
+            Build();
+        }
         void OnDisable() => Clear();
 
         static void Drop(Object o)
@@ -42,6 +59,8 @@ namespace Lingmu.World
         {
             foreach (var m in owned) Drop(m);
             owned.Clear(); draws.Clear(); Drop(tuft); Drop(petal); Drop(quad);
+            // 12-12 (QT, precision round): Keep the area's reservations through a rebuild, release the old combined geometry.
+            Drop(details); details = null; detailFeet.Clear(); detailIndices.Clear();
             tuft = petal = quad = null; builtFor = null; groundProps = null; TuftCount = 0;
         }
         Material InstanceMaterial(string key)
@@ -65,6 +84,8 @@ namespace Lingmu.World
             if (!terrain || !terrain.Ground) return;
             builtFor = terrain.Ground;
             var grass = InstanceMaterial("Grass"); if (!grass) return;
+            // 12-12 (QT, precision round): Skip the detached strip at rows 6–9 of each lower tuft cell on every rebuild, with mip padding. 建议
+            grass.SetTextureScale("_BaseMap", new Vector2(1, 1 - 16f / 512f));
             var lawnMat = InstanceMaterial("GrassLawn");
             // the whole field leans with the same gusts (Shaders/LingmuGrass.shader _Gust / _GustSheen)
             grass.SetFloat("_Gust", .06f); grass.SetFloat("_GustSheen", .16f);
@@ -329,6 +350,154 @@ namespace Lingmu.World
                 if (lawnMat) Pack(lawn, quad, lawnMat, true);
                 for (int j = 0; j < heads.Length; ++j) Pack(heads[j], petal, flowers[j], false);
             }
+            // 12-12 (QT, precision round): Place after ConformToWalk. Require the area's reservations or the baked street layout.
+            if (mapped && zones && (terrain.preset == "town" ? streetPockets?.Length > 0 : keepClear.Count > 0))
+                BuildDetails(world);
+        }
+
+        // 12-12 (QT, precision round): Bound the widest rotating card including its transparent margin, even across tile corners. 建议
+        const float DetailRadius = .30f;
+        bool Reserved(Vector2 p, HashSet<(int, int)> cells)
+        {
+            for (int y = Mathf.FloorToInt(p.y - DetailRadius); y <= p.y + DetailRadius; y++)
+                for (int x = Mathf.FloorToInt(p.x - DetailRadius); x <= p.x + DetailRadius; x++)
+                    if (cells.Contains((x, y)) || !walk.IsFree(x, y) || !terrain.Layout.land(x, y) ||
+                        terrain.Layout.water?.Invoke(x, y) == true) return true;
+            return false;
+        }
+
+        // 12-12 (QT, precision round): Update just the index list for dig spots, campfires or night spawns without rerolling the lawn. 建议
+        internal void RefreshDetails()
+        {
+            if (!details) return;
+            detailIndices.Clear();
+            for (int i = 0; i < detailFeet.Count; i++)
+            {
+                if (Reserved(detailFeet[i], temporaryClear)) continue;
+                int b = i * 4;
+                detailIndices.Add(b); detailIndices.Add(b + 2); detailIndices.Add(b + 1);
+                detailIndices.Add(b + 1); detailIndices.Add(b + 2); detailIndices.Add(b + 3);
+            }
+            details.SetTriangles(detailIndices, 0, false);
+        }
+
+        // 12-12 (QT, precision round): One mesh and one existing grass pass. Cap at 240 cards (480 triangles) across the whole island. 建议
+        void BuildDetails(Matrix4x4 world)
+        {
+            var sheet = Resources.Load<Texture2D>("Textures/Ground/meadow_scatter");
+            if (!sheet) return;
+            var shape = terrain.Layout;
+            var paths = shape.PathSegments();
+            var points = new List<Vector3>(); var uv = new List<Vector3>();
+            var pockets = new List<Vector2>();
+            float Roll(int handle, int index) => IslandTerrain.Hash(handle, index, shape.seed);
+            // 12-12 (QT, precision round): Allow for the entire feathered shoulder, terrain mask, paved plaza, farm and the existing shore fans. 建议
+            bool ClearAt(Vector2 p)
+            {
+                if (detailFeet.Count >= 240 || Reserved(p, keepClear) ||
+                    IslandShape.PathClearance(p, paths) < DetailRadius + .63f ||
+                    terrain.WaterDepthAt(p.x, p.y) > .005f) return false;
+                if (terrain.preset == "town" && (p - new Vector2(shape.cols, shape.rows) * .5f).sqrMagnitude < 17f) return false;
+                if (shape.edgePlants != null)
+                    foreach (var bed in shape.edgePlants) if ((bed.at - p).sqrMagnitude < .38f) return false;
+                for (int j = -1; j <= 1; ++j) for (int i = -1; i <= 1; ++i)
+                {
+                    float x = p.x + i * DetailRadius, y = p.y + j * DetailRadius;
+                    if (terrain.GrassAt(x, y) < .95f || terrain.PlantCoverAt(x, y) < .92f) return false;
+                }
+                return true;
+            }
+            // 12-12 (QT, precision round): Atlas rows have different painted baselines. Sink the stems and let flat litter follow the turf. 建议
+            const int Clover = 0, Daisy = 1, Pebbles = 2, Mushrooms = 3, Leaves = 4, Buttercups = 5;
+            void Card(Vector2 p, int kind, float width, float turn)
+            {
+                detailFeet.Add(p);
+                float foot = kind < 3 ? .17f : .27f;
+                var side = new Vector2(Mathf.Cos(turn), Mathf.Sin(turn));
+                float ground = terrain.SurfaceHeightAt(p.x, p.y);
+                for (int j = 0; j <= 1; ++j) for (int i = 0; i <= 1; ++i)
+                {
+                    float dx = (i - .5f) * width;
+                    float h = (j - foot) * width * .78f;
+                    var at = p;
+                    if (kind == Leaves)
+                    {
+                        at += side * dx + new Vector2(-side.y, side.x) * ((j - .5f) * width);
+                        dx = 0; h = terrain.SurfaceHeightAt(at.x, at.y) - ground + .014f;
+                    }
+                    points.Add(new Vector3(at.x, ground + h, -at.y));
+                    uv.Add(new Vector3((kind % 3 + (turn < Mathf.PI ? i : 1 - i)) / 3f, (1 - kind / 3 + j) * .5f, dx));
+                }
+            }
+            // 12-12 (QT, precision round): A dominant sprig with smaller, offset echoes. Mushrooms favour tree shade, pebbles the rock foot. 建议
+            const int Road = 0, Tree = 1, Rock = 2;
+            bool Pocket(Vector2 p, int id, int habitat)
+            {
+                foreach (var other in pockets) if ((p - other).sqrMagnitude < 1.18f) return false;
+                if (!ClearAt(p)) return false;
+                pockets.Add(p);
+                float roll = Roll(id, 0), turn = Roll(id, 1) * Mathf.PI * 2;
+                int kind = habitat switch
+                {
+                    Tree => roll < .32f ? Mushrooms : roll < .60f ? Leaves : Clover,
+                    Rock => roll < .55f ? Pebbles : Buttercups,
+                    _ => roll < .15f ? Mushrooms : roll < .35f ? Daisy : roll < .55f ? Buttercups :
+                        roll < .65f ? Leaves : roll < .84f ? Clover : Pebbles
+                };
+                Card(p, kind, (kind == Leaves ? .31f : .46f) + .11f * Roll(id, 2), turn);
+                int count = Roll(id, 3) < .36f ? 2 : 1;
+                for (int k = 0; k < count; ++k)
+                {
+                    float angle = turn + k * 2.48f;
+                    var q = p + new Vector2(Mathf.Cos(angle), Mathf.Sin(angle)) * (.31f + .16f * Roll(id, 4 + k));
+                    int echo = k == 0 && kind != Clover ? Clover : habitat == Tree ? Leaves : Daisy;
+                    if (ClearAt(q)) Card(q, echo, .24f + .12f * Roll(id, 6 + k), angle);
+                }
+                return true;
+            }
+            // 12-12 (QT, precision round): Curate the short town lanes around stalls and seats. On other islands alternate irregular runs along the curves. 建议
+            int key = 0;
+            if (streetPockets != null && streetPockets.Length > 0)
+            {
+                foreach (var point in streetPockets) Pocket(point, ++key, Road);
+            }
+            else foreach (var (a, b, bend, w) in shape.curves)
+            {
+                if (w <= 0) continue;
+                var d = b - a; float length = d.magnitude;
+                for (float s = .72f; s < length; s += 1.19f + 1.26f * Roll(key, 9))
+                {
+                    key++;
+                    float t = s / length;
+                    var at = IslandShape.OnCurve(a, b, bend, t);
+                    var side = (new Vector2(-d.y, d.x) - d * (2 * bend * (1 - 2 * t))).normalized;
+                    side *= (Roll(key, 8) < .5f ? -1 : 1) * (w * .5f + .98f + .24f * Roll(key, 10));
+                    if (!Pocket(at + side, key, Road) || Roll(key, 11) < .25f) Pocket(at - side, -key, Road);
+                }
+            }
+            // 12-12 (QT, precision round): Key each root by its tile so collecting a neighbour never rerolls the surrounding glade. 建议
+            foreach (var (at, tree) in vergeProps)
+            {
+                int id = (int)at.y * shape.cols + (int)at.x + shape.cols * shape.rows;
+                float start = Roll(id, 8) * 2 * Mathf.PI;
+                for (int k = 0; k < 6; k++)
+                {
+                    float a = start + k * 2.4f;
+                    var p = at + new Vector2(Mathf.Cos(a), Mathf.Sin(a)) * (.96f + .39f * Roll(id, 9 + k));
+                    if (Pocket(p, id, tree ? Tree : Rock)) break;
+                }
+            }
+            // 12-12 (QT, precision round): Share the flower cutout lighting with the whole atlas. Expand bounds for the sideways vertex offsets. 建议
+            if (points.Count == 0) return;
+            var mat = InstanceMaterial("FlowerDaisy"); if (!mat) return;
+            mat.name = "Meadow details"; mat.SetTexture("_BaseMap", sheet);
+            mat.SetFloat("_Billboard", 2); mat.SetFloat("_Cutoff", .39f);
+            details = new Mesh { name = "Meadow details", hideFlags = HideFlags.DontSave };
+            details.SetVertices(points); details.SetUVs(0, uv); details.RecalculateBounds();
+            var bounds = details.bounds; bounds.Expand(2 * DetailRadius); details.bounds = bounds;
+            RefreshDetails();
+            bounds.center = world.MultiplyPoint3x4(bounds.center);
+            draws.Add(new Draw { mesh = details, mat = mat, matrices = new[] { world }, bounds = bounds });
         }
 
         void Update()
