@@ -99,6 +99,15 @@ namespace Lingmu.Game
         void BuildProps()
         {
             var isl = Island;
+            // 12-12 (QQ, Antigravity round 8 #6): W is the placement anchor, not the lowered pond bed. Check the terrain at the same tile centres as the shore stones against the lily pads' water plane.
+            float? PondAtFoot(IslandThing item)
+            {
+                float x = item.tx + .5f, y = item.ty + .5f;
+                if (terrain.WaterDepthAt(x, y) > 0f && terrain.SurfaceHeightAt(x, y) < IslandTerrain.PondY)
+                    return IslandTerrain.PondY;
+                return null;
+            }
+
             foreach (var r in isl.resources)
             {
                 var at = W(r.tx, r.ty); int h = Hash(r.id, isl.seed);
@@ -108,7 +117,8 @@ namespace Lingmu.Game
                     "bush" => ModelLibrary.Place("bush", props, at, .95f * (.82f + h % 29 / 80f), true, h % 360),
                     "grass" => ModelLibrary.Place("shrub", props, Gathered(at), .55f * (.8f + h % 41 / 82f), true, h % 360),
                     "rock" => StoneKit.Rock(props, at, h, .85f + h % 25 / 100f),
-                    _ => StoneKit.Crystal(props, at, h, r.rare)
+                    // 12-12 (QQ, Antigravity round 8 #6): Water contact depends on the submerged footprint, not crystal rarity; keep the original placement and seed.
+                    _ => StoneKit.Crystal(props, at, h, r.rare, PondAtFoot(r))
                 };
             }
             foreach (var c in chestPlacements)

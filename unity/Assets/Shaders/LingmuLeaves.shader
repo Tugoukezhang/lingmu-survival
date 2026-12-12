@@ -26,7 +26,8 @@ Shader "Lingmu/Leaves"
     }
     SubShader
     {
-        Tags { "RenderType" = "TransparentCutout" "Queue" = "AlphaTest" "RenderPipeline" = "UniversalPipeline" }
+        // 12-12 (QQ, GPT round 8 #2): Prevent batching from baking vertex positions while the crown centre stored in UVs remains in object space.
+        Tags { "RenderType" = "TransparentCutout" "Queue" = "AlphaTest" "RenderPipeline" = "UniversalPipeline" "DisableBatching" = "True" }
 
         HLSLINCLUDE
         #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
@@ -119,9 +120,14 @@ Shader "Lingmu/Leaves"
             #pragma multi_compile_fragment _ _SHADOWS_SOFT
             #pragma multi_compile_fog
 
-            Varyings vert(Attributes v)
+            // 12-12 (QQ, GPT round 8 #2): Keep the sphere stream and its varying exclusive to lighting so depth and shadow interfaces stay unchanged.
+            void vert(Attributes v, float4 crownOS : TEXCOORD2, out Varyings o, out float4 crownWS : TEXCOORD6)
             {
-                Varyings o; UNITY_SETUP_INSTANCE_ID(v);
+                UNITY_SETUP_INSTANCE_ID(v);
+                // 12-12 (QQ, GPT round 8 #2): Include the instance's fit scale in the up-radius. Carry its signed reciprocal to save a divide per pixel.
+                float3 upRadiusWS = TransformObjectToWorldDir(float3(0, crownOS.w, 0), false);
+                crownWS.xyz = TransformObjectToWorld(crownOS.xyz);
+                crownWS.w = sign(crownOS.w) * rsqrt(max(dot(upRadiusWS, upRadiusWS), FLT_EPS));
                 float3 centre; float3 ws = CardWorld(v, centre);
                 o.positionWS = ws; o.positionCS = TransformWorldToHClip(ws);
                 o.normalWS = TransformObjectToWorldNormal(v.normalOS);
@@ -132,10 +138,10 @@ Shader "Lingmu/Leaves"
                 // middle and one half sat in its own shadow: a hard straight lit/shade split across many cards. The whole
                 // card now takes one shadow value, read at its centre a little towards the sun (out of its own caster).
                 o.shadowAt = centre + _MainLightPosition.xyz * 0.35;
-                return o;
             }
 
-            half4 frag(Varyings i) : SV_Target
+            // 12-12 (QQ, GPT round 8 #2): Keep the crown lighting centre separate from the swaying card's shadow lookup. Spare varying TEXCOORD6 建议
+            half4 frag(Varyings i, float4 crownWS : TEXCOORD6) : SV_Target
             {
                 half4 tex = SAMPLE_TEXTURE2D(_BaseMap, sampler_BaseMap, i.uv);
                 tex = i.color.b > 0.5 ? half4(0.5h, 0.5h, 0.5h, 1) : tex;   // a solid lobe (TreeCanopy) takes no picture: same in every atlas
@@ -143,13 +149,21 @@ Shader "Lingmu/Leaves"
                 clip(i.cut);   // the whole card or none of it (CardCut)
                 half coverage = saturate((tex.a - _Cutoff) / max(fwidth(tex.a), 1e-4) + 0.5);   // sharp yet anti-aliased edge
                 Light sun = GetMainLight(TransformWorldToShadowCoord(i.shadowAt));
-                float3 n = normalize(i.normalWS);
+                // 12-12 (QQ, GPT round 8 #2): Evaluate the ramp at each opened billboard pixel so it spans cut edges. Keep more of the tier normal on pines.
+                float3 cardN = normalize(i.normalWS);
+                float3 radial = (i.positionWS - crownWS.xyz) * abs(crownWS.w);
+                float3 sphereN = SafeNormalize(radial + float3(0, 0.25, 0));   // top lift 0.25 建议
+                half k = crownWS.w < 0 ? 0.35h : 0.75h;   // pines 0.35 建议, round crowns and bushes 0.75 建议
+                float3 n = normalize(lerp(cardN, sphereN, k));
                 half ndl = dot(n, sun.direction) * 0.5 + 0.5;                 // wrapped: the shade side is not black
                 half shadow = lerp(0.45, 1, sun.shadowAttenuation);
                 half lit = smoothstep(0.5 - _Band, 0.5 + _Band, ndl * shadow);  // a soft band between sun and shade
                 half3 crown = lerp(_ShadeColor.rgb, _MidColor.rgb, smoothstep(0.0, 0.5, lit));
                 crown = lerp(crown, _LitColor.rgb, smoothstep(0.5, 1.0, lit));
-                crown = lerp(_DeepColor.rgb, crown, saturate(i.color.r * 1.2));  // deep inside the crown is darker
+                // 12-12 (QQ, GPT round 8 #2): Soften card-to-card depth steps with the unbiased pixel radius while retaining the authored inner shade.
+                half pixelOpen = saturate(length(radial));
+                half openness = lerp(i.color.r, pixelOpen, 0.5h);   // radial share 0.5 建议
+                crown = lerp(_DeepColor.rgb, crown, saturate(openness * 1.2));  // deep inside the crown is darker
                 crown *= 0.95 + 0.10 * i.color.g;                               // each card a touch different (12-08 QK: narrower)
                 // the underside (normals turned down) sinks into a cool, bluer shade: the crown reads round, not a flat sheet
                 half under = smoothstep(0.05, 0.75, -n.y);

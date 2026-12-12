@@ -214,12 +214,15 @@ namespace Lingmu.World
             }
         }
 
-        public static GameObject Crystal(Transform parent, Vector3 at, int seed, bool rare)
+        // 12-12 (QQ, Antigravity round 8 #6): Only callers with a submerged footprint supply a pond level; ordinary land crystals need no water effect.
+        public static GameObject Crystal(Transform parent, Vector3 at, int seed, bool rare, float? pondY = null)
         {
             EnsureCrystalMaterials();
             var root = new GameObject("crystal"); root.transform.SetParent(parent, false); root.transform.position = at;
             root.transform.rotation = Quaternion.Euler(0, (seed * 61) % 360, 0);
-            Piece(root.transform, ShardMesh(seed % 6), rare ? crystalRare : crystal, Vector3.zero, 1f);
+            // 12-12 (QQ, Antigravity round 8 #6): Measure contact from the same cached cluster geometry that is drawn, excluding its glow pool and bedding stones.
+            var mesh = ShardMesh(seed % 6);
+            Piece(root.transform, mesh, rare ? crystalRare : crystal, Vector3.zero, 1f);
             // Baked ground glow pool (0 realtime lights): glows softly around the base at dusk and night
             var pool = GameObject.CreatePrimitive(PrimitiveType.Quad); Object.Destroy(pool.GetComponent<Collider>());
             pool.name = "crystal glow pool"; pool.transform.SetParent(root.transform, false);
@@ -238,7 +241,99 @@ namespace Lingmu.World
                 float a = i * Mathf.PI * 2 / n + (float)rnd.NextDouble() * .9f, d = .2f + (float)rnd.NextDouble() * .12f;
                 Piece(root.transform, RockMesh((seed + i * 5) % 12), stone, new Vector3(Mathf.Cos(a) * d, -.02f, Mathf.Sin(a) * d), .16f + (float)rnd.NextDouble() * .1f);
             }
+            // 12-12 (QQ, Antigravity round 8 #6): Give the entire wet cluster one static contact mark that disappears with the harvested prop.
+            if (pondY.HasValue) AddCrystalFoam(root.transform, mesh, pondY.Value, seed);
             return root;
+        }
+
+        // 12-12 (QQ, Antigravity round 8 #6): The leaning shards extend beyond the central prism. Find the outermost triangle-edge crossing of the water plane rather than measuring the tips or the glow quad.
+        static float WaterlineRadius(Mesh cluster, float cutY)
+        {
+            var v = cluster.vertices; var indices = cluster.triangles;
+            float maxSq = 0f;
+            void Edge(Vector3 a, Vector3 b)
+            {
+                if ((a.y - cutY) * (b.y - cutY) > 0f) return;
+                var p = Vector3.LerpUnclamped(a, b, Mathf.InverseLerp(a.y, b.y, cutY));
+                maxSq = Mathf.Max(maxSq, p.x * p.x + p.z * p.z);
+            }
+            for (int i = 0; i < indices.Length; i += 3)
+            {
+                var a = v[indices[i]]; var b = v[indices[i + 1]]; var c = v[indices[i + 2]];
+                Edge(a, b); Edge(b, c); Edge(c, a);
+            }
+            return Mathf.Sqrt(maxSq);
+        }
+
+        // 12-12 (QQ, Antigravity round 8 #6): Share a unit annulus and its material across all wet crystals; vary the phase by rotation instead of allocating a mesh per seed.
+        static Mesh foamMesh;
+        static Material foamMaterial;
+        const float FoamLobes = 5f; // 建议
+
+        // 12-12 (QQ, Antigravity round 8 #6): LingmuWater's foam follows painted bank depth, not geometry intersections. A single strip with interpolated vertex alpha gives the contact a feathered outer edge.
+        static Mesh CrystalFoamMesh()
+        {
+            if (foamMesh) return foamMesh;
+            const int segments = 32; // 建议
+            var v = new Vector3[segments * 2]; var colors = new Color[v.Length];
+            var tri = new int[segments * 6];
+            for (int s = 0; s < segments; s++)
+            {
+                float theta = s * (2f * Mathf.PI / segments);
+                var dir = new Vector3(Mathf.Cos(theta), 0f, Mathf.Sin(theta));
+                int a = s * 2, b = (a + 2) % v.Length, t = s * 6;
+                v[a] = dir * .92f; // 建议
+                v[a + 1] = dir * 1.85f; // 建议
+                float wobble = .75f + .25f * Mathf.Sin(FoamLobes * theta); // 建议
+                colors[a] = new Color(1f, 1f, 1f, .55f * wobble); // 建议
+                colors[a + 1] = new Color(1f, 1f, 1f, 0f);
+                tri[t] = a; tri[t + 1] = b; tri[t + 2] = a + 1;
+                tri[t + 3] = a + 1; tri[t + 4] = b; tri[t + 5] = b + 1;
+            }
+            return foamMesh = new Mesh { name = "crystal foam annulus", vertices = v, colors = colors, triangles = tri };
+        }
+
+        // 12-12 (QQ, Antigravity round 8 #6): Measure at the mean water plane before lifting the foam clear of the pond's small swell. Never move the resource to fit the effect.
+        static void AddCrystalFoam(Transform root, Mesh cluster, float pondY, int seed)
+        {
+            var centre = root.position; centre.y = pondY;
+            float cutY = root.InverseTransformPoint(centre).y;
+            // 12-12 (QQ, Antigravity round 8 #6): On a confirmed submerged bed the fixed tile anchor can leave the short mesh skirt above the lowered pond. Project its authored foot section in that case only.
+            if (cutY < cluster.bounds.min.y) cutY = 0f;
+            float radius = WaterlineRadius(cluster, cutY);
+            if (radius <= 0f) return;
+
+            // 12-12 (QQ, Antigravity round 8 #6): The glow quad's URP Unlit fallback ignores vertex alpha. Use the existing unlit sprite shader, or the Canvas default if stripped, both of which multiply COLOR.a.
+            if (!foamMaterial)
+            {
+                var sh = Shader.Find("Sprites/Default");
+                if (!sh || !sh.isSupported) sh = Canvas.GetDefaultCanvasMaterial().shader;
+                foamMaterial = new Material(sh) { name = "crystal contact foam", renderQueue = (int)UnityEngine.Rendering.RenderQueue.Transparent };
+                foamMaterial.SetColor("_Color", new Color32(255, 250, 240, 255)); // #fffaf0 建议
+            }
+
+            // 12-12 (QQ, Antigravity round 8 #6): Positive yaw subtracts from atan2(z,x), so rotating by seed/lobes adds the seed to the baked sine. Reduce the large hash in double precision first.
+            var go = new GameObject("crystal contact foam"); go.transform.SetParent(root, false);
+            go.transform.position = centre + Vector3.up * .01f; // 建议
+            go.transform.localScale = Vector3.one * radius;
+            float phase = (float)(seed % (2.0 * System.Math.PI));
+            go.transform.rotation = Quaternion.AngleAxis(phase * Mathf.Rad2Deg / FoamLobes, Vector3.up);
+
+            // 12-12 (QQ, Antigravity round 8 #6): Render the translucent mark after the pond without adding a collider, casting a shadow or receiving one.
+            go.AddComponent<MeshFilter>().sharedMesh = CrystalFoamMesh();
+            var mr = go.AddComponent<MeshRenderer>(); mr.sharedMaterial = foamMaterial;
+            mr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off; mr.receiveShadows = false;
+        }
+
+        // 12-12 (QQ review): Sprites/Default is unlit, so a .55-alpha white ring would glow on the dark pond at night. The shared
+        // foam colour follows the scene's light (sky ambient + a share of the sun), set once a frame by GameSession.OutdoorLight 建议
+        internal static void LightFoam()
+        {
+            if (!foamMaterial) return;
+            var sun = RenderSettings.sun;
+            var l = RenderSettings.ambientSkyColor + (sun && sun.isActiveAndEnabled ? sun.color * (sun.intensity * .55f) : Color.black);
+            Color c = new Color32(255, 250, 240, 255);
+            foamMaterial.SetColor("_Color", new Color(Mathf.Min(1, c.r * l.r), Mathf.Min(1, c.g * l.g), Mathf.Min(1, c.b * l.b), 1));
         }
 
         static void Piece(Transform parent, Mesh mesh, Material mat, Vector3 offset, float scale)
@@ -307,9 +402,12 @@ namespace Lingmu.World
             var rnd = new System.Random(104729 * (variant + 1));
             float R() => (float)rnd.NextDouble();
             var v = new List<Vector3>(); var tri = new List<int>();
+            // 12-12 (QQ, Antigravity round 8 #6): Keep each prism's own radial directions and height coordinates while its construction frame is available, without changing the shared geometry.
+            var radial = new List<Vector3>(); var shardUV = new List<Vector2>();
             int count = 4 + variant % 2;
             for (int s = 0; s < count; s++)
             {
+                int first = v.Count;
                 // 12-06 (质感大修, GPT review: "purple pencils"): stouter shards, the tall one a fifth shorter   // 建议
                 float h = s == 0 ? 0.60f + R() * 0.16f : 0.3f + R() * 0.3f, r = s == 0 ? 0.145f : 0.08f + R() * 0.05f;
                 var tilt = s == 0 ? Quaternion.Euler(R() * 8, R() * 360, 0) : Quaternion.Euler(20 + R() * 25, s * (360f / (count - 1)) + R() * 30, 0);
@@ -322,8 +420,24 @@ namespace Lingmu.World
                     Quad(v, tri, basePos + o0 + Vector3.down * 0.05f, basePos + o1 + Vector3.down * 0.05f, top + o1, top + o0);   // side
                     Tri(v, tri, top + o0, top + o1, tip);                                                                          // point
                 }
+                // 12-12 (QQ, Antigravity round 8 #6): Project onto this shard's tilted axis, not the cluster origin. Normalize from its sunk foot to its own tip; the zero-radius tip uses the common axial direction.
+                var axis = tilt * Vector3.up;
+                float foot = Vector3.Dot(v[first] - basePos, axis), peak = Vector3.Dot(tip - basePos, axis);
+                for (int j = first; j < v.Count; j++)
+                {
+                    var delta = v[j] - basePos;
+                    float along = Vector3.Dot(delta, axis);
+                    radial.Add(v[j] == tip ? axis : (delta - axis * along).normalized);
+                    shardUV.Add(new Vector2(0f, Mathf.InverseLerp(foot, peak, along)));
+                }
             }
-            var m = new Mesh { name = "crystal " + variant }; m.SetVertices(v); m.SetTriangles(tri, 0); m.RecalculateNormals(); m.RecalculateBounds();
+            // 12-12 (QQ, Antigravity round 8 #6): Split face vertices originally produced flat normals. Partially round their shading after recalculation while retaining every silhouette edge.
+            var m = new Mesh { name = "crystal " + variant }; m.SetVertices(v); m.SetUVs(0, shardUV); m.SetTriangles(tri, 0);
+            m.RecalculateNormals();
+            var normals = m.normals;
+            for (int i = 0; i < normals.Length; i++)
+                normals[i] = Vector3.Lerp(normals[i], radial[i], .35f).normalized; // 建议
+            m.normals = normals; m.RecalculateBounds();
             return shards[variant] = m;
         }
 

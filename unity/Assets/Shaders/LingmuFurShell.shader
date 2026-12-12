@@ -25,6 +25,9 @@ Shader "Lingmu/FurShell"
         _Step ("Light / shadow edge", Range(0, 1)) = 0.44
         _Soft ("Edge softness", Range(0.02, 0.45)) = 0.12
         _Ambient ("Sky fill", Range(0, 1)) = 0.46
+        // 12-12 (QQ, GPT round 8 #1): Keep cached shell materials unchanged unless a wild renderer opts in.
+        _FogKeep ("Unfogged colour retained", Range(0, 1)) = 0
+        _Dorsal ("Dorsal shade", Range(0, 1)) = 0
     }
     SubShader
     {
@@ -52,6 +55,8 @@ Shader "Lingmu/FurShell"
                 half4 _BaseColor, _ShadowTint, _DeepTint;
                 float _Shell, _FurLength, _Density, _Comb;
                 half _Inner, _Step, _Soft, _Ambient;
+                // 12-12 (QQ, GPT round 8 #1): Append the wild controls without disturbing existing material offsets.
+                half _FogKeep, _Dorsal;
             CBUFFER_END
 
             // tangentOS: the volume normal (Editor/LingmuModelImport.VolumeNormals); uv3: bind-pose position in model heights
@@ -59,7 +64,8 @@ Shader "Lingmu/FurShell"
             struct Varyings
             {
                 float4 positionCS : SV_POSITION; float2 uv : TEXCOORD0; float3 positionWS : TEXCOORD1;
-                half3 grow : TEXCOORD2; float3 bind : TEXCOORD3; half fog : TEXCOORD4;
+                // 12-12 (QQ, GPT round 8 #1): Share the fog interpolator with the dorsal mask to keep the mobile slot count unchanged.
+                half3 grow : TEXCOORD2; float3 bind : TEXCOORD3; half2 fogDorsal : TEXCOORD4;
             };
 
             Varyings vert(Attributes v)
@@ -78,7 +84,9 @@ Shader "Lingmu/FurShell"
                 o.grow = vol;
                 o.bind = v.bind * _Density;
                 o.uv = TRANSFORM_TEX(v.uv, _BaseMap);
-                o.fog = ComputeFogFactor(o.positionCS.z);
+                // 12-12 (QQ, GPT round 8 #1): Match the body's soft shape using the base object normal, independent of shell growth and combing (0.30 建议 to 0.85 建议).
+                o.fogDorsal.x = ComputeFogFactor(o.positionCS.z);
+                o.fogDorsal.y = smoothstep(0.30h, 0.85h, TransformObjectToWorldNormal(v.normalOS).y);   // world up: pets stand upright, and their FBX meshes may keep Blender axes (12-12 review)
                 return o;
             }
 
@@ -130,7 +138,10 @@ Shader "Lingmu/FurShell"
                 half3 col = base * tone * sunCol + base * SampleSH(n) * _Ambient;
                 // the sun catches the strand tips at the edge facing it: a soft plush fringe, matte, in the fur's own colour
                 col += base * sunCol * (edge * saturate(dot(n, sun.direction) * 1.3h) * 0.28h * k * shadow);
-                return half4(MixFog(col, i.fog), saturate(a));
+                // 12-12 (QQ, GPT round 8 #1): Match the body's matte darkening (0.14 建议) and fog retention without changing strand coverage.
+                col *= 1.0h - 0.14h * i.fogDorsal.y * _Dorsal;
+                col = lerp(MixFog(col, i.fogDorsal.x), col, _FogKeep);
+                return half4(col, saturate(a));
             }
             ENDHLSL
         }

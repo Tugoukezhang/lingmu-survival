@@ -35,6 +35,8 @@ namespace Lingmu.World
             if (!template) return;
             var l = look.Value;
             int n = Application.isMobilePlatform ? l.phoneShells : l.shells;
+            // 12-12 (QQ, GPT round 8 #1): Avoid refreshing wild property blocks when no shell slots are actually rebuilt.
+            bool rebuilt = false;
             foreach (var r in root.GetComponentsInChildren<SkinnedMeshRenderer>(true))
             {
                 // the far LOD carries its own baked atlas and is seen too small for fur
@@ -47,7 +49,13 @@ namespace Lingmu.World
                 var list = new Material[n + 1]; list[0] = body;
                 for (int i = 0; i < n; i++) list[i + 1] = Shell(body, i, n, mm, l);
                 r.sharedMaterials = list;
+                // 12-12 (QQ, GPT round 8 #1): Defer the model-wide refresh until all new shell stacks are installed.
+                rebuilt = true;
             }
+            // 12-12 (QQ, GPT round 8 #1): Init handles the first Place before model is assigned; later regrowth must restore only the owning wild model's overrides.
+            if (!rebuilt) return;
+            var wild = root.GetComponentInParent<Lingmu.Game.WildPet>(true);
+            if (wild && wild.model && root.transform.IsChildOf(wild.model)) wild.RefreshWildShading();
         }
 
         static Material Shell(Material body, int i, int n, int mm, Look l)

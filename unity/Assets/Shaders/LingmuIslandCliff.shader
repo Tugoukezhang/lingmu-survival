@@ -196,10 +196,20 @@ Shader "Lingmu/IslandCliff"
                 // earth and shade under the turf lip (metres below the verge's ragged bottom edge)
                 half below = half(i.uv.y + vergeWave - _VergeHeight) + (macro - 0.5h) * 0.08h;
                 half underLip = step(0.0h, below);
-                half soil = underLip * (1.0h - smoothstep(half(_LipSoil) * 0.55h, half(_LipSoil) * (0.8h + 0.6h * macro), below));
+                // 12-12 (QQ, GPT round 8 #4): Fade the paired cliff strokes across whole bays using a world-space noise cell of 9 m 建议
+                half rimNoise = VNoise(half2(i.positionWS.xz / 9.0h));
+                // 12-12 (QQ, GPT round 8 #4): Ease both strokes into the sandstone without erasing them. Ramp .30–.70 建议, minimum 35% 建议
+                half presence = smoothstep(0.30h, 0.70h, rimNoise);
+                half stripeGate = underLip * lerp(0.35h, 1.0h, presence);
+                // 12-12 (QQ, GPT round 8 #4): Reuse the slower XZ drift to move the ochre falloff without moving the sod edge. Shift ±12% 建议
+                half shiftFraction = (drift * 2.0h - 1.0h) * 0.12h;
+                half soilDrop = half(_LipSoil) * (0.8h + 0.6h * macro);
+                half soil = stripeGate * (1.0h - smoothstep(half(_LipSoil) * 0.55h, soilDrop, below - shiftFraction * soilDrop));
                 // 12-07 (GPT re-review "the shade follows every scallop at nearly constant width, like another stripe"): how far
                 // the shade reaches wanders with the big noise, from a short lip to a long drip down the wall
-                half lipAO = underLip * (1.0h - smoothstep(0.0h, half(_LipShadeDrop) * (0.35h + 1.3h * macro * macro2), below));
+                // 12-12 (QQ, GPT round 8 #4): Shift the dark stroke by its own reach and fade both lipAO darkening factors with the ochre shelf.
+                half shadeDrop = half(_LipShadeDrop) * (0.35h + 1.3h * macro * macro2);
+                half lipAO = stripeGate * (1.0h - smoothstep(0.0h, shadeDrop, below - shiftFraction * shadeDrop));
                 stoneRGB = lerp(stoneRGB, half3(0.40h, 0.29h, 0.20h) * (0.9h + 0.2h * macro), soil * 0.85h);
                 stoneRGB *= lerp(half3(1, 1, 1), half3(0.80h, 0.82h, 0.92h), lipAO * _LipShade * 1.6h) * (1.0h - lipAO * _LipShade * 0.45h);
                 half3 albedo = lerp(lerp(stoneRGB, vergeCol.rgb, vergeMask), bark, root) * _BaseColor.rgb;

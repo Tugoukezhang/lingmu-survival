@@ -24,6 +24,20 @@ namespace Lingmu.World
             // holder and the artwork, at the feet; Wobble() rings its scale after every knock and adds the bounce, the
             // twirl, the dizzy sway and the lean into speed (QB-4: "宠物动作多样化")
             internal Transform jelly;
+            // 12-12 (QQ, Antigravity round 8 #8): 头顶随可见模型走，根节点继续提供场地坐标。
+            internal bool foe;
+            internal SkinnedMeshRenderer skin;
+            internal Vector3 Head
+            {
+                get
+                {
+                    var head = jelly.TransformPoint(Vector3.up * height);
+                    if (skin) head.y = Mathf.Max(head.y, skin.bounds.max.y);
+                    return head;
+                }
+            }
+            internal TrailRenderer windTrail;
+            internal LineRenderer[] windLines;
             internal Vector3 squish, squishVel;   // compression along the holder's x / y / z (negative: stretched)
             internal float stretch, lean, hop, hopVel, twirl, dizzy, twirlCool;
             internal Renderer aimMark;
@@ -35,6 +49,9 @@ namespace Lingmu.World
         }
 
         IslandTerrain terrain;
+        // 12-12 (QQ, Antigravity round 8 #8): 记录场边和地表装饰的占地，给模型横移留出净空。
+        float fieldRadius;
+        readonly List<(Vector3 at, float reach)> keepClear = new List<(Vector3, float)>();
         public float LampHeight { get; private set; }
         ParticleSystem streaks, petals, litStars;
         // Billboard-plane centres and full sizes, in units of the rules body's radius.
@@ -61,6 +78,11 @@ namespace Lingmu.World
         readonly List<(Transform t, float baseYaw)> flags = new List<(Transform, float)>();
         readonly List<Object> arenaOwned = new List<Object>();
         MeshRenderer ribbonRenderer, beamRenderer;
+        // 12-12 (QQ, Antigravity round 8 #8): 两条风线和可复用的命中光斑共用暖白色 #fff6e3 建议
+        static readonly Color32 WindWhite = new Color32(255, 246, 227, 255);
+        MeshRenderer hitGlow;
+        PetView glowTarget;
+        float glowStarted;
         Material ribbonMat;
         class CalmUi { public Transform root; public Mesh fill; public Renderer renderer; public float shown; public int segments, drawn = -1; }
         Transform aimRoot, shooterRing, landing;
@@ -135,7 +157,8 @@ namespace Lingmu.World
             // outside the ring is narrow its pebbles reach the ring. The shrubs and stones now come first: the posts step aside
             // from them, and the wind ribbon fades out where one reaches it (a broken wind line passing behind the stones) 建议
             var rnd = new System.Random(seed);
-            var keepClear = new List<(Vector3 at, float reach)>();
+            // 12-12 (QQ, Antigravity round 8 #8): 用本场的边界限制外观偏移。
+            fieldRadius = g.field.radius;
             for (int i = 0; i < 6; i++)
             {
                 float ang = (i + .4f + (float)rnd.NextDouble() * .35f) / 6f * Mathf.PI * 2f;
@@ -242,6 +265,14 @@ namespace Lingmu.World
                 var lowered = rock.transform.localScale;
                 lowered.y *= Mathf.Lerp(.95f, .70f, Mathf.InverseLerp(.42f, .72f, rk.r));
                 rock.transform.localScale = lowered;
+                // 12-12 (QQ, Antigravity round 8 #8): 从成品石块取占地，横移也避开主石旁的小石头。
+                foreach (var piece in rock.GetComponentsInChildren<MeshRenderer>())
+                {
+                    var bounds = piece.bounds;
+                    var at = transform.InverseTransformPoint(bounds.center);
+                    at.y = 0;
+                    keepClear.Add((at, new Vector2(bounds.extents.x, bounds.extents.z).magnitude));
+                }
                 ContactShadow.AddStatic(rock, .85f);
                 rockViews.Add((rock.transform, rock.transform.localScale));
             }
@@ -405,19 +436,36 @@ namespace Lingmu.World
         public void Trail(PetView v, bool on, Color tint)
         {
             if (v == null || !v.holder) return;
-            var t = v.holder.Find("gale trail");
-            var tr = t ? t.GetComponent<TrailRenderer>() : null;
+            // 12-12 (QQ, Antigravity round 8 #8): 拖尾从错开后的模型发出，保留路径供风线取样。
+            var tr = v.windTrail;
             if (!tr)
             {
                 if (!on) return;
-                var go = new GameObject("gale trail");
-                go.transform.SetParent(v.holder, false); go.transform.localPosition = Vector3.up * (v.height * .42f);
-                tr = go.AddComponent<TrailRenderer>();
+                // 12-12 (QQ, Antigravity round 8 #8): 发射点跟随身体原有的起跳与回弹。
+                var go = PropFx.Child(v.jelly, "gale trail", Vector3.up * (v.height * .42f)).gameObject;
+                tr = v.windTrail = go.AddComponent<TrailRenderer>();
                 tr.sharedMaterial = PropFx.Ink("band"); tr.textureMode = LineTextureMode.Stretch; tr.alignment = LineAlignment.View;
                 tr.time = .34f; tr.minVertexDistance = .05f; tr.numCapVertices = 2;   // 建议
                 tr.widthMultiplier = Mathf.Max(.18f, v.height * .55f);
                 tr.widthCurve = new AnimationCurve(new Keyframe(0, 1), new Keyframe(1, 0));
                 tr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off; tr.receiveShadows = false;
+                // 12-12 (QQ, Antigravity round 8 #8): 在原透明带上画 2 条细线，每条 5 点、宽为原带的 9% 建议
+                v.windLines = new LineRenderer[2];
+                for (int i = 0; i < v.windLines.Length; i++)
+                {
+                    var line = PropFx.Child(go.transform, "wind streamline", Vector3.zero).gameObject.AddComponent<LineRenderer>();
+                    line.sharedMaterial = tr.sharedMaterial;
+                    line.useWorldSpace = true;
+                    line.positionCount = 5;
+                    line.widthMultiplier = tr.widthMultiplier * .09f;
+                    Color transparent = WindWhite; transparent.a = 0;
+                    line.startColor = transparent; line.endColor = WindWhite;
+                    line.numCapVertices = tr.numCapVertices;
+                    line.shadowCastingMode = ShadowCastingMode.Off; line.receiveShadows = false;
+                    line.sortingOrder = tr.sortingOrder + 1;
+                    line.enabled = false;
+                    v.windLines[i] = line;
+                }
             }
             var grad = new Gradient();
             grad.SetKeys(new[] { new GradientColorKey(tint, 0), new GradientColorKey(tint, 1) },
@@ -426,11 +474,64 @@ namespace Lingmu.World
             if (on) { tr.Clear(); tr.emitting = true; } else tr.emitting = false;
         }
 
+        // 12-12 (QQ, Antigravity round 8 #8): 风线沿真实拖尾绕过反弹点，扫过半段尾迹、横距取带宽的 22% 建议
+        static void SweepWindLines(PetView pet, Camera cam, float time)
+        {
+            var trail = pet.windTrail;
+            int last = trail.positionCount - 1;
+            if (last < 1 && !pet.windLines[0].enabled) return;
+            bool headFirst = last > 0 && (trail.GetPosition(0) - trail.transform.position).sqrMagnitude <
+                (trail.GetPosition(last) - trail.transform.position).sqrMagnitude;
+            for (int lane = 0; lane < pet.windLines.Length; lane++)
+            {
+                var line = pet.windLines[lane];
+                line.enabled = last > 0;
+                if (!line.enabled) continue;
+                float phase = Mathf.Repeat(time / trail.time + lane / (float)pet.windLines.Length, 1);
+                for (int i = 0; i < line.positionCount; i++)
+                {
+                    float u = Mathf.Clamp01(1.5f * phase - .5f + .5f * i / (line.positionCount - 1));
+                    float index = (headFirst ? 1 - u : u) * last;
+                    int low = Mathf.Min((int)index, last - 1);
+                    var a = trail.GetPosition(low); var b = trail.GetPosition(low + 1);
+                    var across = Vector3.Cross(cam.transform.forward, b - a).normalized;
+                    float spread = trail.widthMultiplier * .22f * u * (lane == 0 ? -1 : 1);
+                    line.SetPosition(i, Vector3.Lerp(a, b, index - low) + across * spread);
+                }
+            }
+        }
+
+        // 12-12 (QQ, Antigravity round 8 #8): 连续命中复用同一张柔边圆片，落在最新目标身上。
+        public void WindHit(PetView target)
+        {
+            if (!hitGlow) hitGlow = Stamp(transform, "wind hit glow", Soft, WindWhite, Vector3.one);
+            glowTarget = target; glowStarted = Time.time;
+            hitGlow.enabled = true;
+        }
+
+        // 12-12 (QQ, Antigravity round 8 #8): 光斑贴在胸前，0.28 秒内从身高的 36% 扩到 64%，透明度从 72% 淡出 建议
+        void UpdateHitGlow(Camera cam, float time)
+        {
+            if (!hitGlow || !hitGlow.enabled) return;
+            float age = (time - glowStarted) / .28f;
+            if (age >= 1 || !glowTarget.holder.gameObject.activeInHierarchy) { hitGlow.enabled = false; return; }
+            var chest = Vector3.Lerp(glowTarget.jelly.position, glowTarget.Head, .42f);
+            var towardEye = (cam.transform.position - chest).normalized;
+            float depth = glowTarget.skin
+                ? Vector3.Dot(glowTarget.skin.bounds.ClosestPoint(cam.transform.position) - chest, towardEye)
+                : glowTarget.height * .5f;
+            hitGlow.transform.SetPositionAndRotation(chest + towardEye * depth, cam.transform.rotation);
+            hitGlow.transform.localScale = Vector3.one * (glowTarget.height * Mathf.Lerp(.36f, .64f, age));
+            Color ink = WindWhite; ink.a = .72f * (1 - age);
+            PropFx.Tint(hitGlow, ink);
+        }
+
         // 12-06 (GaleFx): the kick-off: a ring of wind and dust under the feet, opposite the launch direction
         public void LaunchFx(PetView v, GV dir)
         {
             if (v == null || !v.holder) return;
-            var feet = v.holder.position + Vector3.up * .05f;
+            // 12-12 (QQ, Antigravity round 8 #8): 起步的风环和尘土从模型脚下扬起。
+            var feet = v.jelly.position + Vector3.up * .05f;
             var fwd = W(dir) - W(new GV(0, 0)); fwd.y = 0;
             GaleFx.Ring(feet, new Color(1, .98f, .9f, .8f), .2f, 1.05f, .38f);   // 建议
             GaleFx.Dust(feet + Vector3.up * .08f, -fwd, 5);
@@ -442,7 +543,8 @@ namespace Lingmu.World
 
         public void LitTrail(PetView pet)
         {
-            PropFx.Emit(litStars, pet.holder.position + Vector3.up * .38f, Vector3.up * .32f, PropFx.Gold, .16f, .52f);
+            // 12-12 (QQ, Antigravity round 8 #8): 点亮后的星迹与宠物拖尾共用可见位置。
+            PropFx.Emit(litStars, pet.jelly.position + Vector3.up * .38f, Vector3.up * .32f, PropFx.Gold, .16f, .52f);
         }
 
         void BuildWindRibbon(float radius, List<(Vector3 at, float reach)> keepClear)
@@ -574,7 +676,13 @@ namespace Lingmu.World
             float t = Time.time;
             float dt = Mathf.Min(Time.deltaTime, .05f);
             pets.RemoveAll(p => p == null || !p.holder);
-            foreach (var p in pets) if (p.jelly) Wobble(p, dt);
+            // 12-12 (QQ, Antigravity round 8 #8): 转身或回放后，仍按镜头左右摆放身体和尾迹。
+            var right = cam ? Vector3.ProjectOnPlane(cam.transform.right, Vector3.up).normalized : transform.right;
+            foreach (var p in pets)
+            {
+                if (p.jelly) Wobble(p, dt, right);
+                if (cam && p.windTrail && p.holder.gameObject.activeInHierarchy) SweepWindLines(p, cam, t);
+            }
             for (int i = 0; i < rockViews.Count; i++)
             {
                 if (!rockViews[i].t || (rockSquish[i] == 0 && rockVel[i] == 0)) continue;
@@ -594,10 +702,13 @@ namespace Lingmu.World
             }
             UpdateFog(cam, t);
             if (!cam) return;
+            // 12-12 (QQ, Antigravity round 8 #8): 模型回弹后再定位光斑，使其跟紧被撞的宠物。
+            UpdateHitGlow(cam, t);
             // Replay moves holders after Update. Project the rings onto the turf after those movements, including hops.
             foreach (var pair in calmUis)
             {
-                var at = pair.Key.holder.position; at.y = transform.position.y + .103f;
+                // 12-12 (QQ, Antigravity round 8 #8): 安心进度环落在可见宠物脚下。
+                var at = pair.Key.jelly.position; at.y = transform.position.y + .103f;
                 pair.Value.root.position = at;
             }
             if (beamRenderer) PropFx.Tint(beamRenderer, new Color(1, 1, 1, .925f + .075f * Mathf.Sin(t * (2f * Mathf.PI / 3f))));
@@ -631,6 +742,8 @@ namespace Lingmu.World
             var jelly = new GameObject("jelly").transform; jelly.SetParent(holder, false);
             model.SetParent(jelly, true);
             var v = new PetView { holder = holder, model = model, species = species, height = h, boss = boss, jelly = jelly,
+                // 12-12 (QQ, Antigravity round 8 #8): 缓存身体渲染器，按实际轮廓取身宽与头顶。
+                skin = model.GetComponentInChildren<SkinnedMeshRenderer>(),
                 anim = model.GetComponentInChildren<Animator>(), lastPos = holder.position };
             v.modelScale = model.localScale;
             pets.Add(v);
@@ -718,7 +831,8 @@ namespace Lingmu.World
         static float Omega(PetView v) => 2 * Mathf.PI * (v.boss ? 2.4f : 4.2f);
         const float HopGravity = 22f;   // 建议: snappier than real gravity, so a bounce is quick and light
 
-        static void Wobble(PetView v, float dt)
+        // 12-12 (QQ, Antigravity round 8 #8): 在原有模型动画上叠加水平位移。
+        void Wobble(PetView v, float dt, Vector3 screenRight)
         {
             float w = Omega(v), z = .15f;   // 建议 damping ratio: rings three or four times, settles within a second
             for (int i = 0; i < 3; i++)
@@ -751,8 +865,35 @@ namespace Lingmu.World
                 float fade = Mathf.Clamp01(v.dizzy / .6f), a = Time.time * 8.5f;
                 roll += Mathf.Sin(a) * 10 * fade; pitch += Mathf.Cos(a) * 5 * fade;   // 建议: a woozy circle, degrees
             }
-            v.jelly.localPosition = Vector3.up * v.hop;
+            // 12-12 (QQ, Antigravity round 8 #8): 横移只加在模型子节点，保留原来的脚底高度与跳跃。
+            v.jelly.localPosition = SideOffset(v, screenRight) + Vector3.up * v.hop;
             v.jelly.localRotation = Quaternion.Euler(pitch, yaw, roll);
+        }
+
+        // 12-12 (QQ, Antigravity round 8 #8): 按镜头方向投影模型宽度，双方各挪四分之一身宽 建议
+        Vector3 SideOffset(PetView pet, Vector3 screenRight)
+        {
+            float radius = pet.boss ? Gale.BossR : Gale.PetR;
+            float halfWidth = radius;
+            if (pet.skin)
+            {
+                var axis = pet.skin.localToWorldMatrix.transpose.MultiplyVector(screenRight);
+                var extents = pet.skin.localBounds.extents;
+                halfWidth = Mathf.Abs(axis.x) * extents.x + Mathf.Abs(axis.y) * extents.y + Mathf.Abs(axis.z) * extents.z;
+                var footprint = pet.skin.bounds.extents;
+                radius = Mathf.Max(radius, new Vector2(footprint.x, footprint.z).magnitude);
+            }
+            var side = pet.foe ? screenRight : -screenRight;
+            var localSide = transform.InverseTransformDirection(side);
+            var feet = pet.holder.localPosition; feet.y = 0;
+            float shift = halfWidth * .5f, rim = Mathf.Max(0, fieldRadius - radius);
+            if ((feet + localSide * shift).sqrMagnitude > rim * rim) shift = Mathf.Min(shift, rim - feet.magnitude);
+            foreach (var (at, reach) in keepClear)
+            {
+                var toProp = at - feet;
+                if (Vector3.Dot(localSide, toProp) > 0) shift = Mathf.Min(shift, toProp.magnitude - reach - radius);
+            }
+            return pet.holder.InverseTransformDirection(side) * Mathf.Max(0, shift);
         }
 
         // rocks give a little too when a pet bounces off them
@@ -915,7 +1056,8 @@ namespace Lingmu.World
                     var pet = foes[h.index]; var hitter = g.b.me.mons[h.by < 0 ? g.b.me.active : h.by];
                     bool strong = !h.blocked && Gale.ElementFactor(hitter.element, g.foes[h.index].mon.element) > 1;
                     // 12-05 (R7-N02): hollow while it's only a prediction; the solid heart flies only on real contact
-                    Mark(ref pet.aimMark, "heartline", pet.holder.position + Vector3.up * (pet.height + .31f),
+                    // 12-12 (QQ, Antigravity round 8 #8): 预测心形跟随画面里的头顶。
+                    Mark(ref pet.aimMark, "heartline", pet.Head + Vector3.up * .31f,
                         strong ? PropFx.Gold : new Color(1, .70f, .77f));
                 }
             }
@@ -924,7 +1066,8 @@ namespace Lingmu.World
                 if (slot == g.b.me.active || !shot.hits.Exists(h => h.kind == "mate" && (h.index == slot || h.by == slot))) continue;
                 var pet = team[slot];
                 DrawDashes(shot.partners[slot], 8, true, ref used);
-                Mark(ref pet.aimMark, "link", pet.holder.position + Vector3.up * (pet.height + .31f), new Color(.72f, 1, .89f));
+                // 12-12 (QQ, Antigravity round 8 #8): 接力标记对齐队友的可见轮廓。
+                Mark(ref pet.aimMark, "link", pet.Head + Vector3.up * .31f, new Color(.72f, 1, .89f));
             }
             for (int i = 0; i < g.orbs.Count; i++)
             {

@@ -32,6 +32,42 @@ namespace Lingmu.Game
         float modeUntil, wanderAt, phase, forageAt, rouseUntil, seekUntil, tilt, curl;
         float lastYaw, turnLean, spring, springV, wasMoving;   // 12-06 (质感大修): lean into turns, squash on start/stop
 
+        // 12-12 (QQ, GPT round 8 #1): Cache shader property IDs for initial placement and subsequent coat rebuilds.
+        static readonly int FogKeepId = Shader.PropertyToID("_FogKeep");
+        static readonly int DorsalId = Shader.PropertyToID("_Dorsal");
+
+        // 12-12 (QQ, GPT round 8 #1): Share fog retention across body, ink and fur (0.45 建议); enable the full soft dorsal shape (1 建议).
+        static void SetWildValues(MaterialPropertyBlock block)
+        {
+            block.SetFloat(FogKeepId, 0.45f);
+            block.SetFloat(DorsalId, 1f);
+        }
+
+        // 12-12 (QQ, GPT round 8 #1): Include inactive LODs but restrict overrides to the placed wild model, not its tag or notice ring.
+        internal void RefreshWildShading()
+        {
+            var block = new MaterialPropertyBlock();
+            foreach (var r in model.GetComponentsInChildren<Renderer>(true))
+            {
+                // 12-12 (QQ, GPT round 8 #1): Existing per-slot blocks take precedence; merge only those already present so other slots still inherit renderer overrides.
+                if (r.HasPropertyBlock())
+                {
+                    int slots = r.sharedMaterials.Length;
+                    for (int slot = 0; slot < slots; slot++)
+                    {
+                        r.GetPropertyBlock(block, slot);
+                        if (block.isEmpty) continue;
+                        SetWildValues(block);
+                        r.SetPropertyBlock(block, slot);
+                    }
+                }
+                // 12-12 (QQ, GPT round 8 #1): Preserve existing renderer properties while covering the body, its Toon ink pass and all appended fur slots.
+                r.GetPropertyBlock(block);
+                SetWildValues(block);
+                r.SetPropertyBlock(block);
+            }
+        }
+
         public bool TryLandingIdle()
         {
             if (fidget is "eat" or "sleep") return true;
@@ -47,6 +83,8 @@ namespace Lingmu.Game
             float angle = Random.value * Mathf.PI * 2; face = new Vector2(Mathf.Cos(angle), Mathf.Sin(angle));
             float h = modelHeight = sp is "starbear" or "shark" ? .75f : .65f;
             model = ModelLibrary.Place("pet_" + sp, transform, at, h, true, 0).transform;
+            // 12-12 (QQ, GPT round 8 #1): Opt in once after placement has built the model and its initial shell slots, never from Update.
+            RefreshWildShading();
             basePos = model.localPosition; baseRot = model.localRotation; baseScale = model.localScale;
             anim = model.GetComponentInChildren<Animator>(); blink = model.GetComponentInChildren<Blink>();
             if (anim && anim.runtimeAnimatorController)

@@ -1,6 +1,4 @@
-// Faceted crystal shader for expedition shards: keeps each hexagonal face crisp with directional sun
-// contrast, sharp specular gleams, Fresnel edge iridescence, and a gentle internal glow that warms up at night
-// without washing the crystal out into a flat unshaded sticker.
+// 12-12 (QQ, Antigravity round 8 #6): Keep the faceted silhouette but suggest translucent gouache with soft body light rather than a glossy shell or another render pass.
 Shader "Lingmu/Crystal"
 {
     Properties
@@ -36,7 +34,8 @@ Shader "Lingmu/Crystal"
             #pragma multi_compile_fog
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
 
-            struct Attributes { float4 positionOS : POSITION; float3 normalOS : NORMAL; UNITY_VERTEX_INPUT_INSTANCE_ID };
+            // 12-12 (QQ, Antigravity round 8 #6): StoneKit supplies a normalized axial coordinate for each differently sized and tilted prism in the cluster.
+            struct Attributes { float4 positionOS : POSITION; float3 normalOS : NORMAL; half2 shardUV : TEXCOORD0; UNITY_VERTEX_INPUT_INSTANCE_ID };
             struct Varyings
             {
                 float4 positionCS : SV_POSITION;
@@ -53,7 +52,8 @@ Shader "Lingmu/Crystal"
                 o.positionWS = TransformObjectToWorld(v.positionOS.xyz);
                 o.positionCS = TransformWorldToHClip(o.positionWS);
                 o.normalWS = TransformObjectToWorldNormal(v.normalOS);
-                o.info = half2(ComputeFogFactor(o.positionCS.z), saturate(v.positionOS.y));
+                // 12-12 (QQ, Antigravity round 8 #6): Reuse the existing interpolator so even the short leaning shards receive the full foot-to-tip wash.
+                o.info = half2(ComputeFogFactor(o.positionCS.z), v.shardUV.y);
                 return o;
             }
 
@@ -65,37 +65,37 @@ Shader "Lingmu/Crystal"
                 Light sun = GetMainLight(TransformWorldToShadowCoord(i.positionWS), i.positionWS, half4(1, 1, 1, 1));
 
                 half rawNdl = dot(n, sun.direction);
-                half lit = smoothstep(-0.15, 0.55, rawNdl) * lerp(0.45, 1.0, sun.shadowAttenuation);
+                // 12-12 (QQ, Antigravity round 8 #6): Wrap sunlight farther onto the shaded side to soften the abrupt facet contrast without changing either pigment.
+                half sunFill = lerp(0.45h, 1.0h, sun.shadowAttenuation);
+                half lit = smoothstep(-0.55h, 0.55h, rawNdl) * sunFill; // 建议
                 half3 facetCol = lerp(_ShadowColor.rgb, _BaseColor.rgb, lit);
 
-                // Crisp specular highlight on angled sun-catching facets
-                half3 halfVec = normalize(sun.direction + viewDir);
-                half spec = pow(saturate(dot(n, halfVec)), 42.0) * 0.85 * sun.shadowAttenuation;
+                // 12-12 (QQ, Antigravity round 8 #6): Replace the hard white flash with a broad, faint painted catchlight: exponent 8 建议, peak 0.17 建议
+                half3 halfVec = SafeNormalize(sun.direction + viewDir);
+                half spec = pow(saturate(dot(n, halfVec)), 8.0h) * 0.17h * sun.shadowAttenuation; // 建议
 
-                // Fresnel edge shimmer + gentle internal core luminescence (stronger near base & at night)
-                half fres = pow(1.0 - saturate(dot(n, viewDir)), 2.4);
-                half core = (1.0 - i.info.y * 0.55) * (0.28 + 0.52 * _NightGlow);
-                // Keep shaded facets slightly deeper even at night so prism edges always read crisply
-                half facetKeep = lerp(0.58, 1.0, saturate(rawNdl * 0.5 + 0.5));
+                // 12-12 (QQ, Antigravity round 8 #6): Keep the diffuse night glow but remove the shiny Fresnel outline and the base boost that would counteract the height wash.
+                half core = (0.28h + 0.52h * _NightGlow) * lerp(0.58h, 1.0h, saturate(rawNdl * 0.5h + 0.5h));
 
-                // 12-06 (质感大修, owner: crystals read as flat purple prisms): every facet its own tone (a cut gem, not a
-                // painted stick), a deep base rising to a bright tip, a faint inner streak that slides as the view turns,
-                // and now and then a white twinkle on a sunlit facet.
-                half facetTone = frac(sin(dot(round(n * 8.0), half3(12.9898, 78.233, 37.719))) * 43758.5453);
-                facetCol *= lerp(0.84, 1.14, facetTone);                                   // 建议
-                half tip = smoothstep(0.35, 1.0, i.info.y);
-                facetCol *= lerp(0.78, 1.10, i.info.y);                                     // 建议
-                facetCol = lerp(facetCol, facetCol * 0.45 + 0.55, tip * 0.42);               // milky toward the tip
-                half streakAt = frac(dot(i.positionWS, half3(1.7, 0.55, 1.3)) * 1.6 + dot(viewDir, n) * 0.8);
-                half streak = smoothstep(0.42, 0.50, streakAt) * (1.0 - smoothstep(0.50, 0.60, streakAt));
-                half twinkle = step(0.93, frac(facetTone * 17.0 + floor(_Time.y * 1.3 + facetTone * 5.0) * 0.618))
-                             * saturate(rawNdl) * sun.shadowAttenuation;
+                // 12-12 (QQ, Antigravity round 8 #6): Hashing rounded normals would introduce hard colour bands across the softened faces. Ease the axial coordinate instead.
+                half along = smoothstep(0.0h, 1.0h, i.info.y);
+                // 12-12 (QQ, Antigravity round 8 #6): Deepen the foot and lighten the point with a scalar value wash, preserving the palette rather than whitening or saturating the tip.
+                half wash = lerp(0.88h, 1.10h, along); // 建议
+                // 12-12 (QQ review): the owner's 12-06 note ("crystals read as flat purple prisms") still holds — keep a per-facet tone,
+                // but narrower, and keyed to the flat face normal (screen derivatives) so it stays crisp per face while the
+                // softened normals light the shard smoothly; and a gentle milky tip for the pastel, translucent read 建议
+                float3 faceN = normalize(cross(ddy(i.positionWS), ddx(i.positionWS)));
+                half facetTone = frac(sin(dot(round(faceN * 8.0), float3(12.9898, 78.233, 37.719))) * 43758.5453);
+                wash *= lerp(0.93h, 1.07h, facetTone);
+                facetCol = lerp(facetCol, facetCol * 0.45h + 0.55h, smoothstep(0.35h, 1.0h, i.info.y) * 0.25h);
 
-                half3 light = sun.color * (0.55 + 0.55 * lit) + SampleSH(n) * 0.65;
-                half3 col = facetCol * light
-                          + _EmissionColor.rgb * (core * facetKeep + fres * (0.42 + 0.45 * _NightGlow))
-                          + _EmissionColor.rgb * (tip * (0.30 + 0.40 * _NightGlow) + streak * 0.35)   // 建议
-                          + sun.color * (spec + twinkle * 0.55);
+                // 12-12 (QQ, Antigravity round 8 #6): Suggest light passing through the backlit body instead of a moving streak and flashing plastic glints.
+                half transmitted = saturate(-rawNdl) * sunFill * 0.12h; // 建议
+
+                // 12-12 (QQ, Antigravity round 8 #6): Tint the transmitted light with the existing body pigment, retaining opaque depth and the original night controls.
+                half3 light = sun.color * (0.55h + 0.55h * lit) + SampleSH(n) * 0.65h;
+                half3 col = facetCol * light + _EmissionColor.rgb * core
+                          + _BaseColor.rgb * sun.color * transmitted;
 
                 #if defined(_ADDITIONAL_LIGHTS)
                 uint count = GetAdditionalLightsCount();
@@ -106,7 +106,8 @@ Shader "Lingmu/Crystal"
                 }
                 #endif
 
-                return half4(MixFog(col, i.info.x), 1);
+                // 12-12 (QQ, Antigravity round 8 #6): Apply the wash to all body lighting, including local lights, without amplifying the catchlight or tinting the fog.
+                return half4(MixFog(col * wash + sun.color * spec, i.info.x), 1);
             }
             ENDHLSL
         }

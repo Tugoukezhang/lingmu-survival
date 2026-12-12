@@ -433,8 +433,13 @@ namespace Lingmu.World
             float R() => (float)rnd.NextDouble();
             bool pave = S.home != null || preset == "town";
             var seeds = new List<Vector2>();
+            // 12-12 (QQ, GPT round 8 #5): Remember the original courses and their tangents before filtering can separate a pair.
+            var pairs = new List<(int first, int path, Vector2 at, Vector2 forward)>();
+            var spans = new List<(int start, int end)>();
             foreach (var (a, b, bend, w) in S.curves)
             {
+                // 12-12 (QQ, GPT round 8 #5): All segments of this bend belong to the same path, not separate junctions.
+                int segmentStart = pathGeometry.Count;
                 int n = w < 0 ? 1 : 14;
                 float width = Mathf.Abs(w), arc = 0, next = .10f + R() * .12f;
                 var prev = a;
@@ -464,13 +469,45 @@ namespace Lingmu.World
                             var at = prev + forward * (next - arc);
                             for (int k = 0; k < across; ++k)
                                 seeds.Add(at + forward * ((R() - .5f) * .15f) + side * (-half + pitch * (k + .5f) + (R() - .5f) * pitch * .42f));
+                            // 12-12 (QQ, GPT round 8 #5): Only a two-slot course has the zipper seam; retain both original jitter draws per slot.
+                            if (across == 2) pairs.Add((seeds.Count - across, spans.Count, at, forward));
                             next += Pitch * (.90f + .22f * R());   // 建议
                         }
                     }
                     arc += len; prev = p;
                 }
+                // 12-12 (QQ, GPT round 8 #5): Keep a segment range for every curve so its index still matches S.curves.
+                spans.Add((segmentStart, pathGeometry.Count));
             }
-            if (pave) LayPavers(seeds, stones, R);
+            // 12-12 (QQ, GPT round 8 #5): Wait for the complete road layout so junctions with later paths are protected too.
+            if (pave)
+            {
+                bool InOpenRun(int path, Vector2 q)
+                {
+                    const float Clearance = 1.2f;   // 建议
+                    var curve = S.curves[path];
+                    if (Vector2.Distance(q, curve.a) <= Clearance || Vector2.Distance(q, curve.b) <= Clearance) return false;
+                    var span = spans[path];
+                    for (int i = 0; i < pathGeometry.Count; ++i)
+                    {
+                        if (i >= span.start && i < span.end) continue;
+                        if (pathGeometry[i].Distance(q) <= Clearance) return false;
+                    }
+                    return true;
+                }
+
+                // 12-12 (QQ, GPT round 8 #5): A quarter chance on unblocked rows gives about one in five after the mandatory gap, without advancing R().
+                const float WideChance = .25f;   // 建议
+                var wideRows = new Dictionary<int, (Vector2 mid, Vector2 forward)>();
+                foreach (var (first, path, at, forward) in pairs)
+                {
+                    if (wideRows.ContainsKey(first - 2)) continue;
+                    if (Hash(Mathf.RoundToInt(at.x * MaskPerTile), Mathf.RoundToInt(at.y * MaskPerTile), S.seed) >= WideChance) continue;
+                    var mid = (seeds[first] + seeds[first + 1]) * .5f;
+                    if (InOpenRun(path, at) && InOpenRun(path, mid)) wideRows.Add(first, (mid, forward));
+                }
+                LayPavers(seeds, stones, R, wideRows);
+            }
             for (int i = 0; i < roads.Length; ++i)
             {
                 if (roads[i] == null) continue;
@@ -488,16 +525,26 @@ namespace Lingmu.World
 
         // Fit one flagstone around every seed: the seed's Voronoi cell, shrunk by half a joint on each side, capped by a
         // rough octagon so the outermost stones end in rounded shapes, with its corners rounded off.
-        void LayPavers(List<Vector2> raw, List<Slab>[] stones, System.Func<float> R)
+        // 12-12 (QQ, GPT round 8 #5): Keep the position list intact and pass only the sparse midpoint replacements and their path directions.
+        void LayPavers(List<Vector2> raw, List<Slab>[] stones, System.Func<float> R,
+            Dictionary<int, (Vector2 mid, Vector2 forward)> wideRows)
         {
             var plaza = new Vector2(S.cols * .5f, S.rows * .5f);
             var keep = new List<Vector2>();
             var grid = new Dictionary<long, List<int>>();
             long Key(int x, int y) => ((long)x << 32) ^ (uint)y;
-            foreach (var q in raw)
+            // 12-12 (QQ, GPT round 8 #5): Consume both slots together so just their midpoint goes through the usual land, plaza, clearing and near tests.
+            var wideAxes = new Dictionary<int, Vector2>();
+            for (int i = 0; i < raw.Count; ++i)
             {
+                bool wide = wideRows.TryGetValue(i, out var row);
+                var q = wide ? row.mid : raw[i];
+                if (wide) ++i;
                 if (q.x < 0 || q.y < 0 || q.x >= S.cols || q.y >= S.rows || !S.land((int)q.x, (int)q.y)) continue;
-                if (preset == "town" && (q - plaza).magnitude < 4.3f) continue;   // the plaza has its own paving
+                // 12-12 (QQ, Antigravity round 8 #5: "between the grocery's pale slab path and the warm round-stone plaza the paving stops,
+                // leaving bare soil"): the plaza is painted out to r 3.63 but street stones started at 4.3, a ~.45 m ring of soil. They
+                // now start where their caps (~.27 m) end just outside the plaza kerb 建议
+                if (preset == "town" && (q - plaza).magnitude < 3.95f) continue;   // the plaza has its own paving
                 bool clearing = false;   // the camp clearing stays bare soil; the paths start at its edge
                 foreach (var (a, b, bend, w) in S.curves)
                     if (w < 0 && SegDistance(q, a, b) < -w * .5f - .05f) { clearing = true; break; }
@@ -510,6 +557,8 @@ namespace Lingmu.World
                             foreach (int k in cellList) if ((keep[k] - q).sqrMagnitude < .045f) { near = true; break; }
                 if (near) continue;
                 if (!grid.TryGetValue(Key(gx, gy), out var list)) grid[Key(gx, gy)] = list = new List<int>();
+                // 12-12 (QQ, GPT round 8 #5): Remap the wide flag to the accepted seed index only after de-duplication.
+                if (wide) wideAxes.Add(keep.Count, row.forward);
                 list.Add(keep.Count); keep.Add(q);
             }
             var poly = new List<Vector2>(24); var tmp = new List<Vector2>(24);
@@ -517,11 +566,32 @@ namespace Lingmu.World
             {
                 var q = keep[s];
                 poly.Clear();
-                float spin = R() * Tau, cap = Pitch * (.60f + .14f * R());   // 12-06 (2nd): roomier, so neighbours, not the cap, shape most edges
-                for (int k = 0; k < 8; ++k)
+                // 12-12 (QQ, GPT round 8 #5): Spin the octagon in its local frame before stretching it, so the long radius always crosses the seam.
+                const int CapSides = 8;
+                bool wide = wideAxes.TryGetValue(s, out var forward);
+                float spin = R() * Tau;
+                Vector2 axisX, axisY;
+                if (wide)
                 {
-                    float ang = spin + k * Tau / 8;
-                    poly.Add(q + new Vector2(Mathf.Cos(ang), Mathf.Sin(ang)) * cap * (.90f + .20f * R()));
+                    float across = Pitch * (1.02f + .08f * R());   // 建议
+                    float along = Pitch * (.66f + .08f * R());   // 建议
+                    axisX = forward * along;
+                    axisY = new Vector2(-forward.y, forward.x) * across;
+                    // 12-12 (QQ, GPT round 8 #5): The extra radius takes the retired cap draw; reserve its spin, corner jitters and tone so later stones keep their draws.
+                    for (int skip = 0; skip < CapSides + 2; ++skip) R();   // 建议
+                }
+                else
+                {
+                    // 12-12 (QQ, GPT round 8 #5): Ordinary flags retain their circular cap and original random-call order.
+                    float cap = Pitch * (.60f + .14f * R());   // 12-06 (2nd): roomier, so neighbours, not the cap, shape most edges
+                    axisX = Vector2.right * cap; axisY = Vector2.up * cap;
+                }
+                // 12-12 (QQ, GPT round 8 #5): Both cap shapes share the existing roughness and subsequent Voronoi joint clipping.
+                for (int k = 0; k < CapSides; ++k)
+                {
+                    float ang = spin + k * Tau / CapSides;
+                    var offset = axisX * Mathf.Cos(ang) + axisY * Mathf.Sin(ang);
+                    poly.Add(q + offset * (.90f + .20f * R()));
                 }
                 int gx = Mathf.FloorToInt(q.x * 2), gy = Mathf.FloorToInt(q.y * 2);
                 for (int y = gy - 2; y <= gy + 2 && poly.Count >= 3; ++y)
@@ -562,7 +632,8 @@ namespace Lingmu.World
                 cen /= 6 * area;
                 if (area < 0) tmp.Reverse();
                 float reach = 0; foreach (var v in tmp) reach = Mathf.Max(reach, (v - cen).magnitude);
-                float tone = R();
+                // 12-12 (QQ, GPT round 8 #5): Bias the spanning flag toward the lighter end so it reads as a deliberate inset rather than a gap.
+                float tone = wide ? .55f + .45f * R() : R();   // 建议
                 var slab = new Slab { c = cen, poly = tmp.ToArray(), tone = tone, top = Flush ? .008f + .006f * tone : .016f + .012f * tone, reach = reach };   // 建议
                 Bin(stones, slab, cen - Vector2.one * (reach + .12f), cen + Vector2.one * (reach + .12f));
                 slabs.Add(slab);

@@ -473,6 +473,7 @@ namespace Lingmu.Game
             float lamps = Mathf.Lerp(a.lamps, b.lamps, t);
             // Keep a low amber light in wet daylight without pushing the tree crowns into their night palette.
             Shader.SetGlobalFloat("_LingmuLamplight", Mathf.Lerp(lamps, 1, .34f * wetness));
+            Lingmu.World.StoneKit.LightFoam();   // 12-12 (QQ): the pond crystals' contact foam follows the light
             if (outdoor) outdoor.SetLight(wetness, lamps);
         }
 

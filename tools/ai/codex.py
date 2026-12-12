@@ -10,9 +10,10 @@ By default it may only write inside --cwd (sandbox workspace-write); --write is 
 The Codex binary is a copy of the one bundled with the Codex desktop app (D:/ClaudeTools/codex/codex.exe, refreshed
 12-12 from app 26.1209 = CLI 0.177), since the WindowsApps original cannot be executed from outside the app.
 """
-import argparse, json, os, subprocess, sys
+import argparse, json, os, subprocess, sys, time
 
 CODEX = os.environ.get("CODEX_EXE", "D:/ClaudeTools/codex/codex.exe")
+FALLBACK = "gpt-6.2-astra"   # the best model the ChatGPT plan is known to offer (12-12)
 
 PREAMBLE = """You are the art helper of the 暖云 (Warm Cloud) mobile game team. The lead engineer (Claude) gives you
 a brief; do exactly that brief, nothing else.
@@ -34,11 +35,17 @@ def usable_model(want):
     """12-12: the API lists gpt-6.3-astra, but the ChatGPT plan's Codex list may lag behind it. Codex refreshes
     ~/.codex/models_cache.json on every run; if the wanted model is not in it yet, use the best Astra it does list
     (so the script upgrades itself once the rollout reaches the account)."""
-    try:
-        with open(os.path.expanduser("~/.codex/models_cache.json"), encoding="utf-8") as f:
-            listed = [m.get("slug") for m in json.load(f).get("models", [])]
-    except (OSError, ValueError):
-        return want
+    listed = None
+    for _ in range(6):   # another Codex run may be rewriting the cache right now: retry a moment, never guess
+        try:
+            with open(os.path.expanduser("~/.codex/models_cache.json"), encoding="utf-8") as f:
+                listed = [m.get("slug") for m in json.load(f).get("models", [])]
+            break
+        except (OSError, ValueError):
+            time.sleep(.5)
+    if listed is None:
+        print(f"[codex] could not read the model list; using {FALLBACK}", file=sys.stderr)
+        return FALLBACK
     if not listed or want in listed:
         return want
     astra = [s for s in listed if s and s.endswith("-astra")]

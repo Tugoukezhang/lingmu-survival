@@ -35,6 +35,8 @@ namespace Lingmu.UI
 
         // HUD
         RectTransform hud, strokeLayer, foeCard, meCard, snackPanel, feedbackLayer;
+        // 12-12 (QQ, Antigravity round 8 #8): 羁绊行随当前伙伴的名字排在卡内。
+        RectTransform bond;
         TextMeshProUGUI hint, foeName, meName, windText, calmText, vigorText, speedText, netText, foeSwitchText;
         Bar calmBar, vigorBar; Image windArrow, foeBadge, meBadge;
         Button fleeBtn, letGoBtn, snackBtn, netBtn, speedBtn, quickBtn, foeSwitchBtn, railBtn;
@@ -90,7 +92,8 @@ namespace Lingmu.UI
             vigorBar = MakeBar(meCard, "vigor", Grass); vigorBar.root.LowL(86, 24, 220, 20);
             vigorBar.value.gameObject.SetActive(false);
             vigorText = Single(Label(meCard, "", FsMin, WoodDark, true, TextAlignmentOptions.Left)); vigorText.LowL(316, 12, 150, 48);
-            var bond = Panel(meCard, "bond", Cream, FlatSmall, false).rectTransform; bond.LowL(480, 10, 148, 46);
+            // 12-12 (QQ, Antigravity round 8 #8): 等名字填好再给整行定位，保留原尺寸和圆点。
+            bond = Panel(meCard, "bond", Cream, FlatSmall, false).rectTransform;
             Single(Label(bond, "羁绊", FsMin, Muted, true)).LowL(8, 0, 66, 46);
             for (int i = 0; i < bondPips.Length; i++)
             {
@@ -180,6 +183,8 @@ namespace Lingmu.UI
             if (g.Boss && arena.FogCount > 0) calmText.text = $"雾罩 ×{arena.FogCount}";
             calmBar.fill.color = calm == Gale.CalmMax ? Yellow : Hex("f2a3b3");
             meName.text = $"{pet.name}  <size=26>Lv.{pet.level}</size>";
+            // 12-12 (QQ, Antigravity round 8 #8): 换目标或换伙伴时，按当前字号重新留白。
+            LayoutCards();
             meBadge.sprite = Kit(ElementBadge(pet.element)); meBadge.enabled = meBadge.sprite;
             float f = pet.hp / (float)Mathf.Max(1, pet.maxHp);
             SetBar(vigorBar, f, ""); vigorText.text = $"{pet.hp}/{pet.maxHp}"; vigorBar.fill.color = f > .5f ? Grass : f > .2f ? Orange : Red;
@@ -230,6 +235,28 @@ namespace Lingmu.UI
             if (!aimPhase) snackPanel.gameObject.SetActive(false);
         }
 
+        // 12-12 (QQ, Antigravity round 8 #8): 切换钮与完整特性之间至少留 12 屏幕像素 建议
+        void LayoutCards()
+        {
+            bool switching = foeSwitchBtn.gameObject.activeSelf;
+            float nameWidth = g.Boss ? 390 : 310;
+            if (switching) nameWidth = Mathf.Max(nameWidth, Mathf.Ceil(foeName.preferredWidth));
+            foeName.TopL(68, 8, nameWidth, 48);
+            float scale = foeName.canvas ? foeName.canvas.rootCanvas.scaleFactor : 1f;
+            float gap = scale > 0 ? Mathf.Max(12f, Mathf.Ceil(12f / scale)) : 12f;
+            var chip = (RectTransform)foeSwitchBtn.transform;
+            float width = foeName.rectTransform.offsetMax.x + gap - chip.offsetMin.x;
+            foeCard.SetSizeWithCurrentAnchors(RectTransform.Axis.Horizontal, switching ? Mathf.Max(470, width) : 470);
+
+            // 12-12 (QQ, Antigravity round 8 #8): 羁绊优先用标题右侧，长名字才增高一行，横边距 16、上边距 12、行间各 6 建议
+            const float bondWidth = 148, bondHeight = 46;
+            float room = meCard.rect.width - 16 - bondWidth - meName.rectTransform.offsetMin.x;
+            bool besideName = meName.preferredWidth + gap <= room;
+            meCard.SetSizeWithCurrentAnchors(RectTransform.Axis.Vertical, besideName ? 128 : 128 + bondHeight);
+            if (besideName) bond.TopR(16, 12, bondWidth, bondHeight);
+            else bond.LowL(16, 66, bondWidth, bondHeight);
+        }
+
         void PointWindArrow()
         {
             if (!cam || arena == null) return;
@@ -274,11 +301,13 @@ namespace Lingmu.UI
             foreach (var foe in g.foes)
             {
                 var v = arena.Spawn(foe.mon.species, foe.body.p, g.me.p - foe.body.p, g.Boss);
+                // 12-12 (QQ, Antigravity round 8 #8): 标出野生侧，模型朝镜头右边错开。
+                v.foe = true;
                 v.revealedCalm = foe.calm; foeViews.Add(v); arena.CalmRing(v, foe.calm);
             }
             TakeCamera();
             phase = g.Boss ? "intro" : "aim";
-            foeName.TopL(68, 8, g.Boss ? 390 : 310, 48);
+            // 12-12 (QQ, Antigravity round 8 #8): 首次显示也按实际特性文字与切换钮排版。
             Refresh();
             if (g.Boss) StartCoroutine(BossIntro());
             else Say(b.ambush ? $"你悄悄靠近了野生{(g.foes.Count > 1 ? $"{g.Foe.mon.name}等 {g.foes.Count} 只" : g.Foe.mon.name)}，它们开局就安心了一些。按住屏幕往后拉，松手！"
@@ -479,11 +508,13 @@ namespace Lingmu.UI
                 return;
             }
             var fv = foeViews[Mathf.Clamp(idx, 0, foeViews.Count - 1)];
-            var top = fv.holder.position + Vector3.up * (fv.height + .2f);
+            // 12-12 (QQ, Antigravity round 8 #8): 爱心从吃到零食的模型头顶飞出。
+            var top = fv.Head + Vector3.up * .2f;
             GaleArena.Act(fv, "eat"); GameAudio.Play("eat");
             SendHeart(top, foe.calm);
             PropFx.Bits(top, "heart", new Color(1, .49f, .60f), new Color(1, .79f, .82f), res.fav ? 6 : 3, .6f, -.03f, .14f, .8f, .14f);
-            FloatText.Show(top + Vector3.up * .25f, res.fav ? $"最爱！安心 +{res.calm}" : $"安心 +{res.calm}", res.fav ? Yellow : new Color(1, .52f, .64f), 4.2f);
+            // 12-12 (QQ, Antigravity round 8 #8): 喂食飘字也沿头顶外侧上浮。
+            ShowPetText(fv, .2f + .25f, res.fav ? $"最爱！安心 +{res.calm}" : $"安心 +{res.calm}", res.fav ? Yellow : new Color(1, .52f, .64f), 4.2f);
             if (foe.Calm) { PropFx.Bits(top, "star", PropFx.Gold, PropFx.Cream, 5, .85f, .1f, .14f, .8f, .18f); GameAudio.Play("sparkle"); }
             Say(res.fav ? $"{foe.mon.name}超爱这份零食（捕获后初始好感 20）！" : $"喂了{foe.mon.name}一点零食，它更安心了");
             Refresh();
@@ -509,9 +540,10 @@ namespace Lingmu.UI
             for (int i = 0; i < g.foes.Count && i < foeViews.Count; i++)
                 if (!g.foes[i].fled)
                 {
-                    var top = foeViews[i].holder.position + Vector3.up * (foeViews[i].height + .25f);
+                    // 12-12 (QQ, Antigravity round 8 #8): 每只宠物的星星与飘字都从自己的模型取位。
+                    var top = foeViews[i].Head + Vector3.up * .25f;
                     PropFx.Bits(top, "star", PropFx.Gold, PropFx.Cream, 14, 1.2f, .2f, .1f, .9f, .2f);
-                    FloatText.Show(top, "安心 +满", Yellow, 4f);
+                    ShowPetText(foeViews[i], .25f, "安心 +满", Yellow, 4f);
                 }
             Refresh();
             BeginCircle();
@@ -706,7 +738,8 @@ namespace Lingmu.UI
             var at = RemoveOrb(take.orb); usedOrb = true;
             PropFx.Bits(at, "star", PropFx.Gold, PropFx.Cream, 14, 1.2f, .2f, .1f, .8f, .12f);
             GameAudio.Pickup();
-            if (take.heal > 0) FloatText.Show(pet.holder.position + Vector3.up * (pet.height + .3f), $"活力 +{take.heal}", Grass, 3.4f);
+            // 12-12 (QQ, Antigravity round 8 #8): 拾取恢复量从拾取者头顶外侧升起。
+            if (take.heal > 0) ShowPetText(pet, .3f, $"活力 +{take.heal}", Grass, 3.4f);
         }
 
         // ---------- playing a shot back ----------
@@ -821,8 +854,10 @@ namespace Lingmu.UI
                 var mate = teamViews[h.index];
                 GaleArena.Bump(hitter, along, .14f + .12f * hard);
                 GaleArena.Bump(mate, along, .22f, .28f); GaleArena.Twirl(mate);   // the partner pops up and spins: 连携!
-                var at = mate.holder.position + Vector3.up * (mate.height + .2f);
-                var link = FloatText.Show(at, "连携！", new Color(.79f, 1, .91f), 3.8f);
+                // 12-12 (QQ, Antigravity round 8 #8): 风在接力的队友身上亮起，文字与星星跟随其外观。
+                arena.WindHit(mate);
+                var at = mate.Head + Vector3.up * .2f;
+                var link = ShowPetText(mate, .2f, "连携！", new Color(.79f, 1, .91f), 3.8f);
                 link.GetComponent<TextMeshPro>().outlineColor = new Color32(36, 69, 65, 255);
                 GameAudio.Play("happy", .45f);
                 PropFx.Bits(at, "star", PropFx.Gold, PropFx.Cream, 4, .65f, .1f, .08f, .6f);
@@ -852,9 +887,12 @@ namespace Lingmu.UI
             GaleArena.Bump(hitter, along, .16f + .16f * hard);
             GaleArena.Bump(other, along, .18f + .16f * hard, .05f + .08f * hard);
             if (h.blocked) { if (other.boss) arena.Soothe(other, Speed); Say("浓雾挡住了，先驱散它"); GameAudio.Play("hit_weak", .5f); return .04f; }
+            // 12-12 (QQ, Antigravity round 8 #8): 风迹碰到宠物时，在受击一方显示柔光。
+            arena.WindHit(other);
             if (mine)
             {
-                var top = other.holder.position + Vector3.up * (other.height + .1f);
+                // 12-12 (QQ, Antigravity round 8 #8): 让安心反馈对准被撞宠物的可见头顶。
+                var top = other.Head + Vector3.up * .1f;
                 if (h.calm > 0)
                 {
                     targetIdx = h.index;
@@ -869,7 +907,8 @@ namespace Lingmu.UI
                     GaleFx.Shake(h.calmed ? .09f : .05f, h.calmed ? .24f : .16f);   // 建议
                     PropFx.Bits(top, "heart", new Color(1, .51f, .64f), new Color(1, .82f, .84f), 3, .65f, -.04f, .22f, .85f, .16f);
                     PropFx.Bits(top, "star", PropFx.Gold, PropFx.Cream, h.calmed ? 6 : 3, .83f, -.04f, .15f, .72f, .18f);
-                    FloatText.Show(top + Vector3.right * .46f, $"安心 +{gained}", new Color(1, .68f, .74f), 3.2f);
+                    // 12-12 (QQ, Antigravity round 8 #8): 安心数字向屏幕外侧上浮，给脸留空。
+                    ShowPetText(other, .1f, $"安心 +{gained}", new Color(1, .68f, .74f), 3.2f);
                     // Keep the animal's face clear; optional arithmetic fits on the existing hint strip.
                     var notes = new List<string>();
                     if (h.combo) { notes.Add($"连携 ×{Gale.ComboBonus:0.00}"); usedCombo = true; }
@@ -879,7 +918,8 @@ namespace Lingmu.UI
                     if (h.downwind) { notes.Add($"顺风 ×{Gale.DownwindBonus:0.0}"); usedWind = true; }
                     if (h.orb > 0) notes.Add($"光点 +{h.orb}");
                     Say(string.Join("　", notes));
-                    if (h.heal > 0) FloatText.Show(hitter.holder.position + Vector3.up * (hitter.height + .3f), $"{h.skillNote} +{h.heal}", Grass, 3.4f);
+                    // 12-12 (QQ, Antigravity round 8 #8): 技能回血飘字跟随出手的宠物。
+                    if (h.heal > 0) ShowPetText(hitter, .3f, $"{h.skillNote} +{h.heal}", Grass, 3.4f);
                     GameAudio.Play("happy", .55f);
                     if (h.calmed || h.eff > 1.05f) GameAudio.Play("sparkle", .55f);
                     Refresh();
@@ -892,14 +932,70 @@ namespace Lingmu.UI
             // a wild pet's charge reached my pet
             GaleArena.Act(other, "hit"); GameAudio.Play("hit");
             GaleArena.Dizzy(other, h.bondSaved ? 1.6f : .6f + .7f * hard);   // 建议: seconds of woozy sway
-            PropFx.Bits(other.holder.position + Vector3.up * (other.height + .12f), "star", PropFx.Gold, PropFx.Cream, 4, .45f, -.02f, .11f, .9f, .22f);
+            // 12-12 (QQ, Antigravity round 8 #8): 受击星星和飘字落在同一只可见宠物上。
+            PropFx.Bits(other.Head + Vector3.up * .12f, "star", PropFx.Gold, PropFx.Cream, 4, .45f, -.02f, .11f, .9f, .22f);
             GaleFx.Ring(arena.W(h.at, .05f), new Color(1, .64f, .52f, .7f), .15f, 1.1f, .4f);   // 12-06 (GaleFx)
             GaleFx.Sparks(arena.W(h.at, .3f), arena.Dir(h.normal), new Color(1, .7f, .55f), Color.white, 7, 2f);
             GaleFx.Shake(.08f, .22f);
-            if (h.bondSaved) FloatText.Show(other.holder.position + Vector3.up * (other.height + .25f), "羁绊撑住了！", Yellow, 3.6f);
-            else if (h.vigor > 0) FloatText.Show(other.holder.position + Vector3.up * (other.height + .2f), $"活力 -{h.vigor}", new Color(1, .62f, .5f), 3.2f);
+            // 12-12 (QQ, Antigravity round 8 #8): 挡下冲撞和损失活力的提示都避开脸。
+            if (h.bondSaved) ShowPetText(other, .25f, "羁绊撑住了！", Yellow, 3.6f);
+            else if (h.vigor > 0) ShowPetText(other, .2f, $"活力 -{h.vigor}", new Color(1, .62f, .5f), 3.2f);
             Refresh();
             return .06f;
+        }
+
+        // 12-12 (QQ, Antigravity round 8 #8): 在原起点上再抬高身高的 35%，向屏幕外侧让出身高的 18% 建议
+        FloatText ShowPetText(GaleArena.PetView pet, float headroom, string words, Color color, float size)
+        {
+            var head = pet.Head;
+            var outward = cam ? cam.transform.right : arena.transform.right;
+            float screenX = cam ? cam.WorldToViewportPoint(head).x : .5f;
+            if (screenX < .5f || (screenX == .5f && !pet.foe)) outward = -outward;
+            float clearance = headroom + pet.height * .35f;
+            var start = head + Vector3.up * clearance + outward * (pet.height * .18f);
+            var label = FloatText.Show(start, words, color, size);
+            label.transform.SetParent(arena.transform, true);
+            // 12-12 (QQ review): the drift runs inside FloatText's own Update (its Adjust hook), not in a LateUpdate after it:
+            // FloatText resets its position every Update, and anything rendered between the two (test captures) missed the drift
+            var drift = new PetTextDrift { pet = pet, eye = cam, clearance = clearance, outward = outward, startY = label.transform.position.y };
+            label.Adjust = drift.Apply;
+            label.transform.position = drift.Apply(label.transform.position);
+            return label;
+        }
+
+        // 12-12 (QQ, Antigravity round 8 #8): 在原飘字上升后叠加向外漂移 建议
+        sealed class PetTextDrift
+        {
+            internal GaleArena.PetView pet;
+            internal Camera eye;
+            internal Vector3 outward;
+            internal float startY, clearance;
+            float highestY = float.NegativeInfinity;
+            const float TopLimit = .78f;   // the label's pivot, so its glyphs (~.05 above it) stay under the top HUD row 建议
+
+            internal Vector3 Apply(Vector3 at)
+            {
+                float rise = Mathf.Max(0, at.y - startY);
+                at += outward * rise;
+                // 12-12 (QQ, Antigravity round 8 #8): 宠物跃起或向远处滑时只补屏幕高度，文字仍朝原外侧漂。
+                if (eye)
+                {
+                    var screen = eye.WorldToViewportPoint(at);
+                    highestY = Mathf.Max(highestY, screen.y);
+                    if (pet.jelly && pet.holder.gameObject.activeInHierarchy)
+                        highestY = Mathf.Max(highestY, eye.WorldToViewportPoint(pet.Head + Vector3.up * clearance).y);
+                    if (screen.y < highestY) { screen.y = highestY; at = eye.ViewportToWorldPoint(screen); }
+                    // 12-12 (QQ review): a pet near the top of the frame pushed its text under the wind / tailwind capsules. Above
+                    // TopLimit the text stops rising and slides outward instead, so it clears both the face and the HUD 建议
+                    if (screen.y > TopLimit)
+                    {
+                        float side = Vector3.Dot(outward, eye.transform.right) >= 0 ? 1 : -1;
+                        screen.x += side * (screen.y - TopLimit); screen.y = TopLimit;
+                        at = eye.ViewportToWorldPoint(screen);
+                    }
+                }
+                return at;
+            }
         }
 
         void SendHeart(Vector3 at, int calm)
@@ -967,7 +1063,8 @@ namespace Lingmu.UI
                         yield return HopOff(fv, a.from, (a.from - arena.F(teamViews[a.target].holder.position)).Norm);
                         break;
                     case "wait":
-                        FloatText.Show(fv.holder.position + Vector3.up * (fv.height + .3f), "♪", new Color(1, .75f, .8f), 4f);
+                        // 12-12 (QQ, Antigravity round 8 #8): 等待动作的音符也从脸旁移开。
+                        ShowPetText(fv, .3f, "♪", new Color(1, .75f, .8f), 4f);
                         GaleArena.Act(fv, "eat");
                         Say($"{a.foe.mon.name}好像不那么怕你了");
                         yield return Wait(.6f);

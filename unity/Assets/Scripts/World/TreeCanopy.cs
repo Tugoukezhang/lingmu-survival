@@ -326,6 +326,11 @@ namespace Lingmu.World
             }
             var m = new Mesh { name = spec.key + " crown", indexFormat = pos.Count > 60000 ? IndexFormat.UInt32 : IndexFormat.UInt16 };
             m.SetVertices(pos); m.SetNormals(nrm); m.SetUVs(0, uv); m.SetUVs(1, corner); m.SetColors(col); m.SetTriangles(tri, 0);
+            // 12-12 (QQ, GPT round 8 #2): Fill after both emitters so cards and solid lobes share one local lighting sphere. A negative radius marks pine tiers.
+            var sphere = new Vector4(crownCentre.x, crownCentre.y, crownCentre.z, pine ? -crownR : crownR);
+            var crownUV = new Vector4[pos.Count];
+            for (int i = 0; i < crownUV.Length; ++i) crownUV[i] = sphere;
+            m.SetUVs(2, crownUV);   // first free UV channel 2 建议
             // the cards open in the shader, so the mesh's own bounds would hold only their centres: grow them by the largest card
             var bounds = new Bounds(pos.Count > 0 ? pos[0] : crownCentre, Vector3.zero);
             foreach (var q in pos) bounds.Encapsulate(q);

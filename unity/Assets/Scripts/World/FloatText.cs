@@ -8,6 +8,9 @@ namespace Lingmu.World
     public class FloatText : MonoBehaviour
     {
         TextMeshPro text; float t; Vector3 from; Color color;
+        // 12-12 (QQ): an optional nudge applied to the risen position every frame, inside Update (e.g. the gale battle's
+        // outward drift that keeps pet texts off faces and under the HUD)
+        public System.Func<Vector3, Vector3> Adjust;
         static Material outlined;
         // 12-07 (GPT + Antigravity review: the pale "安心 +42" was hard to read over cloud and grass on a phone): it lives a
         // little longer, holds full strength for most of that time, and its dark keyline is thicker. 建议
@@ -39,6 +42,7 @@ namespace Lingmu.World
             float k = t / Life;
             if (k >= 1) { Destroy(gameObject); return; }
             transform.position = from + Vector3.up * (0.25f + 0.7f * (1 - (1 - k) * (1 - k)));
+            if (Adjust != null) transform.position = Adjust(transform.position);
             float pop = k < 0.12f ? Mathf.Lerp(1.5f, 1f, k / 0.12f) : 1f;
             transform.localScale = Vector3.one * pop;
             var cam = Camera.main;

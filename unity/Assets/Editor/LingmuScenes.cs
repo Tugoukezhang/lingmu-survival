@@ -117,7 +117,8 @@ public static class LingmuScenes
         var fountain = Place(props, Props + "C06_fountain", plaza.x - .5f, plaza.y - .5f, 2.2f, Fit.Width, 0);
         BuildTownFountain(fountain);
         foreach (var (x, y) in new[] { (-1, -1), (0, -1), (-1, 0), (0, 0) }) walk.Block((int)plaza.x + x, (int)plaza.y + y);
-        foreach (var (dx, dy) in new[] { (-5.5f, -3f), (5.5f, -3f), (-5.5f, 3f), (5.5f, 3f) })
+        // 12-12 (QQ, review round 8): set the shop lamp along the path edge to clear the crates and sign (dx -5.10 建议, dy -2.01 建议).
+        foreach (var (dx, dy) in new[] { (-5.10f, -2.01f), (5.5f, -3f), (-5.5f, 3f), (5.5f, 3f) })
         {
             float x = plaza.x + dx - .5f, y = plaza.y + dy - .5f;
             OutdoorFixture.Attach(Place(props, Props + "C14_lamp", x, y, 1.8f, Fit.Height, 0), OutdoorFixture.Surface.Lamp);
@@ -210,13 +211,16 @@ public static class LingmuScenes
     static Mesh Pillow()
     {
         if (pillow) return pillow;
-        const int lon = 12, lat = 5;
+        // 12-12 (QQ): only the street-facing half (-z) is built — the back half faced into the canopy and was never seen.
+        // Same angular steps as the old 12-segment ring, so outline and front shading are unchanged: 48 triangles instead of
+        // 96, which pays for the chamfered stall crates and notice board within the town's triangle budget
+        const int lon = 6, lat = 5;
         var v = new System.Collections.Generic.List<Vector3>(); var uv = new System.Collections.Generic.List<Vector2>();
         var t = new System.Collections.Generic.List<int>();
         for (int j = 0; j <= lat; ++j)
             for (int i = 0; i <= lon; ++i)
             {
-                float th = Mathf.PI * j / lat, ph = 2 * Mathf.PI * i / lon;
+                float th = Mathf.PI * j / lat, ph = Mathf.PI + Mathf.PI * i / lon;
                 v.Add(.5f * new Vector3(Mathf.Sin(th) * Mathf.Cos(ph), Mathf.Cos(th), Mathf.Sin(th) * Mathf.Sin(ph)));
                 uv.Add(new Vector2((float)i / lon, 1 - (float)j / lat));
             }
@@ -463,11 +467,13 @@ public static class LingmuScenes
 
         var board = Plot("小镇重建告示板", 20.70f, 8.05f, -23);
         area.noticeBoard = board.root;
+        // 12-12 (QQ, review round 8): soften the exposed post and panel edges to match the shop trim (.02 建议, .025 建议).
         for (int s = -1; s <= 1; s += 2)
-            board.Put(cube, bark, new(s * .58f, .69f, 0), new(.12f, 1.42f, .15f));
-        board.Put(cube, wood, new(0, 1.01f, 0), new(1.34f, .79f, .14f));
+            board.Put(Plank(new(.12f, 1.42f, .15f), .02f), bark, new(s * .58f, .69f, 0), Vector3.one);
+        board.Put(Plank(new(1.34f, .79f, .14f), .025f), wood, new(0, 1.01f, 0), Vector3.one);
         board.Put(card, Paint("BoardMat", cream), new(0, 1.01f, -.077f), new(1.24f, .68f, 1));
-        board.Put(cube, moss, new(0, 1.48f, 0), new(1.56f, .11f, .39f), new(-8, 0, 0));
+        // 12-12 (QQ, review round 8): ease the roof's exposed rim like the timber below (.03 建议).
+        board.Put(Plank(new(1.56f, .11f, .39f), .03f), moss, new(0, 1.48f, 0), Vector3.one, new(-8, 0, 0));
         for (int i = 0; i < 2; i++)
         {
             var flag = Group(board.root, i == 0 ? "桥旗" : "灯塔旗", new(.48f - i * .29f, 1.43f, -.19f));
@@ -494,7 +500,9 @@ public static class LingmuScenes
         for (int s = -1; s <= 1; s += 2)
         {
             var at = new Vector3(s * .41f, 0, -.18f);
-            stall.Put(cube, bark, at + Vector3.up * .18f, new(.73f, .35f, .52f));
+            // 12-12 (QQ, review round 8): match the shop trim on crate edges (.03 建议). The thin slats stay plain boxes: a 1 cm
+            // bevel is sub-pixel on a phone and the town's triangle budget (19000) has no room for it
+            stall.Put(Plank(new(.73f, .35f, .52f), .03f), bark, at + Vector3.up * .18f, Vector3.one);
             for (int k = 0; k < 2; k++)
                 stall.Put(cube, wood, at + new Vector3(0, .13f + k * .15f, -.264f), new(.76f, .096f, .045f));
             for (int k = 0; k < 5; k++)

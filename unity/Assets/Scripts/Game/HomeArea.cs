@@ -193,7 +193,7 @@ namespace Lingmu.Game
             if (!face || props.transform.Find("sign words")) return;
             var words = new GameObject("sign words").transform; words.SetParent(props.transform, true);
             words.rotation = face.rotation;
-            words.position = face.position + face.rotation * new Vector3(.085f, 0, -.017f);   // right of the sprout, just proud
+            words.position = face.position + face.rotation * new Vector3(.105f, 0, -.017f);   // right of the sprout, just proud (12-12: 2 cm further, the sprout touched 待) 建议
             var text = words.gameObject.AddComponent<TMPro.TextMeshPro>();
             text.font = Lingmu.UI.UiKit.Bold; text.text = "待开垦"; text.fontSize = 1.25f; text.fontStyle = TMPro.FontStyles.Bold;
             text.color = Lingmu.UI.UiKit.WoodDark; text.alignment = TMPro.TextAlignmentOptions.Center;

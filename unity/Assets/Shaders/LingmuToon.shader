@@ -31,6 +31,9 @@ Shader "Lingmu/Toon"
         // called oily on 11-28.
         _LitRim ("Sunlit edge (matte)", Range(0, 1)) = 0
         _EmissiveRim ("Emissive rim tint", Color) = (0, 0, 0, 1)
+        // 12-12 (QQ, GPT round 8 #1): Default both effects off so shared materials keep their original look outside wild encounters.
+        _FogKeep ("Unfogged colour retained", Range(0, 1)) = 0
+        _Dorsal ("Dorsal shade", Range(0, 1)) = 0
     }
     SubShader
     {
@@ -43,6 +46,8 @@ Shader "Lingmu/Toon"
                 float4 _BaseMap_ST;
                 half4 _BaseColor, _ShadowTint, _DeepTint, _Subsurface, _RimColor, _OutlineColor, _EmissiveRim;
                 half _Step, _Soft, _Ambient, _Rim, _OutlineWidth, _Blink, _Cavity, _Volume, _Brush, _SkyRim, _TopLift, _AlwaysRim, _LitRim;
+                // 12-12 (QQ, GPT round 8 #1): Append to the shared layout so every Toon pass agrees without moving existing fields.
+                half _FogKeep, _Dorsal;
             CBUFFER_END
         ENDHLSL
 
@@ -62,7 +67,8 @@ Shader "Lingmu/Toon"
 
             // tangentOS: the "volume normal" of the soft overall shape (Editor/LingmuModelImport.VolumeNormals), skinned with the bones
             struct Attributes { float4 positionOS : POSITION; float3 normalOS : NORMAL; float4 tangentOS : TANGENT; float2 uv : TEXCOORD0; };
-            struct Varyings { float4 positionCS : SV_POSITION; float2 uv : TEXCOORD0; float3 positionWS : TEXCOORD1; float3 normalWS : TEXCOORD2; half fog : TEXCOORD3; float3 volWS : TEXCOORD4; };
+            // 12-12 (QQ, GPT round 8 #1): Pack the dorsal mask alongside fog to avoid another mobile interpolator slot.
+            struct Varyings { float4 positionCS : SV_POSITION; float2 uv : TEXCOORD0; float3 positionWS : TEXCOORD1; float3 normalWS : TEXCOORD2; half2 fogDorsal : TEXCOORD3; float3 volWS : TEXCOORD4; };
 
             Varyings vert(Attributes v)
             {
@@ -72,7 +78,9 @@ Shader "Lingmu/Toon"
                 o.normalWS = TransformObjectToWorldNormal(v.normalOS);
                 o.volWS = TransformObjectToWorldNormal(v.tangentOS.xyz);
                 o.uv = TRANSFORM_TEX(v.uv, _BaseMap);
-                o.fog = ComputeFogFactor(o.positionCS.z);
+                // 12-12 (QQ, GPT round 8 #1): Follow the pet's own up so the painted back turns with it; feather from 0.30 建议 to 0.85 建议
+                o.fogDorsal.x = ComputeFogFactor(o.positionCS.z);
+                o.fogDorsal.y = smoothstep(0.30h, 0.85h, TransformObjectToWorldNormal(v.normalOS).y);   // world up: pets stand upright, and their FBX meshes may keep Blender axes (12-12 review)
                 return o;
             }
 
@@ -133,7 +141,10 @@ Shader "Lingmu/Toon"
                     col += base.rgb * l.color * l.distanceAttenuation * smoothstep(0.3, 0.75, dot(n, l.direction) * 0.5 + 0.5) * 0.55;
                 }
                 #endif
-                return half4(MixFog(col, i.fog), 1);
+                // 12-12 (QQ, GPT round 8 #1): Darken the finished lighting as matte paint (0.14 建议), then restore a share of that colour through fog.
+                col *= 1.0h - 0.14h * i.fogDorsal.y * _Dorsal;
+                col = lerp(MixFog(col, i.fogDorsal.x), col, _FogKeep);
+                return half4(col, 1);
             }
             ENDHLSL
         }
@@ -177,7 +188,9 @@ Shader "Lingmu/Toon"
             {
                 half3 base = SAMPLE_TEXTURE2D(_BaseMap, sampler_BaseMap, i.uv).rgb * _BaseColor.rgb;
                 half3 warmInk = lerp(half3(0.36, 0.25, 0.20), base * _OutlineColor.rgb, 0.65);
-                return half4(MixFog(warmInk, i.fog), 1);
+                // 12-12 (QQ, GPT round 8 #1): Preserve the silhouette through fog using the same material override as the body, without shading the ink.
+                warmInk = lerp(MixFog(warmInk, i.fog), warmInk, _FogKeep);
+                return half4(warmInk, 1);
             }
             ENDHLSL
         }
