@@ -37,6 +37,10 @@ Shader "Lingmu/Toon"
         // 12-12 (QR, review round 9): Only WildPet supplies the facing plane and contour strength.
         _WildAxis ("Wild front to back (object space)", Vector) = (0, 0, 0, 0)
         _OutlineFogKeep ("Unfogged outline retained", Range(0, 1)) = 0
+        // 12-12 (QR, review round 9): Only tagged pet atlases have pile, iris, ear thickness and a local value correction. 建议
+        _Plush ("Pet paint", Range(0, 1)) = 0
+        _FurMask ("Pet mask (pile, iris, ear or lid, value)", 2D) = "black" {}
+        _PetClosed ("Closed eye reference", 2D) = "black" {}
     }
     SubShader
     {
@@ -45,6 +49,9 @@ Shader "Lingmu/Toon"
         HLSLINCLUDE
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
             TEXTURE2D(_BaseMap); SAMPLER(sampler_BaseMap);
+            // 12-12 (QR, review round 9): Use the body's filtering for both versions of the same eye. 建议
+            TEXTURE2D(_FurMask); SAMPLER(sampler_FurMask);
+            TEXTURE2D(_PetClosed);
             CBUFFER_START(UnityPerMaterial)
                 float4 _BaseMap_ST;
                 half4 _BaseColor, _ShadowTint, _DeepTint, _Subsurface, _RimColor, _OutlineColor, _EmissiveRim;
@@ -54,6 +61,8 @@ Shader "Lingmu/Toon"
                 // 12-12 (QR, review round 9): Use float for the plane so imported mesh scales cancel accurately.
                 float4 _WildAxis;
                 half _OutlineFogKeep;
+                // 12-12 (QR, review round 9): Keep a common material layout across all passes.
+                half _Plush;
             CBUFFER_END
         ENDHLSL
 
@@ -106,7 +115,28 @@ Shader "Lingmu/Toon"
 
             half4 frag(Varyings i) : SV_Target
             {
-                half4 base = SAMPLE_TEXTURE2D(_BaseMap, sampler_BaseMap, i.uv) * _BaseColor;
+                // 12-12 (QR, review round 9): Bias only pet paint slightly finer to limit bleed from neighbouring islands. 建议
+                half bias = -0.35h * _Plush;
+                half4 paint = SAMPLE_TEXTURE2D_BIAS(_BaseMap, sampler_BaseMap, i.uv, bias);
+                half4 base = paint * _BaseColor;
+                half ear = 0.0h, glint = 0.0h;
+                UNITY_BRANCH if (_Plush > 0.0h)
+                {
+                    half4 mask = SAMPLE_TEXTURE2D(_FurMask, sampler_FurMask, i.uv);
+                    // 12-12 (QR, review round 9): Blink swaps the entire atlas, never _Blink. Identical samples give exactly zero even on dark lids. 建议
+                    half3 shut = SAMPLE_TEXTURE2D_BIAS(_PetClosed, sampler_BaseMap, i.uv, bias).rgb;
+                    half3 change = abs(paint.rgb - shut);
+                    half openEye = smoothstep(0.001h, 0.012h, max(change.r, max(change.g, change.b)));
+                    half iris = openEye * smoothstep(0.08h, 0.32h, mask.g);
+                    glint = openEye * smoothstep(0.40h, 0.91h, mask.g);
+                    // 12-12 (QR, review round 9): Flatten baked patch shadows, keeping a deeper iris around the existing painted reflection. 建议
+                    base.rgb *= (0.60h + 0.80h * mask.a) * (1.0h - 0.11h * (iris - glint));
+                    // 12-12 (QR, review round 9): At the eyes the blue channel stitches gaps in the closed line across steep UV seams. Elsewhere it marks ears. 建议
+                    half socket = smoothstep(0.04h, 0.19h, mask.g);
+                    ear = mask.b * (1.0h - socket);
+                    half stitch = smoothstep(0.04h, 0.74h, mask.b) * socket * (1.0h - openEye);
+                    base.rgb = lerp(base.rgb, half3(0.042h, 0.012h, 0.007h) * _BaseColor.rgb, stitch);
+                }
                 half3 n = normalize(i.normalWS);
                 half3 v = normalize(GetWorldSpaceViewDir(i.positionWS));
                 // 11-28 (owner: fur "很硬是一块", "油亮"): light the overall mass, as a painter would, not every fur clump on its
@@ -152,6 +182,19 @@ Shader "Lingmu/Toon"
                 col += rimBase * _RimColor.rgb * rim + _EmissiveRim.rgb * (fres * _AlwaysRim);
                 half sunEdge = pow(fres, 1.5) * saturate(dot(nl, sun.direction) * 1.4 - 0.1) * shadow * _LitRim;
                 col += base.rgb * sunCol * half3(1.0, 0.97, 0.90) * sunEdge;
+                // 12-12 (QR, review round 9): Warm only the sunward nap. Thin ears transmit light from behind, with a broader response at grazing angles. 建议
+                UNITY_BRANCH if (_Plush > 0.0h)
+                {
+                    half side = dot(nl, sun.direction);
+                    half nap = fres * saturate(side * 1.45h) * 0.12h;
+                    half through = ear * saturate(0.32h - side) * (0.38h + 0.62h * fres);
+                    col += sunCol * shadow * (base.rgb * half3(1.0h, 0.80h, 0.63h) * nap
+                                           + half3(0.18h, 0.063h, 0.034h) * through);
+                    // 12-12 (QR, review round 9): Let the painted catch-light respond softly to the key without adding gloss to the rest of the face. 建议
+                    half catchLight = saturate(dot(n, SafeNormalize(v + sun.direction)));
+                    half gleam = glint * (0.22h + 0.55h * catchLight * catchLight * shadow);
+                    col += saturate(half3(1.0h, 0.98h, 0.94h) - col) * gleam;
+                }
 
                 #if defined(_ADDITIONAL_LIGHTS)
                 uint count = GetAdditionalLightsCount();

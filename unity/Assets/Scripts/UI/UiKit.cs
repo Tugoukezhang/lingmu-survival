@@ -26,15 +26,17 @@ namespace Lingmu.UI
             Red = Hex("df6a53"), Orange = Hex("e7a162"), Sky = Hex("a4c7d5");
         public static readonly Color Edge = Hex("6b4e3d"), Picked = Hex("f7e6b6");
         internal static readonly Color Milk = Hex("fffaf2"), Muted = Hex("6c5d50"), Rule = Hex("ddd1bc");
-        static readonly Color olive = new Color(40f / 255, 48f / 255, 36f / 255, .48f);
-        static readonly Color paper = Hex("f4ede0"), ivory = Hex("fcf8ef"), oat = Hex("e8e0cf");
+        // 12-12 (QR, review round 9): Use a single fine warm line and related radii, leaving the strongest contrast for type. 建议
+        const float Stroke = 2.4f, Corner = 22, SheetCorner = 30;
+        static readonly Color rim = Hex("cbb298"), seam = Hex("dfcdb6"), paper = Hex("f6efdf"), oat = Hex("eee8dc");
         static readonly Dictionary<string, Sprite> shapes = new Dictionary<string, Sprite>();
         static readonly HashSet<Sprite> capsules = new HashSet<Sprite>();
 
         // A 128-unit design square at two texels per canvas unit. Only edge texels need
         // the 4 x 4 integration. Integrate premultiplied colour, store straight RGBA.
         const int N = 256;
-        enum Finish { Flat, Frame, Stroke, Button, Glass, Speech, Bezel, Fade }
+        // 12-12 (QR, review round 9): Bake depth into the cached sheet slice only, with no button lip or bevel. 建议
+        enum Finish { Flat, Frame, Stroke, Fade }
         delegate Color InkAt(float x, float y, out float nearestEdge);
 
         static Sprite TextureSprite(string key, Color32[] pixels, Vector4 border, float ppu)
@@ -81,16 +83,14 @@ namespace Lingmu.UI
             Color stroke = default, float line = 0, bool capsule = false, bool whole = false)
         {
             if (shapes.TryGetValue(key, out var cached) && cached) return cached;
-            bool frame = mode == Finish.Frame, speech = mode == Finish.Speech;
-            float side = frame ? 8 : speech ? 12 : 0;
-            float bottom = frame ? 14 : speech ? 18 : 0, top = frame ? 4 : speech ? 8 : 0;
+            // 12-12 (QR, review round 9): Reserve one small shadow gutter, offset toward the floor. 建议
+            bool frame = mode == Finish.Frame;
+            float side = frame ? 6 : 0, bottom = frame ? 10 : 0, top = frame ? 2 : 0;
             float cy = (128 + bottom - top) * .5f;
             float kx = 64 - side - radius, ky = (128 - bottom - top) * .5f - radius;
             Color shade = new Color(.23f, .17f, .13f, 0);
-            Color under = new Color(fill.r * .88f, fill.g * .88f, fill.b * .88f, fill.a);
-            Color lip = Hex("e8ddcb"), woodLight = Hex("987860"), frameLip = Hex("a88a6c");
-            Color high = Color.Lerp(fill, Color.white, .22f / (.22f + fill.a * .78f));
-            high.a = .22f + fill.a * .78f;
+            // 12-12 (QR, review round 9): Keep the falloff outside the face so the centre stays matte. 建议
+            const float blur = 6, drop = 4;
             float D(float x, float y)
             {
                 float a = Mathf.Abs(x - 64) - kx, b = Mathf.Abs(y - cy) - ky;
@@ -104,11 +104,11 @@ namespace Lingmu.UI
                 e = Mathf.Abs(d);
                 if (d > 0)
                 {
-                    if (frame || speech)
+                    // 12-12 (QR, review round 9): Sample one soft, warm shadow in the nine-slice, without a duplicate UI mesh. 建议
+                    if (frame)
                     {
                         var sh = shade;
-                        float blur = frame ? 8 : 12;
-                        sh.a = (frame ? .14f : .12f) * (1 - Mathf.SmoothStep(0, 1, Mathf.Clamp01(D(x, y + 6) / blur)));
+                        sh.a = .15f * (1 - Mathf.SmoothStep(0, 1, D(x, y + drop) / blur));
                         return sh;
                     }
                     var outside = mode == Finish.Stroke ? stroke : fill;
@@ -118,30 +118,11 @@ namespace Lingmu.UI
                 float depth = -d;
                 switch (mode)
                 {
+                    // 12-12 (QR, review round 9): Use the same antialiased contour on panels, insets and keys. 建议
                     case Finish.Frame:
-                        // 11-28 owner: "UI面板和文本框，边缘都是黑线，参考图内的就很自然". The 1.5 px dark cocoa line round
-                        // the frame read as a black outline; the reference frames are a broad, soft warm-wood band. Now: a wider
-                        // band with no dark edge, and a lighter wood lip where it meets the cream page.
-                        e = Mathf.Min(e, Mathf.Min(Mathf.Abs(depth - 13), Mathf.Abs(depth - 16.5f)));
-                        return depth < 13 ? WoodMid : depth < 16.5f ? frameLip : fill;
                     case Finish.Stroke:
-                    case Finish.Glass:
                         e = Mathf.Min(e, Mathf.Abs(depth - line));
-                        return depth < line ? (mode == Finish.Glass ? high : stroke) : fill;
-                    case Finish.Speech:
-                    case Finish.Button:
-                        float edgeLine = mode == Finish.Button ? Mathf.Max(2.6f, line * .85f) : 2.6f;
-                        if (depth < edgeLine) { e = Mathf.Min(e, Mathf.Abs(depth - edgeLine)); return Edge; }
-                        float face = D(x, y - line);
-                        e = Mathf.Min(e, Mathf.Abs(face));
-                        return face > 0 ? (speech ? lip : under) : fill;
-                    case Finish.Bezel:
-                        e = Mathf.Min(e, Mathf.Min(Mathf.Abs(depth - 2.5f),
-                            Mathf.Min(Mathf.Abs(depth - 5.5f), Mathf.Abs(depth - 7))));
-                        if (depth < 2.5f) return WoodMid;
-                        if (depth < 5.5f) return woodLight;
-                        if (depth < 7) return Milk;
-                        return new Color(1, 1, 1, 0);
+                        return depth < line ? stroke : fill;
                     case Finish.Fade:
                         var c = fill;
                         c.a *= Mathf.Lerp(1, .2f, Mathf.SmoothStep(0, 1, x / 128));
@@ -157,51 +138,51 @@ namespace Lingmu.UI
             return result;
         }
 
-        public static Sprite FlatRound => Surface("round", 28, Color.white, Finish.Stroke, Edge, 2.8f);
+        // 12-12 (QR, review round 9): Tinted cards use the same profile as the neutral paper. 建议
+        public static Sprite FlatRound => Surface("round", Corner, Color.white, Finish.Stroke, seam, Stroke);
         public static Sprite FlatSmall => Surface("small", 14, Color.white);
         public static Sprite FlatCircle => Surface("disc", 64, Color.white, whole: true);
         public static Sprite Round => FlatRound;
         public static Sprite RoundSmall => FlatSmall;
         public static Sprite Circle => FlatCircle;
-        // 「暖云手绘」 v5 parts (Resources/UI/Kit5, 2× art at 200 px per unit, 9-slice borders from slices.json),
-        // falling back to Kit4 and then procedural cocoa-outlined surfaces.
+        // 12-12 (QR, review round 9): Keep the hand-painted glyphs, with repeatable contours behind them. 建议
+        // Shared art caches.
         static readonly Dictionary<string, Sprite> kit4 = new Dictionary<string, Sprite>();
         static readonly Dictionary<string, Sprite> kit5 = new Dictionary<string, Sprite>();
         internal static Sprite Kit4(string name) => Load(kit4, "UI/Kit4/", name);
         public static Sprite Kit5(string name) => Load(kit5, "UI/Kit5/", name);
-        public static Sprite PanelFrame => Kit5("panel_big") ?? Kit4("panel_big") ?? Surface("panel", 36, Cream, Finish.Frame);
+        // 12-12 (QR, review round 9): Quiet inner cards, recessed empty slots and a honey selection share the same cut. Only floating sheets cast a shadow. 建议
+        public static Sprite PanelFrame => Surface("panel", SheetCorner, Cream, Finish.Frame, rim, Stroke);
         public static Sprite Frame => PanelFrame;
-        public static Sprite SubCardSprite => Kit5("panel_card") ?? Kit4("panel_card") ?? Surface("paper", 22, paper, Finish.Stroke, Edge, 2.6f);
+        public static Sprite SubCardSprite => Surface("paper", Corner, paper, Finish.Stroke, seam, Stroke);
         public static Sprite SubCard => SubCardSprite;
-        public static Sprite SubCardDashed => Kit5("panel_card_dashed") ?? SubCardSprite;
-        public static Sprite SlotIdle => Kit5("slot_empty") ?? Kit4("slot_empty") ?? Surface("slot", 22, oat, Finish.Stroke, Edge, 2.4f);
-        public static Sprite SlotFilled => Kit5("slot_filled") ?? Kit4("slot_filled") ?? SlotIdle;
-        public static Sprite SlotActive => Kit5("slot_selected") ?? Kit4("slot_selected") ?? Surface("selected", 22, Hex("fffdf7"), Finish.Stroke, Hex("e8ae35"), 3.8f);
+        public static Sprite SubCardDashed => SlotIdle;
+        public static Sprite SlotIdle => Surface("slot", Corner, oat, Finish.Stroke, Hex("e3d9c8"), Stroke);
+        public static Sprite SlotFilled => FlatRound;
+        public static Sprite SlotActive => Surface("selected", Corner, Milk, Finish.Stroke, Hex("c78b30"), Stroke);
         public static Sprite SlotEmpty => SlotIdle;
         public static Sprite SlotSelected => SlotActive;
-        public static Sprite TabOff => Kit5("tab_off") ?? Kit4("tab_off_yellow") ?? Surface("tab idle", 15, Hex("e5dcc9"), Finish.Stroke, Edge, 2.4f);
-        public static Sprite TabOn => Kit5("tab_on_green") ?? Kit4("tab_on_green") ?? Surface("tab picked", 15, Hex("8bb16e"), Finish.Stroke, Edge, 2.4f);
+        public static Sprite TabOff => SlotIdle;
+        public static Sprite TabOn => Surface("tab picked", Corner, Hex("deebcf"), Finish.Stroke, Hex("94ac80"), Stroke);
         internal static Sprite Capsule => Surface("capsule", 63, Color.white, capsule: true);
-        public static Sprite MattePill => MatteAt(88);
-        internal static Sprite MatteAt(int h) => Surface("matte " + h, 63, Color.white, Finish.Button,
-            line: 3f * 127 / h, capsule: true);
-        static Sprite ColouredPill(string key, Color c) => Surface(key, 63, c, Finish.Button, line: 3f * 127 / 88, capsule: true);
-        public static Sprite BtnYellow => Kit5("btn_primary") ?? ColouredPill("honey", Yellow);
-        public static Sprite BtnGreen => Kit5("btn_positive") ?? ColouredPill("grass", Grass);
-        public static Sprite BtnCream => Kit5("btn_secondary") ?? ColouredPill("linen", CreamDark);
-        public static Sprite BtnRed => Kit5("btn_danger") ?? ColouredPill("coral", Red);
-        public static Sprite HudFrost => Surface("frost cream", 63, Hex("faf5ea", .90f), Finish.Stroke, Edge, 2.2f, capsule: true);
-        public static Sprite DarkGlass => Surface("hud cream", 63, Hex("faf5ea", .95f), Finish.Stroke, Edge, 2.4f, capsule: true);
-        public static Sprite SpeechCard => Kit5("dialog") ?? Surface("speech", 36, ivory, Finish.Speech, line: 2.2f);
+        public static Sprite MattePill => Surface("matte", Corner, Color.white, Finish.Frame, Hex("cbb7a1"), Stroke);
+        public static Sprite BtnYellow => Surface("honey", Corner, Yellow, Finish.Frame, rim, Stroke);
+        public static Sprite BtnGreen => Surface("grass", Corner, Grass, Finish.Frame, rim, Stroke);
+        public static Sprite BtnCream => Surface("linen", Corner, CreamDark, Finish.Frame, rim, Stroke);
+        public static Sprite BtnRed => Surface("coral", Corner, Red, Finish.Frame, rim, Stroke);
+        public static Sprite HudFrost => Surface("frost cream", 63, Hex("faf5ea", .94f), Finish.Stroke, rim, Stroke, capsule: true);
+        public static Sprite DarkGlass => Surface("hud cream", Corner, Hex("faf5ea", .96f), Finish.Stroke, rim, Stroke);
+        public static Sprite SpeechCard => PanelFrame;
         public static Sprite HeaderRibbon => Kit5("nameplate") ?? SubCardSprite;
-        public static Sprite BarTrack => Kit5("bar_track") ?? Kit4("bar_track") ?? Surface("bar track", 63, Hex("e4dbc8"), Finish.Stroke, Edge, 2.4f, capsule: true);
-        public static Sprite BarFill => Kit5("bar_fill_white") ?? Kit4("bar_fill_white") ?? Capsule;
-        public static Sprite SignTag => Kit5("tag") ?? Surface("map sign", 12, Cream, Finish.Stroke, Edge, 2.2f);
-        internal static Sprite MiniRing => Surface("map bezel", 64, WoodMid, Finish.Bezel, whole: true);
+        public static Sprite BarTrack => Surface("bar track", 63, Hex("e4dbc8"), capsule: true);
+        public static Sprite BarFill => Capsule;
+        public static Sprite SignTag => Surface("map sign", 14, Cream, Finish.Stroke, rim, Stroke);
+        internal static Sprite MiniRing => Surface("map bezel", 64, Color.clear, Finish.Stroke, rim, Stroke, whole: true);
         // 12-08 (QL, Antigravity round 6 #6: "the joystick is a cold grey translucent disc, cut off from the warm cream-and-wood
         // UI"): a cream disc (55%) inside a soft light-wood rim; the Image alpha fades both when the stick is idle 建议
         internal static Sprite JoyDisc => Surface("joy disc", 64, Hex("fff6e4", .55f), Finish.Stroke, Hex("b8946e"), 3f, whole: true);
-        internal static Sprite GoalWash => Surface("goal cream", 22, Hex("faf5ea", .93f), Finish.Stroke, Edge, 2.4f);
+        // 12-12 (QR, review round 9): Give the tracker and toast the same paper and soft edge as other floating controls. 建议
+        internal static Sprite GoalWash => Surface("goal cream", Corner, Hex("fff9ee", .97f), Finish.Frame, rim, Stroke);
 
         static Sprite Field(string key, Func<float, float, Color> pixel, float ppu = 100)
         {
@@ -218,6 +199,13 @@ namespace Lingmu.UI
             float r = Mathf.Sqrt(x * x + y * y);
             float a = Mathf.SmoothStep(0, 1, .5f + .5f * Mathf.Cos(Mathf.Atan2(y, x) * 14));
             return new Color(1, 1, 1, a * Mathf.Clamp01(1 - r) * Mathf.Clamp01(r * 4));
+        });
+        // 12-12 (QR, review round 9): Feather the map's repeating puff at all four edges. Keep its mean alpha near neutral for the coverage shader. 建议
+        internal static Sprite MapWash => Field("map wash", (x, y) =>
+        {
+            float falloff = (1 - x * x) * (1 - y * y);
+            float grain = Mathf.PerlinNoise(3 + x * 2.5f, 2 + y * 1.5f) - .5f;
+            return new Color(1, 1, 1, .5f + grain * falloff * .68f);
         });
         internal static Sprite Vignette => Field("vignette", (x, y) =>
             new Color(1, 1, 1, Mathf.SmoothStep(0, 1, Mathf.InverseLerp(.48f, 1.23f, Mathf.Sqrt(x * x + y * y)))));
@@ -275,6 +263,27 @@ namespace Lingmu.UI
         public static Sprite Icon(string itemId) => Load(icons, "Icons/Items/", itemId);
         public static Sprite Kit(string name) => Load(kit, "UI/Kit/", name);
 
+        // 12-12 (QR, review round 9): Pair the honey border with a check for players who distinguish selections by shape. 建议
+        internal static void SelectionMark(Transform parent, float size = 36)
+        {
+            var badge = Panel(parent, "selection", Picked, FlatCircle, false).TopR(8, 8, size, size);
+            KitImage(badge, "tick", size).rectTransform.Fill(4);
+        }
+
+        // 12-12 (QR, review round 9): Fit interactive content within the usable landscape area while keeping the dimmer full bleed. Both canvases use Expand. 建议
+        internal static void FitSafe(RectTransform content)
+        {
+            float w = Mathf.Max(1, Screen.width), h = Mathf.Max(1, Screen.height);
+            var a = Screen.safeArea;
+            if (a.width <= 0 || a.height <= 0) a = new UnityEngine.Rect(0, 0, w, h);
+            var size = a.size / Mathf.Min(w / 1920, h / 1080);
+            float fit = Mathf.Min(1, Mathf.Min(size.x / 1720, size.y / 1040));
+            content.anchorMin = content.anchorMax = new Vector2(a.center.x / w, a.center.y / h);
+            content.anchoredPosition = Vector2.zero;
+            content.sizeDelta = size / fit;
+            content.localScale = Vector3.one * fit;
+        }
+
         public static RectTransform Rect(string name, Transform parent)
         {
             var go = new GameObject(name, typeof(RectTransform));
@@ -323,12 +332,14 @@ namespace Lingmu.UI
         public static Image Panel(Transform parent, string name, Color color, Sprite sprite = null, bool raycast = true, bool shadow = false)
         {
             var im = Rect(name, parent).gameObject.AddComponent<Image>();
-            im.sprite = sprite ? sprite : FlatRound;
+            // 12-12 (QR, review round 9): Use the same baked soft shadow on raised cards, avoiding duplicated geometry. 建议
+            im.sprite = shadow && (sprite == SubCardSprite || sprite == DarkGlass) ? GoalWash : sprite ? sprite : FlatRound;
             im.type = im.sprite.border == Vector4.zero ? Image.Type.Simple : Image.Type.Sliced;
             im.color = color; im.raycastTarget = raycast;
-            if (capsules.Contains(im.sprite))
-                im.gameObject.AddComponent<UiKitCapsuleFit>().Bind(im, im.sprite.name.StartsWith("matte ", StringComparison.Ordinal));
-            if (shadow)
+            // 12-12 (QR, review round 9): Meters resize without rerasterising a new face for every height. 建议
+            if (capsules.Contains(im.sprite)) im.gameObject.AddComponent<UiKitCapsuleFit>().Bind(im);
+            // 12-12 (QR, review round 9): Never double the shadow baked into a paper surface. 建议
+            if (shadow && im.sprite != GoalWash && im.sprite != PanelFrame && im.sprite != MattePill)
             {
                 var sh = im.gameObject.AddComponent<Shadow>();
                 sh.effectDistance = new Vector2(0, -3); sh.effectColor = new Color(.23f, .17f, .13f, .085f);
@@ -384,56 +395,29 @@ namespace Lingmu.UI
             return Contrast(bg, Color.black) >= 4.5f ? Color.black : Color.white;
         }
 
-        internal static Button KitClick(Image im, Action click)
+        // 12-12 (QR, review round 9): Tint the visible graphic even on transparent touch pads. A disabled key recedes without dimming its text. 建议
+        internal static Button KitClick(Image im, Action click, Graphic face = null)
         {
             var b = im.gameObject.AddComponent<Button>();
-            b.targetGraphic = im;
+            b.targetGraphic = face ? face : im;
             var cs = b.colors;
             cs.highlightedColor = cs.selectedColor = Color.white;
-            cs.pressedColor = new Color(.91f, .90f, .87f, 1);
-            cs.disabledColor = new Color(.85f, .84f, .82f, .65f); cs.fadeDuration = .07f;
+            cs.pressedColor = new Color(.88f, .85f, .80f, 1);
+            cs.disabledColor = new Color(.76f, .75f, .74f, .38f); cs.fadeDuration = .045f;
             b.colors = cs;
             im.gameObject.AddComponent<UiPress>();
             b.onClick.AddListener(() => { GameAudio.Play("click", .7f); click?.Invoke(); });
             return b;
         }
-        static string Kit5ButtonKey(Color bg) =>
-            Same(bg, Yellow) ? "btn_primary"
-            : Same(bg, Grass) ? "btn_positive"
-            : Same(bg, Cream) || Same(bg, CreamDark) || Same(bg, Picked) ? "btn_secondary"
-            : Same(bg, Red) ? "btn_danger" : null;
-        static Sprite KitButtonFallback(Color bg) =>
-            Same(bg, Yellow) ? Kit4("btn_primary") : Same(bg, Grass) ? Kit4("btn_primary")
-            : Same(bg, Cream) || Same(bg, CreamDark) || Same(bg, Picked) ? Kit4("btn_secondary")
-            : Same(bg, Red) ? Kit4("btn_danger") : null;
-        static void BindSpriteSwap(Button b, Image target, string kit5Key)
-        {
-            var pr = Kit5(kit5Key + "_pressed");
-            var dis = Kit5(kit5Key + "_disabled");
-            if (!pr && !dis) return;
-            b.targetGraphic = target;
-            b.transition = Selectable.Transition.SpriteSwap;
-            var ss = b.spriteState;
-            ss.pressedSprite = pr; ss.disabledSprite = dis; ss.highlightedSprite = target.sprite; ss.selectedSprite = target.sprite;
-            b.spriteState = ss;
-        }
+        // 12-12 (QR, review round 9): Use flat tinted keys for every action so native pressed and disabled colours also work on alternate palettes. 建议
         public static Button Button(Transform parent, string text, Color bg, Color fg, float size, Action onClick, Sprite sprite = null)
         {
             bool pill = !sprite || sprite == Round;
-            var key5 = pill && bg.a >= .9f ? Kit5ButtonKey(bg) : null;
-            var drawn = key5 != null ? (Kit5(key5) ?? KitButtonFallback(bg)) : (pill && bg.a >= .9f ? KitButtonFallback(bg) : null);
-            if (drawn)
-            {
-                var ki = Panel(parent, "button " + text, Color.white, drawn, true, false);
-                var kb = KitClick(ki, onClick);
-                if (key5 != null && Kit5(key5)) BindSpriteSwap(kb, ki, key5);
-                var kl = Label(ki.transform, text, size, Readable(bg, WoodDark), true); kl.name = "label"; kl.Pad(12, 6, 12, 4);
-                return kb;
-            }
-            var im = Panel(parent, "button " + text, bg, pill ? MattePill : sprite, true, pill && bg.a >= .9f);
+            if (pill && bg.a >= .9f) bg = Color.Lerp(bg, Milk, Same(bg, Yellow) ? .10f : .18f);
+            var im = Panel(parent, "button " + text, bg, pill ? MattePill : sprite);
             var b = KitClick(im, onClick);
             var l = Label(im.transform, text, size, Readable(bg, fg == Color.white ? WoodDark : fg), true);
-            l.name = "label"; l.Pad(6, pill ? 5 : 2, 6, 2);
+            l.name = "label"; l.Pad(pill ? 12 : 6, pill ? 8 : 2, pill ? 12 : 6, 2);
             return b;
         }
         public static void SetLabel(this Button b, string text) => b.GetComponentInChildren<TextMeshProUGUI>(true).text = text;
@@ -463,7 +447,8 @@ namespace Lingmu.UI
             {
                 var key = KitGlyph(hit.transform, "paper " + key5, sp5);
                 key.rectTransform.Middle(0, 0, d * 1.15f, d * .95f);
-                BindSpriteSwap(b, key, key5);
+                // 12-12 (QR, review round 9): Tint the cloud art on press instead of a clear parent. 建议
+                b.targetGraphic = key;
                 return b;
             }
             if (!back && Kit4("btn_close"))
@@ -547,14 +532,18 @@ namespace Lingmu.UI
         {
             var root = Panel(parent, name, Color.white, BarTrack, false).rectTransform;
             var f = Panel(root, "fill", fillColor, BarFill, false);
-            f.rectTransform.Fill(Kit5("bar_track") ? 3f : Kit4("bar_track") ? 2.5f : 0); f.rectTransform.pivot = new Vector2(0, .5f);
+            // 12-12 (QR, review round 9): Keep round ends and restore the left inset after moving the pivot. 建议
+            f.rectTransform.Fill(3); f.rectTransform.pivot = new Vector2(0, .5f);
+            f.rectTransform.offsetMin = new Vector2(3, 3);
             var t = Label(root, "", FsMin, WoodDark, true); t.rectTransform.Fill();
             return new Bar { root = root, fill = f, value = t };
         }
         public static void SetBar(Bar b, float frac, string text)
         {
             frac = Mathf.Clamp01(frac);
+            // 12-12 (QR, review round 9): Scale the inset along with the usable length so a nearly empty bar cannot flip. 建议
             b.fill.rectTransform.anchorMax = new Vector2(frac, 1);
+            b.fill.rectTransform.offsetMax = new Vector2(3 - 6 * frac, -3);
             b.fill.enabled = frac > 0; b.value.text = text;
         }
     }
@@ -564,9 +553,8 @@ namespace Lingmu.UI
     internal sealed class UiKitCapsuleFit : UIBehaviour
     {
         Image image;
-        bool matte;
-        int lastHeight;
-        internal void Bind(Image target, bool isMatte) { image = target; matte = isMatte; Fit(); }
+        // 12-12 (QR, review round 9): Only the capsule's slice density depends on its height. 建议
+        internal void Bind(Image target) { image = target; Fit(); }
         protected override void OnRectTransformDimensionsChange() { base.OnRectTransformDimensionsChange(); Fit(); }
         protected override void OnCanvasHierarchyChanged() { base.OnCanvasHierarchyChanged(); Fit(); }
         void Fit()
@@ -575,11 +563,7 @@ namespace Lingmu.UI
             var rect = image.rectTransform.rect;
             float d = Mathf.Min(rect.width, rect.height);
             if (d < .01f) return;
-            if (matte)
-            {
-                int h = Mathf.Clamp(Mathf.RoundToInt(d), 16, 192);
-                if (lastHeight != h) { lastHeight = h; image.sprite = UiKit.MatteAt(h); }
-            }
+            // 12-12 (QR, review round 9): Use the shared slice at any meter height. 建议
             float reference = image.canvas ? image.canvas.referencePixelsPerUnit : 100;
             float m = image.sprite.border.x * 2 * reference / (image.sprite.pixelsPerUnit * d);
             if (m > 0 && !Mathf.Approximately(m, image.pixelsPerUnitMultiplier)) image.pixelsPerUnitMultiplier = m;

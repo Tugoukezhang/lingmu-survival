@@ -29,13 +29,14 @@ namespace Lingmu.UI
             return ramp = Sprite.Create(tex, new Rect(0, 0, 1, n), new Vector2(.5f, .5f), 100);
         }
 
-        void LateUpdate()
+        // 12-12 (QR, review round 9): Show the scroll cue before screenshots and avoid changing sibling order every frame. 建议
+        void Update()
         {
             if (!sr || !sr.content) return;
             var view = (RectTransform)sr.transform;
             bool more = sr.content.rect.height > view.rect.height + 4 && sr.verticalNormalizedPosition > .02f;
+            // 12-12 (QR, review round 9): The fade is added after the content and cannot intercept a tap. 建议
             if (fade.enabled != more) fade.enabled = more;
-            transform.SetAsLastSibling();
         }
     }
 }

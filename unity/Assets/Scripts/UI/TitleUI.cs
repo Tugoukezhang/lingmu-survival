@@ -20,7 +20,10 @@ namespace Lingmu.UI
         static readonly Dictionary<string, string> Traits = new Dictionary<string, string>
         { { "acorn", "结实耐打，防御最高" }, { "shark", "活泼均衡，攻守兼备" }, { "fox", "机灵敏捷，攻击最高" } };
         public Canvas canvas;
-        RectTransform root, page;
+        // 12-12 (QR, review round 9): Separate the full-screen scenery from the safe area for taps and text. 建议
+        RectTransform root, screen, page;
+        UnityEngine.Rect lastSafe;
+        Vector2Int lastScreen;
         string picked;
         GameState saved;
         static bool splashShown;
@@ -35,15 +38,26 @@ namespace Lingmu.UI
             var st = GameSession.Store.Load(() => null); saved = st.source != "new" ? st.state : null;
             Show(splashShown ? "title" : "advice");
         }
+        // 12-12 (QR, review round 9): Respond to changed insets before capture. Keep background art and the advice tap surface full bleed. 建议
+        void FitPage()
+        {
+            lastSafe = Screen.safeArea; lastScreen = new Vector2Int(Screen.width, Screen.height);
+            FitSafe(page);
+        }
+        void Update()
+        {
+            if (page && (Screen.safeArea != lastSafe || lastScreen.x != Screen.width || lastScreen.y != Screen.height)) FitPage();
+        }
         void Show(string step)
         {
-            if (page) { page.gameObject.SetActive(false); Destroy(page.gameObject); }
-            page = Rect(step, root).Fill();
+            if (screen) { screen.gameObject.SetActive(false); Destroy(screen.gameObject); }
+            screen = Rect(step, root).Fill();
             if (step != "title")
             {
-                var veil = Rect("veil", page).Fill().gameObject.AddComponent<Image>();
+                var veil = Rect("veil", screen).Fill().gameObject.AddComponent<Image>();
                 veil.color = new Color(.98f, .97f, .93f, step == "advice" ? .9f : .49f);
             }
+            page = Rect("safe area", screen); FitPage();
             switch (step)
             {
                 case "advice": BuildAdvice(); break;
@@ -72,7 +86,8 @@ namespace Lingmu.UI
             var t = Label(page, "抵制不良游戏，拒绝盗版游戏。注意自我保护，谨防受骗上当。\n适度游戏益脑，沉迷游戏伤身。合理安排时间，享受健康生活。", 34, Ink);
             t.Middle(0, 12, 1380, 158); t.lineSpacing = 20;
             Label(page, "适龄提示：本游戏适合 12 岁及以上玩家", FsMin, Muted).Middle(0, -118, 1000, 46);
-            var skip = page.gameObject.AddComponent<Button>(); skip.transition = Selectable.Transition.None;
+            // 12-12 (QR, review round 9): Let a tap on the veil reach the original advice action. 建议
+            var skip = screen.gameObject.AddComponent<Button>(); skip.transition = Selectable.Transition.None;
             skip.onClick.AddListener(() => Show("title"));
             var shown = page; StartCoroutine(After(2.5f, () => { if (page == shown) Show("title"); }));
         }
@@ -89,61 +104,69 @@ namespace Lingmu.UI
             var leaves = Art("title_leaves");
             if (leaves)
             {
-                var im = KitGlyph(page, "leaves", leaves); im.preserveAspect = false; im.rectTransform.Fill();
+                // 12-12 (QR, review round 9): Keep foliage at the physical edges beneath all controls. 建议
+                var im = KitGlyph(screen, "leaves", leaves); im.preserveAspect = false; im.rectTransform.Fill(); im.transform.SetAsFirstSibling();
                 var fit = im.gameObject.AddComponent<AspectRatioFitter>(); fit.aspectMode = AspectRatioFitter.AspectMode.EnvelopeParent;
                 fit.aspectRatio = leaves.rect.width / leaves.rect.height;
             }
-            var logo = Layer(page, "title_logo", new Vector2(.5f, .73f), new Vector2(600, 366));
+            // 12-12 (QR, review round 9): Give the logo a breathing gap above its subtitle even at the bottom of the bob. 建议
+            var logo = Layer(page, "title_logo", new Vector2(.5f, .745f), new Vector2(564, 344));
             if (logo) UiMotion.Bob(logo, 4, .38f);
             else
             {
                 var t = Label(page, GameName, 146, Milk, true); t.characterSpacing = 20; FineEdge(t); t.Dock(.5f, .75f, .5f, .5f, 0, 0, 700, 210);
                 var en = Label(page, EnglishName, FsBody, Milk); en.characterSpacing = 8; FineEdge(en); en.Dock(.5f, .64f, .5f, .5f, 0, 0, 500, 50);
             }
-            var subBg = Panel(page, "sub pill", Color.white, DarkGlass, false).Dock(.5f, .535f, .5f, .5f, 0, 0, 426, 52);
+            // 12-12 (QR, review round 9): Use a softer subtitle plate and a wider call to action with balanced padding. 建议
+            var subBg = Panel(page, "sub pill", Color.white, GoalWash, false).Dock(.5f, .535f, .5f, .5f, 0, 0, 470, 72);
             var sub = Single(Label(subBg, Subtitle, FsSub, WoodDark, true)); sub.characterSpacing = 8;
-            sub.Pad(16, 0, 16, 0);
-            var start = saved != null ? Soft("继续游戏", 350, TouchMin, 36, Continue) : Soft("开始游戏", 350, TouchMin, 36, () => Show("choose"));
-            start.Dock(.5f, 0, .5f, 0, 0, 144, 350, TouchMin);
+            sub.Pad(20, 10, 20, 2);
+            var start = saved != null ? Soft("继续游戏", 386, 108, 36, Continue) : Soft("开始游戏", 386, 108, 36, () => Show("choose"));
+            start.Dock(.5f, 0, .5f, 0, 0, 134, 386, 108);
             var holder = Wrap(start.transform); UiMotion.Pulse(holder, .012f, .55f);
             // 11-28 review: larger chevrons with cocoa outlines stay readable over bright grass.
             var left = Label(holder, "»", 56, Yellow, true); left.Dock(0, .5f, 1, .5f, -12, 0, 54, 76); FineEdge(left);
             var right = Label(holder, "«", 56, Yellow, true); right.Dock(1, .5f, 0, .5f, 12, 0, 54, 76); FineEdge(right);
-            foreach (var chevron in new[] { left, right })
-            {
-                var outline = chevron.gameObject.AddComponent<Outline>();
-                outline.effectColor = Hex("6b4e3d"); outline.effectDistance = new Vector2(2, -2);
-            }
+            // 12-12 (QR, review round 9): Keep a single readable edge without the extra extruded outline copies. 建议
+            left.color = right.color = Picked;
 
             void SideBadge(string icon, string label, float y, Action act)
             {
                 var hit = Panel(page, "button " + label, Color.clear, FlatSmall);
-                hit.TopR(22, y, TouchMin, TouchMin);
-                KitClick(hit, act);
-                var disc = Panel(hit.transform, "disc", Color.white, Kit5("circle_cream") ?? HudFrost, false).Middle(0, 0, 72, 72);
-                KitImage(disc.transform, icon, 42).Middle(0, 0, 42, 42);
-                var c = Label(hit.transform, label, FsMin, Milk, true); FineEdge(c); c.Dock(.5f, 0, .5f, 1, 0, 4, 98, 35);
+                // 12-12 (QR, review round 9): Unite captions and icons on matching thumb pads and show the current sound state. 建议
+                hit.TopR(12, y, 148, 148);
+                var disc = Panel(hit.transform, "disc", Color.white, GoalWash, false);
+                disc.Middle(0, 0, 118, 130);
+                KitClick(hit, act, disc);
+                var glyph = KitImage(hit.transform, icon, 52);
+                if (icon == "hud_settings") glyph.sprite = Kit5(Prefs.Music > 0 ? "icon_music" : "icon_music_off") ?? glyph.sprite;
+                glyph.Middle(0, 22, 52, 52);
+                Single(Label(hit.transform, label, FsMin, WoodDark, true)).Middle(0, -29, 108, 40);
             }
-            float y0 = saved != null ? 116 : 32;
+            float y0 = saved != null ? 164 : 12;
             SideBadge("hud_mail", "公告", y0, ShowNotice);
-            SideBadge("hud_settings", Prefs.Music > 0 ? "音乐" : "静音", y0 + 122, () =>
+            SideBadge("hud_settings", Prefs.Music > 0 ? "音乐" : "静音", y0 + 152, () =>
             {
                 Prefs.Music = Prefs.Music > 0 ? 0 : .7f; Prefs.Sfx = Prefs.Music > 0 ? .8f : 0;
                 GameAudio.Refresh(); Show("title");
             });
-            var age = Button(page, "12+", Color.white, WoodDark, 32, ShowAge, Kit5("badge_12plus_frame") ?? SubCardSprite); age.LowL(28, 54, 88, 70);
-            var al = Label(page, "适龄提示", FsMin, Milk, true); al.LowL(14, 14, 116, 36); FineEdge(al);
-            if (saved != null) Soft("新的开始", 190, 72, FsMin, () => Show("confirm"), "secondary").TopR(30, 24, 190, 72);
+            // 12-12 (QR, review round 9): Keep the age badge and returning-player action safely inside their hit bounds. 建议
+            var age = Button(page, "12+", Color.white, WoodDark, 32, ShowAge, Kit5("badge_12plus_frame") ?? SubCardSprite); age.LowL(32, 66, 106, 90);
+            var al = Label(page, "适龄提示", FsMin, Milk, true); al.LowL(16, 20, 138, 40); FineEdge(al);
+            if (saved != null) Soft("新的开始", 208, 100, FsMin, () => Show("confirm"), "secondary").TopR(30, 32, 208, 100);
         }
         void ShowNotice() => Note("公告", "暖云 · 测试版\n\n· 小屋里的家具都换上了新模样，地板也暖起来了\n· 小路铺上了踏脚石，小镇的店铺挂上了招牌\n· 夜里的水晶会发光，雾灵走近挥三下就能赶走它\n\n欢迎来岛上玩，祝你在云朵上住得开心！");
         void ShowAge() => Note("适龄提示", "本游戏适合 12 岁及以上的玩家。\n\n游戏里有轻松的卡通冒险和宠物对战，画风温和，没有血腥画面。记得合理安排时间、适度游玩防沉迷，玩累了就歇一歇。");
         void Note(string title, string body)
         {
-            var dim = Rect("note dim", page).Fill(); dim.gameObject.AddComponent<Image>().color = new Color(.12f, .1f, .08f, .28f);
-            var b = dim.gameObject.AddComponent<Button>(); b.transition = Selectable.Transition.None; b.onClick.AddListener(() => Destroy(dim.gameObject));
-            var c = Framed(dim, "note").Middle(0, 0, 920, 570);
-            KitHeading(c, title, 920); Label(c, body, FsBody, Ink, false, TextAlignmentOptions.TopLeft).Pad(56, 46, 56, 108);
-            CloseButton(c, () => Destroy(dim.gameObject), TouchMin).TopR(12, 6, TouchMin, TouchMin); UiMotion.PopIn(c);
+            // 12-12 (QR, review round 9): Share a non-blocking exit for the close key and backdrop. Allow the notice to wrap at large type. 建议
+            var dim = Rect("note dim", screen).Fill(); dim.gameObject.AddComponent<Image>().color = new Color(.12f, .1f, .08f, .24f);
+            var b = dim.gameObject.AddComponent<Button>(); b.transition = Selectable.Transition.None;
+            var c = Framed(dim, "note").Middle(0, 0, 1024, 652);
+            void Dismiss() => UiMotion.PopOut(dim, c, true);
+            b.onClick.AddListener(Dismiss);
+            KitHeading(c, title, 1024); Label(c, body, FsBody, Ink, false, TextAlignmentOptions.TopLeft).Pad(56, 46, 56, 110);
+            CloseButton(c, Dismiss, 96).TopR(20, 10, 96, 96); UiMotion.PopIn(c);
         }
         static RectTransform Wrap(Transform button)
         {
@@ -154,7 +177,8 @@ namespace Lingmu.UI
         }
         void BuildConfirm()
         {
-            var c = Framed(page, "confirm").Middle(0, 0, 920, 420);
+            // 12-12 (QR, review round 9): Use the same transition for the restart confirmation. 建议
+            var c = Framed(page, "confirm").Middle(0, 0, 920, 420); UiMotion.PopIn(c);
             Label(c, $"现在的存档（第 {saved?.day} 天）会被清除，\n确定要重新开始吗？", 38, Ink).Pad(48, 142, 48, 28);
             Button(c, "取消", Cream, WoodDark, 36, () => Show("title")).LowL(176, 44, 264, TouchMin);
             Button(c, "重新开始", Red, WoodDark, 36, () => Show("choose")).LowR(176, 44, 264, TouchMin);
@@ -165,7 +189,20 @@ namespace Lingmu.UI
                 KitGlyph(well, "turf", turf).Dock(.5f, 0, .5f, 0, 0, 6, size * .88f, size * .48f);
             else
                 Panel(well, "ground", Hex("778669", .20f), FlatCircle, false).Dock(.5f, 0, .5f, 0, 0, 18, size * .70f, size * .12f);
-            var stage = PetStage.Create(well, "pet3d"); stage.Dock(.5f, 0, .5f, 0, 0, aspect > 1 ? 8 : 24, size * aspect, aspect > 1 ? size * 1.04f : size);   // wide stage: wide pets fit by height, so they fill the card
+            // 12-12 (QR, review round 9): Use the existing opaque painted portraits on the turf, avoiding three live preview cameras and translucent fur. Keep the model fallback. 建议
+            var portrait = Resources.Load<Sprite>("UI/Portraits/portrait_" + id);
+            if (portrait)
+            {
+                float lift = size * .105f;
+                Panel(well, "portrait shadow", Hex("674d38", .22f), SoftBlob, false)
+                    .Dock(.5f, 0, .5f, .5f, 0, lift + size * .055f, size * .66f, size * .12f);
+                var art = KitGlyph(well, "pet3d", portrait);
+                art.Dock(.5f, 0, .5f, 0, 0, lift, size, size);
+                // 12-12 (QR, review round 9): Breathe about the feet with a fixed phase so selecting a portrait never advances the random stream. 建议
+                if (happy) UiMotion.Pulse(art, .016f, .38f);
+                return;
+            }
+            var stage = PetStage.Create(well, "pet3d"); stage.Dock(.5f, 0, .5f, 0, 0, aspect > 1 ? 8 : 24, size * aspect, aspect > 1 ? size * 1.04f : size);
             if (stage.Show("pet_" + id, happy ? -14 : 12)) { if (happy) stage.Act("happy"); }
             else
             {
@@ -176,43 +213,46 @@ namespace Lingmu.UI
         void BuildChoose()
         {
             Label(page, "选一只伙伴，陪你一起出发", FsTitle, WoodDark, true).Dock(.5f, 1, .5f, 1, 0, -26, 800, 78);
-            BackButton(page, () => Show("title")).TopL(26, 16, 96, 96);
+            // 12-12 (QR, review round 9): Leave the padded back target inside the safe edge. 建议
+            BackButton(page, () => Show("title")).TopL(30, 30, 96, 96);
             var starters = GameData.Starters;
             for (int i = 0; i < starters.Count; i++)
             {
                 var id = starters[i]; var sp = GameData.Species(id); bool on = picked == id;
-                var img = on ? Panel(page, "card " + id, Color.white, SlotActive, true) : Framed(page, "card " + id);
-                var c = img.Middle((i - (starters.Count - 1) * .5f) * 516, on ? 24 : 12, 482, 622);
+                // 12-12 (QR, review round 9): Keep all three silhouettes aligned, with a gentle lift, honey edge and check for the chosen partner. Reserve clear space above the ears. 建议
+                var img = Panel(page, "card " + id, on ? Color.white : Cream, on ? SlotActive : FlatRound);
+                var c = img.Middle((i - (starters.Count - 1) * .5f) * 520, on ? 24 : 12, 482, 664);
                 KitClick(img, () => { picked = id; Show("choose"); });
-                var well = SubPanel(c, "stage well", Color.Lerp(ElementColor(sp.element), Color.white, .76f)).TopL(30, 32, 422, 254);
-                StarterArt(well, id, 242, on, 1.62f);
-                KitImage(well, ElementBadge(sp.element), 42).TopL(12, 12, 42, 42);
-                Chip(well, sp.element + "属性", Color.Lerp(ElementColor(sp.element), Color.white, .45f), 108, 38).TopL(60, 14, 108, 38);
-                if (on && !Kit5("slot_selected"))
-                {
-                    var edge = img.gameObject.AddComponent<Outline>(); edge.effectColor = Hex("e2a832"); edge.effectDistance = new Vector2(3, -3);
-                    KitImage(well, "tick", 48).TopR(12, 12, 48, 48);
-                }
-                Label(c, sp.name, FsTitle, WoodDark, true).TopL(32, 295, 418, 60);
-                Label(c, Traits.GetValueOrDefault(id, ""), FsSub, Ink).TopL(32, 356, 418, 45);
+                var tint = Color.Lerp(ElementColor(sp.element), Milk, .78f);
+                var well = Panel(c, "stage well", tint, FlatSmall, false).TopL(24, 24, 434, 294);
+                StarterArt(well, id, 244, on, 1.62f);
+                KitImage(well, ElementBadge(sp.element), 40).TopL(12, 12, 40, 40);
+                Chip(well, sp.element + "属性", Color.Lerp(ElementColor(sp.element), Milk, .56f), 110, 40).TopL(60, 12, 110, 40);
+                if (on) SelectionMark(well, 52);
+                Label(c, sp.name, FsTitle, WoodDark, true).TopL(32, 328, 418, 60);
+                Label(c, Traits.GetValueOrDefault(id, ""), FsSub, Ink).TopL(32, 390, 418, 46);
                 var strong = GameData.Elements.Where(e => Elements.Multiplier(sp.element, e) > 1);
                 var weak = GameData.Elements.Where(e => Elements.Multiplier(e, sp.element) > 1);
-                Label(c, $"克制：{string.Join("、", strong)}　弱点：{string.Join("、", weak)}", FsMin, Muted).TopL(22, 404, 438, 48);
+                Label(c, $"克制：{string.Join("、", strong)}　弱点：{string.Join("、", weak)}", FsMin, Muted).TopL(22, 442, 438, 48);
+                Panel(c, "rule", Rule, FlatSmall, false).TopL(38, 508, 406, 2);
                 void SkillLine(float y, string tag, string val)
                 {
-                    Chip(c, tag, CreamDark, 88, 38).LowL(38, y, 88, 38);
+                    // 12-12 (QR, review round 9): Repeat the partner's pastel colour on the two skill labels. 建议
+                    Chip(c, tag, tint, 88, 38).LowL(38, y, 88, 38);
                     Single(Label(c, val, FsMin, Ink, false, TextAlignmentOptions.Left)).LowL(142, y, 300, 38);
                 }
                 SkillLine(98, "探索", Explore.SkillNames.GetValueOrDefault(sp.explore, sp.explore));
                 SkillLine(46, "打工", PetCare.Work.GetValueOrDefault(sp.work)?.name ?? sp.work);
             }
             var go = Button(page, "就选它", picked != null ? Yellow : CreamDark, WoodDark, 36, () => { if (picked != null) Show("intro"); });
-            go.Dock(.5f, 0, .5f, 0, 0, 44, 350, 88); go.interactable = picked != null;
+            // 12-12 (QR, review round 9): Match the title action and keep its thumb pad below the cards. 建议
+            go.Dock(.5f, 0, .5f, 0, 0, 40, 386, 108); go.interactable = picked != null;
         }
         void BuildIntro()
         {
             var sp = GameData.Species(picked);
-            var c = Framed(page, "intro").Middle(0, 0, 1220, 622);
+            // 12-12 (QR, review round 9): Use the same soft entry for the introduction. 建议
+            var c = Framed(page, "intro").Middle(0, 0, 1220, 622); UiMotion.PopIn(c);
             var well = SubPanel(c, "well", Color.Lerp(ElementColor(sp.element), Color.white, .79f)).TopL(45, 78, 352, 438);
             StarterArt(well, picked, 320, true);
             Label(c, $"{sp.name}成为了你的伙伴！", 44, WoodDark, true, TextAlignmentOptions.Left).TopL(444, 59, 720, 74);

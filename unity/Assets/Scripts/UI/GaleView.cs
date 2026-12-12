@@ -25,7 +25,14 @@ namespace Lingmu.UI
         readonly List<GaleArena.PetView> teamViews = new List<GaleArena.PetView>();
         GaleArena.PetView meView => teamViews[g.b.me.active];
         readonly List<GaleArena.PetView> foeViews = new List<GaleArena.PetView>();
-        readonly Dictionary<GaleOrb, Transform> orbViews = new Dictionary<GaleOrb, Transform>();
+        // 12-12 (QR, review round 9): A fixed field pool replaces spawning a sphere and coroutine for each light. 建议
+        readonly Transform[] orbViews = new Transform[Gale.OrbMax];
+        readonly GaleOrb[] lights = new GaleOrb[Gale.OrbMax];
+        readonly float[] lightBorn = new float[Gale.OrbMax], lightStar = new float[Gale.OrbMax];
+        int orbCount;
+        // 12-12 (QR, review round 9): Reuse the bounded pickup ordering scratch and contact note list. 建议
+        readonly GaleOrbTake[] ordered = new GaleOrbTake[Gale.OrbMax];
+        readonly List<string> notes = new List<string>(6);
         int targetIdx;
         string phase;                       // intro | aim | rail | moving | wild | circle | done
 
@@ -43,13 +50,20 @@ namespace Lingmu.UI
         TextMeshProUGUI railText, snackText;
         Image railShade;
         readonly Image[] bondPips = new Image[Gale.BondMax];
-        readonly List<Image> strokeDots = new List<Image>();
-        readonly List<Image> flyingHearts = new List<Image>();
+        // 12-12 (QR, review round 9): A ring of dots covers the usual finger loop without adding UI objects while drawing. 建议
+        readonly Image[] strokeDots = new Image[80];
+        // 12-12 (QR, review round 9): Reuse eight paired HUD slots across matches, including a full party chain and its pickups. 建议
+        const int FeedbackCount = 8;
+        readonly Pop[] pops = new Pop[FeedbackCount];
+        readonly Flight[] flights = new Flight[FeedbackCount];
+        readonly Button[] foods = new Button[4];
+        readonly string[] foodIds = new string[4];
 
         // input & options
         bool dragging; Vector2 anchor; GV aimDir; float aimPower; bool aimOk;
         GV previewWind; int previewTurn;
-        readonly List<GV> stroke = new List<GV>();
+        // 12-12 (QR, review round 9): Reserve the gesture samples independently of visible ink. Long loops still reach the rules in full. 建议
+        readonly List<GV> stroke = new List<GV>(128);
         readonly List<GV> railPath = new List<GV>();
         bool railCapped, sawFullBond;
         bool usedWind, usedBank, usedOrb, sawOrb, usedCombo, fast;
@@ -73,6 +87,12 @@ namespace Lingmu.UI
             strokeLayer = Rect("stroke", root).Fill();
             railShade = Rect("rail shade", strokeLayer).Fill().gameObject.AddComponent<Image>();
             railShade.color = new Color(.12f, .18f, .19f, .16f); railShade.raycastTarget = false;
+            // 12-12 (QR, review round 9): Share one sprite for the stroke. All points can batch underneath the HUD. 建议
+            for (int i = 0; i < strokeDots.Length; i++)
+            {
+                strokeDots[i] = Panel(strokeLayer, "dot", new Color(1, .93f, .62f, .95f), FlatCircle, false);
+                strokeDots[i].gameObject.SetActive(false);
+            }
             // the wild pet: top left
             foeCard = Panel(root, "foe card", Color.white, SubCardSprite, false, true).rectTransform; foeCard.TopL(28, 24, 470, 128);
             foeBadge = KitImage(foeCard, "el_normal", 40); foeBadge.TopL(18, 14, 40, 40);
@@ -129,7 +149,26 @@ namespace Lingmu.UI
             snackPanel = Panel(root, "snack panel", Color.white, SubCardSprite, false, true).rectTransform;
             snackPanel.LowR(28, 122, 680, 110);
             snackPanel.gameObject.SetActive(false);
+            // 12-12 (QR, review round 9): Build controls and feedback once. Inactive slots cost no draws, even when many pets collide. 建议
+            for (int i = 0; i < foods.Length; i++)
+            {
+                int slot = i;
+                foods[i] = Button(snackPanel, "零食", Cream, WoodDark, FsMin, () => UseSnack(foodIds[slot]));
+                foods[i].LowL(16 + i * 166, 14, 156, 82);
+            }
             feedbackLayer = Rect("calm feedback", root).Fill();
+            var outline = Resources.Load<Material>("Materials/FloatTextBold");
+            for (int i = 0; i < FeedbackCount; i++)
+            {
+                var heart = KitImage(feedbackLayer, "heart", 42);
+                heart.name = "calm heart"; heart.raycastTarget = false; heart.Middle(0, 0, 42, 42);
+                heart.gameObject.SetActive(false);
+                flights[i] = new Flight { icon = heart };
+                var text = Single(Label(feedbackLayer, "", 38, Color.white, true));
+                if (outline) text.fontSharedMaterial = outline;
+                text.Middle(0, 0, 540, 74); text.gameObject.SetActive(false);
+                pops[i] = new Pop { label = text };
+            }
         }
 
         GaleFoe CurrentFoe()
@@ -290,22 +329,36 @@ namespace Lingmu.UI
             var bd = FindAnyObjectByType<Backdrop>();
             var origin = bd ? bd.centre + new Vector3(0, 1.5f, bd.islandRadius + 80) : (s.player ? s.player.position : Vector3.zero) + new Vector3(0, 1.5f, 140);
             arena = GaleArena.Build(origin, g);
+            // 12-12 (QR, review round 9): Park the two field lights under the arena so teardown also returns their renderers. 建议
+            for (int i = 0; i < orbViews.Length; i++)
+            {
+                var orb = PropFx.Piece(arena.transform, "orb", Vector3.zero, Vector3.one * .3f,
+                    new Color(1, .93f, .62f), PrimitiveType.Sphere);
+                orb.GetComponent<Renderer>().shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+                orb.SetActive(false); orbViews[i] = orb.transform;
+            }
             Backdrop.KeepClear = new Vector4(origin.x, origin.y, origin.z, 34);
             teamViews.Clear();
             for (int i = 0; i < g.team.Count; i++)
             {
                 var pet = g.team[i];
-                teamViews.Add(pet.r <= 0 ? null : arena.Spawn(b.me.mons[i].species, pet.p, pet == g.me ? new GV(0, 1) : g.Foe.body.p - pet.p));
+                // 12-12 (QR, review round 9): Read the actual combatant's element once, including the partners that can relay. 建议
+                var view = pet.r <= 0 ? null : arena.Spawn(b.me.mons[i].species, pet.p, pet == g.me ? new GV(0, 1) : g.Foe.body.p - pet.p);
+                if (view != null) view.element = b.me.mons[i].element;
+                teamViews.Add(view);
             }
             foeViews.Clear();
             foreach (var foe in g.foes)
             {
                 var v = arena.Spawn(foe.mon.species, foe.body.p, g.me.p - foe.body.p, g.Boss);
                 // 12-12 (QQ, Antigravity round 8 #8): 标出野生侧，模型朝镜头右边错开。
-                v.foe = true;
+                // 12-12 (QR, review round 9): Wild actions use the same element vocabulary as the player. 建议
+                v.foe = true; v.element = foe.mon.element;
                 v.revealedCalm = foe.calm; foeViews.Add(v); arena.CalmRing(v, foe.calm);
             }
+            // 12-12 (QR, review round 9): Allocate even the less common relay and circle markers once before a battle can be aimed. 建议
             TakeCamera();
+            arena.PrepareMarks(teamViews, foeViews);
             phase = g.Boss ? "intro" : "aim";
             // 12-12 (QQ, Antigravity round 8 #8): 首次显示也按实际特性文字与切换钮排版。
             Refresh();
@@ -313,6 +366,8 @@ namespace Lingmu.UI
             else Say(b.ambush ? $"你悄悄靠近了野生{(g.foes.Count > 1 ? $"{g.Foe.mon.name}等 {g.foes.Count} 只" : g.Foe.mon.name)}，它们开局就安心了一些。按住屏幕往后拉，松手！"
                 : g.foes.Count > 1 ? $"前方有 {g.foes.Count} 只野生宠物！按住屏幕往后拉，松手——顺风弹出"
                 : "按住屏幕往后拉，松手——顺着风把伙伴弹过去");
+            // 12-12 (QR, review round 9): Populate stamps at the initial battle or intro camera before the first Update. 建议
+            arena.PlacePets(cam);
             UiMotion.PopIn(foeCard); UiMotion.PopIn(meCard);
             GameAudio.Play("send");
         }
@@ -349,11 +404,15 @@ namespace Lingmu.UI
                 pet.holder.position = Vector3.Lerp(high, ground, k);
                 cam.transform.SetPositionAndRotation(Vector3.Lerp(eye, battleEye, k), Quaternion.Slerp(rot, battleRot, k));
                 arena.EntranceFog(high, rot * Vector3.forward, k);
+                // 12-12 (QR, review round 9): Update face-on mist when the entrance camera moves after Update. 建议
+                arena.PlacePets(cam);
                 yield return null;
             }
             if (phase != "intro") yield break;
             pet.holder.position = ground; cam.transform.SetPositionAndRotation(battleEye, battleRot);
+            // 12-12 (QR, review round 9): Settle the halo at the same time as the authored fog transforms. 建议
             arena.EntranceFog(high, cam.transform.forward, 1);
+            arena.PlacePets(cam);
             foreach (Transform part in hud) part.gameObject.SetActive(true);
             letGoBtn.gameObject.SetActive(false); snackPanel.gameObject.SetActive(false); Say(""); phase = "aim"; Refresh();
         }
@@ -405,7 +464,9 @@ namespace Lingmu.UI
                 cam.transform.SetPositionAndRotation(camPos, camRot);
             }
             if (orbit) { orbit.enabled = orbitWas; orbit.Snap(); }
-            foreach (var heart in flyingHearts) heart.gameObject.SetActive(false);
+            // 12-12 (QR, review round 9): A reused HUD never inherits an unfinished flight or a reference to the old jelly. 建议
+            foreach (var f in flights) f.icon.gameObject.SetActive(false);
+            foreach (var pop in pops) { pop.label.gameObject.SetActive(false); pop.pet = null; }
             ClearStroke(); g = null; phase = null;
             if (gameObject.activeInHierarchy) gameObject.SetActive(false);
         }
@@ -480,18 +541,21 @@ namespace Lingmu.UI
             bool show = !snackPanel.gameObject.activeSelf;
             snackPanel.gameObject.SetActive(show);
             if (!show) return;
-            foreach (Transform ch in snackPanel) Destroy(ch.gameObject);
-            var foods = g.b.inventory.Where(st => st.count > 0 && PetCare.IsPetFood(st.id))
-                .OrderByDescending(st => PetMath.BaitMultiplier(foe.mon.species, st.id)).Take(4).ToList();
-            if (foods.Count == 0) { snackPanel.gameObject.SetActive(false); Say("背包里没有可喂的零食"); return; }
-            float w = 156, gap = 10, x0 = 16;
-            for (int i = 0; i < foods.Count; i++)
+            // 12-12 (QR, review round 9): Rebind the same four choices instead of destroying and recreating the menu. 建议
+            var choices = g.b.inventory.Where(st => st.count > 0 && PetCare.IsPetFood(st.id))
+                .OrderByDescending(st => PetMath.BaitMultiplier(foe.mon.species, st.id)).Take(foods.Length).ToList();
+            if (choices.Count == 0) { snackPanel.gameObject.SetActive(false); Say("背包里没有可喂的零食"); return; }
+            for (int i = 0; i < foods.Length; i++)
             {
-                var st = foods[i]; var def = GameData.Item(st.id);
+                foods[i].gameObject.SetActive(i < choices.Count);
+                if (i >= choices.Count) continue;
+                var st = choices[i]; var def = GameData.Item(st.id);
+                foodIds[i] = st.id;
                 bool fav = PetMath.BaitMultiplier(foe.mon.species, st.id) >= 1.49;
-                string label = $"{(fav ? "★" : "")}{def?.name ?? st.id}×{st.count}";
-                var btn = Button(snackPanel, label, fav ? Yellow : Cream, WoodDark, FsMin, () => UseSnack(st.id));
-                btn.LowL(x0 + i * (w + gap), 14, w, 82);
+                string caption = $"{(fav ? "★" : "")}{def?.name ?? st.id}×{st.count}";
+                foods[i].name = "button " + caption;
+                foods[i].SetLabel(caption);
+                foods[i].image.color = fav ? Yellow : Cream;
             }
         }
 
@@ -508,14 +572,13 @@ namespace Lingmu.UI
                 return;
             }
             var fv = foeViews[Mathf.Clamp(idx, 0, foeViews.Count - 1)];
-            // 12-12 (QQ, Antigravity round 8 #8): 爱心从吃到零食的模型头顶飞出。
-            var top = fv.Head + Vector3.up * .2f;
-            GaleArena.Act(fv, "eat"); GameAudio.Play("eat");
-            SendHeart(top, foe.calm);
-            PropFx.Bits(top, "heart", new Color(1, .49f, .60f), new Color(1, .79f, .82f), res.fav ? 6 : 3, .6f, -.03f, .14f, .8f, .14f);
-            // 12-12 (QQ, Antigravity round 8 #8): 喂食飘字也沿头顶外侧上浮。
-            ShowPetText(fv, .2f + .25f, res.fav ? $"最爱！安心 +{res.calm}" : $"安心 +{res.calm}", res.fav ? Yellow : new Color(1, .52f, .64f), 4.2f);
-            if (foe.Calm) { PropFx.Bits(top, "star", PropFx.Gold, PropFx.Cream, 5, .85f, .1f, .14f, .8f, .18f); GameAudio.Play("sparkle"); }
+            // 12-12 (QR, review round 9): The snack is already consumed. Only its arc and the pop wait for the bite, never the next input. 建议
+            arena.fx.Snack(meView, fv, res.fav);
+            GameAudio.Play("eat");
+            SendHeart(fv.Head + Vector3.up * .2f, foe.calm);
+            ShowPetText(fv, .45f, res.fav ? $"最爱！安心 +{res.calm}" : $"安心 +{res.calm}",
+                res.fav ? Yellow : new Color(1, .71f, .76f), 3.6f, foe.Calm, GaleFx.SnackTime);
+            if (foe.Calm) { fv.snackFriend = meView; GameAudio.Play("sparkle"); }
             Say(res.fav ? $"{foe.mon.name}超爱这份零食（捕获后初始好感 20）！" : $"喂了{foe.mon.name}一点零食，它更安心了");
             Refresh();
             if (Gale.AllCalm(g)) BeginCircle();
@@ -540,10 +603,11 @@ namespace Lingmu.UI
             for (int i = 0; i < g.foes.Count && i < foeViews.Count; i++)
                 if (!g.foes[i].fled)
                 {
-                    // 12-12 (QQ, Antigravity round 8 #8): 每只宠物的星星与飘字都从自己的模型取位。
-                    var top = foeViews[i].Head + Vector3.up * .25f;
-                    PropFx.Bits(top, "star", PropFx.Gold, PropFx.Cream, 14, 1.2f, .2f, .1f, .9f, .2f);
-                    ShowPetText(foeViews[i], .25f, "安心 +满", Yellow, 4f);
+                    // 12-12 (QR, review round 9): Only newly befriended pets celebrate, even when the whole group settles together. 建议
+                    var pet = foeViews[i];
+                    if (pet.revealedCalm >= Gale.CalmMax) continue;
+                    arena.fx.Celebrate(pet, meView);
+                    ShowPetText(pet, .25f, "安心 +满", Yellow, 3.9f, true);
                 }
             Refresh();
             BeginCircle();
@@ -553,10 +617,14 @@ namespace Lingmu.UI
         void Update()
         {
             if (g == null || !arena) return;
+            // 12-12 (QR, review round 9): Drive pooled text, heart flights and orb animation before the capture coroutine. 建议
+            if (feedbackLayer.gameObject.activeInHierarchy) Feedback();
+            FloatOrbs();
             for (int i = 0; i < g.foes.Count && i < foeViews.Count; i++)
             {
                 var foe = g.foes[i]; var fv = foeViews[i];
-                if (foe.fled || !fv.holder.gameObject.activeSelf)
+                // 12-12 (QR, review round 9): Keep the ring parked while the catch or farewell animation shrinks the holder. 建议
+                if (foe.fled || !fv.holder.gameObject.activeSelf || fv.holder.localScale.x < .99f)
                 {
                     arena.HideCalmRing(fv); arena.CircleHint(fv, false);
                     continue;
@@ -577,7 +645,8 @@ namespace Lingmu.UI
                 {
                     if (g.team[i].r <= 0) continue;
                     GaleArena.Rest(teamViews[i]);
-                    GaleArena.Face(teamViews[i], i == g.b.me.active && phase == "aim" && dragging && aimOk ? aimDir : lookTarget - g.team[i].p);
+                    // 12-12 (QR, review round 9): Scripted preview and finger drag must lean in the same direction. 建议
+                    GaleArena.Face(teamViews[i], i == g.b.me.active && phase == "aim" && aimOk ? aimDir : lookTarget - g.team[i].p);
                 }
             }
         }
@@ -665,7 +734,8 @@ namespace Lingmu.UI
                 previewTurn == g.turn && previewWind.x == wind.x && previewWind.y == wind.y) return;
             aimDir = dir; aimPower = power; aimOk = true; previewWind = wind; previewTurn = g.turn;
             var shot = Gale.Preview(g, aimDir, power);
-            arena.ShowAim(g, shot, teamViews, foeViews, arena.W(g.me.p - aimDir * (.55f + power * 1.25f)));
+            // 12-12 (QR, review round 9): Feed the preview value to the crouch and guide without changing the predicted shot. 建议
+            arena.ShowAim(g, shot, teamViews, foeViews, arena.W(g.me.p - aimDir * (.55f + power * 1.25f)), power);
         }
 
         public void Fire(GV dir, float power)
@@ -684,59 +754,61 @@ namespace Lingmu.UI
             for (int i = 0; i < foeViews.Count; i++) foeViews[i].revealedCalm = g.foes[i].calm;
         }
 
+        // 12-12 (QR, review round 9): Recycle the two light slots by rule identity, even when a pickup and a new bank share a shot. 建议
         void ClearOrbViews()
         {
-            foreach (var v in orbViews.Values) if (v) Destroy(v.gameObject);
-            orbViews.Clear();
+            for (int i = 0; i < lights.Length; i++) { lights[i] = null; orbViews[i] = null; }
+            orbCount = 0;
         }
 
-        // 12-04 (WP-2C): the rules already know the ending; reveal new light only after replay.
+        // 12-12 (QR, review round 9): New lights become visible only after replay, as before. 建议
         void SyncOrbs()
         {
-            foreach (var orb in orbViews.Keys.ToArray()) if (!g.orbs.Contains(orb)) RemoveOrb(orb);
+            foreach (var orb in lights) if (orb != null && !g.orbs.Contains(orb)) RemoveOrb(orb);
             foreach (var orb in g.orbs)
             {
-                if (orbViews.ContainsKey(orb)) continue;
-                var at = arena.W(orb.p, .55f);
-                var v = PropFx.Piece(arena.transform, "orb", arena.transform.InverseTransformPoint(at),
-                    Vector3.one * .3f, new Color(1, .93f, .62f), PrimitiveType.Sphere).transform;
-                orbViews.Add(orb, v);
-                PropFx.Bits(at, "star", PropFx.Gold, PropFx.Cream, 5, .7f, .1f, .08f, .6f);
-                StartCoroutine(FloatOrb(v));
+                if (Array.IndexOf(lights, orb) >= 0) continue;
+                int i = Array.IndexOf(lights, null);
+                if (i < 0) break;
+                lights[i] = orb; orbCount++;
+                lightBorn[i] = arena.fx.Clock; lightStar[i] = 1;
+                var v = orbViews[i];
+                v.position = arena.W(orb.p, .55f); v.localScale = Vector3.zero; v.gameObject.SetActive(true);
+                arena.fx.Scatter(Brush.Star, v.position, 5, .21f, .82f, PropFx.Cream);
             }
         }
 
-        IEnumerator FloatOrb(Transform v)
+        // 12-12 (QR, review round 9): Animate active orbs together on the visual clock. A frozen frame cannot emit another twinkle. 建议
+        void FloatOrbs()
         {
-            var rest = v.localPosition; var size = v.localScale; float star = 1;
-            for (float t = 0; v; t += Time.deltaTime)
+            for (int i = 0; i < lights.Length; i++)
             {
-                v.localScale = size * Mathf.Clamp01(t / .25f);
-                v.localPosition = rest + Vector3.up * (.06f * Mathf.Sin(t * Mathf.PI * 4));
-                if (t >= star)
-                {
-                    PropFx.Bits(v.position, "star", PropFx.Gold, PropFx.Cream, 2, .4f, .08f, .06f, .5f);
-                    star = t + 1;
-                }
-                yield return null;
+                if (lights[i] == null) continue;
+                float t = arena.fx.Clock - lightBorn[i];
+                var v = orbViews[i];
+                v.localScale = Vector3.one * (.3f * Mathf.Clamp01(t / .25f));
+                v.position = arena.W(lights[i].p, .55f + .06f * Mathf.Sin(t * Mathf.PI * 4));
+                if (t < lightStar[i]) continue;
+                arena.fx.Scatter(Brush.Star, v.position, 2, .19f, .64f, PropFx.Cream);
+                lightStar[i] = t + 1;
             }
         }
 
+        // 12-12 (QR, review round 9): Retain the visible pickup position before parking the sphere. 建议
         Vector3 RemoveOrb(GaleOrb orb)
         {
-            var at = arena.W(orb.p, .55f);
-            if (orbViews.TryGetValue(orb, out var v))
-            {
-                orbViews.Remove(orb);
-                if (v) { at = v.position; Destroy(v.gameObject); }
-            }
-            return at;
+            int i = Array.IndexOf(lights, orb);
+            if (i < 0) return arena.W(orb.p, .55f);
+            lights[i] = null; orbCount--;
+            var v = orbViews[i]; v.gameObject.SetActive(false);
+            return v.position;
         }
 
         void BurstOrb(GaleOrbTake take, GaleArena.PetView pet)
         {
             var at = RemoveOrb(take.orb); usedOrb = true;
-            PropFx.Bits(at, "star", PropFx.Gold, PropFx.Cream, 14, 1.2f, .2f, .1f, .8f, .12f);
+            // 12-12 (QR, review round 9): A short gold star spray follows precisely the pickup event. 建议
+            arena.fx.Scatter(Brush.Star, at, 10, .29f, 1.75f, PropFx.Cream);
             GameAudio.Pickup();
             // 12-12 (QQ, Antigravity round 8 #8): 拾取恢复量从拾取者头顶外侧升起。
             if (take.heal > 0) ShowPetText(pet, .3f, $"活力 +{take.heal}", Grass, 3.4f);
@@ -750,36 +822,62 @@ namespace Lingmu.UI
             {
                 var launch = shot.path[Mathf.Min(3, shot.path.Count - 1)] - shot.path[0];
                 arena.LaunchFx(meView, launch);
-                GaleArena.Bump(meView, arena.Dir(launch), .30f);   // 12-06 (QB-3): crouches into the kick, then springs out
+                // 12-12 (QR, review round 9): Spring out of the crouch instead of squashing again on release. 建议
+                GaleArena.Bump(meView, arena.Dir(launch), -.13f);
             }
             yield return Replay(shot, meView, foeViews, true);
             SyncOrbs();
-            while (flyingHearts.Exists(heart => heart.gameObject.activeSelf)) yield return null;
+            // 12-12 (QR, review round 9): Preserve the wait for the final HUD flight. 建议
+            while (HeartsFlying()) yield return null;
             FocusFirstActive();
             Refresh();
             if (g.Boss && shot.hits.Any(h => h.blocked || (h.kind == "fogbreak" && arena.FogCount == 0)))
                 yield return new WaitForSecondsRealtime(1.6f);
-            else if (!g.Boss && !sawOrb && orbViews.Count > 0)
+            // 12-12 (QR, review round 9): Use only visible lights to decide when to show the existing first-bank hint. 建议
+            else if (!g.Boss && !sawOrb && orbCount > 0)
             {
                 sawOrb = true; Say("撞石头留下了光点：穿过它，下一下更安心，还能回点活力");
                 yield return new WaitForSeconds(1.6f);   // 12-04 (WP-2C): keep the first hint readable even at 2×.
             }
             if (g.b.over != null) { End(); yield break; }
-            if (Gale.AllCalm(g)) { BeginCircle(); yield break; }
+            // 12-12 (QR, review round 9): The last friend gets its own beat when the party stops. Long replays and first-bank hints cannot spend it early. 建议
+            if (Gale.AllCalm(g))
+            {
+                BeginCircle();
+                var last = shot.hits.FindLast(h => h.calmed);
+                if (last != null)
+                {
+                    var pet = foeViews[last.index];
+                    arena.fx.Celebrate(pet, last.by < 0 ? meView : teamViews[last.by]);
+                    ShowPetText(pet, .2f, FriendTitle, Yellow, 4.3f);
+                }
+                yield break;
+            }
             yield return WildTurn();
         }
 
         IEnumerator Replay(GaleShot shot, GaleArena.PetView mover, List<GaleArena.PetView> others, bool mine)
         {
             float t = 0, hold = 0, nextStar = 0; int next = 0, nextTake = 0; int n = shot.path.Count;
-            arena.Trail(mover, true, mine ? new Color(.86f, 1, .95f) : new Color(1, .86f, .72f));   // 12-06 (GaleFx)
+            // 12-12 (QR, review round 9): A charging wild pet kicks up its own wind and carries its own element. 建议
+            if (!mine && n > 1) arena.LaunchFx(mover, shot.path[1] - shot.path[0]);
+            arena.Trail(mover, true, Color.white);
             // 12-04 (WP-2C): one fast frame can cross both a pickup and the bump it helps.
-            var takes = mine && shot.orbsTaken.Count > 0 ? shot.orbsTaken.OrderBy(o => o.t).ToArray() : Array.Empty<GaleOrbTake>();
+            // 12-12 (QR, review round 9): Stable chronological order for the two possible takes, without changing the rule-owned list. 建议
+            int takeCount = mine ? shot.orbsTaken.Count : 0;
+            for (int index = 0; index < takeCount; index++)
+            {
+                var take = shot.orbsTaken[index]; int insert = index;
+                while (insert > 0 && ordered[insert - 1].t > take.t)
+                { ordered[insert] = ordered[insert - 1]; insert--; }
+                ordered[insert] = take;
+            }
             void TakesThrough(float until)
             {
-                while (nextTake < takes.Length && takes[nextTake].t <= until)
+                // 12-12 (QR, review round 9): Consume from the sorted scratch in the original contact loop. 建议
+                while (nextTake < takeCount && ordered[nextTake].t <= until)
                 {
-                    var take = takes[nextTake++]; BurstOrb(take, take.by < 0 ? mover : teamViews[take.by]);
+                    var take = ordered[nextTake++]; BurstOrb(take, take.by < 0 ? mover : teamViews[take.by]);
                 }
             }
             while (true)
@@ -813,16 +911,20 @@ namespace Lingmu.UI
                 TakesThrough(t);
                 // 12-12 (QR, review round 9): Resolve this replay sample and any new flash before a capture can see the moved holders.
                 arena.PlacePets(cam);
-                if (i >= n - 1 && next == shot.hits.Count && nextTake == takes.Length) break;
+                // 12-12 (QR, review round 9): Preserve the replay exit condition even for a pickup on the last sample. 建议
+                if (i >= n - 1 && next == shot.hits.Count && nextTake == takeCount) break;
                 yield return null;
             }
             arena.Trail(mover, false, Color.white);
             GaleArena.Rest(mover); foreach (var o in others) if (o != null && o.holder.gameObject.activeSelf) GaleArena.Rest(o);
-            if (mine) foreach (var v in teamViews) if (v != null && v != mover && v.holder.gameObject.activeSelf) GaleArena.Rest(v);
+            // 12-12 (QR, review round 9): End relay wakes with the original shot. Existing sections still taper away. 建议
+            if (mine) foreach (var v in teamViews) if (v != null && v != mover && v.holder.gameObject.activeSelf)
+            { arena.Trail(v, false, Color.white); GaleArena.Rest(v); }
             if (!shot.hits.Exists(h => h.kind is "body" or "mate" or "fog" or "fogbreak") && shot.orbsTaken.Count == 0)
             {
-                PropFx.Bits(arena.W(shot.end, .11f), "leaf", PropFx.Green, new Color(.8f, .77f, .48f), 3, .54f, .18f, .12f, .46f);
-                GaleFx.Ring(arena.W(shot.end, .05f), new Color(1, 1, 1, .42f), .12f, .62f, .32f);   // 12-06: it skids to a stop
+                // 12-12 (QR, review round 9): End an uneventful slide with a light skid. 建议
+                arena.fx.Scatter(Brush.Leaf, arena.W(shot.end, .11f), 3, .25f, .83f, Color.white);
+                arena.fx.Ring(arena.W(shot.end), new Color(1, 1, 1, .54f), 1.56f, .32f);
             }
         }
 
@@ -838,9 +940,11 @@ namespace Lingmu.UI
             {
                 arena.BreakFog(h.fog);
                 var puff = arena.W(h.fog.p, .55f);
-                GaleFx.Ring(arena.W(h.fog.p, .06f), new Color(1, .95f, .75f, .8f), .3f, 1.6f, .5f); GaleFx.Shake(.06f, .2f);   // 建议
-                PropFx.Bits(puff, "star", Color.white, PropFx.Gold, 7, .95f, .05f, .14f, .65f);
-                FloatText.Show(puff + Vector3.up * .4f, "雾散了！", Yellow, 4f); GameAudio.Play("sparkle", .55f);
+                // 12-12 (QR, review round 9): The last lit contact clears the actual wreath, with a contrasting gold wash. 建议
+                arena.fx.Ring(puff, new Color(1, .95f, .75f, .88f), 3.7f, .55f);
+                arena.fx.Shake(.06f, .2f);
+                arena.fx.Scatter(Brush.Star, puff, 9, .38f, 1.85f, Color.white);
+                ShowPop(null, puff + Vector3.up * .4f, "雾散了！", Yellow, 4f); GameAudio.Play("sparkle", .55f);
                 if (arena.FogCount == 0) { arena.SetWind(g.field.wind); Say("雾散了，风在帮你"); }
                 Refresh(); return .04f;
             }
@@ -848,7 +952,8 @@ namespace Lingmu.UI
             {
                 usedBank = true;
                 GaleArena.Bump(hitter, along, .08f);
-                PropFx.Bits(arena.W(h.at, .35f), "mist", Color.white, PropFx.Cream, 3, .45f, 0, .22f, .45f);
+                // 12-12 (QR, review round 9): An unlit bounce leaves cool wisps, without a friendship cue. 建议
+                arena.fx.Scatter(Brush.Mist, arena.W(h.at, .55f), 5, .62f, 1.26f, Color.white);
                 GameAudio.Play("hit_weak", .4f); return 0;
             }
             if (h.kind == "mate")
@@ -859,11 +964,12 @@ namespace Lingmu.UI
                 // 12-12 (QR, review round 9): Anchor the relay flash between the two participating models.
                 arena.WindHit(hitter, mate);
                 var at = mate.Head + Vector3.up * .2f;
-                var link = ShowPetText(mate, .2f, "连携！", new Color(.79f, 1, .91f), 3.8f);
-                link.GetComponent<TextMeshPro>().outlineColor = new Color32(36, 69, 65, 255);
+                // 12-12 (QR, review round 9): The new runner inherits the motion but keeps its own elemental wake. 建议
+                if (!mate.tail.live) arena.Trail(mate, true, Color.white);
+                ShowPetText(mate, .2f, "连携！", new Color(.79f, 1, .91f), 3.8f);
                 GameAudio.Play("happy", .45f);
-                PropFx.Bits(at, "star", PropFx.Gold, PropFx.Cream, 4, .65f, .1f, .08f, .6f);
-                GaleFx.Ring(mate.holder.position + Vector3.up * .05f, new Color(.72f, 1, .88f, .75f), .15f, .9f, .36f);   // 12-06
+                arena.fx.Scatter(Brush.Star, at, 7, .31f, 1.42f, Color.white);
+                arena.fx.Ring(mate.jelly.position, new Color(.72f, 1, .88f, .85f), 2.5f, .45f);
                 return 0;
             }
             if (h.kind != "body")
@@ -874,12 +980,10 @@ namespace Lingmu.UI
                 if (h.kind is "rock" or "rim")
                 {
                     float k = hard;
-                    GaleArena.Bump(hitter, along, .10f + .22f * k, .04f + .10f * k);
-                    if (h.speed >= 4f) GaleArena.Twirl(hitter);                       // 建议: a hard bank spins it round
-                    if (h.kind == "rock") arena.KnockRock(h.index, .03f + .05f * k);
-                    GaleFx.Ring(arena.W(h.at, .05f), new Color(1, 1, 1, .6f), .08f, .42f + .32f * k, .28f);   // 建议
-                    GaleFx.Sparks(arena.W(h.at, .25f), arena.Dir(h.normal), PropFx.Cream, Color.white, 3 + (int)(5 * k), 1.3f + 1.7f * k);
-                    GaleFx.Shake(.015f + .03f * k, .12f);
+                    // 12-12 (QR, review round 9): Strengthen the visual boing and react at the recorded rock or rim. 建议
+                    GaleArena.Bump(hitter, along, .15f + .24f * k, .06f + .13f * k);
+                    if (h.speed >= 4f) GaleArena.Twirl(hitter);
+                    arena.Bank(h, k);
                     GameAudio.Play("hit_weak", .22f + .2f * k);
                     return .025f * k;
                 }
@@ -887,8 +991,14 @@ namespace Lingmu.UI
             }
             var other = others[h.index];
             GaleArena.Bump(hitter, along, .16f + .16f * hard);
-            GaleArena.Bump(other, along, .18f + .16f * hard, .05f + .08f * hard);
-            if (h.blocked) { if (other.boss) arena.Soothe(other, Speed); Say("浓雾挡住了，先驱散它"); GameAudio.Play("hit_weak", .5f); return .04f; }
+            // 12-12 (QR, review round 9): A shielded bump rolls off in violet mist, never a false gain or a new turn. 建议
+            GaleArena.Bump(other, along, .20f + .18f * hard, .09f + .14f * hard);
+            if (h.blocked)
+            {
+                if (other.boss) arena.Soothe(other, Speed);
+                arena.fx.Scatter(Brush.Mist, arena.W(h.at, .72f), 6, .72f, 1.64f, new Color(.8f, .72f, .95f));
+                Say("浓雾挡住了，先驱散它"); GameAudio.Play("hit_weak", .5f); return .04f;
+            }
             // 12-12 (QR, review round 9): The partner may land this hit instead of the launching pet.
             arena.WindHit(hitter, other);
             if (mine)
@@ -901,18 +1011,16 @@ namespace Lingmu.UI
                     int gained = Mathf.Min(h.calm, Gale.CalmMax - other.revealedCalm);
                     other.revealedCalm += gained;
                     arena.Soothe(other, Speed);
-                    if (h.calmed) { GaleArena.Bump(other, Vector3.zero, -.12f, .32f); GaleArena.Twirl(other); }   // a happy hop and spin
+                    // 12-12 (QR, review round 9): Fire only on contact, including relay hits. Full calm reuses the number's space for the friend message. 建议
                     SendHeart(top, other.revealedCalm);
-                    // 12-06 (GaleFx): the gentle bump lands with a warm ring and sparks; a calming one hits harder
-                    GaleFx.Ring(arena.W(h.at, .05f), new Color(1, .86f, .55f, .8f), .15f, h.calmed ? 1.5f : 1.0f, h.calmed ? .5f : .38f);
-                    GaleFx.Sparks(arena.W(h.at, .3f), arena.Dir(h.normal), PropFx.Gold, new Color(1, .8f, .86f), h.calmed ? 10 : 6, 2.2f);
-                    GaleFx.Shake(h.calmed ? .09f : .05f, h.calmed ? .24f : .16f);   // 建议
-                    PropFx.Bits(top, "heart", new Color(1, .51f, .64f), new Color(1, .82f, .84f), 3, .65f, -.04f, .22f, .85f, .16f);
-                    PropFx.Bits(top, "star", PropFx.Gold, PropFx.Cream, h.calmed ? 6 : 3, .83f, -.04f, .15f, .72f, .18f);
-                    // 12-12 (QQ, Antigravity round 8 #8): 安心数字向屏幕外侧上浮，给脸留空。
-                    ShowPetText(other, .1f, $"安心 +{gained}", new Color(1, .68f, .74f), 3.2f);
+                    arena.fx.Bonk(hitter, other, true, hard);
+                    // 12-12 (QR, review round 9): Celebrate intermediate friends at contact. Only the last revealed one waits for the circle, keeping its immediate gain. 建议
+                    bool celebrateHere = h.calmed && others.Exists(p => p.holder.gameObject.activeSelf && p.revealedCalm < Gale.CalmMax);
+                    if (celebrateHere) arena.fx.Celebrate(other, hitter);
+                    ShowPetText(other, .1f, $"安心 +{gained}", new Color(1, .74f, .79f), 3.65f, celebrateHere);
                     // Keep the animal's face clear; optional arithmetic fits on the existing hint strip.
-                    var notes = new List<string>();
+                    // 12-12 (QR, review round 9): Reuse the multiplier list across all contacts. 建议
+                    notes.Clear();
                     if (h.combo) { notes.Add($"连携 ×{Gale.ComboBonus:0.00}"); usedCombo = true; }
                     if (h.rail) notes.Add($"风轨 ×{Gale.RailBonus:0.0}");
                     if (h.eff != 1) notes.Add($"{(h.eff > 1 ? "克制" : "微弱")} ×{h.eff:0.00}");
@@ -927,18 +1035,16 @@ namespace Lingmu.UI
                     Refresh();
                     return h.calmed ? .1f : .07f;   // 建议: a calming hit holds a beat longer
                 }
-                if (other.reaction == null) GaleArena.Act(other, "happy");
-                GaleFx.Ring(arena.W(h.at, .05f), new Color(1, 1, 1, .5f), .1f, .6f, .3f);
+                // 12-12 (QR, review round 9): A settled friend still acknowledges a tap but never shows a second reward. 建议
+                if (other.reaction <= 0) GaleArena.Act(other, "happy");
+                arena.fx.Ring(arena.W(h.at), new Color(1, 1, 1, .56f), 1.46f, .34f);
                 return 0;
             }
             // a wild pet's charge reached my pet
             GaleArena.Act(other, "hit"); GameAudio.Play("hit");
             GaleArena.Dizzy(other, h.bondSaved ? 1.6f : .6f + .7f * hard);   // 建议: seconds of woozy sway
-            // 12-12 (QQ, Antigravity round 8 #8): 受击星星和飘字落在同一只可见宠物上。
-            PropFx.Bits(other.Head + Vector3.up * .12f, "star", PropFx.Gold, PropFx.Cream, 4, .45f, -.02f, .11f, .9f, .22f);
-            GaleFx.Ring(arena.W(h.at, .05f), new Color(1, .64f, .52f, .7f), .15f, 1.1f, .4f);   // 12-06 (GaleFx)
-            GaleFx.Sparks(arena.W(h.at, .3f), arena.Dir(h.normal), new Color(1, .7f, .55f), Color.white, 7, 2f);
-            GaleFx.Shake(.08f, .22f);
+            // 12-12 (QR, review round 9): A wild charge uses the same soft impact in the attacker's palette, without hearts. 建议
+            arena.fx.Bonk(hitter, other, false, hard);
             // 12-12 (QQ, Antigravity round 8 #8): 挡下冲撞和损失活力的提示都避开脸。
             if (h.bondSaved) ShowPetText(other, .25f, "羁绊撑住了！", Yellow, 3.6f);
             else if (h.vigor > 0) ShowPetText(other, .2f, $"活力 -{h.vigor}", new Color(1, .62f, .5f), 3.2f);
@@ -946,88 +1052,146 @@ namespace Lingmu.UI
             return .06f;
         }
 
-        // 12-12 (QQ, Antigravity round 8 #8): 在原起点上再抬高身高的 35%，向屏幕外侧让出身高的 18% 建议
-        FloatText ShowPetText(GaleArena.PetView pet, float headroom, string words, Color color, float size)
+        // 12-12 (QR, review round 9): All feedback shares the existing HUD layer. Use screen sizes so distant pets get the same legibility. 建议
+        sealed class Pop
         {
-            var head = pet.Head;
-            var outward = cam ? cam.transform.right : arena.transform.right;
-            float screenX = cam ? cam.WorldToViewportPoint(head).x : .5f;
-            if (screenX < .5f || (screenX == .5f && !pet.foe)) outward = -outward;
-            float clearance = headroom + pet.height * .35f;
-            var start = head + Vector3.up * clearance + outward * (pet.height * .18f);
-            var label = FloatText.Show(start, words, color, size);
-            label.transform.SetParent(arena.transform, true);
-            // 12-12 (QQ review): the drift runs inside FloatText's own Update (its Adjust hook), not in a LateUpdate after it:
-            // FloatText resets its position every Update, and anything rendered between the two (test captures) missed the drift
-            var drift = new PetTextDrift { pet = pet, eye = cam, clearance = clearance, outward = outward, startY = label.transform.position.y };
-            label.Adjust = drift.Apply;
-            label.transform.position = drift.Apply(label.transform.position);
-            return label;
+            public TextMeshProUGUI label;
+            public GaleArena.PetView pet;
+            public Vector2 start;
+            public float born, side, top;
+            // 12-12 (QR, review round 9): Distinguish a gain awaiting its title from the title that is already bouncing. 建议
+            public bool friend, cheering;
         }
 
-        // 12-12 (QQ, Antigravity round 8 #8): 在原飘字上升后叠加向外漂移 建议
-        sealed class PetTextDrift
+        sealed class Flight
         {
-            internal GaleArena.PetView pet;
-            internal Camera eye;
-            internal Vector3 outward;
-            internal float startY, clearance;
-            float highestY = float.NegativeInfinity;
-            const float TopLimit = .78f;   // the label's pivot, so its glyphs (~.05 above it) stay under the top HUD row 建议
+            public Image icon;
+            public Vector2 from, to;
+            public int target;
+            public float progress;
+        }
 
-            internal Vector3 Apply(Vector3 at)
+        // 12-12 (QR, review round 9): Convert through the actual canvas, including the camera-backed test canvas. 建议
+        Vector2 HudPoint(Vector3 at)
+        {
+            var canvas = calmText.canvas.rootCanvas;
+            var uiCam = canvas.renderMode == RenderMode.ScreenSpaceOverlay ? null : canvas.worldCamera;
+            RectTransformUtility.ScreenPointToLocalPointInRectangle(feedbackLayer, cam.WorldToScreenPoint(at), uiCam, out var local);
+            return local;
+        }
+
+        // 12-12 (QR, review round 9): Project above the head at the contact frame, then drift outward rather than following the retreat. 建议
+        void ShowPetText(GaleArena.PetView pet, float headroom, string words, Color color, float size, bool friend = false, float delay = 0)
+            => ShowPop(pet, pet.Head + Vector3.up * headroom, words, color, size, friend, delay);
+
+        // 12-12 (QR, review round 9): Use the same title for a final landing, a snack and an earlier friend in a group. 建议
+        const string FriendTitle = "交到朋友啦！";
+
+        // 12-12 (QR, review round 9): Give simultaneous gains separate lanes and recycle the oldest optional label under exceptional load. 建议
+        void ShowPop(GaleArena.PetView pet, Vector3 at, string words, Color color, float size, bool friend = false, float delay = 0)
+        {
+            var p = pops[0]; var start = HudPoint(at);
+            foreach (var other in pops)
             {
-                float rise = Mathf.Max(0, at.y - startY);
-                at += outward * rise;
-                // 12-12 (QQ, Antigravity round 8 #8): 宠物跃起或向远处滑时只补屏幕高度，文字仍朝原外侧漂。
-                if (eye)
-                {
-                    var screen = eye.WorldToViewportPoint(at);
-                    highestY = Mathf.Max(highestY, screen.y);
-                    if (pet.jelly && pet.holder.gameObject.activeInHierarchy)
-                        highestY = Mathf.Max(highestY, eye.WorldToViewportPoint(pet.Head + Vector3.up * clearance).y);
-                    if (screen.y < highestY) { screen.y = highestY; at = eye.ViewportToWorldPoint(screen); }
-                    // 12-12 (QQ review): a pet near the top of the frame pushed its text under the wind / tailwind capsules. Above
-                    // TopLimit the text stops rising and slides outward instead, so it clears both the face and the HUD 建议
-                    if (screen.y > TopLimit)
-                    {
-                        float side = Vector3.Dot(outward, eye.transform.right) >= 0 ? 1 : -1;
-                        screen.x += side * (screen.y - TopLimit); screen.y = TopLimit;
-                        at = eye.ViewportToWorldPoint(screen);
-                    }
-                }
-                return at;
+                if (!other.label.gameObject.activeSelf) { p = other; break; }
+                if (other.born < p.born) p = other;
             }
+            // 12-12 (QR, review round 9): At double speed the gain may still be on screen. Reuse its slot and re-anchor at the settled friend. 建议
+            if (words == FriendTitle)
+                foreach (var other in pops)
+                    if (other.pet == pet && other.label.gameObject.activeSelf) { p = other; break; }
+            p.cheering = words == FriendTitle;
+            p.pet = pet; p.side = start.x < 0 ? -1 : 1;
+            p.start = start + (p.cheering ? Vector2.up * 66 : new Vector2(p.side * 54, 43));
+            foreach (var other in pops)
+                if (other != p && other.label.gameObject.activeSelf && (other.start - p.start).sqrMagnitude < 145 * 145)
+                    p.start.x += p.side * 135;
+            p.top = p.start.y; p.born = arena.fx.Clock + delay; p.friend = friend;
+            p.label.text = words; p.label.color = color; p.label.fontSize = size * 10;
+            p.label.gameObject.SetActive(true);
+            FloatPop(p);
         }
 
+        // 12-12 (QR, review round 9): Ease up to 135%, settle, drift and fade. Clamp below the top controls and slide clear of faces at the cap. 建议
+        void FloatPop(Pop p)
+        {
+            float age = arena.fx.Clock - p.born;
+            if (age < 0) { p.label.alpha = 0; return; }
+            if (p.friend && age >= .61f)
+            {
+                // 12-12 (QR, review round 9): Give the title its own bounce after the number, also on quick calm and feeding. 建议
+                p.label.text = FriendTitle; p.label.color = Yellow; p.label.fontSize = 43;
+                p.born = arena.fx.Clock; p.friend = false; p.cheering = true; age = 0;
+            }
+            if (age >= 1.25f) { p.label.gameObject.SetActive(false); p.pet = null; return; }
+            float rise = 1 - Mathf.Pow(1 - age / 1.25f, 2);
+            float scale = age < .08f ? Mathf.Lerp(.86f, 1.35f, age / .08f) : Mathf.SmoothStep(1.35f, 1, (age - .08f) / .16f);
+            // 12-12 (QR, review round 9): Overshoot, dip and settle above this pet. Other feedback keeps its current scale and outward drift. 建议
+            if (p.cheering)
+            {
+                float sincePeak = age - .12f;
+                scale = sincePeak < 0 ? Mathf.SmoothStep(.68f, 1.34f, age / .12f)
+                    : 1 + .34f * Mathf.Exp(-7.2f * sincePeak) * Mathf.Cos(25 * sincePeak);
+            }
+            var box = feedbackLayer.rect;
+            var pos = p.start + new Vector2(p.cheering ? 0 : p.side * 70, 82) * rise;
+            if (p.pet != null && p.pet.jelly && p.pet.holder.gameObject.activeSelf)
+                p.top = Mathf.Max(p.top, HudPoint(p.pet.Head).y + 45);
+            pos.y = Mathf.Max(pos.y, p.top);
+            float cap = box.yMax - 203;
+            // 12-12 (QR, review round 9): Ease into the side lane instead of jumping sideways on the first frame at the HUD cap. 建议
+            pos.x += p.side * (Mathf.SmoothStep(0, 108, (pos.y - cap + 88) / 88) + Mathf.Max(0, pos.y - cap));
+            pos.y = Mathf.Min(pos.y, cap);
+            pos.x = Mathf.Clamp(pos.x, box.xMin + 185, box.xMax - 185);
+            p.label.rectTransform.anchoredPosition = pos;
+            p.label.rectTransform.localScale = Vector3.one * scale;
+            p.label.alpha = Mathf.Clamp01((1.25f - age) / .36f);
+        }
+
+        // 12-12 (QR, review round 9): Flight remains 0.68 replay seconds. Start the first pooled heart at full size for the capture test. 建议
         void SendHeart(Vector3 at, int calm)
         {
-            var canvas = feedbackLayer.GetComponentInParent<Canvas>().rootCanvas;
-            var uiCam = canvas.renderMode == RenderMode.ScreenSpaceOverlay ? null : canvas.worldCamera;
-            if (!RectTransformUtility.ScreenPointToLocalPointInRectangle(feedbackLayer, cam.WorldToScreenPoint(at), uiCam, out var from)) return;
-            var heart = flyingHearts.Find(h => !h.gameObject.activeSelf);
-            if (!heart)
+            var selected = flights[0];
+            foreach (var f in flights)
             {
-                heart = KitImage(feedbackLayer, "heart", 34); heart.name = "calm heart";
-                heart.raycastTarget = false; heart.Middle(0, 0, 34, 34); flyingHearts.Add(heart);
+                if (!f.icon.gameObject.activeSelf) { selected = f; break; }
+                if (f.progress > selected.progress) selected = f;
             }
             var bar = calmBar.root;
-            Vector2 end = feedbackLayer.InverseTransformPoint(bar.TransformPoint(new Vector3(
+            selected.from = HudPoint(at);
+            selected.to = feedbackLayer.InverseTransformPoint(bar.TransformPoint(new Vector3(
                 Mathf.Lerp(bar.rect.xMin, bar.rect.xMax, calm / (float)Gale.CalmMax), bar.rect.center.y)));
-            heart.gameObject.SetActive(true); StartCoroutine(FlyHeart(heart, from, end, targetIdx));
+            selected.progress = 0; selected.target = targetIdx;
+            selected.icon.rectTransform.anchoredPosition = selected.from;
+            selected.icon.rectTransform.localScale = Vector3.one;
+            selected.icon.gameObject.SetActive(true);
         }
 
-        IEnumerator FlyHeart(Image heart, Vector2 from, Vector2 to, int foeIndex)
+        // 12-12 (QR, review round 9): Wait on the existing visual cue without allocating another enumerator per hit. 建议
+        bool HeartsFlying()
         {
-            for (float t = 0; t < 1; t += Time.deltaTime * Speed / .68f)
+            foreach (var f in flights) if (f.icon.gameObject.activeSelf) return true;
+            return false;
+        }
+
+        // 12-12 (QR, review round 9): Heart motion stays on its original replay clock while the impact artwork pauses. 建议
+        void Feedback()
+        {
+            foreach (var p in pops) if (p.label.gameObject.activeSelf) FloatPop(p);
+            foreach (var f in flights)
             {
-                float k = Mathf.SmoothStep(0, 1, t);
-                heart.rectTransform.anchoredPosition = Vector2.Lerp(from, to, k) + Vector2.up * (Mathf.Sin(Mathf.PI * k) * 65);
-                heart.rectTransform.localScale = Vector3.one * Mathf.Lerp(1, .58f, k);
-                yield return null;
+                if (!f.icon.gameObject.activeSelf) continue;
+                f.progress += Time.deltaTime * Speed / .68f;
+                if (f.progress >= 1)
+                {
+                    f.icon.gameObject.SetActive(false);
+                    if (phase == "aim" && targetIdx == f.target && g.foes[f.target].Calm) { FocusFirstActive(); Refresh(); }
+                    continue;
+                }
+                float k = Mathf.SmoothStep(0, 1, f.progress);
+                f.icon.rectTransform.anchoredPosition = Vector2.Lerp(f.from, f.to, k) + Vector2.up * (Mathf.Sin(Mathf.PI * k) * 65);
+                f.icon.rectTransform.localScale = Vector3.one * Mathf.Lerp(1, .58f, k);
             }
-            heart.gameObject.SetActive(false);
-            if (phase == "aim" && targetIdx == foeIndex && g.foes[foeIndex].Calm) { FocusFirstActive(); Refresh(); }
         }
 
         // ---------- the wild pet's turn ----------
@@ -1043,7 +1207,9 @@ namespace Lingmu.UI
                 switch (a.act)
                 {
                     case "sit" when g.Boss:
-                        GaleArena.Act(fv, "attack");
+                        // 12-12 (QR, review round 9): The guardian's recorded sit action plays its authored fog cast. 建议
+                        GaleArena.Act(fv, "attack"); arena.fx.Cast(fv);
+                        arena.PlacePets(cam);
                         yield return new WaitForSecondsRealtime(1.2f);
                         GaleArena.BackToMove(fv);
                         break;
@@ -1057,11 +1223,15 @@ namespace Lingmu.UI
                         break;
                     case "hop":
                         Say($"{a.foe.mon.name}有点害怕，跳开了");
+                        // 12-12 (QR, review round 9): A shy hop lifts a little leaf scatter, without a charge flash. 建议
+                        arena.fx.Scatter(Brush.Leaf, fv.jelly.position, 5, .25f, 1.22f, Color.white);
                         yield return Hop(fv, a.from, a.to);
                         break;
                     case "run":
                         Say($"{a.foe.mon.name}吓跑了……下次悄悄靠近试试");
                         arena.HideCalmRing(fv);
+                        // 12-12 (QR, review round 9): A fleeing pet leaves a fading puff rather than an attack marker. 建议
+                        arena.fx.Scatter(Brush.Puff, fv.jelly.position, 5, .39f, .93f, Color.white);
                         yield return HopOff(fv, a.from, (a.from - arena.F(teamViews[a.target].holder.position)).Norm);
                         break;
                     case "wait":
@@ -1157,10 +1327,14 @@ namespace Lingmu.UI
 
         void CircleInput()
         {
-            if (!g.Boss && Gale.NetFor(g) == null) return;
             var ptr = UnityEngine.InputSystem.Pointer.current; if (ptr == null) return;
             var pos = ptr.position.ReadValue();
-            if (ptr.press.wasPressedThisFrame && !OverButton(pos)) { dragging = true; stroke.Clear(); ClearStroke(); }
+            // 12-12 (QR, review round 9): Check the bag on touch-down. CloseCircle still validates the entire gesture and the selected net. 建议
+            if (ptr.press.wasPressedThisFrame && !OverButton(pos))
+            {
+                if (!g.Boss && Gale.NetFor(g) == null) return;
+                dragging = true; stroke.Clear(); ClearStroke();
+            }
             if (!dragging) return;
             if (stroke.Count == 0 || (stroke[stroke.Count - 1] - new GV(pos.x, pos.y)).Len > Screen.height * .012f) { stroke.Add(new GV(pos.x, pos.y)); StrokeDot(pos); }
             if (ptr.press.wasReleasedThisFrame || !ptr.press.isPressed)
@@ -1214,13 +1388,15 @@ namespace Lingmu.UI
             arena.HideCalmRing(fv);
             foreach (var v in foeViews) arena.CircleHint(v, false);
             ClearStroke();
-            var top = fv.holder.position + Vector3.up * fv.height * .5f;
-            PropFx.Bits(top, "star", PropFx.Gold, PropFx.Cream, 22, 1.2f, .1f, .11f, 1f, .35f);
+            // 12-12 (QR, review round 9): Circle capture can spend a grass net first. Match the art to the item already spent by the rules. 建议
+            bool vine = g.b.used.TryGetValue("item_net_vine", out int used) && used > 0;
+            arena.fx.Catch(fv, .55f / Speed, vine);
             var start = fv.holder.localScale;
             for (float t = 0; t < .55f; t += Time.deltaTime * Speed)
             { fv.holder.localScale = start * (1 - t / .55f); yield return null; }
             fv.holder.gameObject.SetActive(false);
-            PropFx.Bits(top, "heart", new Color(1, .42f, .56f), new Color(1, .76f, .8f), 12, .9f, -.03f, .14f, 1.1f, .2f);
+            // 12-12 (QR, review round 9): Let the last twining leaves fan outward into the existing outro. 建议
+            arena.fx.Dissolve();
             phase = null; End(.8f);
         }
 
@@ -1228,8 +1404,8 @@ namespace Lingmu.UI
         void StrokeDot(Vector2 screen)
         {
             if (!RectTransformUtility.ScreenPointToLocalPointInRectangle(strokeLayer, screen, null, out var local)) return;
-            var dot = strokeDots.FirstOrDefault(d => !d.gameObject.activeSelf);
-            if (!dot) { dot = Panel(strokeLayer, "dot", new Color(1, .93f, .62f, .95f), FlatCircle, false); strokeDots.Add(dot); }
+            // 12-12 (QR, review round 9): Recycle only the oldest visual point, keeping all input samples intact. 建议
+            var dot = strokeDots[(stroke.Count - 1) % strokeDots.Length];
             dot.gameObject.SetActive(true); dot.rectTransform.Place(new Vector2(.5f, .5f), new Vector2(.5f, .5f), local, new Vector2(22, 22));
         }
 

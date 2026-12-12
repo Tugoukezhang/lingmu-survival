@@ -14,8 +14,10 @@ namespace Lingmu.Game
         public string mode = "calm";
         public Vector2 face = Vector2.down;
         ExpeditionArea area;
-        Vector3 home, target, restSite, basePos, baseScale;
-        Quaternion baseRot;
+        // 12-12 (QR, review round 9): Keep visual squash off the encounter root and the model's ground-contact offset.
+        Vector3 home, target, restSite;
+        Transform pose;
+        PetLife life;
         Blink blink; Animator anim;
         ExpeditionRing noticeRing;
         public const float TagRange = 4.5f, RingRange = 8f; // 建议：名牌和地圈的可见距离（米）
@@ -30,7 +32,8 @@ namespace Lingmu.Game
         float modelHeight = .65f;
         float MoveSpeed => (mode == "flee" ? 120 : mode == "charge" ? 95 : 36) / GameSession.PxPerMeter;
         float modeUntil, wanderAt, phase, forageAt, rouseUntil, seekUntil, tilt, curl;
-        float lastYaw, turnLean, spring, springV, wasMoving;   // 12-06 (质感大修): lean into turns, squash on start/stop
+        // 12-12 (QR, review round 9): The shared coat motion handles start and stop, independent of the wild turn.
+        float lastYaw, turnLean;
 
         // 12-12 (QQ, GPT round 8 #1): Cache shader property IDs for initial placement and subsequent coat rebuilds.
         static readonly int FogKeepId = Shader.PropertyToID("_FogKeep");
@@ -98,10 +101,12 @@ namespace Lingmu.Game
             home = target = at; transform.position = at;
             float angle = Random.value * Mathf.PI * 2; face = new Vector2(Mathf.Cos(angle), Mathf.Sin(angle));
             float h = modelHeight = sp is "starbear" or "shark" ? .75f : .65f;
-            model = ModelLibrary.Place("pet_" + sp, transform, at, h, true, 0).transform;
+            // 12-12 (QR, review round 9): Scale about the planted feet. Leave the collider, notice ring and tag on the logical root.
+            pose = PropFx.Child(transform, "pose", Vector3.zero);
+            model = ModelLibrary.Place("pet_" + sp, pose, at, h, true, 0).transform;
+            life = PetLife.Add(model.gameObject, sp, transform);
             // 12-12 (QQ, GPT round 8 #1): Opt in once after placement has built the model and its initial shell slots, never from Update.
             RefreshWildShading();
-            basePos = model.localPosition; baseRot = model.localRotation; baseScale = model.localScale;
             anim = model.GetComponentInChildren<Animator>(); blink = model.GetComponentInChildren<Blink>();
             if (anim && anim.runtimeAnimatorController)
             {
@@ -224,6 +229,8 @@ namespace Lingmu.Game
             var p = g.player.position; var look = StealthTo(p);
             bool paused = g.Clock.Paused;
             bool suspicious = false, moving = false;
+            // 12-12 (QR, review round 9): Measure only this frame's accepted travel, including clipped and axis-only steps.
+            var beforeStep = transform.position;
             if (!paused)
             {
                 if (mode == "calm" && Time.time > cooldown)
@@ -269,25 +276,25 @@ namespace Lingmu.Game
             }
             var fw = new Vector3(face.x, 0, -face.y);
             if (fw.sqrMagnitude > .01f) transform.rotation = Quaternion.Slerp(transform.rotation, Quaternion.LookRotation(fw), 1 - Mathf.Exp(-10 * dt));
-            bool nap = fidget == "sleep";
+            // 12-12 (QR, review round 9): Match stride to displacement. Fidgets and the landing nibble retain their authored rate. 建议
+            bool nap = fidget == "sleep", busy = fidget != null || landingPose;
+            float v = moving ? (transform.position - beforeStep).magnitude / Mathf.Max(.001f, Time.deltaTime) : 0;
+            if (speedParam) PetClips.Travel(anim, species, v, modelHeight, busy);
             phase += dt * (moving ? 9 : nap ? 2.0f : 2.7f);
-            if (speedParam)
-            {
-                var (param, rate) = PetClips.Stride(species, moving ? MoveSpeed : 0, modelHeight);
-                anim.SetFloat("Speed", param, .12f, dt);
-                anim.speed = fidget == null ? rate : 1;   // feet keep pace with the ground; fidget clips play at 1
-            }
             curl = Mathf.Lerp(curl, nap ? 1 : 0, 1 - Mathf.Exp(-5 * dt));
-            tilt = Mathf.Lerp(tilt, suspicious ? 8 + 3 * Mathf.Sin(phase) : curl * 6, 1 - Mathf.Exp(-7 * dt));
             float yawNow = transform.eulerAngles.y, yawRate = Mathf.DeltaAngle(lastYaw, yawNow) / Mathf.Max(dt, 1e-4f); lastYaw = yawNow;
-            turnLean = Mathf.Lerp(turnLean, moving ? Mathf.Clamp(-yawRate * .03f, -8, 8) : 0, 1 - Mathf.Exp(-10 * dt));   // 建议
-            float movingNow = moving ? 1 : 0; springV += (movingNow - wasMoving) * 2.4f; wasMoving = movingNow;
-            float sub = Mathf.Min(dt, .05f) * .5f;
-            for (int s = 0; s < 2; s++) { springV += (-160 * spring - 13 * springV) * sub; spring += springV * sub; }
-            float sq = Mathf.Clamp(spring * .15f, -.045f, .045f);
-            model.localScale = Vector3.Scale(baseScale, new Vector3(1 + sq * .5f, 1 + curl * (-.095f + .021f * Mathf.Sin(phase)) - sq, 1 + sq * .5f));
-            model.localRotation = Quaternion.Euler(curl * 9 + (fidget == "eat" || landingPose ? 4 + 4 * Mathf.Sin(phase * 2) : 0), 0, tilt + turnLean) * baseRot;
-            model.localPosition = basePos + Vector3.up * (anim ? 0 : Mathf.Abs(Mathf.Sin(phase)) * (moving ? .077f : .013f));
+            turnLean = Mathf.Lerp(turnLean, moving ? Mathf.Clamp(-yawRate * .03f, -8, 8) : 0, 1 - Mathf.Exp(-10 * dt));
+
+            // 12-12 (QR, review round 9): Read detection without steering it. Raise ears and follow the player through the body's slower turn. 建议
+            bool alert = !busy && (suspicious || mode == "charge");
+            tilt = Mathf.Lerp(tilt, suspicious ? 4 + 3 * Mathf.Sin(phase) : 0, 1 - Mathf.Exp(-7 * dt));
+            life.Aim(dt, !moving && !busy && mode == "calm", alert ? p - transform.position : Vector3.zero,
+                alert ? 1 : 0, roll: tilt);
+            // 12-12 (QR, review round 9): Preload a small crouch as notice fills. The authored sleep and eat already lower the muzzle. 建议
+            float crouch = suspicious ? .026f * Mathf.InverseLerp(.88f, 1f, meter) : 0;
+            pose.localScale = life.Body(dt, v, curl * .095f, moving && mode != "calm", -crouch);
+            pose.localRotation = Quaternion.Euler(0, 0, turnLean + (life.HasHead ? 0 : tilt));
+            if (!anim) pose.localPosition = Vector3.up * (Mathf.Abs(Mathf.Sin(phase)) * (moving ? .077f : .013f));
             // 12-05 review: "?" from the first hint of suspicion (as before P10), the meter feeds the label's bar.
             StateMark = mode != "calm" ? "!" : nap ? "zzz" : meter > .04f && meter < 1 && look.dist <= Stealth.Radius ? "?" : null;
             Suspicion = meter > .02f && meter < 1 ? meter : 0; Alarmed = meter >= Stealth.Look;

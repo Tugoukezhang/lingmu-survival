@@ -43,7 +43,10 @@ namespace Lingmu.UI
         Bar hpBar, hungerBar;
         GameObject partyDot;
         Button actionBtn;
-        RectTransform joyBase, joyKnob, toastRoot, modal, box;
+        // 12-12 (QR, review round 9): Keep an inset workspace separate from the edge-to-edge dimmer. 建议
+        RectTransform joyBase, joyKnob, toastRoot, modal, modalSafe, box;
+        // 12-12 (QR, review round 9): Space adjacent targets for a 320 dp landscape height. 建议
+        const float MenuPitch = 152;
         Vector2 joyRest, joyOrigin;
         readonly List<(RectTransform r, CanvasGroup g, float until)> toasts = new List<(RectTransform, CanvasGroup, float)>();
         readonly List<RaycastResult> uiHits = new List<RaycastResult>();
@@ -90,7 +93,8 @@ namespace Lingmu.UI
         {
             ReleaseEndingPrint();
             ReleaseWorldLabels();
-            OrbitCamera.Close = false; SetTalkBlur(false);
+            // 12-12 (QR, review round 9): The UI no longer owns a temporary camera blur volume. 建议
+            OrbitCamera.Close = false;
             if (ring) Destroy(ring.gameObject);
             if (miniCam) Destroy(miniCam.gameObject);
             ReleasePhoto(ref miniRt); ReleasePhoto(ref miniPaintRt);
@@ -135,53 +139,61 @@ namespace Lingmu.UI
             var north = Panel(miniRoot, "north", WoodDark, FlatCircle, false).Dock(.5f, 1, .5f, .5f, 0, -3, 27, 27);
             var nl = Label(north, "N", FsMin, Cream, true); nl.enableAutoSizing = true; nl.fontSizeMin = 16; nl.fontSizeMax = 20; nl.rectTransform.Fill();
 
-            var status = Panel(hudRoot, "status", Color.white, DarkGlass, true).TopL(204, 24, 344, 96);
+            // 12-12 (QR, review round 9): Give the clock and paired meters independent baselines and a common icon size. 建议
+            var status = Panel(hudRoot, "status", Color.white, GoalWash, true).TopL(204, 24, 388, 116);
             statusRt = status;
-            status.gameObject.AddComponent<Button>().onClick.AddListener(() => { peekUntil = Time.unscaledTime + 3; UpdateBarLabels(); });
-            phaseIcon = KitImage(status, "sun", 30); phaseIcon.TopL(14, 10, 30, 30);
-            clockText = Label(status, "", 30, WoodDark, true, TextAlignmentOptions.Left); clockText.TopL(50, 2, 96, 46);
-            dayText = Single(Label(status, "", FsMin, Ink, true)); dayText.TopL(146, 2, 114, 46);
-            Panel(status, "rule", Rule, FlatSmall, false).TopL(264, 14, 1.5f, 20);
-            phaseText = Single(Label(status, "", FsMin, Muted, true)); phaseText.TopL(268, 2, 68, 46);
-            Panel(status, "row rule", Rule, FlatSmall, false).TopL(14, 48, 316, 1.5f);
-            KitImage(status, "heart", 26).TopL(14, 57, 26, 26);
-            hpBar = MakeBar(status, "hp", Red); hpBar.root.TopL(44, 60, 118, 20);
-            KitGlyph(status, "food", Icon("item_berry")).TopL(174, 56, 28, 28);
-            hungerBar = MakeBar(status, "hunger", Orange); hungerBar.root.TopL(206, 60, 118, 20);
+            KitClick(status.GetComponent<Image>(), () => { peekUntil = Time.unscaledTime + 3; UpdateBarLabels(); });
+            phaseIcon = KitImage(status, "sun", 34); phaseIcon.TopL(22, 14, 34, 34);
+            clockText = Single(Label(status, "", FsBody, WoodDark, true, TextAlignmentOptions.Left)); clockText.TopL(62, 7, 108, 46);
+            dayText = Single(Label(status, "", FsMin, Ink, true)); dayText.TopL(172, 7, 112, 46);
+            Panel(status, "rule", Rule, FlatSmall, false).TopL(290, 18, 2, 24);
+            phaseText = Single(Label(status, "", FsMin, Muted, true)); phaseText.TopL(296, 7, 72, 46);
+            Panel(status, "row rule", Rule, FlatSmall, false).TopL(24, 56, 340, 2);
+            KitImage(status, "heart", 34).TopL(22, 64, 34, 34);
+            hpBar = MakeBar(status, "hp", Red); hpBar.root.TopL(62, 70, 120, 22);
+            KitGlyph(status, "food", Icon("item_berry")).TopL(202, 64, 34, 34);
+            hungerBar = MakeBar(status, "hunger", Orange); hungerBar.root.TopL(242, 70, 120, 22);
             foreach (var bar in new[] { hpBar, hungerBar })
             {
                 var peek = Panel(bar.root, "reading", Color.white, DarkGlass, false).Dock(.5f, 0, .5f, 1, 0, -6, 128, 38);
                 bar.value.rectTransform.SetParent(peek, false); bar.value.rectTransform.Fill(); bar.value.color = WoodDark;
             }
             // 12-05 (polish): stay under the clock when it slides left indoors, below the bar readings.
-            dreamChip = Chip(status, "好梦", Cream, 238, 38).TopL(0, 130, 238, 38);
+            // 12-12 (QR, review round 9): Clear the meter readings before the dream line. 建议
+            dreamChip = Chip(status, "好梦", Cream, 238, 38).TopL(0, 142, 238, 38);
             dreamText = dreamChip.GetComponentInChildren<TextMeshProUGUI>(); dreamChip.gameObject.SetActive(false);
 
-            goalCard = Panel(hudRoot, "goal", Color.white, GoalWash, true).TopL(28, 197, 506, 64);
-            KitImage(goalCard, "quest_mark", 38).TopL(12, 13, 38, 38);
+            // 12-12 (QR, review round 9): Separate the objective from the clock and give its marker a recognisable pastel anchor. 建议
+            goalCard = Panel(hudRoot, "goal", Color.white, GoalWash, true).TopL(28, 220, 536, 88);
+            Panel(goalCard, "marker wash", Picked, FlatCircle, false).TopL(22, 16, 48, 48);
+            KitImage(goalCard, "quest_mark", 40).TopL(26, 20, 40, 40);
             goalText = Label(goalCard, "", FsSub, WoodDark, true, TextAlignmentOptions.Left);
-            goalText.Pad(58, 2, 14, 2); goalText.lineSpacing = -8; goalText.overflowMode = TextOverflowModes.Ellipsis;
+            goalText.Pad(82, 12, 24, 4); goalText.lineSpacing = -5;
             // a guide line must never end in "…" (11-27 review): shrink a little and wrap to a second line first
             // (TMP's auto-size counts an ellipsis as "fits", so the overflow mode must be Overflow for it to shrink at all)
             goalText.overflowMode = TextOverflowModes.Overflow;
             goalText.textWrappingMode = TextWrappingModes.Normal; goalText.enableAutoSizing = true;
-            goalText.fontSizeMax = FsSub; goalText.fontSizeMin = 22;
+            // 12-12 (QR, review round 9): Allow two readable lines and reserve separate thumb targets across the menu. 建议
+            goalText.fontSizeMax = FsSub * TextScale; goalText.fontSizeMin = FsMin;
 
-            var tray = Rect("menu", hudRoot).TopR(22, 20, 282, 108);
+            var tray = Rect("menu", hudRoot).TopR(10, 12, MenuPitch * 3, MenuPitch);
             MenuCell(tray, "hud_map", "地图", () => Open("map"), 0);
             bagCell = MenuCell(tray, "hud_bag", "背包", () => Open("bag"), 1);
             MenuCell(tray, "hud_more", "更多", () =>
             {
-                moreTray.gameObject.SetActive(!moreTray.gameObject.activeSelf);
-                if (moreTray.gameObject.activeSelf) UiMotion.PopIn(moreTray);
+                // 12-12 (QR, review round 9): Reverse a quick retap cleanly and leave room under the captions for the balance. 建议
+                if (moreTray.gameObject.activeSelf && moreTray.GetComponent<CanvasGroup>().blocksRaycasts)
+                    UiMotion.PopOut(moreTray, moreTray);
+                else { moreTray.gameObject.SetActive(true); UiMotion.PopIn(moreTray); }
             }, 2);
-            var clover = Panel(hudRoot, "clover", Color.white, DarkGlass, false).TopR(28, 134, 168, 46);
-            cloverIcon = Clover(clover, 32).TopL(13, 7, 32, 32);
-            cloverText = Single(Label(clover, "", FsSub, WoodDark, true, TextAlignmentOptions.Right)); cloverText.Pad(50, 0, 18, 0);
-            moreTray = Panel(hudRoot, "more", Cream, FlatSmall).TopR(24, 190, 476, 116);
+            var clover = Panel(hudRoot, "clover", Color.white, DarkGlass, false).TopR(28, 164, 184, 52);
+            cloverIcon = Clover(clover, 36).TopL(14, 8, 36, 36);
+            cloverText = Single(Label(clover, "", FsSub, WoodDark, true, TextAlignmentOptions.Right)); cloverText.Pad(54, 0, 18, 0);
+            moreTray = Panel(hudRoot, "more", Color.white, PanelFrame).TopR(10, 228, MenuPitch * 5, MenuPitch);
             MenuCell(moreTray, "hud_quest", "任务", () => Open("daily"), 0);
             var pets = MenuCell(moreTray, "hud_pets", "伙伴", () => OpenParty("care"), 1);
-            partyDot = Panel(pets, "dot", Red, FlatCircle, false).TopR(8, 3, 18, 18).gameObject;
+            // 12-12 (QR, review round 9): Keep the reminder dot inside the tile. 建议
+            partyDot = Panel(pets, "dot", Red, FlatCircle, false).TopR(22, 14, 20, 20).gameObject;
             MenuCell(moreTray, "hud_craft", "制作", () => Open("craft"), 2);
             MenuCell(moreTray, "hud_dex", "图鉴", () => Open("dex"), 3);
             MenuCell(moreTray, "hud_settings", "设置", () => Open("settings"), 4);
@@ -190,21 +202,26 @@ namespace Lingmu.UI
             joyRest = new Vector2(224, 205);
             joyBaseImg = Panel(hudRoot, "joystick", new Color(1, 1, 1, .62f), JoyDisc, false);
             joyBase = joyBaseImg.Dock(0, 0, .5f, .5f, joyRest.x, joyRest.y, 232, 232);
-            joyKnob = Panel(joyBase, "knob", Color.white, Kit5("circle_cream") ?? FlatCircle, false).Middle(0, 0, 82, 82);
+            // 12-12 (QR, review round 9): Use a thin warm rim on the stick. 建议
+            joyKnob = Panel(joyBase, "knob", Color.white, HudFrost, false).Middle(0, 0, 82, 82);
             joyKnobGroup = joyKnob.gameObject.AddComponent<CanvasGroup>();
             joyKnobGroup.alpha = .55f;
 
-            actionBtn = Button(hudRoot, "互动", Color.white, WoodDark, FsBody, ClickAction, Kit5("circle_cream") ?? FlatCircle);
+            // 12-12 (QR, review round 9): Match the action key rim to the stick and let the icon lead. 建议
+            actionBtn = Button(hudRoot, "互动", Color.white, WoodDark, FsBody, ClickAction, HudFrost);
             actionHold = actionBtn.gameObject.AddComponent<HoldButton>(); actionHold.Down = OnActionDown;
             actionBtn.Dock(1, 0, .5f, .5f, -150, 145, 162, 162);
             actionText = actionBtn.GetComponentInChildren<TextMeshProUGUI>();
-            actionIcon = KitImage(actionBtn.transform, "act_pick", 68); actionIcon.Middle(0, 18, 68, 68);
+            // 12-12 (QR, review round 9): Lift the glyph off the action label. 建议
+            actionIcon = KitImage(actionBtn.transform, "act_pick", 72); actionIcon.Middle(0, 23, 72, 72);
 
             actionHint = Panel(actionBtn.transform, "action detail", Cream, Capsule, false).Dock(1, 1, 1, 0, 12, 10, 220, 42);
             actionHintText = Single(Label(actionHint, "", FsMin, WoodDark, true)); actionHintText.Pad(14, 0, 14, 0);
             actionHint.gameObject.SetActive(false); actionBtn.gameObject.SetActive(false);
 
             modal = Rect("modal", transform).Fill();
+            // 12-12 (QR, review round 9): Keep gameplay overlays on the usable part of notched screens. 建议
+            modalSafe = Rect("panel safe area", modal);
             dim = modal.gameObject.AddComponent<Image>(); modal.gameObject.SetActive(false);
             battleView = BattleOutcomeView.Create(transform);
             battleView.Closed = () => { openPanel = null; SetHud(true); RefreshHud(); };
@@ -220,6 +237,8 @@ namespace Lingmu.UI
             var a = lastSafe.width > 0 && lastSafe.height > 0 ? lastSafe : new UnityEngine.Rect(0, 0, w, h);
             safe.anchorMin = new Vector2(a.xMin / w, a.yMin / h); safe.anchorMax = new Vector2(a.xMax / w, a.yMax / h);
             safe.offsetMin = safe.offsetMax = Vector2.zero;
+            // 12-12 (QR, review round 9): Re-fit open panels on inset and orientation changes. 建议
+            if (modalSafe) FitSafe(modalSafe);
             if (endingSafe) { endingSafe.anchorMin = safe.anchorMin; endingSafe.anchorMax = safe.anchorMax; }
             if (toastRoot) toastRoot.anchorMin = toastRoot.anchorMax = new Vector2(a.center.x / w, a.yMax / h);
         }
@@ -259,7 +278,8 @@ namespace Lingmu.UI
             UpdateFlying();
             cloverIcon.localRotation = Quaternion.Euler(0, 0, Time.unscaledTime < wiggleUntil ?
                 Mathf.Sin((wiggleUntil - Time.unscaledTime) * 27) * 5 : 0);
-            TickToasts();
+            // 12-12 (QR, review round 9): Size the objective before coroutine screenshots and label avoidance. 建议
+            FitGoalCard(); TickToasts();
         }
 
         void LateUpdate()
@@ -425,12 +445,15 @@ namespace Lingmu.UI
         RectTransform MenuCell(RectTransform tray, string icon, string caption, Action act, int i)
         {
             var hit = Panel(tray, "button " + caption, Color.clear, FlatSmall);
-            var cell = hit.TopL(i * 94, 2, 94, 108);
-            KitClick(hit, act);
-            var disc = Panel(cell, "disc", Cream, FlatCircle, false).Dock(.5f, 1, .5f, 1, 0, -1, 68, 68);
-            KitImage(disc, icon, 44).Middle(0, 0, 44, 44);
-            var pill = Panel(cell, "tag", Cream, Capsule, false).Dock(.5f, 0, .5f, 0, 0, 2, 78, 30);
-            var c = Single(Label(pill, caption, 24, WoodDark, true)); c.Pad(4, 0, 4, 0);
+            // 12-12 (QR, review round 9): Unite the icon and caption on one quiet tap surface. The transparent margin remains clickable. 建议
+            var cell = hit.TopL(i * MenuPitch, 0, MenuPitch, MenuPitch);
+            var disc = Panel(cell, "disc", Color.white, tray == moreTray ? DarkGlass : GoalWash, false);
+            disc.Middle(0, 0, 118, 130);
+            KitClick(hit, act, disc);
+            // 12-12 (QR, review round 9): Pulse the glyph with its backing while leaving the actual hit area fixed. 建议
+            KitImage(disc.transform, icon, 54).Middle(0, 22, 54, 54);
+            var pill = Rect("tag", cell).Middle(0, -29, 108, 40);
+            var c = Single(Label(pill, caption, FsMin, WoodDark, true)); c.Pad(4, 0, 4, 0);
             return cell;
         }
         void ShowVerb(string verb)
@@ -497,11 +520,15 @@ namespace Lingmu.UI
             while (toasts.Count >= 1) RemoveToast(0);
             text = text.Replace('\r', ' ').Replace('\n', ' ').Trim();
             toastRoot.SetAsLastSibling();
-            var r = Panel(toastRoot, "toast", Cream, Capsule, false).rectTransform;
-            var t = Single(Label(r, text, 26, WoodDark, true)); t.richText = false;
-            t.Pad(18, 0, 18, 0);
-            float w = Mathf.Clamp(t.GetPreferredValues(text).x + 42, 140, Mathf.Max(140, Mathf.Min(880, safe.rect.width - 40)));
-            r.Dock(.5f, 1, .5f, 1, 0, -6, w, 52);
+            // 12-12 (QR, review round 9): Measure a padded paper toast with enough width for large text and no touch interception. 建议
+            var r = Panel(toastRoot, "toast", Color.white, GoalWash, false).rectTransform;
+            // 12-12 (QR, review round 9): Long feedback can use a second line without reducing the caption size. 建议
+            var t = Label(r, text, FsSub, WoodDark, true); t.richText = false;
+            t.Pad(30, 12, 30, 4);
+            float preferred = t.GetPreferredValues(text).x + 64;
+            float w = Mathf.Clamp(preferred, 176, Mathf.Max(176, Mathf.Min(920, safe.rect.width - 80)));
+            t.overflowMode = TextOverflowModes.Ellipsis;
+            r.Dock(.5f, 1, .5f, 1, 0, -6, w, preferred > w ? 116 : 76);
             var g = r.gameObject.AddComponent<CanvasGroup>(); g.alpha = 0; g.interactable = g.blocksRaycasts = false;
             toasts.Add((r, g, Time.unscaledTime + ToastLife));
         }
@@ -517,10 +544,27 @@ namespace Lingmu.UI
             for (int i = 0; i < toasts.Count; i++)
             {
                 var (r, g, until) = toasts[i];
-                float left = until - Time.unscaledTime, enter = Mathf.Clamp01((ToastLife - left) / .17f), exit = Mathf.Clamp01(left / .30f);
+                // 12-12 (QR, review round 9): Fit between the clock or fog warning and menu, falling below the row when a long message cannot fit. 建议
+                float left = until - Time.unscaledTime, enter = Mathf.Clamp01((ToastLife - left) / .16f), exit = Mathf.Clamp01(left / .18f);
                 g.alpha = Mathf.SmoothStep(0, 1, Mathf.Min(enter, exit));
-                float y = -56 * i - (1 - enter) * 6 + (1 - exit) * 10;
-                r.anchoredPosition = Vector2.Lerp(r.anchoredPosition, new Vector2(0, y), 1 - Mathf.Exp(-20 * Time.unscaledDeltaTime));
+                r.localScale = Vector3.one * Mathf.Lerp(.96f, 1, g.alpha);
+                float x = 0, y = 0;
+                if (hudRoot.gameObject.activeSelf)
+                {
+                    float room = (safe.rect.width - r.rect.width) * .5f;
+                    float min = statusRt.anchoredPosition.x + statusRt.rect.width + (nightStrip.gameObject.activeSelf ? 352 : 0) + 16 - room;
+                    float max = room - MenuPitch * 3 - 26;
+                    // 12-12 (QR, review round 9): Avoid the expanded tray and the goal even when long toast text needs the next row. 建议
+                    if (min <= max) x = Mathf.Clamp(0, min, max);
+                    else
+                    {
+                        float inset = goalCard.gameObject.activeSelf ? goalCard.rect.width + 44 : 28;
+                        float right = moreTray.gameObject.activeSelf ? MenuPitch * 5 + 24 : 228;
+                        if (inset + right <= room * 2) { x = Mathf.Clamp(0, inset - room, room - right); y = -168; }
+                        else y = moreTray.gameObject.activeSelf ? -378 : -334;
+                    }
+                }
+                r.anchoredPosition = new Vector2(x, y - (1 - enter) * 8 + (1 - exit) * 6);
             }
         }
 
@@ -530,13 +574,19 @@ namespace Lingmu.UI
             if (panel == "endingPhoto" && session.S.world?.endingPhotoJpeg == null) return;
             if (openPanel == "endingPhoto" && panel != openPanel) ReleaseEndingPrint();
             if (openPanel == null) GameAudio.Play("open", .7f);
+            // 12-12 (QR, review round 9): Discard a fading celebration before the next modal can be covered by it. 建议
             moreTray.gameObject.SetActive(false);
+            if (celebration && celebration.TryGetComponent<CanvasGroup>(out var fading) && !fading.blocksRaycasts)
+            {
+                celebration.gameObject.SetActive(false); Destroy(celebration.gameObject);
+            }
             if (panel != openPanel)
             {
                 itemTab = "all"; qty = 1; selectedShop = selectedShip = null; scrollAt.Clear();
                 if (panel == "bag") selectedItem = session.S.inventory.FirstOrDefault()?.id;
             }
-            openPanel = panel; modal.gameObject.SetActive(true); session.PauseFor("menu");
+            // 12-12 (QR, review round 9): Cancel a pending dismissal before rebuilding the next panel. 建议
+            openPanel = panel; UiMotion.Reveal(modal); session.PauseFor("menu");
             if (mover) mover.enabled = false;
             PlayerMover.Stick = Vector2.zero;
             Fill(panel);
@@ -547,8 +597,13 @@ namespace Lingmu.UI
             if (openPanel == "ending") { endingTap?.Invoke(); return; }
             if (openPanel == "endingPhoto") ReleaseEndingPrint();
             if (session.Area is HouseArea ha) ha.HighlightPlaced(-1);
-            OrbitCamera.Close = false; SetTalkBlur(false); poppedFor = null; SetHud(true);
-            bool report = openPanel == "report"; openPanel = null; modal.gameObject.SetActive(false);
+            // 12-12 (QR, review round 9): Dismiss only the visual layer. Restore play, clock and controls on the same frame as before. 建议
+            OrbitCamera.Close = false; poppedFor = null; SetHud(true);
+            bool report = openPanel == "report";
+            // 12-12 (QR, review round 9): Share the day report exit. A released ending photo cannot remain visible during a fade. 建议
+            if (box && openPanel != "endingPhoto") UiMotion.PopOut(modal, box);
+            else modal.gameObject.SetActive(false);
+            openPanel = null;
             if (report) session.StartNewDay(); else session.ResumeFor("menu");
             if (mover) mover.enabled = true;
             if (!report) GameAudio.Play("close", .6f);
@@ -574,9 +629,10 @@ namespace Lingmu.UI
         RectTransform NewBox(string title, Vector2 size)
         {
             RetireBox(); dim.color = new Color(.14f, .12f, .10f, .23f);
-            box = Framed(modal, "panel").Middle(0, -6, size.x, size.y);
+            // 12-12 (QR, review round 9): Leave the detail corner clear by placing the sprout on the title line beside the close key. 建议
+            box = Framed(modalSafe, "panel").Middle(0, 0, size.x, size.y);
             if (Kit5("deco_cloud_sprout") is Sprite sprout)
-                KitGlyph(box, "corner sprout", sprout).LowR(18, 14, 52, 54);
+                KitGlyph(box, "corner sprout", sprout).TopR(openPanel is "shop" or "seeds" ? 328 : 118, 24, 44, 44);
             KitHeading(box, title, size.x);
             if (openPanel != "report") CloseButton(box, Close, 92).TopR(14, 6, 92, 92);
             if (poppedFor != openPanel) { UiMotion.PopIn(box); poppedFor = openPanel; }
@@ -592,7 +648,8 @@ namespace Lingmu.UI
         void Fill(string panel)
         {
             scrollPending.Clear(); SetHud(false);
-            if (!panel.StartsWith("npc:")) { OrbitCamera.Close = false; SetTalkBlur(false); }
+            // 12-12 (QR, review round 9): Release the close camera without adding a depth pass. 建议
+            if (!panel.StartsWith("npc:")) OrbitCamera.Close = false;
             switch (panel)
             {
                 case "ending": break; // TownArea owns the timed pages.
@@ -622,7 +679,8 @@ namespace Lingmu.UI
         }
         void Row(RectTransform list, string icon, string name, string detail, string button, bool enabled, Action onClick)
         {
-            var r = SubPanel(list, "row").rectTransform; r.sizeDelta = new Vector2(0, 120);
+            // 12-12 (QR, review round 9): Give consecutive action rows room for padded hits. 建议
+            var r = SubPanel(list, "row").rectTransform; r.sizeDelta = new Vector2(0, 142);
             KitGlyph(r, "icon", Icon(icon)).TopL(18, 14, 92, 92);
             Label(r, name, FsBody, WoodDark, true, TextAlignmentOptions.Left).Pad(128, 56, button == null ? 20 : 250, 8);
             Label(r, detail, FsMin, Ink, false, TextAlignmentOptions.Left).Pad(128, 8, button == null ? 20 : 250, 62);

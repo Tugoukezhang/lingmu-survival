@@ -91,7 +91,9 @@ namespace Lingmu.UI
         Vector2 FeedOrigin()
         {
             float height = hudRoot.rect.height;
-            float topLimit = height - 285 - FeedRowH - FeedStep * Mathf.Max(0, feed.Count - 1);
+            // 12-12 (QR, review round 9): Stack pickups below the actual tracker height, including wrapped objectives. 建议
+            float ceiling = goalCard.gameObject.activeSelf ? -goalCard.anchoredPosition.y + goalCard.rect.height + 16 : 285;
+            float topLimit = height - ceiling - FeedRowH - FeedStep * Mathf.Max(0, feed.Count - 1);
             float aboveHand = joyBase.anchoredPosition.y + joyBase.rect.height * .5f + 48;
             float y = Mathf.Min(topLimit, Mathf.Max(height * .47f, aboveHand));
             float x = aboveHand > y && joyBase.anchoredPosition.x < 500

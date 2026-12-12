@@ -57,6 +57,43 @@ namespace Lingmu.World
             return (param, v > .05f ? Mathf.Clamp(v / reference, .8f, MaxPlayback) : 1);
         }
 
+        // 12-12 (QR, review round 9): Follow the accepted step. Limit pose jumps on gait changes without filtering speed twice. 建议
+        internal static readonly int SpeedId = Animator.StringToHash("Speed");
+        internal const float Stopped = .04f;
+        internal static void Travel(Animator an, string rig, float v, float height, bool acting)
+        {
+            var (param, rate) = GroundStride(rig, v, height);
+            // 12-12 (QR, review round 9): End the stride on the stopped frame, otherwise ease across the gap between walk and run. 建议
+            an.SetFloat(SpeedId, param == 0 ? 0 : Mathf.MoveTowards(an.GetFloat(SpeedId), param, 12 * Time.deltaTime));
+            an.speed = acting ? 1 : rate;
+        }
+
+        // 12-12 (QR, review round 9): Idle/walk blends lose the planted paw. Slow the actual walk until the feet stop. GaleArena retains Stride. 建议
+        static (float param, float rate) GroundStride(string rig, float v, float height)
+        {
+            if (v <= Stopped || height <= 0) return (0, 1);
+            if (rig == "human" || !Ground.TryGetValue(rig ?? "", out var g)) return Stride(rig, v, height);
+            float speed = v / height;
+            if (speed <= g.walk * MaxPlayback) return (1, speed / g.walk);
+            if (speed >= g.run) return (2, Mathf.Min(speed / g.run, MaxPlayback));
+
+            // 12-12 (QR, review round 9): FBX contact samples at 30 fps, four phases. Entry weight, heights/s there and at 80% run. 建议
+            (float start, float low, float high) = rig switch
+            {
+                "fox" => (.60f, 2.17f, 3.42f),
+                "pup" => (.60f, 1.92f, 3.36f),
+                "acorn" => (.40f, 1.30f, 3.31f),
+                "shark" => (.50f, 2.83f, 4.43f),
+                "starbear" => (.65f, 1.93f, 2.54f),
+                _ => (.50f, 1.57f, 3.29f)
+            };
+            // 12-12 (QR, review round 9): Slow the first usable bound across the contact gap, then interpolate between measured speeds. 建议
+            if (speed < low) return (1 + start, speed / low);
+            float mix = speed < high ? Mathf.Lerp(start, .8f, (speed - low) / (high - low))
+                : Mathf.Lerp(.8f, 1, (speed - high) / (g.run - high));
+            return (1 + mix, 1);
+        }
+
         // The guardian's controller exposes the eight authored takes directly. The star bear uses its own equivalents.
         public static void Guardian(Animator an, string pose, float start = 0)
         {

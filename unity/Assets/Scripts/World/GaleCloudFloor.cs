@@ -20,7 +20,9 @@ namespace Lingmu.World
 
         readonly Material[] mats = new Material[2];
         readonly Vector2[] offset = new Vector2[2];
+        // 12-12 (QR, review round 9): Drive parallax from the full field wind. Keep the old drift as the moderate-speed reference. 建议
         Vector2 wind = new Vector2(.6f, .8f);
+        float parallax = 1;
 
         public static GaleCloudFloor Build(Transform arena)
         {
@@ -51,14 +53,21 @@ namespace Lingmu.World
                 r.sharedMaterial = m; r.shadowCastingMode = ShadowCastingMode.Off; r.receiveShadows = false;
                 r.lightProbeUsage = LightProbeUsage.Off; r.reflectionProbeUsage = ReflectionProbeUsage.Off;
             }
-            floor.LateUpdate();
+            // 12-12 (QR, review round 9): Set first-frame tint and offsets immediately, including entrance captures. 建议
+            floor.Update();
             return floor;
         }
 
         // the battle wind in arena space (x, z)
-        public void SetWind(Vector2 dir) { if (dir.sqrMagnitude > 1e-6f) wind = dir.normalized; }
+        // 12-12 (QR, review round 9): UVs are local to the arena, including the rotated guardian island. Stop for zero wind. 建议
+        public void SetWind(Vector2 dir)
+        {
+            parallax = Mathf.Clamp(dir.magnitude / 2.6f, 0, 1.45f);
+            wind = dir.normalized;
+        }
 
-        void LateUpdate()
+        // 12-12 (QR, review round 9): Advance before screenshot coroutines and preserve the painted sky at night. 建议
+        void Update()
         {
             // Follow the time of day through the fog colour; at night the clouds keep close to the dark sky.
             var fog = RenderSettings.fogColor;
@@ -68,7 +77,8 @@ namespace Lingmu.World
             {
                 var m = mats[i]; if (!m) continue;
                 // moving the texture's offset against the wind carries the painted clouds along it
-                offset[i] -= wind * (Drift[i] / Tile[i] * dt);
+                // 12-12 (QR, review round 9): Keep both painted layers on the same heading at different speeds. 建议
+                offset[i] -= wind * (parallax * Drift[i] / Tile[i] * dt);
                 offset[i].x = Mathf.Repeat(offset[i].x, 1); offset[i].y = Mathf.Repeat(offset[i].y, 1);
                 m.SetTextureOffset("_BaseMap", offset[i] + new Vector2(.37f * i, .61f * i));
                 var c = Color.Lerp(fog, Warm, Light[i] * day); c.a = Alpha[i];

@@ -1,0 +1,262 @@
+// 12-12 (QR, review round 9): One method per replay beat. All coordinates are visual, including the clipped hop toward a new friend. 建议
+using Lingmu.Rules;
+using UnityEngine;
+using Pet = Lingmu.World.GaleArena.PetView;
+
+namespace Lingmu.World
+{
+    internal sealed partial class GaleFx
+    {
+        // 12-12 (QR, review round 9): Gather three small spirals, then pull the outer flecks inward along the winding path. 建议
+        void Gather(Pet pet)
+        {
+            float k = pet.pull;
+            var feet = Ground(pet.jelly.position);
+            for (int i = 0; i < 9; i++)
+            {
+                float u = Mathf.Repeat(i / 9f + clock * .84f, 1);
+                var dir = Radial(i * Tau / 3 + u * 3.7f);
+                var at = feet + dir * (1.33f - .62f * u - .13f * k) + Up * (.12f + u * .38f);
+                var tint = Alpha(Milk, (.45f + .54f * k) * Mathf.Sin(u * Mathf.PI));
+                Card(i % 3 == 0 ? Brush.Curl : Brush.Streak, at, (.48f + .36f * k) * (i % 3 == 0 ? 1 : .26f), tint, u * 3);
+            }
+            float size = 2.6f - .53f * k;
+            var axis = Radial(clock * 2.8f) * size;
+            paint.Stamp(Brush.Halo, feet, axis, Vector3.Cross(axis, Up), Alpha(Milk, .52f + .46f * k));
+        }
+
+        // 12-12 (QR, review round 9): Eight curling gusts, broken cloud collar, back spray and loose grass. Animate against the recorded launch tangent. 建议
+        internal void Launch(Pet p, Vector3 forward)
+        {
+            var feet = Ground(p.jelly.position);
+            Ring(feet, Milk, 3.6f, .52f);
+            var tint = Color.Lerp(Milk, Tint(p), .29f);
+            for (int i = 0; i < 8; i++)
+            {
+                var dir = Radial(i * Tau / 8);
+                Emit(Brush.Curl, feet + dir * .49f, dir * R(1.8f, 2.8f) + Up * R(.9f, 1.75f),
+                    .57f, R(.42f, .61f), tint, .8f, R(1.5f, 3), i, .85f);
+                Emit(Brush.Puff, feet + dir * .35f, dir * 1.57f + Up * .55f, .4f, .43f, Alpha(Milk, .78f), end: .77f);
+                Emit(i % 3 == 0 ? Brush.Petal : Brush.Leaf, feet + dir * .6f,
+                    dir * 2.1f + Up * R(1.6f, 2.8f), .29f, .7f, Color.white, 7, R(-8, 8));
+            }
+            for (int i = 0; i < 5; i++)
+                Emit(Brush.Puff, feet - forward * .38f, -forward * R(1, 3.6f) + Up * R(.5f, 1.6f) + Radial(i) * .87f,
+                    .37f, .54f, Alpha(tint, .8f), 2, end: .86f);
+            Shake(.035f, .14f);
+        }
+
+        // 12-12 (QR, review round 9): Bank on the reported surface normal. Place the six-point accent high enough to clear a moss cap. 建议
+        internal void Bank(Vector3 at, Vector3 normal, float hard)
+        {
+            var spot = Ground(at) + Up * .55f + front * .22f;
+            Ring(at, Milk, 1.15f + .9f * hard, .36f);
+            Emit(Brush.Burst, spot, Up * .3f, .71f + .56f * hard, .34f, Color.white, spin: 1);
+            Scatter(Brush.Puff, Ground(at), 4, .42f, 1.25f, Alpha(Milk, .76f));
+            for (int i = 0; i < 7; i++)
+                Emit(i % 2 == 0 ? Brush.Pebble : Brush.Star, spot,
+                    normal * (1 + hard) + Radial(i * 2.4f) * 1.45f + Up * R(1, 2.4f),
+                    R(.14f, .26f), .62f, Milk, 9, R(-8, 8));
+            Shake(.015f + .03f * hard, .12f);
+        }
+
+        // 12-12 (QR, review round 9): Keep a readable silhouette on the very first frame of hit-stop, then open a fan around the visible pair. 建议
+        readonly (Pet hitter, Pet target, bool mine, float hard)[] bonks = new (Pet, Pet, bool, float)[9];
+        int pending;
+        internal void Bonk(Pet hitter, Pet target, bool mine, float hard)
+        {
+            if (pending < bonks.Length) bonks[pending++] = (hitter, target, mine, hard);
+            Shake(.026f + .049f * hard, .19f);
+            Stop();
+        }
+
+        // 12-12 (QR, review round 9): The core and the hearts start at the same visible gap, even when the two bodies are separated for legibility. 建议
+        void Burst(Camera cam, Pet hitter, Pet target, bool mine, float hard)
+        {
+            var at = (hitter.jelly.position + target.jelly.position) * .5f;
+            var flash = GaleArena.Contact(cam, hitter, target, 0);
+            Ring(at, mine ? Honey : Tint(hitter), 2.68f + .55f * hard, .48f);
+            Emit(Brush.Flash, flash, default, .85f + .52f * hard, .3f, Milk, spin: 1.2f, end: 1.78f);
+            Emit(Brush.Ring, flash, default, 1.13f, .38f, Alpha(Milk, .84f), end: 2.35f);
+            for (int i = 0; i < 13; i++)
+            {
+                float a = (i + .6f) * Tau / 13;
+                var dir = right * Mathf.Cos(a) + up * Mathf.Sin(a);
+                var b = i % 3 == 0 ? (mine ? Brush.Heart : Brush.Burst) : i % 3 == 1 ? Brush.Star : Brush.Leaf;
+                var tint = !mine && b == Brush.Star ? Tint(hitter) : Color.white;
+                Emit(b, flash + dir * R(.54f, .86f), dir * R(1.48f, 2.46f) + Up * 1.47f,
+                    b == Brush.Heart ? .42f : .32f, R(.53f, .82f), tint, 3.9f, b == Brush.Leaf ? 6 : .5f, R(-.32f, .32f));
+            }
+        }
+
+        // 12-12 (QR, review round 9): Read only replay-visible calm. Keep the central face clear even in the guardian close-up. 建议
+        void Affection(Pet p)
+        {
+            float k = Mathf.Clamp01(p.revealedCalm / (float)Gale.CalmMax);
+            var feet = Ground(p.jelly.position);
+            float size = p.height * (1.57f + .58f * k);
+            if (p.boss)
+            {
+                var purple = Color.Lerp(new Color(.42f, .34f, .60f), new Color(.98f, .84f, .91f), k);
+                var mid = p.jelly.position + Up * (p.height * .38f);
+                Card(Brush.Haze, mid - front * 1.1f, p.height * 2.12f, Alpha(purple, .71f));
+                for (int i = 0; i < 10; i++)
+                {
+                    float a = i * Tau / 10 + clock * .81f;
+                    var at = p.jelly.position + Radial(a) * 1.69f + Up * (.42f + .28f * Mathf.Sin(a * 3 + clock));
+                    Card(i % 3 == 0 ? Brush.Mist : Brush.Haze, at, 1.34f, Alpha(purple, .57f), a);
+                }
+            }
+            if (k <= 0 || p.holder.localScale.x < .98f) return;
+            paint.Stamp(Brush.Haze, feet, Vector3.right * size, Vector3.forward * size, Alpha(Honey, k * .57f));
+            int hearts = Mathf.CeilToInt(3 * k);
+            for (int i = 0; i < hearts; i++)
+            {
+                float t = Mathf.Repeat(clock * .57f + i * .32f, 1);
+                float x = (i % 2 == 0 ? 1 : -1) * (.37f + .09f * Mathf.Sin(clock * 2.7f + i));
+                var at = p.jelly.position + (Up * (.74f + t * .48f) + right * x) * p.height;
+                Card(Brush.Heart, at, .18f + .21f * k, Alpha(Color.white, (.51f + .48f * k) * Mathf.Sin(t * Mathf.PI)), x * .45f);
+            }
+            if (k < 1) return;
+            // 12-12 (QR, review round 9): Let the short burst settle back to the existing quiet halo without adding a renderer. 建议
+            if (p.cheerUntil > clock) Cheer(p, feet);
+            var axis = Radial(clock * 1.4f) * (2.29f * p.circleScale);
+            paint.Stamp(Brush.Halo, feet, axis, Vector3.Cross(axis, Up), Milk);
+        }
+
+        // 12-12 (QR, review round 9): Anchor the warm wash and the ground sparkle ring to the actual friend even if it is still sliding. 建议
+        const float CheerTime = 1.24f;
+        void Cheer(Pet pet, Vector3 feet)
+        {
+            float t = 1 - (pet.cheerUntil - clock) / CheerTime;
+            float fade = 1 - Mathf.SmoothStep(0, 1, (t - .64f) / .36f);
+            float open = 1 - (1 - t) * (1 - t);
+            float span = pet.height * (1.5f + 1.05f * Mathf.SmoothStep(0, 1, t * 5));
+            var behind = pet.jelly.position + (Up * .72f - front * .19f) * pet.height;
+            paint.Stamp(Brush.Haze, behind, right * span, up * (span * .68f), Alpha(Honey, .86f * fade));
+
+            // 12-12 (QR, review round 9): Keep the stars just above the grass on an expanding ring beyond the steady full-calm halo. 建议
+            float radius = (.55f + 1.12f * open) * pet.circleScale;
+            paint.Stamp(Brush.Ring, feet, Vector3.right * (radius * 2.5f), Vector3.forward * (radius * 2.5f), Alpha(Peach, .54f * fade));
+            for (int i = 0; i < 12; i++)
+            {
+                var dir = Radial(Tau * i / 12 + .34f * open);
+                float size = .39f + .11f * Mathf.Cos(17 * t + 2.4f * i);
+                Card(Brush.Star, feet + dir * radius + Up * .17f, size, Alpha(Milk, fade), .36f * Mathf.Sin(t * 6 + i));
+            }
+        }
+
+        // 12-12 (QR, review round 9): Give the petals enough lift to drift back down over the full beat. Land at the end of each lifetime, never below the turf. 建议
+        internal void Celebrate(Pet target, Pet friend)
+        {
+            target.cheerUntil = clock + CheerTime;
+            var feet = Ground(target.jelly.position);
+            for (int i = 0; i < 14; i++)
+            {
+                var dir = Radial(Tau * i / 14);
+                float lift = R(3.1f, 4.5f), life = R(1.16f, 1.36f);
+                float gravity = 2 * (.68f + lift * life) / (life * life);
+                Emit(Brush.Petal, feet + dir * .28f + Up * .68f, dir * R(1.22f, 2.13f) + wind * .10f + Up * lift,
+                    R(.39f, .49f), life, Color.white, gravity, R(-5, 5), i, .29f);
+            }
+            GaleArena.Bump(target, default, -.12f, .42f);
+            GaleArena.Twirl(target);
+            target.greet = Vector3.ProjectOnPlane(friend.holder.position - target.holder.position, Up).normalized;
+        }
+
+        // 12-12 (QR, review round 9): Toss a paw biscuit on a parabola. Follow the muzzle if a player fires before it arrives. 建议
+        internal void Snack(Pet giver, Pet pet, bool favourite)
+        {
+            pet.snackFrom = giver.jelly.position + Up * .79f;
+            pet.snackUntil = clock + SnackTime;
+            pet.favourite = favourite;
+            pet.snackPose = pet.pose;
+        }
+
+        // 12-12 (QR, review round 9): Let the crumbs coincide with the bite, without blocking any button or changing the rule result. 建议
+        internal const float SnackTime = .43f;
+        void SnackArc(Pet pet)
+        {
+            float t = Mathf.Clamp01(1 - (pet.snackUntil - clock) / SnackTime);
+            var mouth = pet.jelly.position + Up * (pet.height * .57f) + pet.holder.forward * .32f + front * .54f;
+            var at = Vector3.Lerp(pet.snackFrom, mouth, t) + Up * (5.7f * t * (1 - t));
+            if (t < 1)
+            {
+                Card(Brush.Haze, at, .94f, Alpha(Honey, .61f));
+                Card(Brush.Biscuit, at, .53f, Color.white, t * Tau);
+                return;
+            }
+            pet.snackUntil = 0;
+            // 12-12 (QR, review round 9): Ignore a stale bite pose if a shot or capture has already started. 建议
+            if (pet.holder.localScale.x < .99f) return;
+            if (pet.pose == pet.snackPose && pet.stretch <= 0 && !pet.tail.live) GaleArena.Act(pet, "eat");
+            if (pet.snackFriend != null)
+            {
+                Celebrate(pet, pet.snackFriend);
+                pet.snackFriend = null;
+            }
+            Scatter(Brush.Pebble, mouth, 7, .14f, 1.37f, Honey);
+            Scatter(Brush.Heart, pet.Head, pet.favourite ? 6 : 3, .35f, .92f, Color.white);
+        }
+
+        // 12-12 (QR, review round 9): The two stems spiral upward during the existing close gesture. Record the base before the holder shrinks. 建议
+        Vector3 vineBase;
+        float vineEnd, vineLife;
+        internal void Catch(Pet p, float duration, bool vine)
+        {
+            vineBase = Ground(p.jelly.position); vineLife = duration; vineEnd = vine ? clock + duration : 0;
+            Ring(vineBase, Milk, 2.96f, .54f);
+            Scatter(Brush.Star, vineBase + Up * .7f, 9, .34f, 1.55f, Milk);
+        }
+
+        // 12-12 (QR, review round 9): Join short tapered segments with pairs of leaves. Never draw a crosshatch over the face. 建议
+        void Vines()
+        {
+            float t = Mathf.Clamp01(1 - (vineEnd - clock) / vineLife);
+            float reach = Mathf.SmoothStep(0, 1, t / .72f);
+            float fade = Mathf.Clamp01((1 - t) * 4);
+            for (int side = 0; side < 2; side++)
+            {
+                var last = vineBase + Radial(Mathf.PI * side) * .88f;
+                for (int i = 1; i <= 22; i++)
+                {
+                    float u = i * reach / 22;
+                    var dir = Radial(Mathf.PI * side + u * 7.1f);
+                    var point = vineBase + dir * (.88f - u * .55f) + Up * (u * 1.21f);
+                    var along = point - last;
+                    paint.Stamp(Brush.Solid, (point + last) * .5f, along * 1.16f,
+                        Vector3.Cross(front, along).normalized * (.074f - .033f * u), Alpha(new Color(.62f, .79f, .45f), fade));
+                    if (i % 3 == 0)
+                        Card(Brush.Leaf, point + dir * .1f, .37f * reach, Alpha(Color.white, fade), i * .8f);
+                    last = point;
+                }
+            }
+        }
+
+        // 12-12 (QR, review round 9): Release a final shower as the catch resolves, inside the original outro. 建议
+        internal void Dissolve()
+        {
+            // 12-12 (QR, review round 9): Grass nets shower petals. Only the vine net leaves twining foliage behind. 建议
+            var brush = vineEnd > 0 ? Brush.Leaf : Brush.Petal;
+            vineEnd = 0;
+            Scatter(brush, vineBase + Up * .54f, 14, .36f, 1.82f, Color.white);
+            Scatter(Brush.Heart, vineBase + Up * .74f, 6, .37f, 1.25f, Color.white);
+        }
+
+        // 12-12 (QR, review round 9): Fog cast has a distinct low violet shock wave and a ring of rising spiral clouds, with no damage cue. 建议
+        internal void Cast(Pet p)
+        {
+            var at = Ground(p.jelly.position);
+            Ring(at, Mist, 6.3f, .85f);
+            Ring(at, Milk, 4.45f, .59f);
+            for (int i = 0; i < 12; i++)
+            {
+                var dir = Radial(Tau * i / 12);
+                Emit(Brush.Mist, at + dir * 1.1f, dir * 1.95f + Up * 1.5f, .91f, .96f,
+                    Color.Lerp(Mist, Milk, i % 2), 1.7f, 2.5f, i, 1.84f);
+            }
+            GaleArena.Bump(p, default, .32f);
+            Shake(.061f, .23f);
+        }
+    }
+}

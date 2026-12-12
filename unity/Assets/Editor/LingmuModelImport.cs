@@ -260,6 +260,18 @@ public class LingmuModelImport : AssetPostprocessor
             var ta = tr.GetPlatformTextureSettings("Android"); ta.overridden = true; ta.maxTextureSize = 1024; ta.format = TextureImporterFormat.ASTC_6x6; tr.SetPlatformTextureSettings(ta);
             return;
         }
+        // 12-12 (QR, review round 9): Keep all four Plush channels linear. Reset the colour bias and protect fine lid and iris data at 1024 with ASTC 4x4. 建议
+        if (assetPath.StartsWith("Assets/Art/Characters/") && assetPath.Contains("/Textures/Resources/Plush/") && assetPath.EndsWith("_mask.png"))
+        {
+            var plush = (TextureImporter)assetImporter;
+            plush.textureType = TextureImporterType.Default; plush.sRGBTexture = false; plush.alphaIsTransparency = false;
+            plush.mipmapEnabled = true; plush.mipMapBias = 0f; plush.wrapMode = TextureWrapMode.Clamp;
+            plush.maxTextureSize = 1024; plush.textureCompression = TextureImporterCompression.CompressedHQ;
+            var pa = plush.GetPlatformTextureSettings("Android");
+            pa.overridden = true; pa.maxTextureSize = 1024; pa.format = TextureImporterFormat.ASTC_4x4;
+            plush.SetPlatformTextureSettings(pa);
+            return;
+        }
         // 12-06 (质感大修 2): particle sheets (the fog monster's smoke) keep soft alpha with the colour carried under it, in
         // clamped cells; fur masks (tools/art/make_fur_masks.py) are plain data, not colour
         if (assetPath.StartsWith("Assets/Resources/Textures/Fx/") || assetPath.StartsWith("Assets/Resources/Textures/Fur/"))

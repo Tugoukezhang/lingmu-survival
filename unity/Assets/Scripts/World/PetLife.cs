@@ -1,0 +1,194 @@
+// 12-12 (QR, review round 9): Shared visual offsets for free pets. Leave controller states, feet and movement to their owners.
+using UnityEngine;
+using Lingmu.Game;
+
+namespace Lingmu.World
+{
+    // 12-12 (QR, review round 9): Read the pose after SpringBones, before GroundContact and ContactShadow. 建议
+    [DefaultExecutionOrder(60)]
+    public sealed class PetLife : MonoBehaviour
+    {
+        // 12-12 (QR, review round 9): Save only written rotations so an unkeyed bone never accumulates our offset.
+        struct Bone
+        {
+            public Transform joint;
+            Quaternion original;
+            bool applied;
+
+            public void Turn(Quaternion delta)
+            {
+                original = joint.localRotation;
+                joint.rotation = delta * joint.rotation;
+                applied = true;
+            }
+
+            public void Restore()
+            {
+                if (applied && joint) joint.localRotation = original;
+                applied = false;
+            }
+        }
+
+        // 12-12 (QR, review round 9): Separate visual randomness from wild AI, encounters and the yard's travel choices.
+        Core.Mulberry32 random;
+        Transform facing;
+        Bone head, left, right, tail;
+        Animator preview;
+        Vector3 previewScale;
+        bool shortTail, watch, flickLeft, moving, running;
+        float phase, tempo, swing, calm, attention, yaw, nod, tilt, wag, flick;
+        float glance, nextLook, lookTime, nextFlick, pulse = float.PositiveInfinity;
+        int sampled;
+        static readonly int MoveId = Animator.StringToHash("Move");
+        internal bool HasHead => head.joint;
+        internal float Range(float min, float max) => Mathf.Lerp(min, max, (float)random.Next());
+
+        // 12-12 (QR, review round 9): Share the skinned roots with SpringBones without adding idle animation to arena pets. 建议
+        internal static (string skull, string l, string r, string brush) Joints(string species) => species switch
+        {
+            "fox" => ("Head_1", "bone_19", null, "bone_1"),
+            "pup" => ("Head_1", "bone_18", "bone_21", "bone_29"),
+            "shadecat" => ("bone_7", "bone_12", "bone_17", "bone_34"),
+            "acorn" => ("Head", "Ear1.L", "Ear1.R", "Tail1"),
+            _ => ("Head", null, null, null)
+        };
+
+        // 12-12 (QR, review round 9): Bind the same head, ears and tail as before, once per skin.
+        internal static PetLife Add(GameObject model, string species, Transform owner)
+        {
+            var life = model.AddComponent<PetLife>();
+            life.facing = owner ? owner : model.transform;
+            life.random = new Core.Mulberry32(model.GetInstanceID());
+            var (skull, l, r, brush) = Joints(species);
+            foreach (var t in model.GetComponentsInChildren<Transform>(true))
+            {
+                var name = t.name;
+                if (name.EndsWith(skull, System.StringComparison.Ordinal)) life.head.joint = t;
+                else if (name == l) life.left.joint = t;
+                else if (name == r) life.right.joint = t;
+                else if (name == brush) life.tail.joint = t;
+            }
+            // 12-12 (QR, review round 9): A slow heavy brush for the cat, a quicker wave for the pup. Stagger the first idle. 建议
+            life.shortTail = species == "acorn";
+            life.tempo = species switch { "pup" => 3.1f, "shadecat" or "starbear" => 2.25f, _ => 2.7f };
+            life.swing = species switch { "pup" => 7f, "acorn" => 6f, "shadecat" => 3.5f, _ => 5f };
+            life.phase = life.Range(0, 2 * Mathf.PI);
+            life.nextLook = life.Range(1.5f, 4f);
+            life.nextFlick = life.Range(1f, 5f);
+            if (!owner)
+            {
+                life.preview = model.GetComponentInChildren<Animator>();
+                life.previewScale = model.transform.localScale;
+            }
+            return life;
+        }
+
+        // 12-12 (QR, review round 9): Shape the body about its feet. Compress on intent, rebound once, settle on a real stop. 建议
+        internal Vector3 Body(float dt, float speed, float curl, bool hurry, float stretch = 0)
+        {
+            bool step = hurry || speed > (moving ? PetClips.Stopped : .12f);
+            if (step != moving || (hurry && !running)) pulse = 0;
+            moving = step; running = hurry;
+            pulse += dt;
+            float u = pulse / (moving ? .24f : .34f);
+            float squash = u < 1 ? .045f * Mathf.Sin(u * 2 * Mathf.PI) * (1 - u) : 0;
+            phase += dt * Mathf.Lerp(tempo, 2f, curl * 10);
+            float breath = Mathf.Sin(phase) * Mathf.Lerp(.015f, .004f, speed);
+            float width = 1 + .5f * squash - .35f * breath;
+            return new Vector3(width, 1 + breath - curl - squash + stretch, width);
+        }
+
+        // 12-12 (QR, review round 9): Brief glances return to centre. A nearby player or a live alert takes priority. 建议
+        internal void Aim(float dt, bool idle, Vector3 toward, float alert, float joy = 0, float pitch = 0, float roll = 0)
+        {
+            sampled = Time.frameCount;
+            float k = 1 - Mathf.Exp(-9 * dt);
+            calm = Mathf.Lerp(calm, idle ? 1 : 0, k);
+            attention = Mathf.Lerp(attention, alert, k);
+            if (!idle || alert > 0) lookTime = 0;
+            else if ((nextLook -= dt) <= 0)
+            {
+                watch = toward.sqrMagnitude > .01f && toward.sqrMagnitude < 9 && random.Next() < .65;
+                glance = Range(-23, 23);
+                lookTime = Range(.75f, 1.65f);
+                nextLook = Range(3.5f, 7f);
+            }
+            lookTime -= dt;
+            float turn = lookTime > 0 ? glance : 0;
+            if (alert > 0 || (lookTime > 0 && watch))
+            {
+                var d = facing.InverseTransformDirection(toward);
+                turn = Mathf.Clamp(Mathf.Atan2(d.x, Mathf.Max(.15f, d.z)) * Mathf.Rad2Deg, -32, 32);
+            }
+            yaw = Mathf.Lerp(yaw, turn, alert > 0 ? Mathf.Min(1, 18 * dt) : k);
+            nod = pitch - 6 * attention;
+            tilt = roll + 3 * attention;
+            wag = joy;
+
+            // 12-12 (QR, review round 9): A short, single-ear flick only at rest. Never select the missing side. 建议
+            if (!left.joint && !right.joint) return;
+            if (idle && (nextFlick -= dt) <= 0)
+            {
+                flickLeft = !right.joint || (left.joint && random.Next() < .5);
+                flick = 1;
+                nextFlick = Range(3.5f, 8f);
+            }
+            flick = idle ? Mathf.Max(0, flick - dt * 5) : 0;
+        }
+
+        // 12-12 (QR, review round 9): Discard the last overlay before the next Animator pass, even on pause or disable.
+        void Restore()
+        {
+            head.Restore(); left.Restore(); right.Restore(); tail.Restore();
+        }
+
+        void OnDisable()
+        {
+            Restore();
+            if (preview) transform.localScale = previewScale;
+        }
+
+        // 12-12 (QR, review round 9): Free-standing library models have no mover. Respect manual clips, speed and held eye poses. 建议
+        void Update()
+        {
+            Restore();
+            if (!preview || !preview.isInitialized) return;
+            if ((GameSession.I && GameSession.I.Battle != null) || preview.IsInTransition(0) ||
+                preview.GetCurrentAnimatorStateInfo(0).shortNameHash != MoveId || preview.GetFloat(PetClips.SpeedId) > 0)
+            {
+                transform.localScale = previewScale;
+                return;
+            }
+            float dt = Mathf.Min(Time.deltaTime, .05f);
+            transform.localScale = Vector3.Scale(previewScale, Body(dt, 0, 0, false));
+            Aim(dt, true, Vector3.zero, 0);
+        }
+
+        // 12-12 (QR, review round 9): Use the pet's facing axes, independent of FBX bone roll. Skip frames with no owner sample. 建议
+        void LateUpdate()
+        {
+            if (sampled != Time.frameCount || (GameSession.I && GameSession.I.Battle != null)) return;
+            var axes = facing.rotation;
+            if (head.joint && Mathf.Abs(yaw) + Mathf.Abs(nod) + Mathf.Abs(tilt) > .05f)
+                head.Turn(axes * Quaternion.Euler(nod, yaw, tilt) * Quaternion.Inverse(axes));
+
+            // 12-12 (QR, review round 9): Prick the ears on notice and flick one outwards, relative to the animated pose. 建议
+            if (flick > 0 || attention > .01f)
+            {
+                float kick = Mathf.Sin(flick * Mathf.PI) * 16;
+                var rightAxis = axes * Vector3.right;
+                var forward = axes * Vector3.forward;
+                if (left.joint) left.Turn(Quaternion.AngleAxis(10 * attention - (flickLeft ? kick : 0), rightAxis)
+                    * Quaternion.AngleAxis(-8 * attention, forward));
+                if (right.joint) right.Turn(Quaternion.AngleAxis(10 * attention - (flickLeft ? 0 : kick), rightAxis)
+                    * Quaternion.AngleAxis(8 * attention, forward));
+            }
+            // 12-12 (QR, review round 9): Upright plumes sway sideways, the low acorn tail yaws. Keep the clip's own wag visible. 建议
+            if (tail.joint && (calm > .01f || wag > 0))
+            {
+                float angle = swing * (calm * Mathf.Sin(phase * .72f) + 2 * wag * Mathf.Sin(phase * 6));
+                tail.Turn(Quaternion.AngleAxis(angle, shortTail ? Vector3.up : axes * Vector3.forward));
+            }
+        }
+    }
+}

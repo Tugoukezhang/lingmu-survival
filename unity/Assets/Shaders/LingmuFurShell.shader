@@ -14,7 +14,9 @@ Shader "Lingmu/FurShell"
     {
         _BaseMap ("Texture", 2D) = "white" {}
         _BaseColor ("Tint", Color) = (1, 1, 1, 1)
-        _FurMask ("Fur mask (R: 1 = fur)", 2D) = "white" {}
+        // 12-12 (QR, review round 9): Packed coats share the body's ear and value masks. Legacy red-only masks keep their colour. 建议
+        _FurMask ("Pet mask (pile, iris, ear, value)", 2D) = "white" {}
+        _Plush ("Pet paint", Range(0, 1)) = 0
         _Shell ("Shell (0 root .. 1 tip)", Range(0, 1)) = 0.5
         _FurLength ("Fur length (m, World/Fur.cs sets it from the model height)", Float) = 0.01
         _Density ("Locks per model height", Float) = 80
@@ -74,6 +76,8 @@ Shader "Lingmu/FurShell"
                 // 12-12 (QR, review round 9): Use float for the plane so imported mesh scales cancel accurately.
                 float4 _WildAxis;
                 half _OutlineFogKeep;
+                // 12-12 (QR, review round 9): Only packed masks carry the local paint correction.
+                half _Plush;
             CBUFFER_END
 
             // tangentOS: the volume normal (Editor/LingmuModelImport.VolumeNormals); uv3: bind-pose position in model heights
@@ -92,8 +96,8 @@ Shader "Lingmu/FurShell"
                 float3 ws = TransformObjectToWorld(v.positionOS.xyz);
                 half3 n = normalize(TransformObjectToWorldNormal(v.normalOS));
                 half3 vol = normalize(TransformObjectToWorldNormal(v.tangentOS.xyz) + 1e-5);
-                // grow half along the soft volume normal: the real normals split at seams and would tear the shells apart
-                half3 grow = normalize(n + vol);
+                // 12-12 (QR, review round 9): Follow the welded volume more closely so split normals don't fan out at island seams. 建议
+                half3 grow = normalize(lerp(n, vol, 0.78h));
                 float k = _Shell;
                 ws += grow * (_FurLength * k);
                 ws.y -= _FurLength * _Comb * k * k;   // combed: the tips settle downward
@@ -112,10 +116,7 @@ Shader "Lingmu/FurShell"
 
             float hash31(float3 p) { p = frac(p * 0.1031); p += dot(p, p.zyx + 31.32); return frac((p.x + p.y) * p.z); }
 
-            // 12-06 (2nd pass): hard little strand discs at hundreds per body height turned into sand-like grain at screen
-            // size, the opposite of "顺滑". Now soft LOCKS: smooth 3D value noise, stretched along the comb (down), two octaves.
-            // Where a lock gets smaller than about two pixels it fades to its average, so far away the fur is a soft halo
-            // instead of shimmering dots.
+            // 12-12 (QR, review round 9): One coherent bind-space octave keeps adjacent layers on the same clump at phone scale.
             float vnoise(float3 q)
             {
                 float3 c = floor(q), f = frac(q);
@@ -130,22 +131,23 @@ Shader "Lingmu/FurShell"
             half4 frag(Varyings i) : SV_Target
             {
                 half k = _Shell;
-                float3 q = i.bind * float3(1.0, 0.45, 1.0);   // locks hang: longer up-down than across
-                half s = vnoise(q) * 0.68h + vnoise(q * 2.3 + 5.1) * 0.32h;
-                s = saturate((s - 0.5h) * 1.45h + 0.5h);      // value noise bunches near .5: spread it into locks (softly: 顺滑, not cotton balls)
-                float px = length(fwidth(q));                 // locks per pixel
-                s = lerp(s, 0.5h, saturate(px * 2.2 - 0.5));
-                // a lock reaches this shell if it is long enough; soft ramps, so tips taper instead of stopping in a dot
-                half a = saturate((s - k * 0.72h) * 4.5h);
-                a *= SAMPLE_TEXTURE2D(_FurMask, sampler_FurMask, i.uv).r;
+                // 12-12 (QR, review round 9): Fade subpixel locks to a stable dense root. Taper tips twice, by length and by distance to a colour boundary. 建议
+                float3 q = i.bind * float3(1.0, 0.58, 1.0);
+                half s = lerp(vnoise(q), 0.5, smoothstep(0.22, 0.74, length(fwidth(q))));
+                half4 mask = SAMPLE_TEXTURE2D(_FurMask, sampler_FurMask, i.uv);
+                half a = smoothstep(0.02h, 0.45h, s + 0.20h - 0.55h * k);
+                a *= mask.r * smoothstep(0.0h, 0.48h, mask.r - 0.44h * k);
                 half3 n = normalize(i.grow);
                 half3 v = normalize(GetWorldSpaceViewDir(i.positionWS));
-                half edge = pow(1.0h - saturate(dot(n, v)), 1.5h);
-                a *= lerp(_Inner, 1.0h, edge) * (1.0h - 0.4h * k);
+                // 12-12 (QR, review round 9): Keep the face clear and soften the last few pixels of the silhouette. 建议
+                half edge = 1.0h - saturate(dot(n, v));
+                edge *= edge;
+                a *= lerp(_Inner, 0.94h, edge) * (1.0h - 0.79h * k * k);
                 clip(a - 0.01h);
 
-                half3 base = SAMPLE_TEXTURE2D(_BaseMap, sampler_BaseMap, i.uv).rgb * _BaseColor.rgb;
-                base *= lerp(0.93h, 1.05h, k);   // a touch darker in among the roots, lighter at the tips
+                // 12-12 (QR, review round 9): Use the same pigment and mip bias as the body so neighbouring tufts stay distinct. 建议
+                half3 base = SAMPLE_TEXTURE2D_BIAS(_BaseMap, sampler_BaseMap, i.uv, -0.35h * _Plush).rgb * _BaseColor.rgb;
+                base *= lerp(1.0h, 0.60h + 0.80h * mask.a, _Plush) * lerp(0.96h, 1.035h, k);
 
                 Light sun = GetMainLight(TransformWorldToShadowCoord(i.positionWS), i.positionWS, half4(1, 1, 1, 1));
                 half ndl = dot(n, sun.direction) * 0.5h + 0.5h;
@@ -156,8 +158,12 @@ Shader "Lingmu/FurShell"
                 half3 tone = lerp(lerp(_ShadowTint.rgb, _DeepTint.rgb, deep * 0.65h), half3(1.03h, 1.0h, 0.96h), lit);
                 half3 sunCol = sun.color / max(1.0h, max(sun.color.r, max(sun.color.g, sun.color.b)) * 0.9h);
                 half3 col = base * tone * sunCol + base * SampleSH(n) * _Ambient;
-                // the sun catches the strand tips at the edge facing it: a soft plush fringe, matte, in the fur's own colour
-                col += base * sunCol * (edge * saturate(dot(n, sun.direction) * 1.3h) * 0.28h * k * shadow);
+                // 12-12 (QR, review round 9): Carry the warm grazing light through the fringe without a white halo on dark coats. 建议
+                half side = dot(n, sun.direction);
+                half nap = edge * saturate(side * 1.45h) * (0.12h + 0.22h * k);
+                half through = mask.b * _Plush * saturate(0.32h - side) * (0.38h + 0.62h * edge);
+                col += sunCol * shadow * (base * half3(1.0h, 0.80h, 0.63h) * nap
+                                       + half3(0.18h, 0.063h, 0.034h) * through);
                 // 12-12 (QQ, GPT round 8 #1): Match the body's matte darkening (0.14 建议) and fog retention without changing strand coverage.
                 // 12-12 (QR, review round 9): Warm the painted body and fur together before dorsal shading and fog.
                 col += base.rgb * LingmuShopWash(i.positionWS);

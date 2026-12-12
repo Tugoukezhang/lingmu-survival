@@ -21,7 +21,8 @@ namespace Lingmu.UI
         // a small chip with an icon and a few words (info strips)
         RectTransform IconChip(RectTransform parent, Sprite icon, string text, float width)
         {
-            var c = Panel(parent, "chip " + text, Color.white, Kit5("slot_oat") ?? SubCardSprite, false).rectTransform; c.sizeDelta = new Vector2(width, 60);
+            // 12-12 (QR, review round 9): Use the softer neutral card under travel status. 建议
+            var c = Panel(parent, "chip " + text, Color.white, SubCardSprite, false).rectTransform; c.sizeDelta = new Vector2(width, 60);
             if (icon) { var i = Rect("icon", c).Place(new Vector2(0, 0.5f), new Vector2(0, 0.5f), new Vector2(12, 0), new Vector2(44, 44)).gameObject.AddComponent<Image>(); i.sprite = icon; i.preserveAspect = true; i.raycastTarget = false; }
             var t = Label(c, text, FsSub, WoodDark, true, TextAlignmentOptions.Left); t.rectTransform.Fill(); t.rectTransform.offsetMin = new Vector2(icon ? 64 : 16, 0);
             return c;
@@ -152,8 +153,9 @@ namespace Lingmu.UI
             {
                 var t = d.tasks[i];
                 int prog = Mathf.Max(0, Daily.Progress(s, t));
-                var row = Panel(b, "task", t.done ? Hex("eef5e4") : Color.white, SubCardSprite, false).rectTransform.Place(new Vector2(0.5f, 1), new Vector2(0.5f, 1), new Vector2(0, -96 - i * 158), new Vector2(1140, 142));
-                var well = Panel(row, "well", Color.white, Kit5("circle_cream") ?? FlatCircle, false).rectTransform.Place(new Vector2(0, 0.5f), new Vector2(0, 0.5f), new Vector2(20, 0), new Vector2(104, 104));
+                // 12-12 (QR, review round 9): Bring daily tasks into the same icon and card family. 建议
+                var row = Panel(b, "task", t.done ? Hex("eef5e4") : Color.white, SubCardSprite, false).rectTransform.Place(new Vector2(0.5f, 1), new Vector2(0.5f, 1), new Vector2(0, -112 - i * 170), new Vector2(1140, 142));
+                var well = Panel(row, "well", Color.white, HudFrost, false).rectTransform.Place(new Vector2(0, 0.5f), new Vector2(0, 0.5f), new Vector2(20, 0), new Vector2(104, 104));
                 var ic = TaskIcon(t.stat);
                 var img = Rect("icon", well).Fill(14).gameObject.AddComponent<Image>(); img.sprite = ic.StartsWith("item_") ? Icon(ic) : Kit(ic); img.preserveAspect = true; img.raycastTarget = false;
                 var name = Label(row, t.text, FsBody, WoodDark, true, TextAlignmentOptions.Left); name.rectTransform.Place(new Vector2(0, 1), new Vector2(0, 1), new Vector2(148, -14), new Vector2(700, 50));
@@ -167,23 +169,26 @@ namespace Lingmu.UI
                 else
                 {
                     Clover(row, 52).Place(new Vector2(1, 0.5f), new Vector2(1, 0.5f), new Vector2(-150, 0), new Vector2(52, 52));
-                    Label(row, $"+{Daily.TaskReward}", FsTitle, Hex("b07a2a"), true, TextAlignmentOptions.Left).rectTransform.Place(new Vector2(1, 0.5f), new Vector2(1, 0.5f), new Vector2(-30, 0), new Vector2(110, 56));
+                    // 12-12 (QR, review round 9): Keep reward digits legible on pale paper. 建议
+                    Label(row, $"+{Daily.TaskReward}", FsBody, goldDistance, true, TextAlignmentOptions.Left).rectTransform.Place(new Vector2(1, 0.5f), new Vector2(1, 0.5f), new Vector2(-30, 0), new Vector2(110, 56));
                 }
             }
             // all three: the bonus
             int done = d.tasks.Count(x => x.done);
             var bonus = Panel(b, "bonus", d.bonus ? Hex("eef5e4") : Hex("fff7e0"), SubCardSprite, false).rectTransform.Place(new Vector2(0.5f, 0), new Vector2(0.5f, 0), new Vector2(0, 40), new Vector2(1140, 120));
+            // 12-12 (QR, review round 9): Leave the full reward caption clear of the progress markers. 建议
             var bt = Label(bonus, d.bonus ? "今天的奖励都领完了，明天再来！" : $"额外奖励 · 完成 {done}/3", FsBody, WoodDark, true, TextAlignmentOptions.Left); bt.rectTransform.Place(new Vector2(0, 0.5f), new Vector2(0, 0.5f), new Vector2(30, 0), new Vector2(520, 56));
             for (int i = 0; i < 3; i++)
             {
-                var dot = KitImage(bonus, i < done ? "tick" : "lock", 46); dot.rectTransform.Place(new Vector2(0, 0.5f), new Vector2(0, 0.5f), new Vector2(340 + i * 56, 0), new Vector2(46, 46));
+                var dot = KitImage(bonus, i < done ? "tick" : "lock", 46); dot.rectTransform.Place(new Vector2(0, 0.5f), new Vector2(0, 0.5f), new Vector2(496 + i * 56, 0), new Vector2(46, 46));
                 if (i >= done) dot.color = new Color(1, 1, 1, 0.5f);
                 if (d.bonus) dot.gameObject.SetActive(false);
             }
             if (!d.bonus)
             {
                 Clover(bonus, 52).Place(new Vector2(1, 0.5f), new Vector2(1, 0.5f), new Vector2(-330, 0), new Vector2(52, 52));
-                Label(bonus, $"+{Daily.AllBonus}", FsTitle, Hex("b07a2a"), true, TextAlignmentOptions.Left).rectTransform.Place(new Vector2(1, 0.5f), new Vector2(1, 0.5f), new Vector2(-210, 0), new Vector2(110, 56));
+                // 12-12 (QR, review round 9): Match the individual reward ink and weight. 建议
+                Label(bonus, $"+{Daily.AllBonus}", FsBody, goldDistance, true, TextAlignmentOptions.Left).rectTransform.Place(new Vector2(1, 0.5f), new Vector2(1, 0.5f), new Vector2(-210, 0), new Vector2(110, 56));
                 var seed = Rect("seed", bonus).Place(new Vector2(1, 0.5f), new Vector2(1, 0.5f), new Vector2(-150, 0), new Vector2(64, 64)).gameObject.AddComponent<Image>(); seed.sprite = Icon("item_seed_carrot"); seed.preserveAspect = true; seed.raycastTarget = false;
                 Label(bonus, "种子", FsSub, WoodDark, true, TextAlignmentOptions.Left).rectTransform.Place(new Vector2(1, 0.5f), new Vector2(1, 0.5f), new Vector2(-30, 0), new Vector2(110, 50));
             }
@@ -202,7 +207,8 @@ namespace Lingmu.UI
             openPanel = "report";
             SetHud(false);
             GameAudio.Play("dayend");
-            modal.gameObject.SetActive(true);
+            // 12-12 (QR, review round 9): A same-frame day change must cancel the previous panel fade. 建议
+            UiMotion.Reveal(modal);
             if (mover) mover.enabled = false;
             PlayerMover.Stick = Vector2.zero;
             var b = NewBox($"第 {r.endedDay} 天的日记", new Vector2(1440, 840));
@@ -268,7 +274,9 @@ namespace Lingmu.UI
             Label(plate, title, FsTitle + 4, WoodDark, true).rectTransform.Fill();
             UiMotion.PopIn(plate);
             var t = Label(celebration, line, FsBody, Cream, true); FineEdge(t); t.rectTransform.Place(new Vector2(0.5f, 0.56f), new Vector2(0.5f, 0.5f), new Vector2(0, -372), new Vector2(1000, 50));
-            var ok = Button(celebration, "继续", Yellow, WoodDark, FsBody + 2, () => { if (celebration) Destroy(celebration.gameObject); });
+            // 12-12 (QR, review round 9): Let the celebration clear with the shared fade and release input immediately. 建议
+            var sheet = celebration;
+            var ok = Button(celebration, "继续", Yellow, WoodDark, FsBody + 2, () => { if (sheet) UiMotion.PopOut(sheet, sheet, true); });
             ((RectTransform)ok.transform).Place(new Vector2(0.5f, 0), new Vector2(0.5f, 0), new Vector2(0, 48), new Vector2(300, 96));
             GameAudio.Play("levelup", 0.9f);
         }

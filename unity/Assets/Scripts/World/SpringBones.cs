@@ -1,8 +1,7 @@
 // Ears, tails, manes and long fur swing after the body (owner 11-22: "宠物毛发是固定死的"). After the animation each frame,
 // every secondary bone's tip is a small mass on a spring: it lags behind when the pet runs or turns, overshoots a little
 // and settles back to where the clip put it, so the motion authored in Blender (tools/blender/pet_motions.py) still shows.
-// Which bones: Tripo's quadruped rig names the body (Spine, Head, Limb); its extra bones are plain "bone_N". Those that
-// do not lead to a leg are ears, tail, cheek fur and the like.
+// 12-12 (QR, review round 9): Tripo also numbers some paws and faces. Pick soft joints by the skin weights of each rig.
 using System.Collections.Generic;
 using UnityEngine;
 
@@ -40,10 +39,27 @@ namespace Lingmu.World
             nodes.Clear();
             var all = GetComponentsInChildren<Transform>(true);
             var picked = new List<Transform>();
+            // 12-12 (QR, review round 9): ModelLibrary sets the same key before Add in every scene, including GaleArena.
+            string key = gameObject.name;
+            string species = key.StartsWith("pet_", System.StringComparison.Ordinal) ? key.Substring("pet_".Length) : key;
+            var (_, left, right, tail) = PetLife.Joints(species);
             foreach (var t in all)
             {
-                bool secondary = (t.name.StartsWith("bone_") && !IsBody(t) && !LeadsToLeg(t)) ||
-                                 t.name.StartsWith("Tail") || t.name.StartsWith("Ear") || t.name.StartsWith("Cap");
+                // 12-12 (QR, review round 9): Keep weighted tips and ornaments beyond the shared roots. Skip empty leaves. 建议
+                string id = t.name;
+                bool secondary = id == left || id == right || id == tail || (species switch
+                {
+                    // 12-12 (QR, review round 9): Fox 24–26 carry a forepaw, pup 15 the nose and cat 6–7 the neck and skull. 建议
+                    "fox" => id is "bone_20" or "bone_22",
+                    "pup" => id is "bone_19" or "bone_20" or "bone_30" or "bone_34" or "bone_35" ||
+                             id.EndsWith("Tail_0", System.StringComparison.Ordinal),
+                    "shadecat" => id is "bone_42" or "bone_43",
+                    "acorn" => id is "Ear2.L" or "Ear2.R" or "Tail2" or "Tail3",
+                    "shark" or "starbear" => false,
+                    // 12-12 (QR, review round 9): Preserve the previous selection for other rigs.
+                    _ => (id.StartsWith("bone_") && !IsBody(t) && !LeadsToLeg(t)) ||
+                         id.StartsWith("Tail") || id.StartsWith("Ear") || id.StartsWith("Cap")
+                });
                 if (!secondary) continue;
                 if (t.GetComponentInParent<SkinnedMeshRenderer>() == null && t.parent == null) continue;
                 picked.Add(t);

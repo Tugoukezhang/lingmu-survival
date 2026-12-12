@@ -133,15 +133,9 @@ namespace Lingmu.Game
                 things[c.id] = go;
                 if (S.expedition.changes.chests.Contains(c.id)) chest.SetOpened();
             }
-            // 12-08 (QL, Antigravity round 6 #4: "a charred dirty blot on the bright grass"): the brambles' texture is a mid
-            // brown (124,77,58), but under PBR their tangle shadowed itself to (49,40,47). They light like the ground they
-            // grow in (Outdoor Surface, stone role: the island top's half-Lambert and cool, lifted cast shadows)
+            // 12-12 (QR, review round 9): ModelLibrary shares the outdoor stone paint directly. Attaching a fixture would clone it for every tile. 建议
             foreach (var t in isl.thorns)
-            {
-                var bramble = ModelLibrary.Place("thorn", props, W(t.tx, t.ty), .95f, true, Hash(t.id, isl.seed) % 360);
-                OutdoorFixture.Attach(bramble, OutdoorFixture.Surface.Stone);
-                things[t.id] = bramble;
-            }
+                things[t.id] = ModelLibrary.Place("thorn", props, W(t.tx, t.ty), .95f, true, Hash(t.id, isl.seed) % 360);
             var lily = Resources.Load<Material>("Materials/LilyPad");
             var rng = new System.Random(isl.seed * 17 + 9);
             for (int y = 1; y < isl.rows - 1; y++)

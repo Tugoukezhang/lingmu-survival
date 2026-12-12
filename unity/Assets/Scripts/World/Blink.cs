@@ -18,6 +18,9 @@ namespace Lingmu.World
         {
             if (!model || !eyesClosed) return null;
             var b = model.AddComponent<Blink>();
+            // 12-12 (QR, review round 9): Standalone pets have no actor to bind idle motion. Exclude all parented rigs, including GaleArena.
+            if (!model.transform.parent && model.name.StartsWith("pet_", System.StringComparison.Ordinal))
+                PetLife.Add(model, model.name.Substring("pet_".Length), null);
             var list = new List<Renderer>();
             // P13c: the far LOD has its own baked atlas; the closed-eye texture would scramble it, and blinks don't read that far.
             foreach (var r in model.GetComponentsInChildren<Renderer>(true)) if (!(r is ParticleSystemRenderer) && r.name != "far") list.Add(r);

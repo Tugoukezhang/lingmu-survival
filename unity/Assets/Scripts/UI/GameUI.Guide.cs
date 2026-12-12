@@ -95,20 +95,21 @@ namespace Lingmu.UI
             };
         }
 
-        // 12-08 (QM, GPT round 7 #5: "the short boarding instruction leaves over half its bright plate empty; that blank paper
-        // outweighs the cue"): the plate hugs its line (icon 58 + text + 22), 240-506 wide; long lines still wrap at 506 建议
+        // 12-12 (QR, review round 9): Measure on text or size changes only. Reserve space for the marker, padding and a second line. 建议
         string goalFitted;
+        float goalScale;
         void FitGoalCard()
         {
-            if (!goalCard || goalText.text == goalFitted) return;
-            goalFitted = goalText.text;
-            float line = string.IsNullOrEmpty(goalFitted) ? 0 : goalText.GetPreferredValues(goalFitted, 9999, 64).x;
-            goalCard.sizeDelta = new Vector2(Mathf.Clamp(line + 58 + 22, 240, 506), goalCard.sizeDelta.y);
+            if (!goalCard || (goalText.text == goalFitted && goalScale == TextScale)) return;
+            goalFitted = goalText.text; goalScale = TextScale;
+            goalText.enableAutoSizing = true; goalText.fontSizeMin = FsMin; goalText.fontSizeMax = FsSub * goalScale;
+            float line = string.IsNullOrEmpty(goalFitted) ? 0 : goalText.GetPreferredValues(goalFitted, 9999, 96).x;
+            goalCard.sizeDelta = new Vector2(Mathf.Clamp(line + 112, 262, 536), line > 424 ? 116 : 88);
         }
 
         void UpdateGuide()
         {
-            FitGoalCard();
+            // 12-12 (QR, review round 9): Project world marks after the camera moves. Card fitting now runs in Update. 建议
             var cam = Camera.main;
             bool show = openPanel == null && session.Battle == null && goalAt.HasValue && cam && session.player;
             if (show)
@@ -206,7 +207,8 @@ namespace Lingmu.UI
             var cur = goal ?? Goals.Pick(s, followGoal);
             if (cur != null && !all.Exists(g => g.id == cur.id)) all.Insert(0, cur);
             bool photo = s.world?.endingPhotoJpeg != null;
-            var b = NewBox("现在可以做", new Vector2(1180, Mathf.Min(916, 194 + Mathf.Max(1, all.Count) * 138 + (photo ? TouchMin : 0))));
+            // 12-12 (QR, review round 9): Size the goals sheet for the new two-line rows. 建议
+            var b = NewBox("现在可以做", new Vector2(1180, Mathf.Min(916, 194 + Mathf.Max(1, all.Count) * 158 + (photo ? TouchMin : 0))));
             var list = List(b, 108);
             if (photo)
             {
@@ -218,23 +220,26 @@ namespace Lingmu.UI
             {
                 bool on = cur != null && cur.id == g.id;
                 var row = SubPanel(list, "goal", on ? Hex("f4e9cc") : Color.white).rectTransform;
-                row.sizeDelta = new Vector2(0, 122);
-                Chip(row, Goals.LineNames[g.line], g.line == "daily" ? Sky : g.line == "town" ? Hex("d1dfc4") : Picked, 112, 50).TopL(16, 36, 112, 50);
+                // 12-12 (QR, review round 9): Separate action rows and centre category chips. 建议
+                row.sizeDelta = new Vector2(0, 146);
+                Chip(row, Goals.LineNames[g.line], g.line == "daily" ? Sky : g.line == "town" ? Hex("d1dfc4") : Picked, 112, 50).TopL(20, 48, 112, 50);
                 var instruction = g.id == "guide:return" ? "坐飞艇回家，或在营火边过夜" : g.text.Replace("点右上「", "从「更多」打开「");
-                Label(row, instruction + (g.have >= 0 ? $"（{g.have}/{g.need}）" : ""), FsSub, Ink, false, TextAlignmentOptions.Left).Pad(147, 31, 228, 6);
+                // 12-12 (QR, review round 9): Emphasise the tracked step and keep the location on its own baseline. 建议
+                Label(row, instruction + (g.have >= 0 ? $"（{g.have}/{g.need}）" : ""), FsSub, Ink, on, TextAlignmentOptions.Left).Pad(150, 52, 228, 8);
                 string where = g.area == null ? "在面板里做" : g.area == session.Area?.Id ? "就在这个岛" : "在" + Goals.AreaName(g.area);
-                Label(row, where, FsMin, Muted, false, TextAlignmentOptions.Left).LowL(148, 5, 420, 37);
+                Label(row, where, FsMin, Muted, false, TextAlignmentOptions.Left).LowL(150, 10, 420, 40);
                 if (g.area == null)
                 {
                     var captured = g;
-                    Button(row, "看看", Yellow, WoodDark, FsSub, () => OpenGoalPanel(captured)).TopR(16, 23, 184, 76);
+                    // 12-12 (QR, review round 9): Align the current state with the full-size track buttons. 建议
+                    Button(row, "看看", Yellow, WoodDark, FsSub, () => OpenGoalPanel(captured)).TopR(16, 29, 184, TouchMin);
                 }
-                else if (on) Label(row, "正在指路", FsMin, GrassDark, true).TopR(18, 33, 177, 56);
+                else if (on) Label(row, "正在指路", FsMin, GrassDark, true).TopR(18, 45, 177, 56);
                 else
                 {
                     string id = g.id;
                     Button(row, "指路", Yellow, WoodDark, FsSub,
-                        () => { followGoal = id; followShip = false; Close(); RefreshGoal(); }).TopR(16, 23, 184, 76);
+                        () => { followGoal = id; followShip = false; Close(); RefreshGoal(); }).TopR(16, 29, 184, TouchMin);
                 }
             }
         }
@@ -262,7 +267,8 @@ namespace Lingmu.UI
             if (bagPunch >= 0)
             {
                 float t = (Time.unscaledTime - bagPunch) / .23f;
-                bagCell.localScale = Vector3.one * Mathf.Lerp(1.09f, 1, t);
+                // 12-12 (QR, review round 9): Pulse only the bag graphic so a pickup cannot fight its press scale. 建议
+                bagCell.Find("disc").localScale = Vector3.one * Mathf.Lerp(1.09f, 1, t);
                 if (t >= 1) bagPunch = -9;
             }
         }

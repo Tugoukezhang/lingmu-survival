@@ -1,108 +1,337 @@
-// 12-06 (质感大修, owner: "战斗玩法的动作特效也不够"): the impact language of the 乘风 match. A launch kicks a ring of
-// wind and dust off the ground, the sliding pet draws a wind ribbon, every contact flashes a ground ring and a fan of
-// streaking sparks (rock and rim bounces had no picture at all), and the camera gives a small kick scaled by the hit.
-// All of it is presentation: the shot is already resolved by Rules/Gale.cs before the replay starts.
+// 12-12 (QR, review round 9): A match owns the effects. Only the replay asks for beats, never the precomputed final state. 建议
+using System.Collections.Generic;
+using Lingmu.Rules;
 using UnityEngine;
-using UnityEngine.Rendering;
+using Pet = Lingmu.World.GaleArena.PetView;
 
 namespace Lingmu.World
 {
-    public static class GaleFx
+    internal sealed partial class GaleFx
     {
-        // a flat ring on the ground that bursts outward and fades (radius in metres)
-        public static void Ring(Vector3 at, Color c, float from, float to, float life)
+        // 12-12 (QR, review round 9): Leave room under 300 for wind, affection and guardian motes. Recycle the oldest transient under load. 建议
+        const int Limit = 208;
+        const float Tau = 2 * Mathf.PI;
+        static readonly Vector3 Up = Vector3.up;
+        static readonly Color Milk = new Color(1, .975f, .88f);
+        static readonly Color Honey = new Color(1, .82f, .53f);
+        static readonly Color Peach = new Color(1, .72f, .72f);
+        static readonly Color Mist = new Color(.69f, .61f, .85f);
+        readonly GaleBrush paint;
+        readonly Vector3 centre;
+        readonly System.Random random;
+        Vector3 right, up, front;
+        float clock, thaw;
+        internal bool Frozen => Time.unscaledTime < thaw;
+        internal float Clock => clock;
+        internal Vector3 wind;
+        internal float strength;
+        readonly Fleck[] pool = new Fleck[Limit];
+        int cursor;
+        float kick, kickTime, kickStart;
+        Vector3 offset, lastEye;
+
+        // 12-12 (QR, review round 9): Ballistic sprites, expanding washes and flat circles all use the same bounded store. 建议
+        struct Fleck
         {
-            var go = GameObject.CreatePrimitive(PrimitiveType.Quad);
-            Object.Destroy(go.GetComponent<Collider>());
-            go.name = "gale ring";
-            go.transform.SetPositionAndRotation(at, Quaternion.Euler(90, Random.Range(0f, 360f), 0));
-            var r = go.GetComponent<MeshRenderer>();
-            r.sharedMaterial = PropFx.Ink("ring"); r.shadowCastingMode = ShadowCastingMode.Off; r.receiveShadows = false;
-            go.AddComponent<RingFade>().Init(r, c, from, to, life);
+            public Brush brush;
+            public Vector3 start, velocity;
+            public Color tint;
+            public float born, life, size, end, angle, spin, gravity;
+            public bool flat;
         }
 
-        // short glowing streaks thrown out in a fan around `normal` (world direction, flattened)
-        public static void Sparks(Vector3 at, Vector3 normal, Color a, Color b, int count, float speed)
+        // 12-12 (QR, review round 9): The shared buffer also covers three simultaneous 24-point ribbons, the cloth, and overlapping cast and catch effects. 建议
+        internal GaleFx(Transform root, int seed, Material ink, List<Object> owned)
         {
-            var ps = PropFx.Emitter(null, "dot", .35f);
-            var pr = ps.GetComponent<ParticleSystemRenderer>();
-            pr.renderMode = ParticleSystemRenderMode.Stretch; pr.velocityScale = .085f; pr.lengthScale = 1.1f;
-            ps.transform.position = at;
-            normal.y = 0;
-            var n = normal.sqrMagnitude > 1e-4f ? normal.normalized : Vector3.forward;
+            random = new System.Random(seed ^ 0x721a);
+            centre = root.position;
+            paint = new GaleBrush(root, "gale strokes", ink, owned, 640, 1);
+        }
+
+        // 12-12 (QR, review round 9): Private random stream so extra petals cannot affect the match or the host scene. 建议
+        float R(float min, float max) => Mathf.Lerp(min, max, (float)random.NextDouble());
+        static Vector3 Radial(float a) => new Vector3(Mathf.Cos(a), 0, Mathf.Sin(a));
+        static Color Alpha(Color c, float a) { c.a *= Mathf.Clamp01(a); return c; }
+        Vector3 Ground(Vector3 at) { at.y = centre.y + .095f; return at; }
+        static Color Tint(Pet p) => p.element switch
+        {
+            "火" => new Color(1, .68f, .43f), "水" => new Color(.59f, .86f, .97f),
+            "森" => new Color(.73f, .88f, .52f), "光" => Honey, "暗" => Mist, _ => Milk
+        };
+
+        // 12-12 (QR, review round 9): Prefer free slots, then evict in birth order. Every emission has a strictly positive duration. 建议
+        void Emit(Brush brush, Vector3 start, Vector3 velocity, float size, float life, Color tint,
+            float gravity = 0, float spin = 0, float angle = 0, float end = 0, bool flat = false)
+        {
+            int slot = cursor;
+            for (int i = 0; i < Limit; i++)
+            {
+                int j = (cursor + i) % Limit;
+                if (pool[j].life <= 0) { slot = j; break; }
+                if (pool[j].born < pool[slot].born) slot = j;
+            }
+            cursor = (slot + 1) % Limit;
+            pool[slot] = new Fleck { brush = brush, start = start, velocity = velocity, size = size,
+                life = life, tint = tint, born = clock, gravity = gravity, spin = spin, angle = angle, end = end, flat = flat };
+        }
+
+        // 12-12 (QR, review round 9): Rings use diameter, not radius. Air flashes face the lens and never light the rest of the screen. 建议
+        internal void Ring(Vector3 at, Color tint, float diameter, float life)
+            => Emit(Brush.Ring, Ground(at), default, .58f, life, tint, end: diameter, flat: true);
+
+        // 12-12 (QR, review round 9): Radial spacing keeps individual silhouettes visible even when several contacts share a sample. 建议
+        internal void Scatter(Brush brush, Vector3 at, int count, float size, float speed, Color tint)
+        {
+            float angle = R(0, Tau);
             for (int i = 0; i < count; i++)
             {
-                // most go out along the normal, a few back across it, all with a little lift
-                float ang = (Random.value < .78f ? 0 : 180) + Random.Range(-72f, 72f);
-                var d = Quaternion.Euler(0, ang, 0) * n + Vector3.up * Random.Range(.15f, .6f);
-                PropFx.Emit(ps, at, d.normalized * speed * Random.Range(.7f, 1.3f), Color.Lerp(a, b, Random.value),
-                    .075f * Random.Range(.8f, 1.25f), .28f * Random.Range(.8f, 1.15f));
+                var radial = Radial(angle + Tau * i / count);
+                bool soft = brush is Brush.Puff or Brush.Mist;
+                float spin = brush == Brush.Heart ? R(-.7f, .7f) : R(-5, 5);
+                Emit(brush, at + radial * size * .52f, (radial * R(.6f, 1) + Up * R(.52f, 1.26f)) * speed,
+                    size * R(.81f, 1.2f), soft ? .49f : R(.57f, .88f), tint, soft ? .4f : speed * 1.9f,
+                    spin, R(-.45f, .45f), soft ? size * 1.7f : size * .37f);
             }
-            Object.Destroy(ps.gameObject, .55f);
         }
 
-        // soft dust kicked backwards from the feet
-        public static void Dust(Vector3 at, Vector3 back, int count)
+        // 12-12 (QR, review round 9): Freeze the local motion clock for 75 ms even at double speed. The replay keeps its original holds. 建议
+        internal void Stop() => thaw = Time.unscaledTime + .075f;
+
+        // 12-12 (QR, review round 9): Kicks only start on the next Update, after Fire's camera invariant. No camera component survives teardown. 建议
+        internal void Shake(float amp, float duration)
         {
-            back.y = 0;
-            PropFx.Bits(at, "mist", new Color(1, .97f, .88f, .85f), Color.white, count, .32f, -.03f, .24f, .5f, .1f,
-                back.normalized * .55f);
+            if (kickTime > 0 && amp < kick * (1 - (Time.unscaledTime - kickStart) / kickTime)) return;
+            kick = amp; kickTime = duration; kickStart = Time.unscaledTime;
         }
 
-        // a small camera kick (metres at the camera); the strongest recent kick wins
-        public static void Shake(float amp, float time)
+        // 12-12 (QR, review round 9): Age once per frame even if a coroutine repaints the just-resolved pose later this frame. 建议
+        internal void Advance(Camera cam)
         {
-            var cam = Camera.main; if (!cam || amp <= 0) return;
-            var s = cam.GetComponent<CamShake>() ?? cam.gameObject.AddComponent<CamShake>();
-            s.Kick(amp, time);
+            clock += Mathf.Max(0, Time.deltaTime - Mathf.Max(0, thaw - (Time.unscaledTime - Time.unscaledDeltaTime)));
+            if (!cam) return;
+            var eye = cam.transform;
+            right = eye.right; up = eye.up; front = -eye.forward;
+            if (offset != Vector3.zero && eye.position == lastEye) eye.position -= offset;
+            offset = Vector3.zero;
+            float age = Time.unscaledTime - kickStart;
+            if (age >= kickTime) return;
+            float k = 1 - age / kickTime;
+            offset = (right * Mathf.Cos(age * 81) + up * (.58f * Mathf.Sin(age * 65))) * (kick * k * k);
+            eye.position += offset;
+            lastEye = eye.position;
         }
 
-        sealed class RingFade : MonoBehaviour
+        // 12-12 (QR, review round 9): Turn in the camera plane so drops, stars and snack crumbs remain legible from low pitch. 建议
+        void Card(Brush b, Vector3 at, float size, Color tint, float roll = 0)
         {
-            Renderer r; Color c; float from, to, life, age;
-            public void Init(Renderer renderer, Color colour, float a, float b, float seconds)
+            float x = Mathf.Cos(roll) * size, y = Mathf.Sin(roll) * size;
+            paint.Stamp(b, at, right * x + up * y, up * x - right * y, tint);
+        }
+
+        // 12-12 (QR, review round 9): Transparent brush order is fixed within one draw. Ground first, then ribbons, then the foreground eruption. 建议
+        internal void Draw(List<Pet> pets, Camera cam)
+        {
+            right = cam.transform.right; up = cam.transform.up; front = -cam.transform.forward;
+            // 12-12 (QR, review round 9): Mask the wind at the current visible paws, including the post-Update replay pose. 建议
+            Wind(pets);
+            foreach (var p in pets)
             {
-                r = renderer; c = colour; from = a; to = b; life = Mathf.Max(.05f, seconds);
-                Step();
+                if (!p.jelly || !p.holder.gameObject.activeInHierarchy) continue;
+                // 12-12 (QR, review round 9): Ground the visible paws. The contact patch softens as the pet lifts or shrinks and never tilts with the rig. 建议
+                var feet = p.jelly.position;
+                float lift = Mathf.Clamp01((feet.y - centre.y) / p.height);
+                float span = p.height * p.holder.localScale.x * (1.04f + .35f * lift);
+                paint.Stamp(Brush.Haze, Ground(feet), Vector3.right * span, Vector3.forward * span,
+                    new Color(.16f, .14f, .18f, .64f * (1 - lift)));
+                if (p.pull > 0) Gather(p);
+                if (p.foe) Affection(p);
+                Ribbon(p);
+                if (p.snackUntil > 0) SnackArc(p);
             }
-            void Update() { age += Time.deltaTime; Step(); }
-            void Step()
+            // 12-12 (QR, review round 9): A fast sample can carry more than one contact, but each burst is submitted only once. 建议
+            for (int i = 0; i < pending; i++)
             {
-                float k = Mathf.Clamp01(age / life), eased = 1 - (1 - k) * (1 - k) * (1 - k);
-                transform.localScale = Vector3.one * (2 * Mathf.Lerp(from, to, eased));
-                var tint = c; tint.a = c.a * Mathf.Pow(1 - k, 1.4f);
-                PropFx.Tint(r, tint);
-                if (k >= 1) Destroy(gameObject);
+                var b = bonks[i];
+                Burst(cam, b.hitter, b.target, b.mine, b.hard);
             }
+            pending = 0;
+            if (vineEnd > clock) Vines();
+            for (int i = 0; i < Limit; i++)
+            {
+                ref var f = ref pool[i];
+                if (f.life <= 0) continue;
+                float t = clock - f.born, k = t / f.life;
+                if (k >= 1) { f.life = 0; continue; }
+                float fade = 1 - k * k;
+                float size = Mathf.Lerp(f.size, f.end, f.end > f.size ? 1 - (1 - k) * (1 - k) : k * k);
+                var at = f.start + f.velocity * t - Up * (.5f * f.gravity * t * t);
+                var tint = Alpha(f.tint, fade);
+                if (f.flat) paint.Stamp(f.brush, at, Vector3.right * size, Vector3.forward * size, tint);
+                else
+                {
+                    if (f.brush == Brush.Star) size *= .86f + .24f * Mathf.Cos(k * 12);
+                    Card(f.brush, at, size, tint, f.angle + t * f.spin);
+                }
+            }
+            paint.Flush();
         }
-    }
 
-    // Additive camera kick. It only takes back its own offset when nothing else moved the camera since, so it never
-    // fights the orbit camera or the battle framing.
-    [DefaultExecutionOrder(1000)]
-    public sealed class CamShake : MonoBehaviour
-    {
-        float amp, life, age = 1, seed;
-        Vector3 applied, leftAt;
-        public void Kick(float a, float time)
+        // 12-12 (QR, review round 9): Reuse the visible guide samples plus the few live pet positions. Never sample the simulated end state. 建议
+        internal readonly List<Vector3> windGaps = new List<Vector3>(64);
+
+        // 12-12 (QR, review round 9): Four to eight long air strokes and four rolling light washes replace the bright pinpoints and comb-like sheen. 建议
+        void Wind(List<Pet> pets)
         {
-            float now = life > 0 ? amp * Mathf.Max(0, 1 - age / life) : 0;
-            if (a < now) return;
-            amp = a; life = Mathf.Max(.05f, time); age = 0; seed = Random.value * 50;
-        }
-        void LateUpdate()
-        {
-            if (transform.position == leftAt) transform.position -= applied;
-            applied = Vector3.zero;
-            if (age < life)
+            float speed = wind.magnitude;
+            if (speed < .001f) return;
+            int guideCount = windGaps.Count;
+            foreach (var p in pets)
+                if (p.jelly && p.holder.gameObject.activeInHierarchy) windGaps.Add(p.jelly.position);
+
+            var dir = wind / speed; var cross = Vector3.Cross(Up, dir);
+            int count = 4 + Mathf.RoundToInt(4 * strength);
+            for (int i = 0; i < count; i++)
             {
-                age += Time.unscaledDeltaTime;
-                float k = 1 - Mathf.Clamp01(age / life); k *= k;
-                float t = Time.unscaledTime * 34 + seed;
-                applied = (transform.right * (Mathf.PerlinNoise(t, 1.7f) - .5f) + transform.up * (Mathf.PerlinNoise(3.1f, t) - .5f)) * (2 * amp * k);
-                transform.position += applied;
+                float u = Mathf.Repeat(clock * speed * (.023f + .002f * (i % 3)) + .18f + i * .38197f, 1);
+                float side = (Mathf.Repeat(.08f + i * .724f, 1) - .5f) * 10;
+                var at = centre + dir * ((u - .5f) * 14) + cross * side + Up * .32f;
+                float fade = Mathf.Clamp01(Mathf.Min(u, 1 - u) * 5);
+                WindStroke(at, dir, cross, 2.65f + .28f * (i % 3), .19f, i % 2 == 0 ? .13f : -.13f, Alpha(Milk, .21f * fade));
             }
-            leftAt = transform.position;
+
+            // 12-12 (QR, review round 9): Stagger two warm washes per side so the open turf still catches light when the centre is masked. 建议
+            for (int i = 0; i < 4; i++)
+            {
+                float y = (i < 2 ? -1 : 1) * (i % 2 == 0 ? 3.25f : 1.85f);
+                float span = Mathf.Sqrt(Gale.Radius * Gale.Radius - y * y);
+                float x = Mathf.Repeat(clock * speed * .39f + (1 + i * .60f) * span, 2 * span) - span;
+                float fade = Mathf.Clamp01((span - Mathf.Abs(x)) / 1.35f);
+                WindStroke(Ground(centre + dir * x + cross * y), cross, dir, 4.1f, .74f, .22f,
+                    new Color(1, .96f, .72f, .14f * fade));
+            }
+            windGaps.RemoveRange(guideCount, windGaps.Count - guideCount);
+        }
+
+        // 12-12 (QR, review round 9): Curve the soft radial brush across four joined sections. Its alpha feathers both the sides and the tapered ends. 建议
+        void WindStroke(Vector3 at, Vector3 along, Vector3 across, float length, float halfWidth, float bow, Color ink)
+        {
+            Vector3 low = default, high = default;
+            Color previous = default;
+            for (int i = 0; i <= 4; i++)
+            {
+                float u = i * .25f, arc = 4 * u * (1 - u);
+                var axis = at + along * ((u - .5f) * length);
+                var mid = axis + across * (arc * bow);
+                var edge = across * (halfWidth * (.5f + .5f * arc));
+
+                // 12-12 (QR, review round 9): Cover both adjacent sections at each seam. Leave a 1.25 m clear radius and feather back to full opacity by 1.75 m. 建议
+                float nearest = float.MaxValue;
+                foreach (var spot in windGaps)
+                {
+                    var d = spot - axis;
+                    float a = Mathf.Max(0, Mathf.Abs(Vector3.Dot(d, along)) - length * .25f);
+                    float b = Mathf.Max(0, Mathf.Abs(Vector3.Dot(d, across) - bow * .5f) - halfWidth - Mathf.Abs(bow) * .5f);
+                    nearest = Mathf.Min(nearest, a * a + b * b);
+                }
+                var tint = Alpha(ink, (nearest - 1.25f * 1.25f) / 1.5f);
+                if (i > 0 && (previous.a > 0 || tint.a > 0))
+                    paint.Strip(Brush.Haze, low, high, mid + edge, mid - edge, previous, tint, u - .25f, u);
+                low = mid - edge; high = mid + edge; previous = tint;
+            }
+        }
+
+        // 12-12 (QR, review round 9): A 24-sample circular buffer per pet keeps both taper and stamped element wakes on the rendered bounce path. 建议
+        internal sealed class Tail
+        {
+            internal readonly Vector3[] points = new Vector3[24];
+            internal readonly float[] times = new float[24];
+            internal int first, count, emitted;
+            internal float next;
+            internal bool live;
+
+            internal void Start(Vector3 at, float t)
+            {
+                first = emitted = 0; count = 1; points[0] = at; times[0] = next = t; live = true;
+            }
+        }
+
+        // 12-12 (QR, review round 9): Join tapered sections edge to edge. Discard short or stationary samples to avoid billboarding a knot at rest. 建议
+        void Ribbon(Pet p)
+        {
+            var tail = p.tail;
+            const float life = .37f;
+            int n = tail.points.Length;
+            while (tail.count > 0 && clock - tail.times[tail.first] >= life)
+            {
+                tail.first = (tail.first + 1) % n;
+                tail.count--;
+            }
+            // 12-12 (QR, review round 9): Include the contact point on the entering frame. Locked poses add no distance on subsequent repaints. 建议
+            if (tail.live)
+            {
+                var head = p.jelly.position + Up * (p.height * .41f);
+                int end = (tail.first + tail.count) % n;
+                var delta = head - tail.points[(end + n - 1) % n];
+                if (tail.count == 0 || delta.sqrMagnitude > .0064f)
+                {
+                    if (tail.count != 0 && clock >= tail.next && p.stretch > .016f)
+                    {
+                        Element(p, head, delta.normalized, tail.emitted++);
+                        tail.next = clock + .052f;
+                    }
+                    tail.points[end] = head; tail.times[end] = clock;
+                    if (tail.count < n) tail.count++;
+                    else tail.first = (tail.first + 1) % n;
+                }
+            }
+            if (tail.count < 2) return;
+            var color = Color.Lerp(Tint(p), Milk, .22f);
+            var last = tail.points[tail.first];
+            var edge = Vector3.zero;
+            Color prev = Alpha(color, 0);
+            for (int i = 1; i < tail.count; i++)
+            {
+                int j = (tail.first + i) % n;
+                var point = tail.points[j];
+                float f = 1 - (clock - tail.times[j]) / life;
+                var normal = Vector3.Cross(front, point - last).normalized;
+                if (Vector3.Dot(normal, edge) < 0) normal = -normal;
+                var next = normal * (p.height * .37f * Mathf.Sqrt(f));
+                Color ink = Alpha(color, f * .94f);
+                paint.Strip(Brush.Ribbon, last - edge, last + edge, point + next, point - next, prev, ink);
+                // 12-12 (QR, review round 9): Two short tapered slashes persist between individual element emissions and during hit-stop. 建议
+                if (i == tail.count - 1 && f > .69f && p.stretch > .07f)
+                {
+                    var d = (point - last).normalized;
+                    paint.Stamp(Brush.Streak, point - d * .95f + normal * .52f, d * 1.74f, normal * .087f, Alpha(Milk, f));
+                    paint.Stamp(Brush.Streak, point - d * .69f - normal * .46f, d * 1.17f, normal * .066f, Alpha(Milk, f));
+                }
+                last = point; edge = next; prev = ink;
+            }
+        }
+
+        // 12-12 (QR, review round 9): Alternate the large motif and fine accents. No per-element material or emitter. 建议
+        void Element(Pet p, Vector3 head, Vector3 forward, int i)
+        {
+            var side = Vector3.Cross(front, forward).normalized * (i % 2 == 0 ? 1 : -1);
+            var at = head + side * R(.13f, .4f);
+            var v = side * .58f - forward * .9f + Up * .64f;
+            var ink = Tint(p);
+            switch (p.element)
+            {
+                case "火":
+                    Emit(Brush.Flame, at, v, .39f, .46f, Color.white, angle: R(-.55f, .55f));
+                    Emit(Brush.Dot, at, v * 1.9f, .13f, .58f, Honey);
+                    break;
+                case "水":
+                    Emit(Brush.Drop, at, v * 1.5f, .31f, .52f, Color.white, 6);
+                    if (i % 3 == 0) Ring(at, Alpha(ink, .86f), 1.25f, .45f);
+                    break;
+                case "森": Emit(Brush.Leaf, at, v, .43f, .62f, Color.white, 2, 8, i); break;
+                case "光": Emit(Brush.Star, at, v, .41f, .53f, Milk, spin: 2); break;
+                case "暗": Emit(Brush.Wisp, at, v, .51f, .54f, Color.white, spin: -2); break;
+                default: Emit(Brush.Curl, at, v, .47f, .49f, Milk, spin: 3); break;
+            }
         }
     }
 }

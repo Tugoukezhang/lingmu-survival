@@ -6,6 +6,8 @@ using UnityEngine;
 namespace Lingmu.Game
 {
     // Feet, pose pivot and imported rig are separate. Procedural posing never accumulates on the clip or moves the feet.
+    // 12-12 (QR, review round 9): Sample the yard and order-40 follower steps before the Animator and coroutine cameras. 建议
+    [DefaultExecutionOrder(50)]
     public class CompanionActor : MonoBehaviour
     {
         public string Uid { get; private set; }
@@ -14,17 +16,19 @@ namespace Lingmu.Game
         // 12-12 (QR, review round 9): Measure the standing coat once, before gestures or a turn change its bounds.
         internal Vector2 BodySize { get; private set; }
         GameSession session;
-        Transform pose, head, earL, earR;
+        // 12-12 (QR, review round 9): One shared bone layer per skin, independent of the feet and clip controller.
+        Transform pose;
+        PetLife life;
         GameObject skin;
         WorldTag bubble;
         Animator anim;
         Blink eyes;
-        bool speedParam, asleep, bonesOffset, evolved, human;
-        Quaternion headRot, leftRot, rightRot;
-        string species, gesture;
+        // 12-12 (QR, review round 9): Keep instantaneous travel separate from the smoothed Speed used by dock avoidance.
+        bool speedParam, asleep, evolved, human, clip, close, hurry;
+        string species, rig, gesture;
         float height, phase, gestureAge, gestureTime, interest, roll, pitch, hop, breathing, bubbleUntil;
-        // 12-06 (质感大修, owner: "宠物动作也很僵硬"): body language on top of the clips
-        float lastYaw, lastSpeed, turnLean, surge, spring, springV, wasMoving, glance, glanceTo, nextGlance, twitch, twitchSide, nextTwitch;
+        float lastYaw, lastSpeed, turnLean, surge, travel, idleIn, greetAfter;
+        Vector3 lookAt;
         Vector3 velocity, damp;
         Player.PlayerMover mover;
 
@@ -68,12 +72,15 @@ namespace Lingmu.Game
             bool h = (Form?.GetValue(p) ?? FormProp?.GetValue(p)) as string == "human";
             Pet = p;
             if (skin && Uid == p.uid && species == p.species && evolved == e && human == h) return;
-            RestoreBones();
+            // 12-12 (QR, review round 9): Disabling the old skin restores its bones before deferred destruction.
             if (skin) { skin.SetActive(false); Destroy(skin); }
             Uid = p.uid; species = p.species; evolved = e; human = h;
             height = h ? 1.04f : (species is "starbear" or "shark" ? .71f : .59f) * (e ? 1.22f : 1);
             pose.localPosition = Vector3.zero; pose.localRotation = Quaternion.identity; pose.localScale = Vector3.one;
-            skin = ModelLibrary.Place(SkinKey(species, e, h), pose, transform.position, height, true, 0);
+            // 12-12 (QR, review round 9): Use the rig actually placed, even when a human skin falls back to the animal. Preserve facing on a swap.
+            string key = SkinKey(species, e, h);
+            rig = key.EndsWith("_human", System.StringComparison.Ordinal) ? "human" : species;
+            skin = ModelLibrary.Place(key, pose, transform.position, height, true, transform.eulerAngles.y);
             // 12-12 (QR, review round 9): Size the idle step to the pet, excluding the contact shadow and mood tag.
             var body = skin.GetComponentInChildren<SkinnedMeshRenderer>();
             var size = body ? body.bounds.size : Vector3.one * height;
@@ -90,16 +97,12 @@ namespace Lingmu.Game
                     if (par.name == "Speed" && par.type == AnimatorControllerParameterType.Float) speedParam = true;
             }
             eyes = skin.GetComponentInChildren<Blink>();
-            head = earL = earR = null;
-            if (anim && anim.isHuman) head = anim.GetBoneTransform(HumanBodyBones.Head);
-            foreach (var t in skin.GetComponentsInChildren<Transform>())
-            {
-                var name = t.name.ToLowerInvariant();
-                if (!head && (name == "head" || name.EndsWith(":head"))) head = t;
-                if (!name.StartsWith("ear") && !name.Contains("_ear")) continue;
-                if (!earL && (name.Contains("left") || name.EndsWith("l"))) earL = t;
-                if (!earR && (name.Contains("right") || name.EndsWith("r"))) earR = t;
-            }
+            // 12-12 (QR, review round 9): Stagger idle actions across the yard and clear the previous skin's reaction. 建议
+            life = PetLife.Add(skin, rig, transform);
+            idleIn = life.Range(3.2f, 6.1f);
+            clip = close = hurry = false;
+            greetAfter = travel = turnLean = surge = lastSpeed = 0;
+            lastYaw = transform.eulerAngles.y;
             if (!bubble) bubble = WorldTag.Bubble(transform, height + .22f);
             bubble.transform.localPosition = Vector3.up * (height + .22f);
             asleep = false; gesture = null; interest = hop = pitch = roll = breathing = 0;
@@ -128,6 +131,8 @@ namespace Lingmu.Game
 
         public void Warp(Vector3 p)
         {
+            // 12-12 (QR, review round 9): A warp contributes no stride or launch to the new position.
+            travel = 0; hurry = false;
             transform.position = p; Speed = 0; velocity = damp = Vector3.zero;
         }
 
@@ -151,7 +156,11 @@ namespace Lingmu.Game
                 if (!found) step = Vector3.zero;
             }
             transform.position = here + step;
-            Speed = Mathf.Lerp(Speed, step.magnitude / Mathf.Max(.001f, dt), 1 - Mathf.Exp(-14 * dt));
+            // 12-12 (QR, review round 9): Match the accepted step over the Animator's real frame, cue compression while velocity still ramps. 建议
+            float distance = step.magnitude;
+            travel = distance / Mathf.Max(.001f, Time.deltaTime);
+            hurry = travel > 0 && desired.sqrMagnitude > 1.2f * 1.2f;
+            Speed = Mathf.Lerp(Speed, distance / Mathf.Max(.001f, dt), 1 - Mathf.Exp(-14 * dt));
             if (step.sqrMagnitude > .000003f) Face(here + step.normalized, dt, 12);
             if (step.sqrMagnitude > .00001f && asleep) Sleep(false);
         }
@@ -164,14 +173,16 @@ namespace Lingmu.Game
             if (asleep == on) return;
             asleep = on;
             if (eyes) eyes.Hold = on;
-            gesture = null;
+            // 12-12 (QR, review round 9): Sleep owns the entire pose, including both eyes, until the regular wake path.
+            gesture = null; clip = false;
             if (on) { PetClips.Play(anim, "sleep", .32f); Mark("zZ", new Color(.83f, .88f, 1), 10000); }
             else { MoveClip(); Mark(null, Color.white, 0); }
         }
-        void MoveClip()
+        // 12-12 (QR, review round 9): Allow a quicker return to planted feet when travel interrupts a seated or sniffing pose. 建议
+        void MoveClip(float fade = .20f)
         {
             if (anim && anim.runtimeAnimatorController && anim.HasState(0, Animator.StringToHash("Move")))
-                anim.CrossFadeInFixedTime("Move", .20f, 0);
+                anim.CrossFadeInFixedTime("Move", fade, 0);
         }
         public void Mark(string s, Color c, float seconds)
         {
@@ -179,16 +190,21 @@ namespace Lingmu.Game
         }
         public void Look(Vector3 target, float dt)
         {
-            Interest(); Face(target, dt, 5);
+            // 12-12 (QR, review round 9): Let the head find the signal before the slower body turn finishes. 建议
+            Interest(); lookAt = target; Face(target, dt, 5);
         }
-        public void Interest() => interest = 1;
+        // 12-12 (QR, review round 9): With no explicit target just prick the ears in the direction of travel.
+        public void Interest() { interest = 1; lookAt = transform.position + transform.forward; }
 
         public void Gesture(string act, float seconds = 1.1f)
         {
             if (gesture == "love" && gestureAge < gestureTime && act != "love") return;
+            // 12-12 (QR, review round 9): Coalesce yard greetings and proximity. Direct care always wins. Defer clip choice until after Walk. 建议
+            if (act == "hop" && Time.time < greetAfter) return;
+            if (act is "love" or "hop") greetAfter = Time.time + 6;
+            if (clip) MoveClip();
+            clip = false;
             Sleep(false); gesture = act; gestureAge = 0; gestureTime = seconds;
-            if (act is "sniff" or "work") PetClips.Play(anim, "eat", .18f);
-            else if (act is "hop" or "love") PetClips.Play(anim, "happy", .15f);
         }
         public void Love()
         {
@@ -197,85 +213,107 @@ namespace Lingmu.Game
                 new Color(1, .72f, .77f), 10, .61f, -.025f, .13f, 1.06f, .10f);
         }
 
-        void RestoreBones()
+        // 12-12 (QR, review round 9): Greet on entry, rearm outside the normal follow slot, and count quiet time only while planted. 建议
+        void Idle(Vector3 hero, float dt, bool still)
         {
-            if (!bonesOffset) return;
-            if (head) head.localRotation = headRot;
-            if (earL) earL.localRotation = leftRot;
-            if (earR) earR.localRotation = rightRot;
-            bonesOffset = false;
+            if (asleep || !session.player || session.Clock.Paused) return;
+            float distanceSq = hero.sqrMagnitude;
+            if (distanceSq > 1.8f * 1.8f) close = false;
+            if (!close && distanceSq < 1.32f * 1.32f)
+            {
+                close = true;
+                if (gesture != "work") Gesture("hop");
+            }
+            if (!still || gesture != null || interest > 0 || (idleIn -= dt) > 0) return;
+            idleIn = life.Range(5.5f, 10f);
+            float choice = life.Range(0, 1);
+            if (choice < .35f) Gesture("tilt");
+            else if (choice < .65f) Gesture("stretch", 1.65f);
+            else if (rig is "shark" or "starbear") Gesture("sit", 2.8f);
+            else Gesture("sniff", 1.5f);
         }
-        void Update() => RestoreBones();
-        void LateUpdate()
+
+        // 12-12 (QR, review round 9): Keep strides during a moving greeting. The stationary happy/cheer clips already contain two hops. 建议
+        void AnimateGesture(float dt, bool still, out float joy, out float stretch)
         {
-            float dt = Mathf.Min(Time.deltaTime, .05f);
-            if (!session || session.Battle != null) { if (anim) anim.speed = 1; return; }
-            if (bubbleUntil > 0 && Time.time >= bubbleUntil) { bubble.SetMood(null, Color.white); bubbleUntil = 0; }
-            phase += dt * (asleep ? 2.2f : Speed > .12f ? 7 + Speed * 2 : 2.8f);
-            interest = Mathf.MoveTowards(interest, 0, dt * 1.4f);
-            float k = 1 - Mathf.Exp(-11 * dt);
+            joy = stretch = 0;
             float lean = 0, tilt = 0, lift = 0;
+            bool happy = gesture is "hop" or "love";
+            if (!still && clip) { MoveClip(.08f); clip = false; }
+            if (!still && !happy) gesture = null;
             if (gesture != null)
             {
+                if (still && gestureAge == 0 && dt > 0)
+                {
+                    // 12-12 (QR, review round 9): Keep the landing interruptible for the length of the authored cheer or happy clip. 建议
+                    if (happy)
+                    {
+                        clip = PetClips.Play(anim, "happy", .15f);
+                        if (clip) gestureTime = Mathf.Max(gestureTime, rig is "shark" or "starbear" ? 1.4f : 1.2f);
+                    }
+                    else if (gesture is "sniff" or "work" or "sit") clip = PetClips.Play(anim, "eat", .18f);
+                }
                 gestureAge += dt;
-                float u = Mathf.Clamp01(gestureAge / gestureTime), bell = Mathf.Sin(Mathf.PI * u);
-                if (gesture is "sniff" or "work") lean = bell * (10 + 3 * Mathf.Sin(u * 13));
+                float u = Mathf.Clamp01(gestureAge / gestureTime);
+                float bell = Mathf.Sin(Mathf.PI * u);
+                // 12-12 (QR, review round 9): A short spring over moving paws, a full-body reach, or a nose dip if no clip is available. 建议
+                if (happy)
+                {
+                    joy = bell;
+                    if (!clip)
+                    {
+                        float flight = Mathf.Clamp01((u - .08f) / .42f);
+                        lift = height * .12f * 4 * flight * (1 - flight);
+                    }
+                }
+                else if (gesture == "stretch") { stretch = .034f * bell; lean = -12 * bell; }
                 else if (gesture == "tilt") tilt = bell * 11;
-                else lift = .15f * Mathf.Sin(Mathf.PI * Mathf.Clamp01((u - .08f) / .52f));
-                if (u >= 1) { gesture = null; MoveClip(); }
+                else if (!clip) lean = bell * (10 + 3 * Mathf.Sin(u * 13));
+                if (u >= 1)
+                {
+                    // 12-12 (QR, review round 9): Happy and cheer exit on their own. Let the last landing finish.
+                    if (clip && !happy) MoveClip();
+                    gesture = null; clip = false;
+                }
             }
-            if (speedParam)
-            {
-                var (param, rate) = PetClips.Stride(human ? "human" : species, Speed, height);
-                anim.SetFloat("Speed", param, .12f, dt);
-                if (gesture == null && !asleep) anim.speed = rate;   // feet keep pace with the ground (gestures play at 1)
-            }
+            // 12-12 (QR, review round 9): Ease the head independently, keeping the pivot flat under the planted paws. 建议
+            float k = 1 - Mathf.Exp(-11 * dt);
+            pitch = Mathf.Lerp(pitch, lean, k);
+            roll = Mathf.Lerp(roll, tilt, k);
+            hop = Mathf.Lerp(hop, lift, k);
+        }
+
+        // 12-12 (QR, review round 9): Body and playback must be current before coroutine captures. Never write a battle pose. 建议
+        void Update()
+        {
+            float v = travel; bool run = hurry;
+            travel = 0; hurry = false;
+            if (!session || !life || session.Battle != null) return;
+            float dt = Mathf.Min(Time.deltaTime, .05f);
+            if (bubbleUntil > 0 && Time.time >= bubbleUntil) { bubble.SetMood(null, Color.white); bubbleUntil = 0; }
+            var hero = session.player ? session.player.position - transform.position : Vector3.zero;
+            bool still = v <= PetClips.Stopped;
+            Idle(hero, dt, still);
+            AnimateGesture(dt, still, out float joy, out float stretch);
+            if (speedParam) PetClips.Travel(anim, rig, v, height, clip || asleep);
+
+            // 12-12 (QR, review round 9): Keep the travel lean, damp the turn at low speed and leave sleeping paws in the authored pose. 建议
+            float k = 1 - Mathf.Exp(-11 * dt);
             breathing = Mathf.Lerp(breathing, asleep ? 1 : 0, k * .65f);
-            // 12-06: lean into turns, tip forward speeding up and back braking, a springy squash on start and stop
             float yawNow = transform.eulerAngles.y, moving01 = Mathf.Clamp01(Speed / 1.2f);
             float yawRate = Mathf.DeltaAngle(lastYaw, yawNow) / Mathf.Max(dt, 1e-4f); lastYaw = yawNow;
             float accel = (Speed - lastSpeed) / Mathf.Max(dt, 1e-4f); lastSpeed = Speed;
-            turnLean = Mathf.Lerp(turnLean, Mathf.Clamp(-yawRate * .035f, -9, 9) * moving01, k);   // 建议
-            surge = Mathf.Lerp(surge, asleep ? 0 : Mathf.Clamp(accel * .9f, -7, 7), 1 - Mathf.Exp(-8 * dt));   // 建议
-            float movingNow = Speed > .25f ? 1 : 0;
-            springV += (movingNow - wasMoving) * 2.6f; wasMoving = movingNow;
-            float sub = dt * .5f;
-            for (int s = 0; s < 2; s++) { springV += (-160 * spring - 13 * springV) * sub; spring += springV * sub; }
-            float sq = Mathf.Clamp(spring * .16f, -.05f, .05f);
-            // idle: now and then a glance round, often at the hero when near; an ear flicks every few seconds
-            bool idle = Speed < .1f && gesture == null && !asleep;
-            if (idle && Time.time >= nextGlance)
-            {
-                glanceTo = Random.Range(-38f, 38f);
-                if (session.player && Random.value < .5f)
-                {
-                    var toHero = session.player.position - transform.position; toHero.y = 0;
-                    if (toHero.sqrMagnitude < 9 && toHero.sqrMagnitude > .01f)
-                        glanceTo = Mathf.Clamp(Vector3.SignedAngle(transform.forward, toHero, Vector3.up), -45, 45);
-                }
-                nextGlance = Time.time + Random.Range(2.2f, 5.5f);   // 建议
-            }
-            if (!idle) { glanceTo = 0; nextGlance = Mathf.Max(nextGlance, Time.time + 1.2f); }
-            glance = Mathf.Lerp(glance, glanceTo, 1 - Mathf.Exp(-6 * dt));
-            if (!asleep && Time.time >= nextTwitch) { twitch = 1; twitchSide = Random.value < .5f ? -1 : 1; nextTwitch = Time.time + Random.Range(3.5f, 8f); }
-            twitch = Mathf.MoveTowards(twitch, 0, dt * 7);
-            pitch = Mathf.Lerp(pitch, lean - interest * 5 + breathing * 9 + surge, k);
-            roll = Mathf.Lerp(roll, tilt + breathing * 6 + turnLean, k);
-            hop = Mathf.Lerp(hop, lift, k);
-            float breath = Mathf.Sin(phase) * (.006f + .012f * breathing);
+            turnLean = Mathf.Lerp(turnLean, Mathf.Clamp(-yawRate * .035f, -9, 9) * moving01, k);
+            surge = Mathf.Lerp(surge, asleep ? 0 : Mathf.Clamp(accel * .9f, -7, 7), 1 - Mathf.Exp(-8 * dt));
+            interest = Mathf.MoveTowards(interest, 0, dt * 1.4f);
+            float focus = asleep || clip ? 0 : gesture == "tilt" ? 1 : interest;
+            life.Aim(dt, still && gesture == null && !asleep, interest > 0 ? lookAt - transform.position : hero, focus, joy, pitch, roll);
+
+            // 12-12 (QR, review round 9): Apply absolute offsets at the feet. Use body tilt only when the rig has no head. 建议
+            phase += dt * (7 + Speed * 2);
             pose.localPosition = Vector3.up * (hop + (anim ? 0 : .035f * Mathf.Abs(Mathf.Sin(phase)) * Mathf.Min(1, Speed)));
-            pose.localScale = new Vector3(1 - breath * .4f + sq * .5f, 1 + breath - breathing * .15f - sq, 1 - breath * .4f + sq * .5f);
-            pose.localRotation = Quaternion.Euler(pitch * (head ? .6f : 1), 0, roll);
-            if (head)
-            {
-                headRot = head.localRotation; head.localRotation *= Quaternion.Euler(pitch * .46f, 0, roll * .35f);
-                // the glance turns round the world's up axis, whatever way the Tripo rig's head bone is set up
-                if (Mathf.Abs(glance) > .05f) head.rotation = Quaternion.AngleAxis(glance, Vector3.up) * head.rotation;
-            }
-            float flickL = twitchSide < 0 ? twitch : 0, flickR = twitchSide > 0 ? twitch : 0;
-            if (earL) { leftRot = earL.localRotation; earL.localRotation *= Quaternion.Euler(-interest * 12 - flickL * 16, 0, -interest * 6 - flickL * 8); }
-            if (earR) { rightRot = earR.localRotation; earR.localRotation *= Quaternion.Euler(-interest * 12 - flickR * 16, 0, interest * 6 + flickR * 8); }
-            bonesOffset = true;
+            pose.localScale = life.Body(dt, v, breathing * .15f, run, stretch);
+            pose.localRotation = Quaternion.Euler(surge * .6f + (life.HasHead ? 0 : pitch), 0, turnLean + (life.HasHead ? 0 : roll));
         }
     }
 
@@ -286,7 +324,8 @@ namespace Lingmu.Game
         GameSession session;
         Player.PlayerMover mover;
         Vector3 lastHero, interestAt;
-        float nextBind, idleAt, nextScan, stuck, lookUntil, signalAt, heroSpeed;
+        // 12-12 (QR, review round 9): The actor now owns one idle schedule shared with yard pets.
+        float nextBind, nextScan, stuck, lookUntil, signalAt, heroSpeed;
         // 12-12 (QR, review round 9): Keep one clear stop through camera drift, idle turns and the pet's own sidestep.
         List<(Vector3 foot, Vector3 top, float radius)> posts;
         Vector3 idleAnchor, idleSpot, lastCameraRight;
@@ -317,10 +356,10 @@ namespace Lingmu.Game
             }
             if (!Actor)
             {
+                // 12-12 (QR, review round 9): Bind starts the actor's idle timer, including after a lead swap.
                 // Deliberately not a child of the hero's hand/model or its animated scale.
                 Actor = CompanionActor.Make(session, session.Area.transform, p, session.player.position);
                 Actor.Warp(Actor.SafeNear(Slot(), session.player.position));
-                idleAt = Time.time + 2.4f;
             }
             else Actor.Bind(p);
         }
@@ -500,16 +539,10 @@ namespace Lingmu.Game
                 if (mark != null) lookUntil = Time.time + .28f;
                 signal = mark;
             }
+            // 12-12 (QR, review round 9): Let the actor schedule quiet gestures around expedition signals.
             if (lookUntil > Time.time && signal != null)
             {
                 if (Actor.Speed < .8f) Actor.Look(interestAt, dt); else Actor.Interest();
-            }
-            else if (Actor.Speed < .19f && Time.time > idleAt)
-            {
-                int i = Random.Range(0, 3);
-                Actor.Gesture(i == 0 ? "tilt" : i == 1 ? "sniff" : "hop");
-                if (i == 0) { signal = "♪"; interestAt = hero; lookUntil = Time.time + 1.15f; }
-                idleAt = Time.time + Random.Range(3.2f, 6.1f);
             }
         }
         void OnDestroy()
