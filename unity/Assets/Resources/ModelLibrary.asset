@@ -206,21 +206,21 @@ MonoBehaviour:
     model: {fileID: 919132149155446097, guid: c6a333ee3b41b1f4fb01b08e8ff25512, type: 3}
     animator: {fileID: 9100000, guid: a0a4be16a10ec7747bb78672dcf54ada, type: 2}
     yaw: 0
-    eyesClosed: {fileID: 0}
+    eyesClosed: {fileID: 2800000, guid: 848d7425a0ae6714383098724495b9fd, type: 3}
     lod1: {fileID: 4300000, guid: 078f890a7ced9c84796927a930020e25, type: 2}
     lod1Material: {fileID: 2100000, guid: 7929b31cdfa49384abb80c2c2e9f06fe, type: 2}
   - key: npc_lumi
     model: {fileID: 919132149155446097, guid: 628ea4db5327d6043830e540eee936b6, type: 3}
     animator: {fileID: 9100000, guid: a2b9c6becbf715d45bff91ad17d3c5e2, type: 2}
     yaw: 0
-    eyesClosed: {fileID: 0}
+    eyesClosed: {fileID: 2800000, guid: 655fff8ac01bef747a54ac5a43aec868, type: 3}
     lod1: {fileID: 4300000, guid: 3518e8696d706bd4f82c1e895ef58417, type: 2}
     lod1Material: {fileID: 2100000, guid: 259a3f86c55ea7a4fa40c0593d06a782, type: 2}
   - key: npc_innkeeper
     model: {fileID: 919132149155446097, guid: ead702dfbf136b648aae4f6203001f57, type: 3}
     animator: {fileID: 9100000, guid: 553fa15b1e6f0d149a5e5ff90bc1464e, type: 2}
     yaw: 0
-    eyesClosed: {fileID: 0}
+    eyesClosed: {fileID: 2800000, guid: b86e9caa35a4e5f4782351d2501ffa8c, type: 3}
     lod1: {fileID: 4300000, guid: b142a5ca396f1004a90907b75a67582d, type: 2}
     lod1Material: {fileID: 2100000, guid: 18cf966dc5cc300419b66d7fc5ec9b1e, type: 2}
   - key: player

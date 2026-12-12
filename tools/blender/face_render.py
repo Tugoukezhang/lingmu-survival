@@ -20,7 +20,10 @@ c = (lo + hi) / 2; size = max(hi.x - lo.x, hi.z - lo.z) * 1.05
 # flat colours: emission from the base texture (load from sibling Textures/ if FBX node path is stale)
 tex_dir = os.path.join(os.path.dirname(os.path.abspath(src)), 'Textures')
 ext_img = None
-if os.path.isdir(tex_dir):
+# // 12-12 (QT, precision round): Allow a reduced copy of the original atlas on the shared machine.
+if len(argv) > 2:
+    ext_img = bpy.data.images.load(os.path.abspath(argv[2]))
+elif os.path.isdir(tex_dir):
     cands = [os.path.join(tex_dir, f) for f in sorted(os.listdir(tex_dir)) if f.lower().endswith('.jpg') and '_eyes_closed' not in f.lower()]
     if cands:
         ext_img = bpy.data.images.load(cands[0])

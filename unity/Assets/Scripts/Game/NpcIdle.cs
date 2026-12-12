@@ -37,6 +37,9 @@ namespace Lingmu.Game
             if (talk == null || !town.walk) { enabled = false; return; }
             SolidBody.Add(gameObject, .32f);
             Toon.Apply(gameObject, "npc_" + talk.key);
+            // 12-13 (G5c): townsfolk are placed by the scene builder, not ModelLibrary.Place, so they never got Blink; hook it after the
+            // toon materials (Blink copies them). Granny has no closed-eye texture: her painted eyes are already smiling shut.
+            Blink.Add(gameObject, ModelLibrary.Get ? ModelLibrary.Get.Find("npc_" + talk.key)?.eyesClosed : null);
             anim = GetComponentInChildren<Animator>();
             if (anim && !anim.runtimeAnimatorController) anim = null;
             move = State("Move"); wave = State("greet_01", "happy", "wave"); fidget = State("look_around", "look_around_01", "idle_02");

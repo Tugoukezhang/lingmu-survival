@@ -97,6 +97,55 @@
     ],
     "frozen": "12-05: kept the 3f64c14 closed eyes; the new fill gave white patches (shadecat) / brown rings (hero) on this face"
   },
+  "_g5c": "// 12-12 (QT, precision round): H1 townsfolk in face_neg.png, sample the hero's existing eyelash. Skip the already smiling eyes. 建议",
+  "B01_npc_granny": {
+    "side": "neg",
+    "eyes": [[339, 200, 20], [429, 200, 20]],
+    "lid": "below",
+    "frozen": "H1: both eyes are already smiling shut under the round gold glasses.",
+    "already_closed": true
+  },
+  "B02_npc_ali": {
+    "side": "neg",
+    "eyes": [[344, 183, 22], [424, 183, 22]],
+    "lid": "below",
+    "front_limit": -0.138,
+    "depth": 0.067,
+    "lower_pad": 4,
+    "width": 0.56,
+    "maxr": 1.12,
+    "lashr": 1.45,
+    "grow": 2,
+    "halo": 1,
+    "thresh": 0.19,
+    "drop": 0.07
+  },
+  "B03_npc_lumi": {
+    "side": "neg",
+    "eyes": [[339, 216, 25], [429, 216, 25]],
+    "lid": "below",
+    "front_limit": -0.127,
+    "lens": [[336, 215, 31], [432, 215, 31]],
+    "maxr": 1.1,
+    "lashr": 1.27,
+    "grow": 2,
+    "halo": 1,
+    "thresh": 0.19,
+    "drop": 0.07
+  },
+  "B11_npc_innkeeper": {
+    "side": "neg",
+    "eyes": [[346, 168, 20], [422, 168, 20]],
+    "lid": "below",
+    "front_limit": -0.126,
+    "width": 0.76,
+    "maxr": 1.14,
+    "lashr": 1.56,
+    "grow": 2,
+    "halo": 2,
+    "thresh": 0.19,
+    "drop": 0.07
+  },
   "H01_hero": {
     "side": "neg",
     "eyes": [

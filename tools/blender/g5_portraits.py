@@ -10,7 +10,6 @@ from mathutils import Vector
 
 ROOT = Path(__file__).resolve().parents[2]
 CHECK = ROOT / 'art/raw/g5_check'
-CHECK.mkdir(parents=True, exist_ok=True)
 
 # // 12-12 (QT, precision round): Approximate the Toon.Head eye plane in body heights. Frame width, yaw, tilt and eye offsets keep ears and fittings in view. 建议
 VIEWS = {
@@ -135,8 +134,11 @@ def portrait(name):
 
 
 # // 12-12 (QT, precision round): Run sequentially in one background process, optionally rechecking selected cameras.
-selected = sys.argv[sys.argv.index('--') + 1:] if '--' in sys.argv else []
-for subject in VIEWS:
-    if not selected or subject[:3] in selected:
-        portrait(subject)
-        gc.collect()
+# // 12-12 (QT, precision round): Let the resident proofs reuse matte without rendering an unrelated set.
+if __name__ == '__main__':
+    CHECK.mkdir(parents=True, exist_ok=True)
+    selected = sys.argv[sys.argv.index('--') + 1:] if '--' in sys.argv else []
+    for subject in VIEWS:
+        if not selected or subject[:3] in selected:
+            portrait(subject)
+            gc.collect()

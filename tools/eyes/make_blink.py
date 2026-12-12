@@ -11,6 +11,7 @@
 # Inputs: face_render.py + dump_mesh.py output for the CURRENT fbx (re-dump after any mesh change, e.g. a decimation).
 # BLINK_OUT=<dir> writes the texture and check there instead (preview); BLINK_DEBUG=1 prints the lid detail choices and
 # saves changed_debug.png (white = changed texels, red = padding). Models marked "frozen" are skipped unless named.
+# // 12-12 (QT, precision round): Resident inputs live in art/raw/g5c_check/<name>. Install jpeglib in art/raw/tools for block-preserving output.
 import sys, json, glob, os
 import numpy as np
 from PIL import Image
@@ -122,7 +123,8 @@ def rsd(a):
     return max(float((1.4826 * np.median(np.abs(a - np.median(a, axis=0)), axis=0)).mean()), 1e-5)
 
 
-def fill_lid(img, hole, eyes, below_only=False):
+# // 12-12 (QT, precision round): Let the resident solve exclude highlights and the gold rim.
+def fill_lid(img, hole, eyes, below_only=False, cheek=False):
     """the closed lid in the front view, in two layers:
     colour: a membrane fill (every lid pixel is the mean of its four neighbours) fixed to the clean fur colour right round
     the hole, so the lid meets the fur without a step (12-05: the old distance-weighted mean came out a paler, smoother
@@ -149,6 +151,10 @@ def fill_lid(img, hole, eyes, below_only=False):
         gy, gx = np.mgrid[y0:y1, x0:x1]
         up = gy + 0.5 < np.interp(gx + 0.5, pts[:, 0], pts[:, 1])
         good = ~hole[y0:y1, x0:x1] & ~bg[y0:y1, x0:x1] & (L > ndi.median_filter(L, size=9) - 0.1)
+        # // 12-12 (QT, precision round): Only peach samples belong to the cheek under the glasses. 建议
+        if cheek:
+            red, green, blue = img[y0:y1, x0:x1].transpose(2, 0, 1)
+            good &= (red > .91) & (red - blue > .18) & (green > .51)
         w = good.astype(np.float32)
         clean = ndi.gaussian_filter(img[y0:y1, x0:x1] * w[..., None], (1.5, 1.5, 0)) / np.maximum(ndi.gaussian_filter(w, 1.5), 1e-4)[..., None]
         side = up.copy()
@@ -169,6 +175,10 @@ def fill_lid(img, hole, eyes, below_only=False):
             b[outer] += link[outer, None] * clean[qy[outer], qx[outer]]
         A = coo_matrix((np.concatenate([diag] + vals), (np.concatenate(rows), np.concatenate(cols))), shape=(n, n)).tocsr()
         base = np.stack([spsolve(A, b[:, c]) for c in range(3)], 1)
+        # // 12-12 (QT, precision round): The fur detail search picked up collar seams on these small faces.
+        if cheek:
+            view[hy + y0, hx + x0] = np.clip(base, 0, 1)
+            continue
         # detail strength of the fur round the eye
         dm = ndi.distance_transform_edt(~M)
         ring = good & (dm >= 2) & (dm <= 0.35 * ext + 4)
@@ -201,13 +211,72 @@ def fill_lid(img, hole, eyes, below_only=False):
     return view
 
 
+# // 12-12 (QT, precision round): Reuse the frozen hero's painted lid and lash tip, mirrored at the outer corner. 建议
+def resident_lash():
+    path, = glob.glob(f'{REPO}/unity/Assets/Art/Characters/H01_hero/Textures/tripo*_eyes_closed.jpg')
+    with Image.open(path) as hero:
+        hero.draft('RGB', (2048, 2048))
+        ref = np.asarray(hero.crop((935, 1520, 1055, 1590)).rotate(180), np.float32)
+    return np.clip((217 - ref[..., 0]) / 132, 0, 1), ref[35, 62] / 255
+
+
+# // 12-12 (QT, precision round): Keep each lash on a single surface. Ali's iris is well in front of the white backing. 建议
+def sample_lash(lash, x, y, cx, top, r, res, width):
+    u = 56 + np.sign(cx - res/2) * (x - cx) * 41 / (r * width)
+    v = 23 + (y - top) * 30 / (r * max(.88, width))
+    return ndi.map_coordinates(lash, [v, u], order=1)
+
+
+# // 12-12 (QT, precision round): Recompress only touched 8x8 blocks of the H1 4:4:4 JPEG. Keep the original resolution, frames and cloth. 建议
+def resident_jpeg(path, dst, pixels, mask):
+    from scipy.fft import dctn, idctn
+    import tempfile
+    sys.path.insert(0, f'{REPO}/art/raw/tools')
+    import jpeglib
+    tempfile.tempdir = f'{REPO}/art/raw/g5c_check'
+    jpeg = jpeglib.read_dct(path)
+    assert jpeg.Y.shape == jpeg.Cb.shape == jpeg.Cr.shape == (512, 512, 8, 8)
+    by, bx = np.nonzero(mask.reshape(512, 4, 512, 4).any((1, 3)))
+    y = by[:, None, None]*8 + np.arange(8)[None, :, None]
+    x = bx[:, None, None]*8 + np.arange(8)[None, None, :]
+    inside = mask[y//2, x//2]
+    coords = np.broadcast_arrays(y*.5-.25, x*.5-.25)
+    planes = np.asarray(Image.fromarray(pixels).convert('YCbCr'))
+    for c, band in enumerate((jpeg.Y, jpeg.Cb, jpeg.Cr)):
+        qt = jpeg.qt[jpeg.quant_tbl_no[c]].astype(np.float32)
+        old = idctn(band[by, bx]*qt, axes=(-2, -1), norm='ortho')
+        new = ndi.map_coordinates(planes[..., c], coords, order=1, mode='nearest', output=np.float32) - 128
+        block = np.where(inside, new, old)
+        band[by, bx] = np.rint(dctn(block, axes=(-2, -1), norm='ortho')/qt)
+    jpeg.write_dct(dst)
+    print('  JPEG blocks:', len(bx), flush=True)
+
+
 def make(name, spec):
-    d = f'{WORK}/{name}'; side = spec['side']
+    # // 12-12 (QT, precision round): Keep resident inputs and proof files in the checked-out tree, even when explicitly named.
+    resident = '_npc_' in name
+    d = f'{REPO}/art/raw/g5c_check/{name}' if resident else f'{WORK}/{name}'
+    side = spec['side']
     face = json.load(open(f'{d}/face.json'))
     img = np.asarray(Image.open(f'{d}/face_{side}.png').convert('RGB'), np.float32) / 255
+    if spec.get('already_closed'):
+        # // 12-12 (QT, precision round): Show the existing smiling lashes in the proof without creating a redundant texture. 建议
+        marked = img.copy()
+        y, x = np.ogrid[:len(img), :len(img)]
+        for cx, cy, r in spec['eyes']:
+            lid = ((x-cx)**2 + (y-cy)**2 < (r+6)**2) & (img[..., 0] < .52)
+            marked[lid & ~ndi.binary_erosion(lid)] = (0, .8, 1)
+        sheet = np.concatenate([tile[150:250, 279:489] for tile in (marked, img, img)], 1)
+        Image.fromarray((sheet * 255).astype(np.uint8)).resize((1890, 300), Image.NEAREST).save(f'{d}/blink_check.png')
+        print(name, spec['frozen'])
+        return
     res = img.shape[0]
     texpath = next(p for p in glob.glob(f'{REPO}/unity/Assets/Art/Characters/{name}/Textures/*.jpg') if '_eyes_closed' not in p)
-    tex = np.asarray(Image.open(texpath).convert('RGB'), np.float32) / 255; H, W = tex.shape[:2]
+    # // 12-12 (QT, precision round): Decode at the Android import size to bound the distance transform's peak memory. 建议
+    with Image.open(texpath) as src:
+        if resident: src.draft('RGB', (2048, 2048))
+        tex = np.asarray(src.convert('RGB'), np.float32) / 255
+    H, W = tex.shape[:2]
     mesh = np.load(f'{d}/mesh.npz'); P, UV = mesh['P'], mesh['UV']
     sx, sy, dz = project(P, face, side)
 
@@ -219,6 +288,16 @@ def make(name, spec):
         pts, thick = lid_curve(ndi.binary_dilation(m, iterations=grow), spec.get('sag', 0.2), spec.get('drop', 0.08), spec.get('width', 1.0))
         # halo: painted eyes sit in a soft socket shadow; fixing the lid colour to it made a darker disc (acorn)
         m = ndi.binary_dilation(extend_marks(img, m, ref, cx, cy, r, spec.get('lashr', 1.7)), iterations=grow + spec.get('halo', 3))
+        # // 12-12 (QT, precision round): Include lower iris reflections that resemble skin, stopping inside Lumi's rims. 建议
+        if resident:
+            y, x = np.ogrid[:res, :res]
+            # // 12-12 (QT, precision round): Ali's white inner socket extends past the visible iris when viewed from above. 建议
+            radius = r + 1 + spec.get('lower_pad', 0) * (y >= cy)
+            m |= (x+.5-cx)**2 + (y+.5-cy)**2 < radius**2
+            if 'lens' in spec:
+                lx, ly, lr = spec['lens'][len(eyes)]
+                m &= (x+.5-lx)**2 + (y+.5-ly)**2 <= lr**2
+            m = ndi.binary_fill_holes(m)
         eyes.append((m, pts, thick, (cx, cy, r)))
 
     # triangles under the eyes (generous box), front-most surface per screen pixel
@@ -226,6 +305,8 @@ def make(name, spec):
     smin = np.stack([sx.min(1), sy.min(1)], 1); smax = np.stack([sx.max(1), sy.max(1)], 1)
     sel = np.zeros(len(P), bool)
     for x0, y0, x1, y1 in boxes: sel |= (smax[:, 0] >= x0) & (smin[:, 0] <= x1) & (smax[:, 1] >= y0) & (smin[:, 1] <= y1)
+    # // 12-12 (QT, precision round): Exclude foreground triangles (fringe, frames and the separate lens glints) before padding.
+    if 'front_limit' in spec: sel &= P[..., 1].min(1) > spec['front_limit']
     zbuf = np.full((res, res), np.inf, np.float32)
     for i in np.nonzero(sel)[0]:
         rr = raster(np.stack([sx[i], sy[i]], 1), res, res)
@@ -260,7 +341,8 @@ def make(name, spec):
     # texture pixel by pixel. The lid line is measured per texture pixel so it stays crisp at texture resolution.
     hole_s = np.zeros((res, res), bool)
     for m, *_ in eyes: hole_s |= m
-    view = fill_lid(img, hole_s, eyes, below_only=spec.get('lid') == 'below')
+    # // 12-12 (QT, precision round): Use cheek sampling only on the resident atlases.
+    view = fill_lid(img, hole_s, eyes, below_only=spec.get('lid') == 'below', cheek=resident)
     soft = np.clip(ndi.gaussian_filter(hole_s.astype(np.float32), 0.8) * 1.3, 0, 1)
     cov_t = ndi.map_coordinates(soft, [SY - 0.5, SX - 0.5], order=1)
     near = cov_t > 0.01
@@ -268,8 +350,13 @@ def make(name, spec):
         c0 = pts.mean(0); near |= np.hypot(SX - c0[0], SY - c0[1]) < np.ptp(pts[:, 0]) * 0.7
     TX, TY, SX, SY, ST, cov_t = TX[near], TY[near], SX[near], SY[near], ST[near], cov_t[near]
     lin_t = np.zeros(len(TX), np.float32)
-    for m, pts, thick, _ in eyes:
-        lin_t = np.maximum(lin_t, np.clip((thick / 2 - dist_to_polyline(SX, SY, pts)) / 0.9 + 0.5, 0, 1))
+    # // 12-12 (QT, precision round): Fit the original lash to each socket before the existing UV and mip padding steps. 建议
+    if resident: lash, ink = resident_lash()
+    for m, pts, thick, (cx, cy, r) in eyes:
+        if resident:
+            lin_t = np.maximum(lin_t, sample_lash(lash, SX, SY, cx, pts[0, 1], r, res, spec.get('width', 1)))
+        else:
+            lin_t = np.maximum(lin_t, np.clip((thick / 2 - dist_to_polyline(SX, SY, pts)) / 0.9 + 0.5, 0, 1))
     lin_t *= ST   # socket walls near the line's ends would draw stray dark stubs at a slant
     k = (cov_t > 0.01) | (lin_t > 0)
     if not k.any(): raise SystemExit(f'{name}: the eyes map to no texture pixels')
@@ -277,7 +364,8 @@ def make(name, spec):
     fillc = np.stack([ndi.map_coordinates(view[..., c], [syk - 0.5, sxk - 0.5], order=1) for c in range(3)], 1)
     dark = tex[ty[cov_t > 0.5], tx[cov_t > 0.5]]
     dark = dark[np.argsort(dark.sum(1))[:max(1, len(dark) // 12)]].mean(0)   # the eye's own darkest colour
-    col = 0.5 * LID + 0.5 * dark
+    # // 12-12 (QT, precision round): Match the hero's cocoa ink exactly for the townsfolk.
+    col = ink if resident else 0.5 * LID + 0.5 * dark
     out = tex.copy()
     cur = out[ty, tx] * (1 - cov_t[:, None]) + fillc * cov_t[:, None]
     out[ty, tx] = cur * (1 - lin_t[:, None]) + col * lin_t[:, None]
@@ -323,7 +411,8 @@ def make(name, spec):
         pad = (ndi.distance_transform_edt(~ch) <= PAD) & ~inside & ~ch & ch[iy, ix]
         if pad.any():
             reg = out[y0:y1, x0:x1]; reg[pad] = reg[iy[pad], ix[pad]]
-            if os.environ.get('BLINK_DEBUG'): padded[y0:y1, x0:x1] |= pad
+            # // 12-12 (QT, precision round): Include the mip apron when selecting blocks for lossless copy.
+            if resident or os.environ.get('BLINK_DEBUG'): padded[y0:y1, x0:x1] |= pad
 
     if os.environ.get('BLINK_DEBUG'):
         dbg = np.zeros((H, W, 3), np.uint8); dbg[changed] = (255, 255, 255); dbg[padded] = (255, 0, 0)
@@ -331,15 +420,30 @@ def make(name, spec):
     dst = texpath[:-4] + '_eyes_closed.jpg'
     if os.environ.get('BLINK_OUT'):   # preview somewhere else instead of the repo texture
         os.makedirs(os.environ['BLINK_OUT'], exist_ok=True); dst = os.path.join(os.environ['BLINK_OUT'], os.path.basename(dst))
-    Image.fromarray((np.clip(out, 0, 1) * 255 + 0.5).astype(np.uint8)).save(dst, quality=92)
+    # // 12-12 (QT, precision round): Inspect the decoded result at phone resolution after merging the original JPEG blocks. 建议
+    pixels = (np.clip(out, 0, 1) * 255 + 0.5).astype(np.uint8)
+    if resident:
+        del out, tex
+        resident_jpeg(texpath, dst, pixels, changed | padded)
+        with Image.open(dst) as closed_image:
+            closed_image.draft('RGB', (W, H))
+            out = np.asarray(closed_image, np.float32) / 255
+    else:
+        Image.fromarray(pixels).save(dst, quality=92)
 
     # check sheet: front view with the eye outline + lid line, then open and closed
     xs = [e[3][0] for e in eyes]; ys = [e[3][1] for e in eyes]; rmax = max(e[3][2] for e in eyes)
     cx0, cx1 = int(max(min(xs) - 3 * rmax, 0)), int(min(max(xs) + 3 * rmax, res))
     cy0, cy1 = int(max(min(ys) - 2.5 * rmax, 0)), int(min(max(ys) + 2.5 * rmax, res))
     marked = img.copy()
-    for m, pts, thick, _ in eyes:
+    # // 12-12 (QT, precision round): Mark the actual sampled eyelash instead of the approximate guide arc. 建议
+    for m, pts, thick, (cx, cy, r) in eyes:
         edge = m & ~ndi.binary_erosion(m); marked[edge] = (0, 0.8, 1)
+        if resident:
+            sy0, sx0 = np.nonzero(m)
+            line = sample_lash(lash, sx0+.5, sy0+.5, cx, pts[0, 1], r, res, spec.get('width', 1)) >= .5
+            marked[sy0[line], sx0[line]] = (1, 0, .6)
+            continue
         for x, y in pts.astype(int): marked[np.clip(y, 0, res - 1), np.clip(x, 0, res - 1)] = (1, 0, 0.6)
     # closed: a proper front render of the new texture (front-most triangle per pixel, its UV, bilinear), so seams and
     # walls show as they will, not just the texels that were mapped
