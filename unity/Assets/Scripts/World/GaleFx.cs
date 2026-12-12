@@ -17,9 +17,16 @@ namespace Lingmu.World
         static readonly Color Peach = new Color(1, .72f, .72f);
         static readonly Color Mist = new Color(.69f, .61f, .85f);
         readonly GaleBrush paint;
+        // 12-12 (QS, review round 10): Bind the prewarmed arena renderers once and release their materials with the existing mesh list.
+        readonly Material ink;
+        readonly List<Object> owned;
+        Material contact;
+        // 12-12 (QS, review round 10): Keep the visible band separate from its rule-space anchor during a frozen frame.
+        Transform shooterRing, power;
         readonly Vector3 centre;
         readonly System.Random random;
-        Vector3 right, up, front;
+        // 12-12 (QS, review round 10): Share the projected camera basis across all low cards in this draw.
+        Vector3 right, up, front, alongTurf;
         float clock, thaw;
         internal bool Frozen => Time.unscaledTime < thaw;
         internal float Clock => clock;
@@ -45,7 +52,62 @@ namespace Lingmu.World
         {
             random = new System.Random(seed ^ 0x721a);
             centre = root.position;
+            // 12-12 (QS, review round 10): The level turf is at the arena origin, including the rotated lighthouse stage. 建议
+            this.ink = ink; this.owned = owned;
+            ink.SetFloat("_GroundY", centre.y);
             paint = new GaleBrush(root, "gale strokes", ink, owned, 640, 1);
+        }
+
+        // 12-12 (QS, review round 10): Retain the original contact, progress, pull and break animations. No hierarchy searches during replay. 建议
+        internal void Bind(GaleArena arena, Camera cam, Pet leadFoe)
+        {
+            var root = arena.transform;
+            shooterRing = root.Find("shooter ring");
+            power = shooterRing.Find("power ring");
+            PropFx.Tint(power.GetComponent<Renderer>(), new Color(.66f, .46f, .27f, .88f));
+            PropFx.Tint(power.Find("warm band").GetComponent<Renderer>(), new Color(1, .87f, .58f));
+            contact = new Material(ink) { name = "Gale contact" };
+            contact.EnableKeyword("GALE_GLOW");
+            owned.Add(contact);
+            var glow = root.Find("wind hit glow");
+            glow.GetComponent<Renderer>().sharedMaterial = contact;
+            glow.Find("wind hit core").GetComponent<Renderer>().sharedMaterial = contact;
+
+            // 12-12 (QS, review round 10): All three wreaths share the real beam sector in world space even during their entrance. 建议
+            Material veil = null;
+            foreach (Transform child in root)
+            {
+                if (child.name == "calm ring")
+                    PropFx.Tint(child.Find("track").GetComponent<Renderer>(), new Color(.48f, .43f, .39f, .61f));
+                if (child.name != "fog wreath") continue;
+                if (!veil)
+                {
+                    veil = new Material(ink) { name = "Gale veil" };
+                    veil.EnableKeyword("GALE_VEIL");
+                    var dir = arena.Dir(Gale.BeamDir);
+                    veil.SetVector("_Lamp", arena.W(Gale.BeamApex, arena.LampHeight));
+                    veil.SetVector("_Beam", new Vector4(dir.x, dir.z, Gale.BeamLength, Mathf.Tan(Gale.BeamAngle * .5f * Mathf.Deg2Rad)));
+                    owned.Add(veil);
+                }
+                // 12-12 (QS, review round 10): Tag the central quad for the spiral, leaving the four drift lobes as a lighter perimeter. 建议
+                var mesh = child.GetComponent<MeshFilter>().sharedMesh;
+                var core = new Color32[mesh.vertexCount];
+                // 12-12 (QS, review round 10): Let the rear spiral peek past the guardian's wing, within its original collision disc. 建议
+                var delta = child.position - leadFoe.holder.position;
+                bool rear = cam && Vector3.Dot(delta, cam.transform.forward) > 0 && Vector3.Dot(delta, cam.transform.right) > 0;
+                byte wing = (byte)(rear ? 255 : 0);
+                for (int i = 0; i < 4; i++) core[i] = new Color32(255, wing, 0, 255);
+                mesh.colors32 = core;
+                child.GetComponent<Renderer>().sharedMaterial = veil;
+            }
+        }
+
+        // 12-12 (QS, review round 10): Start both contact layers together. A hit stop cannot stretch the visible core past 150 ms. 建议
+        const float FlashTime = .15f;
+        internal void WindHit(GaleArena arena, Pet hitter, Pet target)
+        {
+            arena.WindHit(hitter, target);
+            contact.SetFloat("_FlashEnd", Time.time + FlashTime);
         }
 
         // 12-12 (QR, review round 9): Private random stream so extra petals cannot affect the match or the host scene. 建议
@@ -59,29 +121,37 @@ namespace Lingmu.World
             "森" => new Color(.73f, .88f, .52f), "光" => Honey, "暗" => Mist, _ => Milk
         };
 
-        // 12-12 (QR, review round 9): Prefer free slots, then evict in birth order. Every emission has a strictly positive duration. 建议
+        // 12-12 (QS, review round 10): Compare ages on the correct clock even when a bank and a contact share a sample.
+        float Now(Brush brush) => brush is Brush.Flash or Brush.Burst ? Time.time : clock;
+        float Age(in Fleck f) => Now(f.brush) - f.born;
+
+        // 12-12 (QS, review round 10): Delayed flecks reserve their normal slot. Only the flash ages through hit-stop. 建议
         void Emit(Brush brush, Vector3 start, Vector3 velocity, float size, float life, Color tint,
-            float gravity = 0, float spin = 0, float angle = 0, float end = 0, bool flat = false)
+            float gravity = 0, float spin = 0, float angle = 0, float end = 0, bool flat = false, float delay = 0)
         {
             int slot = cursor;
             for (int i = 0; i < Limit; i++)
             {
                 int j = (cursor + i) % Limit;
                 if (pool[j].life <= 0) { slot = j; break; }
-                if (pool[j].born < pool[slot].born) slot = j;
+                // 12-12 (QS, review round 10): Recycle the oldest live effect, including through hit-stop.
+                if (Age(pool[j]) > Age(pool[slot])) slot = j;
             }
             cursor = (slot + 1) % Limit;
+            // 12-12 (QS, review round 10): Keep the short flash on the same time base as the existing contact quads.
+            float now = Now(brush);
             pool[slot] = new Fleck { brush = brush, start = start, velocity = velocity, size = size,
-                life = life, tint = tint, born = clock, gravity = gravity, spin = spin, angle = angle, end = end, flat = flat };
+                life = life, tint = tint, born = now + delay, gravity = gravity, spin = spin, angle = angle, end = end, flat = flat };
         }
 
-        // 12-12 (QR, review round 9): Rings use diameter, not radius. Air flashes face the lens and never light the rest of the screen. 建议
-        internal void Ring(Vector3 at, Color tint, float diameter, float life)
-            => Emit(Brush.Ring, Ground(at), default, .58f, life, tint, end: diameter, flat: true);
+        // 12-12 (QS, review round 10): Space out the secondary beat without a coroutine or another pool. 建议
+        internal void Ring(Vector3 at, Color tint, float diameter, float life, float delay = 0)
+            => Emit(Brush.Ring, Ground(at), default, .58f, life, tint, end: diameter, flat: true, delay: delay);
 
-        // 12-12 (QR, review round 9): Radial spacing keeps individual silhouettes visible even when several contacts share a sample. 建议
-        internal void Scatter(Brush brush, Vector3 at, int count, float size, float speed, Color tint)
+        // 12-12 (QS, review round 10): Thin decorative fans by about a third while retaining single cues and even angular spacing. 建议
+        internal void Scatter(Brush brush, Vector3 at, int count, float size, float speed, Color tint, float delay = 0)
         {
+            count = Mathf.Max(1, Mathf.RoundToInt(count * .65f));
             float angle = R(0, Tau);
             for (int i = 0; i < count; i++)
             {
@@ -90,7 +160,8 @@ namespace Lingmu.World
                 float spin = brush == Brush.Heart ? R(-.7f, .7f) : R(-5, 5);
                 Emit(brush, at + radial * size * .52f, (radial * R(.6f, 1) + Up * R(.52f, 1.26f)) * speed,
                     size * R(.81f, 1.2f), soft ? .49f : R(.57f, .88f), tint, soft ? .4f : speed * 1.9f,
-                    spin, R(-.45f, .45f), soft ? size * 1.7f : size * .37f);
+                    // 12-12 (QS, review round 10): Offset the birth time to preserve the original start point. 建议
+                    spin, R(-.45f, .45f), soft ? size * 1.7f : size * .37f, delay: delay);
             }
         }
 
@@ -121,17 +192,25 @@ namespace Lingmu.World
             lastEye = eye.position;
         }
 
-        // 12-12 (QR, review round 9): Turn in the camera plane so drops, stars and snack crumbs remain legible from low pitch. 建议
+        // 12-12 (QS, review round 10): Tilt low cards toward the turf. Bound both rolled axes and ease out a returning fleck instead of pinning it. 建议
         void Card(Brush b, Vector3 at, float size, Color tint, float roll = 0)
         {
+            float height = at.y - centre.y;
+            if (height <= 0) return;
             float x = Mathf.Cos(roll) * size, y = Mathf.Sin(roll) * size;
-            paint.Stamp(b, at, right * x + up * y, up * x - right * y, tint);
+            float reach = GaleBrush.HalfSpan(b) * (Mathf.Abs(x) + Mathf.Abs(y));
+            var vertical = Vector3.Lerp(alongTurf, up, height / Mathf.Max(.01f, reach));
+            at.y = Mathf.Max(at.y, centre.y + .11f + reach * vertical.y);
+            paint.Stamp(b, at, right * x + vertical * y, vertical * x - right * y, Alpha(tint, height / .09f), air: true);
         }
 
         // 12-12 (QR, review round 9): Transparent brush order is fixed within one draw. Ground first, then ribbons, then the foreground eruption. 建议
         internal void Draw(List<Pet> pets, Camera cam)
         {
             right = cam.transform.right; up = cam.transform.up; front = -cam.transform.forward;
+            // 12-12 (QS, review round 10): Resolve the camera and active ring once for this pose, including coroutine repaints.
+            alongTurf = Vector3.ProjectOnPlane(-front, Up).normalized;
+            var shooter = shooterRing && shooterRing.gameObject.activeSelf ? shooterRing.parent : null;
             // 12-12 (QR, review round 9): Mask the wind at the current visible paws, including the post-Update replay pose. 建议
             Wind(pets);
             foreach (var p in pets)
@@ -143,6 +222,12 @@ namespace Lingmu.World
                 float span = p.height * p.holder.localScale.x * (1.04f + .35f * lift);
                 paint.Stamp(Brush.Haze, Ground(feet), Vector3.right * span, Vector3.forward * span,
                     new Color(.16f, .14f, .18f, .64f * (1 - lift)));
+                // 12-12 (QS, review round 10): Non-shooters had no team marker. Centre gold on the same visible feet as the shadow. 建议
+                if (!p.foe && shooter && shooter != p.holder)
+                    paint.Stamp(Brush.Ring, Ground(feet), Vector3.right * 1.91f, Vector3.forward * 1.91f, new Color(1, .87f, .58f, .88f));
+                // 12-12 (QS, review round 10): The arena skips its band placement on a locked pose while the replay holder can keep moving. 建议
+                if (shooter == p.holder && Frozen)
+                    power.position = new Vector3(feet.x, centre.y + .10f, feet.z);
                 if (p.pull > 0) Gather(p);
                 if (p.foe) Affection(p);
                 Ribbon(p);
@@ -160,9 +245,12 @@ namespace Lingmu.World
             {
                 ref var f = ref pool[i];
                 if (f.life <= 0) continue;
-                float t = clock - f.born, k = t / f.life;
+                // 12-12 (QS, review round 10): Wait in place until the outer beat, then hold a solid heart until its release. 建议
+                float t = Age(f);
+                if (t < 0) continue;
+                float k = t / f.life;
                 if (k >= 1) { f.life = 0; continue; }
-                float fade = 1 - k * k;
+                float fade = f.brush is Brush.Heart or Brush.Petal ? 1 - Mathf.SmoothStep(0, 1, (k - .64f) / .36f) : 1 - k * k;
                 float size = Mathf.Lerp(f.size, f.end, f.end > f.size ? 1 - (1 - k) * (1 - k) : k * k);
                 var at = f.start + f.velocity * t - Up * (.5f * f.gravity * t * t);
                 var tint = Alpha(f.tint, fade);
@@ -277,7 +365,8 @@ namespace Lingmu.World
                     if (tail.count != 0 && clock >= tail.next && p.stretch > .016f)
                     {
                         Element(p, head, delta.normalized, tail.emitted++);
-                        tail.next = clock + .052f;
+                        // 12-12 (QS, review round 10): Keep the continuous ribbon, reduce decorative emission rate by 35%. 建议
+                        tail.next = clock + .08f;
                     }
                     tail.points[end] = head; tail.times[end] = clock;
                     if (tail.count < n) tail.count++;
@@ -298,13 +387,15 @@ namespace Lingmu.World
                 if (Vector3.Dot(normal, edge) < 0) normal = -normal;
                 var next = normal * (p.height * .37f * Mathf.Sqrt(f));
                 Color ink = Alpha(color, f * .94f);
-                paint.Strip(Brush.Ribbon, last - edge, last + edge, point + next, point - next, prev, ink);
+                // 12-12 (QS, review round 10): Feather bent trail edges that sweep the turf.
+                paint.Strip(Brush.Ribbon, last - edge, last + edge, point + next, point - next, prev, ink, air: true);
                 // 12-12 (QR, review round 9): Two short tapered slashes persist between individual element emissions and during hit-stop. 建议
                 if (i == tail.count - 1 && f > .69f && p.stretch > .07f)
                 {
                     var d = (point - last).normalized;
-                    paint.Stamp(Brush.Streak, point - d * .95f + normal * .52f, d * 1.74f, normal * .087f, Alpha(Milk, f));
-                    paint.Stamp(Brush.Streak, point - d * .69f - normal * .46f, d * 1.17f, normal * .066f, Alpha(Milk, f));
+                    // 12-12 (QS, review round 10): A bank can point either tapered end down into the grass. 建议
+                    paint.Stamp(Brush.Streak, point - d * .95f + normal * .52f, d * 1.74f, normal * .087f, Alpha(Milk, f), air: true);
+                    paint.Stamp(Brush.Streak, point - d * .69f - normal * .46f, d * 1.17f, normal * .066f, Alpha(Milk, f), air: true);
                 }
                 last = point; edge = next; prev = ink;
             }

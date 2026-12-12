@@ -359,6 +359,13 @@ namespace Lingmu.UI
             // 12-12 (QR, review round 9): Allocate even the less common relay and circle markers once before a battle can be aimed. 建议
             TakeCamera();
             arena.PrepareMarks(teamViews, foeViews);
+            // 12-12 (QS, review round 10): Tint the prewarmed backing only. Keep hollow predictions and element advantage colours intact. 建议
+            arena.fx.Bind(arena, cam, foeViews[0]);
+            foreach (var pet in foeViews)
+            {
+                var backing = pet.aimMark.transform.Find("ink backing");
+                PropFx.Tint(backing.GetComponent<Renderer>(), new Color(.30f, .21f, .46f, .40f));
+            }
             phase = g.Boss ? "intro" : "aim";
             // 12-12 (QQ, Antigravity round 8 #8): 首次显示也按实际特性文字与切换钮排版。
             Refresh();
@@ -410,11 +417,11 @@ namespace Lingmu.UI
             }
             if (phase != "intro") yield break;
             pet.holder.position = ground; cam.transform.SetPositionAndRotation(battleEye, battleRot);
-            // 12-12 (QR, review round 9): Settle the halo at the same time as the authored fog transforms. 建议
+            // 12-12 (QS, review round 10): Bind the shooter first so the painted ring is on the offset paws in the very first aim frame. 建议
             arena.EntranceFog(high, cam.transform.forward, 1);
-            arena.PlacePets(cam);
             foreach (Transform part in hud) part.gameObject.SetActive(true);
             letGoBtn.gameObject.SetActive(false); snackPanel.gameObject.SetActive(false); Say(""); phase = "aim"; Refresh();
+            arena.PlacePets(cam);
         }
 
         void TakeCamera()
@@ -509,6 +516,24 @@ namespace Lingmu.UI
             // should sit over the arena until 继续
             foreach (Transform part in hud) part.gameObject.SetActive(false);
             outcome.ShowOutcome(session, g.b, Teardown);   // its 继续 closes the battle for GameUI
+            // 12-12 (QS, review round 10): The shared card builds its rows synchronously. Replace only its pet art before the first visible frame.
+            ResultPortraits();
+        }
+
+        // 12-12 (QS, review round 10): Preserve the card's base/evolved selection and original icon fallback. Run once per settlement. 建议
+        void ResultPortraits()
+        {
+            var summary = outcome.GetComponentInChildren<ScrollRect>();
+            if (!summary || !summary.content) return;
+            foreach (Transform row in summary.content)
+            {
+                var art = row.Find("art");
+                if (!art || !art.TryGetComponent<Image>(out var image) || !image.sprite) continue;
+                string pet = image.sprite.texture.name;
+                if (!pet.StartsWith("pet_", StringComparison.Ordinal)) continue;
+                var bust = Resources.Load<Sprite>("Gale/bust_" + pet.Substring("pet_".Length));
+                if (bust) image.sprite = bust;
+            }
         }
 
         void Flee()
@@ -817,6 +842,8 @@ namespace Lingmu.UI
         // ---------- playing a shot back ----------
         IEnumerator MyShot(GaleShot shot)
         {
+            // 12-12 (QS, review round 10): Both a successful release and a rail leave aim before the first replay sample.
+            Say("");
             GameAudio.Play("swish");
             if (shot.path.Count > 1)
             {
@@ -826,6 +853,8 @@ namespace Lingmu.UI
                 GaleArena.Bump(meView, arena.Dir(launch), -.13f);
             }
             yield return Replay(shot, meView, foeViews, true);
+            // 12-12 (QS, review round 10): Retire a relay-only note before pickup tips or the wild turn.
+            if (hint.text == "伙伴接力中") Say("");
             SyncOrbs();
             // 12-12 (QR, review round 9): Preserve the wait for the final HUD flight. 建议
             while (HeartsFlying()) yield return null;
@@ -901,7 +930,8 @@ namespace Lingmu.UI
                     for (int k = 0; k < shot.litAt.Length; k++)
                         if (shot.litAt[k] >= 0 && shot.litAt[k] <= t && (shot.partners[k][i] - shot.partners[k][j]).Len2 > .00001f)
                             arena.LitTrail(teamViews[k]);
-                    nextStar = t + .16f;
+                    // 12-12 (QS, review round 10): Leave the path legible between lamp glints. 建议
+                    nextStar = t + .24f;
                 }
                 while (next < shot.hits.Count && shot.hits[next].t <= t)
                 {
@@ -943,7 +973,8 @@ namespace Lingmu.UI
                 // 12-12 (QR, review round 9): The last lit contact clears the actual wreath, with a contrasting gold wash. 建议
                 arena.fx.Ring(puff, new Color(1, .95f, .75f, .88f), 3.7f, .55f);
                 arena.fx.Shake(.06f, .2f);
-                arena.fx.Scatter(Brush.Star, puff, 9, .38f, 1.85f, Color.white);
+                // 12-12 (QS, review round 10): Open the star fan after the fog starts to break. 建议
+                arena.fx.Scatter(Brush.Star, puff, 9, .38f, 1.85f, Color.white, .09f);
                 ShowPop(null, puff + Vector3.up * .4f, "雾散了！", Yellow, 4f); GameAudio.Play("sparkle", .55f);
                 if (arena.FogCount == 0) { arena.SetWind(g.field.wind); Say("雾散了，风在帮你"); }
                 Refresh(); return .04f;
@@ -961,15 +992,17 @@ namespace Lingmu.UI
                 var mate = teamViews[h.index];
                 GaleArena.Bump(hitter, along, .14f + .12f * hard);
                 GaleArena.Bump(mate, along, .22f, .28f); GaleArena.Twirl(mate);   // the partner pops up and spins: 连携!
-                // 12-12 (QR, review round 9): Anchor the relay flash between the two participating models.
-                arena.WindHit(hitter, mate);
+                // 12-12 (QS, review round 10): Show the relay only after contact and never overwrite an earlier hit multiplier.
+                if (string.IsNullOrEmpty(hint.text)) Say("伙伴接力中");
+                arena.fx.WindHit(arena, hitter, mate);
                 var at = mate.Head + Vector3.up * .2f;
                 // 12-12 (QR, review round 9): The new runner inherits the motion but keeps its own elemental wake. 建议
                 if (!mate.tail.live) arena.Trail(mate, true, Color.white);
                 ShowPetText(mate, .2f, "连携！", new Color(.79f, 1, .91f), 3.8f);
                 GameAudio.Play("happy", .45f);
-                arena.fx.Scatter(Brush.Star, at, 7, .31f, 1.42f, Color.white);
-                arena.fx.Ring(mate.jelly.position, new Color(.72f, 1, .88f, .85f), 2.5f, .45f);
+                // 12-12 (QS, review round 10): Let the short centre flash lead the relay stars and wave. 建议
+                arena.fx.Scatter(Brush.Star, at, 7, .31f, 1.42f, Color.white, .10f);
+                arena.fx.Ring(mate.jelly.position, new Color(.72f, 1, .88f, .72f), 2.5f, .45f, .08f);
                 return 0;
             }
             if (h.kind != "body")
@@ -999,8 +1032,8 @@ namespace Lingmu.UI
                 arena.fx.Scatter(Brush.Mist, arena.W(h.at, .72f), 6, .72f, 1.64f, new Color(.8f, .72f, .95f));
                 Say("浓雾挡住了，先驱散它"); GameAudio.Play("hit_weak", .5f); return .04f;
             }
-            // 12-12 (QR, review round 9): The partner may land this hit instead of the launching pet.
-            arena.WindHit(hitter, other);
+            // 12-12 (QS, review round 10): Cap the shared glow along with the pooled flash, including hits from a partner.
+            arena.fx.WindHit(arena, hitter, other);
             if (mine)
             {
                 // 12-12 (QQ, Antigravity round 8 #8): 让安心反馈对准被撞宠物的可见头顶。

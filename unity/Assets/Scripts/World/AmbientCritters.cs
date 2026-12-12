@@ -279,6 +279,18 @@ namespace Lingmu.World
             {
                 b.goal = b.pos + b.away * ShyLead;
                 b.goal.y = ShyHeight;
+                // 12-12 (QS, review round 10): an escape aimed off the grass (a path, a rock, the shore) used to fall back to
+                // the butterfly's home — often right where the hero stands. Swing the escape 40° at a time, either way, until
+                // it lands over grass; only if none does, the home fallback below still applies. 建议
+                for (int k = 1; k <= 4 && terrain.GroundAt(b.goal) != "grass"; k++)
+                    for (int side = -1; side <= 1; side += 2)
+                    {
+                        var turned = Quaternion.AngleAxis(side * 40f * k, Vector3.up) * b.away;
+                        var g = b.pos + turned * ShyLead;
+                        if (terrain.GroundAt(g) != "grass") continue;
+                        b.away = turned; b.goal = new Vector3(g.x, ShyHeight, g.z);
+                        break;
+                    }
             }
             else
             {

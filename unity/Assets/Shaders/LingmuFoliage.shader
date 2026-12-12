@@ -19,11 +19,13 @@ Shader "Lingmu/Foliage"
         _CanopyAt ("Canopy centre (share of the height)", Range(0.2, 0.9)) = 0.62
         _Bands ("Light / shade bands", Range(0, 1)) = 0.58
         _BarkColor ("Bark colour (trunks)", Color) = (0.57, 0.38, 0.21, 1)
-        _BarkFlat ("Painted bark over the texture (trunks)", Range(0, 1)) = 0
+        // 12-12 (QS, review round 10): Only models with a separate crown use the painted trunk path. 建议
+        _BarkFlat ("Stripped trunk", Float) = 0
     }
     SubShader
     {
-        Tags { "RenderPipeline" = "UniversalPipeline" "RenderType" = "Opaque" "Queue" = "Geometry" }
+        // 12-12 (QS, review round 10): Preserve the model pivot for the shared root flare and the wind phase.
+        Tags { "RenderPipeline" = "UniversalPipeline" "RenderType" = "Opaque" "Queue" = "Geometry" "DisableBatching" = "True" }
 
         HLSLINCLUDE
         #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
@@ -82,9 +84,39 @@ Shader "Lingmu/Foliage"
 
         float4 _LingmuWind;   // global wind override (World/WindField.cs); zero = the island's usual wind
 
+        // 12-12 (QS, review round 10): Undo the uniform placement scale. Use the true mesh foot, even on raised islands. 建议
+        float3 TrunkLocal(float3 relativeWS)
+        {
+            float3 axis = TransformObjectToWorldDir(float3(0, 1, 0), false);
+            return relativeWS * rsqrt(max(dot(axis, axis), FLT_EPS));
+        }
+
+        // 12-12 (QS, review round 10): Round the foot around its axis. Leave the diverging branches on their authored normals. 建议
+        float3 WoodNormal(float3 n, float3 local)
+        {
+            float h = saturate((local.y + _Base) / _Height);
+            float root = 1 - smoothstep(0.14, 0.37, h);
+            float3 roundN = SafeNormalize(float3(local.x, 0.018 * root, local.z));
+            return SafeNormalize(lerp(n, roundN, root * 0.58));
+        }
+
         float3 Sway(float3 ws)
         {
             float3 origin = TransformObjectToWorld(float3(0, 0, 0));
+            // 12-12 (QS, review round 10): Flare the roots, taper the neck and lock branch sway to the crown in every pass. 建议
+            if (_BarkFlat > 0.5h)
+            {
+                float3 local = TrunkLocal(ws - origin);
+                float height = saturate((local.y + _Base) / _Height);
+                float root = 1 - smoothstep(0.02, 0.23, height);
+                float neck = smoothstep(0.12, 0.23, height) * (1 - smoothstep(0.23, 0.36, height));
+                ws.xz += (ws.xz - origin.xz) * (0.11 * root - 0.025 * neck);
+                float2 dir = float2(0.912, 0.41);
+                if (dot(_LingmuWind.xy, _LingmuWind.xy) > 0.01) dir = normalize(_LingmuWind.xy);
+                float wave = sin(dot(origin.xz, dir) * 0.42 - _Time.y * _WindSpeed);
+                ws.xz += dir * (_Wind * wave * smoothstep(0.10, 0.95, local.y));
+                return ws;
+            }
             float h = saturate((ws.y - origin.y + _Base) / max(_Height, 0.1));
             float bend = h * h;
             float phase = origin.x * 0.37 + origin.z * 0.29;
@@ -129,11 +161,21 @@ Shader "Lingmu/Foliage"
             {
                 Varyings o = (Varyings)0;
                 UNITY_SETUP_INSTANCE_ID(v); UNITY_TRANSFER_INSTANCE_ID(v, o);
-                float3 ws = Sway(TransformObjectToWorld(v.positionOS.xyz));
+                // 12-12 (QS, review round 10): The stripped upper boughs are wood. Project the paint from the unswayed trunk. 建议
+                float3 rest = TransformObjectToWorld(v.positionOS.xyz);
+                float3 ws = Sway(rest);
                 o.positionWS = ws;
                 o.positionCS = TransformWorldToHClip(ws);
                 o.normalWS = TransformObjectToWorldNormal(v.normalOS);
                 float3 origin = TransformObjectToWorld(float3(0, 0, 0));
+                if (_BarkFlat > 0.5h)
+                {
+                    float3 local = TrunkLocal(rest - origin);
+                    o.normalWS = WoodNormal(o.normalWS, local);
+                    o.uv = local.xz;
+                    o.treeInfo = half2(ComputeFogFactor(o.positionCS.z), saturate((local.y + _Base) / _Height));
+                    return o;
+                }
                 float baseY = origin.y - _Base;
                 float hFrac = saturate((ws.y - baseY) / max(_Height, 0.1));
                 float3 centre = float3(origin.x, baseY + _Height * _CanopyAt, origin.z);
@@ -149,25 +191,35 @@ Shader "Lingmu/Foliage"
             {
                 UNITY_SETUP_INSTANCE_ID(i);
                 CameraFade(i.positionWS, i.positionCS);
-                half4 c = SAMPLE_TEXTURE2D(_BaseMap, sampler_BaseMap, i.uv) * _BaseColor;
+                // 12-12 (QS, review round 10): Blend two upright projections of the existing bark painting across the broken FBX UVs. 建议
                 half3 n = normalize(i.normalWS);
                 half crown = i.treeInfo.y;
-                // 12-08 (QL, Antigravity round 6 #4: "sharp triangular facets on the roots"): the Tripo trunk has a UV seam on
-                // 564 of its 1,305 inner edges, so almost every face shows an unrelated stretch of bark and the faces read as a
-                // patchwork (smoothing the normals changed nothing). Below the crown the trunk is painted instead: the bark's
-                // mean colour (measured on the texture, Foliage.cs) with soft vertical streaks, a quarter of the texture left
-                // in (_BarkFlat .75). Its shadow is looked up a few centimetres out along the normal, so the big triangles
-                // don't shade themselves in patches 建议
-                half trunk = 1 - saturate(crown * 4);
-                float3 grain = i.positionWS * float3(7.0, 0.9, 7.0);
-                half streak = GouacheDapple(grain) * 0.7 + GouacheDapple(grain * 2.3 + 17.0) * 0.3;
-                half3 bark = _BarkColor.rgb * (0.84h + 0.30h * streak);
-                c.rgb = lerp(c.rgb, bark, trunk * _BarkFlat);
-                float3 shadowAt = i.positionWS + n * (0.07 * trunk);
+                half3 paint;
+                half dapple = 0.5h;
+                float3 shadowAt = i.positionWS;
+                if (_BarkFlat > 0.5h)
+                {
+                    half h = i.treeInfo.y;
+                    float3 uvw = float3(i.uv.x * 3.2, h * 1.5, i.uv.y * 3.2);
+                    half3 front = SAMPLE_TEXTURE2D(_BaseMap, sampler_BaseMap, uvw.xy).rgb;
+                    half3 side = SAMPLE_TEXTURE2D(_BaseMap, sampler_BaseMap, uvw.zy).rgb;
+                    half mixSide = n.x * n.x / max(0.001h, dot(n.xz, n.xz));
+                    half pigment = dot(lerp(front, side, mixSide), half3(0.30h, 0.59h, 0.11h));
+                    paint = _BarkColor.rgb * clamp(1.0h + (pigment - 0.284h) * 1.6h, 0.80h, 1.20h);
+                    // 12-12 (QS, review round 10): Ease the bark into the existing ground shadow without another draw. 建议
+                    half foot = 1.0h - smoothstep(0.045h, 0.22h, h);
+                    paint *= lerp(half3(1, 1, 1), half3(0.61h, 0.65h, 0.72h), foot);
+                    shadowAt += n * 0.07;
+                    crown = 0;
+                }
+                else
+                {
+                    // 12-12 (QS, review round 10): Keep the original dapple only on intact leafy meshes.
+                    paint = SAMPLE_TEXTURE2D(_BaseMap, sampler_BaseMap, i.uv).rgb * _BaseColor.rgb;
+                    dapple = GouacheDapple(i.positionWS * 3.8) * 0.65 + GouacheDapple(i.positionWS * 9.2) * 0.35;
+                    shadowAt += n * (0.07 * (1 - saturate(crown * 4)));
+                }
                 Light sun = GetMainLight(TransformWorldToShadowCoord(shadowAt), i.positionWS, half4(1, 1, 1, 1));
-
-                // Painterly gouache dapple on foliage (leaves trunk untouched)
-                float dapple = GouacheDapple(i.positionWS * 3.8) * 0.65 + GouacheDapple(i.positionWS * 9.2) * 0.35;
                 half ndl = dot(n, sun.direction) + (dapple - 0.5) * 0.22 * saturate(crown * 2.0);
                 half wrap = saturate((ndl + _Wrap) / (1 + _Wrap));
 
@@ -176,9 +228,9 @@ Shader "Lingmu/Foliage"
                 half midBand = smoothstep(0.26, 0.48, wrap);
                 half3 canopyTone = lerp(half3(0.68, 0.79, 0.88), half3(0.96, 1.00, 0.94), midBand);
                 canopyTone = lerp(canopyTone, half3(1.10, 1.09, 0.88), hiBand);
-                half3 baseAlbedo = lerp(c.rgb, c.rgb * canopyTone, saturate(crown * 1.6) * _Bands);
-
-                half litWrap = lerp(wrap, midBand * 0.55 + hiBand * 0.45, _Bands * 0.65);
+                // 12-12 (QS, review round 10): Two soft transitions keep the trunk rounded under the crown. 建议
+                half3 baseAlbedo = lerp(paint, paint * canopyTone, saturate(crown * 1.6) * _Bands);
+                half litWrap = lerp(wrap, midBand * 0.55 + hiBand * 0.45, _BarkFlat > 0.5h ? 0.55h : _Bands * 0.65);
                 half3 view = normalize(GetWorldSpaceViewDir(i.positionWS));
                 half through = pow(saturate(dot(view, -sun.direction)), 3.2) * _Translucency * (1 - saturate(ndl)) * saturate(crown * 1.8);
                 half3 light = sun.color * (litWrap * 0.92 + 0.14 + through * half3(1.05, 1.02, 0.68)) * lerp(0.42, 1.0, sun.shadowAttenuation) + SampleSH(n) * 0.88;
@@ -210,7 +262,9 @@ Shader "Lingmu/Foliage"
             {
                 Varyings o; UNITY_SETUP_INSTANCE_ID(v);
                 float3 ws = Sway(TransformObjectToWorld(v.positionOS.xyz));
+                // 12-12 (QS, review round 10): Use the rounded root normal for the shadow bias too.
                 float3 n = TransformObjectToWorldNormal(v.normalOS);
+                if (_BarkFlat > 0.5h) n = WoodNormal(n, TrunkLocal(TransformObjectToWorldDir(v.positionOS.xyz, false)));
                 #if _CASTING_PUNCTUAL_LIGHT_SHADOW
                 float3 dir = normalize(_LightPosition - ws);
                 #else
@@ -256,7 +310,16 @@ Shader "Lingmu/Foliage"
             #pragma multi_compile_instancing
             struct Attributes { float4 positionOS : POSITION; float3 normalOS : NORMAL; UNITY_VERTEX_INPUT_INSTANCE_ID };
             struct Varyings { float4 positionCS : SV_POSITION; float3 normalWS : TEXCOORD0; float3 positionWS : TEXCOORD1; };
-            Varyings vert(Attributes v) { Varyings o; UNITY_SETUP_INSTANCE_ID(v); o.positionWS = Sway(TransformObjectToWorld(v.positionOS.xyz)); o.positionCS = TransformWorldToHClip(o.positionWS); o.normalWS = TransformObjectToWorldNormal(v.normalOS); return o; }
+            // 12-12 (QS, review round 10): Keep depth normals in step with the rounded roots in forward lighting.
+            Varyings vert(Attributes v)
+            {
+                Varyings o; UNITY_SETUP_INSTANCE_ID(v);
+                o.positionWS = Sway(TransformObjectToWorld(v.positionOS.xyz));
+                o.positionCS = TransformWorldToHClip(o.positionWS);
+                o.normalWS = TransformObjectToWorldNormal(v.normalOS);
+                if (_BarkFlat > 0.5h) o.normalWS = WoodNormal(o.normalWS, TrunkLocal(TransformObjectToWorldDir(v.positionOS.xyz, false)));
+                return o;
+            }
             half4 frag(Varyings i) : SV_Target { CameraFade(i.positionWS, i.positionCS); return half4(normalize(i.normalWS), 0); }
             ENDHLSL
         }

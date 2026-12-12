@@ -1,6 +1,4 @@
-// Rocks and crystals made in code (until modelled ones arrive): a rock is a lumpy, rounded boulder sunk a little
-// into the ground, mapped so the stone texture's moss sits on its top (Art/Stone, tools/art/make_stone.py), often with
-// a smaller stone or two beside it.
+// 12-12 (QS, review round 10): Shared bevelled boulders and smaller bare stones use the repainted moss and rock washes in Art/Stone.
 // 12-12 (QR, review round 9): Glowing crystals use broad bevelled caps to soften the silhouette without losing the facets.
 // Twelve rock shapes and six crystal shapes are made once and shared. RockView builds one when a scene starts, so
 // scenes saved in the editor only store the component.
@@ -11,7 +9,9 @@ namespace Lingmu.World
 {
     public static class StoneKit
     {
-        static readonly Dictionary<int, Mesh> rocks = new Dictionary<int, Mesh>(), shards = new Dictionary<int, Mesh>();
+        // 12-12 (QS, review round 10): Share both stone finishes across islands without changing the seeded shape keys.
+        static readonly Dictionary<(int, bool), Mesh> rocks = new Dictionary<(int, bool), Mesh>();
+        static readonly Dictionary<int, Mesh> shards = new Dictionary<int, Mesh>();
         static Material stone, crystal, crystalRare, crystalPool, crystalRarePool;
         static Texture2D poolGlowTex;
         static Color glowBase, glowRareBase;
@@ -83,6 +83,18 @@ namespace Lingmu.World
                     v.Add(new Vector3(q.x, y, -q.y));
                     uv.Add(new Vector2(.41f + s.x * .34f + s.y * .17f, .75f - y + s.y * .16f));
                 }
+            // 12-12 (QS, review round 10): Split only the exposed shoulder. Bring it out before it drops, keeping the turf line, belly and buried half intact. 建议
+            var shoulder = new int[n];
+            for (int i = 0; i < n; ++i)
+            {
+                int a = first + i;
+                shoulder[i] = a;
+                if (shelf[i].y <= 0) continue;
+                var p = Vector3.Lerp(v[a], v[a + n], .60f);
+                p.y = Mathf.Lerp(v[a].y, v[a + n].y, .25f);
+                shoulder[i] = v.Count;
+                v.Add(p); uv.Add(Vector2.Lerp(uv[a], uv[a + n], .25f));
+            }
             int foot = first + (bands - 1) * n;
             for (int i = 1; i < n - 1; ++i)
             {
@@ -92,8 +104,16 @@ namespace Lingmu.World
             for (int band = 0; band < bands - 1; ++band)
                 for (int i = 0; i < n; ++i)
                 {
-                    int a = first + band * n + i, b = first + band * n + (i + 1) % n;
-                    tri.AddRange(new[] { a, a + n, b, b, a + n, b + n });
+                    // 12-12 (QS, review round 10): Close the ends of the extra strip with a single triangle wherever it meets the buried edge.
+                    int j = (i + 1) % n, a = first + band * n + i, b = first + band * n + j;
+                    int loA = a + n, loB = b + n;
+                    if (band == 0)
+                    {
+                        if (a != shoulder[i]) tri.AddRange(new[] { a, shoulder[i], b });
+                        if (b != shoulder[j]) tri.AddRange(new[] { b, shoulder[i], shoulder[j] });
+                        a = shoulder[i]; b = shoulder[j];
+                    }
+                    tri.AddRange(new[] { a, loA, b, b, loA, loB });
                 }
         }
 
@@ -137,8 +157,11 @@ namespace Lingmu.World
             for (int i = 0; i < extra; i++)
             {
                 float a = (float)rnd.NextDouble() * Mathf.PI * 2, d = size * (0.55f + (float)rnd.NextDouble() * 0.25f);
-                Piece(root.transform, RockMesh((seed + 5 + i) % 12), stone, new Vector3(Mathf.Cos(a) * d, 0, Mathf.Sin(a) * d), size * (0.28f + (float)rnd.NextDouble() * 0.18f));
+                // 12-12 (QS, review round 10): Let the satellites show bare stone while keeping their original rolls and placement.
+                Piece(root.transform, RockMesh((seed + 5 + i) % 12, true), stone, new Vector3(Mathf.Cos(a) * d, 0, Mathf.Sin(a) * d), size * (0.28f + (float)rnd.NextDouble() * 0.18f));
             }
+            // 12-12 (QS, review round 10): Ground land clusters once. Gale already supplies field shadows and its floating islets have no ground.
+            if (!parent || !parent.TryGetComponent<GaleArena>(out _)) ContactShadow.AddStatic(root);
             return root;
         }
 
@@ -159,7 +182,8 @@ namespace Lingmu.World
                 go.transform.localPosition = new Vector3(Mathf.Cos(a) * d, -0.04f, Mathf.Sin(a) * d);
                 go.transform.localRotation = Quaternion.Euler((float)rnd.NextDouble() * 10f - 5f, (float)rnd.NextDouble() * 360f, (float)rnd.NextDouble() * 10f - 5f);
                 go.transform.localScale = new Vector3(s * 1.18f, s * 0.65f, s);
-                go.AddComponent<MeshFilter>().sharedMesh = RockMesh((seed + i * 3) % 12);
+                // 12-12 (QS, review round 10): Keep the largest moss stone as an anchor among washed river pebbles.
+                go.AddComponent<MeshFilter>().sharedMesh = RockMesh((seed + i * 3) % 12, i != 0);
                 go.AddComponent<MeshRenderer>().sharedMaterial = stone;
             }
             return root;
@@ -240,7 +264,8 @@ namespace Lingmu.World
             for (int i = 0; i < n; i++)
             {
                 float a = i * Mathf.PI * 2 / n + (float)rnd.NextDouble() * .9f, d = .2f + (float)rnd.NextDouble() * .12f;
-                Piece(root.transform, RockMesh((seed + i * 5) % 12), stone, new Vector3(Mathf.Cos(a) * d, -.02f, Mathf.Sin(a) * d), .16f + (float)rnd.NextDouble() * .1f);
+                // 12-12 (QS, review round 10): Quiet the bedding stones so the crystal reads above them.
+                Piece(root.transform, RockMesh((seed + i * 5) % 12, true), stone, new Vector3(Mathf.Cos(a) * d, -.02f, Mathf.Sin(a) * d), .16f + (float)rnd.NextDouble() * .1f);
             }
             // 12-12 (QQ, Antigravity round 8 #6): Give the entire wet cluster one static contact mark that disappears with the harvested prop.
             if (pondY.HasValue) AddCrystalFoam(root.transform, mesh, pondY.Value, seed);
@@ -345,42 +370,121 @@ namespace Lingmu.World
             var r = go.AddComponent<MeshRenderer>(); r.sharedMaterial = mat;
         }
 
-        // a boulder: sphere (u around, v up), pushed in and out by smooth bumps, flattened underneath and sunk 0.12
-        static Mesh RockMesh(int variant)
+        // 12-12 (QS, review round 10): Preserve the seeded outline used by Gale's bounds. Small stones share a leaner, mostly bare version of each shape. 建议
+        static Mesh RockMesh(int variant, bool pebble = false)
         {
-            if (rocks.TryGetValue(variant, out var hit)) return hit;
+            var key = (variant, pebble);
+            if (rocks.TryGetValue(key, out var hit)) return hit;
             var rnd = new System.Random(7919 * (variant + 1));
             float R() => (float)rnd.NextDouble();
             var bumps = new List<(Vector3 dir, float amp, float width)>();
             for (int i = 0; i < 9; i++) bumps.Add((Random3(rnd), (R() - 0.35f) * 0.32f, 0.5f + R() * 0.7f));
             var stretch = new Vector3(0.9f + R() * 0.3f, 0.55f + R() * 0.3f, 0.75f + R() * 0.3f);
             const int lon = 24, lat = 14;
-            var v = new List<Vector3>(); var uv = new List<Vector2>(); var tri = new List<int>();
+            // 12-12 (QS, review round 10): Measure the old envelope once per cached mesh. Keep the widest point on every spoke and both height limits, discard the folded underside.
+            var rim = new Vector3[lon];
+            float peak = 0, bottom = 0;
             for (int j = 0; j <= lat; j++)
-                for (int i = 0; i <= lon; i++)
+                for (int i = 0; i < lon; i++)
                 {
                     float th = j / (float)lat * Mathf.PI, ph = i / (float)lon * Mathf.PI * 2;
                     var d = new Vector3(Mathf.Sin(th) * Mathf.Cos(ph), Mathf.Cos(th), Mathf.Sin(th) * Mathf.Sin(ph));
                     float r = 1;
                     foreach (var (dir, amp, width) in bumps) r += amp * Mathf.Exp(-(1 - Vector3.Dot(d, dir)) / (width * 0.35f));
                     var p = Vector3.Scale(d * r, stretch) * 0.5f;
-                    if (p.y < -0.12f) p.y = -0.12f - (p.y + 0.12f) * 0.15f;            // flat underneath
-                    p.y += 0.1f;                                                    // most of it above the ground, a little sunk in
-                    v.Add(p); uv.Add(new Vector2(i / (float)lon, 1 - j / (float)lat));
+                    if (p.y < -0.12f) p.y = -0.12f - (p.y + 0.12f) * 0.15f;
+                    peak = Mathf.Max(peak, p.y + .1f); bottom = Mathf.Min(bottom, p.y + .1f);
+                    p.y = 0;
+                    if (p.sqrMagnitude > rim[i].sqrMagnitude) rim[i] = p;
                 }
-            for (int j = 0; j < lat; j++)
-                for (int i = 0; i < lon; i++)
+
+            // 12-12 (QS, review round 10): Space three clipped faces around the seeded rim. Their flat shoulders leave the broad crown intact. 建议
+            const int span = lon / 3;
+            var v = new List<Vector3>(); var uv = new List<Vector2>(); var tri = new List<int>();
+            void Face(int a, int b, int c) { tri.Add(a); tri.Add(b); tri.Add(c); }
+            float turn = R() * 2 * Mathf.PI, phase = R();
+            // 12-12 (QS, review round 10): Align the planes to the painted strokes instead of the world axes. 建议
+            int offset = Mathf.RoundToInt((phase + .05f) * lon);
+            int prev = 0;
+            for (int i = 0; i <= lon; i++)
+            {
+                var edge = rim[i % lon];
+                float u = i / (float)lon + phase, angle = (i % lon) * (2 * Mathf.PI / lon) + turn;
+                float cut = Mathf.Max(0, Mathf.Cos(angle)), back = Mathf.Max(0, Mathf.Cos(angle + 2.15f));
+                float high = peak * (.96f - .19f * cut - .09f * back);
+                // 12-12 (QS, review round 10): Keep the same rounded shoulder radius on both profiles. 建议
+                float extent = edge.magnitude, bevel = .20f * extent;
+                int start = v.Count;
+                void Ring(float radius, float y, float paint)
                 {
-                    int a = j * (lon + 1) + i, b = a + 1, c = a + lon + 1, d = c + 1;
-                    tri.AddRange(new[] { a, b, c, b, d, c });
+                    // 12-12 (QS, review round 10): Project the bare cap across the brush strokes. Wrapping a full strip into a grey pole made a pinwheel. 建议
+                    var p = edge * radius + Vector3.up * y;
+                    v.Add(p);
+                    uv.Add(pebble ? new Vector2(phase + .11f * p.x, paint + .14f * p.z) : new Vector2(u, paint));
                 }
-            var m = new Mesh { name = "rock " + variant }; m.SetVertices(v); m.SetUVs(0, uv); m.SetTriangles(tri, 0);
-            m.RecalculateNormals(); m.RecalculateTangents(); m.RecalculateBounds();
-            Weld(m);
-            return rocks[variant] = m;
+
+                // 12-12 (QS, review round 10): Leave the bare pebble profile and its painted UVs intact. 建议
+                if (pebble)
+                {
+                    float width = .96f - .11f * cut - .06f * back;
+                    Ring(width - .20f, high, .49f);
+                    Ring(width - .027f, high - .50f * bevel, .46f);
+                    Ring(1, peak * .32f, .36f);
+                    Ring(.83f, bottom, .19f);
+                }
+                else
+                {
+                    // 12-12 (QS, review round 10): Keep the old radius at the foot. Clip each shoulder against its nearest plane, limiting the overall lean to about 12–20 degrees. 建议
+                    float foot = peak * .15f, rise = high - bevel - foot;
+                    int centre = (i + offset + span / 2) / span * span - offset;
+                    var axis = rim[(centre + lon) % lon];
+                    float plane = (axis.magnitude - .36f * rise) / Vector3.Dot(edge, axis.normalized);
+                    float width = Mathf.Clamp(plane, 1 - .36f * rise / extent, 1 - .21f * rise / extent);
+
+                    // 12-12 (QS, review round 10): Pull the fringe down over the pale brush strokes, varying the drips with the slope. Keep them fixed as the sun moves. 建议
+                    float lobe = Mathf.Max(0, Mathf.Cos((i % lon + offset) * (2 * Mathf.PI / span)));
+                    float drip = lobe * (.70f + .10f * cut);
+                    Ring(.34f, Mathf.Lerp(peak, high, .35f), .92f - .09f * cut);
+                    Ring(width - .20f, high, .81f - .19f * cut + .08f * drip);
+                    Ring(width - .10f, high - .134f * bevel, .74f - .16f * cut + .11f * drip);
+                    Ring(width - .027f, high - .50f * bevel, .65f - .12f * cut + .15f * drip);
+                    Ring(width, high - bevel, .54f - .06f * cut + .18f * drip);
+
+                    // 12-12 (QS, review round 10): Carry the flat shoulders down the flanks and soften one step on the low face. Bury the stone foot without a green strip. 建议
+                    float chip = Mathf.SmoothStep(0, 1, Mathf.InverseLerp(.36f, 1, cut));
+                    Ring(1 - (1 - width) * (.59f + .18f * lobe + .16f * chip), foot + .66f * rise, .44f + .05f * drip);
+                    Ring(1 - (1 - width) * (.34f + .26f * lobe + .25f * chip), foot + .47f * rise, .39f + .03f * chip);
+                    Ring(1 - (1 - width) * (.20f + .20f * lobe - .17f * chip), foot + .33f * rise, .34f);
+                    Ring(1, foot, .27f);
+                    Ring(.98f, foot * .45f, .22f);
+                    Ring(.89f, bottom, .19f);
+                }
+
+                // 12-12 (QS, review round 10): Both profiles now run straight through to the closed base without a separate skirt strip. 建议
+                int last = v.Count - 1;
+                if (i > 0)
+                {
+                    int stride = start - prev, cap = v.Count;
+                    Ring(0, peak, pebble ? .50f : 1);
+                    Ring(0, bottom, .13f);
+                    Face(cap, start, prev); Face(cap + 1, last - stride, last);
+                    // 12-12 (QS, review round 10): Join each consecutive pair of rings once, stopping before the pole vertices.
+                    for (int b = start; b < last; b++)
+                    {
+                        int a = b - stride;
+                        Face(a, b, a + 1); Face(b, b + 1, a + 1);
+                    }
+                }
+                prev = start;
+            }
+            // 12-12 (QS, review round 10): Build the normal-map tangent frame after closing the seam so it follows the final softened normals.
+            var m = new Mesh { name = (pebble ? "pebble " : "rock ") + variant };
+            m.SetVertices(v); m.SetUVs(0, uv); m.SetTriangles(tri, 0);
+            m.RecalculateNormals(); Weld(m); m.RecalculateTangents(); m.RecalculateBounds();
+            return rocks[key] = m;
         }
 
-        // the u seam of a sphere gets two normals: average them so no crease shows down the side
+        // 12-12 (QS, review round 10): Average duplicate normals on the wrap and the fan centres to hide the UV seams.
         static void Weld(Mesh m)
         {
             var v = m.vertices; var n = m.normals;
@@ -444,8 +548,9 @@ namespace Lingmu.World
                 {
                     var delta = v[j] - basePos;
                     float along = Vector3.Dot(delta, axis);
-                    // 12-12 (QR, review round 9): Every cap corner is off-axis, so the existing radial normal easing works without a needle-tip exception.
-                    radial.Add((delta - axis * along).normalized);
+                    // 12-12 (QS, review round 10): Tip the shoulder normals toward each shard's own axis, reaching it at the cap without moving the waterline. 建议
+                    float lift = .24f * Mathf.InverseLerp(foot, peak, along) + .76f * Mathf.InverseLerp(peak * .85f, peak, along);
+                    radial.Add(Vector3.Lerp((delta - axis * along).normalized, axis, lift).normalized);
                     shardUV.Add(new Vector2(0f, Mathf.InverseLerp(foot, peak, along)));
                 }
             }
@@ -453,8 +558,9 @@ namespace Lingmu.World
             var m = new Mesh { name = "crystal " + variant }; m.SetVertices(v); m.SetUVs(0, shardUV); m.SetTriangles(tri, 0);
             m.RecalculateNormals();
             var normals = m.normals;
+            // 12-12 (QS, review round 10): Soften the transition onto the short bevel while keeping the broad facet colour. 建议
             for (int i = 0; i < normals.Length; i++)
-                normals[i] = Vector3.Lerp(normals[i], radial[i], .35f).normalized; // 建议
+                normals[i] = Vector3.Lerp(normals[i], radial[i], .52f).normalized;
             m.normals = normals; m.RecalculateBounds();
             return shards[variant] = m;
         }

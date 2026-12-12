@@ -60,6 +60,8 @@ namespace Lingmu.Game
             var landing = new Vector2(isl.landing.tx + .5f, isl.landing.ty + .5f);
             shape.curves.Add((landing + new Vector2(-.9f, .4f), landing + new Vector2(.9f, .4f), 0, -1.4f));
             foreach (var c in isl.camps) shape.curves.Add((landing, new Vector2(c.tx + .5f, c.ty + .5f), (c.tx % 3 - 1) * .08f, .7f));
+            // 12-12 (QS, review round 10): The paint and grass share the same clear spots before the terrain first builds.
+            shape.edgePlants = EdgePlants(shape);
             var ground = new GameObject("Island"); ground.SetActive(false);
             terrain = ground.AddComponent<IslandTerrain>(); terrain.shape = shape; ground.SetActive(true);
             walk = ground.AddComponent<IslandWalkMap>(); walk.Init(isl.cols, isl.rows, (x, y) => isl.walk[y][x]);
@@ -94,6 +96,71 @@ namespace Lingmu.Game
             if (best >= 2.2f) return at;
             var lean = anchor - at; lean.y = 0;
             return at + lean.normalized * Mathf.Clamp(best - .8f, 0, .34f);
+        }
+
+        // 12-12 (QS, review round 10): Reserve the landing, camp clearings, interaction tiles and spawns on a visual copy only. 建议
+        List<(Vector2 at, bool floating)> EdgePlants(IslandShape shape)
+        {
+            var isl = Island;
+            var clear = new HashSet<(int, int)>(landingPath);
+            void Reserve(int x, int y, int r)
+            {
+                for (int j = y - r; j <= y + r; j++) for (int i = x - r; i <= x + r; i++) clear.Add((i, j));
+            }
+            Reserve(isl.landing.tx, isl.landing.ty, 2);
+            foreach (var c in isl.camps) Reserve(c.tx, c.ty, 1);
+            foreach (var o in isl.resources.Concat(isl.pets).Concat(isl.thorns).Concat(chestPlacements)) clear.Add((o.tx, o.ty));
+            foreach (var f in Camp.Fires(S)) clear.Add((f.tx, f.ty));
+            if (S.player.x is double px && S.player.y is double py)
+                clear.Add(((int)(px / GameSession.PxPerMeter), (int)(py / GameSession.PxPerMeter)));
+            if (S.expedition.lostBag is LostBag bag)
+                clear.Add(((int)(bag.x / GameSession.PxPerMeter), (int)(bag.y / GameSession.PxPerMeter)));
+
+            // 12-12 (QS, review round 10): At most 60 pairs of 12-triangle tufts. Keep their spread off both the painted curves and the dry route. 建议
+            const int limit = 60;
+            var beds = new List<(Vector2 at, bool floating)>(limit);
+            var paths = shape.PathSegments();
+            bool Plant(Vector2 p, bool floating = false)
+            {
+                if (beds.Count >= limit) return false;
+                for (int j = Mathf.FloorToInt(p.y - .38f); j <= p.y + .38f; j++)
+                    for (int i = Mathf.FloorToInt(p.x - .38f); i <= p.x + .38f; i++)
+                        if (!shape.land(i, j) || clear.Contains((i, j)) || isl.water[j][i] != floating) return false;
+                if (IslandShape.PathClearance(p, paths) < .45f) return false;
+                foreach (var bed in beds) if ((bed.at - p).sqrMagnitude < .72f) return false;
+                beds.Add((p, floating)); return true;
+            }
+
+            // 12-12 (QS, review round 10): Break the bank into pockets, leaving gaps for fishing. No draws from the island or prop RNG. 建议
+            for (int y = 1; y < isl.rows - 1; y++) for (int x = 1; x < isl.cols - 1; x++)
+            {
+                if (!isl.water[y][x]) continue;
+                foreach (var d in Banks)
+                {
+                    if (isl.water[y + d.y][x + d.x]) continue;
+                    float h = IslandTerrain.Hash(x + d.x, y + d.y, isl.seed);
+                    if (h < .22f) continue;
+                    // 12-12 (QS, review round 10): Stagger the fans along the bank. Try closer to shore when a narrow strip backs onto a reserved tile. 建议
+                    var from = new Vector2(x + .5f, y + .5f);
+                    var offset = new Vector2(d.y, -d.x) * ((h - .60f) * .55f);
+                    if (!Plant(from + (Vector2)d * (1.18f + .23f * h) + offset)) Plant(from + (Vector2)d * 1.10f);
+                }
+            }
+            // 12-12 (QS, review round 10): Give pond crystals first pick of the remaining pairs. Check the water itself before placing floating leaves. 建议
+            foreach (var r in isl.resources.OrderByDescending(o => o.rare))
+            {
+                if (beds.Count >= limit) break;
+                if (r.type is not ("tree" or "rock" or "crystal")) continue;
+                var at = new Vector2(r.tx + .5f, r.ty + .5f);
+                bool pond = r.type == "crystal" && Banks.Any(d => shape.water(r.tx + d.x, r.ty + d.y));
+                float phase = IslandTerrain.Hash(r.tx, r.ty, isl.seed) * 2 * Mathf.PI;
+                for (int i = 0; i < 8; i++)
+                {
+                    float a = phase + i * 2.40f;
+                    if (Plant(at + new Vector2(Mathf.Cos(a), Mathf.Sin(a)) * (pond ? 1.08f : 1.02f), pond)) break;
+                }
+            }
+            return beds;
         }
 
         void BuildProps()

@@ -14,8 +14,8 @@ Shader "Lingmu/FurShell"
     {
         _BaseMap ("Texture", 2D) = "white" {}
         _BaseColor ("Tint", Color) = (1, 1, 1, 1)
-        // 12-12 (QR, review round 9): Packed coats share the body's ear and value masks. Legacy red-only masks keep their colour. 建议
-        _FurMask ("Pet mask (pile, iris, ear, value)", 2D) = "white" {}
+        // 12-12 (QS, review round 10): Share the body's packed blue channel without a second lookup.
+        _FurMask ("Pet mask (pile, iris, metal / ear or lid, value)", 2D) = "white" {}
         _Plush ("Pet paint", Range(0, 1)) = 0
         _Shell ("Shell (0 root .. 1 tip)", Range(0, 1)) = 0.5
         _FurLength ("Fur length (m, World/Fur.cs sets it from the model height)", Float) = 0.01
@@ -62,6 +62,15 @@ Shader "Lingmu/FurShell"
                 float r2 = d.x * d.x * _LingmuShopLight.w + dot(d.yz, d.yz) * _LingmuShopTint.w;
                 half k = 1.0h - smoothstep(0.04, 1.0, r2);
                 return half3(_LingmuShopTint.rgb) * (k * k * _LingmuLamplight);
+            }
+            // 12-12 (QS, review round 10): Amber bounce fades to zero with zero slope at the hearth radius, on the same lamp clock. 建议
+            float4 _LingmuFireLight;
+            half3 LingmuFireWash(float3 ws)
+            {
+                if (_LingmuFireLight.w <= 0.0 || _LingmuLamplight <= 0.0h) return half3(0, 0, 0);
+                float3 d = ws - _LingmuFireLight.xyz;
+                half k = saturate(1.0 - dot(d, d) * _LingmuFireLight.w);
+                return half3(0.50h, 0.235h, 0.085h) * (k * k * _LingmuLamplight);
             }
 
             TEXTURE2D(_BaseMap); SAMPLER(sampler_BaseMap);
@@ -160,13 +169,17 @@ Shader "Lingmu/FurShell"
                 half3 col = base * tone * sunCol + base * SampleSH(n) * _Ambient;
                 // 12-12 (QR, review round 9): Carry the warm grazing light through the fringe without a white halo on dark coats. 建议
                 half side = dot(n, sun.direction);
-                half nap = edge * saturate(side * 1.45h) * (0.12h + 0.22h * k);
-                half through = mask.b * _Plush * saturate(0.32h - side) * (0.38h + 0.62h * edge);
+                // 12-12 (QS, review round 10): Reduce the root and tip sheen by a fifth. Only the upper blue range transmits light. 建议
+                half nap = edge * saturate(side * 1.45h) * (0.096h + 0.176h * k);
+                half ear = saturate(1.5h * mask.b - 0.5h) * _Plush;
+                half through = ear * saturate(0.32h - side) * (0.38h + 0.62h * edge);
                 col += sunCol * shadow * (base * half3(1.0h, 0.80h, 0.63h) * nap
                                        + half3(0.18h, 0.063h, 0.034h) * through);
                 // 12-12 (QQ, GPT round 8 #1): Match the body's matte darkening (0.14 建议) and fog retention without changing strand coverage.
                 // 12-12 (QR, review round 9): Warm the painted body and fur together before dorsal shading and fog.
                 col += base.rgb * LingmuShopWash(i.positionWS);
+                // 12-12 (QS, review round 10): Warm the coat and its painted base before fog.
+                col += base.rgb * LingmuFireWash(i.positionWS);
                 col *= 1.0h - 0.14h * i.fogDorsal.y * _Dorsal;
                 col = lerp(MixFog(col, i.fogDorsal.x), col, _FogKeep);
                 // 12-12 (QR, review round 9): Keep the ±8% cue through fog, warming only the front by 1–2% 建议

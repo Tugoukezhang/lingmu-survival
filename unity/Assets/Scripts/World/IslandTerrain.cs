@@ -14,6 +14,8 @@ namespace Lingmu.World
         public RectInt? field;
         public Vector2? meadow;
         public Vector2? dock;
+        // 12-12 (QS, review round 10): Only the expedition supplies these visual anchors, in terrain metres.
+        internal List<(Vector2 at, bool floating)> edgePlants;
         internal HomeIslandLayout home;
         // Geometry reservations, not navigation obstacles.
         public List<RectInt> levelGround = new List<RectInt>();
@@ -79,10 +81,12 @@ namespace Lingmu.World
             return result;
         }
 
-        public float PathClearance(Vector2 p)
+        // 12-12 (QS, review round 10): Reuse the curve segments across all expedition planting candidates.
+        public float PathClearance(Vector2 p) => PathClearance(p, PathSegments());
+        internal static float PathClearance(Vector2 p, List<(Vector2 a, Vector2 b, float w)> segments)
         {
             float best = float.MaxValue;
-            foreach (var (a, b, w) in PathSegments())
+            foreach (var (a, b, w) in segments)
             {
                 var d = b - a;
                 float t = Mathf.Clamp01(Vector2.Dot(p - a, d) / Mathf.Max(1e-7f, d.sqrMagnitude));
@@ -358,6 +362,15 @@ namespace Lingmu.World
         static float PondBank(float wd) => .17f * Fade(.08f, .44f, wd) + .25f * Fade(.38f, 1, wd);   // 建议
         public float WaterDepthAt(float tx, float ty) => depths == null ? 0 : Sample(depths, dw, dh, tx * MaskPerTile, ty * MaskPerTile);
 
+        // 12-12 (QS, review round 10): Depth is a smoothed weight. Probe 30 cm towards deeper water and soften the crossing of the actual pond plane. 建议
+        float DampBank(float x, float y, float wd)
+        {
+            if (PondBank(wd) >= -PondY) return 1;
+            var toward = new Vector2(WaterDepthAt(x + Step, y) - WaterDepthAt(x - Step, y),
+                WaterDepthAt(x, y + Step) - WaterDepthAt(x, y - Step)).normalized * .30f;
+            return Fade(-.032f, .032f, PondBank(WaterDepthAt(x + toward.x, y + toward.y)) + PondY);
+        }
+
         struct Segment
         {
             public Vector2 a, d; public float invLen2, half, visibleHalf;
@@ -399,6 +412,8 @@ namespace Lingmu.World
             public Vector2 c;                  // centroid, tile coordinates
             public Vector2[] poly;             // convex outline with rounded corners, positive winding in tile coordinates
             public float top, tone, reach;     // height above the soil (m), 0..1 variety, farthest outline point from c
+            // 12-12 (QS, review round 10): Keep the buried appearance and the height queried by feet in sync.
+            public bool buried;
             // signed distance to the outline in metres, negative inside (exact inside a convex outline, close enough outside)
             public float Edge(Vector2 p)
             {
@@ -656,7 +671,10 @@ namespace Lingmu.World
                 float reach = 0; foreach (var v in tmp) reach = Mathf.Max(reach, (v - cen).magnitude);
                 // 12-12 (QQ, GPT round 8 #5): Bias the spanning flag toward the lighter end so it reads as a deliberate inset rather than a gap.
                 float tone = wide ? .55f + .45f * R() : R();   // 建议
-                var slab = new Slab { c = cen, poly = tmp.ToArray(), tone = tone, top = Flush ? .008f + .006f * tone : .016f + .012f * tone, reach = reach };   // 建议
+                // 12-12 (QS, review round 10): Give each slab a readable lip and store the actual height before binning it for foot contact. 建议
+                bool buried = !Flush && Hash(Mathf.FloorToInt(cen.x * 1.4f) * 7 + Mathf.FloorToInt(cen.y * 1.4f) * 131, 29, S.seed) < .22f;
+                float top = Flush ? .014f + .008f * tone : .024f + .012f * tone;
+                var slab = new Slab { c = cen, poly = tmp.ToArray(), tone = tone, top = buried ? top * .55f : top, reach = reach, buried = buried };
                 Bin(stones, slab, cen - Vector2.one * (reach + .12f), cen + Vector2.one * (reach + .12f));
                 slabs.Add(slab);
             }
@@ -758,8 +776,9 @@ namespace Lingmu.World
                 // 12-08 (QK, GPT round 6 #5: "pale pavers march two abreast almost without a break, a bright zipper"): about one
                 // group in five (neighbours share a coarse cell) lies half-buried: lower, its face stretched toward one side of
                 // the painted soil rim, so that side's outline dissolves into the joint 建议
-                bool buried = !Flush && Hash(Mathf.FloorToInt(s.c.x * 1.4f) * 7 + Mathf.FloorToInt(s.c.y * 1.4f) * 131, 29, S.seed) < .22f;
-                float top = buried ? s.top * .55f : s.top;
+                // 12-12 (QS, review round 10): Use the same top for rendering and foot contact.
+                bool buried = s.buried;
+                float top = s.top;
                 var sink = buried ? new Vector2(Mathf.Cos(h1 * 40), Mathf.Sin(h1 * 40)) * .07f : Vector2.zero;
                 if (buried) k *= 1.3f;
                 Vector2 Turn(Vector2 q) => new Vector2(cs * q.x - sn * q.y, sn * q.x + cs * q.y);
@@ -776,7 +795,8 @@ namespace Lingmu.World
                 }
                 int lip = v.Count;
                 // QO: where the outline is lost (OutlineLoss) the lip stays on the face colour, not the darker painted rim
-                foreach (var q in s.poly) { v.Add(W(q, top * .38f)); uv.Add(cell + Turn((q - s.c).normalized) * (.25f * Mathf.Lerp(.93f, .66f, OutlineLoss(q)))); }
+                // 12-12 (QS, review round 10): Show the home skirt and take the skirtless town lip just below grade. 建议
+                foreach (var q in s.poly) { v.Add(W(q, Flush ? -.002f : top * .46f)); uv.Add(cell + Turn((q - s.c).normalized) * (.25f * Mathf.Lerp(.93f, .66f, OutlineLoss(q)))); }
                 int skirt = v.Count;
                 if (!Flush) foreach (var q in s.poly)
                 {
@@ -870,7 +890,8 @@ namespace Lingmu.World
 
         // These two byte fields share the 8 samples/metre coastline grid. Only the existing splat and base
         // textures are uploaded. Grass uses the same metre-space patches as the ground under its roots.
-        void PrepareGroundZones(List<Segment>[] roads, Lingmu.Rules.IslandMap expedition)
+        // 12-12 (QS, review round 10): Return a temporary colour mask separate from the seeded grass density.
+        byte[] PrepareGroundZones(List<Segment>[] roads, Lingmu.Rules.IslandMap expedition)
         {
             wearMap = new byte[mask.Length]; growthMap = new byte[mask.Length];
             void Stamp(byte[] map, float cx, float cy, float rx, float ry, bool hollow = false, float minY = 0)
@@ -971,6 +992,17 @@ namespace Lingmu.World
                 float patch = Mathf.PerlinNoise(ox + .73f * p.x + .27f * p.y, oy + .58f * p.y);
                 growthMap[k] = (byte)(255 * habitat * Fade(.28f, .63f, patch) * (1 - wearMap[k] / 255f));
             }
+            // 12-12 (QS, review round 10): Offset a small wash from the broad one so neighbouring root and shore patches merge unevenly. 建议
+            if (S.edgePlants == null) return null;
+            var patches = new byte[mask.Length];
+            foreach (var (at, floating) in S.edgePlants)
+            {
+                if (floating) continue;
+                float turn = Hash((int)at.x, (int)at.y, S.seed) * Tau;
+                Stamp(patches, at.x, at.y, .91f, .72f);
+                Stamp(patches, at.x + .62f * Mathf.Cos(turn), at.y + .53f * Mathf.Sin(turn), .55f, .48f);
+            }
+            return patches;
         }
 
         float ZoneAt(byte[] map, float x, float y)
@@ -1018,7 +1050,8 @@ namespace Lingmu.World
             var centre = new Vector2(S.cols * .5f, S.rows * .5f);
             bool town = preset == "town";
             bool zones = S.home != null || town || expedition != null;
-            if (zones) PrepareGroundZones(roads, expedition);
+            // 12-12 (QS, review round 10): Reuse the existing meadow and sand channels, without another GPU texture.
+            var patches = zones ? PrepareGroundZones(roads, expedition) : null;
             var drySoil = Ink(0xb58052); var moistSoil = Ink(0x93613f);
             var sand = Ink(0xe5d29c);
             for (int j = 0; j < gh; ++j)
@@ -1047,6 +1080,12 @@ namespace Lingmu.World
                     if (zones)
                     {
                         meadowW = LongGrassAt(x, y); wear = ZoneAt(wearMap, x, y);
+                        // 12-12 (QS, review round 10): Feather the low sage patches with the existing brush strokes and leave worn ground clear. 建议
+                        if (patches != null)
+                        {
+                            float patch = ZoneAt(patches, x, y) * (1 - wear) * (.55f + .45f * stroke);
+                            meadowW = Mathf.Max(meadowW, patch);
+                        }
                         if (InsideExpansion(x, y)) { wear = 0; meadowW = 0; }
                         c = Color.Lerp(c, Color.Lerp(Sage, Fresh, mid), meadowW * .69f) * (.972f + fine * .055f);
                         c = Color.Lerp(c, Color.Lerp(Loam, PathDeep, fine * .42f), wear * .72f);
@@ -1130,6 +1169,8 @@ namespace Lingmu.World
                             g *= Fade(.11f, .28f, fd);
                         }
                     }
+                    // 12-12 (QS, review round 10): Keep the shore's rendering weight apart from the footstep classification.
+                    float wetInk = 0;
                     if (depths != null)
                     {
                         float wd = WaterDepthAt(x, y);
@@ -1145,7 +1186,13 @@ x * .21f + 31.7f, y * .21f + 8.3f));
                             float sandF = Fade(.015f, .22f, wd) * (1 - turfBank);
                             float waterF = Fade(.30f, .40f, wd);
                             c = Color.Lerp(c, sand * (.96f + .07f * fine), sandF);
-                            c = Color.Lerp(c, Color.Lerp(Ink(0xb59c6c), Ink(0x6f7745), turfBank) * (.94f + .1f * fine), Fade(.20f, .29f, wd));
+                            // 12-12 (QS, review round 10): Show damp sand above water via IslandTop's B=.50–.82 base blend. Keep grassy bays in the meadow layer. 建议
+                            float damp = patches != null ? DampBank(x, y, wd) : 0;
+                            float soil = Mathf.Max(Fade(.20f, .29f, wd), damp * .82f);
+                            c = Color.Lerp(c, Color.Lerp(Ink(0xb59c6c), Ink(0x6f7745), turfBank) * (.94f + .1f * fine), soil);
+                            float reveal = damp * (1 - Fade(.20f, .74f, turfBank));
+                            wetInk = Mathf.Lerp(.5f * sandF, .82f, Mathf.Max(reveal, patches != null ? waterF : 0));
+                            meadowW = Mathf.Max(meadowW, damp * turfBank);
                             c = Color.Lerp(c, Color.Lerp(Ink(0x7c7a52), Ink(0x34402f), Fade(.42f, .95f, wd)) * (.92f + .14f * mid), Fade(.30f, .46f, wd));
                             bSandWater = sandF * .5f + waterF * .5f;
                             rPath *= 1 - sandF; gSlot *= 1 - sandF; meadowW *= 1 - sandF;
@@ -1153,7 +1200,8 @@ x * .21f + 31.7f, y * .21f + 8.3f));
                         }
                     }
                     c.a = alpha; px[k] = c;
-                    splatPx[k] = new Color(Mathf.Clamp01(rPath), Mathf.Clamp01(gSlot), Mathf.Clamp01(bSandWater), Mathf.Clamp01(meadowW));
+                    // 12-12 (QS, review round 10): Only the displayed splat changes. Keep seeded vegetation and footsteps unchanged.
+                    splatPx[k] = new Color(Mathf.Clamp01(rPath), Mathf.Clamp01(gSlot), Mathf.Clamp01(Mathf.Max(bSandWater, wetInk)), Mathf.Clamp01(meadowW));
                     if (i % KindStep == 0 && j % KindStep == 0)
                         kinds[j / KindStep * kw + i / KindStep] = paved || gSlot > .5f ? (paved || town ? KindStone : KindDirt)
                             : rPath > .5f || bSandWater > .2f ? KindDirt : KindGrass;

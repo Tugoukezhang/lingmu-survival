@@ -5,6 +5,8 @@ using UnityEngine.Rendering;
 
 namespace Lingmu.World
 {
+    // 12-12 (QS, review round 10): Face the settled orbit camera before coroutine screenshots. 建议
+    [DefaultExecutionOrder(90)]
     public class Backdrop : MonoBehaviour
     {
         public Vector3 centre;
@@ -20,7 +22,9 @@ namespace Lingmu.World
             public Transform t;
             public MeshRenderer r;
             public Color ink;
-            public float angle, radius, y, speed, phase, width, halfDiagonal, opacity, bob, haze;
+            // 12-12 (QS, review round 10): Only island cards use distance haze. Cloud strokes keep their authored values.
+            public float angle, radius, y, speed, phase, width, halfDiagonal, opacity, bob;
+            public float? haze;
             public bool sky, hasHaze;
         }
 
@@ -29,7 +33,9 @@ namespace Lingmu.World
         readonly List<Object> owned = new List<Object>();
         static readonly int Base = Shader.PropertyToID("_BaseColor"), Map = Shader.PropertyToID("_BaseMap"), Haze = Shader.PropertyToID("_Haze");
         const float HorizonDrift = .035f;   // degrees per second, shared by the far cumulus and high streaks
-        const float SeaLift = 1.16f;        // 建议 (see LateUpdate)
+        // 12-12 (QS, review round 10): Reduce the chalk-white step from the sky to the painted sea. 建议
+        const float SeaLift = 1.10f;
+        Material isles;
         static Color Lift(Color c, float k, float alpha = 1) => new Color(c.r * k, c.g * k, c.b * k, c.a * alpha);
         // 12-12 (QR, review round 9): Borrow the cool end of the horizon shelf's palette for the atmospheric wash, capped at 15% opacity. 建议
         static readonly Color ShadeInk = new Color(.76f, .81f, .89f, .15f);
@@ -70,8 +76,8 @@ namespace Lingmu.World
             var m = Own(new Material(sh)); m.SetTexture(Map, tex); m.SetColor(Base, Color.white);
             m.SetFloat("_UseFog", 1); Melt(m); m.renderQueue = 3000; return m;
         }
-        // 12-12 (QR, review round 9): Dissolve low cloud-card feet over 4.5 m so their overlaps near the cliff cannot mark a sharp sea contact. 建议
-        void Melt(Material m) { if (m && m.HasProperty("_SeaFade")) { m.SetFloat("_SeaY", seaHeight); m.SetFloat("_SeaFade", 4.5f); } }
+        // 12-12 (QS, review round 10): Spread the lower edges of low clouds across 6 m of mist. 建议
+        void Melt(Material m) { if (m && m.HasProperty("_SeaFade")) { m.SetFloat("_SeaY", seaHeight); m.SetFloat("_SeaFade", 6f); } }
         static void Unshadow(Renderer r) { r.receiveShadows = false; r.shadowCastingMode = ShadowCastingMode.Off; }
 
         Texture2D Picture(string label, int w, int h, System.Func<float, float, Color> paint, bool repeat = false)
@@ -86,6 +92,11 @@ namespace Lingmu.World
 
         void Start()
         {
+            // 12-12 (QS, review round 10): GrassField.Start has cloned the tuft material. Skip the detached root strips at rows 6–9 of the lower 512 px cells, with mip padding. 建议
+            foreach (var m in Resources.FindObjectsOfTypeAll<Material>())
+                if (m.hideFlags == HideFlags.DontSave && m.name == "Grass" && m.shader.name == "Lingmu/Grass" &&
+                    m.GetTexture(Map) is Texture2D atlas && atlas.name == "grass_tufts")
+                    m.SetTextureScale("_BaseMap", new Vector2(1, 1 - 16f / 512f));
             cloudStart = Time.time;
             root = new GameObject("cloud banks").transform; root.SetParent(transform, false);
             block = new MaterialPropertyBlock();
@@ -139,7 +150,8 @@ namespace Lingmu.World
                 var m = Template("SkyCard"); if (!m) return Soft(tex);
                 m.SetTexture(Map, tex); Melt(m); return m;
             }
-            var cumulus = Sheet(cumTex); var isles = Sheet(isleTex);
+            // 12-12 (QS, review round 10): Keep the island sheet so its air colour can track weather and time.
+            var cumulus = Sheet(cumTex); isles = Sheet(isleTex);
             if (!cumulus) cumulus = Own(new Material(veil));
             cumulus.renderQueue = 2950;
             if (cumulus.HasProperty("_Billow")) cumulus.SetFloat("_Billow", .65f);
@@ -167,12 +179,14 @@ namespace Lingmu.World
                 for (int i = 0; i < 3; ++i)
                 {
                     float w = 27 + R() * 4;
+                    // 12-12 (QS, review round 10): Replace fixed neighbour haze with actual camera range.
                     Add("neighbour island", isles, i == 2 ? 3 : i, bearing + i * 120, mid + 31 + R() * 5,
-                        seaHeight + 12.5f, w, w, 0, 0, .94f, 0, true, .20f);
+                        seaHeight + 12.5f, w, w, 0, 0, .94f, 0, true, null);
                 }
                 // Cell 2 is the windmill. It stays fixed in a break between neighbouring islands.
+                // 12-12 (QS, review round 10): The windmill recedes on the same continuous curve.
                 Add("windmill island", isles, 2, bearing + 52, mid + 122, seaHeight + 16,
-                    44, 44, 0, 0, .93f, 0, true, .32f);
+                    44, 44, 0, 0, .93f, 0, true, null);
             }
             // 12-07 (QI, GPT round 5 #3 + Antigravity #2: "a white sheet with a blue crease; a wall meeting a floor"): low cumulus
             // tops sitting in the cloud sea between the island and the horizon, their feet melting into it (SeaFade), so the sea
@@ -181,8 +195,9 @@ namespace Lingmu.World
             for (int i = 0; i < 14; ++i)
             {
                 float w = 22 + R() * 14, h = w * (.42f + R() * .1f);
+                // 12-12 (QS, review round 10): Stagger cloud heads across the seam without changing the seeded placements. 建议
                 Add("sea puff", cumulus, i % 4, bearing + 9 + i * (360f / 14) + (R() - .5f) * 14,
-                    LandRadius() + 20 + R() * 46, seaHeight + h * .22f, w, h, HorizonDrift * .6f, R(), .62f, .3f, false, .30f);
+                    LandRadius() + 20 + R() * 46, seaHeight + h * (.32f + .12f * Mathf.Sin(i * 2.4f)), w, h, HorizonDrift * .6f, R(), .62f, .3f, false, .30f);
             }
             // 12-08 (QK, GPT + Antigravity round 6: "beside the hull and under the cliff the sea is still a blank sheet; the island's
             // foot plunges straight into a plane"): a ring of low, broad puffs a few metres off the cliff foot. Their tops stay
@@ -225,11 +240,13 @@ namespace Lingmu.World
                 float noise = Mathf.PerlinNoise(12 + 2.4f * Mathf.Cos(a), 8 + 2.4f * Mathf.Sin(a) + v * 4);
                 var c = Color.Lerp(new Color(.76f, .81f, .89f), new Color(.997f, .955f, .856f),
                     E(.12f, .88f, .47f * noise + .58f * Mathf.Sin(Mathf.PI * v)));
-                c.a = .93f * E(0, .18f, v) * (1 - E(.79f, 1, v)); return c;
+                // 12-12 (QS, review round 10): Feather both ends of the existing wash, breaking up the uniform belt with its own noise. 建议
+                c.a = (.36f + .38f * noise) * E(0, .42f, v) * (1 - E(.46f, 1, v)); return c;
             }, true);
-            ridge = Soft(tex); ridge.renderQueue = 2998;
-            float[] radius = { 55, 74, 97, 121, 146, 175 };
-            float[] level = { -12.9f, -10.5f, -7.2f, -3.5f, -5.9f, -11.4f };
+            // 12-12 (QS, review round 10): A single rising slope blends into the sky. The old folded crest exposed an opaque silhouette. 建议
+            ridge = Soft(tex); ridge.renderQueue = 2949;
+            float[] radius = { 46, 62, 78, 98, 124, 154 };
+            float[] level = { .05f, 1.1f, 3f, 6f, 10f, 15f };
             const int n = 112;
             var verts = new List<Vector3>(); var uv = new List<Vector2>(); var tri = new List<int>();
             for (int j = 0; j < radius.Length; ++j) for (int i = 0; i <= n; ++i)
@@ -237,7 +254,9 @@ namespace Lingmu.World
                 float a = i * 2 * Mathf.PI / n;
                 float swell = .68f * Mathf.Sin(7 * a + seed % 19 + j * .42f) + .32f * Mathf.Sin(13 * a - j * .51f);
                 float r = radius[j] + 2.4f * swell;
-                verts.Add(new Vector3(Mathf.Cos(a) * r, Mathf.Clamp(level[j] + 1.45f * swell, -13, -2), Mathf.Sin(a) * r));
+                // 12-12 (QS, review round 10): Keep the transparent foot above the sea and let successive shoulders rise unevenly. 建议
+                float lift = level[j] + Mathf.Min(2.2f, .55f * level[j]) * swell;
+                verts.Add(new Vector3(Mathf.Cos(a) * r, seaHeight + lift, Mathf.Sin(a) * r));
                 uv.Add(new Vector2(7f * i / n, j / (radius.Length - 1f)));
                 if (j == 0 || i == 0) continue;
                 int d = verts.Count - 1, c = d - 1, b = d - n - 1, p = b - 1;
@@ -293,8 +312,9 @@ namespace Lingmu.World
             return Mathf.Max(islandRadius, new Vector2(dx, dz).magnitude);
         }
 
+        // 12-12 (QS, review round 10): A null haze tells the island card to use atmospheric perspective.
         void Add(string label, Material mat, int tile, float angle, float radius, float y, float width, float height,
-            float speed, float phase, float opacity, float bob, bool skyCard, float haze)
+            float speed, float phase, float opacity, float bob, bool skyCard, float? haze)
         {
             var go = new GameObject(label); go.transform.SetParent(root, false);
             go.AddComponent<MeshFilter>().sharedMesh = quads[tile];
@@ -365,7 +385,8 @@ namespace Lingmu.World
             block.Clear(); block.SetColor(Base, gold); townBeam.SetPropertyBlock(block);
         }
 
-        void LateUpdate()
+        // 12-12 (QS, review round 10): Camera distance, card facing and daylight now agree in the captured frame.
+        void Update()
         {
             if (!root) return;
             float t = Time.time, drift = t - cloudStart;
@@ -396,7 +417,14 @@ namespace Lingmu.World
             // 12-12 (QR, review round 9): Follow the horizon's changing light so the wash cannot become a fixed patch at dusk or night.
             if (shade) shade.SetColor(Base, ShadeInk * tint);
             if (ridge) ridge.SetColor(Base, tint);
-            if (wisps) wisps.SetColor(Base, Color.Lerp(Color.white, tint, .87f));
+            // 12-12 (QS, review round 10): SkyCard tints after haze. Divide out that tint so distant islands converge to the live fog colour. 建议
+            var skyTint = Color.Lerp(Color.white, tint, .87f);
+            if (wisps) wisps.SetColor(Base, skyTint);
+            if (isles && isles.HasProperty(Haze))
+            {
+                var air = RenderSettings.fogColor;
+                isles.SetColor("_HazeColor", new Color(air.r / skyTint.r, air.g / skyTint.g, air.b / skyTint.b));
+            }
             var cam = Camera.main; var cp = cam ? cam.transform.position : centre;
             NightLighthouse(session, cp, drift);
             foreach (var c in clouds)
@@ -407,7 +435,8 @@ namespace Lingmu.World
                 c.t.position = p;
                 var delta = p - cp; float range = delta.magnitude; delta.y = 0;
                 if (cam && delta.sqrMagnitude > .001f) c.t.rotation = Quaternion.LookRotation(delta);
-                var ink = c.ink * (c.sky ? Color.Lerp(Color.white, tint, .87f) : tint);
+                // 12-12 (QS, review round 10): Use the same tint as the air compensation above.
+                var ink = c.ink * (c.sky ? skyTint : tint);
                 ink.a *= c.opacity;
                 if (!c.sky && cam) ink.a *= E(c.width * .33f, c.width * .94f, range);
                 if (KeepClear is Vector4 kc)
@@ -417,7 +446,9 @@ namespace Lingmu.World
                 }
                 c.r.enabled = ink.a > .009f;
                 if (!c.r.enabled) continue;
-                block.Clear(); block.SetColor(Base, ink); if (c.hasHaze) block.SetFloat(Haze, c.haze);
+                // 12-12 (QS, review round 10): Mix 15–35% air over 50–175 m, using the range already needed for the cards. 建议
+                block.Clear(); block.SetColor(Base, ink);
+                if (c.hasHaze) block.SetFloat(Haze, c.haze ?? Mathf.Lerp(.15f, .35f, E(50, 175, range)));
                 c.r.SetPropertyBlock(block);
             }
             foreach (var (bt, br, ph) in beams)

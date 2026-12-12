@@ -43,10 +43,10 @@ namespace Lingmu.World
             // 12-12 (QR, review round 9): Blink swaps only BaseMap. A matching shut atlas extinguishes the glint on that same frame.
             var closed = ModelLibrary.Get ? ModelLibrary.Get.Find(key)?.eyesClosed : null;
             if (closed) body.SetTexture("_PetClosed", closed);
-            // 12-12 (QR, review round 9): Light the soft mass. Reduce contrast at the terminator and reserve the bright edge for sunlight. 建议
-            body.SetFloat("_Volume", .84f);
-            body.SetFloat("_Soft", .19f);
-            body.SetFloat("_Brush", .22f);
+            // 12-12 (QS, review round 10): Broaden the light transition across small tufts and let the welded shape carry it. 建议
+            body.SetFloat("_Volume", .90f);
+            body.SetFloat("_Soft", .245f);
+            body.SetFloat("_Brush", .16f);
             body.SetFloat("_Rim", .25f);
             body.SetColor("_ShadowTint", new Color(.81f, .82f, .97f));
             body.SetColor("_DeepTint", new Color(.69f, .66f, .87f));

@@ -65,6 +65,9 @@ def main():
     ap.add_argument("--raw", action="store_true", help="send the prompt without the art preamble")
     ap.add_argument("--write", action="store_true")
     ap.add_argument("--resume", help="session id to continue (e.g. after the host restarted); prompt = follow-up")
+    # 12-12 owner: "允许它们使用所有需要用到的软件，没有就下载" — helpers may research online and fetch tools they need
+    ap.add_argument("--search", action="store_true", help="enable Codex's web search tool")
+    ap.add_argument("--net", action="store_true", help="allow network access inside the workspace-write sandbox")
     o = ap.parse_args()
     o.model = usable_model(o.model)
     brief = sys.stdin.read() if o.prompt == "-" else open(o.prompt, encoding="utf-8").read()
@@ -78,6 +81,10 @@ def main():
         os.remove(last)
     common = ["-m", o.model, "--skip-git-repo-check", "-c", f"model_reasoning_effort={o.effort}",
               "-c", "suppress_unstable_features_warning=true"]
+    if o.search:
+        common += ["-c", 'web_search="live"', "-c", "tools.web_search=true"]
+    if o.net:
+        common += ["-c", "sandbox_workspace_write.network_access=true"]
     if o.resume:   # `exec resume` has no -s/-C/--output-last-message: sandbox via config, reply from stdout
         cmd = [CODEX, "exec", "resume", o.resume, *common, "-c", 'sandbox_mode="workspace-write"']
     else:

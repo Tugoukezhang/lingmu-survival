@@ -24,17 +24,20 @@ namespace Lingmu.World
         const float PlumeMinSize = .010f, PlumeMaxSize = .018f, PlumeFadeIn = .08f, PlumeStretch = .02f, StretchLength = 1f;
         // 建议: the arcs (local basin units: share of the basin radius / of the spout height)
         const int Arcs = 8, ArcSides = 6, ArcSegments = 16;
-        const float ArcReach = .52f, ArcRise = .10f, ArcTopRadius = .032f, ArcEndRadius = .019f, ArcEndY = .015f;
+        // 12-12 (QS, review round 10): End just below the surface so the falling stream meets the foam. 建议
+        const float ArcReach = .52f, ArcRise = .10f, ArcTopRadius = .032f, ArcEndRadius = .019f, ArcEndY = -.005f;
         const int CoreSides = 10, CoreRings = 8;
         const float CoreHeight = .82f, CoreBaseRadius = .046f, CoreTipRadius = .024f, CoreBoundsPad = .05f;
         const float CrownHeight = .92f, CrownRadius = .035f, CrownRate = 16f, CrownGravity = .6f;
         const float CrownMinLife = .30f, CrownMaxLife = .45f, CrownMinSpeed = .15f, CrownMaxSpeed = .35f;
         const float CrownMinSize = .05f, CrownMaxSize = .09f, CrownGrowth = 1.3f;
-        const float SplashY = .01f, SplashRate = 40f, SplashBand = .35f, SplashScatter = .2f, SplashGravity = 1.3f;
+        // 12-12 (QS, review round 10): Small outward kicks come from the actual landings. 建议
+        const float SplashY = .01f, SplashRate = 40f, SplashScatter = .14f, SplashGravity = 1.3f;
         const float SplashMinLife = .22f, SplashMaxLife = .40f, SplashMinSpeed = .45f, SplashMaxSpeed = .95f;
         const float SplashMinSize = .025f, SplashMaxSize = .05f, SplashStretch = .05f;
-        const float RingY = .012f, RingRate = 7f, RingBand = .5f, RingMinLife = .9f, RingMaxLife = 1.3f;
-        const float RingMinSize = .10f, RingMaxSize = .18f, RingFrom = .4f, RingTo = 2.4f, RingPeak = .55f, RingPeakTime = .15f;
+        // 12-12 (QS, review round 10): Start a fresh foam lip as each previous ring thins out. 建议
+        const float RingY = .012f, RingRate = 16f, RingMinLife = .70f, RingMaxLife = .88f;
+        const float RingMinSize = .13f, RingMaxSize = .17f, RingFrom = .52f, RingTo = 1.9f, RingPeak = .64f, RingPeakTime = .12f;
         const float FootY = .015f, FootRate = 6f, FootMinLife = 1f, FootMaxLife = 1.4f;
         const float FootMinSize = .22f, FootMaxSize = .32f, FootGrowth = 1.6f, FootSpin = .4f; // rad/s
         static readonly Vector3 FaceUp = new(-90, 0, 0);
@@ -46,6 +49,11 @@ namespace Lingmu.World
         Material mat;
         Transform effects;
         float metre;
+        // 12-12 (QS, review round 10): Share the seeded arc layout without adding per-stream objects.
+        readonly Vector3[] impacts = new Vector3[Arcs];
+        ParticleSystem splash, rings;
+        float splashCount, ringCount;
+        int splashIndex, ringIndex;
 
         void OnEnable()
         {
@@ -82,7 +90,8 @@ namespace Lingmu.World
 
             var v = Mathf.Sqrt(2f * Gravity * spoutHeight);
             var life = FlightTime(v);
-            Plume(v); Crown(); Splashes(reach); LandingRings(reach); BaseFoam();
+            // 12-12 (QS, review round 10): Use the offsets cached by MakeArcs.
+            Plume(v); Crown(); LandingFx(); BaseFoam();
         }
 
         static float FlightTime(float v) => (v + Mathf.Sqrt(v * v + 2f * Gravity * NozzleY)) / Gravity;
@@ -177,7 +186,9 @@ namespace Lingmu.World
                 float far = reach * (.88f + .24f * (float)rnd.NextDouble()), lift = rise * (.8f + .4f * (float)rnd.NextDouble());
                 var dir = new Vector3(Mathf.Cos(yaw), 0, Mathf.Sin(yaw));
                 var p0 = Vector3.up * top + dir * CoreTipRadius;
-                var p2 = Vector3.up * ArcEndY + dir * far;
+                // 12-12 (QS, review round 10): Store the horizontal footprint before adding the waterline offset.
+                impacts[a] = dir * far;
+                var p2 = Vector3.up * ArcEndY + impacts[a];
                 var p1 = Vector3.up * (top + lift * 2) + dir * (far * .32f);   // quadratic Bezier = a parabola, crest ≈ lift
                 var side = Vector3.Cross(Vector3.up, dir);
                 int start = v.Count;
@@ -228,32 +239,48 @@ namespace Lingmu.World
             ps.Play();
         }
 
-        void Splashes(float landing)
+        // 12-12 (QS, review round 10): Feed the two existing emitters the very same eight end points as the
+        // tubes. Keep their sizes, growth and alpha curves on the particle systems. 建议
+        void LandingFx()
         {
-            // Circle emits radially in its plane. Give that scatter a small share of the speed and put the lift on Y.
-            var ps = Source("落水花", SplashY, SplashRate, Between(SplashMinLife, SplashMaxLife),
-                SplashMinSpeed * SplashScatter, SplashMaxSpeed * SplashScatter, SplashMinSize, SplashMaxSize,
-                SplashGravity, SplashTint, mist, ParticleSystemRenderMode.Stretch, SplashStretch);
-            Circle(ps, landing, SplashBand, SplashScatter);
-            var lift = Mathf.Sqrt(1f - SplashScatter * SplashScatter);
-            var vel = ps.velocityOverLifetime; vel.space = ParticleSystemSimulationSpace.World;
-            vel.x = vel.z = Between(0, 0); vel.y = Fitted(SplashMinSpeed * lift, SplashMaxSpeed * lift); vel.enabled = true;
-            ps.Play();
+            splash = Source("落水花", SplashY, SplashRate, Between(SplashMinLife, SplashMaxLife),
+                0, 0, SplashMinSize, SplashMaxSize, SplashGravity, SplashTint, mist, ParticleSystemRenderMode.Stretch, SplashStretch);
+            var emission = splash.emission; emission.enabled = false;
+            var vel = splash.velocityOverLifetime; vel.space = ParticleSystemSimulationSpace.World;
+            vel.x = vel.z = Between(0, 0); vel.y = Fitted(SplashMinSpeed, SplashMaxSpeed); vel.enabled = true;
+            splash.Play();
+
+            rings = Source("落点波纹", RingY, RingRate, Between(RingMinLife, RingMaxLife),
+                0, 0, RingMinSize, RingMaxSize, 0, new Color(.94f, .98f, .95f), ringMat, ParticleSystemRenderMode.HorizontalBillboard);
+            emission = rings.emission; emission.enabled = false;
+            Grow(rings, RingFrom, RingTo);
+            Alpha(rings, new(0, 0), new(RingPeak, RingPeakTime), new(0, 1));
+            rings.Play();
+            splashCount = ringCount = 0;
+            splashIndex = ringIndex = 0;
         }
 
-        void Circle(ParticleSystem ps, float r, float thickness, float scatter = 0)
+        // 12-12 (QS, review round 10): Stagger neighbouring arcs and cap catch-up after a pause. Transform
+        // from basin coordinates once because both emitters simulate in world metres. 建议
+        void Update()
         {
-            var shape = ps.shape; shape.shapeType = ParticleSystemShapeType.Circle; shape.rotation = FaceUp;
-            shape.radius = r * metre; shape.radiusThickness = thickness; shape.randomDirectionAmount = scatter; shape.enabled = true;
-        }
-
-        void LandingRings(float landing)
-        {
-            var ps = Source("落点波纹", RingY, RingRate, Between(RingMinLife, RingMaxLife),
-                0, 0, RingMinSize, RingMaxSize, 0, Color.white, ringMat, ParticleSystemRenderMode.HorizontalBillboard);
-            Circle(ps, landing, RingBand); Grow(ps, RingFrom, RingTo);
-            Alpha(ps, new(0, 0), new(RingPeak, RingPeakTime), new(0, 1));
-            ps.Play();
+            if (!Application.isPlaying || !rings || !splash) return;
+            float dt = Mathf.Min(Time.deltaTime, .10f);
+            for (splashCount += dt * SplashRate; splashCount >= 1; splashCount--)
+            {
+                var at = impacts[splashIndex];
+                splashIndex = (splashIndex + 3) % Arcs;
+                splash.Emit(new ParticleSystem.EmitParams {
+                    position = transform.TransformPoint(at + Vector3.up * SplashY),
+                    velocity = transform.TransformVector(at.normalized * SplashScatter)
+                }, 1);
+            }
+            for (ringCount += dt * RingRate; ringCount >= 1; ringCount--)
+            {
+                var at = impacts[ringIndex];
+                ringIndex = (ringIndex + 3) % Arcs;
+                rings.Emit(new ParticleSystem.EmitParams { position = transform.TransformPoint(at + Vector3.up * RingY) }, 1);
+            }
         }
 
         void BaseFoam()
@@ -281,6 +308,8 @@ namespace Lingmu.World
 
         void OnDisable()
         {
+            // 12-12 (QS, review round 10): Stop manual emission before deferred destruction.
+            splash = rings = null;
             if (effects) { effects.gameObject.SetActive(false); Release(effects.gameObject); effects = null; }
             var mf = GetComponent<MeshFilter>(); if (mf && mf.sharedMesh == mesh) mf.sharedMesh = null;
             var mr = GetComponent<MeshRenderer>(); if (mr && mr.sharedMaterial == mat) mr.sharedMaterial = null;
@@ -299,17 +328,17 @@ namespace Lingmu.World
             const int sides = 32;
             var v = new List<Vector3> { Vector3.zero }; var c = new List<Color32> { new(255, 0, 0, 255) };
             var tri = new List<int>();
-            foreach (float f in new[] { .62f, .85f, .95f, 1f })
+            // 12-12 (QS, review round 10): Spread the depth ramp across the bowl with the same vertex count. 建议
+            foreach (float f in new[] { .34f, .67f, .89f, 1f })
             {
                 int start = v.Count;
                 for (int i = 0; i < sides; i++)
                 {
                     float a = i * Mathf.PI * 2 / sides;
                     v.Add(new Vector3(Mathf.Cos(a) * r * f, 0, Mathf.Sin(a) * r * f));
-                    // Only a few arcs of the rim enter the shader's foaming depth band (~.4).
-                    // 12-06: the water shader's shore foam moved from ~.40 to ~.28 (the sunken ponds); keep the basin's arcs in it
+                    // 12-12 (QS, review round 10): Let only parts of the rim meet the shore band. 建议
                     float edge = rim - .12f + .19f * (.5f + .5f * Mathf.Sin(3 * a + .7f * Mathf.Sin(a)));
-                    float d = Mathf.SmoothStep(1, edge, Mathf.InverseLerp(.62f, 1, f));
+                    float d = Mathf.SmoothStep(1, edge, Mathf.InverseLerp(.22f, 1, f));
                     c.Add(new Color32((byte)(Mathf.Clamp01(d) * 255), 0, 0, 255));
                     int x = start + i, y = start + (i + 1) % sides;
                     if (start == 1) tri.AddRange(new[] { 0, y, x });

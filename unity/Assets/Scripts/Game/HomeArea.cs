@@ -763,8 +763,9 @@ namespace Lingmu.Game
     {
         Transform eye;
         void Awake() => eye = GetComponentInParent<Camera>().transform;
-        void OnEnable() => LateUpdate();
-        void LateUpdate()
+        // 12-12 (QS, review round 10): Project the impact patch before OutdoorWeather emits in Update.
+        void OnEnable() => Update();
+        void Update()
         {
             var at = eye.position; var dir = eye.forward;
             at += dir * (at.y > 0 && dir.y < -.01f ? -at.y / dir.y : 6f);
@@ -776,40 +777,15 @@ namespace Lingmu.Game
     // 12-05 (WP-3C): a camera-sized shower covers either island without simulating rain across the whole map.
     static class IslandRain
     {
-        static Texture2D ring;
-
-        static Texture2D RingStamp()
-        {
-            if (ring) return ring;
-            const int n = 32;
-            ring = new Texture2D(n, n, TextureFormat.RGBA32, false) {
-                name = "rain ripple", wrapMode = TextureWrapMode.Clamp, filterMode = FilterMode.Bilinear
-            };
-            var pixels = new Color32[n * n];
-            for (int y = 0; y < n; y++) for (int x = 0; x < n; x++)
-            {
-                float u = (x + .5f) * 2 / n - 1, v = (y + .5f) * 2 / n - 1;
-                float r = Mathf.Sqrt(u * u + 1.9f * v * v);
-                pixels[y * n + x] = new Color(1, 1, 1, 1 - Mathf.SmoothStep(0, 1, Mathf.Abs(r - .81f) / .17f));
-            }
-            ring.SetPixels32(pixels); ring.Apply(false, true);
-            return ring;
-        }
-
+        // 12-12 (QS, review round 10): Reuse the round ring stamp. Horizontal billboards already foreshorten
+        // in perspective and OutdoorWeather emits only on confirmed receivers. 建议
         static void AddSplashes(Transform parent)
         {
-            var rings = PropFx.Emitter(parent, "white", 0);
+            var rings = PropFx.Emitter(parent, "ring", 0);
             rings.gameObject.name = "rain splashes"; rings.gameObject.AddComponent<RainSplashPlane>();
-            var main = rings.main; main.maxParticles = 25; main.startLifetime = .35f; main.startSpeed = 0;
-            main.startSize = .18f; main.startColor = new Color(.85f, .94f, 1, .66f);
-            var shape = rings.shape; shape.enabled = true; shape.shapeType = ParticleSystemShapeType.Rectangle;
-            shape.scale = new Vector3(8, 5, 1);
-            // 12-05: keep the ink emitter's alpha fade, but let the ripple spread instead of shrinking.
-            var size = rings.sizeOverLifetime; size.size = new ParticleSystem.MinMaxCurve(1, AnimationCurve.EaseInOut(0, .05f / .18f, 1, 1));
-            var emission = rings.emission; emission.enabled = true; emission.rateOverTime = 70;
-            var r = rings.GetComponent<ParticleSystemRenderer>(); r.renderMode = ParticleSystemRenderMode.HorizontalBillboard;
-            var ink = new MaterialPropertyBlock(); var stamp = RingStamp();
-            ink.SetTexture("_BaseMap", stamp); ink.SetTexture("_MainTex", stamp); r.SetPropertyBlock(ink);
+            var size = rings.sizeOverLifetime;
+            size.size = new ParticleSystem.MinMaxCurve(1, AnimationCurve.EaseInOut(0, .32f, 1, 1));
+            rings.GetComponent<ParticleSystemRenderer>().renderMode = ParticleSystemRenderMode.HorizontalBillboard;
         }
 
         public static void Show(ref ParticleSystem rain, bool raining)
@@ -933,6 +909,12 @@ namespace Lingmu.Game
 
         System.Collections.IEnumerator Bob(Spot cast)
         {
+            // 12-12 (QS, review round 10): The expedition's interaction point sits above the visible pond.
+            // Lower only the float and retain the home pier's cloud-sea height.
+            var pond = session.Area is ExpeditionArea ? session.GetComponent<OutdoorWeather>() : null;
+            var water = cast.pos;
+            if (pond) water.y = IslandTerrain.PondY;
+            bool landed = false;
             while (Prompt == cast)
             {
                 float now = Time.unscaledTime;
@@ -949,7 +931,9 @@ namespace Lingmu.Game
                 }
                 if (!mover || !mover.TryWorkingTip(out var tip)) tip = feet + Vector3.up * .9f;
                 float t = Mathf.Clamp01(1 + (now - splashAt) / .24f);
-                var surface = cast.pos + Vector3.up * (.075f + .035f * Mathf.Sin((now - splashAt) * 6) - (reelUntil > 0 ? .075f : 0));
+                // 12-12 (QS, review round 10): Anchor the splash on touchdown, without changing the cast or bite timers. 建议
+                if (pond && !landed && t >= 1) { pond.PondSplash(water, .08f); landed = true; }
+                var surface = water + Vector3.up * (.075f + .035f * Mathf.Sin((now - splashAt) * 6) - (reelUntil > 0 ? .075f : 0));
                 bobber.position = Vector3.Lerp(tip, surface, t) + Vector3.up * (1.2f * t * (1 - t));
                 var span = bobber.position - tip;
                 line.position = (tip + bobber.position) * .5f;

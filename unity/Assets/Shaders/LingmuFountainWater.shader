@@ -56,7 +56,9 @@ Shader "Lingmu/FountainWater"
                 float wave = sin(positionOS.y * 26.0 - _Time.y * 11.0);
                 float bulge = pow(saturate(sin(positionOS.y * 7.0 - _Time.y * 6.5)), 6.0);
                 positionOS.xz += float2(sin(_Time.y * 3.1), cos(_Time.y * 2.7)) * (0.006 * positionOS.y * _Wobble);
-                positionOS += v.normalOS * ((0.006 * wave + 0.010 * bulge) * _Wobble);
+                // 12-12 (QS, review round 10): Keep the jet foot on its emitter and the narrow tubes open. 建议
+                float motion = lerp(0.55 * saturate(positionOS.y * 5.0), 1.0, saturate(_Strokes));
+                positionOS += v.normalOS * ((0.006 * wave + 0.010 * bulge) * _Wobble * motion);
                 o.positionWS = TransformObjectToWorld(positionOS);
                 o.positionCS = TransformWorldToHClip(o.positionWS);
                 o.normalWS = TransformObjectToWorldNormal(v.normalOS);
@@ -69,6 +71,26 @@ Shader "Lingmu/FountainWater"
             {
                 float t = _Time.y * _ScrollSpeed;
                 float u = i.uv.x, v = i.uv.y;
+                // 12-12 (QS, review round 10): Let soft bands travel down the tubes all the way to the pool.
+                // Preserve the separate wind brush below, including its occlusion and taper. 建议
+                if (_Strokes < 0.5)
+                {
+                    half3 normal = SafeNormalize(i.normalWS);
+                    half3 view = SafeNormalize(GetWorldSpaceViewDir(i.positionWS));
+                    Light key = GetMainLight();
+                    half rim = 1.0h - saturate(abs(dot(normal, view)));
+                    half facing = saturate(dot(normal, key.direction) * 0.5h + 0.5h);
+                    float phase = v * 3.2 - t * 0.84 + dot(i.positionWS.xz, float2(0.61, 0.38)) + sin(u * 6.283185) * 0.042;
+                    half band = smoothstep(0.26, 0.44, abs(frac(phase) - 0.5));
+                    half tip = smoothstep(0.84, 0.98, v);
+                    half pearl = saturate(0.06h + rim * 0.18h + band * (0.50h + facing * 0.26h) + tip * 0.45h);
+                    half3 tint = lerp(_ShallowColor.rgb, _HighlightColor.rgb, pearl);
+                    tint *= saturate(key.color * 0.50h + SampleSH(half3(0, 1, 0)) * 0.62h);
+                    half coverage = lerp(1.0h, 0.55h + 0.45h * smoothstep(0.0, 0.08, v), _EndFade);
+                    half alpha = lerp(_ShallowColor.a, _HighlightColor.a, pearl) * (0.27h + 0.24h * rim + band * 0.26h + tip * 0.12h);
+                    return half4(MixFog(tint, i.fog), alpha * coverage * (1.0h - saturate(i.uv.z)));
+                }
+
                 // 12-08 (QP, GPT round 8 #7: "the parallel white arcs read as track lanes rather than wind; one tapered
                 // brushstroke per span"): with _Strokes the streaks run one or two bands across instead of ten 建议
                 float lanes = lerp(1.0, 0.2, saturate(_Strokes));

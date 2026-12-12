@@ -9,9 +9,12 @@ namespace Lingmu.World
 {
     public class GaleCloudFloor : MonoBehaviour
     {
-        const float Size = 320f;                          // 建议: the fog ends at 150 m, so no edge is ever seen
-        static readonly float[] Depth = { 7.5f, 3.8f };   // 建议: metres under the turf, the lower layer first
-        static readonly float[] Tile = { 44f, 27f };      // 建议: metres per repeat of the painting
+        // 12-12 (QS, review round 10): Keep the far corners covered at the shallowest landscape pitch with the deeper cloud floor. 建议
+        const float Size = 360f;
+        // 12-12 (QS, review round 10): Clear the 6.9 m keel with both sheets. Keep the old depth gap and compensate for the longer sightline. 建议
+        internal const float UpperDepth = 7.1f;
+        static readonly float[] Depth = { 10.8f, UpperDepth };
+        static readonly float[] Tile = { 53f, 34f };
         static readonly float[] Drift = { .2f, .45f };    // 建议: m/s along the wind (parallax: the near layer runs faster)
         static readonly float[] Alpha = { 1f, .42f };     // 建议
         static readonly float[] Light = { .6f, .75f };    // 建议: how far each layer leans from the fog colour to cloud white

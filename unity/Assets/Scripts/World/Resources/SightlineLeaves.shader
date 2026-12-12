@@ -25,6 +25,8 @@ Shader "Lingmu/SightlineLeaves"
         Tags { "RenderType" = "TransparentCutout" "Queue" = "AlphaTest" "RenderPipeline" = "UniversalPipeline" "DisableBatching" = "True" }
 
         HLSLINCLUDE
+        // 12-12 (QS, review round 10): Use URP's coverage-aware cutoff in both colour and camera depth. 建议
+        #define _ALPHATEST_ON 1
         #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
         #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
         TEXTURE2D(_BaseMap); SAMPLER(sampler_BaseMap);
@@ -43,10 +45,13 @@ Shader "Lingmu/SightlineLeaves"
         struct Attributes
         {
             float4 positionOS : POSITION;   // the card's centre
-            float3 normalOS : NORMAL;       // the crown's normal at the card
+            // 12-12 (QS, review round 10): Broadleaf local offset or the tier and bush normal.
+            float3 normalOS : NORMAL;
             float2 uv : TEXCOORD0;          // atlas uv
             float2 corner : TEXCOORD1;      // the corner's offset from the centre, in metres (x right, y up)
-            half4 color : COLOR;            // r: open (1, outside) .. deep (0, inside); g: per-card tint
+            // 12-12 (QS, review round 10): All passes need the same signed crown radius for the card scale and wind.
+            float4 crownOS : TEXCOORD2;
+            half4 color : COLOR;            // r: cap offset or bush openness, g: value jitter
             UNITY_VERTEX_INPUT_INSTANCE_ID
         };
         struct Varyings
@@ -56,7 +61,9 @@ Shader "Lingmu/SightlineLeaves"
             float3 normalWS : TEXCOORD1;
             float3 positionWS : TEXCOORD2;
             half4 color : COLOR;
-            float fog : TEXCOORD3;
+            // 12-12 (QS, review round 10): Pack instance tint with fog to avoid an extra interpolator. 建议
+            float3 fogTint : TEXCOORD3;
+            float4 crownWS : TEXCOORD6;
             float coverage : TEXCOORD4;
             float3 shadowAt : TEXCOORD5;   // where the card asks the shadow map (its centre, nudged towards the sun)
         };
@@ -81,21 +88,43 @@ Shader "Lingmu/SightlineLeaves"
             clip(coverage - threshold);
         }
 
-        // the card centre swayed by the wind, then the corner opened in view space (camera or light)
+        // 12-12 (QS, review round 10): Match the trunk's height-weighted gust. Only the painted tips flutter, never the cores. 建议
         float3 CardWorld(Attributes v, out float3 centreWS)
         {
             centreWS = TransformObjectToWorld(v.positionOS.xyz);
             float3 origin = TransformObjectToWorld(float3(0, 0, 0));
-            float h = saturate((centreWS.y - origin.y) / 4);
-            float phase = centreWS.x * 0.61 + centreWS.z * 0.47;
-            float t = _Time.y * _WindSpeed;
             float2 dir = float2(0.912, 0.41);
             if (dot(_LingmuWind.xy, _LingmuWind.xy) > 0.01) dir = normalize(_LingmuWind.xy);
-            float gust = pow(sin(dot(centreWS.xz, dir) * 0.42 - _Time.y * 1.25) * 0.5 + 0.5, 3);
-            centreWS.xz += (dir * (0.6 + 1.6 * gust) + float2(sin(t + phase), cos(t * 1.3 + phase)) * 0.5) * _Wind * h;
-            float3 right = UNITY_MATRIX_V[0].xyz, up = UNITY_MATRIX_V[1].xyz;
-            float flutter = sin(t * 4.1 + phase * 3) * 0.05;
-            return centreWS + right * (v.corner.x * (1 + flutter)) + up * v.corner.y;
+            float t = _Time.y * _WindSpeed;
+            float2 corner = v.corner;
+            if (_Bush < 0.5h)
+            {
+                float wave = sin(dot(origin.xz, dir) * 0.42 - t);
+                centreWS.xz += dir * (_Wind * wave * smoothstep(0.10, 0.95, v.positionOS.y));
+                float tip = saturate(0.5 + v.corner.y * 3.0) * (1 - v.color.b);
+                float flutter = sin(t * 4.1 + dot(v.positionOS.xyz, float3(7, 13, 9)));
+                float3 eye = _WorldSpaceCameraPos - origin;
+                tip *= 1 - smoothstep(100.0, 400.0, dot(eye, eye));
+                centreWS.xz += dir * (0.01 * flutter * tip);
+                // 12-12 (QS, review round 10): Scale with the fitted model, capped to bound pixel cost on tall trees. 建议
+                if (v.crownOS.w > 0)
+                {
+                    float fit = length(TransformObjectToWorldDir(float3(0, 1, 0), false));
+                    corner *= clamp(fit * 0.38, 1.0, 1.14);
+                    // 12-12 (QS, review round 10): Draw the anchored painted spray in front of its small seal in each view. 建议
+                    centreWS += UNITY_MATRIX_V[2].xyz * (v.color.r * (1 - v.color.b) * fit);
+                }
+            }
+            else
+            {
+                // 12-12 (QS, review round 10): Keep the existing low bush motion and world-sized cards.
+                float h = saturate((centreWS.y - origin.y) / 4);
+                float phase = centreWS.x * 0.61 + centreWS.z * 0.47;
+                float gust = pow(sin(dot(centreWS.xz, dir) * 0.42 - _Time.y * 1.25) * 0.5 + 0.5, 3);
+                centreWS.xz += (dir * (0.6 + 1.6 * gust) + float2(sin(t + phase), cos(t * 1.3 + phase)) * 0.5) * _Wind * h;
+                corner.x *= 1 + sin(t * 4.1 + phase * 3) * 0.05;
+            }
+            return centreWS + UNITY_MATRIX_V[0].xyz * corner.x + UNITY_MATRIX_V[1].xyz * corner.y;
         }
         ENDHLSL
 
@@ -113,67 +142,95 @@ Shader "Lingmu/SightlineLeaves"
             #pragma multi_compile_fragment _ _SHADOWS_SOFT
             #pragma multi_compile_fog
 
-            // 12-12 (QQ, GPT round 8 #2): Keep the sphere stream and its varying exclusive to lighting so depth and shadow interfaces stay unchanged.
-            void vert(Attributes v, float4 crownOS : TEXCOORD2, out Varyings o, out float4 crownWS : TEXCOORD6)
+            // 12-12 (QS, review round 10): Keep the light volume in the rest pose as the tree sways, including instanced trees. 建议
+            Varyings vert(Attributes v)
             {
                 UNITY_SETUP_INSTANCE_ID(v);
-                // 12-12 (QQ, GPT round 8 #2): Include the instance's fit scale in the up-radius. Carry its signed reciprocal to save a divide per pixel.
-                float3 upRadiusWS = TransformObjectToWorldDir(float3(0, crownOS.w, 0), false);
-                crownWS.xyz = TransformObjectToWorld(crownOS.xyz);
-                crownWS.w = sign(crownOS.w) * rsqrt(max(dot(upRadiusWS, upRadiusWS), FLT_EPS));
+                Varyings o;
+                float3 rest = TransformObjectToWorld(v.positionOS.xyz);
                 float3 centre; float3 ws = CardWorld(v, centre);
+                float3 upRadius = TransformObjectToWorldDir(float3(0, v.crownOS.w, 0), false);
+                o.crownWS.xyz = TransformObjectToWorld(v.crownOS.xyz) + (centre - rest);
+                o.crownWS.w = sign(v.crownOS.w) * rsqrt(max(dot(upRadius, upRadius), FLT_EPS));
                 o.positionWS = ws; o.positionCS = TransformWorldToHClip(ws);
-                o.normalWS = TransformObjectToWorldNormal(v.normalOS);
+                // 12-12 (QS, review round 10): Broadleaf NORMAL stores the lobe offset, so the whole card curves with its neighbours.
+                if (_Bush < 0.5h && v.crownOS.w > 0)
+                    o.normalWS = (TransformObjectToWorldDir(v.normalOS, false) + (ws - centre)) * o.crownWS.w;
+                else
+                    o.normalWS = TransformObjectToWorldNormal(v.normalOS);
                 o.uv = TRANSFORM_TEX(v.uv, _BaseMap); o.color = v.color;
-                o.fog = ComputeFogFactor(o.positionCS.z);   // in the vertex stage: SV_POSITION.z in the fragment is depth, not clip z
-                o.coverage = SightCoverage(TransformObjectToWorld(v.positionOS.xyz));
-                // 11-29: a card faces the camera here but the sun in the shadow pass, so the two copies cross through its
-                // middle and one half sat in its own shadow: a hard straight lit/shade split across many cards. The whole
-                // card now takes one shadow value, read at its centre a little towards the sun (out of its own caster).
+                o.fogTint.x = ComputeFogFactor(o.positionCS.z);
+                // 12-12 (QS, review round 10): Compute the per-tree variation where the instance ID is available. 建议
+                float2 root = TransformObjectToWorld(float3(0, 0, 0)).xz;
+                o.fogTint.yz = frac(sin(float2(dot(root, float2(12.9898, 78.233)), dot(root, float2(39.346, 11.135)))) *
+                              float2(43758.5453, 24634.6345)) - 0.5;
                 o.shadowAt = centre + _MainLightPosition.xyz * 0.35;
+                o.coverage = SightCoverage(rest);
+                return o;
             }
 
-            // 12-12 (QQ, GPT round 8 #2): Keep the crown lighting centre separate from the swaying card's shadow lookup. Spare varying TEXCOORD6 建议
-            half4 frag(Varyings i, float4 crownWS : TEXCOORD6) : SV_Target
+            // 12-12 (QS, review round 10): Ease card depths toward a convex envelope. Preserve real parallax at the shoulders. 建议
+            float3 RoundedVolume(float3 offset, float3 view)
+            {
+                float depth = dot(offset, view);
+                float3 plane = offset - view * depth;
+                float front = saturate(0.84 - 0.72 * dot(plane, plane));
+                return offset + view * ((front - depth) * 0.72);
+            }
+
+            // 12-12 (QS, review round 10): Read derivatives before the sightline clip. Solid cores stay opaque at every mip. 建议
+            half4 frag(Varyings i) : SV_Target
             {
                 half4 tex = SAMPLE_TEXTURE2D(_BaseMap, sampler_BaseMap, i.uv);
-                tex = i.color.b > 0.5 ? half4(0.5h, 0.5h, 0.5h, 1) : tex;   // a solid lobe (TreeCanopy) takes no picture
-                // 12-12 (QR, review round 9): Widen coverage only on inner cards. Read derivatives before any sightline discard. 建议
-                half innerCard = 1.0h - i.color.a;
-                half edgeWidth = max(fwidth(tex.a) * (1.0h + innerCard), 1e-4h);
-                half coverage = saturate((tex.a - _Cutoff) / edgeWidth + 0.5h);
-                clip(tex.a - _Cutoff * 0.5);
+                tex = i.color.b > 0.5h ? half4(0.5h, 0.5h, 0.5h, 1) : tex;
+                half coverage = AlphaClip(tex.a, _Cutoff);
                 ClipSight(i.positionCS.xy, i.coverage);
-                // 12-12 (QR, review round 9): Even without MSAA, let the shared crown light replace individual paint at the inner atlas rims. 建议
+                // 12-12 (QS, review round 10): Fade the painted seam on every card while keeping the brushwork near its centre. 建议
+                half innerCard = 1.0h - i.color.a;
                 half2 cell = frac(i.uv * 2.0) - 0.5h;
-                half rim = innerCard * max(1.0h - tex.a, smoothstep(0.035h, 0.125h, dot(cell, cell)));
+                half rim = max(1.0h - tex.a, smoothstep(0.035h, 0.125h, dot(cell, cell)));
+                rim *= _Bush > 0.5h ? innerCard : lerp(0.65h, 1.0h, innerCard);
                 Light sun = GetMainLight(TransformWorldToShadowCoord(i.shadowAt));
-                // 12-12 (QQ, GPT round 8 #2): Evaluate the ramp at each opened billboard pixel so it spans cut edges. Keep more of the tier normal on pines.
-                float3 cardN = normalize(i.normalWS);
-                float3 radial = (i.positionWS - crownWS.xyz) * abs(crownWS.w);
-                // 12-12 (QR, review round 9): The wider bush has a steeper top-to-base gradient. Trees keep their lift and pines their tier normals. 建议
-                float up = _Bush > 0.5h ? radial.y * 1.3 : radial.y + 0.25;
-                float3 sphereN = SafeNormalize(float3(radial.x, up, radial.z));
-                half k = crownWS.w < 0 ? 0.35h : lerp(0.75h, 0.95h, rim);
-                float3 n = normalize(lerp(cardN, sphereN, k));
-                half ndl = dot(n, sun.direction) * 0.5 + 0.5;                 // wrapped: the shade side is not black
-                half shadow = lerp(0.45, 1, sun.shadowAttenuation);
-                half lit = smoothstep(0.5 - _Band, 0.5 + _Band, ndl * shadow);  // a soft band between sun and shade
+                float3 radial = (i.positionWS - i.crownWS.xyz) * abs(i.crownWS.w);
+                float3 view = UNITY_MATRIX_V[2].xyz;
+                float3 n;
+                half lit, openness;
+                half through = 0;
+                if (_Bush > 0.5h)
+                {
+                    // 12-12 (QS, review round 10): Preserve the mound lighting and contact calibration of the beds.
+                    float3 sphereN = SafeNormalize(float3(radial.x, radial.y * 1.3, radial.z));
+                    n = SafeNormalize(lerp(normalize(i.normalWS), sphereN, lerp(0.75h, 0.95h, rim)));
+                    half ndl = dot(n, sun.direction) * 0.5h + 0.5h;
+                    lit = smoothstep(0.5h - _Band, 0.5h + _Band, ndl * lerp(0.45h, 1.0h, sun.shadowAttenuation));
+                    openness = lerp(i.color.r, saturate(length(radial)), lerp(0.5h, 1.0h, rim)) * 1.2h;
+                }
+                else
+                {
+                    // 12-12 (QS, review round 10): Transfer the whole ellipsoid plus a softer local turn. Pines keep their tiers. 建议
+                    float3 body = RoundedVolume(radial, view);
+                    body.y = body.y * 1.35 + 0.055;
+                    float3 lobe = i.crownWS.w < 0 ? i.normalWS : RoundedVolume(i.normalWS * 3.35, view);
+                    n = SafeNormalize(body + lobe * (i.crownWS.w < 0 ? 0.32 : 0.60));
+                    // 12-12 (QS, review round 10): A continuous side band separates sun and shade. Limit the shadow step between cards. 建议
+                    half value = 0.415h + 0.235h * (dot(n, sun.direction) + clamp(body.y, -1.0, 1.0));
+                    value += (i.crownWS.w < 0 ? 0.065h : 0.145h) * clamp(lobe.y, -1.0, 1.0);
+                    value -= 0.07h * (1.0h - sun.shadowAttenuation);
+                    lit = 0.5h * (saturate((value - 0.14h) / 0.32h) + saturate((value - 0.46h) / 0.43h));
+                    openness = 0.73h + 0.27h * saturate(length(body));
+                    // 12-12 (QS, review round 10): Backlight only the thin, sun-facing perimeter, never every alpha edge. 建议
+                    half edge = saturate(1.0h - abs(dot(n, view)));
+                    half back = saturate(-dot(view, sun.direction));
+                    through = 0.045h * back * edge * edge * saturate(0.5h + dot(n, sun.direction)) * sun.shadowAttenuation;
+                }
                 half3 crown = lerp(_ShadeColor.rgb, _MidColor.rgb, smoothstep(0.0, 0.5, lit));
                 crown = lerp(crown, _LitColor.rgb, smoothstep(0.5, 1.0, lit));
-                // 12-12 (QQ, GPT round 8 #2): Soften card-to-card depth steps with the unbiased pixel radius while retaining the authored inner shade.
-                half pixelOpen = saturate(length(radial));
-                // 12-12 (QR, review round 9): Fade the card's own depth step toward the continuous pixel radius at its rim. 建议
-                half openness = lerp(i.color.r, pixelOpen, lerp(0.5h, 1.0h, rim));
-                crown = lerp(_DeepColor.rgb, crown, saturate(openness * 1.2));  // deep inside the crown is darker
-                // 12-12 (QR, review round 9): Halve clump value jitter about unity, preserving the pine sprays and independent per-tree tint. 建议
-                crown *= 1.0h + (i.color.g - 0.5h) * (crownWS.w < 0 ? 0.10h : 0.05h);
-                half under = smoothstep(0.05, 0.75, -n.y);                       // the underside sinks into a cool shade
+                crown = lerp(_DeepColor.rgb, crown, saturate(openness));
+                // 12-12 (QS, review round 10): Restrain the independent flecks and keep the cool underside and per-tree tint. 建议
+                crown *= 1.0h + (i.color.g - 0.5h) * (_Bush > 0.5h ? 0.05h : 0.025h);
+                half under = smoothstep(0.05, 0.75, -n.y);
                 crown = lerp(crown, crown * half3(0.70, 0.80, 0.88), under * _Underside * 1.4);
-                float3 origin = TransformObjectToWorld(float3(0, 0, 0));         // every tree a touch different
-                half t1 = frac(sin(dot(origin.xz, float2(12.9898, 78.233))) * 43758.5453) - 0.5;
-                half t2 = frac(sin(dot(origin.xz, float2(39.346, 11.135))) * 24634.6345) - 0.5;
-                crown *= 1 + _TreeVary * (half3(0.10, 0.04, -0.10) * t1 + 0.10 * t2);
+                crown *= 1 + _TreeVary * (half3(0.10, 0.04, -0.10) * i.fogTint.y + 0.10 * i.fogTint.z);
                 // the painted clump's own strokes show through, keeping the crown's light and shade
                 half lum = dot(tex.rgb, half3(0.3, 0.59, 0.11));
                 // 12-08 (QK, GPT round 6 #3: "each clump has its own emphatic mint patch, little shared light across a tree"): the
@@ -184,18 +241,21 @@ Shader "Lingmu/SightlineLeaves"
                 // 12-12 (QR, review round 9): Keep the centre brushwork, lose the printed seam at overlaps. 建议
                 half3 col = lerp(crown, crown * (1.0h + (lum * 0.42h - 0.20h) * swing), _TexMix * (1.0h - rim));
                 col *= lerp(half3(1, 1, 1), sun.color, 0.25);
-                col += SampleSH(n) * 0.07;   // 11-28 review: more sky light washed the crowns to a pale mint
+                // 12-12 (QS, review round 10): Let the sun tint the transmitted light, including at dusk. 建议
+                col += SampleSH(n) * 0.07 + sun.color * half3(1.0h, 0.90h, 0.66h) * through;
                 // 12-12 (QR, review round 9): Warm the mound top and shade its underside. The fitted sphere bottom is the planted pivot, even on raised islands. 建议
                 if (_Bush > 0.5h)
                 {
                     half top = smoothstep(-0.65h, 0.75h, half(radial.y));
                     col *= lerp(half3(0.78h, 0.82h, 0.87h), half3(1.07h, 1.04h, 1.04h), top);
                     // 12-12 (QR, review round 9): Match OutdoorSurface's cool contact tint and squared falloff over the shorter bush foot. 建议
-                    float height = (radial.y + 1.0) / max(crownWS.w, FLT_EPS);
+                    // 12-12 (QS, review round 10): Use the packed reciprocal radius for foot height.
+                    float height = (radial.y + 1.0) / max(i.crownWS.w, FLT_EPS);
                     half contact = 1 - smoothstep(0.0h, 0.25h, half(height));
                     col *= lerp(half3(1, 1, 1), half3(.70h, .73h, .86h), contact * contact * .55h);
                 }
-                col = MixFog(col, i.fog);
+                // 12-12 (QS, review round 10): Read the fog component of the packed varying.
+                col = MixFog(col, i.fogTint.x);
                 return half4(col, coverage);
             }
             ENDHLSL
@@ -210,6 +270,8 @@ Shader "Lingmu/SightlineLeaves"
             Cull Off
             ZWrite On
             ColorMask R
+            // 12-12 (QS, review round 10): Camera depth and colour cover the same MSAA samples.
+            AlphaToMask On
             HLSLPROGRAM
             #pragma vertex vert
             #pragma fragment frag
@@ -219,14 +281,19 @@ Shader "Lingmu/SightlineLeaves"
                 Varyings o = (Varyings)0; UNITY_SETUP_INSTANCE_ID(v);
                 float3 centre; float3 ws = CardWorld(v, centre);
                 o.positionCS = TransformWorldToHClip(ws); o.uv = TRANSFORM_TEX(v.uv, _BaseMap);
-                o.normalWS = 0; o.positionWS = ws; o.color = v.color; o.fog = 0;
-                o.coverage = SightCoverage(TransformObjectToWorld(v.positionOS.xyz));
+                // 12-12 (QS, review round 10): Cut against the rest position exactly as in the forward pass.
+                o.color = v.color;
+                float3 rest = TransformObjectToWorld(v.positionOS.xyz);
+                o.coverage = SightCoverage(rest);
                 return o;
             }
+            // 12-12 (QS, review round 10): Match the visible edge and sightline in camera depth to avoid invisible occluders.
             half4 frag(Varyings i) : SV_Target
             {
-                clip(max(SAMPLE_TEXTURE2D(_BaseMap, sampler_BaseMap, i.uv).a, i.color.b) - _Cutoff);
-                ClipSight(i.positionCS.xy, i.coverage); return 0;
+                half alpha = max(SAMPLE_TEXTURE2D(_BaseMap, sampler_BaseMap, i.uv).a, i.color.b);
+                half coverage = AlphaClip(alpha, _Cutoff);
+                ClipSight(i.positionCS.xy, i.coverage);
+                return half4(0, 0, 0, coverage);
             }
             ENDHLSL
         }

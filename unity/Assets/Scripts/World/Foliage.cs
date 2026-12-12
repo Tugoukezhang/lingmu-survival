@@ -28,7 +28,8 @@ namespace Lingmu.World
 
         static Material template;
         static IslandTerrain terrain;
-        static readonly Dictionary<(Material, string), Material> made = new Dictionary<(Material, string), Material>();
+        // 12-12 (QS, review round 10): Only stripped trunks use the bark projection. Keep intact model fallbacks separate.
+        static readonly Dictionary<(Material, string, bool), Material> made = new Dictionary<(Material, string, bool), Material>();
         static readonly int BaseMap = Shader.PropertyToID("_BaseMap"), MainTex = Shader.PropertyToID("_MainTex"), BaseColor = Shader.PropertyToID("_BaseColor"), Color = Shader.PropertyToID("_Color");
 
         // 12-05 P14: every tree and pine, for the rustle of leaves near them (Area.Nearby). Felled trees are inactive.
@@ -68,30 +69,48 @@ namespace Lingmu.World
             foreach (var r in root.GetComponentsInChildren<MeshRenderer>(true))
             {
                 if (r.name == "contact shadow" || r.name == "crown") continue;
+                // 12-12 (QS, review round 10): Upgrade attaches its crown directly to the stripped mesh.
+                bool trunk = (kind == "tree" || kind == "pine") && r.transform.Find("crown");
                 var mats = r.sharedMaterials;
                 bool changed = false;
                 for (int i = 0; i < mats.Length; i++)
                 {
                     var src = mats[i];
                     if (!src || src.shader == template.shader) continue;
-                    if (!made.TryGetValue((src, kind), out var m) || !m)
+                    // 12-12 (QS, review round 10): Share the painted material across all sizes of this trunk.
+                    if (!made.TryGetValue((src, kind, trunk), out var m) || !m)
                     {
                         m = new Material(template) { name = src.name + " (wind)" };
                         var tex = src.HasProperty(BaseMap) ? src.GetTexture(BaseMap) : src.HasProperty(MainTex) ? src.GetTexture(MainTex) : null;
                         if (tex) { m.SetTexture(BaseMap, tex); if (src.HasProperty(BaseMap)) { m.SetTextureScale(BaseMap, src.GetTextureScale(BaseMap)); m.SetTextureOffset(BaseMap, src.GetTextureOffset(BaseMap)); } }
                         m.SetColor(BaseColor, src.HasProperty(BaseColor) ? src.GetColor(BaseColor) : src.HasProperty(Color) ? src.GetColor(Color) : UnityEngine.Color.white);
-                        // the sway grows from the foot of the model to its top (measured on the first copy)
-                        var b = r.bounds;
-                        m.SetFloat("_Height", Mathf.Max(0.3f, b.size.y));
-                        m.SetFloat("_Base", Mathf.Max(0, r.transform.position.y - b.min.y));
+                        // 12-12 (QS, review round 10): Measure the stripped mesh along local up, independent of the first tree's fit or yaw. 建议
                         m.SetFloat("_Wind", k.wind); m.SetFloat("_Flutter", k.flutter); m.SetFloat("_WindSpeed", k.speed);
                         m.SetFloat("_CanopyAt", k.canopy); m.SetFloat("_Sphere", k.sphere);
                         m.enableInstancing = true;
-                        // 12-08 (QL): the trunks' Tripo UVs are cut on almost every edge, so below the crown the bark is painted
-                        // (Shaders/LingmuFoliage.shader). Colours: the mean of each trunk texture's bark pixels (sRGB) 建议
-                        if (kind == "tree") { m.SetColor("_BarkColor", new Color32(146, 98, 53, 255)); m.SetFloat("_BarkFlat", .75f); }
-                        else if (kind == "pine") { m.SetColor("_BarkColor", new Color32(124, 70, 54, 255)); m.SetFloat("_BarkFlat", .75f); }
-                        made[(src, kind)] = m;
+                        if (trunk)
+                        {
+                            var up = r.transform.InverseTransformDirection(Vector3.up);
+                            var bounds = r.localBounds;
+                            float halfHeight = Vector3.Dot(bounds.extents, new Vector3(Mathf.Abs(up.x), Mathf.Abs(up.y), Mathf.Abs(up.z)));
+                            m.SetFloat("_Height", Mathf.Max(.001f, 2 * halfHeight));
+                            m.SetFloat("_Base", halfHeight - Vector3.Dot(bounds.center, up));
+                            // 12-12 (QS, review round 10): Reuse the painted bark sheet and preserve the two original wood colours. 建议
+                            var bark = Resources.Load<Texture2D>("Trees/bark");
+                            m.SetTexture(BaseMap, bark ? bark : Texture2D.grayTexture);
+                            m.SetColor("_BarkColor", kind == "tree" ? new Color32(146, 98, 53, 255) : new Color32(124, 70, 54, 255));
+                            // 12-12 (QS, review round 10): Use the crown's phase, with no high-frequency motion on wood. 建议
+                            m.SetFloat("_Wind", .036f); m.SetFloat("_WindSpeed", 1.25f); m.SetFloat("_Flutter", 0);
+                            m.SetFloat("_BarkFlat", 1);
+                        }
+                        else
+                        {
+                            // 12-12 (QS, review round 10): Intact foliage retains world-space wind heights.
+                            var b = r.bounds;
+                            m.SetFloat("_Height", Mathf.Max(0.3f, b.size.y));
+                            m.SetFloat("_Base", Mathf.Max(0, r.transform.position.y - b.min.y));
+                        }
+                        made[(src, kind, trunk)] = m;
                     }
                     mats[i] = m; changed = true;
                 }

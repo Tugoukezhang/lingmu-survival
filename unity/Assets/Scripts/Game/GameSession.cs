@@ -199,6 +199,11 @@ namespace Lingmu.Game
         Color sunColor, ambient, equator, groundAmb, fogColor;
         float sunIntensity, skyExposure; Material sky;
         World.OutdoorWeather outdoor;
+        // 12-12 (QS, review round 10): Track the actual fire emitters, including fuel-controlled expedition hearths.
+        static readonly int FireLight = Shader.PropertyToID("_LingmuFireLight");
+        readonly List<(World.FxEmitter fx, Light light)> hearths = new List<(World.FxEmitter, Light)>();
+        int hearthCount;
+        Vector4 fireLight;
         float wetness, targetWetness;
         int ticksSinceSave, framesHere;
         bool leaving;
@@ -223,6 +228,8 @@ namespace Lingmu.Game
             {
                 Shader.SetGlobalFloat("_LingmuWetness", 0);
                 Shader.SetGlobalFloat("_LingmuLamplight", 0);
+                // 12-12 (QS, review round 10): A local hearth must not light the next scene.
+                Shader.SetGlobalVector(FireLight, Vector4.zero);
                 Player.PlayerMover.SpeedMultiplier = 1f; I = null;
             }
             if (sky) Destroy(sky);
@@ -245,6 +252,8 @@ namespace Lingmu.Game
             if (sun && !indoor) World.CloudShadows.Attach(sun);
             Shader.SetGlobalFloat("_LingmuWetness", 0);
             Shader.SetGlobalFloat("_LingmuLamplight", 0);
+            // 12-12 (QS, review round 10): Reset even when the previous session unloads after this one.
+            Shader.SetGlobalVector(FireLight, Vector4.zero);
             if (!indoor) outdoor = gameObject.AddComponent<World.OutdoorWeather>();
             ambient = RenderSettings.ambientSkyColor; equator = RenderSettings.ambientEquatorColor;
             groundAmb = RenderSettings.ambientGroundColor; fogColor = RenderSettings.fogColor;
@@ -353,6 +362,34 @@ namespace Lingmu.Game
                 Shader.SetGlobalFloat("_LingmuWetness", wetness);
                 OutdoorLight();
             }
+            // 12-12 (QS, review round 10): Moving between fires also changes the nearest wash while the clock is paused.
+            if (!leaving && !indoor && player) UpdateFireLight();
+        }
+
+        // 12-12 (QS, review round 10): Match FxEmitter.UpdateFire's switch. Cache on placement, share one soft 2 m light centred in the flame. 建议
+        void UpdateFireLight()
+        {
+            int count = Area is HomeArea ? 1 : Area is ExpeditionArea ? (S.expedition?.fires?.Count ?? 0) : 0;
+            if (hearthCount != count)
+            {
+                hearthCount = count; hearths.Clear();
+                foreach (var fx in FindObjectsByType<World.FxEmitter>(FindObjectsSortMode.None))
+                    if (fx.gameObject.scene == gameObject.scene && fx.kind == "fire" && fx.transform.parent)
+                        hearths.Add((fx, fx.transform.parent.GetComponentInChildren<Light>(true)));
+            }
+            var next = Vector4.zero;
+            float nearest = float.PositiveInfinity;
+            foreach (var (fx, lamp) in hearths)
+            {
+                if (!fx || !fx.isActiveAndEnabled || !(lamp ? lamp.enabled : fx.addLight)) continue;
+                var p = fx.transform.position + Vector3.up * fx.size;
+                float d = (player.position - p).sqrMagnitude;
+                if (d >= nearest) continue;
+                nearest = d;
+                next = new Vector4(p.x, p.y, p.z, .25f);
+            }
+            if (next == fireLight) return;
+            fireLight = next; Shader.SetGlobalVector(FireLight, next);
         }
         int litClock = -1;
         ParticleSystem rain;
@@ -424,7 +461,8 @@ namespace Lingmu.Game
             // 12-06 (质感大修 2, 星布谷地: 夜晚不压暗): night lifted about a third, kept blue so lamps and fires still glow warm
             // 12-08 (QP, Antigravity round 8 #4: "at 22:00 the moss stones turn a harsh saturated cobalt"): the night fills keep
             // their value but lose about a quarter of their blue saturation (grey indigo) 建议
-            (0x283a66, 0x566c94, 0x737ea4, 0x596584, 0x3e455e, 0xb6cbf6,  .30f, 37, 136, 1)
+            // 12-12 (QS, review round 10): Lift linear night fill about 15% toward soft violet without raising chroma or changing the moon. 建议
+            (0x283a66, 0x566c94, 0x8085ae, 0x646b8b, 0x464963, 0xb6cbf6,  .30f, 37, 136, 1)
         };
         static Color Rgb(int rgb) => new Color32((byte)(rgb >> 16), (byte)(rgb >> 8), (byte)rgb, 255);
 
@@ -474,7 +512,9 @@ namespace Lingmu.Game
             // Keep a low amber light in wet daylight without pushing the tree crowns into their night palette.
             Shader.SetGlobalFloat("_LingmuLamplight", Mathf.Lerp(lamps, 1, .34f * wetness));
             Lingmu.World.StoneKit.LightFoam();   // 12-12 (QQ): the pond crystals' contact foam follows the light
-            if (outdoor) outdoor.SetLight(wetness, lamps);
+            // 12-12 (QS, review round 10): Crowns take only .07 of SH. Lift their separate night palette from .43 to .4585, keeping the real lamp clock intact. 建议
+            float night = from == 2 ? 1 - t : to == 2 ? t : 0;
+            if (outdoor) outdoor.SetLight(wetness, lamps - .05f * night);
         }
 
         public void AfterAction()

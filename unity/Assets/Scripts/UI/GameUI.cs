@@ -280,6 +280,8 @@ namespace Lingmu.UI
                 Mathf.Sin((wiggleUntil - Time.unscaledTime) * 27) * 5 : 0);
             // 12-12 (QR, review round 9): Size the objective before coroutine screenshots and label avoidance. 建议
             FitGoalCard(); TickToasts();
+            // 12-12 (QS, review round 10): The stick, action hint and orbit are current before coroutine captures.
+            if (labelLayer) UpdateGoalMarker();
         }
 
         void LateUpdate()

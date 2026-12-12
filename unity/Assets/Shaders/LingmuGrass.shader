@@ -43,6 +43,8 @@ Shader "Lingmu/Grass"
         _DistCalm ("Far lawn melts into the ground (near, far, amount)", Vector) = (0, 0, 0, 0)
         // 12-12 (QR, review round 9): GrassField can quiet one island without changing the shared grass assets. 建议
         _TickContrast ("Grass stroke contrast", Range(0, 1)) = 1
+        // 12-12 (QS, review round 10): Other islands, flowers, reeds and floating leaves keep the original light. 建议
+        _TipLift ("Neutral tip lift", Float) = 0
     }
     SubShader
     {
@@ -87,6 +89,8 @@ Shader "Lingmu/Grass"
                 half _RootFray;
                 // 12-12 (QR, review round 9): Only grounded grass draws override this multiplier.
                 half _TickContrast;
+                // 12-12 (QS, review round 10): Share the grass pass across islands without another variant.
+                half _TipLift;
             CBUFFER_END
             // global wind (World/WindField.cs): xy = direction across the ground (world x, z), z = a steady lean along it (m),
             // w = gust strength multiplier. Unset (zero) = the island's usual wind.
@@ -232,6 +236,8 @@ Shader "Lingmu/Grass"
                 }
                 half3 col = albedo * light * shade;
                 col *= 1 + _GustSheen * i.extra.y * saturate(tipT * 1.3) * (1 - calm);
+                // 12-12 (QS, review round 10): Lift all channels equally above the blade midpoint, before subpixel fading and fog. 建议
+                col *= 1.0h + _TipLift * smoothstep(0.50h, 0.85h, half(tipT));
                 // 12-12 (QR, review round 9): On single-sample targets fade the full tip and gust contrast against the root colour with IslandTop's sun cap. 建议
                 if (_AlphaToMaskAvailable == 0 && _GroundMix > 0)
                 {

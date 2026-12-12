@@ -1,0 +1,454 @@
+// 12-12 (QS, review round 10): Bind to a playable island after the scene's own builders. Keep the clock, fuel, AI and encounters read-only.
+using System.Collections.Generic;
+using Lingmu.Game;
+using Lingmu.Rules;
+using UnityEngine;
+using UnityEngine.SceneManagement;
+using Cell = Lingmu.World.AmbientFxPool.Cell;
+
+namespace Lingmu.World
+{
+    // 12-12 (QS, review round 10): Run after the clock, flame cards and critter poses but before screenshot coroutines. 建议
+    [DisallowMultipleComponent, DefaultExecutionOrder(100)]
+    public sealed class AmbientFx : MonoBehaviour
+    {
+        const float Tau = 2 * Mathf.PI;
+        static readonly int WindId = Shader.PropertyToID("_LingmuWind");
+        GameSession session;
+        IslandTerrain land;
+        IslandWalkMap walk;
+        Transform props, flock;
+        AmbientFxPool pool;
+        ParticleSystem swarm;
+        GameObject oldDust;
+        readonly List<Renderer> hidden = new();
+        readonly List<(FxEmitter fire, Light source, ParticleSystem sparks)> fires = new();
+        readonly List<Vector3> flues = new(), banks = new(), ponds = new(), clouds = new();
+        readonly ParticleSystem.Particle[] insects = new ParticleSystem.Particle[20];
+        int fireCount, day, seed;
+        string weather;
+        float time;
+        Vector3 focus, wind;
+        bool rain, night, dusk;
+
+        // 12-12 (QS, review round 10): Cover direct scene play, normal travel and a disabled domain reload without duplicate drivers.
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
+        static void Boot()
+        {
+            SceneManager.sceneLoaded -= Install;
+            SceneManager.sceneLoaded += Install;
+            Install(SceneManager.GetActiveScene(), LoadSceneMode.Single);
+        }
+
+        // 12-12 (QS, review round 10): Exclude indoor, title and non-playable preview terrain even when scenes are loaded additively.
+        static void Install(Scene scene, LoadSceneMode mode)
+        {
+            var game = GameSession.I;
+            if (!game || game.gameObject.scene != scene || game.indoor ||
+                !(game.Area is HomeArea or TownArea or ExpeditionArea)) return;
+            foreach (var terrain in FindObjectsByType<IslandTerrain>(FindObjectsSortMode.None))
+                if (terrain.gameObject.scene == scene && !terrain.TryGetComponent<AmbientFx>(out _))
+                {
+                    var layer = terrain.gameObject.AddComponent<AmbientFx>();
+                    layer.land = terrain; layer.session = game;
+                    break;
+                }
+        }
+
+        // 12-12 (QS, review round 10): Take over only the matching legacy draws, and only once the new texture and shader are present. 建议
+        void Setup()
+        {
+            var atlas = Resources.Load<Texture2D>("Textures/Fx/AmbientFx");
+            var shader = Resources.Load<Shader>("Shaders/LingmuAmbientFx");
+            if (!land || !session || !atlas || !shader || !shader.isSupported) { enabled = false; return; }
+            walk = GetComponent<IslandWalkMap>();
+            foreach (var root in gameObject.scene.GetRootGameObjects())
+                if (root.name == "Props") { props = root.transform; break; }
+            pool = new AmbientFxPool(land, shader, atlas);
+            if (props)
+            {
+                Chimney("C01_bld_cottage", .22f, 1f);
+                Chimney("C02_bld_shop_granny", .25f, .97f);
+                Chimney("C03_bld_workshop", .30f, .94f);
+            }
+            FindSites();
+            var dust = session.player ? session.player.Find("motes") : null;
+            if (dust && dust.gameObject.activeSelf && dust.TryGetComponent<FxEmitter>(out var emitter) && emitter.kind == "motes")
+            {
+                oldDust = dust.gameObject;
+                oldDust.SetActive(false);
+            }
+            fireCount = -1;
+        }
+
+        // 12-12 (QS, review round 10): Restore borrowed visual sources if the layer is removed on a live island.
+        void OnDisable()
+        {
+            if (oldDust && gameObject.scene.isLoaded) oldDust.SetActive(true);
+            foreach (var r in hidden) if (r) r.forceRenderingOff = false;
+            foreach (var f in fires)
+                if (f.sparks) { var emission = f.sparks.emission; emission.enabled = true; }
+            hidden.Clear(); fires.Clear(); flues.Clear(); banks.Clear(); ponds.Clear(); clouds.Clear();
+            props = null; flock = null; swarm = null; oldDust = null;
+            pool?.Release(); pool = null;
+        }
+
+        // 12-12 (QS, review round 10): Weather.Of constructs a seeded stream, so only sample on a date or save change. Town has cloud cover but no IslandRain. 建议
+        void Update()
+        {
+            if (pool == null) Setup();
+            if (pool == null) return;
+            if (!session || session.S == null || !session.player || session.Battle != null)
+            {
+                pool.Flush();
+                return;
+            }
+            var state = session.S;
+            if (weather == null || day != state.day || seed != state.seed)
+            {
+                day = state.day; seed = state.seed;
+                weather = Weather.Of(state, day);
+            }
+            string phase = GameTime.PhaseAt(state.clock);
+            night = phase == "night"; dusk = phase == "dusk";
+            rain = weather == "rain" && !(session.Area is TownArea);
+            time = Time.timeSinceLevelLoad;
+            focus = session.player.position;
+            var breeze = Shader.GetGlobalVector(WindId);
+            wind = new Vector3(breeze.x, 0, breeze.y);
+            wind = wind.sqrMagnitude > .01f ? wind.normalized : new Vector3(.912f, 0, .41f);
+
+            if (!flock) BindCritters();
+            int camps = state.expedition?.fires?.Count ?? 0;
+            if (fireCount != camps) { fireCount = camps; FindFires(); }
+            Drift();
+            Smoke();
+            Water();
+            Hearths();
+            if (!rain && !night) Air();
+            if (!rain && phase == "day" && session.Area is HomeArea or TownArea) Butterflies();
+            if (!rain && (night || dusk)) Fireflies();
+            pool.Flush();
+        }
+
+        // 12-12 (QS, review round 10): Prefer a named flue. For a fused south-facing shell use roof fractions estimated from the home and town views. 建议
+        void Chimney(string name, float across, float up)
+        {
+            var house = props.Find(name);
+            if (!house) return;
+            foreach (var node in house.GetComponentsInChildren<Transform>())
+                if (node.name.IndexOf("chimney", System.StringComparison.OrdinalIgnoreCase) >= 0 || node.name.Contains("烟囱"))
+                {
+                    var part = node.GetComponentInChildren<MeshRenderer>();
+                    if (!part) flues.Add(node.position);
+                    else flues.Add(part.bounds.center + Vector3.up * part.bounds.extents.y);
+                    return;
+                }
+            var b = new Bounds();
+            foreach (var r in house.GetComponentsInChildren<MeshRenderer>())
+            {
+                if (r.name == "contact shadow" || r.GetComponentInParent<FxEmitter>()) continue;
+                if (b.size == Vector3.zero) b = r.bounds; else b.Encapsulate(r.bounds);
+            }
+            if (b.size.y > 0)
+                flues.Add(new Vector3(b.center.x + across * b.size.x, b.min.y + up * b.size.y, b.center.z));
+        }
+
+        // 12-12 (QS, review round 10): Refresh on fire placement and retry if Start has not made the sparks. Preserve smoke, flame cards and fuel. 建议
+        void FindFires()
+        {
+            if (!props) return;
+            fires.Clear();
+            foreach (var fx in props.GetComponentsInChildren<FxEmitter>())
+                if (fx.kind == "fire" && fx.isActiveAndEnabled)
+                {
+                    var source = fx.transform.parent.GetComponentInChildren<Light>(true);
+                    var sparks = fx.transform.Find("embers")?.GetComponent<ParticleSystem>();
+                    if (sparks)
+                    {
+                        var emission = sparks.emission;
+                        emission.enabled = false;
+                        sparks.Clear(false);
+                    }
+                    else fireCount = -1;
+                    fires.Add((fx, source, sparks));
+                }
+        }
+
+        // 12-12 (QS, review round 10): Keep the existing avoidance, glides and night simulation as pose sources. The shared mesh draws them once instead of one renderer per wing. 建议
+        void BindCritters()
+        {
+            if (!walk || !TryGetComponent<AmbientCritters>(out var critters)) return;
+            flock = transform.Find("ambient critters");
+            if (!flock) return;
+            swarm = flock.GetComponent<ParticleSystem>();
+            foreach (var r in flock.GetComponentsInChildren<Renderer>(true))
+            {
+                if (r.forceRenderingOff) continue;
+                r.forceRenderingOff = true;
+                hidden.Add(r);
+            }
+            for (int i = 0; i < Mathf.Min(4, critters.Count); ++i)
+            {
+                Vector3 site;
+                if (session.Area is TownArea && props)
+                {
+                    string name = i switch { 0 => "西草坪花篱", 1 => "东草坪花篱", _ => "桥边矮花床" };
+                    var bed = props.Find("示范街/" + name);
+                    if (!bed) continue;
+                    site = bed.TransformPoint(new Vector3(.52f, .04f, -.41f));
+                }
+                else if (session.Area is HomeArea home)
+                {
+                    var l = home.Layout;
+                    site = i switch
+                    {
+                        0 => HomeIslandLayout.TileToWorld(l.Tent.x + 2, l.Tent.y + 1),
+                        1 => HomeIslandLayout.TileToWorld(l.CottageRect.x, l.CottageRect.y + l.CottageRect.h + 1),
+                        2 => HomeIslandLayout.TileToWorld(l.Meadow.x, l.Meadow.y),
+                        _ => HomeIslandLayout.TileToWorld(l.Campfire.x - 2, l.Campfire.y + 1)
+                    };
+                }
+                else continue;
+                // 12-12 (QS, review round 10): The public relocator preserves the flyer's height and steering. Use GrassField.Colony's bloom mask on home lawns. 建议
+                float best = float.NegativeInfinity;
+                Vector3 anchor = site;
+                for (int z = -2; z <= 2; ++z) for (int x = -2; x <= 2; ++x)
+                {
+                    Vector3 p = site + new Vector3(x, 0, z) * .7f;
+                    if (land.GroundAt(p) != "grass" || !walk.IsFree((int)p.x, (int)-p.z)) continue;
+                    float score = -x * x - z * z;
+                    if (land.UsesGroundZones && land.GrassAt(p.x, -p.z) >= .44f &&
+                        land.LongGrassAt(p.x, -p.z) > .43f && land.PlantCoverAt(p.x, -p.z) > .82f) score += 10;
+                    if (score > best) { best = score; anchor = p; }
+                }
+                if (best > float.NegativeInfinity) critters.MoveHomeForTest(i, anchor);
+            }
+        }
+
+        // 12-12 (QS, review round 10): Sample the real water kernel once. A deep centre keeps even the widest ring inside the sandy lip. 建议
+        void FindSites()
+        {
+            if (!walk) return;
+            if (props)
+                foreach (var t in props.GetComponentsInChildren<Transform>())
+                    if (Foliage.KindOf(t.name) is "bush" or "shrub")
+                        banks.Add(t.position + Vector3.right * .56f);
+            for (int z = 0; z < land.Rows; ++z) for (int x = 0; x < land.Cols; ++x)
+            {
+                var p = HomeIslandLayout.TileToWorld(x, z);
+                float d = land.WaterDepthAt(p.x, -p.z);
+                if (d > .56f)
+                {
+                    p.y = IslandTerrain.PondY + .02f;
+                    ponds.Add(p);
+                }
+                // 12-12 (QS, review round 10): Break the tile grid, with more glows on the wet bank than on open turf. 建议
+                else if (walk.IsFree(x, z) && d < .25f &&
+                    (d > .02f || IslandTerrain.Hash(x, z, land.seed) < .11f && land.GroundAt(p) == "grass"))
+                {
+                    p.x += .62f * (Salt(x + z * land.Cols) - .5f);
+                    p.z += .62f * (Salt(z + x * land.Rows) - .5f);
+                    banks.Add(p);
+                }
+            }
+
+            // 12-12 (QS, review round 10): Start at the pier side and walk inwards from open sky. This avoids putting coastal veils on interior ponds. 建议
+            var centre = new Vector3(.5f * land.Cols, 0, -.5f * land.Rows);
+            var dock = props ? props.Find(session.Area is HomeArea ? "C13_dock" : "dock") : null;
+            float start = dock ? Mathf.Atan2(dock.position.z - centre.z, dock.position.x - centre.x) : 0;
+            for (int i = 0; i < 12; i++)
+            {
+                float angle = start + (i + .23f) * Tau / 12;
+                Vector3 dir = new Vector3(Mathf.Cos(angle), 0, Mathf.Sin(angle));
+                for (float r = centre.magnitude; r > 0; r -= .5f)
+                {
+                    Vector3 p = centre + dir * r;
+                    var tile = IslandWalkMap.TileAt(p);
+                    if (!walk.IsLand(tile.x, tile.y)) continue;
+                    clouds.Add(p + dir * 2.2f);
+                    break;
+                }
+            }
+        }
+
+        // 12-12 (QS, review round 10): Analytic ages give a populated first frame, including when the game clock is held for a photo. 建议
+        static float Fade(float age) => 4 * age * (1 - age);
+        static float Salt(int i) => IslandTerrain.Hash(i, 0, 1729);
+        static float Wrap(float value, float origin) => Mathf.Repeat(value - origin + 6, 12) + origin - 6;
+
+        // 12-12 (QS, review round 10): World-space wrapping keeps the breeze independent of camera turns. Clear the player's face and soften both sides of a wrap. 建议
+        void Air()
+        {
+            float sun = dusk ? Mathf.InverseLerp(GameTime.NightStart, GameTime.DuskStart, session.S.clock % GameTime.Bedtime) : 1;
+            float light = sun * (weather == "sunny" ? 1 : .45f);
+            for (int i = 0; i < (dusk ? 14 : 20); i++)
+            {
+                bool dust = i < 14;
+                float r = Salt(i), w = Salt(i + 21);
+                float age = Mathf.Repeat(time / (5 + 3 * w) + r, 1);
+                float sway = Mathf.Sin(Tau * (age + w));
+                Vector3 p = wind * (age * (dust ? 1.2f : 3.6f));
+                p.x = Wrap(p.x + 12 * Salt(i + 42), focus.x);
+                p.z = Wrap(p.z + 12 * Salt(i + 63) + .22f * sway, focus.z);
+                Vector3 delta = p - focus;
+                float edge = Mathf.Max(Mathf.Abs(delta.x), Mathf.Abs(delta.z));
+                float a = light * Fade(age) * Mathf.Clamp01(6 - edge) * Mathf.InverseLerp(.7f, 1.6f, edge);
+                p.y = focus.y + (dust ? .4f + 1.85f * w + .35f * age : 2.65f - 2.22f * age) + .16f * sway;
+                if (dust)
+                {
+                    float d = .07f + r * .075f;
+                    pool.Card(Cell.Glow, p, d, d, new Color(1, .88f, .54f, a * .56f));
+                }
+                else
+                {
+                    float size = .105f + .068f * r;
+                    pool.Card(i % 3 == 0 ? Cell.Leaf : Cell.Petal, p, size * (.73f + .27f * sway), size,
+                        new Color(1, 1, 1, a * .92f), Tau * (age + w) + .48f * sway);
+                }
+            }
+        }
+
+        // 12-12 (QS, review round 10): Sample both flapping transforms about their real hinge, keeping the original 0.4 m open span and the player's shy response. 建议
+        void Butterflies()
+        {
+            if (!flock) return;
+            int count = Mathf.Min(4, flock.childCount);
+            for (int i = 0; i < count; i++)
+            {
+                var body = flock.GetChild(i);
+                if (body.childCount < 2 || !body.gameObject.activeInHierarchy) continue;
+                for (int j = 0; j < 2; j++)
+                {
+                    var wing = body.GetChild(j);
+                    int sign = j == 0 ? -1 : 1;
+                    var span = wing.right * .225f;
+                    pool.Plane(Cell.Butterfly, body.position + span * (.5f * sign), span, wing.forward * .33f,
+                        new Color(1, 1, 1, weather == "sunny" ? 1 : .82f), sign);
+                }
+            }
+        }
+
+        // 12-12 (QS, review round 10): Add low dusk sites near the focus. At night the existing drifting tree swarm contributes its actual world poses to the same stream. 建议
+        void Fireflies()
+        {
+            int shown = 0;
+            for (int i = 0; i < banks.Count && shown < 16; ++i)
+            {
+                var p = banks[i];
+                float sq = (p - focus).sqrMagnitude;
+                if (sq >= 64) continue;
+                float r = Salt(i);
+                p.y = land.SurfaceHeightAt(p.x, -p.z) + .37f + .66f * r;
+                Blink(p, r, Mathf.InverseLerp(64, 25, sq));
+                ++shown;
+            }
+            if (!night || !swarm) return;
+            int n = swarm.GetParticles(insects);
+            for (int i = 0; i < n; ++i)
+            {
+                var bug = insects[i];
+                var p = bug.position;
+                if (land.GroundAt(p) == null) continue;
+                p.y = land.SurfaceHeightAt(p.x, -p.z) + Mathf.Clamp(p.y, .37f, 1.03f);
+                Blink(p, Salt((int)bug.randomSeed), Fade(Mathf.Clamp01(bug.remainingLifetime / bug.startLifetime)));
+            }
+        }
+
+        // 12-12 (QS, review round 10): Independent two-to-four-second breaths. Keep the darkest part of the pulse visible and the highest point below the low branches. 建议
+        void Blink(Vector3 p, float r, float strength)
+        {
+            float phase = Tau * r;
+            p.x += .29f * Mathf.Sin(time * .78f + phase);
+            p.z += .24f * Mathf.Cos(time * .53f + phase);
+            p.y += .12f * Mathf.Sin(time * 1.3f + phase);
+            float pulse = .5f + .5f * Mathf.Sin(time * (1.65f + 1.4f * r) + phase);
+            float a = (.14f + pulse * pulse * .84f) * strength * (dusk ? .74f : 1);
+            float size = .135f + .055f * pulse;
+            pool.Card(Cell.Glow, p, size, size, new Color(.94f, 1, .29f, a));
+        }
+
+        // 12-12 (QS, review round 10): Small pale smoke lobes leave the same opening at staggered intervals. Let the wind take the older, wider puffs. 建议
+        void Smoke()
+        {
+            foreach (var mouth in flues)
+            {
+                for (int i = 0; i < 4; ++i)
+                {
+                    float age = Mathf.Repeat(time / 4.2f + i * .25f + mouth.x * .17f, 1);
+                    float d = .26f + age * .74f;
+                    Vector3 p = mouth + Vector3.up * (1.8f * age) + wind * (age * age * (rain ? 1.45f : .92f));
+                    p.z += .11f * age * Mathf.Sin(4 * age + time * 1.1f);
+                    Color tint = night ? new Color(.56f, .67f, .91f) : dusk ? new Color(1, .83f, .72f) : Color.white;
+                    tint.a = Mathf.Clamp01(age * 9) * (1 - age) * (rain ? .28f : night ? .32f : .56f);
+                    pool.Card(Cell.Puff, p, d, d * .93f, tint, .5f * Mathf.Sin(i + age * 3));
+                }
+            }
+        }
+
+        // 12-12 (QS, review round 10): Read the same switch as FxEmitter. A warm feathered card flickers in place without heat distortion, post effects or another light. 建议
+        void Hearths()
+        {
+            foreach (var f in fires)
+            {
+                if (!f.fire || !f.fire.isActiveAndEnabled || !(f.source ? f.source.enabled : f.fire.addLight)) continue;
+                Vector3 basePoint = f.fire.transform.position;
+                if ((basePoint - focus).sqrMagnitude > 22 * 22) continue;
+                float s = f.fire.size, t = time + basePoint.x;
+                float flicker = .88f + .08f * Mathf.Sin(t * 6.2f) + .04f * Mathf.Sin(t * 11.5f);
+                float level = (night ? .33f : dusk ? .23f : .14f) * (rain ? .68f : 1);
+                pool.Card(Cell.Glow, basePoint + Vector3.up * (.62f * s), 3.1f * s, 2.85f * s * flicker,
+                    new Color(1, .38f, .085f, level * flicker));
+                for (int i = 0; i < (rain ? 3 : 6); ++i)
+                {
+                    float r = Salt(i), age = Mathf.Repeat(t / (1.35f + r * .6f) + i / 6f, 1);
+                    Vector3 p = basePoint + s * (Vector3.up * (.55f + age * (1.48f + r)) + wind * (.68f * age * age));
+                    p.x += s * (.27f * Mathf.Sin(i * 4 + age * 7) + .6f * (r - .5f));
+                    p.z += s * .32f * Mathf.Cos(i + age * 4);
+                    float d = s * (.16f - .08f * age);
+                    pool.Card(Cell.Glow, p, d, d * 1.52f, new Color(1, .76f - .43f * age, .17f, Fade(age)), -.32f);
+                }
+            }
+        }
+
+        // 12-12 (QS, review round 10): Drift below the cliff lip rather than adding more fog over the path. Keep rain wisps cool against the bright sea. 建议
+        void Drift()
+        {
+            for (int i = 0; i < clouds.Count; ++i)
+            {
+                float r = Salt(i), age = Mathf.Repeat(time / (14 + r * 6) + r, 1);
+                Vector3 p = clouds[i] + wind * ((age - .5f) * 4.2f);
+                p.y = -.47f - .44f * r + .11f * Mathf.Sin(Tau * age);
+                Color c = night ? new Color(.45f, .55f, .8f) : dusk ? new Color(1, .85f, .82f) : Color.white;
+                c.a = Fade(age) * (rain ? .40f : .32f);
+                float w = 3.4f + 1.6f * r;
+                pool.Card(Cell.Cloud, p, w, w * .30f, c);
+            }
+        }
+
+        // 12-12 (QS, review round 10): Pick a new wet tile only between pops, and suppress sun glints in rain. 建议
+        void Water()
+        {
+            int groups = Mathf.Min(6, ponds.Count);
+            for (int i = 0; i < groups; ++i)
+            {
+                float r = Salt(i), t = time / ((rain ? 1.6f : 3.3f) + r) + r;
+                int cycle = Mathf.FloorToInt(t);
+                int first = i * ponds.Count / groups, next = (i + 1) * ponds.Count / groups;
+                Vector3 p = ponds[first + cycle % (next - first)];
+                float age = t - cycle;
+                if (!rain && !night && age < .38f)
+                {
+                    float flash = Fade(age / .38f);
+                    float d = .15f * flash;
+                    pool.Card(Cell.Glint, p + Vector3.up * .035f, d, d * 1.23f,
+                        new Color(1, .97f, .83f, flash * (weather == "sunny" ? .89f : .48f)));
+                }
+                float f = Mathf.Clamp01((age - .12f) / .65f);
+                float diameter = .12f + .61f * (1 - (1 - f) * (1 - f));
+                float alpha = Fade(f) * (night ? .22f : rain ? .34f : .48f);
+                pool.Plane(Cell.Ring, p, Vector3.right * diameter, Vector3.forward * diameter, new Color(.9f, 1, 1, alpha));
+            }
+        }
+    }
+}

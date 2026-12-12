@@ -2,8 +2,8 @@
 // Tripo model's (Antigravity cuts the leaves off in Blender: tools/blender/split_tree.py → <key>_trunk); the crown grows here
 // from the clumps where the old leaves were (Resources/Trees/<key>_canopy.json: centres and radii in the model's own space).
 // Every clump gets painted leaf-clump cards (Shaders/LingmuLeaves: billboards, alpha cut, a 2×2 atlas) scattered over its
-// surface, more on top and on the outside, a few inside to close the gaps. The normal of each card is the crown's, so the
-// whole crown takes the light like one soft mass. Broadleaf trees share meshes by silhouette and nearest path direction.
+// 12-12 (QS, review round 10): Broadleaf normals carry the local lobe offset so lighting spans the full opened card.
+// Round trees share meshes by silhouette and nearest path direction.
 using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.Rendering;
@@ -80,11 +80,19 @@ namespace Lingmu.World
                 var tpl = Resources.Load<Material>("Materials/Leaves");   // keeps Shaders/LingmuLeaves in the build
                 if (!tpl) return null;
                 mat = new Material(tpl) { name = key + " crown", enableInstancing = true };
-                if (tex) mat.SetTexture("_BaseMap", tex);
+                // 12-12 (QS, review round 10): Blend adjacent coverage-preserving mips as the camera pulls back.
+                if (tex)
+                {
+                    if (key == "tree" || key == "pine") tex.filterMode = FilterMode.Trilinear;
+                    mat.SetTexture("_BaseMap", tex);
+                }
+                // 12-12 (QS, review round 10): Both tree species follow the same slow wave as the stripped trunk. 建议
+                if (key != "bush") { mat.SetFloat("_Wind", .036f); mat.SetFloat("_WindSpeed", 1.25f); }
                 if (key == "pine")   // a deeper, bluer green than the round trees, still warm on the sunlit side
                 {
-                    mat.SetColor("_LitColor", new Color(.58f, .78f, .42f)); mat.SetColor("_MidColor", new Color(.32f, .56f, .36f));
-                    mat.SetColor("_ShadeColor", new Color(.18f, .37f, .31f)); mat.SetColor("_DeepColor", new Color(.11f, .23f, .21f));
+                    // 12-12 (QS, review round 10): Mute the pine greens as the larger light bands expose more of the cap. 建议
+                    mat.SetColor("_LitColor", new Color(.61f, .76f, .46f)); mat.SetColor("_MidColor", new Color(.36f, .55f, .37f));
+                    mat.SetColor("_ShadeColor", new Color(.21f, .375f, .32f)); mat.SetColor("_DeepColor", new Color(.11f, .23f, .21f));
                 }
                 if (key == "bush")   // 12-07 建议: the default sunlit yellow washed the bed bushes out; the trees' calmer palette, greener
                 {
@@ -100,11 +108,11 @@ namespace Lingmu.World
                 }
                 if (key == "tree")
                 {
-                    mat.SetColor("_LitColor", new Color(.80f, .86f, .49f));
-                    // 12-05 (GPT prop review #2: "mint flecks against deep teal; at dusk the crowns become one dark wall"):
-                    // the shade and the deep inside lean toward sage, so a crown keeps its volume without the speckle.
-                    mat.SetColor("_ShadeColor", new Color(.30f, .46f, .34f));   // 建议
-                    mat.SetColor("_DeepColor", new Color(.19f, .33f, .27f));    // 建议 (default .12 .26 .23)
+                    // 12-12 (QS, review round 10): Keep a muted sage middle between the warm cap and the cool underside. 建议
+                    mat.SetColor("_LitColor", new Color(.78f, .83f, .53f));
+                    mat.SetColor("_MidColor", new Color(.55f, .69f, .43f));
+                    mat.SetColor("_ShadeColor", new Color(.30f, .46f, .36f));
+                    mat.SetColor("_DeepColor", new Color(.19f, .33f, .27f));
                 }
                 materials[key] = mat;
             }
@@ -157,11 +165,14 @@ namespace Lingmu.World
         // cards over every clump: positions on (and a little inside) the sphere, more on the upper and outer side
         public static Mesh Build(Spec spec, int seed) => Build(spec, seed, Form.Round, Vector3.zero);
 
+        // 12-12 (QS, review round 10): Fund the pine's hidden centre by thinning overlapping sprays. 建议
 #if UNITY_ANDROID || UNITY_IOS
-        const int PineCards = 36;   // 12-05 P13b (建议): pines were 2.2k triangles each, ~18 in a busy expedition view
+        const int PineCards = 32;
 #else
-        const int PineCards = 54;
+        const int PineCards = 48;
 #endif
+        // 12-12 (QS, review round 10): Use the measured tip covers for both the solid seal and its painted front. 建议
+        const float BranchCover = .045f, TwigCover = .036f;
         const float CrownLean = .80f;   // 建议 (was .55)
         static Mesh Build(Spec spec, int seed, Form form, Vector3 path)
         {
@@ -210,29 +221,39 @@ namespace Lingmu.World
             foreach (var (c, radius) in clumps) crownR = Mathf.Max(crownR, (c - crownCentre).magnitude + radius);
             if (pine)
             {
-                highY = Mathf.Max(highY + .08f, spec.height * .86f);
+                // 12-12 (QS, review round 10): Overlap the two highest sprays so the leader stays attached. 建议
+                highY = Mathf.Max(highY + .035f, spec.height * .86f);
                 clumps.Add((new Vector3(top.x * .3f, highY, top.z * .3f), .12f));
             }
+            // 12-12 (QS, review round 10): Close the hollow above the fork without changing the outer lobes or the path pruning. 建议
             if (broad)
+            {
                 foreach (var tip in twigTips) clumps.Add((tip * spec.height, .062f * spec.height));
+                clumps.Add((crownCentre - Vector3.up * (.048f * spec.height), .225f * spec.height));
+            }
             var pos = new List<Vector3>(); var nrm = new List<Vector3>(); var uv = new List<Vector2>(); var corner = new List<Vector2>();
             var col = new List<Color>(); var tri = new List<int>();
             for (int j = 0; j < clumps.Count; ++j)
             {
                 var (c, radius) = clumps[j];
-                bool twig = broad && j >= spec.clusters.Length;
+                // 12-12 (QS, review round 10): Keep the central fill separate from the measured branch and twig anchors. 建议
+                bool hub = broad && j == clumps.Count - 1;
+                bool twig = broad && j >= spec.clusters.Length && !hub;
+                bool leader = pine && j >= clumps.Count - 2;
+                float tier = pine ? Mathf.InverseLerp(lowY, highY, c.y) : 0;
                 if (pine)
                 {
-                    float up = Mathf.InverseLerp(lowY, highY, c.y), spread = Mathf.Lerp(1.55f, .55f, up);
+                    float spread = Mathf.Lerp(1.55f, .55f, tier);
                     c = new Vector3(c.x * spread, c.y, c.z * spread);
-                    radius *= Mathf.Lerp(1.15f, .75f, up);
+                    radius *= Mathf.Lerp(1.15f, .75f, tier);
                 }
-                // ~30 big cards on a clump of 0.17 (the round tree's), more on bigger clumps; each card about as wide as the clump
-                // itself, so the painted clumps overlap into one soft mass (first try with radius-sized cards read as loose blobs)
-                int n = twig ? 5 : Mathf.Clamp(Mathf.RoundToInt((pine ? PineCards : 30) * (radius / .17f) * (radius / .17f)), 14, 72);
+                // 12-12 (QS, review round 10): Fund the central fill by thinning overlapping shell cards. 建议
+                int density = pine ? PineCards : broad ? 20 : 30;
+                int n = hub ? 20 : twig ? 5 : Mathf.Clamp(Mathf.RoundToInt(density * (radius / .17f) * (radius / .17f)), 14, 72);
                 float pathSide = Vector3.Dot(new Vector3(c.x, 0, c.z).normalized, path);
                 var stem = c; int stemCards = 0;
-                if (broad && !twig)
+                // 12-12 (QS, review round 10): Only authored branch lobes have an entry in the original cluster list.
+                if (broad && !twig && !hub)
                 {
                     float opening = Mathf.SmoothStep(0, 1, Mathf.InverseLerp(.1f, .85f, pathSide));
                     n = Mathf.RoundToInt(n * (1 - .47f * opening));
@@ -251,7 +272,9 @@ namespace Lingmu.World
                 // a solid lobe inside each clump, behind the cards. It goes through the same card shader with no corner offset
                 // (each vertex stays where it is) and a uv in the opaque middle of an atlas cell, so it takes the crown's light,
                 // shade and wind; colour b marks it for the sightline cut (Shaders/LingmuLeaves CardCut).
-                if ((broad || spec.key == "bush") && !twig) Lobe(c, radius * (broad ? .56f : .60f));   // 建议: first try .64 peeked out as smooth patches; bush .52 → .60 (12-07 night: the lawn showed through)
+                // 12-12 (QS, review round 10): Let the painted rim sit on a continuous body, including the side facing the path. 建议
+                if (hub) Lobe(c, radius * .65f, 4, 7);
+                else if ((broad || spec.key == "bush") && !twig) Lobe(c, radius * (broad ? .64f : .60f));
                 for (int i = 0; i < n; i++)
                 {
                     // a direction biased up and away from the crown's centre (where the light and the eye are); a pine instead
@@ -264,11 +287,23 @@ namespace Lingmu.World
                         d = new Vector3(Mathf.Cos(a), -.45f + .65f * R(), Mathf.Sin(a)).normalized;
                     }
                     var outward = (c - crownCentre).sqrMagnitude > 1e-4f ? (c - crownCentre).normalized : Vector3.up;
-                    if (!pine && Vector3.Dot(d, Vector3.up) < -.35f && R() < .6f) d = Vector3.Reflect(d, Vector3.up);
+                    // 12-12 (QS, review round 10): Let more painted sprays wrap underneath the round mass. 建议
+                    if (!pine && Vector3.Dot(d, Vector3.up) < -.35f && R() < (broad ? .37f : .6f)) d = Vector3.Reflect(d, Vector3.up);
                     if (!pine && Vector3.Dot(d, outward) < 0 && R() < .5f) d = Vector3.Reflect(d, outward);
                     bool inner = R() < (pine ? .3f : .18f);
-                    // 12-05 (WP-2D): tuck wide cards into the crown so they don't look detached up close.
-                    var p = c + d * radius * (inner ? .3f + .3f * R() : pine ? .78f + .25f * R() : .55f + .25f * R());
+                    // 12-12 (QS, review round 10): Keep most of the shell together and reserve a few smaller sprays for the edge. 建议
+                    bool accent = broad && !twig && !inner && i >= stemCards && (i - stemCards) % 7 == 0;
+                    float jitter = R();
+                    float shell = pine ? .78f + .25f * jitter : broad ? .54f + .19f * jitter : .55f + .25f * jitter;
+                    var p = c + d * radius * (inner ? .3f + .3f * jitter : accent ? .78f : shell);
+                    // 12-12 (QS, review round 10): Taper the pine leader toward its tip and pull loose upper tiers into the spine. 建议
+                    if (leader)
+                    {
+                        float t = (i + .5f) / n;
+                        p = c + d * (radius * (.25f + .52f * (1 - t)));
+                        p.y = c.y + radius * (1.54f * t - 1.265f);
+                    }
+                    else if (tier > .55f) { p.x *= .82f; p.z *= .82f; }
                     float alongStem = i < stemCards ? i / (float)stemCards : 0;
                     if (i < stemCards) p = Vector3.Lerp(stem, c, alongStem) + d * (.14f * radius * alongStem);
                     else if (twig) p = c + d * (i == 0 ? 0 : .42f * radius);
@@ -278,25 +313,31 @@ namespace Lingmu.World
                         float distance = offset.magnitude, limit = .92f * crownR;
                         if (distance > limit) p = crownCentre + offset * (limit / distance);
                     }
-                    // the crown's normal: the clump's own, leaned towards the whole crown's (one soft mass). 12-07 night (GPT
-                    // round 4 "pale scalloped clumps stack like paper; give each crown one broad top-to-underside shade ramp",
-                    // Antigravity "spherical normals"): round crowns and bushes lean .80 to the crown, pines keep their tiers 建议
-                    var n0 = Vector3.Lerp(d, (p - crownCentre).normalized, pine ? .55f : CrownLean).normalized;
+                    // 12-12 (QS, review round 10): Store an unnormalised lobe offset in NORMAL. The shader adds the corner before shading.
+                    var n0 = broad ? p - c : Vector3.Lerp(d, (p - crownCentre).normalized, pine ? .55f : CrownLean).normalized;
                     // 12-12 (QR, review round 9): Use the final card centre to restrict the extra fill to the inner crown. 建议
                     float radial = Mathf.Clamp01((p - crownCentre).magnitude / Mathf.Max(.01f, crownR));
                     bool interior = broad && radial < .60f;
-                    float open = radial * (inner ? .4f : 1);
-                    if (broad) open *= (inner ? .66f : 1) * (1 - .19f * Mathf.Max(0, -pathSide));
+                    // 12-12 (QS, review round 10): Bushes retain openness. Broadleaf anchors carry the depth of their painted cap. 建议
+                    float cover = i == 0 && (twig || stemCards > 0) ? (twig ? TwigCover : BranchCover) * spec.height * 1.04f : 0;
                     float size = radius * (spec.key == "bush" ? 1.5f : pine ? 1.7f : 2.1f) * (.8f + .45f * R());
-                    if (i < stemCards) size *= Mathf.Lerp(.52f, .98f, alongStem);
-                    else if (twig) size *= 1.16f;
-                    // 12-12 (QR, review round 9): Overlap the inner discs without changing the painted outline or random sequence. 建议
-                    if (interior) size *= 1.15f;
+                    // 12-12 (QS, review round 10): Cover the solid twig ends and the sparse top tiers, keeping the central fill compact. 建议
+                    if (i < stemCards) size *= Mathf.Lerp(.86f, .98f, alongStem);
+                    else if (twig) size *= 2.05f;
+                    if (leader) size *= 1.95f;
+                    else if (tier > .65f) size *= 1.45f;
+                    else if (hub) size *= .76f;
+                    else if (accent) size *= .78f;
+                    else if (interior) size *= 1.05f;
                     int cell = rnd.Next(4);
-                    if (broad && i == 0 && cell == 1) cell = 2;  // atlas cell 1 has a hole exactly over the twig end
+                    // 12-12 (QS, review round 10): The round opaque atlas cell covers the tip core even when viewed from below. 建议
+                    if (cover > 0) { cell = 2; size = Mathf.Max(size, cover * 8.6f); }
                     var o = new Vector2(cell % 2, cell / 2) * .5f;
-                    // pine needle sprays hang from a stem at the top: keep them upright; leaf clumps can turn any way
-                    float roll = spec.key == "pine" ? (R() - .5f) * .5f : R() * Mathf.PI * 2; float cs = Mathf.Cos(roll), sn = Mathf.Sin(roll);
+                    // 12-12 (QS, review round 10): Keep the painted light at the top instead of turning fans upside down. 建议
+                    float roll = pine || broad ? (R() - .5f) * (pine ? .5f : 1.15f) : R() * Mathf.PI * 2;
+                    float cs = Mathf.Cos(roll), sn = Mathf.Sin(roll);
+                    // 12-12 (QS, review round 10): The red channel stores the cover offset only on broadleaf cards.
+                    float open = broad ? cover : radial * (inner ? .4f : 1);
                     int b0 = pos.Count;
                     for (int q = 0; q < 4; q++)
                     {
@@ -310,11 +351,19 @@ namespace Lingmu.World
                     tri.Add(b0); tri.Add(b0 + 2); tri.Add(b0 + 1); tri.Add(b0); tri.Add(b0 + 3); tri.Add(b0 + 2);
                 }
             }
-            // 12-12 (QR, review round 9): A flat card through a tip can expose the wood from either side. Bury the measured ends inside small solid leaf cores. 建议
+            // 12-12 (QS, review round 10): Back the pine's needle skirts with a narrow spine so the trunk does not pierce the tiers. 建议
+            if (pine)
+            {
+                Lobe(Vector3.up * (.425f * spec.height), .195f * spec.height, 3, 6);
+                Lobe(Vector3.up * (.59f * spec.height), .17f * spec.height, 3, 6);
+                Lobe(Vector3.up * (.735f * spec.height), .110f * spec.height, 3, 6);
+                Lobe(Vector3.up * (.842f * spec.height), .053f * spec.height, 3, 6);
+            }
+            // 12-12 (QS, review round 10): Keep the original branch and twig seals behind the painted caps. 建议
             if (broad)
             {
-                foreach (var tip in branchTips) Lobe(tip * spec.height, .045f * spec.height, 3, 5);
-                foreach (var tip in twigTips) Lobe(tip * spec.height, .036f * spec.height, 3, 5);
+                foreach (var tip in branchTips) Lobe(tip * spec.height, BranchCover * spec.height, 3, 5);
+                foreach (var tip in twigTips) Lobe(tip * spec.height, TwigCover * spec.height, 3, 5);
             }
             void Lobe(Vector3 centre, float r, int rings = 5, int segs = 9)
             {
@@ -326,7 +375,8 @@ namespace Lingmu.World
                         var d = new Vector3(Mathf.Sin(lat) * Mathf.Cos(lon), Mathf.Cos(lat), Mathf.Sin(lat) * Mathf.Sin(lon));
                         var p = centre + Vector3.Scale(d, new Vector3(r, r * .86f, r)) - Vector3.up * (.12f * r);
                         pos.Add(p);
-                        nrm.Add(Vector3.Lerp(d, (p - crownCentre).normalized, CrownLean).normalized);
+                        // 12-12 (QS, review round 10): The solid fill uses the same lobe coordinates as its outer cards.
+                        nrm.Add(broad ? p - centre : Vector3.Lerp(d, (p - crownCentre).normalized, CrownLean).normalized);
                         uv.Add(new Vector2(.25f, .25f)); corner.Add(Vector2.zero);
                         float open = .45f * Mathf.Clamp01((p - crownCentre).magnitude / Mathf.Max(.01f, crownR));
                         col.Add(new Color(open, (x * 7 + y * 3) % 10 / 10f, 1, 1));   // no draw from rnd: the cards keep their places

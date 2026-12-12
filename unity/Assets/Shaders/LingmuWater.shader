@@ -1,15 +1,5 @@
-// Shallow pond water (IslandTerrain builds the surface from the pond tiles; vertex colour red = depth, 0 at the shore
-// … 1 in the middle). Bright stylised look like the reference worlds:
-//  - clear turquoise at the edge, deeper blue in the middle; see-through near the shore so the painted sand shows
-//  - two ripple normal maps drifting in different directions, plus little rings that appear here and there and spread
-//    out (like a fish or a falling leaf), so the surface is never still
-//  - the sky reflected at a glancing angle (fresnel), a sharp sun glint and sparkles on the ripples
-//  - a soft foam line that laps at the shore
-// Receives the sun's shadows (trees), fog. One pass, cheap enough for phones.
-// 12-06 (质感大修 2, owner: "水的特效依旧还是可以真实一点，现在的感觉就是一滩"): the ponds now sit in a hollow
-// (IslandTerrain.PondBank) and meet the bank along a real shoreline at depth ~.28. The water is clearer and greener in
-// the shallows (the bed shows through), deep blue-green in the middle, mirrors the sky in the reflected direction
-// (Schlick fresnel, ambient probe), mirrors the grassy rim in a band along the shore, and laps a foam line at the shore.
+// 12-12 (QS, review round 10): The bank and stone bowl already supply depth in vertex red. Keep colour, foam,
+// sun flecks and drop contacts in their shared forward pass without sampling the camera.
 Shader "Lingmu/Water"
 {
     Properties
@@ -25,6 +15,8 @@ Shader "Lingmu/Water"
         _RippleSpeed ("Ripple drift", Float) = 0.05
         _RippleStrength ("Ripple strength", Range(0, 1.5)) = 0.5
         _Rings ("Ring ripples", Range(0, 1)) = 1
+        // 12-12 (QS, review round 10): Pond-only contact in world XZ, normalised age and starting radius. 建议
+        [HideInInspector] _Contact ("Water contact", Vector) = (0, 0, 0, 0)
         _Gloss ("Sun glint sharpness", Float) = 220
         _Glint ("Sun glint strength", Float) = 2.2
     }
@@ -43,15 +35,21 @@ Shader "Lingmu/Water"
             #pragma vertex vert
             #pragma fragment frag
             #pragma multi_compile _ _MAIN_LIGHT_SHADOWS _MAIN_LIGHT_SHADOWS_CASCADE _MAIN_LIGHT_SHADOWS_SCREEN
-            #pragma multi_compile_fragment _ _SHADOWS_SOFT
+            // 12-12 (QS, review round 10): One shadow comparison leaves room for the cookie and two normals.
+            // Transparent water needs the light-space shadow, even with a screen-shadow renderer. 建议
+            #pragma target 3.0
+            #define _SURFACE_TYPE_TRANSPARENT 1
             #pragma multi_compile_fog
             #pragma multi_compile_fragment _ _LIGHT_COOKIES   // drifting cloud shadows (World/CloudShadows.cs)
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
 
             TEXTURE2D(_NormalMap); SAMPLER(sampler_NormalMap);
+            // 12-12 (QS, review round 10): Use the existing weather global and the pond's private material.
+            // 12-12 (QS, review round 10): Ease the pond's daylight fill out with the existing dusk transition.
+            float _LingmuWetness, _LingmuLamplight;
             CBUFFER_START(UnityPerMaterial)
-                float4 _NormalMap_ST;
+                float4 _NormalMap_ST, _Contact;
                 half4 _Shallow, _Deep, _Sky, _Foam, _Bank;
                 float _RippleScale, _RippleSpeed;
                 half _RippleStrength, _Rings, _Gloss, _Glint;
@@ -62,7 +60,8 @@ Shader "Lingmu/Water"
             {
                 float4 positionCS : SV_POSITION;
                 float3 positionWS : TEXCOORD0;
-                half depth : TEXCOORD1;
+                // 12-12 (QS, review round 10): Carry bank coverage, pond span and pad distance without a new sampler.
+                half3 water : TEXCOORD1;
                 half fog : TEXCOORD2;
             };
 
@@ -74,98 +73,144 @@ Shader "Lingmu/Water"
                 float t = _Time.y;
                 o.positionWS.y += (sin(o.positionWS.x * 1.7 + t * 1.3) + sin(o.positionWS.z * 2.3 - t * 1.1)) * 0.004 * saturate(v.color.r * 2 - 0.6);
                 o.positionCS = TransformWorldToHClip(o.positionWS);
-                o.depth = v.color.r;
+                // 12-12 (QS, review round 10): Only expedition water has the two additional painted channels.
+                o.water = v.color.rgb;
                 o.fog = ComputeFogFactor(o.positionCS.z);
                 return o;
             }
 
-            float hash21(float2 p) { p = frac(p * float2(123.34, 456.21)); p += dot(p, p + 45.32); return frac(p.x * p.y); }
-
-            // spreading rings: one per 2 m cell, each at its own spot and time; returns the slope (xz) they add
-            float2 rings(float2 p, float t)
+            // 12-12 (QS, review round 10): Anchor each drop for its lifetime. Even at full spread the ring fits inside
+            // its cell, so there are no cut arcs and no need to visit the eight neighbouring cells. 建议
+            float hash21(float2 p)
             {
-                float2 slope = 0;
-                float2 cell = floor(p / 2);
-                for (int j = -1; j <= 1; j++)
-                for (int i = -1; i <= 1; i++)
-                {
-                    float2 c = cell + float2(i, j);
-                    float r1 = hash21(c), r2 = hash21(c + 17.3), r3 = hash21(c + 41.7);
-                    float period = 3.5 + r3 * 3;
-                    float age = frac(t / period + r1) * period;      // seconds since this cell's ring started
-                    float2 centre = (c + 0.2 + 0.6 * float2(r1, r2)) * 2;
-                    float2 d = p - centre; float dist = length(d);
-                    float radius = age * 0.55;
-                    float x = dist - radius;
-                    float wave = sin(x * 26) * exp(-x * x * 90) * saturate(1 - age / 2.6) * saturate(age * 4);
-                    slope += d / max(dist, 1e-3) * wave;
-                }
-                return slope;
+                float3 q = frac(p.xyx * float3(0.1031, 0.1030, 0.0973));
+                q += dot(q, q.yzx + 33.33);
+                return frac((q.x + q.y) * q.z);
             }
 
-            // dancing sunlit waterbed caustics: two counter-drifting Voronoi-like wave lattices
-            half caustics(float2 p, float t)
+            // 12-12 (QS, review round 10): Vary the drop centre and skip some beats to hide the rain grid. 建议
+            float rainRing(float2 p, float t, float width)
             {
-                float2 a = p * 2.1 + float2(t * 0.18, -t * 0.14);
-                float2 b = p * 2.5 + float2(-t * 0.15, t * 0.21);
-                float w1 = abs(sin(a.x + sin(a.y * 1.4)) + cos(a.y + cos(a.x * 1.3)));
-                float w2 = abs(sin(b.x * 1.1 - cos(b.y * 1.3)) + cos(b.y * 1.2 + sin(b.x * 1.2)));
-                float net = saturate(1.0 - min(w1, w2) * 1.45);
-                return pow(net, 2.4);
+                float2 grid = float2(p.x * 0.96 - p.y * 0.28, p.x * 0.28 + p.y * 0.96);
+                float2 cell = floor(grid);
+                float cycle = t * 1.23 + hash21(cell);
+                float age = frac(cycle);
+                float2 seed = cell + floor(cycle) * float2(1.37, 3.21);
+                float2 offset = float2(hash21(seed + 7.1), hash21(seed + 23.5)) - 0.5;
+                float dist = length(frac(grid) - 0.5 - offset * 0.48);
+                float edge = abs(dist - (0.022 + 0.16 * age));
+                float fade = saturate(age * 10.0) * (1.0 - age) * smoothstep(0.32, 0.52, hash21(seed + 5.7));
+                return (1.0 - smoothstep(0.0, width, edge)) * fade;
             }
 
             half4 frag(Varyings i) : SV_Target
             {
                 float t = _Time.y;
                 float2 p = i.positionWS.xz;
-                half d = saturate(i.depth);
-                // ripples: two drifting normal maps (whiteout blend) and the rings
-                float2 uv1 = p * _RippleScale + float2(t * _RippleSpeed, t * _RippleSpeed * 0.6);
-                float2 uv2 = p * _RippleScale * 1.9 + float2(-t * _RippleSpeed * 0.8, t * _RippleSpeed * 1.1);
-                half3 n1 = UnpackNormal(SAMPLE_TEXTURE2D(_NormalMap, sampler_NormalMap, uv1));
-                half3 n2 = UnpackNormal(SAMPLE_TEXTURE2D(_NormalMap, sampler_NormalMap, uv2));
-                // 12-06 (GPT review "dense silver ripples make the surface look foil-lined"): calmer toward the shallows
-                half calm = lerp(0.4h, 1.0h, smoothstep(0.28, 0.62, d));
-                half2 slope = ((n1.xy + n2.xy) * _RippleStrength * 0.5 + rings(p, t) * 0.35 * _Rings) * calm;
-                half3 n = normalize(half3(slope.x, 1, slope.y));         // tangent space → world (the pond is flat, facing up)
+                // 12-12 (QS, review round 10): The unmodified fountain disc has zero green at every vertex. 建议
+                half d = saturate(i.water.r);
+                half pond = step(0.002h, i.water.g);
+                half daylight = pond * (1.0h - saturate(_LingmuLamplight));
+                // 12-12 (QS, review round 10): Turn the finer map and its tangent frame together. Wrap just the
+                // scroll offsets so texture derivatives stay continuous on long visits. 建议
+                float drift = t * _RippleSpeed;
+                float2 uv = p * _RippleScale;
+                float2 fine = float2(uv.x * 0.8 - uv.y * 0.6, uv.x * 0.6 + uv.y * 0.8) * 1.73;
+                half2 a = UnpackNormal(SAMPLE_TEXTURE2D(_NormalMap, sampler_NormalMap, uv + frac(drift * float2(0.72, 0.32)))).xy;
+                half2 b = UnpackNormal(SAMPLE_TEXTURE2D(_NormalMap, sampler_NormalMap, fine + frac(drift * float2(-0.48, 0.87)))).xy;
+                b = half2(b.x * 0.8h + b.y * 0.6h, b.y * 0.8h - b.x * 0.6h);
+                half2 ripple = a * 0.66h + b * 0.34h;
+                half2 slope = ripple * _RippleStrength * lerp(0.42h, 1.0h, smoothstep(0.28h, 0.62h, d));
+                half3 n = normalize(half3(slope.x, 1, slope.y));
 
-                float4 shadowCoord = TransformWorldToShadowCoord(i.positionWS);
-                Light sun = GetMainLight(shadowCoord, i.positionWS, half4(1, 1, 1, 1));
-                half shadow = lerp(0.55, 1, sun.shadowAttenuation);
-                half3 V = normalize(GetWorldSpaceViewDir(i.positionWS));
-                half3 H = normalize(sun.direction + V);
-
-                // body colour: clear green-teal in the shallows, deep blue-green in the middle; the sunlit caustics dance on the
-                // shallow bed only
-                half3 body = lerp(_Shallow.rgb, _Deep.rgb, smoothstep(0.34, 0.9, d));
+                // 12-12 (QS, review round 10): Keep the bed visible at the edge, soften the bank reflection and cap
+                // grazing sky fill so the deep teal survives the low phone camera. 建议
+                Light sun = GetMainLight(TransformWorldToShadowCoord(i.positionWS), i.positionWS, half4(1, 1, 1, 1));
+                half shadow = lerp(0.55h, 1.0h, sun.shadowAttenuation);
+                half3 V = SafeNormalize(GetWorldSpaceViewDir(i.positionWS));
                 half3 ambient = SampleSH(half3(0, 1, 0));
-                body *= (saturate(dot(n, sun.direction)) * 0.35 + 0.65) * sun.color * shadow + ambient * 0.35;
-                half caus = caustics(p + slope * 0.28, t) * smoothstep(0.27, 0.33, d) * (1 - smoothstep(0.5, 0.75, d));
-                body += sun.color * caus * 0.30 * sun.shadowAttenuation;
-                // the sky, as the ambient probe holds it, in the reflected direction; Schlick fresnel
-                half3 R = reflect(-V, n);
-                half3 skyRefl = lerp(_Sky.rgb, SampleSH(R) * 1.15, 0.55) * (sun.color * 0.35 + 0.75);
-                half fres = 0.04 + 0.96 * pow(1 - saturate(dot(n, V)), 5);
-                half3 col = lerp(body, skyRefl, saturate(fres * 1.25 + 0.06));
-                // the grassy rim mirrored in a band along the shore: frames the pond the way a painter would
-                half bank = (1 - smoothstep(0.30, 0.50, d + (n1.x - n2.y) * 0.03)) * (0.55 + 0.45 * fres);
-                col = lerp(col, _Bank.rgb * (sun.color * 0.45 * shadow + ambient * 0.55), bank * 0.42);
-                // sun glint and sparkles where the ripples catch the sun
-                half spec = pow(saturate(dot(n, H)), _Gloss) * _Glint;
-                half sparkle = step(0.985, saturate(dot(n, H))) * step(0.74, hash21(floor(p * 40) + floor(t * 6))) * smoothstep(0.32, 0.6, d);
-                col += sun.color * (spec + sparkle * 0.8) * sun.shadowAttenuation;
-                // foam at the shoreline (where the bank meets the water, ~.28) and a second, fainter line that laps in and out
-                half lap = sin(t * 1.3 + p.x * 0.9 + p.y * 0.7) * 0.025;
-                half broken = saturate(0.55 + (n1.y - n2.x) * 2.5);
-                // 12-07 night (GPT review 7: "a thin white line ... the pond looks like a lined basin"): the shore line comes and
-                // goes along the bank in stretches of a few metres (fixed in the world, so it does not crawl), and is fainter 建议
-                half gaps = smoothstep(-0.15, 0.45, sin(p.x * 0.83 + 1.3 * sin(p.y * 0.61)) * cos(p.y * 0.57 - 0.8));
-                half shore = smoothstep(0.035, 0.0, abs(d - 0.285 + (n1.x + n2.y) * 0.02)) * lerp(0.12, 0.62, gaps);
-                half wave = smoothstep(0.022, 0.0, abs(d - 0.34 - lap + (n1.x + n2.y) * 0.04)) * broken * 0.38;
-                half foam = saturate(shore + wave);
-                col = lerp(col, _Foam.rgb * (sun.color * shadow * 0.8 + ambient * 0.4), foam);
-                // see-through in the shallows (the bed shows), nearly solid in the middle
-                half alpha = lerp(0.42, 0.93, smoothstep(0.27, 0.72, d)) + foam * 0.5 + spec * 0.2 + fres * 0.2;
+                half3 light = sun.color * shadow * (0.44h + 0.12h * saturate(dot(n, sun.direction))) + ambient * 0.48h;
+                half depth = smoothstep(0.30h, 0.89h, d);
+                // 12-12 (QS, review round 10): Neutral fill keeps the dark water soft without bleaching the shallow shelf. 建议
+                half3 shallow = lerp(_Shallow.rgb, _Sky.rgb, 0.20h) + half3(0.075h, 0.12h, 0.115h);
+                half3 deep = lerp(_Deep.rgb, _Shallow.rgb, 0.14h) + 0.024h;
+                half3 col = lerp(shallow, deep, depth * depth) * light;
+                half bank = 1.0h - smoothstep(0.30h, 0.47h, d + ripple.y * 0.045h);
+                col = lerp(col, _Bank.rgb * light, bank * 0.22h);
+                // 12-12 (QS, review round 10): Place the half-tone about two-fifths inland. Give cloud-shaded
+                // water a pale turquoise sky fill so the centre stays clear in daylight. 建议
+                if (pond > 0.0h)
+                {
+                    half inland = smoothstep(0.14h, 0.70h, i.water.g);
+                    half3 centre = lerp(deep, shallow, 0.58h) + half3(0.064h, 0.067h, 0.032h);
+                    half3 shelf = shallow + half3(0.156h, 0.13h, 0.106h);
+                    half3 fill = lerp(light, half3(0.96h, 0.99h, 1.0h), 0.62h * daylight);
+                    col = lerp(shelf, centre, inland) * fill;
+                }
+                half grazing = 1.0h - saturate(dot(n, V));
+                half3 sky = lerp(_Sky.rgb, ambient, 0.45h) * (sun.color * 0.32h + ambient * 0.66h);
+                col = lerp(col, sky, 0.055h + 0.185h * grazing * grazing);
+
+                // 12-12 (QS, review round 10): Sunward crests carry short warm highlights. Crossfade instead of
+                // adding HDR specular and re-rolling screen-sized sparkles several times a second. 建议
+                half wet = saturate(_LingmuWetness);
+                half grey = dot(col, half3(0.30h, 0.59h, 0.11h));
+                col = lerp(col, grey.xxx, 0.11h * wet);
+                half3 foamTint = _Foam.rgb * saturate(light * half3(1.0h, 0.99h, 0.94h));
+                // 12-12 (QS, review round 10): Give foam and glints a common cream tint in daylight. 建议
+                foamTint = lerp(foamTint, half3(1.0h, 0.95h, 0.84h), 0.82h * daylight);
+                half3 H = SafeNormalize(sun.direction + V);
+                half path = smoothstep(0.55h, 0.98h, saturate(dot(n, H)));
+                half crest = dot(ripple, sun.direction.xz);
+                half cut = clamp(_Gloss * 0.00074h, 0.10h, 0.26h);
+                half glint = smoothstep(cut, cut + 0.066h, crest) * saturate(_Glint * 0.33h);
+                glint *= (0.22h + 0.78h * path) * shadow * sun.shadowAttenuation * saturate(sun.color.g) * (1.0h - wet);
+                half brush = smoothstep(0.13h, 0.23h, ripple.y) * 0.045h;
+                // 12-12 (QS, review round 10): Retain both scrolling layers but quiet the sun flecks on the pond. 建议
+                col = lerp(col, foamTint, (brush + glint) * (1.0h - 0.35h * pond) * smoothstep(0.32h, 0.55h, d));
+
+                // 12-12 (QS, review round 10): The bank crosses at depth .28. Leave a little room on the water
+                // side for a broken soft-edged band and a fainter travelling lip, even when foreshortened. 建议
+                float phase = p.x * 1.12 + p.y * 0.73;
+                half gaps = smoothstep(-0.48h, 0.52h, sin(phase + 1.7 * sin(p.y * 1.4)) + ripple.x * 0.8h);
+                half lap = sin(phase + t * 1.24) * 0.014h;
+                half edge = d - 0.32h - lap + ripple.x * 0.039h;
+                half aa = clamp(fwidth(d) * 0.55h, 0.004h, 0.035h);
+                half shore = 1.0h - smoothstep(0.006h, 0.027h + aa, abs(edge));
+                half lip = 1.0h - smoothstep(0.0h, 0.022h + aa, abs(edge - 0.065h - lap + ripple.y * 0.07h));
+                half foam = shore * lerp(0.06h, 0.60h, gaps) + lip * gaps * saturate(0.13h + b.x * 0.65h);
+                // 12-12 (QS, review round 10): Keep a soft cream core on the water side even in the gaps.
+                // The leaf texture reaches half a pad width. Put a breathing ring just beyond it. 建议
+                if (pond > 0.0h)
+                {
+                    half rim = 1.0h - smoothstep(0.012h, 0.045h + aa, abs(edge - 0.012h));
+                    foam = rim * lerp(0.25h, 0.74h, gaps) + lip * gaps * 0.14h;
+                    // 12-12 (QS, review round 10): Remove the interpolation error of squared distance on
+                    // IslandTerrain's quarter-metre grid so the small rings stay round between vertices. 建议
+                    half2 cell = frac(p * 4.0);
+                    half padEdge = i.water.b - 0.4h - dot(cell, 1.0h - cell) * 0.0625h;
+                    half pad = 1.0h - smoothstep(0.004h, 0.046h, abs(padEdge - lap * 0.8h));
+                    foam = max(foam, pad * (0.29h + ripple.y * 0.24h) * smoothstep(0.32h, 0.44h, d));
+                }
+
+                // 12-12 (QS, review round 10): Widen distant rings by a pixel. Use world distances, not UVs, so
+                // rain and contact circles stay planted as the camera turns. 建议
+                float width = clamp(max(length(ddx(p)), length(ddy(p))) * 1.15, 0.018, 0.055);
+                half rings = 0;
+                if (wet > 0.0h) rings = rainRing(p, t, width) * wet * 0.58h;
+                if (_Contact.w > 0.0)
+                {
+                    // 12-12 (QS, review round 10): Let a smaller wake trail behind the first impact. 建议
+                    float age = _Contact.z;
+                    float delta = length(p - _Contact.xy) - _Contact.w - age * 0.40;
+                    float pulse = 1.0 - smoothstep(0.0, width * 1.4, abs(delta));
+                    float echo = 1.0 - smoothstep(0.0, width, abs(delta + 0.105));
+                    rings += (pulse + echo * 0.42 * smoothstep(0.28, 0.44, age)) * saturate(age * 12.0) * (1.0 - age) * 0.56;
+                }
+                foam = saturate(foam + rings * _Rings * smoothstep(0.29h, 0.39h, d));
+                col = lerp(col, foamTint, foam);
+                // 12-12 (QS, review round 10): Let less dark silt show through the turquoise shelf. 建议
+                half alpha = lerp(0.50h + 0.18h * pond, 0.94h, smoothstep(0.28h, 0.73h, d)) + foam * 0.45h;
                 col = MixFog(col, i.fog);
                 return half4(col, saturate(alpha));
             }

@@ -39,7 +39,8 @@ Shader "Lingmu/Toon"
         _OutlineFogKeep ("Unfogged outline retained", Range(0, 1)) = 0
         // 12-12 (QR, review round 9): Only tagged pet atlases have pile, iris, ear thickness and a local value correction. 建议
         _Plush ("Pet paint", Range(0, 1)) = 0
-        _FurMask ("Pet mask (pile, iris, ear or lid, value)", 2D) = "black" {}
+        // 12-12 (QS, review round 10): Pack hardware opposite the ear and lid signal to keep the same texture budget.
+        _FurMask ("Pet mask (pile, iris, metal / ear or lid, value)", 2D) = "black" {}
         _PetClosed ("Closed eye reference", 2D) = "black" {}
     }
     SubShader
@@ -90,6 +91,15 @@ Shader "Lingmu/Toon"
                 half k = 1.0h - smoothstep(0.04, 1.0, r2);
                 return half3(_LingmuShopTint.rgb) * (k * k * _LingmuLamplight);
             }
+            // 12-12 (QS, review round 10): Amber bounce fades to zero with zero slope at the hearth radius, on the same lamp clock. 建议
+            float4 _LingmuFireLight;
+            half3 LingmuFireWash(float3 ws)
+            {
+                if (_LingmuFireLight.w <= 0.0 || _LingmuLamplight <= 0.0h) return half3(0, 0, 0);
+                float3 d = ws - _LingmuFireLight.xyz;
+                half k = saturate(1.0 - dot(d, d) * _LingmuFireLight.w);
+                return half3(0.50h, 0.235h, 0.085h) * (k * k * _LingmuLamplight);
+            }
 
             // tangentOS: the "volume normal" of the soft overall shape (Editor/LingmuModelImport.VolumeNormals), skinned with the bones
             struct Attributes { float4 positionOS : POSITION; float3 normalOS : NORMAL; float4 tangentOS : TANGENT; float2 uv : TEXCOORD0; };
@@ -119,7 +129,8 @@ Shader "Lingmu/Toon"
                 half bias = -0.35h * _Plush;
                 half4 paint = SAMPLE_TEXTURE2D_BIAS(_BaseMap, sampler_BaseMap, i.uv, bias);
                 half4 base = paint * _BaseColor;
-                half ear = 0.0h, glint = 0.0h;
+                // 12-12 (QS, review round 10): Keep the original brush and rim on materials without a pet atlas. 建议
+                half ear = 0.0h, glint = 0.0h, coat = 1.0h, metalMask = 0.0h;
                 UNITY_BRANCH if (_Plush > 0.0h)
                 {
                     half4 mask = SAMPLE_TEXTURE2D(_FurMask, sampler_FurMask, i.uv);
@@ -131,10 +142,13 @@ Shader "Lingmu/Toon"
                     glint = openEye * smoothstep(0.40h, 0.91h, mask.g);
                     // 12-12 (QR, review round 9): Flatten baked patch shadows, keeping a deeper iris around the existing painted reflection. 建议
                     base.rgb *= (0.60h + 0.80h * mask.a) * (1.0h - 0.11h * (iris - glint));
-                    // 12-12 (QR, review round 9): At the eyes the blue channel stitches gaps in the closed line across steep UV seams. Elsewhere it marks ears. 建议
+                    // 12-12 (QS, review round 10): Blue is neutral at 85/255, lower for metal and higher for ear or lid. Leave room for ASTC error. 建议
+                    coat = smoothstep(0.05h, 0.55h, mask.r);
+                    metalMask = 1.0h - smoothstep(0.04h, 0.30h, mask.b);
+                    half earOrLid = saturate(1.5h * mask.b - 0.5h);
                     half socket = smoothstep(0.04h, 0.19h, mask.g);
-                    ear = mask.b * (1.0h - socket);
-                    half stitch = smoothstep(0.04h, 0.74h, mask.b) * socket * (1.0h - openEye);
+                    ear = earOrLid * (1.0h - socket);
+                    half stitch = smoothstep(0.04h, 0.74h, earOrLid) * socket * (1.0h - openEye);
                     base.rgb = lerp(base.rgb, half3(0.042h, 0.012h, 0.007h) * _BaseColor.rgb, stitch);
                 }
                 half3 n = normalize(i.normalWS);
@@ -147,7 +161,8 @@ Shader "Lingmu/Toon"
                 // 12-05: clamped. The mip-biased tap reaches across UV seams into the next island of the atlas (Tripo packs
                 // them edge to edge), and the jump there drew thin dark hairlines along seams, e.g. a ring round a closed
                 // eye. Painted strokes stay inside the clamp (建议 0.08: about 90% of strokes measured on the pets).
-                half stroke = clamp(dot(base.rgb - near, half3(0.3, 0.59, 0.11)), -0.08, 0.08);
+                // 12-12 (QS, review round 10): Only pile breaks up the terminator. Keep seams and fittings matte. 建议
+                half stroke = clamp(dot(base.rgb - near, half3(0.3, 0.59, 0.11)), -0.08, 0.08) * coat;
                 Light sun = GetMainLight(TransformWorldToShadowCoord(i.positionWS), i.positionWS, half4(1, 1, 1, 1));
                 half ndl = dot(nl, sun.direction) * 0.5 + 0.5 + stroke * _Brush;
                 half shade = smoothstep(_Step - _Soft, _Step + _Soft, ndl);
@@ -177,16 +192,20 @@ Shader "Lingmu/Toon"
                 // read as a glossy, oily sheen (owner 11-28)
                 half fres = pow(saturate(1 - dot(nl, v)), 2.2);
                 half rimGate = lerp(1 - lit, 1.0, _AlwaysRim);
-                half rim = fres * _Rim * rimGate * saturate(nl.y * 0.5 + 0.7);
+                // 12-12 (QS, review round 10): Reduce broad coat highlights by a fifth, including the guardian's per-renderer rim override. 建议
+                half sheen = coat * (1.0h - 0.20h * _Plush);
+                half rim = fres * _Rim * rimGate * saturate(nl.y * 0.5 + 0.7) * sheen;
                 half3 rimBase = lerp(base.rgb, max(base.rgb, half3(0.55, 0.64, 0.85)), _SkyRim);
-                col += rimBase * _RimColor.rgb * rim + _EmissiveRim.rgb * (fres * _AlwaysRim);
-                half sunEdge = pow(fres, 1.5) * saturate(dot(nl, sun.direction) * 1.4 - 0.1) * shadow * _LitRim;
+                // 12-12 (QS, review round 10): Gate the warm and sunlit edges together so hardware only has its small glint. 建议
+                col += rimBase * _RimColor.rgb * rim + _EmissiveRim.rgb * (fres * _AlwaysRim * sheen);
+                half sunEdge = pow(fres, 1.5) * saturate(dot(nl, sun.direction) * 1.4 - 0.1) * shadow * _LitRim * sheen;
                 col += base.rgb * sunCol * half3(1.0, 0.97, 0.90) * sunEdge;
                 // 12-12 (QR, review round 9): Warm only the sunward nap. Thin ears transmit light from behind, with a broader response at grazing angles. 建议
                 UNITY_BRANCH if (_Plush > 0.0h)
                 {
                     half side = dot(nl, sun.direction);
-                    half nap = fres * saturate(side * 1.45h) * 0.12h;
+                    // 12-12 (QS, review round 10): Match the root of the translucent pile. 建议
+                    half nap = fres * saturate(side * 1.45h) * 0.12h * sheen;
                     half through = ear * saturate(0.32h - side) * (0.38h + 0.62h * fres);
                     col += sunCol * shadow * (base.rgb * half3(1.0h, 0.80h, 0.63h) * nap
                                            + half3(0.18h, 0.063h, 0.034h) * through);
@@ -194,19 +213,27 @@ Shader "Lingmu/Toon"
                     half catchLight = saturate(dot(n, SafeNormalize(v + sun.direction)));
                     half gleam = glint * (0.22h + 0.55h * catchLight * catchLight * shadow);
                     col += saturate(half3(1.0h, 0.98h, 0.94h) - col) * gleam;
+                    // 12-12 (QS, review round 10): Reuse the eye half-vector on the actual bevels. A tight, shadowed spot leaves the rest matte. 建议
+                    half spot = metalMask * smoothstep(0.97h, 0.997h, catchLight) * shadow * saturate(sunCol.g) * 0.33h;
+                    col += saturate(half3(1.0h, 0.95h, 0.82h) - col) * spot;
                 }
 
                 #if defined(_ADDITIONAL_LIGHTS)
+                // 12-12 (QS, review round 10): Use the same soft coat normal for local lights to avoid relighting each tuft separately.
+                half3 fillNormal = lerp(n, nl, _Plush * coat);
                 uint count = GetAdditionalLightsCount();
                 for (uint li = 0; li < count; li++)
                 {
                     Light l = GetAdditionalLight(li, i.positionWS);
-                    col += base.rgb * l.color * l.distanceAttenuation * smoothstep(0.3, 0.75, dot(n, l.direction) * 0.5 + 0.5) * 0.55;
+                    // 12-12 (QS, review round 10): Retain the original falloff and the surface normal outside the pile. 建议
+                    col += base.rgb * l.color * l.distanceAttenuation * smoothstep(0.3, 0.75, dot(fillNormal, l.direction) * 0.5 + 0.5) * 0.55;
                 }
                 #endif
                 // 12-12 (QQ, GPT round 8 #1): Darken the finished lighting as matte paint (0.14 建议), then restore a share of that colour through fog.
                 // 12-12 (QR, review round 9): Warm the painted body and fur together before dorsal shading and fog.
                 col += base.rgb * LingmuShopWash(i.positionWS);
+                // 12-12 (QS, review round 10): Warm the coat and its painted base before fog.
+                col += base.rgb * LingmuFireWash(i.positionWS);
                 col *= 1.0h - 0.14h * i.fogDorsal.y * _Dorsal;
                 col = lerp(MixFog(col, i.fogDorsal.x), col, _FogKeep);
                 // 12-12 (QR, review round 9): Keep the ±8% cue through fog, warming only the front by 1–2% 建议

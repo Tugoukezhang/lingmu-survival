@@ -107,9 +107,9 @@ namespace Lingmu.UI
             goalCard.sizeDelta = new Vector2(Mathf.Clamp(line + 112, 262, 536), line > 424 ? 116 : 88);
         }
 
-        void UpdateGuide()
+        // 12-12 (QS, review round 10): Project only the quest marker in Update, after the orbit and control layout.
+        void UpdateGoalMarker()
         {
-            // 12-12 (QR, review round 9): Project world marks after the camera moves. Card fitting now runs in Update. 建议
             var cam = Camera.main;
             bool show = openPanel == null && session.Battle == null && goalAt.HasValue && cam && session.player;
             if (show)
@@ -120,6 +120,11 @@ namespace Lingmu.UI
                 if (show) PlaceMarker(cam, target + Vector3.up * 2.2f);
             }
             if (!show) { goalMarker.gameObject.SetActive(false); goalArrow.gameObject.SetActive(false); }
+        }
+
+        // 12-12 (QS, review round 10): Keep action-ring and seed picker timing unchanged.
+        void UpdateGuide()
+        {
             bool on = openPanel == null && spot != null && spot.pos != Vector3.zero && session.Battle == null;
             ring.gameObject.SetActive(on);
             if (on)
@@ -147,11 +152,46 @@ namespace Lingmu.UI
                 if (new UnityEngine.Rect(local.x - 34, local.y - 6, 68, 77).Overlaps(head))
                     local.y = Mathf.Min(size.y - inset, head.yMax + 12);
             }
+            // 12-12 (QS, review round 10): Give the moving thumb and the active button 20 physical pixels, including the knob and hint. 建议
+            float gap = 20f / Mathf.Max(.001f, canvas.scaleFactor);
+            var stick = ControlBounds(joyBase, joyKnob, gap);
+            var action = ControlBounds(actionBtn.transform as RectTransform, actionHint, gap);
+            // 12-12 (QS, review round 10): At dusk the two extra action keys hang below the strip's own bounds.
+            var shortcuts = ControlBounds(duskActions, null, gap);
+            if (inside)
+            {
+                var mark = BelowToasts(local, 34, 6, 71);
+                var box = new UnityEngine.Rect(mark.x - 34, mark.y - 6, 68, 77);
+                inside = !box.Overlaps(stick) && !box.Overlaps(action) && !box.Overlaps(shortcuts);
+                if (inside) goalMarker.anchoredPosition = mark;
+            }
             goalMarker.gameObject.SetActive(inside); goalArrow.gameObject.SetActive(!inside);
-            if (inside) { goalMarker.anchoredPosition = BelowToasts(local, 34, 6, 71); return; }
+            if (inside) return;
             var c = size * .5f; var d = local - c; if (d.sqrMagnitude < 1) d = Vector2.up;
-            float t = Mathf.Min((c.x - inset) / Mathf.Max(.0001f, Mathf.Abs(d.x)), (c.y - inset) / Mathf.Max(.0001f, Mathf.Abs(d.y)));
-            goalArrow.anchoredPosition = BelowToasts(c + d * t, 39, 39, 39);
+            // 12-12 (QS, review round 10): Slide on the hit edge, keeping the arrow aimed along the original bearing. 建议
+            float tx = (c.x - inset) / Mathf.Max(.0001f, Mathf.Abs(d.x)), ty = (c.y - inset) / Mathf.Max(.0001f, Mathf.Abs(d.y));
+            float radius = goalArrow.rect.width * .5f;
+            var at = c + d * Mathf.Min(tx, ty);
+            // 12-12 (QS, review round 10): Try both directions along the edge. A floating thumb may join either button group. 建议
+            void AvoidControls()
+            {
+                int axis = ty <= tx ? 0 : 1, cross = 1 - axis;
+                float lo = at[axis], hi = lo;
+                void Skip(UnityEngine.Rect rect)
+                {
+                    if (rect.width <= 0 || at[cross] + radius <= rect.min[cross] || at[cross] - radius >= rect.max[cross]) return;
+                    float a = rect.min[axis] - radius, b = rect.max[axis] + radius;
+                    if (lo > a && lo < b) lo = a;
+                    if (hi > a && hi < b) hi = b;
+                }
+                Skip(stick); Skip(action); Skip(shortcuts); Skip(stick);
+                at[axis] = lo < inset || (hi <= size[axis] - inset && hi - at[axis] < at[axis] - lo) ? hi : lo;
+            }
+            AvoidControls();
+            // 12-12 (QS, review round 10): A toast can push the arrow back over a thumb dragged high on the screen.
+            var clear = BelowToasts(at, radius, radius, radius);
+            if (clear != at) { at = clear; AvoidControls(); }
+            goalArrow.anchoredPosition = at;
             float angle = Mathf.Atan2(d.y, d.x) * Mathf.Rad2Deg;
             goalArrow.localEulerAngles = new Vector3(0, 0, angle); goalArrow.GetChild(0).localEulerAngles = new Vector3(0, 0, -angle);
         }
@@ -165,13 +205,32 @@ namespace Lingmu.UI
                 if (!toast.g || toast.g.alpha > .02f) at = BelowStrip(toast.r, at, half, below, above);
             return BelowStrip(nightStrip, at, half, below, above);
         }
-        Vector2 BelowStrip(RectTransform strip, Vector2 at, float half, float below, float above)
+        // 12-12 (QS, review round 10): Measure controls and toasts in the same safe-area coordinates, including press scale.
+        UnityEngine.Rect FlyBounds(RectTransform strip)
         {
-            if (!strip || !strip.gameObject.activeInHierarchy) return at;
             strip.GetWorldCorners(toastCorners);
             Vector2 lo = flyLayer.InverseTransformPoint(toastCorners[0]), hi = lo;
             for (int i = 1; i < 4; i++) { Vector2 q = flyLayer.InverseTransformPoint(toastCorners[i]); lo = Vector2.Min(lo, q); hi = Vector2.Max(hi, q); }
             lo -= flyLayer.rect.min; hi -= flyLayer.rect.min;
+            return UnityEngine.Rect.MinMaxRect(lo.x, lo.y, hi.x, hi.y);
+        }
+        UnityEngine.Rect ControlBounds(RectTransform control, RectTransform extra, float gap)
+        {
+            if (!control || !control.gameObject.activeInHierarchy) return default;
+            var r = FlyBounds(control);
+            if (extra && extra.gameObject.activeInHierarchy)
+            {
+                var e = FlyBounds(extra);
+                r.min = Vector2.Min(r.min, e.min); r.max = Vector2.Max(r.max, e.max);
+            }
+            r.min -= Vector2.one * gap; r.max += Vector2.one * gap;
+            return r;
+        }
+        Vector2 BelowStrip(RectTransform strip, Vector2 at, float half, float below, float above)
+        {
+            if (!strip || !strip.gameObject.activeInHierarchy) return at;
+            var rect = FlyBounds(strip);
+            var lo = rect.min; var hi = rect.max;
             if (at.x + half > lo.x && at.x - half < hi.x && at.y + above > lo.y - 4 && at.y - below < hi.y)
                 at.y = Mathf.Max(below + 8, lo.y - 4 - above);
             return at;

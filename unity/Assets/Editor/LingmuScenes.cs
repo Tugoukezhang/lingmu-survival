@@ -348,6 +348,41 @@ public static class LingmuScenes
         return result;
     }
 
+    // 12-12 (QS, review round 10): Turn the timbers, wraps, brass and bank stones on eight sides. Open wrap edges sink into the wood. 建议
+    static Mesh BridgeTurn(bool capped, params Vector2[] profile)
+    {
+        const int sides = 8;
+        var v = new System.Collections.Generic.List<Vector3>();
+        var uv = new System.Collections.Generic.List<Vector2>();
+        var tri = new System.Collections.Generic.List<int>();
+        foreach (var ring in profile)
+        {
+            int first = v.Count;
+            for (int i = 0; i < sides; i++)
+            {
+                float a = 2 * Mathf.PI * i / sides;
+                v.Add(new Vector3(ring.x * Mathf.Cos(a), ring.y, ring.x * Mathf.Sin(a)));
+                uv.Add(new Vector2(.5f + .5f * Mathf.Cos(a), .5f + ring.y));
+                if (first == 0) continue;
+                int b = first + i, c = first + (i + 1) % sides;
+                tri.AddRange(new[] { b - sides, b, c - sides, c - sides, b, c });
+            }
+        }
+        // 12-12 (QS, review round 10): Split the end grain for flat normals. Keep upper caps in the moss at the top of the stone sheet. 建议
+        if (capped) foreach (int end in new[] { 0, v.Count - sides })
+        {
+            int k = v.Count;
+            for (int i = 0; i < sides; i++)
+            {
+                var p = v[end + i]; v.Add(p); uv.Add(new Vector2(.5f + p.x, .5f + .85f * p.y + .24f * p.z));
+                if (i > 1) tri.AddRange(end == 0 ? new[] { k, k + i - 1, k + i } : new[] { k, k + i, k + i - 1 });
+            }
+        }
+        // 12-12 (QS, review round 10): Supply the normal-mapped bank stones with a tangent basis as well.
+        var m = new Mesh { name = "bridge turning" };
+        m.SetVertices(v); m.SetUVs(0, uv); m.SetTriangles(tri, 0); m.RecalculateNormals(); m.RecalculateTangents(); return m;
+    }
+
     static void BuildTownStreet(Transform props, IslandTerrain terrain, Vector2Int north, TownArea area)
     {
         var street = PropFx.Child(props, "示范街", Vector3.zero);
@@ -389,23 +424,41 @@ public static class LingmuScenes
         // the rounded cobbles; reuse the cottage path stones"): the street's slab course, its slate kerbs and the three
         // door slabs are gone; IslandTerrain lays the same fitted flagstones on the town's paths as on the home island.
 
+        // 12-12 (QS, review round 10): Roll the cedar ends and sink the brace feet into the posts. The old outward tops left the lower ends hanging. 建议
         var gate = Plot("北桥风铃门", north.x, north.y + .48f);
+        var timber = BridgeTurn(true, new(.32f, -.5f), new(.5f, -.476f), new(.5f, .476f), new(.32f, .5f));
+        var wrap = BridgeTurn(false, new(.38f, -.5f), new(.5f, 0), new(.38f, .5f));
+        // 12-12 (QS, review round 10): A low bevel seats the round posts. Reuse the chime profile for both braces. 建议
+        var footing = BridgeTurn(true, new(.48f, -.5f), new(.50f, .29f), new(.37f, .5f));
+        var tube = BridgeTurn(true, new(.5f, -.5f), new(.5f, .5f));
+        var hemp = Trim("Hemp");
+        gate.Put(timber, wood, new(0, 2.99f, 0), new(.33f, 3.66f, .39f), new(0, 0, 90));
         for (int s = -1; s <= 1; s += 2)
         {
-            gate.Put(cube, slate, new(s * 1.34f, .15f, 0), new(.42f, .34f, .44f));
-            gate.Put(cube, bark, new(s * 1.34f, 1.60f, 0), new(.19f, 2.83f, .22f));
-            gate.Put(cube, wood, new(s * 1.10f, 2.61f, 0), new(.12f, .70f, .17f), new(0, 0, -s * 40));
-            gate.Put(cube, brass, new(s * 1.34f, .88f, 0), new(.218f, .13f, .245f));
+            float x = s * 1.34f;
+            // 12-12 (QS, review round 10): The two angled logs enter their post and beam at both ends. 建议
+            gate.Put(footing, slate, new(x, .15f, 0), new(.49f, .36f, .51f), new(0, 22.5f, 0));
+            gate.Put(timber, bark, new(x, 1.60f, 0), new(.28f, 2.83f, .30f));
+            gate.Put(tube, wood, new(s * 1.02f, 2.595f, 0), new(.19f, .95f, .20f), new(0, 0, s * 44));
+            // 12-12 (QS, review round 10): Paired turns grip both axes, with a crossed tie on the plaza side of the joint. 建议
+            for (int k = -1; k <= 1; k += 2)
+            {
+                gate.Put(wrap, hemp, new(x, 2.70f + k * .053f, 0), new(.35f, .12f, .37f), new(0, 0, s * 5));
+                gate.Put(wrap, hemp, new(x + k * .055f, 2.99f, 0), new(.40f, .126f, .46f), new(0, 0, 90 - s * 4));
+                var tie = new Vector3(k * .18f, .36f, -.06f);
+                gate.Put(cube, hemp, new(x, 2.85f, -.163f + k * .012f), new(.049f, tie.magnitude, .043f),
+                    Quaternion.FromToRotation(Vector3.up, tie).eulerAngles);
+            }
         }
-        gate.Put(cube, wood, new(0, 2.97f, 0), new(3.24f, .20f, .32f));
-        gate.Put(cube, moss, new(0, 3.11f, 0), new(3.43f, .09f, .40f));
+        // 12-12 (QS, review round 10): Pay for the lashings with smaller chime meshes at the same pivot and full heights. 建议
         var bells = Group(gate.root, "桥头大风铃", new(0, 2.87f, 0));
         area.bridgeChime = bells.root;
-        bells.Put(cylinder, brass, new(0, -.08f, 0), new(.58f, .06f, .38f));
+        bells.Put(tube, brass, new(0, -.08f, 0), new(.58f, .12f, .38f));
         for (int i = -1; i <= 1; i++)
         {
             float h = .40f + .09f * (i + 1);
-            bells.Put(cylinder, brass, new(i * .17f, -.15f - h / 2, 0), new(.09f, h / 2, .09f));
+            // 12-12 (QS, review round 10): Seat the tube just inside the underside of the brass cap. 建议
+            bells.Put(tube, brass, new(i * .17f, -.13f - h / 2, 0), new(.09f, h, .09f));
         }
         bells.Put(cube, cream, new(0, -.67f, 0), new(.024f, .34f, .024f));
         bells.Put(cube, red, new(0, -.91f, 0), new(.17f, .27f, .035f), new(0, 0, -7));
@@ -628,6 +681,9 @@ public static class LingmuScenes
             }
         }
         foreach (var group in groups) group.Bake();
+        // 12-12 (QS, review round 10): The scene owns only the material batches.
+        Object.DestroyImmediate(timber); Object.DestroyImmediate(wrap);
+        Object.DestroyImmediate(footing); Object.DestroyImmediate(tube);
     }
 
     static bool Current(string path)
@@ -1003,6 +1059,94 @@ public static class LingmuScenes
         AddGame(player, sun, indoor: true); AssetDatabase.SaveAssets(); SaveScene(scene, "House");
     }
 
+    // 12-12 (QS, review round 10): One continuous turf rim and a tapered sandstone keel, in metres from the far abutment. 建议
+    static void NorthIslet(Transform landing, Vector3 end, Quaternion rot)
+    {
+        var root = PropFx.Child(landing, "北桥对岸", Vector3.zero);
+        root.SetPositionAndRotation(end, rot);
+        const int sides = 32;
+        var centre = Vector3.forward * 3.05f;
+        var rim = new Vector3[sides + 1];
+        var arc = new float[sides + 1];
+        for (int i = 0; i < sides; i++)
+        {
+            float a = 2 * Mathf.PI * i / sides;
+            float r = 1 + .063f * Mathf.Sin(3 * a) + .046f * Mathf.Sin(5 * a + .4f);
+            rim[i] = new Vector3(4.52f * Mathf.Cos(a), 0, 3.10f * Mathf.Sin(a)) * r;
+        }
+        rim[sides] = rim[0];
+        for (int i = 1; i <= sides; i++) arc[i] = arc[i - 1] + Vector3.Distance(rim[i - 1], rim[i]);
+
+        // 12-12 (QS, review round 10): Stock IslandTop samples world-space grass. Keep the bridge seat and all foliage on the same level.
+        var top = new Mesh { name = "islet turf" };
+        var v = new System.Collections.Generic.List<Vector3> { centre };
+        var uv = new System.Collections.Generic.List<Vector2> { Vector2.zero };
+        var tri = new System.Collections.Generic.List<int>();
+        for (int i = 0; i < sides; i++)
+        {
+            v.Add(centre + rim[i]); uv.Add(new Vector2(rim[i].x, rim[i].z));
+            tri.AddRange(new[] { 0, 1 + (i + 1) % sides, 1 + i });
+        }
+        top.SetVertices(v); top.SetUVs(0, uv); top.SetTriangles(tri, 0);
+        top.RecalculateNormals(); top.RecalculateTangents();
+        var turf = PropFx.Child(root, "islet turf", Vector3.zero).gameObject;
+        turf.AddComponent<MeshFilter>().sharedMesh = top;
+        turf.AddComponent<MeshRenderer>().sharedMaterial = Resources.Load<Material>("Materials/IslandTop");
+
+        // 12-12 (QS, review round 10): Match IslandCliff's integer perimeter repeats and metre slope UVs from sod through deep slate. 建议
+        v.Clear(); uv.Clear(); tri.Clear();
+        var rings = new[] { new Vector2(1, 0), new Vector2(1.038f, -.21f), new Vector2(1.012f, -.61f),
+            new Vector2(.93f, -1.38f), new Vector2(.78f, -2.72f), new Vector2(.48f, -4.18f), new Vector2(.18f, -5.48f) };
+        float scale = Mathf.Round(arc[sides] / 4.3f) / arc[sides];
+        int stride = sides + 1;
+        for (int j = 0; j < rings.Length; j++) for (int i = 0; i <= sides; i++)
+        {
+            float roll = j < 2 ? 0 : .038f * Mathf.Sin(8 * Mathf.PI * (i % sides) / sides + j);
+            var p = centre + rim[i] * (rings[j].x + roll) + Vector3.up * rings[j].y;
+            int k = v.Count, a = k - stride;
+            v.Add(p); uv.Add(new Vector2(arc[i] * scale, j == 0 ? 0 : uv[a].y + Vector3.Distance(v[a], p)));
+            if (j > 0 && i < sides) tri.AddRange(new[] { a, a + 1, k, a + 1, k + 1, k });
+        }
+        // 12-12 (QS, review round 10): Fan the scalloped foot about its centre to avoid inverted faces. Smooth the duplicated UV seam. 建议
+        int foot = v.Count - stride;
+        int tip = v.Count;
+        v.Add(centre + Vector3.down * 5.91f); uv.Add(uv[foot] + Vector2.up);
+        for (int i = 0; i < sides; i++) tri.AddRange(new[] { tip, foot + i, foot + i + 1 });
+        var wall = new Mesh { name = "islet strata" };
+        wall.SetVertices(v); wall.SetUVs(0, uv); wall.SetTriangles(tri, 0); wall.RecalculateNormals();
+        var normals = wall.normals;
+        for (int i = 0; i <= foot; i += stride)
+            normals[i] = normals[i + sides] = (normals[i] + normals[i + sides]).normalized;
+        wall.normals = normals; wall.RecalculateTangents();
+        var cliff = PropFx.Child(root, "islet strata", Vector3.zero).gameObject;
+        cliff.AddComponent<MeshFilter>().sharedMesh = wall;
+        cliff.AddComponent<MeshRenderer>().sharedMaterial = Resources.Load<Material>("Materials/IslandCliff");
+
+        // 12-12 (QS, review round 10): Seat the old framing stones in the grass, with painted moss caps and uneven fans along the exposed rim. 建议
+        var edge = new TownStreetMesh(root);
+        var stone = Resources.Load<Material>("Materials/Stone");
+        var cobble = BridgeTurn(true, new(.36f, -.18f), new(.5f, .07f), new(.42f, .32f), new(.20f, .48f));
+        edge.Put(cobble, stone, new(-2.5f, 0, 1.6f), new(1.25f, .78f, 1.15f), new(0, 35, -6));
+        edge.Put(cobble, stone, new(2.7f, 0, 2.1f), new(1.45f, .86f, 1.25f), new(0, -25, 8));
+        edge.Put(cobble, stone, new(-1.8f, 0, 4.9f), new(.9f, .52f, .85f), new(0, 60, 0));
+        var card = Resources.GetBuiltinResource<Mesh>("Quad.fbx");
+        var grass = Resources.Load<Material>("Materials/Grass");
+        var daisy = Resources.Load<Material>("Materials/FlowerDaisy");
+        foreach (int i in new[] { 1, 4, 8, 13, 16, 18, 19, 21, 26, 27, 30, 31 })
+        {
+            var p = centre + rim[i] * (.87f + .055f * Mathf.Sin(i));
+            float h = .42f + .095f * Mathf.Sin(i * 5);
+            for (int j = 0; j < 3; j++)
+                edge.Put(card, grass, p + new Vector3((j - 1) * .13f, h * .36f, 0),
+                    new(h * 1.48f, h, 1), new(0, i * 37 + j * 60, (j - 1) * -9));
+            if (i % 3 == 0)
+                for (int j = -1; j <= 1; j++)
+                    edge.Put(card, daisy, p + new Vector3(j * .17f, h * .66f - j * j * .06f, -.09f),
+                        new(.18f, .18f, 1), new(48, 35 * j, i * 21));
+        }
+        edge.Bake(); Object.DestroyImmediate(cobble);
+    }
+
     public static void RopeBridge(Transform parent, float tx, float ty, int dir, bool broken = false)
     {
         var prefab = Asset(Props + (broken && Asset(Props + "C30_bridge_broken") ? "C30_bridge_broken" : "C30_bridge"));
@@ -1057,17 +1201,23 @@ public static class LingmuScenes
         var turfLight = LingmuDressKit.SharedMat("Islet meadow", 0x99bf6f);
         Vector3 At(float a, float y, float s) => end + along * a + Vector3.up * y + side * s;
         float yaw = dir == 1 ? 90 : dir == -1 ? -90 : 0;
-        // Multi-tiered far-bank island arc (replaces tiny isolated mud mound so distant bridgeheads read as full wooded islets)
-        LingmuDressKit.Pebble(landing, "islet keel main", At(3.2f, -2.15f, .1f), new Vector3(5.6f, 4.0f, 7.6f), yaw + 9, rockDeep);
-        LingmuDressKit.Pebble(landing, "islet keel flank l", At(2.5f, -1.65f, -2.8f), new Vector3(3.6f, 2.9f, 3.8f), yaw - 18, rock);
-        LingmuDressKit.Pebble(landing, "islet keel flank r", At(2.9f, -1.75f, 2.9f), new Vector3(3.8f, 3.0f, 3.9f), yaw + 24, rock);
-        LingmuDressKit.Pebble(landing, "bridgehead ledge", At(2.7f, -.56f, 0), new Vector3(6.8f, 1.15f, 9.2f), yaw, rock);
-        LingmuDressKit.Pebble(landing, "bridgehead moss", At(2.9f, -.14f, .05f), new Vector3(6.4f, .38f, 8.6f), yaw - 5, turf);
-        LingmuDressKit.Pebble(landing, "bridgehead crown", At(3.8f, .02f, .2f), new Vector3(4.6f, .42f, 6.2f), yaw + 11, turfLight);
-        // Natural boulders framing the far bank
-        LingmuDressKit.Pebble(landing, "far boulder l", At(1.6f, .05f, -2.5f), new Vector3(1.25f, .78f, 1.15f), yaw + 35, rock);
-        LingmuDressKit.Pebble(landing, "far boulder r", At(2.1f, .02f, 2.7f), new Vector3(1.45f, .86f, 1.25f), yaw - 25, rock);
-        LingmuDressKit.Pebble(landing, "far pebble", At(4.9f, .08f, -1.8f), new Vector3(.9f, .52f, .85f), yaw + 60, rockDeep);
+        // 12-12 (QS, review round 10): Only the northern broken span gets the new islet. Home and the eastern return bridge share this builder.
+        bool northIslet = broken && dir == 0;
+        if (northIslet) NorthIslet(landing, end, rot);
+        else
+        {
+            // Multi-tiered far-bank island arc (replaces tiny isolated mud mound so distant bridgeheads read as full wooded islets)
+            LingmuDressKit.Pebble(landing, "islet keel main", At(3.2f, -2.15f, .1f), new Vector3(5.6f, 4.0f, 7.6f), yaw + 9, rockDeep);
+            LingmuDressKit.Pebble(landing, "islet keel flank l", At(2.5f, -1.65f, -2.8f), new Vector3(3.6f, 2.9f, 3.8f), yaw - 18, rock);
+            LingmuDressKit.Pebble(landing, "islet keel flank r", At(2.9f, -1.75f, 2.9f), new Vector3(3.8f, 3.0f, 3.9f), yaw + 24, rock);
+            LingmuDressKit.Pebble(landing, "bridgehead ledge", At(2.7f, -.56f, 0), new Vector3(6.8f, 1.15f, 9.2f), yaw, rock);
+            LingmuDressKit.Pebble(landing, "bridgehead moss", At(2.9f, -.14f, .05f), new Vector3(6.4f, .38f, 8.6f), yaw - 5, turf);
+            LingmuDressKit.Pebble(landing, "bridgehead crown", At(3.8f, .02f, .2f), new Vector3(4.6f, .42f, 6.2f), yaw + 11, turfLight);
+            // Natural boulders framing the far bank
+            LingmuDressKit.Pebble(landing, "far boulder l", At(1.6f, .05f, -2.5f), new Vector3(1.25f, .78f, 1.15f), yaw + 35, rock);
+            LingmuDressKit.Pebble(landing, "far boulder r", At(2.1f, .02f, 2.7f), new Vector3(1.45f, .86f, 1.25f), yaw - 25, rock);
+            LingmuDressKit.Pebble(landing, "far pebble", At(4.9f, .08f, -1.8f), new Vector3(.9f, .52f, .85f), yaw + 60, rockDeep);
+        }
         // Distant foliage & lantern on the far bank (Foliage.ApplyScene upgrades trees/bushes automatically at runtime)
         void FarProp(string folder, float a, float s, float size, Fit fit, float turn, float yOff = -.08f)
         {
@@ -1082,7 +1232,8 @@ public static class LingmuScenes
             var p = At(a, yOff, s);
             g.transform.position += new Vector3(p.x - bb.center.x, p.y - bb.min.y, p.z - bb.center.z);
             if (folder == "C14_lamp")
-                OutdoorFixture.Attach(g, OutdoorFixture.Surface.Lamp).lampGroundNormal = (Vector3.up - .10f * side - .15f * along).normalized;
+                // 12-12 (QS, review round 10): The lamp's pool must lie parallel to the new turf.
+                OutdoorFixture.Attach(g, OutdoorFixture.Surface.Lamp).lampGroundNormal = northIslet ? Vector3.up : (Vector3.up - .10f * side - .15f * along).normalized;
         }
         FarProp("C38-C40_tree_round", 3.6f, -2.2f, 3.3f, Fit.Height, yaw + 35);
         FarProp("C39_tree_b", 4.6f, 1.4f, 3.9f, Fit.Height, yaw + 110);
@@ -1090,7 +1241,8 @@ public static class LingmuScenes
         FarProp("C41_bush", 1.9f, -1.75f, 1.1f, Fit.Width, yaw + 45);
         FarProp("C40_shrub_leafy", 2.2f, 1.95f, .95f, Fit.Width, yaw + 160);
         FarProp("C41_bush", 4.4f, -.35f, 1.15f, Fit.Width, yaw + 280, -.02f);
-        FarProp("C14_lamp", 1.05f, -1.15f, 1.65f, Fit.Height, yaw, .079f); // top of the sloping bridgehead crown
+        // 12-12 (QS, review round 10): Lower the lamp foot with the flattened crown, keeping the other landings at their old height. 建议
+        FarProp("C14_lamp", 1.05f, -1.15f, 1.65f, Fit.Height, yaw, northIslet ? 0 : .079f);
 
         for (int j = -1; j <= 1; ++j)
             LingmuDressKit.Form(landing, "bridge bearing stone", PrimitiveType.Cube, At(.26f,-.123f,j*.53f), rot,

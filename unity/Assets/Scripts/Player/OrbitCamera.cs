@@ -8,6 +8,8 @@ using Lingmu.World;
 
 namespace Lingmu.Player
 {
+    // 12-12 (QS, review round 10): Follow the companion pose (50) before the HUD (100) and coroutine captures. 建议
+    [DefaultExecutionOrder(80)]
     public class OrbitCamera : MonoBehaviour
     {
         public Transform target;
@@ -28,6 +30,10 @@ namespace Lingmu.Player
         bool atDock;
         float dockWeight, framedYaw;
         ExplorationOcclusion occlusion;
+        // 12-12 (QS, review round 10): Static scenery has walk footprints but usually no physics colliders.
+        PropOcclusion props;
+        Game.LeadPetFollower follower;
+        static readonly int FocusDist = Shader.PropertyToID("_LingmuFocusDist");
         Vector3 focus; bool hasFocus; float k = 1; int dragTouch = -1; bool mouseDrag; float pinchFrom = -1;
         // set by the UI: true when a screen point is over a button or panel (a drag starting there doesn't turn the camera)
         public static System.Func<Vector2, bool> OverUi;
@@ -50,9 +56,10 @@ namespace Lingmu.Player
         static float kick;
         public static void Kick(float metres) => kick = Mathf.Max(kick, metres);
 
-        void LateUpdate()
+        // 12-12 (QS, review round 10): Cast from the final camera pose in the same frame as the shot.
+        void Update()
         {
-            if (!target) return;
+            if (!target) { ClearSight(); return; }
             ReadDrag();
             var kb = Keyboard.current;
             if (kb != null) yaw += ((kb.zKey.isPressed ? 1 : 0) - (kb.cKey.isPressed ? 1 : 0)) * Time.deltaTime * 1.8f;
@@ -61,10 +68,25 @@ namespace Lingmu.Player
             Place();
             if (occlusion == null) occlusion = new ExplorationOcclusion(gameObject.scene);
             occlusion.Update(transform.position, target.position + Vector3.up * .99f, Time.unscaledDeltaTime);
+            // 12-12 (QS, review round 10): Reuse the trunk shader's focus fade and follow lead swaps via the actor slot.
+            if (props == null)
+            {
+                props = new PropOcclusion(gameObject.scene);
+                if (Game.GameSession.I) follower = Game.GameSession.I.GetComponent<Game.LeadPetFollower>();
+            }
+            Shader.SetGlobalFloat(FocusDist, Vector3.Distance(transform.position, target.position + Vector3.up * lookHeight));
+            props.Update(transform.position, target.position, follower ? follower.Actor : null, Time.unscaledDeltaTime);
+        }
+        // 12-12 (QS, review round 10): Restore solid scenery during cutaways and on target loss.
+        void ClearSight()
+        {
+            occlusion?.Dispose(); occlusion = null;
+            props?.Dispose(); props = null;
+            Shader.SetGlobalFloat(FocusDist, 0);
         }
         void OnDisable()
         {
-            occlusion?.Dispose(); occlusion = null;
+            ClearSight();
             atDock = false; dockWeight = 0;
         }
 

@@ -15,11 +15,12 @@ namespace Lingmu.World
         Bush, Grass, Sheen, Flag, Mist, Poppies, Cedar, Halo
     }
 
-    // 12-12 (QR, review round 9): Use the existing build-retained URP particle pass (vertex tint, depth test, alpha blend, no depth write). 建议
+    // 12-12 (QS, review round 10): Keep the arena batch, with a separate height mask for airborne ink.
     internal sealed class GaleBrush
     {
         [StructLayout(LayoutKind.Sequential)]
-        struct Vertex { public Vector3 point; public Color32 color; public Vector2 uv; }
+        // 12-12 (QS, review round 10): Pack air, heart, dust and guide masks into one extra word per vertex. 建议
+        struct Vertex { public Vector3 point; public Color32 color; public Vector2 uv; public Color32 masks; }
         readonly Mesh mesh;
         readonly MeshRenderer renderer;
         readonly Vertex[] verts;
@@ -31,7 +32,8 @@ namespace Lingmu.World
         // 12-12 (QR, review round 9): Use one arena-owned copy. The atlas lives in Resources so shader and texture both survive player stripping. 建议
         internal static Material Ink(List<Object> owned)
         {
-            var mat = new Material(PropFx.Ink("white")) { name = "Gale gouache" };
+            // 12-12 (QS, review round 10): Keep the height fade local to this island and retain the shader in mobile builds.
+            var mat = new Material(Resources.Load<Shader>("Shaders/GaleInk")) { name = "Gale gouache" };
             mat.SetTexture("_BaseMap", Resources.Load<Texture2D>("Gale/Brushes"));
             owned.Add(mat);
             return mat;
@@ -50,7 +52,9 @@ namespace Lingmu.World
             mesh.SetVertexBufferParams(verts.Length,
                 new VertexAttributeDescriptor(VertexAttribute.Position),
                 new VertexAttributeDescriptor(VertexAttribute.Color, VertexAttributeFormat.UNorm8, 4),
-                new VertexAttributeDescriptor(VertexAttribute.TexCoord0, VertexAttributeFormat.Float32, 2));
+                // 12-12 (QS, review round 10): Match the packed mask layout without a second vertex stream. 建议
+                new VertexAttributeDescriptor(VertexAttribute.TexCoord0, VertexAttributeFormat.Float32, 2),
+                new VertexAttributeDescriptor(VertexAttribute.TexCoord1, VertexAttributeFormat.UNorm8, 4));
             var indices = new ushort[capacity * 6];
             for (int i = 0, v = 0; i < indices.Length; i += 6, v += 4)
             {
@@ -89,8 +93,8 @@ namespace Lingmu.World
             count = 0;
         }
 
-        // 12-12 (QR, review round 9): UV inset protects adjacent stamps on default mipmaps. The ribbon samples a narrow central column along its length. 建议
-        internal void Strip(Brush shape, Vector3 a, Vector3 b, Vector3 c, Vector3 d, Color left, Color right, float u0 = 0, float u1 = 1)
+        // 12-12 (QS, review round 10): Keep 14 clear texels per 128 px effect cell, leaving 8.27% after the UV inset. Flat decals skip the air fade. 建议
+        internal void Strip(Brush shape, Vector3 a, Vector3 b, Vector3 c, Vector3 d, Color left, Color right, float u0 = 0, float u1 = 1, bool air = false)
         {
             if (count >= verts.Length) return;
             float x = (int)shape % 8, y = 3 - (int)shape / 8;
@@ -101,17 +105,24 @@ namespace Lingmu.World
             if (shape == Brush.Solid) { l = r = (x + .5f) / 8; bottom = top = (y + .5f) / 4; }
             Color32 from = linear ? left.linear : left;
             Color32 to = left == right ? from : (Color32)(linear ? right.linear : right);
-            verts[count++] = new Vertex { point = a - origin, color = from, uv = new Vector2(l, bottom) };
-            verts[count++] = new Vertex { point = b - origin, color = from, uv = new Vector2(l, top) };
-            verts[count++] = new Vertex { point = c - origin, color = to, uv = new Vector2(r, top) };
-            verts[count++] = new Vertex { point = d - origin, color = to, uv = new Vector2(r, bottom) };
+            // 12-12 (QS, review round 10): Apply ink corrections to the named stamps only, including the six pulsing guide batches. 建议
+            var masks = new Color32((byte)(air ? 255 : 0), (byte)(shape is Brush.Heart or Brush.Petal ? 255 : 0),
+                (byte)(shape == Brush.Puff ? 255 : 0), (byte)(shape == Brush.Aim ? 255 : 0));
+            verts[count++] = new Vertex { point = a - origin, color = from, uv = new Vector2(l, bottom), masks = masks };
+            verts[count++] = new Vertex { point = b - origin, color = from, uv = new Vector2(l, top), masks = masks };
+            verts[count++] = new Vertex { point = c - origin, color = to, uv = new Vector2(r, top), masks = masks };
+            verts[count++] = new Vertex { point = d - origin, color = to, uv = new Vector2(r, bottom), masks = masks };
         }
 
-        // 12-12 (QR, review round 9): Full width and height vectors let the same quads lie on turf or face the camera. 建议
-        internal void Stamp(Brush shape, Vector3 centre, Vector3 across, Vector3 up, Color ink)
+        // 12-12 (QS, review round 10): Allow for the added gutters on the round washes, rings and the small predictive seeds. 建议
+        internal static float HalfSpan(Brush shape) => shape is Brush.Haze or Brush.Ring or Brush.Halo or Brush.Aim ? .58f : .5f;
+
+        // 12-12 (QS, review round 10): Keep the rolled extent used for the lift identical to the rendered size.
+        internal void Stamp(Brush shape, Vector3 centre, Vector3 across, Vector3 up, Color ink, bool air = false)
         {
-            across *= .5f; up *= .5f;
-            Strip(shape, centre - across - up, centre - across + up, centre + across + up, centre + across - up, ink, ink);
+            float half = HalfSpan(shape);
+            across *= half; up *= half;
+            Strip(shape, centre - across - up, centre - across + up, centre + across + up, centre + across - up, ink, ink, air: air);
         }
     }
 }

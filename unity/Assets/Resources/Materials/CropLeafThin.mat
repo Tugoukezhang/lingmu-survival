@@ -45,6 +45,7 @@ Material:
     - _SideShade: 0
     - _Strip: 0
     - _TickContrast: 1
+    - _TipLift: 0
     - _TipMix: 0
     - _Vary: 0
     - _Wind: 0.06

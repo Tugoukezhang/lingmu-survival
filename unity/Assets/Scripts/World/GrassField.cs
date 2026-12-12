@@ -113,6 +113,10 @@ namespace Lingmu.World
             // 12-12 (QR, review round 9): Only grass and lawn draws use this block. IslandTerrain also gives each Top its own material clone.
             float contrast = Mathf.Clamp01(tickContrast);
             groundProps.SetFloat("_TickContrast", contrast);
+            // 12-12 (QS, review round 10): Keep the neutral tip lift local to expedition grass, including its lawn cards. 建议
+            var beds = terrain.shape?.edgePlants;
+            if (beds != null) groundProps.SetFloat("_TipLift", .065f);
+            var lily = beds != null ? Resources.Load<Material>("Materials/LilyPad") : null;
             var top = tr.Find("Top")?.GetComponent<MeshRenderer>()?.sharedMaterial;
             if (top && top.HasProperty("_TickContrast")) top.SetFloat("_TickContrast", contrast);
             var meadow = terrain.Meadow;
@@ -278,6 +282,34 @@ namespace Lingmu.World
                         }
                 }
 
+                // 12-12 (QS, review round 10): Nest two different heights in each wash, using the existing tuft mesh and chunk. Keep the seeded scatter intact. 建议
+                List<Matrix4x4> pads = null;
+                if (beds != null) foreach (var (at, floating) in beds)
+                {
+                    if (at.x < cx || at.x >= xmax || at.y < cy || at.y >= ymax) continue;
+                    float turn = KeepRoll(at.x, at.y) * 360;
+                    var off = new Vector2(Mathf.Cos(turn * Mathf.Deg2Rad), Mathf.Sin(turn * Mathf.Deg2Rad));
+                    for (int j = 0; j < 2; j++)
+                    {
+                        // 12-12 (QS, review round 10): Separate the two broad floating leaves a little more than the grass roots. 建议
+                        float offset = floating ? (j == 0 ? -.17f : .21f) : (j == 0 ? -.09f : .16f);
+                        var p = at + off * offset;
+                        if (floating)
+                        {
+                            // 12-12 (QS, review round 10): Stay above the small swell and avoid coplanar overlap with each other and the existing pads. 建议
+                            if (!lily || terrain.SurfaceHeightAt(p.x, p.y) >= IslandTerrain.PondY) continue;
+                            pads ??= new List<Matrix4x4>();
+                            pads.Add(world * Matrix4x4.TRS(new Vector3(p.x, IslandTerrain.PondY + .010f + j * .003f, -p.y),
+                                Quaternion.Euler(90, turn + j * 137, 0), Vector3.one * (j == 0 ? .51f : .32f)));
+                            continue;
+                        }
+                        // 12-12 (QS, review round 10): Keep low, broad fans readable after the shader's subpixel fade, clear of water and worn soil. 建议
+                        if (!Free(p.x, p.y) || terrain.PlantCoverAt(p.x, p.y) < .75f || terrain.WaterDepthAt(p.x, p.y) > .19f) continue;
+                        float size = .88f + .24f * KeepRoll(p.x, p.y);
+                        AddBlade(leaves, p.x, p.y, (j == 0 ? .38f : .24f) * size, (j == 0 ? .62f : .46f) * size,
+                            turn + j * 97, j == 0 ? 4 : 11);
+                    }
+                }
                 var bounds = new Bounds(world.MultiplyPoint3x4(new Vector3(cx, 0, -cy)), Vector3.zero);
                 foreach (float x in new[] { cx - 1f, xmax + 1f }) foreach (float z in new[] { -cy + 1f, -ymax - 1f })
                 { bounds.Encapsulate(world.MultiplyPoint3x4(new Vector3(x, -1, z))); bounds.Encapsulate(world.MultiplyPoint3x4(new Vector3(x, 1.5f, z))); }
@@ -291,6 +323,8 @@ namespace Lingmu.World
                 }
                 TuftCount += leaves.Count + reeds.Count + lawn.Count;
                 Pack(leaves, tuft, grass, true);
+                // 12-12 (QS, review round 10): Reuse the two-sided flower card without the grounded grass property block.
+                if (pads != null) Pack(pads, petal, lily, false);
                 if (reedMat && reeds.Count > 0) Pack(reeds, tuft, reedMat, false);
                 if (lawnMat) Pack(lawn, quad, lawnMat, true);
                 for (int j = 0; j < heads.Length; ++j) Pack(heads[j], petal, flowers[j], false);

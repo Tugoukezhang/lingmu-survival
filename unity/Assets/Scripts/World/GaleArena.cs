@@ -14,6 +14,8 @@ namespace Lingmu.World
     {
         public const float PetHeight = 1.4f;    // pets stand taller here than on the islands so they read on a phone screen
         public const float GuardianSpan = 4.4f; // 建议翼展，米。
+        // 12-12 (QS, review round 10): Fit ordinary battle art once. Town also reads PetHeight and the guardian has its own framing. 建议
+        const float PetScale = 1.10f;
         const int Tiles = 19;                   // the islet's terrain grid (1 m tiles)
 
         public class PetView
@@ -26,12 +28,17 @@ namespace Lingmu.World
             internal Transform jelly;
             // 12-12 (QQ, Antigravity round 8 #8): 头顶随可见模型走，根节点继续提供场地坐标。
             internal bool foe;
+            // 12-12 (QS, review round 10): Only the visual step limiter and the unskinned projection need a scaled fallback footprint.
+            internal float Footprint => boss ? Gale.BossR : (foe ? Gale.FoeR : Gale.PetR) * PetScale;
+            // 12-12 (QS, review round 10): GaleView also uses the nominal height for the capture gesture. Only the art follows the larger fit.
+            internal float DisplayHeight => boss ? height : height * PetScale;
             internal SkinnedMeshRenderer skin;
             internal Vector3 Head
             {
                 get
                 {
-                    var head = jelly.TransformPoint(Vector3.up * height);
+                    // 12-12 (QS, review round 10): Keep markers over the fitted pose even if no skinned bounds are available.
+                    var head = jelly.TransformPoint(Vector3.up * DisplayHeight);
                     if (skin) head.y = Mathf.Max(head.y, skin.bounds.max.y);
                     return head;
                 }
@@ -175,87 +182,35 @@ namespace Lingmu.World
             var ground = new GameObject("islet"); ground.SetActive(false);
             ground.transform.SetParent(transform, false); ground.transform.localPosition = new Vector3(-c, 0, c);
             terrain = ground.AddComponent<IslandTerrain>(); terrain.shape = shape; ground.SetActive(true);
-            // 12-12 (QR, review round 9): Quiet the central lawn and group the largest blooms on the lip, away from the aim guide. 建议
+            // 12-12 (QS, review round 10): Feed the baked meadow colour into this island's private Top. GrassField only sets the fine strokes. 建议
+            var top = ground.transform.Find("Top")?.GetComponent<MeshRenderer>()?.sharedMaterial;
+            if (top && top.HasProperty("_GroundZones"))
+            {
+                top.SetFloat("_GroundZones", 1);
+                top.SetFloat("_MacroMix", .86f);
+                top.SetFloat("_MacroTint", .20f);
+            }
+            // 12-12 (QS, review round 10): The cliff shader measures depth from world zero. Fade the arena's private cliff into its own cloud sea. 建议
+            var cliff = ground.transform.Find("Cliff")?.GetComponent<MeshRenderer>()?.sharedMaterial;
+            if (cliff && cliff.HasProperty("_HazeStartDepth"))
+            {
+                cliff.SetFloat("_HazeStartDepth", 3.6f - transform.position.y);
+                cliff.SetFloat("_HazeEndDepth", GaleCloudFloor.UpperDepth - transform.position.y);
+                cliff.SetColor("_HazeColor", RenderSettings.fogColor);
+            }
+            // 12-12 (QS, review round 10): Keep the short windblown lawn. Taller plants and flower heads belong only on the measured shelves. 建议
             var grass = ground.AddComponent<GrassField>(); grass.terrain = terrain; grass.seed = seed;
-            grass.quietOpenTurf = true; grass.flowersPerTile = .12f; grass.tuftsPerTile = 3.6f; grass.tickContrast = .38f;
+            grass.quietOpenTurf = true; grass.flowersPerTile = grass.tuftsPerTile = 0; grass.lawnPerTile = 20; grass.tickContrast = .38f;
             var ink = GaleBrush.Ink(arenaOwned);
-            garden = new GaleGarden(transform, g.field.radius, ink, arenaOwned);
+            garden = new GaleGarden(transform, g.field.radius, ink, arenaOwned, g.team.Count + g.foes.Count);
             for (int i = 0; i < guide.Length; i++)
                 guide[i] = new GaleBrush(transform, "dot", ink, arenaOwned, MaxDots / guide.Length, 1);
             fx = new GaleFx(transform, seed, ink, arenaOwned);
 
-            // Perimeter shrubs & edge pebbles outside the bounce ring, then rustic wooden rim posts with small pastel wind pennants.
-            // 12-08 (QO, Antigravity round 7 #4: "a hard white ring cuts straight through the rock at the lower right; the flag
-            // posts are thin as toothpicks and one stands in a bush"): a stone cluster spreads up to ~.8 m, so where the turf
-            // outside the ring is narrow its pebbles reach the ring. The shrubs and stones now come first: the posts step aside
-            // from them, and the wind ribbon fades out where one reaches it (a broken wind line passing behind the stones) 建议
-            var rnd = new System.Random(seed);
-            // 12-12 (QQ, Antigravity round 8 #8): 用本场的边界限制外观偏移。
+            // 12-12 (QS, review round 10): The baked turf includes the grid's scallops. Seat each bed and post there before fading the ribbon.
             fieldRadius = g.field.radius;
-            for (int i = 0; i < 6; i++)
-            {
-                float ang = (i + .4f + (float)rnd.NextDouble() * .35f) / 6f * Mathf.PI * 2f;
-                float edgeR = RadiusAt(ang) - .35f;
-                if (edgeR <= g.field.radius + .28f) continue;
-                var pos = W(new GV(Mathf.Cos(ang), Mathf.Sin(ang)) * edgeR, 0);
-                // 12-12 (QR, review round 9): Fit existing shore art to its available lip after consuming exactly the old placement rolls. 建议
-                GameObject edge;
-                if (i % 2 == 0)
-                {
-                    edge = ModelLibrary.Place("shrub", transform, pos, .44f + (float)rnd.NextDouble() * .14f, true, (float)rnd.NextDouble() * 360f);
-                    keepClear.Add((transform.InverseTransformPoint(pos), .45f));
-                }
-                else
-                {
-                    edge = StoneKit.ShoreStones(transform, pos, seed * 19 + i * 43);
-                    keepClear.Add((transform.InverseTransformPoint(pos), .82f));
-                }
-                // 12-12 (QR, review round 9): Scale only decorative clusters about their planting point. Do not move posts, wind ribbon or field rocks. 建议
-                var bounds = ModelLibrary.Bounds(edge);
-                var outDir = (pos - transform.position).normalized;
-                float reach = Vector3.Dot(pos - bounds.center, outDir) + Mathf.Abs(outDir.x) * bounds.extents.x + Mathf.Abs(outDir.z) * bounds.extents.z;
-                if (reach > edgeR - fieldRadius)
-                {
-                    float k = (edgeR - fieldRadius) / reach;
-                    edge.transform.localScale *= k;
-                    edge.transform.position = Vector3.Lerp(pos, edge.transform.position, k);
-                }
-            }
-            bool Crowded(Vector3 p)
-            {
-                foreach (var (at, reach) in keepClear)
-                    if (new Vector2(p.x - at.x, p.z - at.z).magnitude < reach + .14f) return true;
-                return false;
-            }
-
-            // Delicate translucent wind-ribbon boundary around the bounce radius (replaces the heavy cotton-ball ring)
-            BuildWindRibbon(g.field.radius, keepClear);
-
-            var cedar = new Color(.64f, .47f, .33f);
-            Color[] flagColors = { new Color(.94f, .86f, .64f), new Color(.89f, .55f, .47f), new Color(.65f, .82f, .88f) };
-            int postCount = 11;
-            for (int i = 0; i < postCount; i++)
-            {
-                float ang = (i + .25f + (float)rnd.NextDouble() * .45f) / postCount * Mathf.PI * 2f;
-                float rr = g.field.radius + .22f + (float)rnd.NextDouble() * .14f;
-                float h = .36f + (float)rnd.NextDouble() * .14f;
-                var tilt = Quaternion.Euler(((float)rnd.NextDouble() - .5f) * 8f, 0, ((float)rnd.NextDouble() - .5f) * 8f);
-                var localPos = new Vector3(Mathf.Cos(ang), 0, Mathf.Sin(ang)) * rr;
-                for (int step = 1; step <= 4 && Crowded(localPos); step++)   // ±.6 m, then ±1.2 m along the rim
-                {
-                    float a = ang + (step % 2 == 1 ? 1 : -1) * ((step + 1) / 2) * .11f;
-                    localPos = new Vector3(Mathf.Cos(a), 0, Mathf.Sin(a)) * rr;
-                }
-                if (Crowded(localPos)) continue;
-                // 12-12 (QR, review round 9): Preserve the seeded anchor and tilt. Thicken the cedar, extend its top, and sleeve every post. 建议
-                var post = PropFx.Piece(transform, "rim post", localPos + Vector3.up * (h * .46f),
-                    new Vector3(.165f, h * .77f, .165f), cedar, PrimitiveType.Cylinder);
-                post.transform.localRotation = tilt;
-                post.GetComponent<Renderer>().shadowCastingMode = ShadowCastingMode.Off;
-                garden.Post(post.transform.TransformPoint(Vector3.up), flagColors[i % flagColors.Length]);
-            }
-            // 12-12 (QR, review round 9): Plant last so the original random stream and crowding checks pick exactly the same posts. 建议
-            garden.Plant(terrain, seed, g.Boss, ink, arenaOwned, keepClear);
+            garden.Plant(terrain, seed, g.Boss, keepClear);
+            BuildWindRibbon(fieldRadius, keepClear);
 
             // Distant floating mini-islets & visible cloud banks around the horizon so the arena reads as high above the cloud sea
             var isletSpots = new[]
@@ -324,10 +279,13 @@ namespace Lingmu.World
                     var at = transform.InverseTransformPoint(bounds.center);
                     at.y = 0;
                     keepClear.Add((at, new Vector2(bounds.extents.x, bounds.extents.z).magnitude));
+                    // 12-12 (QS, review round 10): Ground each piece at turf height. The generic shadow used the buried mesh bottom. 建议
+                    garden.SeatStone(bounds, piece.transform == rock.transform.GetChild(0), i);
                 }
-                ContactShadow.AddStatic(rock, .85f);
                 rockViews.Add((rock.transform, rock.transform.localScale));
             }
+            // 12-12 (QS, review round 10): Upload the stationary fringe and all rock feet together, once.
+            garden.Finish();
             rockSquish = new float[rockViews.Count]; rockVel = new float[rockViews.Count];
             if (g.Boss) BuildLighthouse(g);
             // 12-12 (QR, review round 9): Prewarm the contact stamps so a first bonk costs no object creation. 建议
@@ -533,7 +491,8 @@ namespace Lingmu.World
             float middle = (delta.magnitude + edge - source.Reach(toward)) * .5f;
             float bridge = Mathf.Clamp(middle, 0, edge + HeadGap(target, source) * .5f);
             pixel += (Vector3)toward * (bridge * Mathf.SmoothStep(1, 0, age));
-            pixel.z -= target.skin ? target.skin.bounds.extents.magnitude : target.height * .5f;
+            // 12-12 (QS, review round 10): Match the fallback flash depth to the projected art. 建议
+            pixel.z -= target.skin ? target.skin.bounds.extents.magnitude : target.DisplayHeight * .5f;
             return cam.ScreenToWorldPoint(pixel);
         }
 
@@ -579,12 +538,13 @@ namespace Lingmu.World
                 verts[i * 2 + 1] = dir * rOut + Vector3.up * (.13f + .03f * Mathf.Cos(a * 4f));
                 uvs[i * 2] = new Vector2(0, u * 4f);
                 uvs[i * 2 + 1] = new Vector2(1, u * 4f);
-                // QO: second channel = how much is hidden: all of it within a stone cluster's or shrub's reach, none .45 m past it
+                // 12-12 (QS, review round 10): Feather the decorative wind strokes at the beds and over narrow bites in the turf. 建议
                 for (int side = 0; side < 2; side++)
                 {
                     var p = verts[i * 2 + side]; float gap = 99;
                     foreach (var (at, reach) in keepClear) gap = Mathf.Min(gap, new Vector2(p.x - at.x, p.z - at.z).magnitude - reach);
-                    hide[i * 2 + side] = new Vector2(1 - Mathf.SmoothStep(0, 1, gap / .45f), 0);
+                    float turf = terrain.GrassAt(terrain.Cols * .5f + p.x, terrain.Rows * .5f - p.z);
+                    hide[i * 2 + side] = new Vector2(1 - turf * Mathf.SmoothStep(0, 1, gap / .45f), 0);
                 }
                 if (i == seg) continue;
                 int b = i * 2, k = i * 6;
@@ -697,8 +657,7 @@ namespace Lingmu.World
                 p.x = Mathf.Repeat(p.x + 18, 36) - 18; p.z = Mathf.Repeat(p.z + 18, 36) - 18;
                 cloud.localPosition = p; cloud.rotation = cam.transform.rotation;
             }
-            // 12-12 (QR, review round 9): Cloth panels and the predictive hearts pulse before the frame can be sampled. 建议
-            garden.Flutter(cam, fx.wind, t, dt);
+            // 12-12 (QS, review round 10): The cloth now starts with the first camera pose. Pulse the predictive hearts on the update clock. 建议
             float breathe = .66f * (1 + .09f * Mathf.Sin(t * 6.3f));
             foreach (var mark in heartMarks) if (mark) mark.transform.localScale = Vector3.one * breathe;
             // 12-12 (QR, review round 9): Send a bright wave along the six interleaved groups without moving any predicted point. 建议
@@ -713,19 +672,20 @@ namespace Lingmu.World
             holder.position = W(at);
             float h = PetHeight * (species is "starbear" or "shark" ? 1.1f : 1f);
             if (boss) h *= Gale.BossR / Gale.PetR;
+            // 12-12 (QS, review round 10): Scale the artwork before fitting the fur and measuring the bounds. Leave gesture and camera heights alone.
+            var v = new PetView { holder = holder, species = species, height = h, boss = boss, lastPos = holder.position };
             bool winged = boss && ModelLibrary.HasModel("boss_guardian");
-            // 建议：按 4.4 米翼展构图，头顶名牌仍取模型的实际高度。
             var model = ModelLibrary.Place(winged ? "boss_guardian" : "pet_" + species, holder, holder.position,
-                winged ? GuardianSpan : h, !winged, holder.eulerAngles.y).transform;
-            if (winged) h = ModelLibrary.Bounds(model.gameObject).size.y;
+                winged ? GuardianSpan : v.DisplayHeight, !winged, holder.eulerAngles.y).transform;
+            if (winged) v.height = ModelLibrary.Bounds(model.gameObject).size.y;
             var jelly = new GameObject("jelly").transform; jelly.SetParent(holder, false);
             // 12-12 (QR, review round 9): Replace the model's LateUpdate blob with a pooled ground wash that stays on the turf through jumps. 建议
             if (model.TryGetComponent<ContactShadow>(out var blob)) blob.Remove();
             model.SetParent(jelly, true);
-            var v = new PetView { holder = holder, model = model, species = species, height = h, boss = boss, jelly = jelly,
-                // 12-12 (QQ, Antigravity round 8 #8): 缓存身体渲染器，按实际轮廓取身宽与头顶。
-                skin = model.GetComponentInChildren<SkinnedMeshRenderer>(),
-                anim = model.GetComponentInChildren<Animator>(), lastPos = holder.position };
+            // 12-12 (QS, review round 10): Cache the fitted skin for QR's oriented bounds and head projection.
+            v.model = model; v.jelly = jelly;
+            v.skin = model.GetComponentInChildren<SkinnedMeshRenderer>();
+            v.anim = model.GetComponentInChildren<Animator>();
             v.modelScale = model.localScale;
             pets.Add(v);
             if (boss)
@@ -733,12 +693,15 @@ namespace Lingmu.World
                 v.circleScale = 1.45f;
                 // One baked-in probe for the guardian. Its lamp-facing normals pick up amber even on the night rig.
                 var probe = RenderSettings.ambientProbe;
-                probe.AddDirectionalLight((W(Gale.BeamApex, LampHeight) - W(at, h * .5f)).normalized, new Color(1, .63f, .31f), 1.35f);
+                // 12-12 (QS, review round 10): Keep the lantern facing the measured centre of the winged model. 建议
+                probe.AddDirectionalLight((W(Gale.BeamApex, LampHeight) - W(at, v.height * .5f)).normalized, new Color(1, .63f, .31f), 1.35f);
                 var probes = new[] { probe }; var paint = new MaterialPropertyBlock();
                 foreach (var r in model.GetComponentsInChildren<SkinnedMeshRenderer>())
                 {
                     r.lightProbeUsage = LightProbeUsage.CustomProvided;
                     r.GetPropertyBlock(paint); paint.CopySHCoefficientArraysFrom(probes);
+                    // 12-12 (QS, review round 10): Keep a little definition inside the guardian's existing amber edge through the mist. 建议
+                    paint.SetFloat("_OutlineFogKeep", .52f);
                     paint.SetColor("_RimColor", new Color(1, .76f, .47f)); paint.SetFloat("_Rim", .60f);
                     paint.SetColor("_EmissiveRim", new Color(.11f, .065f, .028f)); paint.SetFloat("_AlwaysRim", .55f);
                     r.SetPropertyBlock(paint);
@@ -750,11 +713,24 @@ namespace Lingmu.World
                 var probe = RenderSettings.ambientProbe;
                 probe.AddDirectionalLight(transform.TransformDirection(new Vector3(.16f, .83f, -.54f)).normalized,
                     new Color(1, .86f, .72f), .28f);
+                // 12-12 (QS, review round 10): The near and far coats inherit the same inward contour. Separate the face from the tail without extrusion. 建议
+                v.circleScale = PetScale;
                 var probes = new[] { probe }; var paint = new MaterialPropertyBlock();
-                foreach (var r in model.GetComponentsInChildren<SkinnedMeshRenderer>())
+                foreach (var r in model.GetComponentsInChildren<SkinnedMeshRenderer>(true))
                 {
                     r.lightProbeUsage = LightProbeUsage.CustomProvided;
-                    r.GetPropertyBlock(paint); paint.CopySHCoefficientArraysFrom(probes); r.SetPropertyBlock(paint);
+                    r.GetPropertyBlock(paint); paint.CopySHCoefficientArraysFrom(probes);
+                    paint.SetFloat("_OutlineFogKeep", .76f);
+                    paint.SetFloat("_Dorsal", .45f);
+                    paint.SetFloat("_LitRim", .18f);
+                    // 12-12 (QS, review round 10): Normalize the signed forward coordinate in mesh space, including each rig's imported axes. 建议
+                    var forward = r.localToWorldMatrix.transpose.MultiplyVector(holder.forward);
+                    var box = r.localBounds;
+                    var e = Vector3.Scale(forward, box.extents);
+                    float reach = Mathf.Abs(e.x) + Mathf.Abs(e.y) + Mathf.Abs(e.z);
+                    if (reach > 0) paint.SetVector("_WildAxis", new Vector4(forward.x, forward.y, forward.z,
+                        -Vector3.Dot(forward, box.center)) * (.7f / reach));
+                    r.SetPropertyBlock(paint);
                 }
             }
             if (v.anim && v.anim.runtimeAnimatorController)
@@ -782,7 +758,8 @@ namespace Lingmu.World
             // 12-12 (QR, review round 9): A new movement must not advance a held skeletal pose. 建议
             if (v.speedParam && v.reaction <= 0 && !poseLocked)
             {
-                var (param, rate) = PetClips.Stride(v.species, Mathf.Min(speed, 6f), v.height);
+                // 12-12 (QS, review round 10): Match the visible leg length without moving the holder. 建议
+                var (param, rate) = PetClips.Stride(v.species, Mathf.Min(speed, 6f), v.DisplayHeight);
                 v.anim.SetFloat("Speed", param); v.anim.speed = rate;
             }
             v.stretch = Mathf.Clamp01(speed / 12f) * .16f;
@@ -879,7 +856,8 @@ namespace Lingmu.World
                         p.jelly.SetPositionAndRotation(p.frozenAt, p.frozenFacing);
                         if (p.anim) p.anim.speed = 0;
                     }
-                if (cam) fx.Draw(pets, cam);
+                // 12-12 (QS, review round 10): The replay holder can move under a pinned pose. Keep the shadow and rings at the pinned feet.
+                if (cam) DrawPose(cam);
                 return;
             }
             var right = cam ? Vector3.ProjectOnPlane(cam.transform.right, Vector3.up).normalized : transform.right;
@@ -926,6 +904,15 @@ namespace Lingmu.World
                     if (p.anim) { p.priorSpeed = p.anim.speed; p.anim.speed = 0; }
                 }
             }
+            // 12-12 (QS, review round 10): Use the final separated positions on both Update and coroutine repaints.
+            DrawPose(cam);
+        }
+
+        // 12-12 (QS, review round 10): Populate cloth and foot contacts on the first camera pose, below the existing effects and painted rings.
+        void DrawPose(Camera cam)
+        {
+            garden.Flutter(cam, fx.wind);
+            garden.Contact(pets);
             fx.Draw(pets, cam);
             // 12-12 (QR, review round 9): A sidestepping plush still stands inside the power ring, while the anchor stays on the field sample. 建议
             if (shooter != null && shooter.jelly)
@@ -938,14 +925,21 @@ namespace Lingmu.World
             {
                 var at = pair.Key.jelly.position; at.y = transform.position.y + .103f;
                 pair.Value.root.position = at;
+                // 12-12 (QS, review round 10): Refresh a visible capture dash on the same replay sample as its calm track. 建议
+                if (circleHints.TryGetValue(pair.Key, out var hint) && hint.gameObject.activeSelf)
+                {
+                    at.y = transform.position.y + .05f;
+                    hint.position = at;
+                }
             }
         }
 
         // 12-12 (QR, review round 9): Project the oriented bounds as an ellipsoid so a turning box's empty corners don't push pets apart.
         static void ProjectPet(PetView p, Camera cam, float pixels)
         {
-            p.centre = p.jelly.position + Vector3.up * (p.height * .5f);
-            p.axes = new Vector2(p.boss ? Gale.BossR : Gale.PetR, p.height * .5f);
+            // 12-12 (QS, review round 10): Only scale the fallback. The oriented skin matrix already contains the larger fitted model. 建议
+            p.centre = p.jelly.position + Vector3.up * (p.DisplayHeight * .5f);
+            p.axes = new Vector2(p.Footprint, p.DisplayHeight * .5f);
             if (p.skin)
             {
                 var box = p.skin.localBounds;
@@ -1008,7 +1002,8 @@ namespace Lingmu.World
             if (step == Vector3.zero) return Vector3.zero;
             var dir = transform.InverseTransformDirection(step / length);
             var feet = transform.InverseTransformPoint(p.jelly.position); feet.y = 0;
-            float radius = p.boss ? Gale.BossR : Gale.PetR;
+            // 12-12 (QS, review round 10): Clip only the art with the visible paw radius. No change to replay or collision geometry.
+            float radius = p.Footprint;
             float rim = fieldRadius - radius, along = Vector3.Dot(feet, dir);
             float limit = Mathf.Sqrt(along * along + Mathf.Max(0, rim * rim - feet.sqrMagnitude)) - along;
             foreach (var (at, reach) in keepClear)
@@ -1025,7 +1020,8 @@ namespace Lingmu.World
         // 12-12 (QQ, Antigravity round 8 #8): 按镜头方向投影模型宽度，双方各挪四分之一身宽 建议
         Vector3 SideOffset(PetView pet, Vector3 screenRight)
         {
-            float radius = pet.boss ? Gale.BossR : Gale.PetR;
+            // 12-12 (QS, review round 10): Use the same fallback for side clearance as for projected separation.
+            float radius = pet.Footprint;
             float halfWidth = radius;
             if (pet.skin)
             {
@@ -1123,6 +1119,8 @@ namespace Lingmu.World
             // 12-12 (QR, review round 9): Retain the active visible body as the pull and release origin. 建议
             shooter = me;
             shooterRing.SetParent(me.holder, false); shooterRing.localPosition = Vector3.up * .10f;
+            // 12-12 (QS, review round 10): Scale the parent once so both the pull and release keep the larger footprint and the original centre.
+            shooterRing.localScale = Vector3.one * me.circleScale;
             shooterRing.localRotation = Quaternion.Euler(90, 0, 0); shooterRing.gameObject.SetActive(true);
         }
 
