@@ -34,15 +34,15 @@ namespace Lingmu.UI
             ring.sprite = GroundRing; ring.color = Hex("ffe29b", .89f); ring.sortingOrder = 50;
             rg.transform.rotation = Quaternion.Euler(90, 0, 0); rg.SetActive(false);
 
-            // 建议：角标与时钟隔 8，宽 344、高 46；傍晚的两个原有快捷入口摆在角标下方。
-            nightStrip = Panel(statusRt, "fog strip", Cream, Capsule, false).Dock(1, 1, 0, 1, 8, 0, 344, 46);
-            nightText = Single(Label(nightStrip, "", FsMin, WoodDark, true)); nightText.Pad(8, 0, 8, 0);
-            duskActions = Rect("dusk actions", nightStrip).Dock(0, 0, 0, 1, 0, 0, 344, TouchMin);
+            // 12-12 (QT, precision round): Keep dusk copy on cocoa, with more width for the five-character return action. 建议
+            nightStrip = Panel(statusRt, "fog strip", FloatInk, Capsule, false).Dock(1, 1, 0, 1, 8, 0, 344, 46);
+            nightText = Single(Label(nightStrip, "", FsMin, Ivory, true)); nightText.Pad(8, 0, 8, 0);
+            duskActions = Rect("dusk actions", nightStrip).Dock(0, 0, 0, 1, 0, -6, 344, Target);
             var go = Button(duskActions, "指路回飞艇", Picked, WoodDark, FsMin, () =>
             { followShip = true; nightStrip.gameObject.SetActive(false); RefreshGoal(); }, Capsule);
-            go.TopL(0, 0, 152, TouchMin);
+            go.TopL(0, 0, 186, Target);
             Button(duskActions, "扎营", Cream, WoodDark, FsMin, () =>
-            { nightStrip.gameObject.SetActive(false); CampHere(); }, Capsule).TopR(0, 0, 152, TouchMin);
+            { nightStrip.gameObject.SetActive(false); CampHere(); }, Capsule).TopR(0, 0, 138, Target);
             nightStrip.gameObject.SetActive(false);
             if (session.S.player.area != "expedition") followShip = false;
             HomeArea.SeedPickRequested = OnSeedPickRequested;
@@ -100,11 +100,15 @@ namespace Lingmu.UI
         float goalScale;
         void FitGoalCard()
         {
-            if (!goalCard || (goalText.text == goalFitted && goalScale == TextScale)) return;
+            // 12-12 (QT, precision round): Refit when the dream strip appears or expires, even if the quest stays the same. 建议
+            if (!goalCard || (goalText.text == goalFitted && goalScale == TextScale &&
+                (goalCard.anchoredPosition.y < -250) == dreamChip.gameObject.activeSelf)) return;
             goalFitted = goalText.text; goalScale = TextScale;
             goalText.enableAutoSizing = true; goalText.fontSizeMin = FsMin; goalText.fontSizeMax = FsSub * goalScale;
             float line = string.IsNullOrEmpty(goalFitted) ? 0 : goalText.GetPreferredValues(goalFitted, 9999, 96).x;
+            // 12-12 (QT, precision round): Keep the floating seal clear of conditional status readings. 建议
             goalCard.sizeDelta = new Vector2(Mathf.Clamp(line + 112, 262, 536), line > 424 ? 116 : 88);
+            goalCard.anchoredPosition = new Vector2(65, dreamChip.gameObject.activeSelf ? -274 : -235);
         }
 
         // 12-12 (QS, review round 10): Project only the quest marker in Update, after the orbit and control layout.
@@ -278,7 +282,9 @@ namespace Lingmu.UI
             foreach (var g in all)
             {
                 bool on = cur != null && cur.id == g.id;
-                var row = SubPanel(list, "goal", on ? Hex("f4e9cc") : Color.white).rectTransform;
+                // 12-12 (QT, precision round): Give the tracked goal a paper tab and the other entries oatmeal backing. 建议
+                var row = Panel(list, "goal", Color.white, on ? MilkCard : SubCard, false).rectTransform;
+                if (on) Panel(row, "active tab", Yellow, Capsule, false).TopL(8, 28, 7, 90);
                 // 12-12 (QR, review round 9): Separate action rows and centre category chips. 建议
                 row.sizeDelta = new Vector2(0, 146);
                 Chip(row, Goals.LineNames[g.line], g.line == "daily" ? Sky : g.line == "town" ? Hex("d1dfc4") : Picked, 112, 50).TopL(20, 48, 112, 50);
@@ -291,13 +297,16 @@ namespace Lingmu.UI
                 {
                     var captured = g;
                     // 12-12 (QR, review round 9): Align the current state with the full-size track buttons. 建议
-                    Button(row, "看看", Yellow, WoodDark, FsSub, () => OpenGoalPanel(captured)).TopR(16, 29, 184, TouchMin);
+                    // 12-12 (QT, precision round): Only the tracked action receives the honey accent.
+                    Button(row, "看看", on ? Yellow : CreamDark, WoodDark, FsSub, () => OpenGoalPanel(captured)).TopR(16, 29, 184, TouchMin);
                 }
-                else if (on) Label(row, "正在指路", FsMin, GrassDark, true).TopR(18, 45, 177, 56);
+                // 12-12 (QT, precision round): Separate the current destination from the action buttons. 建议
+                else if (on) Chip(row, "正在指路", LeafTint, 177, 56).TopR(18, 45, 177, 56);
                 else
                 {
                     string id = g.id;
-                    Button(row, "指路", Yellow, WoodDark, FsSub,
+                    // 12-12 (QT, precision round): Keep alternative destinations secondary.
+                    Button(row, "指路", CreamDark, WoodDark, FsSub,
                         () => { followGoal = id; followShip = false; Close(); RefreshGoal(); }).TopR(16, 29, 184, TouchMin);
                 }
             }

@@ -17,13 +17,19 @@ namespace Lingmu.UI
         GameSession session;
         BattleState b;
         Action outcomeAfter;
-        RectTransform result;
+        // 12-12 (QT, precision round): Keep notches out of the Continue target.
+        RectTransform result, safe;
         public Action Closed;
+        // 12-12 (QT, precision round): Retain the full-bleed scrim when a notch or window size changes.
+        internal void Refit() => FitSafe(safe);
 
         public static BattleOutcomeView Create(Transform parent)
         {
             var root = Rect("battle outcome", parent).Fill();
+            // 12-12 (QT, precision round): Keep the real arena behind a full-screen, input-blocking scrim. Fit only the sheet.
+            root.gameObject.AddComponent<Image>().color = Scrim;
             var v = root.gameObject.AddComponent<BattleOutcomeView>();
+            v.safe = Rect("result safe area", root);
             root.gameObject.SetActive(false);
             return v;
         }
@@ -74,36 +80,76 @@ namespace Lingmu.UI
             var s = session.S;
             GameAudio.Play(over == "win" || over == "caught" ? "win" : over == "lose" ? "lose" : "flee");
             if (summary.levelUps.Count > 0) GameAudio.Play("levelup", .8f);
-            float bodyH = summary.exp.Count * 94 + (summary.firstWin ? 66 : 0) + (summary.clover > 0 ? 68 : 0)
-                + (summary.caught != null ? 94 : 0) + (over == "lose" ? 70 : 0);
-            if (session.EndingReward != null) bodyH += 68;
-            result = Framed(transform, "result").Middle(0, 0, 900, Mathf.Clamp(bodyH + 248, 414, 920));
+            // 12-12 (QT, precision round): Measure only rows the settlement actually awarded. Long parties scroll above a fixed footer. 建议
+            const float firstH = 102, expH = 164, coinsH = 124, catchH = 148, noteH = 118, sheetW = 1096;
+            float bodyH = summary.exp.Count * expH + (summary.firstWin ? firstH : 0) + (summary.clover > 0 ? coinsH : 0)
+                + (summary.caught != null ? catchH : 0) + (over == "lose" ? noteH : 0);
+            if (session.EndingReward != null) bodyH += noteH;
+            Refit();
+            result = Framed(safe, "result").Middle(0, -18, sheetW, Mathf.Clamp(bodyH + 244, 398, 918));
             UiMotion.PopIn(result);
-            KitHeading(result, over switch { "win" => "胜利！", "caught" => "抓到啦！", "flee" => "溜走了", _ => "伙伴们累倒了" }, 900);
-            var content = ScrollContent(result, "summary", 102, 128);
+            string title = over switch { "win" => "胜利！", "caught" => "抓到啦！", "flee" => "溜走了", _ => "伙伴们累倒了" };
+            var band = Ribbon(result, title, null, 552, true);
+            foreach (bool right in new[] { false, true })
+            {
+                float side = right ? 1 : -1;
+                KitImage(band, over is "win" or "caught" ? "badge_star_gold" : "orn_cloud", 74).Middle(side * 260, 22, 74, 74);
+                KitImage(band, "deco_sprout_twin", 48).Middle(side * 301, -14, 48, 38);
+            }
+            // 12-12 (QT, precision round): Small painted clouds bracket the crown, clear of the measured list and labels. 建议
+            KitImage(result, "orn_cloud", 92).TopL(72, 20, 92, 64);
+            KitImage(result, "orn_cloud", 92).TopR(72, 20, 92, 64);
+            var content = ScrollContent(result, "summary", 96, 148);
             content.sizeDelta = new Vector2(0, bodyH);
             float y = 0;
-            RectTransform Row(float h)
+            RectTransform Row(float h, Color tint, float width = 1008)
             {
-                var row = Rect("row", content).TopL(8, y, 808, h - 6); y += h; return row;
+                // 12-12 (QT, precision round): An oatmeal edge separates every award from the cream sheet.
+                var row = Panel(content, "row", Color.white, SubCard, false)
+                    .Dock(.5f, 1, .5f, 1, 0, -y - 6, width, h - 18);
+                if (tint != Milk) Panel(row, "wash", tint, FlatSmall, false).Pad(5, 8, 5, 5);
+                y += h;
+                return row;
             }
+            void Stamp(RectTransform row, string icon, Color tint)
+            {
+                var med = Medal(row, "medallion", 92, tint).Dock(0, .5f, .5f, .5f, 75, 2, 92, 92);
+                KitImage(med, icon, 82).rectTransform.Fill(6);
+            }
+            // 12-12 (QT, precision round): Keep art as a direct row child for the existing Gale bust pass. 建议
+            void Portrait(RectTransform row, Sprite portrait)
+            {
+                var turf = Medal(row, "meadow", 118, LeafTint).Dock(0, .5f, .5f, .5f, 86, 2, 118, 118);
+                KitGlyph(turf, "turf", FrameArt("pet_turf_pad")).LowL(6, 6, 106, 48);
+                KitGlyph(row, "art", portrait).Dock(0, .5f, .5f, .5f, 86, 9, 108, 108);
+            }
+            if (bodyH == 0) KitImage(result, "orn_cloud", 136).Middle(0, 20, 136, 110);
             if (summary.firstWin)
-                Chip(Row(66), "今日首胜：经验 ×2！", Picked, 426, 44).TopL(10, 5, 426, 44);
+            {
+                var first = Row(firstH, Picked, 584);
+                KitImage(first, "badge_first_win_seal", 96).Middle(-232, 0, 96, 96);
+                Label(first, "今日首胜：经验 ×2！", 33, Ink, true).Pad(94, 4, 24, 0);
+            }
             int index = 0;
             foreach (var (uid, name, amount) in summary.exp)
             {
-                var row = Row(94); var pet = s.Pet(uid);
+                // 12-12 (QT, precision round): Put the XP line on its own card. 建议
+                var row = Row(expH, Milk); var pet = s.Pet(uid);
                 if (pet != null)
                 {
                     var art = Resources.Load<Sprite>("Icons/Pets/pet_" + pet.species + (pet.evolved ? "_evo" : ""))
                         ?? Resources.Load<Sprite>("Icons/Pets/pet_" + pet.species);
-                    KitGlyph(row, "art", art).TopL(8, 4, 76, 76);
+                    // 12-12 (QT, precision round): Separate portrait, XP, level-up seal and value from the animated fill. 建议
+                    Portrait(row, Kit6("pet_" + pet.species + (pet.evolved ? "_evo" : "")) ?? art);
                 }
-                Label(row, $"{name}  <size=26>经验 +{amount}</size>", FsSub, Ink, true, TextAlignmentOptions.Left).TopL(98, 0, 450, 44);
+                // 12-12 (QT, precision round): Round the XP caption up to the director's minimum. 建议
+                Label(row, $"{name}  <size=27>经验 +{amount}</size>", 33, Ink, true, TextAlignmentOptions.Left).TopL(174, 16, 594, 52);
                 var up = summary.levelUps.FirstOrDefault(u => u.uid == uid);
-                if (up.uid != null) Chip(row, $"升级！Lv.{up.level}", Yellow, 168, 39).TopR(8, 2, 168, 39);
-                var bar = MakeBar(row, "exp", Sky); bar.root.TopL(98, 54, 500, 14);
-                bar.value.rectTransform.SetParent(row, false); bar.value.TopR(6, 42, 186, 40);
+                if (up.uid != null) Chip(row, $"升级！Lv.{up.level}", Picked, 196, 44).TopR(26, 14, 196, 44);
+                // 12-12 (QT, F5 wiring): each levelled pet gets its own burst on its portrait
+                if (up.uid != null && row.Find("art") is RectTransform portraitArt) Lingmu.World.GameplayFx.Celebrate(portraitArt);
+                var bar = MakeBar(row, "exp", Sky); bar.root.TopL(174, 85, 598, 32);
+                bar.value.rectTransform.SetParent(row, false); bar.value.TopR(24, 76, 174, 50);
                 if (pet != null)
                 {
                     int next = Mathf.Max(1, PetMath.ExpToNext(pet.level)); bool max = pet.level >= PetMath.MaxLevel;
@@ -113,27 +159,42 @@ namespace Lingmu.UI
                 }
                 index++;
             }
-            if (summary.clover > 0)
-            {
-                var row = Row(68); Clover(row, 42).TopL(20, 8, 42, 42);
-                Label(row, $"四叶草 +{summary.clover}", FsBody, Ink, true, TextAlignmentOptions.Left).Pad(98, 0, 12, 0);
-            }
-            if (session.EndingReward != null)
-                Label(Row(68), session.EndingReward, FsBody, WoodDark, true, TextAlignmentOptions.Left).Pad(20, 0, 12, 0);
+            // 12-12 (QT, precision round): The new friend precedes currency. Never infer rewards from the outcome heading. 建议
             if (summary.caught != null)
             {
-                var row = Row(94); var caught = s.Pet(summary.caught.uid) ?? s.pets.LastOrDefault(p => PetMath.DisplayName(p) == summary.caught.name);
-                if (caught != null) KitGlyph(row, "art", Resources.Load<Sprite>("Icons/Pets/pet_" + caught.species)).TopL(5, 0, 80, 80);
+                var row = Row(catchH, RoseTint);
+                var caught = s.Pet(summary.caught.uid) ?? s.pets.LastOrDefault(p => PetMath.DisplayName(p) == summary.caught.name);
+                if (caught != null) Portrait(row, Kit6("pet_" + caught.species) ?? Resources.Load<Sprite>("Icons/Pets/pet_" + caught.species));
                 Label(row, summary.caught.joined ? $"{summary.caught.name} 加入了队伍（好感 {summary.caught.affection}）" :
-                    $"{summary.caught.name} 去家园等你了", FsSub, Ink, true, TextAlignmentOptions.Left).Pad(98, 0, 8, 0);
+                    $"{summary.caught.name} 去家园等你了", FsBody, Ink, true, TextAlignmentOptions.Left).Pad(174, 4, 24, 0);
             }
-            if (over == "lose") Label(Row(70), "野生宠物跑开了。回家让伙伴们休息一下吧", FsSub, Ink).rectTransform.Fill();
-            Button(result, "继续", Yellow, WoodDark, FsBody, () =>
+            if (summary.clover > 0)
+            {
+                var row = Row(coinsH, LeafTint);
+                // 12-12 (QT, precision round): Balance the pile against a low-contrast sprout on the unoccupied side. 建议
+                Stamp(row, "icon_currency_clover_pile", Picked);
+                KitImage(row, "deco_rule_wave_dots", 144).TopR(42, 26, 144, 48);
+                Label(row, $"四叶草 +{summary.clover}", 34, Ink, true, TextAlignmentOptions.Left).Pad(174, 4, 24, 0);
+            }
+            if (session.EndingReward != null)
+            {
+                var row = Row(noteH, SeaTint);
+                Stamp(row, "icon_trophy", Picked);
+                Label(row, session.EndingReward, FsBody, WoodDark, true, TextAlignmentOptions.Left).Pad(174, 4, 24, 0);
+            }
+            if (over == "lose")
+            {
+                var row = Row(noteH, Milk);
+                Stamp(row, "heart", RoseTint);
+                Label(row, "野生宠物跑开了。回家让伙伴们休息一下吧", FsSub, Ink).Pad(144, 4, 26, 0);
+            }
+            Button(result, "继续", Yellow, WoodDark, FsTitle, () =>   // 12-13 (QT, G3 review): primary key label at title size 建议
             {
                 gameObject.SetActive(false); var after = outcomeAfter; outcomeAfter = null;
                 after?.Invoke(); session.CloseBattleResult(); Closed?.Invoke();
             })
-                .Dock(.5f, 0, .5f, 0, 0, 30, 288, 82);
+                // 12-12 (QT, precision round): Keep the only primary independent from the scrolling content. 建议
+                .Dock(.5f, 0, .5f, 0, 0, 22, 440, 112);
         }
     }
 }

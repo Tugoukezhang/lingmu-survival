@@ -105,18 +105,38 @@ namespace Lingmu.UI
         }
     }
 
-    // a button shrinks to 94 % while held (tap feedback on phones, docs/18 动效和手感)
-    // 12-12 (QR, review round 9): Keep a 44 dp pad through the press. Use a 360 dp landscape height if hardware density is unavailable. 建议
+    // 12-12 (QT, precision round): Keep the logical hit area fixed while the key compresses. Selection belongs to the view. 建议
     public class UiPress : UIBehaviour, IPointerDownHandler, IPointerUpHandler, IPointerExitHandler
     {
         Button button;
         Graphic hit;
-        float target = 1, s = 1;
+        Image face, shade, glyph;
+        TMPro.TextMeshProUGUI label;
+        Color normal, ink;
+        bool tab, selected, down, disabled;
+        float s = 1;
+        Vector2 displacement;
+
+        internal void Bind(Image surface, Image shadow, TMPro.TextMeshProUGUI caption, Color bg, bool isTab, bool on)
+        {
+            // 12-12 (QT, precision round): Pooled snack keys bind while their parent is inactive, before OnEnable.
+            button = GetComponent<Button>(); hit = GetComponent<Graphic>();
+            face = surface; shade = shadow; label = caption; normal = bg; ink = caption.color;
+            tab = isTab; selected = on;
+            Paint();
+        }
+        internal void Select(bool on)
+        {
+            if (selected == on) return;
+            selected = on; Paint();
+        }
+        internal void Icon(Image art) { glyph = art; Paint(); }
         protected override void OnEnable()
         {
             base.OnEnable();
             button = GetComponent<Button>(); hit = GetComponent<Graphic>();
-            Fit();
+            // 12-12 (QT, precision round): Reconcile a reused battle control before the first render.
+            if (face) Paint(); else Fit();
         }
         protected override void Start() { base.Start(); Fit(); }
         protected override void OnRectTransformDimensionsChange() { base.OnRectTransformDimensionsChange(); Fit(); }
@@ -124,7 +144,8 @@ namespace Lingmu.UI
         {
             float scale = Mathf.Max(.001f, parent.lossyScale.x);
             float dpi = Application.isMobilePlatform ? Screen.dpi : 0;
-            return Mathf.Max(UiKit.TouchMin, 44 * (dpi > 0 ? dpi / 160 : Screen.height / 360f) / scale);
+            // 12-12 (QT, precision round): Enforce the director's physical reference minimum as well as the existing density guard. 建议
+            return Mathf.Max(UiKit.Target, 44 * (dpi > 0 ? dpi / 160 : Screen.height / 360f) / scale);
         }
         void Fit()
         {
@@ -132,30 +153,50 @@ namespace Lingmu.UI
             var r = hit.rectTransform.rect;
             float min = TapSize(transform.parent);
             float x = Mathf.Max(0, min - r.width) * .5f, y = Mathf.Max(0, min - r.height) * .5f;
-            hit.raycastPadding = new Vector4(r.xMin * (1 - s) - x, r.yMin * (1 - s) - y,
-                -r.xMax * (1 - s) - x, -r.yMax * (1 - s) - y) / s;
+            // 12-12 (QT, precision round): Invert scale and movement in the raycast padding so a held edge never slips away.
+            hit.raycastPadding = new Vector4(r.xMin * (1 - s) - x - displacement.x, r.yMin * (1 - s) - y - displacement.y,
+                -r.xMax * (1 - s) - x + displacement.x, -r.yMax * (1 - s) - y + displacement.y) / s;
         }
-        // 12-12 (QR, review round 9): Give even a fast tap a down frame, ignore disabled keys and reset recycled controls. 建议
+
+        // 12-12 (QT, precision round): Shift around the visual centre even for corner-anchored keys. Repaint only on state changes. 建议
+        void Paint()
+        {
+            disabled = button && !button.interactable;
+            if (disabled) down = false;
+            bool on = selected && !disabled;
+            var r = hit.rectTransform;
+            s = down ? .95f : on ? 1.03f : 1;
+            var shift = r.rect.center * (1 - s);
+            shift.y += (down ? -3 : on && tab ? 6 : 0) * UiKit.Unit;
+            r.anchoredPosition += shift - displacement;
+            displacement = shift;
+            r.localScale = Vector3.one * s;
+            Fit();
+            if (!face) return;
+            face.sprite = UiKit.KeyFace(normal, down, on, disabled, tab);
+            shade.enabled = !disabled;
+            // 12-12 (QT, precision round): Pressing softens the halo without shifting the hollow shadow across the face. 建议
+            shade.sprite = UiKit.KeyShadow(tab, down);
+            var tint = shade.color; tint.a = down ? .08f : .16f; shade.color = tint;
+            label.color = disabled ? UiKit.DisabledInk : on && tab ? UiKit.WoodDark : ink;
+            if (glyph) glyph.color = new Color(1, 1, 1, disabled ? .55f : 1);
+        }
         public void OnPointerDown(PointerEventData e)
         {
             if (button && button.IsInteractable() && e.button == PointerEventData.InputButton.Left)
-            {
-                target = s = .94f; transform.localScale = Vector3.one * s; Fit();
-            }
+            { down = true; Paint(); }
         }
-        public void OnPointerUp(PointerEventData e) => target = 1;
-        public void OnPointerExit(PointerEventData e) => target = 1;
+        public void OnPointerUp(PointerEventData e) => Release();
+        public void OnPointerExit(PointerEventData e) => Release();
+        void Release() { if (down) { down = false; Paint(); } }
         protected override void OnDisable()
         {
-            if (s != 1) transform.localScale = Vector3.one;
-            target = s = 1;
+            Release();
             base.OnDisable();
         }
         void Update()
         {
-            if (s == target) return;
-            s = Mathf.MoveTowards(s, target, Time.unscaledDeltaTime * .85f);
-            transform.localScale = Vector3.one * s; Fit();
+            if (face && disabled == button.interactable) Paint();
         }
     }
 }

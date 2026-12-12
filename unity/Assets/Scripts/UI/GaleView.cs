@@ -48,7 +48,12 @@ namespace Lingmu.UI
         Bar calmBar, vigorBar; Image windArrow, foeBadge, meBadge;
         Button fleeBtn, letGoBtn, snackBtn, netBtn, speedBtn, quickBtn, foeSwitchBtn, railBtn;
         TextMeshProUGUI railText, snackText;
+        // 12-12 (QT, precision round): This face reports the existing drag, never takes ownership of it.
         Image railShade;
+        RectTransform launch, windCard;
+        TextMeshProUGUI launchText;
+        Bar powerMeter;
+        bool showingPower;
         readonly Image[] bondPips = new Image[Gale.BondMax];
         // 12-12 (QR, review round 9): A ring of dots covers the usual finger loop without adding UI objects while drawing. 建议
         readonly Image[] strokeDots = new Image[80];
@@ -93,68 +98,92 @@ namespace Lingmu.UI
                 strokeDots[i] = Panel(strokeLayer, "dot", new Color(1, .93f, .62f, .95f), FlatCircle, false);
                 strokeDots[i].gameObject.SetActive(false);
             }
-            // the wild pet: top left
-            foeCard = Panel(root, "foe card", Color.white, SubCardSprite, false, true).rectTransform; foeCard.TopL(28, 24, 470, 128);
-            foeBadge = KitImage(foeCard, "el_normal", 40); foeBadge.TopL(18, 14, 40, 40);
-            foeName = Single(Label(foeCard, "", FsBody, WoodDark, true, TextAlignmentOptions.Left)); foeName.TopL(68, 8, 310, 48);
-            foeSwitchBtn = Button(foeCard, "1/2", CreamDark, WoodDark, FsMin, CycleTarget); foeSwitchBtn.TopR(12, 10, 84, 42);
+            // 12-12 (QT, precision round): Element medallions, one coloured spine per side, and broad recessed meters. 建议
+            RectTransform Combatant(string name, Color spine, Color tint, out Image badge)
+            {
+                var card = Panel(root, name, Color.white, MilkCard, false).rectTransform;
+                Panel(card, "spine", spine, Capsule, false).Dock(0, .5f, 0, .5f, 7, 0, 14, 116);
+                var medallion = Medal(card, "element", 94, tint).TopL(24, 25, 94, 94);
+                badge = KitImage(medallion, "el_normal", 84);
+                badge.rectTransform.Fill(7);
+                return card;
+            }
+            foeCard = Combatant("foe card", Red, RoseTint, out foeBadge);
+            foeCard.TopL(54, 30, 566, 150);
+            foeName = Single(Label(foeCard, "", FsBody, WoodDark, true, TextAlignmentOptions.Left));
+            foeSwitchBtn = Button(foeCard, "1/2", CreamDark, WoodDark, KeyType, CycleTarget);
+            foeSwitchBtn.TopR(16, 12, 116, 60);
             foeSwitchText = Single(foeSwitchBtn.GetComponentInChildren<TextMeshProUGUI>());
             foeSwitchBtn.gameObject.SetActive(false);
-            KitImage(foeCard, "heart", 28).LowL(18, 20, 28, 28);
-            calmBar = MakeBar(foeCard, "calm", Hex("f2a3b3")); calmBar.root.LowL(54, 24, 250, 20);
+            KitImage(foeCard, "heart", 36).LowL(126, 26, 36, 36);
+            calmBar = MakeBar(foeCard, "calm", Red); calmBar.root.LowL(172, 29, 226, 30);
             calmBar.value.gameObject.SetActive(false);
-            calmText = Single(Label(foeCard, "", FsMin, WoodDark, true, TextAlignmentOptions.Left)); calmText.LowL(314, 12, 150, 48);
-            // my pet: bottom left
-            meCard = Panel(root, "me card", Color.white, SubCardSprite, false, true).rectTransform; meCard.LowL(28, 24, 470, 128);
-            meBadge = KitImage(meCard, "el_normal", 40); meBadge.TopL(18, 14, 40, 40);
-            meName = Single(Label(meCard, "", FsBody, WoodDark, true, TextAlignmentOptions.Left)); meName.TopL(68, 8, 390, 48);
-            Single(Label(meCard, "活力", FsMin, Muted, true, TextAlignmentOptions.Left)).LowL(16, 12, 70, 48);
-            vigorBar = MakeBar(meCard, "vigor", Grass); vigorBar.root.LowL(86, 24, 220, 20);
+            calmText = Single(Label(foeCard, "", FsMin, WoodDark, true, TextAlignmentOptions.Left));
+            calmText.LowL(416, 20, 146, 48);
+            meCard = Combatant("me card", Yellow, Picked, out meBadge);
+            meCard.LowL(54, 30, 560, 150);
+            meName = Single(Label(meCard, "", FsBody, WoodDark, true, TextAlignmentOptions.Left)); meName.TopL(132, 15, 390, 48);
+            Single(Label(meCard, "活力", FsMin, Muted, true, TextAlignmentOptions.Left)).LowL(132, 20, 64, 48);
+            vigorBar = MakeBar(meCard, "vigor", Grass); vigorBar.root.LowL(196, 29, 206, 30);
             vigorBar.value.gameObject.SetActive(false);
-            vigorText = Single(Label(meCard, "", FsMin, WoodDark, true, TextAlignmentOptions.Left)); vigorText.LowL(316, 12, 150, 48);
-            // 12-12 (QQ, Antigravity round 8 #8): 等名字填好再给整行定位，保留原尺寸和圆点。
-            bond = Panel(meCard, "bond", Cream, FlatSmall, false).rectTransform;
-            Single(Label(bond, "羁绊", FsMin, Muted, true)).LowL(8, 0, 66, 46);
+            vigorText = Single(Label(meCard, "", FsMin, WoodDark, true, TextAlignmentOptions.Left)); vigorText.LowL(420, 20, 132, 48);
+            bond = Panel(meCard, "bond", Color.white, SlotFilled, false).rectTransform;
+            Single(Label(bond, "羁绊", FsMin, Muted, true)).LowL(6, 0, 62, 50);
             for (int i = 0; i < bondPips.Length; i++)
             {
-                bondPips[i] = Panel(bond, "pip", Rule, FlatCircle, false);
-                bondPips[i].LowL(78 + i * 22, 15, 16, 16);
+                var socket = Panel(bond, "socket", Milk, FlatCircle, false).LowL(72 + i * 32, 11, 28, 28);
+                bondPips[i] = Panel(socket, "pip", Rule, FlatCircle, false);
+                bondPips[i].rectTransform.Fill(3);
             }
-            // the wind: top right
-            var wind = Panel(root, "wind", Color.white, DarkGlass, false, true).rectTransform; wind.TopR(28, 24, 250, 92);
-            // an arrow drawn from three bars (shaft and a two-stroke head), turned to where the wind blows on screen
-            var arrow = Rect("arrow", wind); arrow.Dock(0, .5f, .5f, .5f, 52, 0, 56, 56);
-            windArrow = Panel(arrow, "shaft", Hex("5f93ad"), Capsule, false); windArrow.rectTransform.Middle(-3, 0, 40, 9);
-            foreach (float a in new[] { 40f, -40f })
-            {
-                var head = Panel(arrow, "head", Hex("5f93ad"), Capsule, false).rectTransform;
-                head.Place(new Vector2(.5f, .5f), new Vector2(1, .5f), new Vector2(19, 0), new Vector2(24, 9)); head.localRotation = Quaternion.Euler(0, 0, a);
-            }
-            windText = Single(Label(wind, "", FsSub, WoodDark, true, TextAlignmentOptions.Left)); windText.Pad(100, 0, 14, 0);
-            speedBtn = Button(root, "2倍速", CreamDark, WoodDark, FsMin, ToggleSpeed); speedBtn.TopR(28, 128, 156, 68);
+            // 12-12 (QT, precision round): A stationary compass surrounds the original screen-space wind arrow. 建议
+            windCard = Panel(root, "wind", Color.white, MilkCard, false).TopR(54, 42, 292, 104);
+            var dial = Medal(windCard, "compass", 128, SeaTint).TopL(-10, -12, 128, 128);
+            Panel(dial, "ticks", Hex("5F95AB"), CompassTicks, false).rectTransform.Fill(4);
+            var arrow = Rect("arrow", dial).Middle(0, 0, 78, 78);
+            windArrow = Panel(arrow, "shaft", Hex("457F99"), Capsule, false);
+            windArrow.Middle(-4, 0, 68, 10);
+            Panel(arrow, "head", Hex("457F99"), Direction, false).Middle(24, 0, 40, 38).localRotation = Quaternion.Euler(0, 0, -90);
+            Panel(arrow, "hub", Milk, FlatCircle, false).Middle(0, 0, 8, 8);
+            windText = Single(Label(windCard, "", FsSub, WoodDark, true)); windText.Pad(124, 4, 12, 0);
+            speedBtn = Button(root, "2倍速", WoodMid, Ivory, KeyType, ToggleSpeed); speedBtn.TopR(54, 176, 182, 68);
             speedText = speedBtn.GetComponentInChildren<TextMeshProUGUI>();
-            // the hint line
-            var hintBox = Panel(root, "hint", Color.white, DarkGlass, false).rectTransform; hintBox.Dock(.5f, 1, .5f, 1, 0, -30, 900, 80);
-            hint = Label(hintBox, "", FsSub, WoodDark, true); hint.Pad(28, 2, 28, 2);
-            fleeBtn = Button(root, "溜走", CreamDark, WoodDark, FsSub, Flee); fleeBtn.LowR(28, 24, 156, TouchMin);
-            letGoBtn = Button(root, "让它回去", Grass, WoodDark, FsSub, LetGo); letGoBtn.LowR(198, 24, 226, TouchMin);
+            var hintBox = Panel(root, "hint", FloatInk, Capsule, false).rectTransform;
+            hint = Label(hintBox, "", FsSub, Ivory, true); hint.Pad(38, 4, 38, 4);
+
+            // 12-12 (QT, precision round): Pull and release remain field gestures. This gold action zone passes all touches straight through. 建议
+            launch = Panel(root, "launch gesture", Color.white, BtnYellow, false, true).rectTransform;
+            KitImage(launch, "icon_wind_gale", 86).Dock(0, .5f, 0, .5f, 22, 3, 86, 86);
+            launchText = Single(Label(launch, "后拉瞄准", 34, WoodDark, true)); launchText.Pad(112, 8, 26, 0);
+            powerMeter = MakeBar(launch, "power", Sky);
+            powerMeter.root.Pad(118, 22, 36, 84);
+            powerMeter.root.gameObject.SetActive(false);
+            fleeBtn = Button(root, "溜走", CreamDark, Muted, KeyType, Flee); fleeBtn.LowR(54, 48, 136, 92);
+            letGoBtn = Button(root, "让它回去", CreamDark, WoodDark, KeyType, LetGo); letGoBtn.LowR(214, 40, 232, Target);
             letGoBtn.gameObject.SetActive(false);
-            snackBtn = Button(root, "喂零食", Cream, WoodDark, FsSub, ToggleSnacks); snackBtn.LowR(198, 24, 174, TouchMin);
-            snackText = snackBtn.GetComponentInChildren<TextMeshProUGUI>();
-            netBtn = Button(root, "藤网", Grass, WoodDark, FsSub, UseVineNet); netBtn.LowR(386, 24, 166, TouchMin);
-            netText = netBtn.GetComponentInChildren<TextMeshProUGUI>();
-            railBtn = Button(root, "风轨", Grass, WoodDark, FsSub, ToggleRail);
+            TextMeshProUGUI ItemLabel(Button button, string icon)
+            {
+                var art = KitImage(button.transform, icon, 60);
+                art.Dock(0, .5f, 0, .5f, 14, 2, 60, 60);
+                button.GetComponent<UiPress>().Icon(art);
+                var caption = button.GetComponentInChildren<TextMeshProUGUI>();
+                caption.Pad(76, 6, 12, 2);
+                return caption;
+            }
+            snackBtn = Button(root, "喂零食", CreamDark, WoodDark, KeyType, ToggleSnacks); snackBtn.LowR(212, 38, 254, 116);
+            snackText = ItemLabel(snackBtn, "item_berry");
+            netBtn = Button(root, "藤网", CreamDark, WoodDark, KeyType, UseVineNet); netBtn.LowR(486, 38, 240, 116);
+            netText = ItemLabel(netBtn, "item_net_vine");
+            railBtn = Button(root, "风轨", CreamDark, WoodDark, KeyType, ToggleRail);
             railText = railBtn.GetComponentInChildren<TextMeshProUGUI>();
-            quickBtn = Button(root, "一键安抚", Yellow, WoodDark, FsSub, DoQuickCalm); quickBtn.LowR(28, 122, 200, TouchMin);
+            quickBtn = Button(root, "一键安抚", CreamDark, WoodDark, KeyType, DoQuickCalm); quickBtn.LowR(54, 182, 212, Target);
             snackPanel = Panel(root, "snack panel", Color.white, SubCardSprite, false, true).rectTransform;
-            snackPanel.LowR(28, 122, 680, 110);
+            snackPanel.LowR(54, 178, 836, 128);
             snackPanel.gameObject.SetActive(false);
-            // 12-12 (QR, review round 9): Build controls and feedback once. Inactive slots cost no draws, even when many pets collide. 建议
             for (int i = 0; i < foods.Length; i++)
             {
                 int slot = i;
                 foods[i] = Button(snackPanel, "零食", Cream, WoodDark, FsMin, () => UseSnack(foodIds[slot]));
-                foods[i].LowL(16 + i * 166, 14, 156, 82);
+                foods[i].LowL(16 + i * 204, 12, 192, Target);
             }
             feedbackLayer = Rect("calm feedback", root).Fill();
             var outline = Resources.Load<Material>("Materials/FloatTextBold");
@@ -212,7 +241,8 @@ namespace Lingmu.UI
         {
             if (g == null) return;
             var foe = CurrentFoe(); var m = foe.mon; var pet = g.Pet;
-            foeName.text = $"{m.name}  <size=26>Lv.{m.level} · {(g.Boss ? "灯塔破雾" : foe.temper == "bold" ? "好斗" : "胆小")}</size>";
+            // 12-12 (QT, precision round): Match the reference minimum on the level and temperament. 建议
+            foeName.text = $"{m.name}  <size=27>Lv.{m.level} · {(g.Boss ? "灯塔破雾" : foe.temper == "bold" ? "好斗" : "胆小")}</size>";
             foeBadge.sprite = Kit(ElementBadge(m.element)); foeBadge.enabled = foeBadge.sprite;
             foeSwitchBtn.gameObject.SetActive(g.foes.Count(f => !f.fled) > 1);
             // 12-04: "1/2 切换" wrapped onto two lines inside the 84 px chip; the arrow says "switch" on one line
@@ -220,27 +250,29 @@ namespace Lingmu.UI
             int calm = phase == "moving" ? foeViews[targetIdx].revealedCalm : foe.calm;
             SetBar(calmBar, calm / (float)Gale.CalmMax, ""); calmText.text = $"安心 {calm}";
             if (g.Boss && arena.FogCount > 0) calmText.text = $"雾罩 ×{arena.FogCount}";
-            calmBar.fill.color = calm == Gale.CalmMax ? Yellow : Hex("f2a3b3");
-            meName.text = $"{pet.name}  <size=26>Lv.{pet.level}</size>";
+            // 12-12 (QT, precision round): Switch the actual matte fill without multiplying two pigments.
+            calmBar.Tint(calm == Gale.CalmMax ? Yellow : Red);
+            meName.text = $"{pet.name}  <size=27>Lv.{pet.level}</size>";
             // 12-12 (QQ, Antigravity round 8 #8): 换目标或换伙伴时，按当前字号重新留白。
             LayoutCards();
             meBadge.sprite = Kit(ElementBadge(pet.element)); meBadge.enabled = meBadge.sprite;
             float f = pet.hp / (float)Mathf.Max(1, pet.maxHp);
-            SetBar(vigorBar, f, ""); vigorText.text = $"{pet.hp}/{pet.maxHp}"; vigorBar.fill.color = f > .5f ? Grass : f > .2f ? Orange : Red;
-            for (int i = 0; i < bondPips.Length; i++) bondPips[i].color = i < g.bond ? GrassDark : Rule;
+            // 12-12 (QT, precision round): Match life and bond to the field palette, using unchanged thresholds. 建议
+            SetBar(vigorBar, f, ""); vigorText.text = $"{pet.hp}/{pet.maxHp}"; vigorBar.Tint(f > .5f ? Grass : f > .2f ? Orange : Red);
+            for (int i = 0; i < bondPips.Length; i++) bondPips[i].color = i < g.bond ? Orange : Rule;
             float s = g.field.wind.Len;
             windText.text = s < 2.5f ? "风：微风" : s < 3.0f ? "风：和风" : "风：大风";
             PointWindArrow();
 
             speedText.text = fast ? "2倍速 ✓" : "2倍速";
-            speedBtn.image.color = fast ? Yellow : CreamDark;
+            // 12-12 (QT, precision round): Preserve the speed checkmark without competing with the launch colour.
+            speedBtn.GetComponent<UiPress>().Select(fast);
 
             bool aimPhase = phase == "aim";
             if (aimPhase || phase == "rail") arena.SetShooter(meView);
             bool hasFood = g.b.inventory.Any(st => st.count > 0 && PetCare.IsPetFood(st.id));
             snackBtn.gameObject.SetActive(aimPhase && !g.Boss);
             snackBtn.interactable = !foe.Calm && !foe.snacked && hasFood;
-            snackBtn.image.color = snackBtn.interactable ? Cream : CreamDark;
             if (snackBtn.gameObject.activeSelf)
             {
                 // The dex reveals favourite food for a caught species. A favourite tasted in this encounter is known too.
@@ -249,7 +281,8 @@ namespace Lingmu.UI
                     save.pets.Any(p => p.species == m.species) || (g.b.bait.TryGetValue(m.uid, out var bait) && bait >= 1.49);
                 string foodId = known ? GameData.Species(m.species).food : null;
                 string food = string.IsNullOrEmpty(foodId) ? null : GameData.Item(foodId)?.name;
-                snackText.text = food == null ? "喂零食" : $"喂零食\n<size=68%>最爱·{food}</size>";
+                // 12-12 (QT, precision round): Keep favourite food legible under the unchanged action caption. 建议
+                snackText.text = food == null ? "喂零食" : $"喂零食\n<size=92%>最爱·{food}</size>";
             }
 
             int vines = Inventory.CountOf(g.b.inventory, "item_net_vine");
@@ -259,7 +292,8 @@ namespace Lingmu.UI
             if (railBtn.gameObject.activeSelf)
             {
                 railText.text = drawingRail ? "取消" : "风轨";
-                railBtn.LowR(g.Boss ? 198 : vines > 0 ? 566 : 386, 24, 156, TouchMin);
+                // 12-12 (QT, precision round): Extra utilities share a second row, above the item controls. 建议
+                railBtn.LowR(292, 182, 158, Target);
             }
             netBtn.gameObject.SetActive(aimPhase && !g.Boss && vines > 0);
             if (netBtn.gameObject.activeSelf)
@@ -267,33 +301,65 @@ namespace Lingmu.UI
                 // 12-05 review: the net is deterministic, so show the calm still missing instead of a bare 0% / 100%.
                 int percent = Gale.VineNetPercent(g, foe);
                 string odds = percent > 0 ? "能收服" : foe == null ? "" : $"安心 {Mathf.Min(foe.calm, Gale.CalmFriendly)}/{Gale.CalmFriendly}";
-                netText.text = $"藤网×{vines}\n<size=76%>{odds}</size>";
-                netBtn.image.color = percent > 0 ? Grass : CreamDark;
+                // 12-12 (QT, precision round): Respect the body minimum for the existing calm requirement. 建议
+                netText.text = $"藤网×{vines}\n<size=92%>{odds}</size>";
+                // 12-12 (QT, precision round): Indicate readiness in the ink only. The net remains secondary.
+                netText.color = percent > 0 ? GrassDark : WoodDark;
             }
             quickBtn.gameObject.SetActive(aimPhase && Gale.CanQuickCalm(g));
+            // 12-12 (QT, precision round): Only draw the gesture while it can be used.
             if (!aimPhase) snackPanel.gameObject.SetActive(false);
+            LaunchState();
         }
 
-        // 12-12 (QQ, Antigravity round 8 #8): 切换钮与完整特性之间至少留 12 屏幕像素 建议
+        // 12-12 (QT, precision round): Keep the title, switch and tutorial in disjoint regions, even with large text. 建议
         void LayoutCards()
         {
             bool switching = foeSwitchBtn.gameObject.activeSelf;
-            float nameWidth = g.Boss ? 390 : 310;
-            if (switching) nameWidth = Mathf.Max(nameWidth, Mathf.Ceil(foeName.preferredWidth));
-            foeName.TopL(68, 8, nameWidth, 48);
-            float scale = foeName.canvas ? foeName.canvas.rootCanvas.scaleFactor : 1f;
-            float gap = scale > 0 ? Mathf.Max(12f, Mathf.Ceil(12f / scale)) : 12f;
-            var chip = (RectTransform)foeSwitchBtn.transform;
-            float width = foeName.rectTransform.offsetMax.x + gap - chip.offsetMin.x;
-            foeCard.SetSizeWithCurrentAnchors(RectTransform.Axis.Horizontal, switching ? Mathf.Max(470, width) : 470);
+            float room = Mathf.Max(566, 132 + Mathf.Ceil(foeName.preferredWidth) + (switching ? 152 : 24));
+            foeCard.SetSizeWithCurrentAnchors(RectTransform.Axis.Horizontal, room);
+            foeName.TopL(132, 15, room - (switching ? 284 : 156), 48);
+            bool beside = meName.preferredWidth < 212;
+            meCard.SetSizeWithCurrentAnchors(RectTransform.Axis.Vertical, beside ? 150 : 202);
+            if (beside) bond.TopR(18, 14, 176, 50);
+            else bond.LowL(132, 70, 176, 50);
+            launch.Dock(.5f, 0, .5f, 0, -56, 30, 334, 130);
+            FitHint();
+        }
 
-            // 12-12 (QQ, Antigravity round 8 #8): 羁绊优先用标题右侧，长名字才增高一行，横边距 16、上边距 12、行间各 6 建议
-            const float bondWidth = 148, bondHeight = 46;
-            float room = meCard.rect.width - 16 - bondWidth - meName.rectTransform.offsetMin.x;
-            bool besideName = meName.preferredWidth + gap <= room;
-            meCard.SetSizeWithCurrentAnchors(RectTransform.Axis.Vertical, besideName ? 128 : 128 + bondHeight);
-            if (besideName) bond.TopR(16, 12, bondWidth, bondHeight);
-            else bond.LowL(16, 66, bondWidth, bondHeight);
+        // 12-12 (QT, precision round): Reflow the same HUD when the inset area changes during play.
+        internal void Refit()
+        {
+            FitSafe(hud);
+            FitHint();
+        }
+
+        // 12-12 (QT, precision round): A long ambush instruction can use two or three lines without reducing type. 建议
+        void FitHint()
+        {
+            var box = (RectTransform)hint.transform.parent;
+            float left = foeCard.rect.width + 78, right = windCard.rect.width + 88;
+            float available = Mathf.Max(360, hud.rect.width - left - right);
+            float width = Mathf.Clamp(hint.GetPreferredValues(hint.text).x + 84, 240, Mathf.Min(920, available));
+            float height = Mathf.Max(84, hint.GetPreferredValues(hint.text, width - 76, 0).y + 28);
+            float centre = Mathf.Clamp(hud.rect.width * .5f, left + width * .5f, hud.rect.width - right - width * .5f);
+            box.Dock(0, 1, .5f, 1, centre, -36, width, height);
+        }
+
+        // 12-12 (QT, precision round): Reflect the exact preview power in Update. No new gesture, timer or shot path. 建议
+        void LaunchState()
+        {
+            bool aiming = phase == "aim";
+            if (launch.gameObject.activeSelf != aiming) launch.gameObject.SetActive(aiming);
+            if (!aiming) return;
+            if (showingPower != aimOk)
+            {
+                showingPower = aimOk;
+                launchText.text = aimOk ? "松手弹出" : "后拉瞄准";
+                launchText.Pad(112, aimOk ? 38 : 8, 26, 0);
+                powerMeter.root.gameObject.SetActive(aimOk);
+            }
+            if (aimOk) SetBar(powerMeter, aimPower, "");
         }
 
         void PointWindArrow()
@@ -308,10 +374,8 @@ namespace Lingmu.UI
         {
             hint.text = text;
             hint.transform.parent.gameObject.SetActive(!string.IsNullOrEmpty(text));
-            // 12-08 (QK, GPT + Antigravity round 6: "a passive 顺风 ×1.3 fills a half-width cream panel, heavier than the pets"):
-            // the strip fits its words; a short hit note is a small capsule, long instructions still wrap at 900 建议
-            if (!string.IsNullOrEmpty(text) && hint.transform.parent is RectTransform box)
-                box.sizeDelta = new Vector2(Mathf.Clamp(hint.GetPreferredValues(text).x + 64, 240, 900), box.sizeDelta.y);
+            // 12-12 (QT, precision round): Measure against the live cards each time the tutorial copy changes.
+            if (!string.IsNullOrEmpty(text)) FitHint();
         }
 
         // ---------- start and end ----------
@@ -323,6 +387,8 @@ namespace Lingmu.UI
             ClearOrbViews();
             usedWind = usedBank = usedOrb = sawOrb = usedCombo = sawFullBond = fast = false; dragging = aimOk = false; targetIdx = 0;
             stroke.Clear(); ClearStroke();
+            // 12-12 (QT, precision round): Use the same inset canvas as the settlement without adding a hierarchy level.
+            FitSafe(hud);
             gameObject.SetActive(true); foreach (Transform part in hud) part.gameObject.SetActive(true);
             letGoBtn.gameObject.SetActive(false); snackPanel.gameObject.SetActive(false); fleeBtn.gameObject.SetActive(true);
             // the stage floats over the cloud sea, out beyond the island and behind the camera's back, so the island stays out of view
@@ -394,7 +460,8 @@ namespace Lingmu.UI
             foreach (Transform part in hud) part.gameObject.SetActive(part == banner);
             var plate = banner.GetComponent<Image>();
             var oldPaper = plate.sprite; var oldColor = plate.color;
-            plate.sprite = FlatSmall; plate.color = Cream;
+            // 12-12 (QT, precision round): Keep high contrast on the temporary introductory banner.
+            plate.sprite = FlatSmall; plate.color = WoodMid;
             banner.localScale = Vector3.one; Say(Lighthouse.Text.boss_intro[0]);
             yield return new WaitForSecondsRealtime(2.8f);
             // 建议：收字 0.25 秒，再用 1 秒落地；雾环这时才回到规则判定点。
@@ -531,7 +598,8 @@ namespace Lingmu.UI
                 if (!art || !art.TryGetComponent<Image>(out var image) || !image.sprite) continue;
                 string pet = image.sprite.texture.name;
                 if (!pet.StartsWith("pet_", StringComparison.Ordinal)) continue;
-                var bust = Resources.Load<Sprite>("Gale/bust_" + pet.Substring("pet_".Length));
+                // 12-12 (QT, precision round): Prefer complete silhouettes on the grass stamp. Cropped busts are a fallback.
+                var bust = Kit6(pet) ?? Resources.Load<Sprite>("Gale/bust_" + pet.Substring("pet_".Length));
                 if (bust) image.sprite = bust;
             }
         }
@@ -580,7 +648,8 @@ namespace Lingmu.UI
                 string caption = $"{(fav ? "★" : "")}{def?.name ?? st.id}×{st.count}";
                 foods[i].name = "button " + caption;
                 foods[i].SetLabel(caption);
-                foods[i].image.color = fav ? Yellow : Cream;
+                // 12-12 (QT, precision round): The existing favourite star stays visible on a paper choice.
+                foods[i].GetComponentInChildren<TextMeshProUGUI>().color = fav ? GrassDark : Ink;
             }
         }
 
@@ -660,9 +729,11 @@ namespace Lingmu.UI
                 arena.CircleHint(fv, phase == "circle" && foe.Calm);
                 if (phase is "aim" or "circle") GaleArena.Face(fv, g.team[Gale.NearestPet(g, foe.body.p)].p - foe.body.p);
             }
+            // 12-12 (QT, precision round): Reuse the normal input path, then reflect its result before coroutine screenshots.
             if (phase == "aim") AimInput();
             else if (phase == "rail") RailInput();
             else if (phase == "circle") CircleInput();
+            if (phase == "aim" || launch.gameObject.activeSelf) LaunchState();
             if (phase is "aim" or "circle")
             {
                 var lookTarget = CurrentFoe()?.body.p ?? g.Foe.body.p;
@@ -1232,7 +1303,7 @@ namespace Lingmu.UI
         IEnumerator WildTurn()
         {
             phase = "wild";
-            yield return Wait(.35f);
+            yield return Wait(.22f);   // 12-13 (QT, F4c pacing): .35 -> .22, the hand-over no longer drags 建议
             var acts = Gale.WildActs(g);
             foreach (var a in acts)
             {
@@ -1292,7 +1363,7 @@ namespace Lingmu.UI
             if (g.b.over != null) { if (g.b.over == "lose") Say("伙伴们都玩累了"); End(); yield break; }
             if (Gale.AllCalm(g)) { BeginCircle(); yield break; }
             arena.SetWind(g.field.wind); PointWindArrow();
-            yield return Wait(.25f);
+            yield return Wait(.15f);   // 12-13 (QT, F4c pacing): .25 -> .15 back to aiming 建议
             phase = "aim";
             Refresh();
             // 12-05 (WP-2C): wait for the button so the wild turn cannot overwrite the first full-gauge hint.
@@ -1386,7 +1457,7 @@ namespace Lingmu.UI
             {
                 var foe = g.foes[i]; if (foe.fled || !foe.Calm) continue;
                 var fv = foeViews[i];
-                Vector2 c = cam.WorldToScreenPoint(fv.holder.position + Vector3.up * fv.height * .45f);
+                Vector2 c = cam.WorldToScreenPoint((fv.jelly ? fv.jelly.position : fv.holder.position) + Vector3.up * fv.height * .45f);   // QT F4c: the visible (separated) pet
                 if (!Gale.CloseCircle(g, foe, pts, new GV(c.x, c.y), Screen.height * .045f)) continue;
                 if (g.Boss)
                 {
@@ -1405,7 +1476,7 @@ namespace Lingmu.UI
             int idx = g.foes.FindIndex(f => !f.fled && f.Calm);
             if (idx < 0) idx = Mathf.Clamp(targetIdx, 0, foeViews.Count - 1);
             var fv = foeViews[idx];
-            Vector2 c = cam.WorldToScreenPoint(fv.holder.position + Vector3.up * fv.height * .45f);
+            Vector2 c = cam.WorldToScreenPoint((fv.jelly ? fv.jelly.position : fv.holder.position) + Vector3.up * fv.height * .45f);   // QT F4c: the visible (separated) pet
             float r = Screen.height * .12f; var list = new List<GV>();
             for (int i = 0; i <= 40; i++) { float a = i / 40f * Mathf.PI * 2; list.Add(new GV(c.x + Mathf.Cos(a) * r, c.y + Mathf.Sin(a) * r * .8f)); }
             return list;

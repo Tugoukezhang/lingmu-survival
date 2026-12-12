@@ -4,7 +4,8 @@ Shader "Lingmu/ExpeditionMapClouds"
     {
         [PerRendererData] _MainTex ("Coverage", 2D) = "white" {}
         _Puff ("Cloud silhouette", 2D) = "white" {}
-        _Cream ("Paper", Color) = (1,1,1,1)
+        // 12-12 (QT, precision round): Paint chart fog with the approved opaque cloud sea.
+        _Sea ("Cloud sea", 2D) = "white" {}
         _Grid ("Island cells", Vector) = (1,1,0,0)
     }
     SubShader
@@ -23,7 +24,8 @@ Shader "Lingmu/ExpeditionMapClouds"
             TEXTURE2D(_MainTex); SAMPLER(sampler_MainTex);
             TEXTURE2D(_Puff); SAMPLER(sampler_Puff);
             float4 _Grid;
-            half4 _Cream;
+            // 12-12 (QT, precision round): Keep artwork and chart sampling independent.
+            TEXTURE2D(_Sea); SAMPLER(sampler_Sea);
             struct Input { float4 vertex : POSITION; float2 uv : TEXCOORD0; half4 color : COLOR; };
             struct Varyings { float4 pos : SV_POSITION; float2 uv : TEXCOORD0; half opacity : TEXCOORD1; };
             Varyings vert(Input v)
@@ -51,7 +53,13 @@ Shader "Lingmu/ExpeditionMapClouds"
                 float2 outside = max(-cell, cell - _Grid.xy);
                 // 建议：图幅外 2–4 格收软边，内部未探索处始终遮实。
                 half edge = 1 - smoothstep(0, 2 + 2 * puff, max(outside.x, outside.y));
-                return half4(lerp(_Cream.rgb, half3(1,1,1), puff), mask * edge * i.opacity);
+                // 12-12 (QT, precision round): Screen UV avoids repeating the compass at cell boundaries. Coverage alpha stays untouched. 建议
+                float2 seaUV = float2(i.pos.x / _ScaledScreenParams.x, i.pos.y / _ScaledScreenParams.y);
+                #if UNITY_UV_STARTS_AT_TOP
+                    seaUV.y = 1.0 - seaUV.y;
+                #endif
+                half3 sea = SAMPLE_TEXTURE2D(_Sea, sampler_Sea, seaUV).rgb;
+                return half4(lerp(sea, half3(1,1,1), (1 - mask) * .45h), mask * edge * i.opacity);
             }
             ENDHLSL
         }

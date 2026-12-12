@@ -60,6 +60,7 @@ namespace Lingmu.UI
             var r = Town.Talk(session.S, npc);
             talkNpc = npc; talkLine = r.line; npcTab = "talk";
             if (r.gain > 0) session.Say($"{GameData.Npcs[npc].name}好感 +{r.gain}");
+            if (r.gain > 0 && toasts.Count > 0) Lingmu.World.GameplayFx.Celebrate(toasts[toasts.Count - 1].r);   // 12-12 (QT, F5 wiring): a warm celebration burst at the new toast
             if (r.present != null && !r.present.full) session.Say($"收到礼物：" + string.Join("、", r.present.items.Select(kv => $"{GameData.Item(kv.Key).name} ×{kv.Value}")));
             if (r.present != null && r.present.full) session.Say("背包满了，礼物下次再给你");
             session.AfterAction();

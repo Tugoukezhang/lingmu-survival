@@ -41,9 +41,9 @@ namespace Lingmu.UI
                     { name = "expedition map coverage", filterMode = FilterMode.Bilinear, wrapMode = TextureWrapMode.Clamp };
                 cloudOpacity = new byte[w * h];
                 mapCloudInk = new Material(Resources.Load<Shader>("Shaders/ExpeditionMapClouds"));
-                // 12-12 (QR, review round 9): Replace the bands of repeated title silhouettes with a cached low-contrast wash. Chart data and mask updates stay intact. 建议
+                // 12-12 (QT, precision round): Only replace the map pigment. Keep chart opacity and exploration samples intact.
                 mapCloudInk.SetTexture("_Puff", MapWash.texture);
-                mapCloudInk.SetColor("_Cream", Color.Lerp(Cream, Sky, .14f));
+                mapCloudInk.SetTexture("_Sea", Resources.Load<Texture2D>("UI/Frame/expedition_cloud_sea"));
                 mapCloudInk.SetVector("_Grid", new Vector4(w, h, 0, 0));
             }
             UpdateMapClouds(ex);
@@ -97,9 +97,12 @@ namespace Lingmu.UI
                 "house" => ("我的小屋", "摆上亲手做的家具，把小屋布置成喜欢的样子。"),
                 _ => ("雾林浮岛", "20 点起雾，天黑前返航或扎营")
             };
-            var scr = NewScreen(); Color sea = isHouse ? Hex("ede0cb") : Hex("4ca8c4"); dim.color = sea;
+            // 12-12 (QT, precision round): Frame the map with a low-contrast theme backing. 建议
+            var scr = NewScreen(); Color sea = isHouse ? Hex("EDE4D0") : Hex("DDEBF0"); dim.color = sea;
             Canvas.ForceUpdateCanvases();
+            // 12-12 (QT, precision round): Keep the watermark behind the rendered photo and every chart marker.
             var bg = Rect("map sea", scr).Fill().gameObject.AddComponent<Image>(); bg.color = sea;
+            Paper(bg.transform, true);
             var walk = mover ? mover.map : null;
             if (!walk || walk.Cols == 0 || walk.Rows == 0 || session.Area == null)
             {

@@ -60,16 +60,17 @@ namespace Lingmu.UI
                 var k = key;
                 bool on = key == itemTab;
                 var hit = Panel(parent, "tab " + label, Color.clear, FlatSmall);
-                // 12-12 (QR, review round 9): Place names beside the icons and keep all six targets distinct on short screens. 建议
+                // 12-12 (QT, precision round): Raise the selected ear above the row without moving the tap target. 建议
                 hit.TopL(x, -pos.y, 152, 112);
-                var tile = Panel(hit.transform, "face", on ? (key == "all" ? Hex("e4efd7") : TabColor(key)) : Milk,
-                    on ? SlotActive : FlatRound, false);
-                tile.Middle(0, 0, 136, 78);
-                KitClick(hit, () => { if (itemTab != k) { itemTab = k; qty = 1; Fill(openPanel); } }, tile);
+                var tile = Panel(hit.transform, "face", Color.white, on ? TabOn : TabOff, false);
+                tile.Middle(0, 0, 140, 78);
+                var button = KitClick(hit, () => { if (itemTab != k) { itemTab = k; qty = 1; Fill(openPanel); } }, tile);
                 var im = KitGlyph(tile.transform, "icon", Kit(icon) ?? Icon(icon));
-                im.Middle(-36, 0, 42, 42);
-                Single(Label(tile.transform, label, FsMin, on ? WoodDark : Muted, on)).Middle(im.enabled ? 24 : 0, 0, 78, 44);
-                // 12-12 (QR, review round 9): Keep category targets disjoint. 建议
+                im.Middle(-38, 1, 42, 42);
+                var caption = Single(Label(tile.transform, label, KeyType, on ? WoodDark : Muted, true));
+                caption.Middle(im.enabled ? 24 : 0, 1, 78, 44);
+                Dress(button, tile, caption, CreamDark, true, on);
+                if (on) KitImage(tile.transform, "deco_sprout_twin", 32).TopR(6, -16, 32, 24);
                 x += 152;
             }
         }
@@ -101,7 +102,9 @@ namespace Lingmu.UI
             var sr = view.gameObject.AddComponent<ScrollRect>(); sr.viewport = view; sr.content = content;
             sr.horizontal = horizontal; sr.vertical = !horizontal; sr.movementType = ScrollRect.MovementType.Clamped; sr.scrollSensitivity = 40;
             scrollPending.Add((sr, openPanel + "/" + key, horizontal));
-            if (!horizontal) ScrollFade.Add(sr, Hex("fbf6ea"));
+            // 12-12 (QT, precision round): Reserve an undimmed price baseline and a little overscan for the seal. 建议
+            if (key == "shop") grid.padding = new RectOffset(0, 0, 6, 8);
+            if (!horizontal) ScrollFade.Add(sr, key == "shop" ? CreamDark : Cream, key == "shop" ? 24 : 72);
             return content;
         }
         void ApplyScrolls()
@@ -119,9 +122,9 @@ namespace Lingmu.UI
         }
         Image Cell(RectTransform parent, string name, Color fill, bool selected, Action onClick, bool filled = true)
         {
-            // 12-12 (QR, review round 9): Respect the supplied wash. A quiet recess separates empty cells from usable ones. 建议
+            // 12-12 (QT, precision round): Recess occupied slots without multiplying the tint into the gold ring. 建议
             var spr = selected ? SlotActive : filled ? SlotFilled : SlotIdle;
-            var im = Panel(parent, name, !filled ? Color.white : selected ? Color.Lerp(fill, Picked, .24f) : fill, spr, onClick != null);
+            var im = Panel(parent, name, filled && !selected ? Color.Lerp(Color.white, fill, .10f) : Color.white, spr, onClick != null);
             if (onClick != null) KitClick(im, onClick);
             return im;
         }
@@ -131,27 +134,48 @@ namespace Lingmu.UI
             var cell = Cell(grid, id == null ? "slot" : "slot " + id, id == null ? Color.white : fill ?? ItemWash(id),
                 selected, id == null ? null : onClick, id != null).rectTransform;
             if (id == null) return cell;
+            // 12-12 (QT, precision round): Let each object sit on a soft contact shadow inside its well. 建议
+            Panel(cell, "contact", Hex("C4B297", .28f), FlatCircle, false).Dock(.5f, 0, .5f, 0, 0, 16, 82, 16);
             var im = KitGlyph(cell, "icon", Icon(id)); im.rectTransform.Fill(18);
             if (!im.enabled) Single(Label(cell, ShortName(id), FsMin, Ink)).rectTransform.Fill(6);
             if (selected) SelectionMark(cell);
             if (count > 1)
             {
                 string value = count.ToString();
-                var badge = Panel(cell, "count", Milk, Capsule, false).LowR(8, 8, 24 + 18 * value.Length, 36);
-                Single(Label(badge, value, FsMin, WoodDark, true)).rectTransform.Fill();
+                // 12-12 (QT, precision round): A cocoa count stays readable over pale items. 建议
+                var badge = Panel(cell, "count", WoodMid, Capsule, false).LowR(6, 6, 24 + 18 * value.Length, 36);
+                Single(Label(badge, value, FsMin, Ivory, true)).rectTransform.Fill();
             }
             return cell;
         }
         void ProductCard(RectTransform grid, string id, int price, bool selected, bool affordable, string badge, Action onClick)
         {
-            // 12-12 (QR, review round 9): Share the item palette and align price baselines under a clear name, with a darker shortage colour. 建议
-            var r = Cell(grid, "card " + id, ItemWash(id), selected, onClick).rectTransform;
-            KitGlyph(r, "icon", Icon(id)).Dock(.5f, 1, .5f, 1, 0, -12, 94, 94);
-            Single(Label(r, ShortName(id), FsMin, WoodDark, true)).LowL(6, 51, 156, 40);
-            Clover(r, 32).LowL(32, 13, 32, 32);
-            Label(r, price.ToString(), FsMin, affordable ? Muted : Hex("a34836"), true, TextAlignmentOptions.Left).LowL(72, 9, 84, 40);
-            if (badge != null) Chip(r, badge, Hex("f4c9be"), 72, 36).TopL(4, 4, 72, 36);
-            if (selected) SelectionMark(r);
+            // 12-12 (QT, precision round): Stack a milk card, a recessed selection and an independent bottom-anchored price. 建议
+            bool seeds = openPanel == "seeds";
+            var card = Panel(grid, "card " + id, Color.white, MilkCard);
+            var r = card.rectTransform;
+            KitClick(card, onClick);
+            if (selected) Panel(r, "recess", Color.white, SlotActive, false).rectTransform.Fill(3);
+            float d = seeds ? 132 : 104;
+            var picture = Rect("picture", r).Dock(.5f, 1, .5f, 1, seeds ? -36 : 0, -9, d, d);
+            Panel(picture, "contact", Hex("C4B297", .28f), FlatCircle, false).LowL(2, 0, d - 4, 16);
+            KitGlyph(picture, "icon", Icon(id)).rectTransform.Fill();
+            var name = Single(Label(r, ShortName(id), FsMin, WoodDark, true));
+            name.Dock(.5f, 0, .5f, 0, 0, 59, seeds ? 270 : 188, 38);
+            var priceTag = Panel(r, "price", affordable ? WoodMid : Hex("533A34"), Capsule, false)
+                .Dock(.5f, 0, .5f, 0, 0, 11, seeds ? 272 : 180, 46);
+            string digits = price.ToString();
+            float half = 22 + digits.Length * 9;
+            Clover(priceTag, 36).Middle(-half + 18, 0, 36, 36);
+            Single(Label(priceTag, digits, 31, affordable ? Ivory : Hex("FFBDAE"), true, TextAlignmentOptions.Left))
+                .Dock(.5f, .5f, 0, .5f, -half + 44, 0, 106, 44);
+            if (seeds)
+            {
+                var crop = GameData.CropBySeed(id);
+                if (crop != null) Chip(r, $"{crop.days}天", LeafTint, 88, 42).TopR(16, 60, 88, 42);
+            }
+            if (badge != null) Chip(r, badge, LeafTint, 76, 36).TopL(2, 4, 76, 36);
+            if (selected) SelectionMark(r, 50);
         }
 
         void SplitCards(RectTransform b)
@@ -166,27 +190,39 @@ namespace Lingmu.UI
             int n = Mathf.Max(1, Mathf.RoundToInt(width / 18));
             for (int i = 0; i < n; i++) Panel(row, "dash", Rule, FlatSmall, false).LowL(i * width / n, 0, width / n * .48f, 1.5f);
         }
+        // 12-12 (QT, precision round): The seed counter is a narrower two-column stall with the same purchasing controls. 建议
         RectTransform ItemDetailSurface(RectTransform p) => SubPanel(p, "detail", Color.white, false).rectTransform
-            .Place(Vector2.one, Vector2.one, DetailAt, DetailSize);
+            .Place(Vector2.one, Vector2.one, DetailAt, openPanel == "seeds" ? new Vector2(578, 738) : DetailSize);
 
         RectTransform DetailCard(RectTransform parent, string id, string extra, bool compact = false, string useHint = null)
         {
             var card = ItemDetailSurface(parent);
             var def = GameData.Item(id);
             if (def == null) return card;
-            // 12-12 (QR, review round 9): Leave a full line for the net hint and four recipe lines for the rug and its workstation. 建议
-            float well = compact ? (openPanel == "craft" ? 84 : 116) : 168, width = DetailSize.x - 56;
-            var w = Panel(card, "well", ItemWash(id), FlatSmall, false).Dock(.5f, 1, .5f, 1, 0, -24, well + 34, well);
-            KitGlyph(w, "art", Icon(id)).rectTransform.Fill(8);
-            float y = 30 + well;
-            Single(Label(card, def.name, FsTitle, WoodDark, true)).Dock(.5f, 1, .5f, 1, 0, -y, width, 60);
-            y += 58;
-            Chip(card, def.tag ?? "", TabColor(TabOf(id)), 124, 38).Dock(.5f, 1, .5f, 1, 0, -y, 124, 38);
-            y += 52; DashedLine(card, -y, width); y += 16;
+            // 12-12 (QT, precision round): Pull the preview medallion over the seam. Keep the existing description and item data. 建议
+            bool store = openPanel is "seeds" or "shop";
+            float well = store ? (openPanel == "seeds" ? 170 : 194) : compact ? (openPanel == "craft" ? 84 : 116) : 168;
+            float width = DetailSize.x - 56;
+            var w = Medal(card, "well", well, SeaTint).Dock(.5f, 1, .5f, 1, 0, store ? 16 : -16, well, well);
+            KitGlyph(w, "art", Icon(id)).rectTransform.Fill(well * .14f);
+            if (store)
+            {
+                KitImage(card, "deco_sprout_twin", 48).TopL(102, 78, 48, 38);
+                KitImage(card, "orn_cloud", 54).TopR(94, 64, 54, 42);
+            }
+            float y = well + (store ? -12 : 24);
+            Single(Label(card, def.name, 34, WoodDark, true)).Dock(.5f, 1, .5f, 1, 0, -y, width, 48);
+            y += 52;
+            Chip(card, def.tag ?? "", TabColor(TabOf(id)), 128, 40).Dock(.5f, 1, .5f, 1, 0, -y, 128, 40);
+            y += 52;
+            if (!store) DashedLine(card, -y, width);
+            y += 8;
             string text = (useHint == null ? "" : useHint.Replace("\n", "，") + "\n") + (def.desc ?? "") + (string.IsNullOrWhiteSpace(extra) ? "" : "\n" + extra);
             // 12-12 (QR, review round 9): Fit real copy above the controls and give a two-line aside its own space, including at large type. 建议
             var desc = Label(card, text, FsSub, Ink, false, TextAlignmentOptions.TopLeft);
-            float end = !compact ? 558 : openPanel == "craft" ? 400 : 448;
+            // 12-12 (QT, precision round): Reserve a full four-line block for the longest skill book. 建议
+            float end = store ? card.sizeDelta.y - 320 : !compact ? 558 : openPanel == "craft" ? 400 : 448;
+            if (store) { desc.alignment = TextAlignmentOptions.Top; desc.overflowMode = TextOverflowModes.Ellipsis; }
             float h = Mathf.Clamp(desc.GetPreferredValues(text, width, 0).y + 8, 44, end - y);
             desc.Dock(.5f, 1, .5f, 1, 0, -y, width, h);
             desc.enableAutoSizing = true; desc.fontSizeMin = FsMin; desc.fontSizeMax = FsSub * TextScale;
@@ -201,16 +237,18 @@ namespace Lingmu.UI
         void Stepper(RectTransform parent, Vector2 pos, int max)
         {
             max = Mathf.Max(1, max); qty = Mathf.Clamp(qty, 1, max);
-            // 12-12 (QR, review round 9): Keep the maximum button away from plus and centre the quantity. 建议
-            var row = Rect("stepper", parent).Dock(.5f, 0, .5f, 0, pos.x, pos.y, 506, TouchMin);
+            // 12-12 (QT, precision round): Independent thumb targets flank an inset readout. Keep the shortcut quiet. 建议
+            float tap = openPanel is "shop" or "seeds" ? Target : TouchMin;
+            var row = Rect("stepper", parent).Dock(.5f, 0, .5f, 0, pos.x, pos.y, 534, tap);
             void Change(int n) { qty = Mathf.Clamp(n, 1, max); Fill(openPanel); }
             var minus = Button(row, "−", Milk, WoodDark, FsTitle, () => Change(qty - 1), HudFrost);
-            minus.LowL(0, 0, TouchMin, TouchMin); minus.interactable = qty > 1;
-            Label(row, qty.ToString(), FsTitle, WoodDark, true).LowL(90, 0, 108, TouchMin);
+            minus.LowL(0, 0, tap, tap); minus.interactable = qty > 1;
+            var value = Panel(row, "amount", Color.white, SlotFilled, false).Middle(-99, 0, 102, 78);
+            Label(value, qty.ToString(), 38, WoodDark, true).rectTransform.Fill();
             var plus = Button(row, "+", Milk, WoodDark, FsTitle, () => Change(qty + 1), HudFrost);
-            plus.LowL(200, 0, TouchMin, TouchMin); plus.interactable = qty < max;
+            plus.LowL(230, 0, tap, tap); plus.interactable = qty < max;
             var most = Button(row, $"最多 {max}", CreamDark, Ink, FsMin, () => Change(max));
-            most.LowR(0, 0, 166, TouchMin); most.interactable = qty < max;
+            most.LowR(0, 0, 164, tap); most.interactable = qty < max;
         }
         void CloverLine(RectTransform parent, Vector2 pos, string label, string value, Color valueColor)
         {
@@ -221,16 +259,19 @@ namespace Lingmu.UI
         }
         void CloverChip(RectTransform box)
         {
-            var c = Panel(box, "clover chip", Color.white, DarkGlass, false).TopR(124, 22, 186, 52);
-            Clover(c, 35).TopL(11, 8, 35, 35);
-            Single(Label(c, session.S.clover.ToString(), FsSub, WoodDark, true, TextAlignmentOptions.Right)).Pad(48, 0, 16, 0);
+            // 12-12 (QT, precision round): Hold the same high-contrast balance over the awning and on plain sheets. 建议
+            var c = Panel(box, "clover chip", WoodMid, Capsule, false, true).TopR(132, 4, 232, 64);
+            Clover(c, 54).TopL(6, 5, 54, 54);
+            Single(Label(c, session.S.clover.ToString(), 32, Ivory, true, TextAlignmentOptions.Right)).Pad(66, 0, 22, 0);
         }
         Button MainButton(RectTransform card, string label, Action act)
         {
             bool use = openPanel == "bag";
-            var b = Button(card, label, use ? Grass : Yellow, WoodDark, FsBody, act);
-            // 12-12 (QR, review round 9): Keep the main action a full touch target away from the quantity controls. 建议
-            b.Dock(.5f, 0, .5f, 0, 0, 20, 336, 100);
+            // 12-13 (QT, G3 review): Give the purchase the widest, only saturated action. Its label at body size filled only
+            // ~29% of the 110-unit key (the styleframes read ~45%), so primary keys use the title size. 建议
+            bool store = openPanel is "shop" or "seeds";
+            var b = Button(card, label, use ? Grass : Yellow, WoodDark, store ? FsTitle + 4 : FsTitle, act);
+            b.Dock(.5f, 0, .5f, 0, 0, 20, store ? 456 : 336, store ? 110 : 100);
             return b;
         }
         void Hint(RectTransform parent, string text, Vector2 anchor, Vector2 pos, Vector2 size)
@@ -420,13 +461,21 @@ namespace Lingmu.UI
             var stock = seeds ? GameData.CropIds.Select(c => (id: GameData.Crops[c].seed, price: GameData.Crops[c].seedPrice, crop: c)).ToList()
                 : Town.Stock(s).Select(e => (id: e.id, price: e.price, crop: (string)null)).ToList();
             var today = seeds ? new HashSet<string>() : new HashSet<string>(stock.Skip(GameData.Shop.Count).Select(e => e.id));
-            var b = NewBox(seeds ? "种子摊" : "杂货铺", ItemBox); SplitCards(b); CloverChip(b);
+            // 12-12 (QT, precision round): Replace the nearly empty seed shelf with a 1120 px counter. 建议
+            var b = NewBox(seeds ? "种子摊" : "杂货铺", seeds ? new Vector2(1344, 886) : ItemBox);
+            CloverChip(b);
             if (!seeds) ItemTabsRow(b, new Vector2(40, -89), stock.Select(e => e.id));
             var shown = stock.Where(e => seeds || itemTab == "all" || TabOf(e.id) == itemTab).ToList();
             if (!shown.Any(e => e.id == selectedShop)) { selectedShop = shown.FirstOrDefault().id; qty = 1; }
-            // 12-12 (QR, review round 9): Let the last row fade after the prices rather than across them. 建议
-            float top = seeds ? 108 : 222;
-            var grid = SlotGrid(b, "shop", new Vector2(44, -top), new Vector2(900, 888 - top), new Vector2(168, 198), 12, 5);
+            // 12-12 (QT, precision round): Oat under milk keeps the shelf above the eight percent luminance step without changing either paper. 建议
+            var shelf = Panel(b, "shelf", CreamDark, FlatSmall, false);
+            if (seeds) shelf.TopL(28, 96, 678, 758);
+            else shelf.TopL(28, 200, 934, 706);
+            Paper(shelf.transform, inset: 8);
+            // 12-12 (QT, precision round): Four broad cards per shelf, or two larger seed packets. Keep scrolling for daily stock. 建议
+            var grid = seeds
+                ? SlotGrid(b, "shop", new Vector2(36, -102), new Vector2(662, 752), new Vector2(312, 234), 16, 2)
+                : SlotGrid(b, "shop", new Vector2(36, -206), new Vector2(918, 700), new Vector2(210, 210), 16, 4);
             foreach (var e in shown)
             {
                 var id = e.id;
@@ -438,10 +487,11 @@ namespace Lingmu.UI
             int have = Inventory.CountOf(s.inventory, sel.id);
             if (have > 0) extra += (extra.Length > 0 ? "　" : "") + $"背包里有 {have}";
             var card = DetailCard(b, sel.id, extra, true);
-            // 12-12 (QR, review round 9): Use the same separated footer for purchases and shipping. 建议
-            Stepper(card, new Vector2(0, 180), Mathf.Min(99, s.clover / Mathf.Max(1, sel.price)));
+            // 12-12 (QT, precision round): Separate the two rows even with the 44 dp desktop fallback. 建议
+            Stepper(card, new Vector2(0, 156), Mathf.Min(99, s.clover / Mathf.Max(1, sel.price)));
             int cost = qty * sel.price;
-            CloverLine(card, new Vector2(0, 280), "共", cost.ToString(), cost <= s.clover ? Ink : Red);
+            // 12-12 (QT, precision round): Total sits just above the quantity dial. 建议
+            CloverLine(card, new Vector2(0, 268), "共", cost.ToString(), cost <= s.clover ? Ink : Hex("A34836"));
             var buy = MainButton(card, cost <= s.clover ? $"买 {qty} 个" : $"还差 {cost - s.clover}",
                 () => { int n = qty; qty = 1; if (seeds) session.BuySeed(sel.crop, n); else session.Buy(sel.id, n); });
             buy.interactable = cost <= s.clover;

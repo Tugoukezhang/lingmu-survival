@@ -119,7 +119,9 @@ namespace Lingmu.UI
         internal void ShowChapterEnd(Action close)
         {
             var chapter = EndingLines.Text.chapter_end;
-            EndingPage("ending chapter", Cream, close);
+            // 12-12 (QT, precision round): Tile the approved 5% motif only on the opaque full-screen page. 建议
+            EndingPage("ending chapter", Hex("DDEBF0"), close);
+            Paper(box, true);
             Label(endingSafe, chapter.title, FsTitle, WoodDark, true).Middle(0, 72, 1120, 94);
             Label(endingSafe, chapter.teaser, FsBody, WoodDark).Middle(0, -24, 1280, 90);
             Button(endingSafe, "回到小镇", Picked, WoodDark, FsBody, close, Capsule).Middle(0, -188, 260, TouchMin);

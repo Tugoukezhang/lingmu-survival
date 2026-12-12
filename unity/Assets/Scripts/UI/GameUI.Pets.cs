@@ -275,9 +275,9 @@ namespace Lingmu.UI
                 var x = IconPill(area, label, icon, bg, on, a, 224); x.interactable = on;
                 ((RectTransform)x.transform).Place(new Vector2(0, 0), new Vector2(0, 0), new Vector2(6 + k++ * 236, 4), new Vector2(224, TouchMin));
             }
-            B(petted ? "今天摸过了" : "摸摸", Kit("heart"), !petted, () => session.PetPet(uid), Hex("f6c9cf"));
+            B(petted ? "今天摸过了" : "摸摸", Kit("heart"), !petted, () => { if (session.PetPet(uid) && toasts.Count > 0) Lingmu.World.GameplayFx.Celebrate(toasts[toasts.Count - 1].r); }, Hex("f6c9cf"));   // + F5 celebration
             var food = PetCare.FoodsInBag(s).OrderByDescending(x => x.id == sp.food).FirstOrDefault();
-            B(fed ? "今天喂过了" : food == null ? "没有食物" : $"喂{GameData.Item(food.id).name}", food != null ? Icon(food.id) : Icon(sp.food), !fed && food != null, () => session.Feed(uid, food.id), Yellow);
+            B(fed ? "今天喂过了" : food == null ? "没有食物" : $"喂{GameData.Item(food.id).name}", food != null ? Icon(food.id) : Icon(sp.food), !fed && food != null, () => { if (session.Feed(uid, food.id) && toasts.Count > 0) Lingmu.World.GameplayFx.Celebrate(toasts[toasts.Count - 1].r); }, Yellow);   // + F5 celebration (once, even with a level-up)
             if (inP) { if (s.party[0] != pet.uid) B("设为领队", Kit("star"), true, () => session.SetLead(uid), Grass); }
             else B("加入队伍", Kit("hud_pets"), home && s.party.Count < SaveRules.PartyMax, () => session.JoinParty(uid), Grass);
             if (inP) B("回家休息", Kit("act_door"), home && s.party.Count > 1, () => session.LeaveParty(uid), CreamDark);

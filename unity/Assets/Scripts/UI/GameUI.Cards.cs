@@ -40,13 +40,19 @@ namespace Lingmu.UI
 
         void FillConfirm()
         {
-            var b = NewBox(askTitle, new Vector2(1000, 560));
-            KitImage(b, "quest_mark", 92).rectTransform.Place(new Vector2(0.5f, 1), new Vector2(0.5f, 1), new Vector2(0, -104), new Vector2(92, 92));
-            var t = Label(b, askText, FsBody, Ink); t.rectTransform.Place(new Vector2(0.5f, 1), new Vector2(0.5f, 1), new Vector2(0, -210), new Vector2(860, 160));
-            var back = Button(b, "再想想", Cream, WoodDark, FsBody, () => { var a = askBack; if (a != null) a(); else Close(); });
-            ((RectTransform)back.transform).Place(new Vector2(0.5f, 0), new Vector2(1, 0), new Vector2(-16, 40), new Vector2(300, 96));
-            var ok = Button(b, askOk, Yellow, WoodDark, FsBody, () => { var a = askAct; Close(); a?.Invoke(); });
-            ((RectTransform)ok.transform).Place(new Vector2(0.5f, 0), new Vector2(0, 0), new Vector2(16, 40), new Vector2(300, 96));
+            // 12-12 (QT, precision round): The warning is part of the ribbon. Measure the actual mail or warning above two separate keys. 建议
+            var b = NewBox(askTitle, new Vector2(1024, 444));
+            var body = Panel(b, "message", Color.white, SubCard, false).rectTransform;
+            var t = Label(body, askText, FsSub, Ink);
+            float height = Mathf.Clamp(t.GetPreferredValues(askText, 850, 0).y + 64, 160, 620);
+            b.SetSizeWithCurrentAnchors(RectTransform.Axis.Vertical, height + 280);
+            body.TopL(44, 104, 936, height);
+            t.Pad(40, 18, 40, 18);
+            // 12-13 (QT, G3 review): both keys a step up from key type (28.8 in a 106-unit key read thin); 36 still fits nine glyphs 建议
+            var back = Button(b, "再想想", CreamDark, WoodDark, FsBody + 4, () => { var a = askBack; if (a != null) a(); else Close(); });
+            back.Dock(.5f, 0, 1, 0, -16, 34, 330, Target);
+            var ok = Button(b, askOk, Yellow, WoodDark, FsBody + 4, () => { var a = askAct; Close(); a?.Invoke(); });
+            ok.Dock(.5f, 0, 0, 0, 16, 34, 346, Target);
         }
 
         // the expedition airship when the lost bag is still on the island (ExpeditionArea returns "leave")
@@ -153,9 +159,10 @@ namespace Lingmu.UI
             {
                 var t = d.tasks[i];
                 int prog = Mathf.Max(0, Daily.Progress(s, t));
-                // 12-12 (QR, review round 9): Bring daily tasks into the same icon and card family. 建议
-                var row = Panel(b, "task", t.done ? Hex("eef5e4") : Color.white, SubCardSprite, false).rectTransform.Place(new Vector2(0.5f, 1), new Vector2(0.5f, 1), new Vector2(0, -112 - i * 170), new Vector2(1140, 142));
-                var well = Panel(row, "well", Color.white, HudFrost, false).rectTransform.Place(new Vector2(0, 0.5f), new Vector2(0, 0.5f), new Vector2(20, 0), new Vector2(104, 104));
+                // 12-12 (QT, precision round): Reuse the reward-row medallion without changing how tasks pay out. 建议
+                var row = Panel(b, "task", Color.white, t.done ? MilkCard : SubCard, false)
+                    .Dock(.5f, 1, .5f, 1, 0, -112 - i * 170, 1140, 142);
+                var well = Medal(row, "well", 104, t.done ? LeafTint : SeaTint).Dock(0, .5f, 0, .5f, 20, 0, 104, 104);
                 var ic = TaskIcon(t.stat);
                 var img = Rect("icon", well).Fill(14).gameObject.AddComponent<Image>(); img.sprite = ic.StartsWith("item_") ? Icon(ic) : Kit(ic); img.preserveAspect = true; img.raycastTarget = false;
                 var name = Label(row, t.text, FsBody, WoodDark, true, TextAlignmentOptions.Left); name.rectTransform.Place(new Vector2(0, 1), new Vector2(0, 1), new Vector2(148, -14), new Vector2(700, 50));
@@ -175,13 +182,16 @@ namespace Lingmu.UI
             }
             // all three: the bonus
             int done = d.tasks.Count(x => x.done);
-            var bonus = Panel(b, "bonus", d.bonus ? Hex("eef5e4") : Hex("fff7e0"), SubCardSprite, false).rectTransform.Place(new Vector2(0.5f, 0), new Vector2(0.5f, 0), new Vector2(0, 40), new Vector2(1140, 120));
+            // 12-12 (QT, precision round): Separate the cumulative prize from the three tasks. 建议
+            var bonus = Panel(b, "bonus", Color.white, SubCard, false).Dock(.5f, 0, .5f, 0, 0, 40, 1140, 120);
+            Panel(bonus, "wash", d.bonus ? LeafTint : Picked, FlatSmall, false).Pad(5, 8, 5, 5);
             // 12-12 (QR, review round 9): Leave the full reward caption clear of the progress markers. 建议
             var bt = Label(bonus, d.bonus ? "今天的奖励都领完了，明天再来！" : $"额外奖励 · 完成 {done}/3", FsBody, WoodDark, true, TextAlignmentOptions.Left); bt.rectTransform.Place(new Vector2(0, 0.5f), new Vector2(0, 0.5f), new Vector2(30, 0), new Vector2(520, 56));
             for (int i = 0; i < 3; i++)
             {
-                var dot = KitImage(bonus, i < done ? "tick" : "lock", 46); dot.rectTransform.Place(new Vector2(0, 0.5f), new Vector2(0, 0.5f), new Vector2(496 + i * 56, 0), new Vector2(46, 46));
-                if (i >= done) dot.color = new Color(1, 1, 1, 0.5f);
+                // 12-12 (QT, precision round): Use real locked and achieved stickers at each existing milestone. 建议
+                var dot = KitImage(bonus, i < done ? "badge_check_yellow" : "badge_lock_circle", 56);
+                dot.Dock(0, .5f, .5f, .5f, 498 + i * 74, 0, 56, 56);
                 if (d.bonus) dot.gameObject.SetActive(false);
             }
             if (!d.bonus)
@@ -256,7 +266,8 @@ namespace Lingmu.UI
         {
             if (celebration) Destroy(celebration.gameObject);
             celebration = Rect("celebration", transform).Fill();
-            var dimC = celebration.gameObject.AddComponent<Image>(); dimC.color = new Color(0.12f, 0.08f, 0.05f, 0.5f);
+            // 12-12 (QT, precision round): Give the full-screen reward the same cocoa dimmer.
+            var dimC = celebration.gameObject.AddComponent<Image>(); dimC.color = Scrim;
             var rays = Rect("rays", celebration).Place(new Vector2(0.5f, 0.56f), new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(900, 900)).gameObject.AddComponent<Image>();
             var sunArt = Kit5("deco_sunburst");
             rays.sprite = sunArt ? sunArt : Rays; rays.color = sunArt ? new Color(1, 1, 1, 0.85f) : new Color(1, 0.9f, 0.6f, 0.55f); rays.raycastTarget = false;
@@ -270,13 +281,15 @@ namespace Lingmu.UI
                 var sp = KitImage(celebration, "sparkle", 64 - i * 10); sp.rectTransform.Place(new Vector2(0.5f, 0.56f), new Vector2(0.5f, 0.5f), new Vector2(new[] { -260f, 250f, 200f }[i], new[] { 140f, 180f, -150f }[i]), new Vector2(64 - i * 10, 64 - i * 10));
                 UiMotion.Bob(sp, 9, 1.2f, i * 0.4f);
             }
-            var plate = Panel(celebration, "title", Color.white, Kit5("nameplate") ?? SubCardSprite, false, true).rectTransform.Place(new Vector2(0.5f, 0.56f), new Vector2(0.5f, 0.5f), new Vector2(0, -290), new Vector2(560, 92));
-            Label(plate, title, FsTitle + 4, WoodDark, true).rectTransform.Fill();
+            // 12-12 (QT, precision round): Reuse the reward ribbon and keep its subheading legible over pale grass. 建议
+            var crown = Rect("crown", celebration).Dock(.5f, .56f, .5f, 1, 0, -248, 800, 132);
+            var plate = Ribbon(crown, title, null, 560, true);
             UiMotion.PopIn(plate);
-            var t = Label(celebration, line, FsBody, Cream, true); FineEdge(t); t.rectTransform.Place(new Vector2(0.5f, 0.56f), new Vector2(0.5f, 0.5f), new Vector2(0, -372), new Vector2(1000, 50));
+            var linePlate = Panel(celebration, "caption", FloatInk, Capsule, false).Dock(.5f, .56f, .5f, .5f, 0, -377, 1000, 66);
+            Label(linePlate, line, FsSub, Ivory, true).Pad(26, 0, 26, 0);
             // 12-12 (QR, review round 9): Let the celebration clear with the shared fade and release input immediately. 建议
             var sheet = celebration;
-            var ok = Button(celebration, "继续", Yellow, WoodDark, FsBody + 2, () => { if (sheet) UiMotion.PopOut(sheet, sheet, true); });
+            var ok = Button(celebration, "继续", Yellow, WoodDark, FsTitle,   /* 12-13 (QT, G3 review): primary key at title size 建议 */ () => { if (sheet) UiMotion.PopOut(sheet, sheet, true); });
             ((RectTransform)ok.transform).Place(new Vector2(0.5f, 0), new Vector2(0.5f, 0), new Vector2(0, 48), new Vector2(300, 96));
             GameAudio.Play("levelup", 0.9f);
         }

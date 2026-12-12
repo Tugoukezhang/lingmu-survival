@@ -106,8 +106,11 @@ namespace Lingmu.UI
                 var v = labelSlots[i] = new LabelSlot();
                 v.plate = Panel(labelLayer, "world label", Cream, Capsule, false);
                 v.plate.Dock(0, 0, .5f, .5f, 0, 0, 160, 44);
-                v.icon = KitImage(v.plate.transform, "quest_mark", 32);
-                v.icon.Dock(0, .5f, 0, .5f, 10, 0, 32, 32);
+                // 12-12 (QT, precision round): Keep the tail and action stamp within the label pool, with no extra raycasts. 建议
+                var tail = Panel(v.plate.transform, "tail", FloatInk, Direction, false).Dock(.5f, 0, .5f, 1, 0, 1, 15, 8);
+                tail.localRotation = Quaternion.Euler(0, 0, 180);
+                v.icon = KitImage(v.plate.transform, "quest_mark", 36);
+                v.icon.Dock(0, .5f, 0, .5f, 6, 0, 36, 36);
                 v.text = Single(Label(v.plate.transform, "", FsMin, WoodDark, true));
                 v.text.richText = false;
                 v.meter = Panel(v.plate.transform, "notice", WoodMid, Capsule, false).LowL(12, 2, 0, 4);
@@ -526,7 +529,10 @@ namespace Lingmu.UI
                 v.icon.enabled = icon;
                 if (icon) v.icon.sprite = Kit(ActionIcon(s?.verb ?? "")) ?? Kit("quest_mark");
                 v.text.text = look.caption; v.text.Pad(icon ? 46 : 12, 0, 12, 0);
-                v.plate.color = item.active ? Picked : Cream;
+                // 12-12 (QT, precision round): Preserve the active Picked colour contract. Other labels float on cocoa at 72%. 建议
+                v.plate.color = item.active ? Picked : FloatInk;
+                v.text.color = item.active ? WoodDark : Ivory;
+                v.plate.transform.Find("tail").GetComponent<Image>().color = v.plate.color;
                 v.caption = look.caption; v.verb = s?.verb;
             }
             SetLabelRect(v, rect);

@@ -149,6 +149,7 @@ namespace Lingmu.UI
                 if (r.ok) GameAudio.Play(r.taste == "love" || r.taste == "like" ? "happy" : "pick");
                 string mood = r.taste == "love" ? "非常开心！" : r.taste == "like" ? "很高兴" : r.taste == "dislike" ? "不太喜欢……" : "收下了";
                 session.Say(r.ok ? $"{n.name}{mood}（好感 {(r.gain >= 0 ? "+" : "")}{r.gain}）" : r.reason == "gifted" ? "今天已经送过了" : "这周已经送了 2 次");
+                if (r.ok && r.gain > 0 && toasts.Count > 0) Lingmu.World.GameplayFx.Celebrate(toasts[toasts.Count - 1].r);   // 12-12 (QT, F5 wiring): a warm celebration burst at the new toast (no burst when the gift fell flat)
                 selectedGift = null; session.AfterAction();
             });
             give.LowR(38, 30, 250, TouchMin); give.interactable = can && selectedGift != null;
@@ -217,6 +218,7 @@ namespace Lingmu.UI
                 string thanks = TownLines.Pick(s, $"errands.{npc}.thanks", "太好了，帮大忙了！", npc.Length);
                 if (r.ok) { GameAudio.Play("quest"); talkLine = thanks; session.Save(); }
                 session.Say(r.ok ? $"{n.name}：{thanks}（四叶草 +{r.errand.clover}）" : r.reason == "done" ? "今天的小委托已经完成啦" : "东西还不够");
+                if (r.ok && toasts.Count > 0) Lingmu.World.GameplayFx.Celebrate(toasts[toasts.Count - 1].r);   // 12-12 (QT, F5 wiring): a warm celebration burst at the new toast
                 session.AfterAction();
             });
             // 12-12 (QR, review round 9): Centre the action under its state and align its base with the other tasks. 建议
@@ -273,6 +275,7 @@ namespace Lingmu.UI
                     var r = Town.Complete(s, id);
                     if (r.ok) { GameAudio.Play("quest"); talkLine = q.thanks; }
                     session.Say(r.ok ? $"{n.name}：{q.thanks}" : r.reason == "full" ? "背包满了" : "东西还不够");
+                    if (r.ok && toasts.Count > 0) Lingmu.World.GameplayFx.Celebrate(toasts[toasts.Count - 1].r);   // 12-12 (QT, F5 wiring): a warm celebration burst at the new toast
                 }
                 else { Town.Accept(s, id); talkLine = q.ask; }
                 session.AfterAction();
