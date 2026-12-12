@@ -23,13 +23,11 @@ Shader "Lingmu/Toon"
         _Cavity ("Crevice darkening", Range(0, 1)) = 0.12
         _Volume ("Light the overall mass (volume normals in the tangents)", Range(0, 1)) = 0
         _Brush ("Painted light edge (follows the texture strokes)", Range(0, 1.5)) = 0
-        _SkyRim ("Night sky rim on dark surfaces", Range(0, 1)) = 0
+        // 12-12 (QT, precision round): Keep property block names while folding all warm accents into a single key-facing band. 建议
+        _SkyRim ("Night shadow edge", Range(0, 1)) = 0
         _TopLift ("Crown sky lift", Range(0, 0.5)) = 0
-        _AlwaysRim ("Always-on rim", Range(0, 1)) = 0
-        // 12-06 (星布谷地 lesson 2: a soft edge of sunlight peels the figure off the ground): a narrow, matte edge in the
-        // surface's own sunlit colour, only on edges that turn toward the sun. Not the white additive sheen the owner
-        // called oily on 11-28.
-        _LitRim ("Sunlit edge (matte)", Range(0, 1)) = 0
+        _AlwaysRim ("Guardian tint weight", Range(0, 1)) = 0
+        _LitRim ("Key edge pale tint", Range(0, 1)) = 0
         _EmissiveRim ("Emissive rim tint", Color) = (0, 0, 0, 1)
         // 12-12 (QQ, GPT round 8 #1): Default both effects off so shared materials keep their original look outside wild encounters.
         _FogKeep ("Unfogged colour retained", Range(0, 1)) = 0
@@ -42,6 +40,12 @@ Shader "Lingmu/Toon"
         // 12-12 (QS, review round 10): Pack hardware opposite the ear and lid signal to keep the same texture budget.
         _FurMask ("Pet mask (pile, iris, metal / ear or lid, value)", 2D) = "black" {}
         _PetClosed ("Closed eye reference", 2D) = "black" {}
+        // 12-12 (QT, precision round): Head centre and radius in UV3 units. Eye line stores half spacing, inverse iris size, forward sign and closed-atlas availability. 建议
+        _HeadSphere ("Head sphere (bind space)", Vector) = (0, 0, 0, 0)
+        _EyeLine ("Iris placement", Vector) = (0, 0, 0, 0)
+        // 12-12 (QT, precision round): Atlas-specific finishes without another texture lookup. 建议
+        _Finish ("Sailor, plum, cap, lenses", Vector) = (0, 0, 0, 0)
+        _Fitting ("Dot spacing, height, offset, radius", Vector) = (0, 0, 0, 0)
     }
     SubShader
     {
@@ -64,6 +68,10 @@ Shader "Lingmu/Toon"
                 half _OutlineFogKeep;
                 // 12-12 (QR, review round 9): Keep a common material layout across all passes.
                 half _Plush;
+                // 12-12 (QT, precision round): Retain precision across differently scaled character meshes.
+                float4 _HeadSphere, _EyeLine;
+                // 12-12 (QT, precision round): Keep finish controls on the shared material.
+                half4 _Finish, _Fitting;
             CBUFFER_END
         ENDHLSL
 
@@ -101,11 +109,66 @@ Shader "Lingmu/Toon"
                 return half3(0.50h, 0.235h, 0.085h) * (k * k * _LingmuLamplight);
             }
 
-            // tangentOS: the "volume normal" of the soft overall shape (Editor/LingmuModelImport.VolumeNormals), skinned with the bones
-            struct Attributes { float4 positionOS : POSITION; float3 normalOS : NORMAL; float4 tangentOS : TANGENT; float2 uv : TEXCOORD0; };
-            // 12-12 (QQ, GPT round 8 #1): Pack the dorsal mask alongside fog to avoid another mobile interpolator slot.
-            // 12-12 (QR, review round 9): Pack facing into the existing fog interpolator.
-            struct Varyings { float4 positionCS : SV_POSITION; float2 uv : TEXCOORD0; float3 positionWS : TEXCOORD1; float3 normalWS : TEXCOORD2; half3 fogDorsal : TEXCOORD3; float3 volWS : TEXCOORD4; };
+            // 12-12 (QT, precision round): UV3 holds bind-pose object coordinates. Limit the sphere to the muzzle and cheeks, fading out towards the fringe, ears and collar. 建议
+            half FaceVolume(float3 bind, inout float3 volume, out float2 faceXY)
+            {
+                faceXY = 0;
+                if (_HeadSphere.w <= 0.0) return 0.0h;
+                float3 q = (bind - _HeadSphere.xyz) / _HeadSphere.w;
+                faceXY = float2(-q.x * _EyeLine.z, -q.z);
+                half face = smoothstep(0.22, 0.54, q.y * _EyeLine.z) * (1.0 - smoothstep(1.0, 1.65, dot(q, q)));
+                face *= smoothstep(-0.44, -0.10, q.z) * (1.0 - smoothstep(0.47, 0.83, q.z));
+                volume = lerp(volume, TransformObjectToWorldNormal(q), face * 0.88h);
+                return face;
+            }
+
+            // 12-12 (QT, precision round): Slightly diffuse the dye in reflected sky light. Lift dark pigments at night only where the ambient probe reaches them. 建议
+            half3 SkyPaint(half3 pigment, half night)
+            {
+                half3 bounce = lerp(pigment, dot(pigment, half3(0.30h, 0.59h, 0.11h)), 0.08h);
+                return bounce + saturate(0.12h - bounce) * (0.20h * night);
+            }
+
+            // 12-12 (QT, precision round): Wrap only pile, soften self-shadow on the face, and keep a warm minimum reflectance under the brow. 建议
+            half3 ToonTone(half ndl, half side, half shadow, half face, half pile)
+            {
+                half shade = smoothstep(_Step - _Soft, _Step + _Soft, ndl);
+                half wrap = saturate((side + 0.38h) / 1.38h);
+                shade = lerp(shade, wrap, 0.52h * pile);
+                half lit = shade * lerp(0.45h, 1.0h, lerp(shadow, 1.0h, face * 0.90h));
+                half deep = 1.0h - smoothstep(_Step * 0.48h - _Soft, _Step * 0.48h + _Soft, ndl);
+                half3 tone = lerp(lerp(_ShadowTint.rgb, _DeepTint.rgb, deep * 0.65h), half3(1.03h, 1.0h, 0.96h), lit);
+                half band = saturate(1.0h - abs(ndl - _Step) / max(_Soft * 1.35h, 0.05h));
+                tone += _Subsurface.rgb * (band * band * 0.13h * shadow * (1.0h - face));
+                return lerp(tone, max(tone, half3(0.74h, 0.69h, 0.72h)), face);
+            }
+
+            // 12-12 (QT, precision round): Lift only dark dyed pile towards sRGB #623474 in linear space. Keep the same dye through the tips. 建议
+            half3 PlumPile(half3 dye, half coat)
+            {
+                half dark = 1.0h - smoothstep(0.10h, 0.24h, max(dye.r, dye.b));
+                return dye + max(0.0h, half3(0.122h, 0.034h, 0.175h) * _BaseColor.rgb - dye) * (0.72h * dark * coat);
+            }
+
+            // 12-12 (QT, precision round): A single matte edge. LitRim controls the pale tint. Legacy guardian accents stay inside the same light mask. 建议
+            half3 CoatEdge(half3 pigment, half3 sunCol, half side, half grazing, half up, half shadow, half night, half pile)
+            {
+                half edge = smoothstep(0.46h, 0.90h, grazing);
+                half key = smoothstep(0.0h, 0.52h, side) * shadow;
+                // 12-12 (QT, precision round): Keep the moon's blue key and cap the arena's stronger override inside the same band. 建议
+                half3 tint = lerp(_RimColor.rgb, half3(0.86h, 0.93h, 1.0h), night);
+                half3 keyLight = lerp(pigment, 1.0h, _LitRim) * tint + _EmissiveRim.rgb * _AlwaysRim;
+                half3 rim = keyLight * sunCol * (edge * key * min(_Rim, 0.42h));
+                half sky = edge * night * _SkyRim * saturate(up + 0.65h) * smoothstep(0.0h, 0.45h, -side);
+                rim += half3(0.53h, 0.69h, 0.94h) * lerp(pigment, 1.0h, 0.42h) * sky;
+                // 12-12 (QT, precision round): Broad diffuse fibre scattering tracks the dyed pile and fades with the key. No specular lobe. 建议
+                half fuzz = grazing * grazing * pile * saturate(0.56h + 0.44h * side) * shadow;
+                return rim + lerp(pigment, 1.0h, 0.16h) * half3(1.0h, 0.91h, 0.83h) * sunCol * fuzz;
+            }
+
+            // 12-12 (QT, precision round): Pack face coordinates with UV and weight with fog, keeping the interpolator count unchanged. 建议
+            struct Attributes { float4 positionOS : POSITION; float3 normalOS : NORMAL; float4 tangentOS : TANGENT; float2 uv : TEXCOORD0; float3 bind : TEXCOORD2; };
+            struct Varyings { float4 positionCS : SV_POSITION; float4 uv : TEXCOORD0; float3 positionWS : TEXCOORD1; float3 normalWS : TEXCOORD2; half4 fogDorsal : TEXCOORD3; float3 volWS : TEXCOORD4; };
 
             Varyings vert(Attributes v)
             {
@@ -113,8 +176,11 @@ Shader "Lingmu/Toon"
                 o.positionWS = TransformObjectToWorld(v.positionOS.xyz);
                 o.positionCS = TransformWorldToHClip(o.positionWS);
                 o.normalWS = TransformObjectToWorldNormal(v.normalOS);
-                o.volWS = TransformObjectToWorldNormal(v.tangentOS.xyz);
-                o.uv = TRANSFORM_TEX(v.uv, _BaseMap);
+                // 12-12 (QT, precision round): Small imported rigs can contain zero welded tangents. Use the skinned normal there. 建议
+                float3 t = v.tangentOS.xyz;
+                o.volWS = dot(t, t) > 1e-6 ? TransformObjectToWorldNormal(t) : o.normalWS;
+                o.uv.xy = TRANSFORM_TEX(v.uv, _BaseMap);
+                o.fogDorsal.w = FaceVolume(v.bind, o.volWS, o.uv.zw);
                 // 12-12 (QQ, GPT round 8 #1): Follow the pet's own up so the painted back turns with it; feather from 0.30 建议 to 0.85 建议
                 o.fogDorsal.x = ComputeFogFactor(o.positionCS.z);
                 o.fogDorsal.y = smoothstep(0.30h, 0.85h, TransformObjectToWorldNormal(v.normalOS).y);   // world up: pets stand upright, and their FBX meshes may keep Blender axes (12-12 review)
@@ -127,100 +193,148 @@ Shader "Lingmu/Toon"
             {
                 // 12-12 (QR, review round 9): Bias only pet paint slightly finer to limit bleed from neighbouring islands. 建议
                 half bias = -0.35h * _Plush;
-                half4 paint = SAMPLE_TEXTURE2D_BIAS(_BaseMap, sampler_BaseMap, i.uv, bias);
+                // 12-12 (QT, precision round): Compare identical UVs and mip levels. Either a Blink atlas swap or a manual blink shuts the highlight. 建议
+                half4 paint = SAMPLE_TEXTURE2D_BIAS(_BaseMap, sampler_BaseMap, i.uv.xy, bias);
+                half openEye = 1.0h - _Blink;
+                UNITY_BRANCH if (_EyeLine.w > 0.0)
+                {
+                    half3 shut = SAMPLE_TEXTURE2D_BIAS(_PetClosed, sampler_BaseMap, i.uv.xy, bias).rgb;
+                    half3 change = abs(paint.rgb - shut);
+                    openEye *= smoothstep(0.001h, 0.012h, max(change.r, max(change.g, change.b)));
+                    paint.rgb = lerp(paint.rgb, shut, _Blink);
+                }
                 half4 base = paint * _BaseColor;
-                // 12-12 (QS, review round 10): Keep the original brush and rim on materials without a pet atlas. 建议
-                half ear = 0.0h, glint = 0.0h, coat = 1.0h, metalMask = 0.0h;
+                // 12-12 (QT, precision round): Iris coordinates are fixed on the rest mesh. Preserve painted white dots and deepen only the upper iris. 建议
+                half face = i.fogDorsal.w;
+                half2 eye = half2(abs(i.uv.z) - _EyeLine.x, i.uv.w) * _EyeLine.y;
+                half iris = 0.0h, glint = 0.0h, ear = 0.0h, coat = 1.0h, metalMask = 0.0h;
                 UNITY_BRANCH if (_Plush > 0.0h)
                 {
-                    half4 mask = SAMPLE_TEXTURE2D(_FurMask, sampler_FurMask, i.uv);
-                    // 12-12 (QR, review round 9): Blink swaps the entire atlas, never _Blink. Identical samples give exactly zero even on dark lids. 建议
-                    half3 shut = SAMPLE_TEXTURE2D_BIAS(_PetClosed, sampler_BaseMap, i.uv, bias).rgb;
-                    half3 change = abs(paint.rgb - shut);
-                    half openEye = smoothstep(0.001h, 0.012h, max(change.r, max(change.g, change.b)));
-                    half iris = openEye * smoothstep(0.08h, 0.32h, mask.g);
-                    glint = openEye * smoothstep(0.40h, 0.91h, mask.g);
-                    // 12-12 (QR, review round 9): Flatten baked patch shadows, keeping a deeper iris around the existing painted reflection. 建议
-                    base.rgb *= (0.60h + 0.80h * mask.a) * (1.0h - 0.11h * (iris - glint));
+                    half4 mask = SAMPLE_TEXTURE2D_BIAS(_FurMask, sampler_FurMask, i.uv.xy, -0.45h);
+                    iris = openEye * smoothstep(0.08h, 0.32h, mask.g);
+                    glint = openEye * smoothstep(0.37h, 0.78h, mask.g);
+                    base.rgb *= 0.60h + 0.80h * mask.a;
                     // 12-12 (QS, review round 10): Blue is neutral at 85/255, lower for metal and higher for ear or lid. Leave room for ASTC error. 建议
                     coat = smoothstep(0.05h, 0.55h, mask.r);
                     metalMask = 1.0h - smoothstep(0.04h, 0.30h, mask.b);
                     half earOrLid = saturate(1.5h * mask.b - 0.5h);
                     half socket = smoothstep(0.04h, 0.19h, mask.g);
+                    // 12-12 (QT, precision round): The acorn's cyan glass is neutral in B. P04 has an empty pile channel, so isolate blue fur below the hat and outside the scarf. 建议
+                    half glass = _Finish.w * smoothstep(0.06h, 0.20h, min(paint.b, paint.g) - paint.r);
+                    metalMask = max(metalMask, glass * (1.0h - socket));
+                    // 12-12 (QT, precision round): Branch on the material so unrelated pets skip the sailor's colour and scarf calculations.
+                    UNITY_BRANCH if (_Finish.x > 0.0h)
+                    {
+                        half scarf = (1.0h - smoothstep(0.42h, 0.62h, abs(i.uv.z))) * (1.0h - smoothstep(-0.88h, -0.65h, i.uv.w));
+                        coat = smoothstep(0.025h, 0.13h, paint.b - paint.g) * (1.0h - scarf) * (1.0h - smoothstep(0.63h, 0.80h, i.uv.w));
+                        // 12-12 (QT, precision round): Carry the #4E7EC2 dye across shut lids before applying the stitch, retaining folds and the pale scarf. 建议
+                        coat *= 1.0h - smoothstep(0.21h, 0.38h, paint.g);
+                        half3 blue = half3(0.076h, 0.209h, 0.539h) * (0.70h + 0.74h * paint.b);
+                        base.rgb = lerp(base.rgb, blue * _BaseColor.rgb, 0.70h * coat * (1.0h - metalMask) * (1.0h - socket * openEye));
+                    }
+                    // 12-12 (QT, precision round): Reserve metal and the entire eye socket, including closed lids, for their own finishes. 建议
+                    coat *= (1.0h - metalMask) * (1.0h - socket);
+                    // 12-12 (QT, precision round): Only the cat needs the plum floor.
+                    UNITY_BRANCH if (_Finish.y > 0.0h) base.rgb = PlumPile(base.rgb, coat);
                     ear = earOrLid * (1.0h - socket);
                     half stitch = smoothstep(0.04h, 0.74h, earOrLid) * socket * (1.0h - openEye);
                     base.rgb = lerp(base.rgb, half3(0.042h, 0.012h, 0.007h) * _BaseColor.rgb, stitch);
                 }
+                // 12-12 (QT, precision round): On unmasked faces read the existing reflection inside the iris only. A zero iris radius leaves smiling lids alone. 建议
+                else if (_EyeLine.y > 0.0)
+                {
+                    iris = openEye * face * (1.0h - smoothstep(0.65h, 1.30h, dot(eye, eye)));
+                    // 12-12 (QT, precision round): Retain a small highlight at the painted upper-left dot when the human iris shrinks to a few pixels. 建议
+                    half2 pin = eye + half2(0.24h * sign(i.uv.z), -0.50h);
+                    half phone = saturate((fwidth(eye.y) - 0.12h) * 3.0h);
+                    half dotLight = 0.78h * phone * saturate(1.0h - dot(pin, pin) * 3.0h);
+                    glint = iris * max(dotLight, smoothstep(0.24h, 0.72h, min(paint.g, paint.b)));
+                }
+                half lid = smoothstep(-0.46h, 0.65h, eye.y);
+                base.rgb *= 1.0h - saturate(iris - glint) * (0.035h + 0.16h * lid);
+                half pile = _Plush * coat;
                 half3 n = normalize(i.normalWS);
                 half3 v = normalize(GetWorldSpaceViewDir(i.positionWS));
                 // 11-28 (owner: fur "很硬是一块", "油亮"): light the overall mass, as a painter would, not every fur clump on its
                 // own; the clumps are already painted in the texture. The light edge is nudged by the painted strokes
                 // (texture minus its blur), so the terminator breaks along the brushwork instead of a smooth CG gradient.
-                half3 nl = normalize(lerp(n, normalize(i.volWS + 1e-5), _Volume));
-                half3 near = SAMPLE_TEXTURE2D_BIAS(_BaseMap, sampler_BaseMap, i.uv, 1.5).rgb * _BaseColor.rgb;
+                // 12-12 (QT, precision round): Let the sphere suppress sharp nose normals, without smoothing clothes and accessories. 建议
+                half3 near = SAMPLE_TEXTURE2D_BIAS(_BaseMap, sampler_BaseMap, i.uv.xy, 1.5).rgb * _BaseColor.rgb;
+                // 12-12 (QT, precision round): Soften only the blue cap's bright seams against the existing blurred tap. Warm peach skin, sparing brown hair and yellow cloth. 建议
+                half cap = 0.0h, skin = 0.0h;
+                UNITY_BRANCH if (_Finish.z > 0.0h)
+                {
+                    cap = smoothstep(0.055h, 0.14h, paint.b - paint.r);
+                    base.rgb -= clamp(base.rgb - near, 0.0h, 0.055h) * (0.65h * cap);
+                    skin = smoothstep(0.12h, 0.30h, paint.r - paint.b) * smoothstep(0.10h, 0.22h, paint.b) * smoothstep(0.20h, 0.36h, paint.g);
+                }
+                half3 nl = normalize(lerp(n, normalize(i.volWS + 1e-5), lerp(_Volume, 1.0h, max(face, cap))));
                 // 12-05: clamped. The mip-biased tap reaches across UV seams into the next island of the atlas (Tripo packs
                 // them edge to edge), and the jump there drew thin dark hairlines along seams, e.g. a ring round a closed
                 // eye. Painted strokes stay inside the clamp (建议 0.08: about 90% of strokes measured on the pets).
                 // 12-12 (QS, review round 10): Only pile breaks up the terminator. Keep seams and fittings matte. 建议
-                half stroke = clamp(dot(base.rgb - near, half3(0.3, 0.59, 0.11)), -0.08, 0.08) * coat;
+                // 12-12 (QT, precision round): Fade the brush modulation off faces. Rain and dusk also light lamps, so delay blue fill until night. 建议
+                half stroke = clamp(dot(paint.rgb * _BaseColor.rgb - near, half3(0.3, 0.59, 0.11)), -0.08, 0.08) * coat * (1.0h - max(face, cap));
                 Light sun = GetMainLight(TransformWorldToShadowCoord(i.positionWS), i.positionWS, half4(1, 1, 1, 1));
-                half ndl = dot(nl, sun.direction) * 0.5 + 0.5 + stroke * _Brush;
-                half shade = smoothstep(_Step - _Soft, _Step + _Soft, ndl);
-                half shadow = smoothstep(0.28, 0.72, sun.shadowAttenuation);
-                half lit = shade * lerp(0.45, 1.0, shadow);   // 12-06 (质感大修 2, 星布谷地: shadows never go dark) cast shadows keep about half the light, 建议
-                half deep = smoothstep(_Step * 0.48 + _Soft, _Step * 0.48 - _Soft, ndl);
-                half3 tone = lerp(lerp(_ShadowTint.rgb, _DeepTint.rgb, deep * 0.65), half3(1.03, 1.00, 0.96), lit);
-
-                // Ghibli warm subsurface glow right across the light-to-shadow terminator
-                half band = saturate(1.0 - abs(ndl - _Step) / max(_Soft * 1.35, 0.05));
-                tone += _Subsurface.rgb * (band * band * 0.13 * shadow);
-
+                half side = dot(nl, sun.direction);
+                half ndl = side * 0.5h + 0.5h + stroke * _Brush;
+                half shadow = smoothstep(0.28h, 0.72h, sun.shadowAttenuation);
+                half night = smoothstep(0.42h, 0.96h, _LingmuLamplight);
+                half3 tone = ToonTone(ndl, side, shadow, face, pile);
                 half3 sunCol = sun.color / max(1.0, max(sun.color.r, max(sun.color.g, sun.color.b)) * 0.90);
-                half3 col = base.rgb * tone * sunCol;
+                // 12-12 (QT, precision round): Replace the narrow fabric terminator with a broad matte ramp. Tint skin shadows toward #D9A48E before scene lighting. 建议
+                half3 col = base.rgb * tone;
+                UNITY_BRANCH if (_Finish.z > 0.0h)
+                {
+                    half diffuse = smoothstep(0.17h, 0.82h, ndl) * lerp(0.45h, 1.0h, shadow);
+                    col = lerp(col, base.rgb * lerp(_ShadowTint.rgb, 1.0h, diffuse), cap);
+                    col = lerp(col, half3(0.694h, 0.371h, 0.270h) * _BaseColor.rgb, skin * 0.58h * (1.0h - shadow * smoothstep(0.30h, 0.66h, ndl)));
+                }
+                col *= sunCol;
 
                 // Soft sky ambient + gentle sunlit meadow ground bounce from below
                 half3 sh = SampleSH(nl);
                 half meadow = saturate(-nl.y * 0.6 + 0.2) * 0.07;
-                col += base.rgb * (sh * _Ambient + half3(0.50, 0.66, 0.42) * meadow);
+                // 12-12 (QT, precision round): Lift dark fabrics with the night probe before adding local warm washes. 建议
+                col += SkyPaint(base.rgb, night) * sh * (_Ambient + 0.16h * night);
+                col += base.rgb * half3(0.50h, 0.66h, 0.42h) * meadow;
                 col += base.rgb * saturate(nl.y * 0.6 + 0.4) * _TopLift * max(sh, half3(0.26, 0.30, 0.44));
 
                 // Very gentle cavity accent so fur clumps read softly without darkening painted eyes or seams
                 half dip = max(0, -stroke);
                 col *= 1 - saturate(dip * 1.6) * _Cavity * 0.25;
 
-                // Sky bounce on the shadow side only, in the surface's own colour: a bright additive rim on every edge
-                // read as a glossy, oily sheen (owner 11-28)
-                half fres = pow(saturate(1 - dot(nl, v)), 2.2);
-                half rimGate = lerp(1 - lit, 1.0, _AlwaysRim);
-                // 12-12 (QS, review round 10): Reduce broad coat highlights by a fifth, including the guardian's per-renderer rim override. 建议
-                half sheen = coat * (1.0h - 0.20h * _Plush);
-                half rim = fres * _Rim * rimGate * saturate(nl.y * 0.5 + 0.7) * sheen;
-                half3 rimBase = lerp(base.rgb, max(base.rgb, half3(0.55, 0.64, 0.85)), _SkyRim);
-                // 12-12 (QS, review round 10): Gate the warm and sunlit edges together so hardware only has its small glint. 建议
-                col += rimBase * _RimColor.rgb * rim + _EmissiveRim.rgb * (fres * _AlwaysRim * sheen);
-                half sunEdge = pow(fres, 1.5) * saturate(dot(nl, sun.direction) * 1.4 - 0.1) * shadow * _LitRim * sheen;
-                col += base.rgb * sunCol * half3(1.0, 0.97, 0.90) * sunEdge;
-                // 12-12 (QR, review round 9): Warm only the sunward nap. Thin ears transmit light from behind, with a broader response at grazing angles. 建议
+                // 12-12 (QT, precision round): Keep the grazing band inside each colour's headroom. Cloth gets the key edge without velvet. 建议
+                half fres = 1.0h - saturate(abs(dot(nl, v)));
+                half3 edge = CoatEdge(base.rgb, sunCol, side, fres, nl.y, shadow, night, pile * 0.32h);
+                col += saturate(1.0h - col) * edge * (1.0h - iris) * (1.0h - metalMask);
                 UNITY_BRANCH if (_Plush > 0.0h)
                 {
-                    half side = dot(nl, sun.direction);
-                    // 12-12 (QS, review round 10): Match the root of the translucent pile. 建议
-                    half nap = fres * saturate(side * 1.45h) * 0.12h * sheen;
-                    half through = ear * saturate(0.32h - side) * (0.38h + 0.62h * fres);
-                    col += sunCol * shadow * (base.rgb * half3(1.0h, 0.80h, 0.63h) * nap
-                                           + half3(0.18h, 0.063h, 0.034h) * through);
-                    // 12-12 (QR, review round 9): Let the painted catch-light respond softly to the key without adding gloss to the rest of the face. 建议
-                    half catchLight = saturate(dot(n, SafeNormalize(v + sun.direction)));
-                    half gleam = glint * (0.22h + 0.55h * catchLight * catchLight * shadow);
-                    col += saturate(half3(1.0h, 0.98h, 0.94h) - col) * gleam;
-                    // 12-12 (QS, review round 10): Reuse the eye half-vector on the actual bevels. A tight, shadowed spot leaves the rest matte. 建议
-                    half spot = metalMask * smoothstep(0.97h, 0.997h, catchLight) * shadow * saturate(sunCol.g) * 0.33h;
+                    // 12-12 (QT, precision round): Only thin ears transmit light and only fittings have a view-dependent highlight. 建议
+                    half through = ear * saturate(0.32h - side) * (0.38h + 0.62h * fres * fres);
+                    col += sunCol * shadow * half3(0.18h, 0.063h, 0.034h) * through;
+                    // 12-12 (QT, precision round): Anchor round reflections on the painted bell and lenses even where the mesh is flat. Light affects intensity only. 建议
+                    half spot;
+                    UNITY_BRANCH if (_Fitting.w > 0.0h)
+                    {
+                        half2 pin = half2(abs(i.uv.z + _Fitting.z) - _Fitting.x, i.uv.w - _Fitting.y) / _Fitting.w;
+                        spot = 0.65h * (1.0h - smoothstep(0.06h, 1.0h, dot(pin, pin)));
+                    }
+                    else
+                    {
+                        half bevel = saturate(dot(n, SafeNormalize(v + sun.direction)));
+                        spot = smoothstep(0.97h, 0.997h, bevel) * 0.33h;
+                    }
+                    spot *= metalMask * shadow * saturate(sunCol.g);
                     col += saturate(half3(1.0h, 0.95h, 0.82h) - col) * spot;
                 }
+                // 12-12 (QT, precision round): The light sets brightness only. The painted reflection cannot slide when the camera moves. 建议
+                col += saturate(half3(1.0h, 0.98h, 0.94h) - col) * glint * (0.50h + 0.25h * saturate(sunCol.g));
 
                 #if defined(_ADDITIONAL_LIGHTS)
                 // 12-12 (QS, review round 10): Use the same soft coat normal for local lights to avoid relighting each tuft separately.
-                half3 fillNormal = lerp(n, nl, _Plush * coat);
+                // 12-12 (QT, precision round): Local lights also respect the cheek sphere.
+                half3 fillNormal = lerp(n, nl, max(max(face, cap), pile));
                 uint count = GetAdditionalLightsCount();
                 for (uint li = 0; li < count; li++)
                 {

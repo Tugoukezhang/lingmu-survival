@@ -1,6 +1,4 @@
-// A soft dark patch on the ground right under a character, pet, building, tree or prop: ambient occlusion where it
-// meets the grass so objects feel planted on the island. Dynamic characters keep LateUpdate enabled; static props build
-// their blob once in Start() at runtime (avoiding unsaved Editor material references) and then disable Update.
+// 12-12 (QT, precision round): Dynamic feet follow the movers in Update before captures. Static props build their blob once at runtime.
 using UnityEngine;
 using Lingmu.Game;
 
@@ -53,11 +51,16 @@ namespace Lingmu.World
             }
             // 12-12 (QR, review round 9): Measure the planted C41 mesh. The replacement crown's billboard padding reaches below the turf.
             bool bush = staticProp && Foliage.KindOf(name) == "bush";
+            // 12-12 (QT, precision round): StoneKit puts the large stone first. Outlying chips must not pull its contact off centre. 建议
+            var boulder = staticProp && name == "rock" && transform.childCount > 0 ? transform.GetChild(0) : null;
             var b = new Bounds(); bool found = false;
             foreach (var r in GetComponentsInChildren<Renderer>(bush))
             {
                 if (!(r is MeshRenderer || r is SkinnedMeshRenderer) || r.name == "contact shadow" ||
                     r.GetComponentInParent<FxEmitter>() || r.GetComponentInParent<WorldTag>()) continue;
+                // 12-12 (QT, precision round): Pools, foam, spray and lantern light are wider than the solid foot.
+                if (boulder && r.transform != boulder) continue;
+                if (staticProp && (r.GetComponentInParent<WaterDisc>() || r.name is "lantern pool" or "fire pool" or "crystal glow pool" or "crystal contact foam")) continue;
                 // 12-12 (QR, review round 9): The original renderer is still present when its leaves are hidden.
                 if (bush && r.name == "crown") continue;
                 if (found) b.Encapsulate(r.bounds); else { b = r.bounds; found = true; }
@@ -66,18 +69,31 @@ namespace Lingmu.World
             if (wx < 0.05f || wz < 0.05f) { enabled = false; return; }
             if (staticProp)
             {
-                var centre = b.center; centre.y = b.min.y;
-                // 12-12 (QR, review round 9): Keep a soft margin around the bush even on islets without weather.
-                float spread = weather || bush ? 1.48f : 1;
-                bool box = name is "C07_tent" or "C10_storage" or "tent" or "chest";
-                quad = OutdoorFixture.GroundQuad(transform, "contact shadow", Ground(centre),
-                    new Vector2(wx * spread, wz * spread), Shared(box)).transform;
-                // 12-07 (GPT review: "dark painted undersides meet almost unchanged grass, so the props lack weight"): outdoors a
-                // tight olive-brown core sits right under the footprint, inside the wide soft blob. Same name, so everything
-                // that skips contact shadows skips it too.
-                // 12-12 (QR, review round 9): Bushes have a shaded base in the leaf shader and need just the outer ellipse.
-                if (weather && !bush)
-                    OutdoorFixture.GroundQuad(transform, "contact shadow", Ground(centre) + Vector3.up * .002f,
+                // 12-12 (QT, precision round): A stone's lowest ring is underground. Start at the planted pivot even before weather starts.
+                var centre = b.center; centre.y = boulder ? boulder.position.y : b.min.y;
+                // 12-12 (QT, precision round): Both baked scene models and runtime props pass here. Keep special window, fire and foliage materials. 建议
+                bool fence = name is "C29_fence" or "expansion gate";
+                bool house = name.StartsWith("bld_") || (name.StartsWith("C0") && name.Contains("_bld_"));
+                bool crate = name is "C07_tent" or "C08_chest" or "C09_chest_open" or "C10_storage" or "C11_shipbox" or "C12_seedstand" or "tent" or "chest" or "chest_open";
+                if (fence || crate || name == "stump")
+                    OutdoorFixture.GroundProp(fence && transform.parent && transform.parent.name == "expansion fence" ? transform.parent : transform, b);
+                bool shaded = fence || crate || house || GetComponent<OutdoorFixture>() ||
+                    name is "rock" or "crystal" or "thorn" or "C06_fountain" or "C14_lamp" or "C15_campfire_lit" or "lamp" or "campfire" or "lighthouse";
+
+                // 12-12 (QT, precision round): C29 starts at the post, not the rail midpoint. Use one soft spot per joint. 建议
+                bool box = crate || house;
+                float spread = house ? 1.36f : boulder ? 1.64f : weather || bush || shaded ? 1.48f : 1;
+                var size = new Vector2(wx, wz) * spread;
+                if (fence)
+                {
+                    centre = transform.position; centre.y = b.min.y;
+                    size = Vector2.one * (Mathf.Min(b.size.x, b.size.z) * 2.2f);
+                }
+                // 12-12 (QT, precision round): A shaded wall or rock supplies the tight contact. Retain the old core only on unshaded scenery. 建议
+                var at = Ground(centre);
+                quad = OutdoorFixture.GroundQuad(transform, "contact shadow", at, size, shaded ? Halo(box) : Shared(box)).transform;
+                if (weather && !bush && !shaded)
+                    OutdoorFixture.GroundQuad(transform, "contact shadow", at + Vector3.up * .002f,
                         new Vector2(wx * .9f, wz * .9f), Shared(box, core: true));
                 enabled = false;   // zero per-frame cost on non-moving scenery
             }
@@ -91,7 +107,8 @@ namespace Lingmu.World
                 float longSide = Mathf.Clamp(Mathf.Max(wx,wz), shortSide, shortSide * 1.4f);
                 quad = OutdoorFixture.GroundQuad(transform, "contact shadow", Ground(feet.position + Vector3.up * lift),
                     new Vector2(shortSide, longSide), Feet()).transform;
-                LateUpdate();
+                // 12-12 (QT, precision round): Spawned actors already have a correctly oriented footprint before the first capture.
+                Update();
             }
         }
 
@@ -115,7 +132,8 @@ namespace Lingmu.World
             Destroy(this);
         }
 
-        void LateUpdate()
+        // 12-12 (QT, precision round): Run after movement at the existing execution order and before screenshot coroutines.
+        void Update()
         {
             if (!quad || staticProp) return;
             quad.SetPositionAndRotation(Ground(feet.position + Vector3.up * lift), Quaternion.Euler(90, feet.eulerAngles.y, 0));
@@ -144,6 +162,18 @@ namespace Lingmu.World
             feetShadow.name = "Foot shadow";
             feetShadow.SetTexture("_BaseMap", tex); feetShadow.SetColor("_BaseColor", new Color(.10f, .10f, .12f, .62f));   // 建议
             return feetShadow;
+        }
+
+        // 12-12 (QT, precision round): Reuse the feathered textures with a quieter cool tint where the mesh supplies the dark band. 建议
+        static Material roundHalo, boxHalo;
+        static Material Halo(bool box)
+        {
+            var mat = box ? boxHalo : roundHalo;
+            if (mat) return mat;
+            mat = new Material(Shared(box)) { name = "Soft ground contact" };
+            mat.SetColor("_BaseColor", new Color(.16f, .19f, .24f, box ? .32f : .38f));
+            if (box) boxHalo = mat; else roundHalo = mat;
+            return mat;
         }
 
         static Material Shared(bool box, bool core = false)

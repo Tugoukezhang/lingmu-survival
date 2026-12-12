@@ -41,6 +41,16 @@ Shader "Lingmu/Foliage"
 
         float _LingmuFocusDist;
 
+        // 12-12 (QT, precision round): Use the same fixed native-pixel phase as leaf and prop coverage. 建议
+        #include "Packages/com.unity.render-pipelines.core/ShaderLibrary/Random.hlsl"
+        float SightNoise(float2 pixel)
+        {
+            float2 p = floor(pixel);
+            float3 h = frac(floor(p.xyx / 3.0) * .1031);
+            h += dot(h, h.yzx + 33.33);
+            return frac(InterleavedGradientNoise(p, 0) + frac((h.x + h.y) * h.z));
+        }
+
         // 12-05 (WP-2D): keep a hint of bark unless the trunk is right against the lens.
         void CameraFade(float3 ws, float4 positionCS)
         {
@@ -59,8 +69,8 @@ Shader "Lingmu/Foliage"
                 a = min(a, lerp(1.0, nearFade, centerMask));
             }
             if (a >= 0.995) return;
-            float n = frac(52.9829189 * frac(dot(positionCS.xy, float2(0.06711056, 0.00583715))));
-            clip(a - n);
+            // 12-12 (QT, precision round): Match the leaf openings without changing trunk visibility.
+            clip(a - SightNoise(positionCS.xy));
         }
 
         float Hash31(float3 p)

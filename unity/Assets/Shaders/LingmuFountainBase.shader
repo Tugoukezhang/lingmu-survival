@@ -65,6 +65,9 @@ Shader "Lingmu/FountainBase"
                 Light sun = GetMainLight(TransformWorldToShadowCoord(i.positionWS), i.positionWS, half4(1, 1, 1, 1));
                 half ndl = saturate(dot(n, sun.direction)) * 0.85 + 0.15;
                 half3 light = sun.color * ndl * lerp(0.45, 1.0, sun.shadowAttenuation) + SampleSH(n) * 0.85;
+                // 12-12 (QT, precision round): Recover the fitted foot from LingmuScenes' two height cuts. Match the 28 cm prop band. 建议
+                float footY = _WaterY - (_ClipY - _WaterY) * (0.302 / (0.348 - 0.302));
+                light *= lerp(half3(.63h,.65h,.72h), half3(1,1,1), smoothstep(0.0, 0.28, i.positionWS.y - footY));
                 return half4(MixFog(c.rgb * light, i.fog), 1);
             }
             ENDHLSL

@@ -59,8 +59,9 @@ namespace Lingmu.World
                 var dir = Vector3.ProjectOnPlane(at - hero, Vector3.up).normalized;
                 if (dir.sqrMagnitude < .1f) dir = Vector3.forward;
                 var source = spout ?? (hero + dir * .27f + Vector3.up * .68f);
-                var pour = new GameObject("watering arc").AddComponent<WaterArc>();
-                pour.Init(source, new Vector3(at.x, at.y + .025f, at.z));
+                // 12-12 (QT, F5 wiring): drops along the pour, a wet patch, a ring and a little spray (GameplayFx, pooled) replace
+                // the particle-system arc
+                GameplayFx.Water(source, new Vector3(at.x, at.y + .025f, at.z));
                 return;
             }
             if (target)
@@ -72,7 +73,12 @@ namespace Lingmu.World
                 r.Init(kind, breaks, hero);
                 if (kind == "wood") r.CrownLeaves(b.center + Vector3.up * b.extents.y * .46f, b.extents.x * .72f);
             }
-            Puff(at, kind, .09f);
+            // 12-12 (QT, F5 wiring): each material its own contact (chips, bark dust and leaves; stone grit, one crystal glint;
+            // ochre clods); anything else keeps the generic puff
+            if (kind == "wood") GameplayFx.Chop(at, hero - at);
+            else if (kind is "stone" or "crystal") GameplayFx.Mine(at, hero - at, kind == "crystal");
+            else if (kind == "dirt") GameplayFx.Hoe(at, hero - at);
+            else if (kind != "leaf") Puff(at, kind, .09f);   // leaf contacts (Cut/Harvest) are chosen by verb in GameSession
             if (kind is "wood" or "stone" or "crystal") Player.OrbitCamera.Kick(breaks ? .054f : .031f);
         }
 
@@ -139,12 +145,11 @@ namespace Lingmu.World
 
     public class HitReaction : MonoBehaviour
     {
-        string kind; bool breaks, started, secondary, faded;
-        float age, leavesAt = -1, leavesR;
-        Vector3 leavesPos;
+        string kind; bool breaks, started, secondary;
+        float age, leavesAt = -1;
         Quaternion rot; Vector3 pos, scale, axis, away;
         const float FallDelay = .08f, FallTime = .55f, BounceTime = .12f, FadeFrom = .30f, FadeTime = .38f;
-        public void CrownLeaves(Vector3 at, float radius) { leavesPos = at; leavesR = radius; leavesAt = .05f; }
+        public void CrownLeaves(Vector3 at, float radius) { leavesAt = .05f; }   // the rustle only (QT, F5 wiring)
         void Finish()
         {
             if (!GetComponent<Regrows>()) { Destroy(gameObject); return; }
@@ -164,7 +169,7 @@ namespace Lingmu.World
         {
             age += Time.deltaTime;
             if (leavesAt >= 0 && age >= leavesAt)
-            { leavesAt = -1; Impact.Puff(leavesPos, "leaves", leavesR); Lingmu.UI.GameAudio.Play("rustle", .55f, .1f); }
+            { leavesAt = -1; Lingmu.UI.GameAudio.Play("rustle", .55f, .1f); }   // 12-12 (QT, F5 wiring): GameplayFx.Chop drops the leaves now
             float wave = Mathf.Exp(-6 * age) * Mathf.Sin(27 * age);
             if (kind == "leaf")
             {
@@ -184,13 +189,13 @@ namespace Lingmu.World
                 transform.rotation = Quaternion.AngleAxis(angle, axis) * rot;
                 if (!secondary && t >= 1)
                 {
-                    secondary = true; Impact.Puff(pos + away * .93f, "leaves", .55f);
-                    Impact.Puff(pos + away * .76f, "dirt", .34f);
+                    // 12-12 (QT, F5 wiring): the trunk's landing is its own beat: ground dust fans out along the fall
+                    secondary = true;
+                    GameplayFx.Dust(pos + away * .76f, away, landing: true);
                     Lingmu.UI.GameAudio.Play("fell"); Player.OrbitCamera.Kick(.05f);
                 }
                 if (landed >= FadeFrom)
                 {
-                    if (!faded) { faded = true; Impact.Puff(pos + away * .8f, "leaves", .42f); }
                     float k = Mathf.SmoothStep(0, 1, (landed - FadeFrom) / FadeTime);
                     transform.localScale = scale * (1 - .999f * k);
                 }
@@ -204,9 +209,8 @@ namespace Lingmu.World
                 if (!secondary && t >= 1)
                 {
                     secondary = true;
-                    var at = pos + Vector3.up * .22f;
-                    PropFx.Bits(at, "mist", new Color(.63f, .59f, .55f, .65f), new Color(.84f, .82f, .77f, .56f), 9, .58f, .055f, .26f, .55f, .19f);
-                    Impact.Puff(at, kind, .19f); Lingmu.UI.GameAudio.Play(kind == "crystal" ? "sparkle" : "crumble");
+                    // 12-12 (QT, F5 wiring): GameplayFx.Mine already threw the grit at the contact; the crumble keeps only its sound
+                    Lingmu.UI.GameAudio.Play(kind == "crystal" ? "sparkle" : "crumble");
                 }
                 if (age >= .32f) Finish();
                 return;

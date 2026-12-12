@@ -7,7 +7,8 @@ namespace Lingmu.World
     // C13, C14 and the cottages each have one painted atlas. Light the glass on the original mesh.
     public sealed class OutdoorFixture : MonoBehaviour
     {
-        public enum Surface { Stone, Dock, Lamp, Windows, Fire, Lighthouse }
+        // 12-12 (QT, precision round): Plain props need the wall lighting and camera fade without illuminated panes.
+        public enum Surface { Stone, Dock, Lamp, Windows, Fire, Lighthouse, Prop }
         public Surface surface;
         [HideInInspector] public Vector3 lampGroundNormal = Vector3.up;
         // 12-12 (QR, review round 9): Only the street posts have room for a wide pool. Bridge and pier lamps keep their fitted patches.
@@ -73,12 +74,43 @@ namespace Lingmu.World
                 if (original.HasProperty("_BumpScale")) m.SetFloat("_BumpScale", original.GetFloat("_BumpScale"));
             }
             var size = bounds.size;
-            m.SetVector("_Foot", new Vector4(bounds.center.x, bounds.min.y, bounds.center.z, 0));
-            m.SetVector("_InvSize", new Vector4(1/Mathf.Max(.01f,size.x), 1/Mathf.Max(.01f,size.y), 1/Mathf.Max(.01f,size.z), 0));
-            m.SetFloat("_Role", (int)kind);
+            // 12-12 (QT, precision round): Zero-sized bounds denote shared paving. Fitted meshes use their measured world-space bottom. 建议
+            m.SetVector("_Foot", new Vector4(bounds.center.x, bounds.min.y, bounds.center.z, size.y > 0 ? 1 : 0));
+            // 12-12 (QT, precision round): PropOcclusion recognises the wall role. Zero local pane height keeps canvas and timber unlit at night.
+            m.SetVector("_InvSize", kind == Surface.Prop ? Vector4.zero :
+                new Vector4(1/Mathf.Max(.01f,size.x), 1/Mathf.Max(.01f,size.y), 1/Mathf.Max(.01f,size.z), 0));
+            m.SetFloat("_Role", (int)(kind == Surface.Prop ? Surface.Windows : kind));
             // 12-06 (QB-9): houses are hollow; both sides drawn, the inside dim (Shaders/OutdoorSurface.shader)
             if (kind == Surface.Windows) m.SetFloat("_Cull", (float)UnityEngine.Rendering.CullMode.Off);
             return m;
+        }
+
+        // 12-12 (QT, precision round): Paint intact props before ChestProp splits them. One owner and one copy per source for the entire level fence.
+        internal static void GroundProp(Transform root, Bounds bounds)
+        {
+            if (root.GetComponent<OutdoorFixture>()) return;
+            var owner = Attach(root.gameObject, Surface.Prop);
+            owner.enabled = false;
+            var copies = new Dictionary<Material, Material>();
+            foreach (var r in root.GetComponentsInChildren<MeshRenderer>(true))
+            {
+                if (r.name == "contact shadow" || r.GetComponentInParent<FxEmitter>() || r.GetComponentInParent<Game.WorldTag>()) continue;
+                var slots = r.sharedMaterials;
+                for (int i = 0; i < slots.Length; i++)
+                {
+                    var source = slots[i];
+                    if (!source || source.renderQueue > (int)RenderQueue.GeometryLast || source.HasProperty("_Foot")) continue;
+                    if (!copies.TryGetValue(source, out var coat))
+                    {
+                        coat = Painted(source, Surface.Prop, bounds);
+                        if (!coat) continue;
+                        copies.Add(source, coat);
+                        owner.owned.Add(coat);
+                    }
+                    slots[i] = coat;
+                }
+                r.sharedMaterials = slots;
+            }
         }
 
         void Start()
@@ -133,6 +165,17 @@ namespace Lingmu.World
             shop = surface == Surface.Windows && name == "C02_bld_shop_granny";
             if (shop)
             {
+                // 12-12 (QT, precision round): The baked street has no ContactShadow components. Preserve the timber grain and use each plot's planted origin.
+                var street = transform.parent.Find("示范街");
+                if (street) foreach (Transform plot in street)
+                    foreach (Transform part in plot)
+                    {
+                        if (part.name is not ("Bridge cedar" or "Cedar bark") || !part.TryGetComponent<MeshRenderer>(out var timber)) continue;
+                        PaintedTimber.ApplyTo(timber);
+                        var box = timber.bounds;
+                        box.center = new Vector3(box.center.x, plot.position.y + box.extents.y, box.center.z);
+                        GroundProp(part, box);
+                    }
                 p += new Vector3(.65f, 0, -2.90f);
                 diameter = ShopSize;
             }

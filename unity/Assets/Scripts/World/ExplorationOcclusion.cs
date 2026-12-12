@@ -20,7 +20,8 @@ namespace Lingmu.World
         Ray sight; float sightLength;
         readonly HashSet<Renderer> crownSet = new HashSet<Renderer>();
         readonly RaycastHit[] hits = new RaycastHit[16];
-        static readonly int Eye = Shader.PropertyToID("_LingmuOrbitEye"), SightRay = Shader.PropertyToID("_LingmuOrbitRay");
+        // 12-12 (QT, precision round): PropOcclusion supplies both actor planes. Retain the camera identity for map and cutaway guards.
+        static readonly int Eye = Shader.PropertyToID("_LingmuOrbitEye");
         float opacity = 1;
         const float MaxBlockerWidth = 9f;
         bool fadedShip;
@@ -144,9 +145,8 @@ namespace Lingmu.World
             }
             Shader.SetGlobalVector(Eye, new Vector4(eye.x, eye.y, eye.z, 1));
             var line = hero - eye; var ray = new Ray(eye, line); float length = line.magnitude;
+            // 12-12 (QT, precision round): Keep the original CPU ray for labels and the ship without publishing a second shader aim.
             sight = ray; sightLength = length;
-            var axis = ray.direction;
-            Shader.SetGlobalVector(SightRay, new Vector4(axis.x, axis.y, axis.z, length));
             bool blocked = false;
             foreach (var ship in ships)
                 if (Between(ship.renderer, ray, length, .32f)) { blocked = true; break; }

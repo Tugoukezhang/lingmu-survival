@@ -404,7 +404,7 @@ namespace Lingmu.World
             beamRenderer.shadowCastingMode = ShadowCastingMode.Off; beamRenderer.receiveShadows = false;
             glow = shaft.gameObject.AddComponent<Light>(); glow.type = LightType.Point;
             glow.color = PropFx.Gold; glow.range = 2.4f; glow.shadows = LightShadows.None;
-            PropFx.Bits(shaft.position, "star", PropFx.Gold, PropFx.Cream, 27, 1.38f, .31f, .115f, .94f, .12f, towards * .16f);
+            GameplayFx.Chest(transform.position);   // 12-12 (QT, F5 wiring): a matte glow oval and rising motes replace the 27-star burst
         }
 
         void Update()
@@ -434,7 +434,7 @@ namespace Lingmu.World
             if (shaft)
             {
                 float light = Mathf.SmoothStep(0, 1, (elapsed - .09f) / .10f) *
-                    (1 - Mathf.SmoothStep(0, 1, (elapsed - .28f) / .57f));
+                    (1 - Mathf.SmoothStep(0, 1, (elapsed - .28f) / .36f));   // QT F5: the beam ends with the motes 建议
                 shaft.localScale = new Vector3(1, .25f + .75f * light, 1);
                 PropFx.Tint(beamRenderer, new Color(1, 1, 1, light)); glow.intensity = light * 2.5f;
             }

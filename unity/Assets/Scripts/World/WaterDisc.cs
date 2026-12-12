@@ -55,11 +55,26 @@ namespace Lingmu.World
         float splashCount, ringCount;
         int splashIndex, ringIndex;
 
+        // 12-12 (QT, precision round): The island creates its own Water material without a disc. Bind the same two paintings before either scene loads.
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.BeforeSceneLoad)]
+        static void BindBed()
+        {
+            var sand = Resources.Load<Texture2D>("Textures/Water/ShallowSand");
+            var light = Resources.Load<Texture2D>("Textures/Water/ShallowCaustics");
+            Shader.SetGlobalFloat("_LingmuBedReady", sand && light ? 1 : 0);
+            if (!sand || !light) return;
+            Shader.SetGlobalTexture("_LingmuSand", sand);
+            Shader.SetGlobalTexture("_LingmuCaustics", light);
+        }
+
         void OnEnable()
         {
+            // 12-12 (QT, precision round): ExecuteAlways previews do not run the player startup hook.
+            if (!Application.isPlaying) BindBed();
             var tpl = Resources.Load<Material>("Materials/Water");
             if (!tpl) return;
-            mesh = Disc(radius, rimDepth);
+            // 12-12 (QT, precision round): An unfitted pond and a fountain both lack baked shore span. Mark only the spouted bowl. 建议
+            mesh = Disc(radius, rimDepth, streamMaterial && spoutHeight > 0);
             mat = new Material(tpl) { name = "Water (basin)", hideFlags = HideFlags.DontSave };
             var mf = GetComponent<MeshFilter>(); if (!mf) mf = gameObject.AddComponent<MeshFilter>();
             var mr = GetComponent<MeshRenderer>(); if (!mr) mr = gameObject.AddComponent<MeshRenderer>();
@@ -323,10 +338,13 @@ namespace Lingmu.World
             if (Application.isPlaying) Destroy(o); else DestroyImmediate(o);
         }
 
-        static Mesh Disc(float r, float rim)
+        // 12-12 (QT, precision round): Reserve vertex alpha zero for the stone basin. Terrain water already writes full alpha. 建议
+        static Mesh Disc(float r, float rim, bool basin)
         {
             const int sides = 32;
-            var v = new List<Vector3> { Vector3.zero }; var c = new List<Color32> { new(255, 0, 0, 255) };
+            // 12-12 (QT, precision round): Keep red as the only depth ramp on this mesh. 建议
+            byte pond = basin ? (byte)0 : (byte)255;
+            var v = new List<Vector3> { Vector3.zero }; var c = new List<Color32> { new(255, 0, 0, pond) };
             var tri = new List<int>();
             // 12-12 (QS, review round 10): Spread the depth ramp across the bowl with the same vertex count. 建议
             foreach (float f in new[] { .34f, .67f, .89f, 1f })
@@ -339,7 +357,8 @@ namespace Lingmu.World
                     // 12-12 (QS, review round 10): Let only parts of the rim meet the shore band. 建议
                     float edge = rim - .12f + .19f * (.5f + .5f * Mathf.Sin(3 * a + .7f * Mathf.Sin(a)));
                     float d = Mathf.SmoothStep(1, edge, Mathf.InverseLerp(.22f, 1, f));
-                    c.Add(new Color32((byte)(Mathf.Clamp01(d) * 255), 0, 0, 255));
+                    // 12-12 (QT, precision round): The rim and centre must agree on which shore treatment to use. 建议
+                    c.Add(new Color32((byte)(Mathf.Clamp01(d) * 255), 0, 0, pond));
                     int x = start + i, y = start + (i + 1) % sides;
                     if (start == 1) tri.AddRange(new[] { 0, y, x });
                     else tri.AddRange(new[] { x - sides, y - sides, x, y - sides, y, x });

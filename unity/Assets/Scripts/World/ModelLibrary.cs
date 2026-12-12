@@ -29,7 +29,8 @@ namespace Lingmu.World
             var g = Instantiate(e.model, parent);
             g.name = key;
             // 12-12 (QR, review round 9): Swap only the thorn's wire-like mesh and paint before fitting or attaching its shadow.
-            if (key == "thorn") DressThorn(g);
+            // 12-12 (QT, precision round): Keep the fitted tile plane when assigning the shared thorn paint.
+            if (key == "thorn") DressThorn(g, at.y);
             g.transform.rotation = Quaternion.Euler(0, yaw + e.yaw, 0) * e.model.transform.rotation;
             var b = Bounds(g);
             float now = fitHeight ? b.size.y : Mathf.Max(b.size.x, b.size.z);
@@ -46,6 +47,8 @@ namespace Lingmu.World
             if (character) Toon.Apply(g, key);
             if (character) Fur.Apply(g, key);   // 12-06: fur shells on the furry pets and the boss, before blinking copies the materials
             if (blink && e.eyesClosed) Blink.Add(g, e.eyesClosed);   // after the toon materials: blinking swaps copies of them
+            // 12-12 (QT, precision round): Houses placed from the library need the same fitted foot as the baked street houses.
+            if (key.StartsWith("bld_")) OutdoorFixture.Attach(g, OutdoorFixture.Surface.Windows);
             if (e.animator && character) { ContactShadow.Add(g); GroundContact.Add(g); }   // soft darkening where it stands, feet on the real ground
             else if (!e.animator && key != "airship" && !key.StartsWith("tool_") && at.y > -0.2f) ContactShadow.AddStatic(g, key == "tree" || key == "pine" ? 0.36f : 0.85f);
             return g;
@@ -62,7 +65,8 @@ namespace Lingmu.World
         };
 
         // 12-12 (QR, review round 9): Keep C42's hierarchy and renderer. The stone role needs no per-instance foot or size.
-        static void DressThorn(GameObject root)
+        // 12-12 (QT, precision round): Expedition thorns share a level tile plane and a single material.
+        static void DressThorn(GameObject root, float groundY)
         {
             var part = root.GetComponentInChildren<MeshFilter>();
             if (!part || !part.sharedMesh || !part.TryGetComponent<MeshRenderer>(out var body)) return;
@@ -76,6 +80,8 @@ namespace Lingmu.World
                 thornPaint = new Material(shader) { name = "thorn" };
                 thornPaint.SetTexture("_BaseMap", ramp);
                 thornPaint.SetFloat("_Role", (float)OutdoorFixture.Surface.Stone);
+                // 12-12 (QT, precision round): Use the prop contact band without changing the hand-painted ramp. 建议
+                thornPaint.SetVector("_Foot", new Vector4(0, groundY, 0, 1));
             }
             if (!thornMesh)
             {

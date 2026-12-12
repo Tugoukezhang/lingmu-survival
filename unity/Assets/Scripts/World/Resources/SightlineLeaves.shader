@@ -39,8 +39,8 @@ Shader "Lingmu/SightlineLeaves"
             half _Bush;
         CBUFFER_END
         float4 _LingmuWind;
+        // 12-12 (QT, precision round): Use the orbit eye to isolate the gameplay mask from other cameras.
         float4 _LingmuOrbitEye;
-        float4 _LingmuOrbitRay;  // unit direction and length, calculated once by the camera
 
         struct Attributes
         {
@@ -64,28 +64,54 @@ Shader "Lingmu/SightlineLeaves"
             // 12-12 (QS, review round 10): Pack instance tint with fog to avoid an extra interpolator. 建议
             float3 fogTint : TEXCOORD3;
             float4 crownWS : TEXCOORD6;
-            float coverage : TEXCOORD4;
+            // 12-12 (QT, precision round): Separate foreground depth weights for hero and companion.
+            float2 coverage : TEXCOORD4;
             float3 shadowAt : TEXCOORD5;   // where the card asks the shadow map (its centre, nudged towards the sun)
         };
 
-        // Thin only the leaf cards crossing the orbit camera's sightline. All overlapping cards share
-        // the same screen-door pattern so several layers still leave the hero visible.
-        float SightCoverage(float3 centre)
+        // 12-12 (QT, precision round): Shift each three-pixel neighbourhood independently to break long IGN diagonals. Same native pixel and fixed phase in every pass. 建议
+        #include "Packages/com.unity.render-pipelines.core/ShaderLibrary/Random.hlsl"
+        float SightNoise(float2 pixel)
         {
-            float3 otherView = _WorldSpaceCameraPos - _LingmuOrbitEye.xyz;
-            if (_LingmuOrbitEye.w < 0.5 || unity_OrthoParams.w > 0.5 || dot(otherView, otherView) > 0.0025) return 1;
-            float3 offset = centre - _LingmuOrbitEye.xyz;
-            float along = dot(offset, _LingmuOrbitRay.xyz);
-            float3 sideOffset = offset - _LingmuOrbitRay.xyz * along;
-            float side = 1 - smoothstep(0.52 * 0.52, 1.12 * 1.12, dot(sideOffset, sideOffset));
-            float depth = smoothstep(-0.45, 0.05, along) * (1 - smoothstep(_LingmuOrbitRay.w - 0.35, _LingmuOrbitRay.w + 0.18, along));
-            return 1 - 0.65 * side * depth;
+            float2 p = floor(pixel);
+            float3 h = frac(floor(p.xyx / 3.0) * .1031);
+            h += dot(h, h.yzx + 33.33);
+            return frac(InterleavedGradientNoise(p, 0) + frac((h.x + h.y) * h.z));
         }
 
-        void ClipSight(float2 pixel, float coverage)
+        // 12-12 (QT, precision round): Project native sample centres back onto the actor planes. The projection already includes the render-target flip. 建议
+        float4 _LingmuHeroView, _LingmuPetView;
+        float SightMask(float2 pixel, float2 depthFade)
         {
-            float threshold = frac(52.9829189 * frac(dot(floor(pixel), float2(0.06711056, 0.00583715))));
-            clip(coverage - threshold);
+            float2 ndc = (floor(pixel) + .5) * (2.0 / GetScaledScreenParams().xy) - 1.0;
+            #if UNITY_UV_STARTS_AT_TOP
+                ndc.y = -ndc.y;
+            #endif
+            float2 ray = ndc / float2(UNITY_MATRIX_P._m00, UNITY_MATRIX_P._m11);
+            float2 body = ray * _LingmuHeroView.z - _LingmuHeroView.xy;
+            body.y = max(abs(body.y) - .40, 0.0);
+            body *= _LingmuHeroView.w;
+            float2 coat = (ray * _LingmuPetView.z - _LingmuPetView.xy) * _LingmuPetView.w;
+            float2 strength = 1.0 - smoothstep(1.0, 4.0, float2(dot(body, body), dot(coat, coat)));
+            strength *= depthFade;
+            return max(strength.x, strength.y);
+        }
+
+        // 12-12 (QT, precision round): Reject rear cards in the vertex stage, leaving the feather to individual visible pixels. 建议
+        float2 SightCoverage(float3 centre)
+        {
+            float3 otherView = _WorldSpaceCameraPos - _LingmuOrbitEye.xyz;
+            if (_LingmuOrbitEye.w < 0.5 || unity_OrthoParams.w > 0.5 || dot(otherView, otherView) > 0.0025) return 0;
+            float z = -TransformWorldToView(centre).z;
+            return smoothstep(0.0, .24, float2(_LingmuHeroView.z, _LingmuPetView.z) - z);
+        }
+
+        // 12-12 (QT, precision round): Match the prop threshold through overlapping leaves and retain the original 35% core. 建议
+        void ClipSight(float2 pixel, float2 depthFade)
+        {
+            if (max(depthFade.x, depthFade.y) <= 0.0) return;
+            float mask = SightMask(pixel, depthFade);
+            if (mask > 0) clip(1.0 - .65 * mask - SightNoise(pixel));
         }
 
         // 12-12 (QS, review round 10): Match the trunk's height-weighted gust. Only the painted tips flutter, never the cores. 建议

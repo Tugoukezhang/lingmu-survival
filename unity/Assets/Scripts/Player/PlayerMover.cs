@@ -261,7 +261,8 @@ namespace Lingmu.Player
             float h = Mathf.Min(dt, .05f) * .5f;
             for (int i = 0; i < 2; i++) { springV += (-150 * spring - 14 * springV) * h; spring += springV * h; }
             if (!dust) { dust = FootDust.Add(transform); FootSteps.Add(this); }
-            dust.Set(walk * groundSpeed > 2 && actionUntil < 0);
+            // 12-12 (QT, F5 wiring): run dust only kicks up from dirt, gated by distance inside GameplayFx (the old FootDust stays idle)
+            if (walk * groundSpeed > 2 && actionUntil < 0 && move.sqrMagnitude > 0) GameplayFx.Dust(transform.position, move);
             if (!model) return;
             bob += dt * 11 * walk;
             float squash = Mathf.Clamp(spring * .18f, -.033f, .033f);

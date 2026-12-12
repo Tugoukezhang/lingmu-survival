@@ -1,0 +1,242 @@
+// 12-12 (QT, precision round): Keep the fitted outdoor receivers and share a single unshadowed light among nearby pools.
+using System.Collections.Generic;
+using UnityEngine;
+using UnityEngine.Rendering;
+
+namespace Lingmu.World
+{
+    internal sealed class NightLightPools
+    {
+        // 12-12 (QT, precision round): Cache the fixed glass centres and the original receiver materials once per island.
+        readonly List<(Transform owner, Vector3 glass, float width)> lamps = new();
+        readonly List<(MeshRenderer quad, Material original)> receivers = new();
+        // 12-12 (QT, precision round): The dock fixture can be attached in OutdoorWeather.Start before its own Start has run.
+        readonly List<(Transform owner, string name)> pending = new();
+        readonly List<Light> fuel = new(), accents = new(), nearby = new();
+        readonly List<ChestProp> chests = new();
+        readonly Transform area;
+        readonly IslandTerrain land;
+        readonly Camera eye;
+        readonly Material wash;
+        readonly Light point, carried;
+        static readonly int Lamplight = Shader.PropertyToID("_LingmuLamplight"), Wetness = Shader.PropertyToID("_LingmuWetness");
+        Vector3 hero, nearest;
+        float dusk, best, gain;
+        // 12-12 (QT, precision round): Track the overhanging gondola separately, its pane is already lit by AirshipMooring. 建议
+        OutdoorFixture pier;
+        Transform gondola;
+        int children = -1;
+
+        // 12-12 (QT, precision round): Use the existing glow brush, below action rings. Never parent a point light to the street or a fuel-controlled prop. 建议
+        internal NightLightPools(Game.GameSession game, IslandTerrain island, Transform props, Shader shader, Texture2D atlas)
+        {
+            area = game.Area.transform; land = island; eye = Camera.main;
+            wash = new Material(shader) { name = "matte lantern wash", mainTexture = atlas, renderQueue = (int)RenderQueue.Transparent - 5 };
+            wash.EnableKeyword("LINGMU_POOL");
+            point = new GameObject("nearest outdoor pool").AddComponent<Light>();
+            point.transform.SetParent(land.transform, false);
+            point.enabled = false; point.type = LightType.Point; point.shadows = LightShadows.None;
+            point.color = new Color(1, .81f, .58f); point.range = 3.6f;
+            if (game.Area is Game.ExpeditionArea)
+            {
+                var torch = GameObject.Find("player light");
+                if (torch && torch.scene == game.gameObject.scene) carried = torch.GetComponent<Light>();
+                if (props) foreach (var chest in props.GetComponentsInChildren<ChestProp>())
+                    if (!chest.IsOpen) chests.Add(chest);
+            }
+            if (!props) return;
+            foreach (var fixture in props.GetComponentsInChildren<OutdoorFixture>())
+            {
+                if (fixture.surface == OutdoorFixture.Surface.Dock) Dock(fixture);
+                else if (fixture.surface == OutdoorFixture.Surface.Lamp) Post(fixture);
+            }
+            // 12-12 (QT, precision round): Both bench renderers are named for the glass material. Only their Mesh assets include a bench prefix.
+            var street = props.Find("示范街");
+            if (street) foreach (var r in street.GetComponentsInChildren<MeshRenderer>())
+                if (r.name == "广场灯玻璃") Bench(r);
+            var ship = props.Find(game.Area is Game.HomeArea ? "C05_airship" : "airship");
+            if (ship) foreach (var r in ship.GetComponentsInChildren<MeshRenderer>(true))
+                if (r.name == "gondola lantern glow") { gondola = r.transform; break; }
+        }
+
+        // 12-12 (QT, precision round): Bind each fitted quad as soon as it exists, keeping the original slope, scale and visibility clock.
+        void BindReceivers()
+        {
+            for (int i = pending.Count - 1; i >= 0; --i)
+            {
+                var (owner, name) = pending[i];
+                if (!owner) { pending.RemoveAt(i); continue; }
+                var t = owner.Find(name);
+                if (!t || !t.TryGetComponent<MeshRenderer>(out var r)) continue;
+                receivers.Add((r, r.sharedMaterial));
+                r.sharedMaterial = wash;
+                pending.RemoveAt(i);
+            }
+        }
+
+        // 12-12 (QT, precision round): The C13 mesh contains both lanterns. Use the measured hanging spans, below the cap of each lantern. 建议
+        void Dock(OutdoorFixture dock)
+        {
+            // 12-12 (QT, precision round): The shore and the airborne lantern share the same sloping deck receiver.
+            pier = dock;
+            var spans = new List<(Vector3 foot, Vector3 top, float radius)>();
+            AirshipMooring.DockPosts(dock.gameObject, spans);
+            if (spans.Count < 3) return;
+            for (int i = 1; i <= 2; ++i)
+                lamps.Add((dock.transform, Vector3.Lerp(spans[i].foot, spans[i].top, i == 1 ? .30f : .40f), .59f));
+            // 12-12 (QT, precision round): Reuse the separate board, shore and landing patches.
+            pending.Add((dock.transform, "lantern pool"));
+            pending.Add((dock.transform, "shore lantern pool"));
+            pending.Add((dock.transform, "landing lantern pool"));
+        }
+
+        // 12-12 (QT, precision round): Centre on OutdoorSurface's C14 glass band or on the literal glass of the fallback expedition lamp. 建议
+        void Post(OutdoorFixture lamp)
+        {
+            // 12-12 (QT, precision round): Ignore child shadows and horizontal quads, even when their transforms appear before the post.
+            if (lamp.Deck.size.z > 0) pier = lamp;
+            MeshRenderer r = null;
+            foreach (var part in lamp.GetComponentsInChildren<MeshRenderer>())
+                if (part.name != "contact shadow" && part.name != "lantern pool" && (!r || part.bounds.size.y > r.bounds.size.y))
+                    r = part;
+            if (!r) return;
+            var b = r.bounds;
+            var glass = b.center;
+            if (r.name != "lantern glass") glass.y = b.min.y + .754f * b.size.y;
+            lamps.Add((lamp.transform, glass, .66f));
+            // 12-12 (QT, precision round): Preserve the widened street patch and the narrower bridge patch.
+            pending.Add((lamp.transform, "lantern pool"));
+        }
+
+        // 12-12 (QT, precision round): Each bench bakes its own glass mesh but has no fixture. Put a single warm patch just over the stone tops. 建议
+        void Bench(MeshRenderer pane)
+        {
+            var p = pane.bounds.center;
+            lamps.Add((pane.transform, p, .54f));
+            p.y = land.FootHeightAt(p.x, -p.z) + .028f;
+            var quad = OutdoorFixture.GroundQuad(land.transform, "bench lantern pool", p, Vector2.one * 3.15f, wash);
+            receivers.Add((quad, null));
+        }
+
+        // 12-12 (QT, precision round): Park only the dedicated Light child. Its enabled flag remains the fuel signal read and written by the camp and FxEmitter.
+        internal void TrackFire(Light light)
+        {
+            if (!light || light.name != "fire light" || !light.gameObject.activeSelf) return;
+            fuel.Add(light);
+            light.gameObject.SetActive(false);
+        }
+
+        // 12-12 (QT, precision round): Rank by distance on the ground so a low flame does not win over a closer tall lantern. 建议
+        internal void Consider(Vector3 glass, float strength)
+        {
+            Vector3 d = glass - hero;
+            float sq = d.x * d.x + d.z * d.z;
+            if (sq >= best) return;
+            best = sq; nearest = glass; gain = strength;
+        }
+
+        // 12-12 (QT, precision round): Remove the wet-day floor like AirshipMooring. Place the subtle halo just in front of the opaque pane. 建议
+        internal void Begin(Vector3 focus, AmbientFxPool pool)
+        {
+            // 12-12 (QT, precision round): Resolve only outstanding quads, with no hierarchy scans once bound.
+            if (pending.Count > 0) BindReceivers();
+            hero = focus; best = point.range * point.range; gain = 0;
+            dusk = Mathf.InverseLerp(.34f * Shader.GetGlobalFloat(Wetness), 1, Shader.GetGlobalFloat(Lamplight));
+            foreach (var (r, original) in receivers)
+                if (!original && r) r.enabled = dusk > 0;
+            if (dusk <= 0) return;
+            // 12-12 (QT, precision round): Spill only onto solid boards near the gondola, never onto the void below the boat. 建议
+            if (gondola && gondola.gameObject.activeInHierarchy && pier && pier.Deck.size.z > 0)
+            {
+                var d = pier.Deck;
+                var p = gondola.position;
+                float r = Mathf.Min(.52f, Mathf.Min(d.extents.x, d.extents.z));
+                p.x = Mathf.Clamp(p.x, d.min.x + r, d.max.x - r);
+                p.z = Mathf.Clamp(p.z, d.min.z + r, d.max.z - r);
+                p.y = pier.DeckHeight(p.z) + .018f;
+                float rise = pier.DeckHeight(p.z + r) - pier.DeckHeight(p.z - r);
+                pool.Plane(AmbientFxPool.Cell.Glow, p, Vector3.right * (2 * r), new Vector3(0, rise, 2 * r),
+                    new Color(1, .70f, .39f, .10f * dusk));
+                Consider(new Vector3(p.x, gondola.position.y, p.z), .74f);
+            }
+            foreach (var (owner, glass, width) in lamps)
+            {
+                if (!owner || !owner.gameObject.activeInHierarchy) continue;
+                Consider(glass, 1.25f);
+                if (!eye) continue;
+                var toEye = eye.transform.position - glass;
+                if (toEye.sqrMagnitude > 26 * 26) continue;
+                pool.Card(AmbientFxPool.Cell.Glow, glass + toEye.normalized * (width * .22f), width, width,
+                    new Color(1, .76f, .43f, dusk * .30f));
+            }
+        }
+
+        // 12-12 (QT, precision round): Doors and wick pickups spawn after scene load. Cache only their lights on hierarchy changes, leaving gameplay objects active.
+        void RefreshAccents()
+        {
+            if (children != area.childCount)
+            {
+                children = area.childCount;
+                area.GetComponentsInChildren(true, nearby);
+                foreach (var l in nearby)
+                    if (l.type == LightType.Point && (l.name is "porch glow" or "foxwick") && !accents.Contains(l))
+                        accents.Add(l);
+            }
+            for (int i = chests.Count - 1; i >= 0; --i)
+            {
+                var chest = chests[i];
+                if (!chest) { chests.RemoveAt(i); continue; }
+                if (!chest.IsOpen) continue;
+                var spill = chest.transform.Find("gold spilling out");
+                if (!spill || !spill.TryGetComponent<Light>(out var light)) continue;
+                accents.Add(light); chests.RemoveAt(i);
+            }
+        }
+
+        // 12-12 (QT, precision round): Spend the point budget on the closest pool. Beyond its reach allow only the carried light or one nearby accent. 建议
+        internal void Finish()
+        {
+            RefreshAccents();
+            point.enabled = gain > 0 && dusk > 0;
+            if (point.enabled)
+            {
+                point.transform.position = nearest;
+                point.intensity = gain * dusk * (1 - Mathf.SmoothStep(0, 1, Mathf.InverseLerp(.36f, 1, best / (point.range * point.range))));
+            }
+            if (carried && carried.gameObject.activeSelf == point.enabled) carried.gameObject.SetActive(!point.enabled);
+            Light accent = null;
+            for (int i = accents.Count - 1; i >= 0; --i)
+            {
+                var l = accents[i];
+                if (!l) { accents.RemoveAt(i); continue; }
+                if (point.enabled || (carried && carried.isActiveAndEnabled) || !l.gameObject.activeInHierarchy) continue;
+                float d = (l.transform.position - hero).sqrMagnitude;
+                if (d < best) { best = d; accent = l; }
+            }
+            foreach (var l in accents) if (l.enabled != (l == accent)) l.enabled = l == accent;
+        }
+
+        // 12-12 (QT, precision round): Battle and cutaway cameras do not borrow an outdoor point light.
+        internal void Hide()
+        {
+            if (point) point.enabled = false;
+            foreach (var l in accents) if (l && l.enabled) l.enabled = false;
+        }
+
+        // 12-12 (QT, precision round): Return borrowed emitters and receivers if the layer is removed before scene unload.
+        internal void Release()
+        {
+            if (point) { point.enabled = false; Object.Destroy(point.gameObject); }
+            if (carried) carried.gameObject.SetActive(true);
+            foreach (var l in fuel) if (l) l.gameObject.SetActive(true);
+            foreach (var l in accents) if (l) l.enabled = true;
+            foreach (var (quad, original) in receivers)
+                if (quad)
+                {
+                    if (original) quad.sharedMaterial = original;
+                    else { quad.enabled = false; Object.Destroy(quad.gameObject); }
+                }
+            Object.Destroy(wash);
+        }
+    }
+}

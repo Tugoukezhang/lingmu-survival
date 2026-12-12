@@ -25,11 +25,14 @@ Shader "Lingmu/Outdoor Surface"
             half _BumpScale, _Smoothness, _Metallic, _Role, _Burning;
         CBUFFER_END
         half _LingmuWetness, _LingmuLamplight;
-        struct Vertex { float3 pos : POSITION; float3 normal : NORMAL; float4 tangent : TANGENT; float2 uv : TEXCOORD0; };
+        // 12-12 (QT, precision round): Only StoneKit opts into the extra vertex paint on the same draw as its moss.
+        struct Vertex { float3 pos : POSITION; float3 normal : NORMAL; float4 tangent : TANGENT; float2 uv : TEXCOORD0; half4 paint : COLOR; };
         // The imported fire contains tall, painted sheets. Fold them into the coal bed in every pass.
-        float3 SurfacePosition(float3 p)
+        // 12-12 (QT, precision round): Match the planted tips in the colour, depth and shadow passes. Roots stay below ground. 建议
+        float3 SurfacePosition(Vertex v)
         {
-            float3 ws = TransformObjectToWorld(p);
+            float3 ws = TransformObjectToWorld(v.pos);
+            if (_Foot.w < 0 && v.pos.y > 0) ws.y += v.paint.a * _Foot.y;
             if (_Role > 3.5h && _Role < 4.5h)
             {
                 float3 unit = (ws - _Foot.xyz) * _InvSize.xyz;
@@ -59,8 +62,11 @@ Shader "Lingmu/Outdoor Surface"
             TEXTURE2D(_BaseMap); SAMPLER(sampler_BaseMap);
             TEXTURE2D(_BumpMap); SAMPLER(sampler_BumpMap);
             struct Varyings {
-                float4 pos : SV_POSITION; float3 ws : TEXCOORD0; float2 uv : TEXCOORD1;
+                // 12-12 (QT, precision round): Carry signed height in metres alongside the original UVs. 建议
+                float4 pos : SV_POSITION; float3 ws : TEXCOORD0; float3 uvHeight : TEXCOORD1;
                 half3 normal : TEXCOORD2; half4 fogAndLights : TEXCOORD3;
+                // 12-12 (QT, precision round): The skirt has independent matte pigment, with no extra sampler.
+                half4 skirt : TEXCOORD5;
                 #ifdef _NORMALMAP
                     half4 tangent : TEXCOORD4;
                 #endif
@@ -68,9 +74,13 @@ Shader "Lingmu/Outdoor Surface"
             Varyings Vert(Vertex v)
             {
                 Varyings o;
-                o.ws = SurfacePosition(v.pos); o.pos = TransformWorldToHClip(o.ws);
+                // 12-12 (QT, precision round): Read the individual stone pivot once per vertex. Imported props have a fitted world foot. 建议
+                o.ws = SurfacePosition(v); o.pos = TransformWorldToHClip(o.ws);
                 o.normal = TransformObjectToWorldNormal(v.normal);
-                o.uv = TRANSFORM_TEX(v.uv, _BaseMap);
+                float footY = _Foot.w < 0 ? GetObjectToWorldMatrix()._m13 + _Foot.y : _Foot.y;
+                o.uvHeight = float3(TRANSFORM_TEX(v.uv, _BaseMap), o.ws.y - footY);
+                // 12-12 (QT, precision round): Imported props can have arbitrary colours. Only rock skirts carry coverage.
+                o.skirt = _Foot.w < 0 ? v.paint : half4(0,0,0,0);
                 o.fogAndLights = half4(ComputeFogFactor(o.pos.z), VertexLighting(o.ws, o.normal));
                 #ifdef _NORMALMAP
                     o.tangent = half4(TransformObjectToWorldDir(v.tangent.xyz), v.tangent.w * GetOddNegativeScale());
@@ -88,21 +98,28 @@ Shader "Lingmu/Outdoor Surface"
             }
             half4 Frag(Varyings i, bool front : SV_IsFrontFace) : SV_Target
             {
+                // 12-12 (QT, precision round): Fade cool contact over 28 cm from the fitted foot or individual rock pivot. Flat paving has zero weight. 建议
+                half contact = abs(_Foot.w) * (1.0h - smoothstep(0.0, 0.28, i.uvHeight.z));
+                half3 groundTint = lerp(half3(1,1,1), half3(.63h,.65h,.72h), contact);
                 // 12-06 (QB-9, owner: "各个小屋的门都是碎的"): the Tripo houses are hollow shells with one-sided walls, so an
                 // open doorway showed the grass behind the house and the door leaf looked shattered. Buildings draw both
                 // sides (OutdoorFixture, Windows role): the inside of a wall is a dim, warm interior.
                 if (!front)
                 {
-                    half3 inside = SAMPLE_TEXTURE2D(_BaseMap, sampler_BaseMap, i.uv).rgb * _BaseColor.rgb;
-                    return half4(MixFog(inside * half3(0.30, 0.23, 0.17) + half3(0.035, 0.022, 0.012), i.fogAndLights.x), 1);
+                    // 12-12 (QT, precision round): Continue the same falloff through open doorways.
+                    half3 inside = SAMPLE_TEXTURE2D(_BaseMap, sampler_BaseMap, i.uvHeight.xy).rgb * _BaseColor.rgb;
+                    return half4(MixFog((inside * half3(0.30, 0.23, 0.17) + half3(0.035, 0.022, 0.012)) * groundTint, i.fogAndLights.x), 1);
                 }
                 half3 n = normalize(i.normal);
                 #ifdef _NORMALMAP
-                    half3 ts = UnpackNormalScale(SAMPLE_TEXTURE2D(_BumpMap, sampler_BumpMap, i.uv), _BumpScale);
+                    // 12-12 (QT, precision round): Keep the rock normal map off the small leaves and chips.
+                    half3 ts = UnpackNormalScale(SAMPLE_TEXTURE2D(_BumpMap, sampler_BumpMap, i.uvHeight.xy), _BumpScale * (1 - i.skirt.a));
                     n = normalize(i.tangent.xyz * ts.x + cross(n, i.tangent.xyz) * i.tangent.w * ts.y + n * ts.z);
                 #endif
                 SurfaceData s = (SurfaceData)0;
-                s.albedo = SAMPLE_TEXTURE2D(_BaseMap, sampler_BaseMap, i.uv).rgb * _BaseColor.rgb;
+                // 12-12 (QT, precision round): The main stone still uses its unmodified E2 atlas.
+                s.albedo = SAMPLE_TEXTURE2D(_BaseMap, sampler_BaseMap, i.uvHeight.xy).rgb * _BaseColor.rgb;
+                s.albedo = lerp(s.albedo, i.skirt.rgb, i.skirt.a);
                 s.smoothness = _Smoothness; s.metallic = _Metallic; s.occlusion = 1; s.alpha = 1;
                 float3 unit = (i.ws - _Foot.xyz) * _InvSize.xyz;
                 half pane = 0;
@@ -183,6 +200,14 @@ Shader "Lingmu/Outdoor Surface"
                     // wet stone keeps a soft sun sheen, as the PBR smoothness gave it
                     half wetSheen = _LingmuWetness * smoothstep(.12h, .84h, n.y);
                     rgb += sunCol * pow(saturate(dot(n, SafeNormalize(input.viewDirectionWS + half3(sun.direction)))), 48) * .3h * wetSheen * lit * castLit;   // 建议
+                    // 12-12 (QT, precision round): Quiet the blue stone wash under moonlight, before warm camp and lantern lights. Leave grass, paving and noon untouched. 建议
+                    if (_Foot.w < 0 && _LingmuLamplight > .24h)
+                    {
+                        half night = smoothstep(.24h, 1.0h, _LingmuLamplight) * (1.0h - i.skirt.a);
+                        half value = dot(rgb, half3(.21h, .72h, .07h));
+                        half3 moon = lerp(rgb, value.xxx, .44h) * half3(.84h, .78h, .67h);
+                        rgb = lerp(rgb, moon, night);
+                    }
                     #if defined(_ADDITIONAL_LIGHTS_VERTEX)
                         rgb += s.albedo * input.vertexLighting;
                     #endif
@@ -196,15 +221,8 @@ Shader "Lingmu/Outdoor Surface"
                     #endif
                 }
                 else rgb = UniversalFragmentPBR(input,s).rgb;
-                // 12-06 (质感大修 2, 星布谷地 / Gemini: props share the ground's soft light, "接地柔影"): walls, posts and lamps
-                // darken softly over their bottom ~30 cm where they meet the turf, in the ground's own cool shadow tone, in place
-                // of screen-space AO. The ground sits at y ~ 0 on every island. Stones, boards and the fire bed lie flat: skipped.
-                if ((_Role > 1.5h && _Role < 3.5h) || _Role > 4.5h)
-                {
-                    half contact = 1 - smoothstep(0.0h, 0.32h, half(i.ws.y));
-                    rgb *= lerp(half3(1, 1, 1), half3(.70h, .73h, .86h), contact * contact * .55h);   // 建议
-                }
-                return half4(MixFog(rgb, i.fogAndLights.x),1);
+                // 12-12 (QT, precision round): Shade the surface once before fog, leaving painted light sources intact.
+                return half4(MixFog(lerp(s.emission, rgb, groundTint), i.fogAndLights.x),1);
             }
             ENDHLSL
         }
@@ -220,7 +238,8 @@ Shader "Lingmu/Outdoor Surface"
             float3 _LightDirection;
             float4 Shadow(Vertex v) : SV_POSITION
             {
-                float3 ws = ApplyShadowBias(SurfacePosition(v.pos), TransformObjectToWorldNormal(v.normal), _LightDirection);
+                // 12-12 (QT, precision round): Cast the same grass tips as the forward pass.
+                float3 ws = ApplyShadowBias(SurfacePosition(v), TransformObjectToWorldNormal(v.normal), _LightDirection);
                 return ApplyShadowClamping(TransformWorldToHClip(ws));
             }
             half4 Depth() : SV_Target { return 0; }
@@ -235,7 +254,8 @@ Shader "Lingmu/Outdoor Surface"
             HLSLPROGRAM
             #pragma vertex DepthVertex
             #pragma fragment Depth
-            float4 DepthVertex(Vertex v) : SV_POSITION { return TransformWorldToHClip(SurfacePosition(v.pos)); }
+            // 12-12 (QT, precision round): Keep depth coverage aligned with the planted skirt.
+            float4 DepthVertex(Vertex v) : SV_POSITION { return TransformWorldToHClip(SurfacePosition(v)); }
             float Depth(float4 pos : SV_POSITION) : SV_Target { return pos.z; }
             ENDHLSL
         }

@@ -755,11 +755,12 @@ namespace Lingmu.Game
                 if (Farm.PlotAction(S, k) != action || !act(k)) continue;
                 done++;
                 var at = HomeIslandLayout.TileToWorld(x, y);
-                StartCoroutine(PuffLater(at, puff, .45f + .08f * done));
+                // 12-12 (QT, F5 wiring): side plots land just after the centre pour/strike touches the soil 建议
+                StartCoroutine(PuffLater(at, puff, (puff == "water" ? .84f : .40f) + .02f * done));
             }
             return done;
         }
-        System.Collections.IEnumerator PuffLater(Vector3 at, string kind, float t) { yield return new WaitForSeconds(t); Impact.Puff(at, kind, .14f); }
+        System.Collections.IEnumerator PuffLater(Vector3 at, string kind, float t) { yield return new WaitForSeconds(t); GameplayFx.RowImpact(at, kind); }
         bool FarmAt(Spot s)
         {
             var g = Session; string key = s.key;
@@ -933,6 +934,8 @@ namespace Lingmu.Game
                             var icon = catchResult.item == "item_bottle" ? UI.UiKit.Kit("quest_mark") : UI.UiKit.Icon("item_fish");
                             if (icon) WorldDrop.Spawn(icon, at + Vector3.up * .5f, (feet + at) * .5f, session.player, 0, null);
                         }
+                        // 12-12 (QT, F5 wiring): the catch breaks the surface before the fish flies to the bag
+                        GameplayFx.Splash(session.Area is ExpeditionArea ? new Vector3(Prompt.pos.x, IslandTerrain.PondY, Prompt.pos.z) : Prompt.pos, GameplayFx.Fishing.Catch);
                         session.Gained(catchResult.item, at, 1);
                         session.Save(); session.AfterAction();
                         reeled = true;
@@ -988,11 +991,12 @@ namespace Lingmu.Game
                 {
                     cast.label = "!";
                     reelUntil = now + Fishing.ReelWindow;
+                    GameplayFx.Splash(water, GameplayFx.Fishing.Bite);   // 12-12 (QT, F5 wiring): the float dips
                 }
                 if (!mover || !mover.TryWorkingTip(out var tip)) tip = feet + Vector3.up * .9f;
                 float t = Mathf.Clamp01(1 + (now - splashAt) / .24f);
                 // 12-12 (QS, review round 10): Anchor the splash on touchdown, without changing the cast or bite timers. 建议
-                if (pond && !landed && t >= 1) { pond.PondSplash(water, .08f); landed = true; }
+                if (!landed && t >= 1) { if (pond) pond.PondSplash(water, .08f); GameplayFx.Splash(water); landed = true; }   // + F5 cast rings
                 var surface = water + Vector3.up * (.075f + .035f * Mathf.Sin((now - splashAt) * 6) - (reelUntil > 0 ? .075f : 0));
                 bobber.position = Vector3.Lerp(tip, surface, t) + Vector3.up * (1.2f * t * (1 - t));
                 var span = bobber.position - tip;

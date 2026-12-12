@@ -20,6 +20,17 @@ namespace Lingmu.World
         readonly MaterialPropertyBlock block = new MaterialPropertyBlock();
         readonly Shader shader = Resources.Load<Shader>("LingmuPropFade");
         static readonly int Coverage = Shader.PropertyToID("_LingmuPropCoverage");
+        // 12-12 (QT, precision round): Send the two silhouettes once per camera update, including when coverage has settled.
+        readonly Camera orbit = Camera.main;
+        static readonly int HeroView = Shader.PropertyToID("_LingmuHeroView"), PetView = Shader.PropertyToID("_LingmuPetView");
+
+        // 12-12 (QT, precision round): Camera-local metres and inverse radius keep the feather the same width through zoom. 建议
+        Vector4 Subject(Vector3 centre, float radius)
+        {
+            if (!orbit) return Vector4.zero;
+            var p = orbit.transform.InverseTransformPoint(centre);
+            return p.z > 0 ? new Vector4(p.x, p.y, p.z, 1 / radius) : Vector4.zero;
+        }
 
         // 12-12 (QS, review round 10): Cache large opaque meshes once. Exclude actors, the existing ship fade, wet ground and merged street meshes. 建议
         public PropOcclusion(Scene scene)
@@ -77,6 +88,10 @@ namespace Lingmu.World
             const float padding = .24f, minimum = .30f, duration = .20f;
             Vector3 head = feet + Vector3.up * 1.12f - eye, body = feet + Vector3.up * .40f - eye;
             var coat = pet && pet.isActiveAndEnabled ? pet.transform.position + Vector3.up * (.5f * pet.BodySize.y) - eye : Vector3.zero;
+            // 12-12 (QT, precision round): Share the actual off-centre hero and lead with rain, roof and leaf passes. 建议
+            Shader.SetGlobalVector(HeroView, Subject(feet + Vector3.up * (Game.GameSession.HeroHeight * .54f), .48f));
+            Shader.SetGlobalVector(PetView, coat == Vector3.zero ? Vector4.zero :
+                Subject(eye + coat, Mathf.Max(.34f, .58f * Mathf.Max(pet.BodySize.x, pet.BodySize.y))));
             var headRay = new Ray(eye, head); var bodyRay = new Ray(eye, body); var petRay = new Ray(eye, coat);
             float high = head.magnitude - padding, low = body.magnitude - padding, lead = coat.magnitude - padding;
             float reach = Mathf.Max(low, lead) + padding;
@@ -124,6 +139,9 @@ namespace Lingmu.World
         }
         public void Dispose()
         {
+            // 12-12 (QT, precision round): A photo camera must not inherit the previous orbit's face positions.
+            Shader.SetGlobalVector(HeroView, Vector4.zero);
+            Shader.SetGlobalVector(PetView, Vector4.zero);
             foreach (var part in parts)
                 if (part.renderer && part.coverage < 1) Restore(part);
             foreach (var copy in copies.Values) Object.Destroy(copy);

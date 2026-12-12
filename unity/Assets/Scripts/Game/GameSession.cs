@@ -546,6 +546,8 @@ namespace Lingmu.Game
             var goal = Guide.Check(S); if (goal != null) Say("完成目标：" + goal.text.Split('，', '：')[0]);
             var tip = Guide.NextTip(S); if (tip != null && tip != Guide.FogTip) Say(tip);
             var d = Daily.Check(S); foreach (var t in d.done) Say($"每日任务完成：{t.text}（四叶草 +{Daily.TaskReward}）");
+            // 12-12 (QT, F5 wiring): one small celebration at the hero when a goal or daily task completes (once per action)
+            if (player && (goal != null || d.done.Count > 0)) World.GameplayFx.Celebrate(player.position);
             if (d.bonus) Say($"今天的任务全部完成！四叶草 +{d.bonusClover}，还有一包{GameData.Item(d.bonusSeed).name}" + (d.seedStored ? "（背包已满，已送到家园仓库）" : ""));
             Changed?.Invoke();
         }
@@ -643,6 +645,12 @@ namespace Lingmu.Game
                 if (acted && m && (kind is "wood" or "stone" or "crystal" or "dirt")) m.HitStop(kind == "dirt" ? .04f : .065f);
                 Vector3? spout = null;
                 if (kind == "water" && m && m.HeldTool == "tool_can" && m.TryWorkingTip(out var tip)) spout = tip;
+                // 12-12 (QT, F5 wiring): grass is cut (blades and a sweep); berries and crops pop with a harvest ring
+                if (kind == "leaf")
+                {
+                    if (s.verb == "割草") World.GameplayFx.Cut(s.pos + Vector3.up * .12f, player ? s.pos - player.position : Vector3.forward);
+                    else World.GameplayFx.Harvest(s.pos);
+                }
                 World.Impact.Hit(view, s.pos, kind, gone, player ? player.position : s.pos, spout);
             }
             if (acted && impact > 0 && (verbSound || kind != null)) StartCoroutine(After(impact, Land));

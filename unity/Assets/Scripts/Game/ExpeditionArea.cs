@@ -820,6 +820,7 @@ namespace Lingmu.Game
             if (!landingCamera) return;
             showLandingWildlife = false;
             var landing = Player.position;
+            GameplayFx.Dust(landing, Vector3.zero, landing: true);   // 12-12 (QT, F5 wiring): the first step off the boat
             var orbit = landingCamera.GetComponent<Player.OrbitCamera>();
             // 12-05 review: only a real encounter near the landing plays the idle. A scenery-only stand-in could not be met
             // or caught, could look like the player's own fox and cost a whole pet mesh; spawns are rule-side, so none moves.

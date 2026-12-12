@@ -15,6 +15,11 @@ namespace Lingmu.World
         IslandShape shape;
         OutdoorFixture pier;
         ParticleSystem rings;
+        // 12-12 (QT, precision round): Keep the camera's shower and its pooled impacts, with a separate material for lens fade.
+        ParticleSystem shower;
+        Material rainPaint;
+        Vector2 rainWind;
+        static readonly int Wind = Shader.PropertyToID("_LingmuWind");
         // 12-12 (QS, review round 10): Cache the runtime pond material and existing waterline markers once.
         static readonly int Contact = Shader.PropertyToID("_Contact");
         readonly List<Transform> pads = new List<Transform>();
@@ -86,17 +91,54 @@ namespace Lingmu.World
             nextBubble = Time.time + 8;
         }
 
-        internal void SetLight(float wet, float lamps) { wetness = wet; lamplight = lamps; }
+        // 12-12 (QT, precision round): The active horizon already blends sky, cloud cover and dusk. Recolour only newly emitted drops. 建议
+        internal void SetLight(float wet, float lamps)
+        {
+            wetness = wet; lamplight = lamps;
+            if (!shower) return;
+            var tint = Color.Lerp(new Color(.82f, .92f, 1), RenderSettings.fogColor, .52f);
+            tint.a = .18f;
+            var main = shower.main; main.startColor = tint;
+        }
+
+        // 12-12 (QT, precision round): Follow the grass breeze at about ten degrees off vertical, including its calm-weather default. 建议
+        void DriftRain()
+        {
+            var v = Shader.GetGlobalVector(Wind);
+            var direction = new Vector2(v.x, v.y);
+            if (direction.sqrMagnitude <= .01f) direction = new Vector2(.912f, .41f);
+            if (direction == rainWind) return;
+            rainWind = direction;
+            var drift = direction.normalized * 1.58f;
+            var velocity = shower.velocityOverLifetime;
+            velocity.x = drift.x; velocity.z = drift.y;
+        }
 
         internal void BindSplashes(ParticleSystem rain)
         {
-            if (rings) return;
+            // 12-12 (QT, precision round): Scale both stretch terms to a third, preserving fall speed and the original soft stamp. 建议
+            if (shower == rain) return;
+            shower = rain;
+            var dropsView = rain.GetComponent<ParticleSystemRenderer>();
+            var showerMain = rain.main; showerMain.startSize = .025f;
+            dropsView.lengthScale = 3.67f; dropsView.velocityScale = .0083f;
+            rainWind = default; DriftRain();
+            SetLight(wetness, lamplight);
+            var shader = Resources.Load<Shader>("Shaders/LingmuAmbientFx");
+            if (shader && shader.isSupported)
+            {
+                if (rainPaint) Destroy(rainPaint);
+                rainPaint = new Material(shader) { name = "sky rain", mainTexture = dropsView.sharedMaterial.mainTexture };
+                rainPaint.EnableKeyword("LINGMU_RAIN");
+                dropsView.sharedMaterial = rainPaint;
+            }
             var t = rain.transform.Find("rain splashes");
             if (!t || !t.TryGetComponent(out rings)) return;
             // Reuse the authored ring stamp and its fade. Place each impact on a receiver.
             var emission = rings.emission; emission.rateOverTime = 0;
             var area = rings.shape; area.enabled = false;
-            var main = rings.main; main.maxParticles = 8;
+            // 12-12 (QT, precision round): Bound the wider receiver set without allocating per impact. 建议
+            var main = rings.main; main.maxParticles = 10;
             rings.Clear();
         }
 
@@ -259,8 +301,8 @@ namespace Lingmu.World
                 var p = focus + new Vector3(Range(-3,3),0,Range(-2.5f,2.5f));
                 if (i == 0 && deck.size.z > 0 && deck.SqrDistance(focus) < 25 && drops.NextDouble() < .65)
                     p = deck.center + new Vector3(Range(-.84f,.84f)*deck.extents.x,0,Range(-.86f,.86f)*deck.extents.z);
-                // 12-12 (QS, review round 10): Leave the outer radius on the planks, above the sloping deck. 建议
-                float size = Range(.20f,.30f);
+                // 12-12 (QT, precision round): Keep the expanding ring tiny, clear of plank ends and the shoreline. 建议
+                float size = Range(.13f,.22f);
                 if (OnDeck(p, out float deckY))
                 {
                     if (Mathf.Abs(p.x - deck.center.x) + size * .5f > deck.extents.x ||
@@ -271,17 +313,14 @@ namespace Lingmu.World
                 {
                     int x = Mathf.FloorToInt(p.x), z = Mathf.FloorToInt(-p.z);
                     if (x < 0 || z < 0 || x >= shape.cols || z >= shape.rows || !shape.land(x,z) || terrain.WaterDepthAt(p.x,-p.z) > .03f) continue;
-                    bool hard = false;
-                    foreach (var (a,b,w) in paths)
-                        if (AxisDistanceSq(new Vector2(p.x,-p.z),a,b) < w*w*.23f) { hard = true; break; }
-                    if (!hard) continue;
-                    // 12-12 (QS, review round 10): Stone tops stand above the underlying path. 建议
+                    // 12-12 (QT, precision round): Accept the painted lawn as well as paths and raised stones. Skip unpainted cliff cutouts.
+                    if (terrain.GroundAt(p) == null) continue;
                     p.y = terrain.FootHeightAt(p.x,-p.z) + .014f;
                 }
                 var view = eye.WorldToViewportPoint(p);
                 if (view.z <= 0 || view.x < 0 || view.x > 1 || view.y < 0 || view.y > 1) continue;
-                // 12-12 (QS, review round 10): Keep small expanding rings legible without lighting up dark wood at night. 建议
-                PropFx.Emit(rings,p,Vector3.zero,new Color(.88f,.93f,.96f,.68f - .28f * lamplight),size,Range(.42f,.60f));
+                // 12-12 (QT, precision round): Let the small edges vanish quickly instead of whitening the grass. 建议
+                PropFx.Emit(rings,p,Vector3.zero,new Color(.84f,.92f,.97f,.48f - .20f * lamplight),size,Range(.40f,.48f));
                 break;
             }
         }
@@ -380,9 +419,12 @@ namespace Lingmu.World
             if (pond) PondRipples();
             if (wetness > 0 && !pathChecked) MakePathFilm();
             if (pathFilm) pathFilm.enabled = wetness > 0;
+            // 12-12 (QT, precision round): Follow changes in wind while the existing shower is active.
+            if (shower && shower.gameObject.activeInHierarchy) DriftRain();
             if (rings && rings.gameObject.activeInHierarchy && Time.time >= nextSplash)
             {
-                nextSplash = Time.time + .08f; Splash();
+                // 12-12 (QT, precision round): Maintain the impact rate at phone frame times without bursts after a pause. 建议
+                nextSplash = Mathf.Max(Time.time, nextSplash + .05f); Splash();
             }
         }
 
@@ -404,6 +446,8 @@ namespace Lingmu.World
         }
         void OnDestroy()
         {
+            // 12-12 (QT, precision round): The reused stamp belongs to PropFx, only the rain material is ours.
+            if (rainPaint) Destroy(rainPaint);
             if (pathMesh) Destroy(pathMesh);
             if (filmMaterial) Destroy(filmMaterial);
             foreach (var m in wetStone.Values) if (m) Destroy(m);

@@ -45,6 +45,10 @@ Shader "Lingmu/Water"
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
 
             TEXTURE2D(_NormalMap); SAMPLER(sampler_NormalMap);
+            // 12-12 (QT, precision round): Global paintings also reach IslandTerrain's material clone without a camera texture.
+            TEXTURE2D(_LingmuSand); SAMPLER(sampler_LingmuSand);
+            TEXTURE2D(_LingmuCaustics); SAMPLER(sampler_LingmuCaustics);
+            float _LingmuBedReady;
             // 12-12 (QS, review round 10): Use the existing weather global and the pond's private material.
             // 12-12 (QS, review round 10): Ease the pond's daylight fill out with the existing dusk transition.
             float _LingmuWetness, _LingmuLamplight;
@@ -73,8 +77,10 @@ Shader "Lingmu/Water"
                 float t = _Time.y;
                 o.positionWS.y += (sin(o.positionWS.x * 1.7 + t * 1.3) + sin(o.positionWS.z * 2.3 - t * 1.1)) * 0.004 * saturate(v.color.r * 2 - 0.6);
                 o.positionCS = TransformWorldToHClip(o.positionWS);
-                // 12-12 (QS, review round 10): Only expedition water has the two additional painted channels.
+                // 12-12 (QT, precision round): Expedition already stores shore span in green. For a plain pond derive it from red, reserving zero for bowls. 建议
                 o.water = v.color.rgb;
+                if (v.color.a > 0 && v.color.g == 0)
+                    o.water.g = max(1.0h / 255.0h, (v.color.r - .28h) / .72h);
                 o.fog = ComputeFogFactor(o.positionCS.z);
                 return o;
             }
@@ -107,7 +113,7 @@ Shader "Lingmu/Water"
             {
                 float t = _Time.y;
                 float2 p = i.positionWS.xz;
-                // 12-12 (QS, review round 10): The unmodified fountain disc has zero green at every vertex. 建议
+                // 12-12 (QT, precision round): Only the fountain keeps zero green after the vertex fallback. 建议
                 half d = saturate(i.water.r);
                 half pond = step(0.002h, i.water.g);
                 half daylight = pond * (1.0h - saturate(_LingmuLamplight));
@@ -137,16 +143,26 @@ Shader "Lingmu/Water"
                 half3 col = lerp(shallow, deep, depth * depth) * light;
                 half bank = 1.0h - smoothstep(0.30h, 0.47h, d + ripple.y * 0.045h);
                 col = lerp(col, _Bank.rgb * light, bank * 0.22h);
-                // 12-12 (QS, review round 10): Place the half-tone about two-fifths inland. Give cloud-shaded
-                // water a pale turquoise sky fill so the centre stays clear in daylight. 建议
+                // 12-12 (QT, precision round): Fade the sand before reaching deep teal. The bowl has its own red depth ramp. 建议
+                half bed = 1.0h - depth;
                 if (pond > 0.0h)
                 {
                     half inland = smoothstep(0.14h, 0.70h, i.water.g);
-                    half3 centre = lerp(deep, shallow, 0.58h) + half3(0.064h, 0.067h, 0.032h);
+                    bed = 1.0h - smoothstep(0.06h, 0.55h, i.water.g);
+                    half3 centre = lerp(deep, shallow, 0.24h) + half3(0.032h, 0.056h, 0.025h);
                     half3 shelf = shallow + half3(0.156h, 0.13h, 0.106h);
                     half3 fill = lerp(light, half3(0.96h, 0.99h, 1.0h), 0.62h * daylight);
                     col = lerp(shelf, centre, inland) * fill;
                 }
+                // 12-12 (QT, precision round): Keep the sand fixed in metres. Only the refracted sun moves, with one lookup warped by the existing ripples. 建议
+                bed *= _LingmuBedReady;
+                float2 floorUV = float2(p.x * 0.8 + p.y * 0.6, p.y * 0.8 - p.x * 0.6);
+                half3 sand = SAMPLE_TEXTURE2D(_LingmuSand, sampler_LingmuSand, floorUV * 0.56).rgb;
+                col = lerp(col, sand * half3(0.68h, 0.97h, 1.12h) * light, bed * 0.55h);
+                float2 webUV = p * 0.38 + frac(t * float2(0.009, -0.006)) + ripple * 0.052h;
+                half web = SAMPLE_TEXTURE2D(_LingmuCaustics, sampler_LingmuCaustics, webUV).r;
+                half rays = bed * sun.shadowAttenuation * saturate(sun.color.g) * (1.0h - saturate(_LingmuLamplight + _LingmuWetness));
+                col = lerp(col, half3(1.0h, 0.96h, 0.76h), sqrt(saturate(web)) * rays * 0.48h);
                 half grazing = 1.0h - saturate(dot(n, V));
                 half3 sky = lerp(_Sky.rgb, ambient, 0.45h) * (sun.color * 0.32h + ambient * 0.66h);
                 col = lerp(col, sky, 0.055h + 0.185h * grazing * grazing);
@@ -173,7 +189,9 @@ Shader "Lingmu/Water"
                 // side for a broken soft-edged band and a fainter travelling lip, even when foreshortened. 建议
                 float phase = p.x * 1.12 + p.y * 0.73;
                 half gaps = smoothstep(-0.48h, 0.52h, sin(phase + 1.7 * sin(p.y * 1.4)) + ripple.x * 0.8h);
-                half lap = sin(phase + t * 1.24) * 0.014h;
+                // 12-12 (QT, precision round): One slow breath moves the crest and widens the wash. The dry side stays on IslandTerrain's damp sand. 建议
+                half breath = sin(phase + t * 2.1);
+                half lap = breath * 0.014h;
                 half edge = d - 0.32h - lap + ripple.x * 0.039h;
                 half aa = clamp(fwidth(d) * 0.55h, 0.004h, 0.035h);
                 half shore = 1.0h - smoothstep(0.006h, 0.027h + aa, abs(edge));
@@ -183,8 +201,9 @@ Shader "Lingmu/Water"
                 // The leaf texture reaches half a pad width. Put a breathing ring just beyond it. 建议
                 if (pond > 0.0h)
                 {
-                    half rim = 1.0h - smoothstep(0.012h, 0.045h + aa, abs(edge - 0.012h));
-                    foam = rim * lerp(0.25h, 0.74h, gaps) + lip * gaps * 0.14h;
+                    // 12-12 (QT, precision round): The soft edge expands inland on the water, leaving a thin broken ivory line at low tide. 建议
+                    half rim = 1.0h - smoothstep(0.012h, 0.046h + breath * 0.012h + aa, abs(edge - 0.012h));
+                    foam = rim * lerp(0.28h, 0.74h, gaps) + lip * gaps * (0.14h + 0.07h * breath);
                     // 12-12 (QS, review round 10): Remove the interpolation error of squared distance on
                     // IslandTerrain's quarter-metre grid so the small rings stay round between vertices. 建议
                     half2 cell = frac(p * 4.0);
@@ -209,8 +228,9 @@ Shader "Lingmu/Water"
                 }
                 foam = saturate(foam + rings * _Rings * smoothstep(0.29h, 0.39h, d));
                 col = lerp(col, foamTint, foam);
-                // 12-12 (QS, review round 10): Let less dark silt show through the turquoise shelf. 建议
-                half alpha = lerp(0.50h + 0.18h * pond, 0.94h, smoothstep(0.28h, 0.73h, d)) + foam * 0.45h;
+                // 12-12 (QT, precision round): Let a little of the real bank through without the old silt or sculpted blue bowl overpowering the painted bed. 建议
+                half alpha = lerp(0.50h + 0.18h * pond, 0.94h, smoothstep(0.28h, 0.73h, d));
+                alpha = max(alpha, 0.82h * bed) + foam * 0.45h;
                 col = MixFog(col, i.fog);
                 return half4(col, saturate(alpha));
             }

@@ -7,8 +7,10 @@ namespace Lingmu.World
     internal sealed class AmbientFxPool
     {
         // 12-12 (QS, review round 10): Atlas order is top left first. Count wings separately and cap even a crowded campsite. 建议
-        internal enum Cell { Glow, Glint, Ring, Puff, Petal, Leaf, Butterfly, Cloud }
-        const int Capacity = 96;
+        // 12-12 (QT, precision round): A separate action batch reuses the fixed buffers without displacing fireflies or weather.
+        internal enum Cell { Firefly = -1, Glow, Glint, Ring, Puff, Petal, Leaf, Butterfly, Cloud, Wood, Rock, Blade, Sprig, Drop, Dust, Star, Ripple, Haze }
+        // 12-12 (QT, precision round): Reserve one extra halo for each of the sixteen bank sites and twenty swarm poses. 建议
+        internal const int Capacity = 96 + 36;
         readonly Vector3[] positions = new Vector3[Capacity * 4];
         readonly Vector4[] uv = new Vector4[Capacity * 4];
         readonly Color32[] colors = new Color32[Capacity * 4];
@@ -20,14 +22,20 @@ namespace Lingmu.World
 
         // 12-12 (QS, review round 10): Keep a scene renderer so camera.Render also sees the last Update. No probes, shadows or per-particle objects. 建议
         internal AmbientFxPool(IslandTerrain island, Shader shader, Texture2D atlas)
+            // 12-12 (QT, precision round): Preserve the island bounds while allowing short-lived effects to use their own scene root. 建议
+            : this(island.transform, shader, atlas, new Bounds(new Vector3(island.Cols * .5f, 2, -island.Rows * .5f),
+                new Vector3(island.Cols + 24, 20, island.Rows + 24)), false) { }
+
+        // 12-12 (QT, precision round): Keep world-space vertices in both batches. Gameplay paint uses its own atlas and a matte blend.
+        internal AmbientFxPool(Transform parent, Shader shader, Texture2D atlas, Bounds bounds, bool gameplay)
         {
-            var go = new GameObject("island ambience");
-            go.transform.SetParent(island.transform, true);
-            float w = island.Cols, h = island.Rows;
-            mesh = new Mesh { name = "ambient cards", bounds = new Bounds(new Vector3(w / 2, 2, -h / 2),
-                new Vector3(w + 24, 20, h + 24)) };
+            var go = new GameObject(gameplay ? "gameplay effects" : "island ambience");
+            go.transform.SetParent(parent, true);
+            mesh = new Mesh { name = gameplay ? "action cards" : "ambient cards", bounds = bounds };
             mesh.MarkDynamic();
             paint = new Material(shader) { name = "ambient gouache", mainTexture = atlas, enableInstancing = true };
+            // 12-12 (QT, precision round): Skip the ambient cell-specific glow and face fade for action sprites.
+            if (gameplay) paint.EnableKeyword("LINGMU_GAMEPLAY");
             go.AddComponent<MeshFilter>().sharedMesh = mesh;
             view = go.AddComponent<MeshRenderer>();
             view.sharedMaterial = paint;
@@ -53,6 +61,13 @@ namespace Lingmu.World
         internal void Plane(Cell cell, Vector3 centre, Vector3 across, Vector3 along, Color tint, int wing = 0) =>
             Quad(cell, centre, across * .5f, along * .5f, default, default, tint, wing);
 
+        // 12-12 (QT, precision round): Inset the three by three sheet inside its clear gutters. The bag trail uses the same coordinates. 建议
+        internal static Rect Stamp(Cell cell)
+        {
+            int i = (int)cell - (int)Cell.Wood;
+            return new Rect((i % 3 + .05f) / 3, (2 - i / 3 + .05f) / 3, .30f, .30f);
+        }
+
         // 12-12 (QS, review round 10): Sample the inner 112 pixels of each 128 px cell. Transparent padding keeps adjacent mip colours apart. 建议
         void Quad(Cell cell, Vector3 p, Vector3 x, Vector3 y, Vector2 u, Vector2 v, Color color, int wing)
         {
@@ -60,9 +75,16 @@ namespace Lingmu.World
             int i = 4 * count++;
             positions[i] = p - x - y; positions[i + 1] = p + x - y;
             positions[i + 2] = p + x + y; positions[i + 3] = p - x + y;
-            float cx = ((int)cell % 4 + .5f) / 4, cy = (int)cell < 4 ? .75f : .25f;
+            // 12-12 (QT, precision round): Offset the glow UV by one sheet to request matte firefly blending in the vertex shader. 建议
+            float cx = cell == Cell.Firefly ? 1.125f : ((int)cell % 4 + .5f) / 4, cy = (int)cell < 4 ? .75f : .25f;
             float left = wing > 0 ? cx : cx - 56f / 512, right = wing < 0 ? cx : cx + 56f / 512;
             float bottom = cy - 56f / 256, top = cy + 56f / 256;
+            // 12-12 (QT, precision round): Keep the wing halves and ambient UVs unchanged.
+            if ((int)cell >= (int)Cell.Wood)
+            {
+                var rect = Stamp(cell);
+                left = rect.xMin; right = rect.xMax; bottom = rect.yMin; top = rect.yMax;
+            }
             uv[i] = new Vector4(left, bottom, -u.x - v.x, -u.y - v.y);
             uv[i + 1] = new Vector4(right, bottom, u.x - v.x, u.y - v.y);
             uv[i + 2] = new Vector4(right, top, u.x + v.x, u.y + v.y);

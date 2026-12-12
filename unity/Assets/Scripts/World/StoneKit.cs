@@ -9,8 +9,10 @@ namespace Lingmu.World
 {
     public static class StoneKit
     {
-        // 12-12 (QS, review round 10): Share both stone finishes across islands without changing the seeded shape keys.
-        static readonly Dictionary<(int, bool), Mesh> rocks = new Dictionary<(int, bool), Mesh>();
+        // 12-12 (QT, precision round): Share the same silhouettes, including the longer submerged foot on pond ore.
+        static readonly Dictionary<(int, bool, int, bool), Mesh> rocks = new();
+        static Material fieldStone, shoreStone, oreStone;
+        static IslandTerrain bank;
         static readonly Dictionary<int, Mesh> shards = new Dictionary<int, Mesh>();
         static Material stone, crystal, crystalRare, crystalPool, crystalRarePool;
         static Texture2D poolGlowTex;
@@ -36,9 +38,25 @@ namespace Lingmu.World
             if (crystalRarePool) crystalRarePool.SetColor("_BaseColor", new Color(PoolPurple.r, PoolPurple.g, PoolPurple.b, a * 1.1f));
         }
         static Material Tpl(string n) => Resources.Load<Material>("Materials/" + n);
-        // 12-05 (R3): rocks light like the ground they sit on (Outdoor Surface, stone role). They spawn after the
-        // weather's one-time material swap, so they take the painted copy themselves.
-        static Material StoneTpl() { var t = Tpl("Stone"); return OutdoorFixture.Painted(t, OutdoorFixture.Surface.Stone, default) ?? t; }
+        // 12-12 (QT, precision round): A negative flag measures from each piece's pivot plus its planting depth in world metres. Keep Stone.mat intact. 建议
+        static Material StoneTpl(float burial = 0)
+        {
+            var t = Tpl("Stone");
+            var m = OutdoorFixture.Painted(t, OutdoorFixture.Surface.Stone, default);
+            if (!m) return t;
+            m.SetVector("_Foot", new Vector4(0, burial, 0, -1));
+            return m;
+        }
+
+        // 12-12 (QT, precision round): The walk map levels dry resource tiles later. Sample only the permanent pond hollow, never the arena.
+        static float BankOffset(Transform parent, Vector3 at)
+        {
+            if (!parent || parent.name != "Props") return 0;
+            if (!bank || bank.gameObject.scene != parent.gameObject.scene)
+                bank = Object.FindAnyObjectByType<IslandTerrain>();
+            if (!bank || bank.gameObject.scene != parent.gameObject.scene || bank.WaterDepthAt(at.x, -at.z) <= 0) return 0;
+            return bank.SurfaceHeightAt(at.x, -at.z) - at.y;
+        }
 
         // An exposed shelf of bedrock, built into the cliff draw so it shares the strata, light and cloud fade.
         static readonly Vector2[] Shelf = { new Vector2(-.94f,-.48f), new Vector2(.36f,-.58f),
@@ -149,26 +167,37 @@ namespace Lingmu.World
         public static GameObject Rock(Transform parent, Vector3 at, int seed, float size = 0.9f)
         {
             if (!stone) stone = StoneTpl();
+            // 12-12 (QT, precision round): Gale lowers the playable roots by five centimetres. Keep its shared moss copy and its own contact stamps. 建议
+            bool arena = parent && parent.TryGetComponent<GaleArena>(out _);
+            bool field = arena && Mathf.Approximately(parent.InverseTransformPoint(at).y, -.05f);
+            if (field && !fieldStone) fieldStone = StoneTpl(.05f);
+            var paint = field ? fieldStone : stone;
             var root = new GameObject("rock"); root.transform.SetParent(parent, false); root.transform.position = at;
             root.transform.rotation = Quaternion.Euler(0, (seed * 47) % 360, 0);
             var rnd = new System.Random(seed);
-            Piece(root.transform, RockMesh(seed % 12), stone, Vector3.zero, size * (0.9f + (float)rnd.NextDouble() * 0.25f));
+            // 12-12 (QT, precision round): Sink just the visible mesh on sloping banks. Keep the original seed stream, logical anchor and scales.
+            Piece(root.transform, RockMesh(seed % 12), paint, Vector3.up * BankOffset(parent, at), size * (0.9f + (float)rnd.NextDouble() * 0.25f));
             int extra = seed % 3;                                  // a smaller stone or two at its foot
             for (int i = 0; i < extra; i++)
             {
                 float a = (float)rnd.NextDouble() * Mathf.PI * 2, d = size * (0.55f + (float)rnd.NextDouble() * 0.25f);
-                // 12-12 (QS, review round 10): Let the satellites show bare stone while keeping their original rolls and placement.
-                Piece(root.transform, RockMesh((seed + 5 + i) % 12, true), stone, new Vector3(Mathf.Cos(a) * d, 0, Mathf.Sin(a) * d), size * (0.28f + (float)rnd.NextDouble() * 0.18f));
+                // 12-12 (QT, precision round): Follow the bank at the satellite's own XZ, leaving all field offsets unchanged.
+                var offset = new Vector3(Mathf.Cos(a) * d, 0, Mathf.Sin(a) * d);
+                offset.y = BankOffset(parent, root.transform.TransformPoint(offset));
+                Piece(root.transform, RockMesh((seed + 5 + i) % 12, true), paint, offset, size * (0.28f + (float)rnd.NextDouble() * 0.18f));
             }
             // 12-12 (QS, review round 10): Ground land clusters once. Gale already supplies field shadows and its floating islets have no ground.
-            if (!parent || !parent.TryGetComponent<GaleArena>(out _)) ContactShadow.AddStatic(root);
+            // 12-12 (QT, precision round): Never add a second field shadow.
+            if (!arena) ContactShadow.AddStatic(root);
             return root;
         }
 
         // smooth river cobbles nestled along a pond shore (docs/22 #4: shore stones with the reeds, non-blocking)
         public static GameObject ShoreStones(Transform parent, Vector3 at, int seed)
         {
-            if (!stone) stone = StoneTpl();
+            // 12-12 (QT, precision round): Match the original four-centimetre inset in the AO calculation. 建议
+            const float inset = .04f;
+            if (!shoreStone) shoreStone = StoneTpl(inset);
             var root = new GameObject("shore stones"); root.transform.SetParent(parent, false); root.transform.position = at;
             root.transform.rotation = Quaternion.Euler(0, (seed * 37) % 360, 0);
             var rnd = new System.Random(seed);
@@ -179,12 +208,16 @@ namespace Lingmu.World
                 float d = i == 0 ? 0f : 0.28f + (float)rnd.NextDouble() * 0.28f;
                 float s = i == 0 ? 0.52f + (float)rnd.NextDouble() * 0.24f : 0.28f + (float)rnd.NextDouble() * 0.18f;
                 var go = new GameObject("pebble"); go.transform.SetParent(root.transform, false);
-                go.transform.localPosition = new Vector3(Mathf.Cos(a) * d, -0.04f, Mathf.Sin(a) * d);
+                // 12-12 (QT, precision round): A bank can drop sharply over a single cobble. Fit each centre to its own patch of sand.
+                var offset = new Vector3(Mathf.Cos(a) * d, 0, Mathf.Sin(a) * d);
+                offset.y = BankOffset(parent, root.transform.TransformPoint(offset)) - inset;
+                go.transform.localPosition = offset;
                 go.transform.localRotation = Quaternion.Euler((float)rnd.NextDouble() * 10f - 5f, (float)rnd.NextDouble() * 360f, (float)rnd.NextDouble() * 10f - 5f);
                 go.transform.localScale = new Vector3(s * 1.18f, s * 0.65f, s);
                 // 12-12 (QS, review round 10): Keep the largest moss stone as an anchor among washed river pebbles.
                 go.AddComponent<MeshFilter>().sharedMesh = RockMesh((seed + i * 3) % 12, i != 0);
-                go.AddComponent<MeshRenderer>().sharedMaterial = stone;
+                // 12-12 (QT, precision round): All shoreline clusters share this finish.
+                go.AddComponent<MeshRenderer>().sharedMaterial = shoreStone;
             }
             return root;
         }
@@ -247,28 +280,46 @@ namespace Lingmu.World
             root.transform.rotation = Quaternion.Euler(0, (seed * 61) % 360, 0);
             // 12-12 (QQ, Antigravity round 8 #6): Measure contact from the same cached cluster geometry that is drawn, excluding its glow pool and bedding stones.
             var mesh = ShardMesh(seed % 6);
-            Piece(root.transform, mesh, rare ? crystalRare : crystal, Vector3.zero, 1f);
+            // 12-12 (QT, precision round): Root the shard in the actual bed, but keep the grass on the rim of the islet above water.
+            float bedY = BankOffset(parent, at);
+            float rimY = pondY.HasValue ? pondY.Value - at.y : bedY;
+            Piece(root.transform, mesh, rare ? crystalRare : crystal, Vector3.up * bedY, 1f);
             // Baked ground glow pool (0 realtime lights): glows softly around the base at dusk and night
             var pool = GameObject.CreatePrimitive(PrimitiveType.Quad); Object.Destroy(pool.GetComponent<Collider>());
             pool.name = "crystal glow pool"; pool.transform.SetParent(root.transform, false);
-            pool.transform.localPosition = new Vector3(0, 0.025f, 0);
+            // 12-12 (QT, precision round): Keep the original glow lift relative to land or the wet surface. 建议
+            pool.transform.localPosition = Vector3.up * (rimY + .025f);
             pool.transform.localRotation = Quaternion.Euler(90, 0, 0);
             pool.transform.localScale = new Vector3(2.3f, 2.3f, 1f);
             var pr = pool.GetComponent<Renderer>(); pr.sharedMaterial = rare ? crystalRarePool : crystalPool;
             pr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off; pr.receiveShadows = false;
             // a few bedding stones round the foot so the cluster grows out of the ground (11-27 review: it stood on the
             // grass like a cut-out)
-            if (!stone) stone = StoneTpl();
+            // 12-12 (QT, precision round): Reuse the small stone inset for the ore's local AO. 建议
+            const float inset = .02f;
+            if (!oreStone) oreStone = StoneTpl(inset);
             var rnd = new System.Random(seed * 7 + 3);
+            // 12-12 (QT, precision round): Preserve the original bedding count and seed stream, even for negative seeds. 建议
             int n = 3 + seed % 2;
+            float wetRadius = 0;
             for (int i = 0; i < n; i++)
             {
                 float a = i * Mathf.PI * 2 / n + (float)rnd.NextDouble() * .9f, d = .2f + (float)rnd.NextDouble() * .12f;
-                // 12-12 (QS, review round 10): Quiet the bedding stones so the crystal reads above them.
-                Piece(root.transform, RockMesh((seed + i * 5) % 12, true), stone, new Vector3(Mathf.Cos(a) * d, -.02f, Mathf.Sin(a) * d), .16f + (float)rnd.NextDouble() * .1f);
+                // 12-12 (QT, precision round): Face the clump away from the crystal, quantised to four shared directions. 建议
+                int side = Mathf.RoundToInt(a * 2 / Mathf.PI) % 4;
+                // 12-12 (QT, precision round): Only a two-stone cluster needs paired tufts per side. Never add a whole rock for grass. 建议
+                if (n == 2) side += 4;
+                var offset = new Vector3(Mathf.Cos(a) * d, rimY - inset, Mathf.Sin(a) * d);
+                // 12-12 (QT, precision round): Leave the E2b crowns intact. Only the submerged part extends down through the sloping bed. 建议
+                float size = .16f + (float)rnd.NextDouble() * .1f;
+                var footing = RockMesh((seed + i * 5) % 12, true, side, pondY.HasValue);
+                Piece(root.transform, footing, oreStone, offset, size);
+                if (pondY.HasValue) wetRadius = Mathf.Max(wetRadius, d + size * .40f);
             }
             // 12-12 (QQ, Antigravity round 8 #6): Give the entire wet cluster one static contact mark that disappears with the harvested prop.
-            if (pondY.HasValue) AddCrystalFoam(root.transform, mesh, pondY.Value, seed);
+            // 12-12 (QT, precision round): The dry footprint excludes the glow. In water use only the foam around the new stone rim.
+            if (pondY.HasValue) AddCrystalFoam(root.transform, mesh, pondY.Value, seed, bedY, wetRadius);
+            else ContactShadow.AddStatic(root);
             return root;
         }
 
@@ -320,13 +371,15 @@ namespace Lingmu.World
         }
 
         // 12-12 (QQ, Antigravity round 8 #6): Measure at the mean water plane before lifting the foam clear of the pond's small swell. Never move the resource to fit the effect.
-        static void AddCrystalFoam(Transform root, Mesh cluster, float pondY, int seed)
+        // 12-12 (QT, precision round): Convert water height to the shard's local frame after its visual offset.
+        static void AddCrystalFoam(Transform root, Mesh cluster, float pondY, int seed, float bedY, float wetRadius)
         {
             var centre = root.position; centre.y = pondY;
-            float cutY = root.InverseTransformPoint(centre).y;
+            float cutY = root.InverseTransformPoint(centre).y - bedY;
             // 12-12 (QQ, Antigravity round 8 #6): On a confirmed submerged bed the fixed tile anchor can leave the short mesh skirt above the lowered pond. Project its authored foot section in that case only.
             if (cutY < cluster.bounds.min.y) cutY = 0f;
-            float radius = WaterlineRadius(cluster, cutY);
+            // 12-12 (QT, precision round): Don't draw the contact ring through an exposed bedding stone.
+            float radius = Mathf.Max(wetRadius, WaterlineRadius(cluster, cutY));
             if (radius <= 0f) return;
 
             // 12-12 (QQ, Antigravity round 8 #6): The glow quad's URP Unlit fallback ignores vertex alpha. Use the existing unlit sprite shader, or the Canvas default if stripped, both of which multiply COLOR.a.
@@ -370,10 +423,10 @@ namespace Lingmu.World
             var r = go.AddComponent<MeshRenderer>(); r.sharedMaterial = mat;
         }
 
-        // 12-12 (QS, review round 10): Preserve the seeded outline used by Gale's bounds. Small stones share a leaner, mostly bare version of each shape. 建议
-        static Mesh RockMesh(int variant, bool pebble = false)
+        // 12-12 (QT, precision round): Bare satellites retain the old profile. An ore side selects just one outward tuft. 建议
+        static Mesh RockMesh(int variant, bool pebble = false, int oreSide = -1, bool submerged = false)
         {
-            var key = (variant, pebble);
+            var key = (variant, pebble, oreSide, submerged);
             if (rocks.TryGetValue(key, out var hit)) return hit;
             var rnd = new System.Random(7919 * (variant + 1));
             float R() => (float)rnd.NextDouble();
@@ -466,7 +519,8 @@ namespace Lingmu.World
                 {
                     int stride = start - prev, cap = v.Count;
                     Ring(0, peak, pebble ? .50f : 1);
-                    Ring(0, bottom, .13f);
+                    // 12-12 (QT, precision round): Lower only the hidden cap centre. A 16 cm stone reaches the 32 cm bed without changing any E2b rim. 建议
+                    Ring(0, submerged ? -2f : bottom, .13f);
                     Face(cap, start, prev); Face(cap + 1, last - stride, last);
                     // 12-12 (QS, review round 10): Join each consecutive pair of rings once, stopping before the pole vertices.
                     for (int b = start; b < last; b++)
@@ -479,9 +533,82 @@ namespace Lingmu.World
             }
             // 12-12 (QS, review round 10): Build the normal-map tangent frame after closing the seam so it follows the final softened normals.
             var m = new Mesh { name = (pebble ? "pebble " : "rock ") + variant };
+            // 12-12 (QT, precision round): Append after all E2/E2b rolls and faces. No new renderer, submesh or collider.
+            var colors = !pebble || oreSide >= 0 ? Skirt(v, uv, tri, rim, bottom, peak, rnd, oreSide) : new Color32[v.Count];
             m.SetVertices(v); m.SetUVs(0, uv); m.SetTriangles(tri, 0);
+            m.SetColors(colors);
             m.RecalculateNormals(); Weld(m); m.RecalculateTangents(); m.RecalculateBounds();
             return rocks[key] = m;
+        }
+
+        // 12-12 (QT, precision round): Sage, fresh grass, sun, slate and cream stone from IslandTerrain. Vertex paints arrive in working colour space. 建议
+        static Color32 Pigment(byte r, byte g, byte b)
+        {
+            Color c = new Color32(r, g, b, 255);
+            return QualitySettings.activeColorSpace == ColorSpace.Linear ? c.linear : c;
+        }
+
+        // 12-12 (QT, precision round): Four tufts per boulder, three or four per ore cluster. Three closed leaves plus one chip cost 3 × 6 + 8 = 26 triangles per tuft. 建议
+        static Color32[] Skirt(List<Vector3> v, List<Vector2> uv, List<int> tri, Vector3[] rim,
+            float bottom, float peak, System.Random rnd, int oreSide)
+        {
+            bool ore = oreSide >= 0;
+            int count = !ore ? 4 : oreSide >= 4 ? 2 : 1;
+            var paint = new Color32[v.Count + count * (3 * 5 + 6)];
+            var sage = Pigment(62,115,58); var fresh = Pigment(129,190,104); var sun = Pigment(142,196,73);
+            var slate = Pigment(170,175,164); var cream = Pigment(234,215,184);
+            var box = new Bounds(Vector3.zero, Vector3.zero);
+            foreach (var edge in rim) box.Encapsulate(edge);
+            float R() => (float)rnd.NextDouble();
+
+            // 12-12 (QT, precision round): Close both fans around a broad shoulder so the blades read from either side without an alpha pass. 建议
+            void Point(Vector3 p, Color32 c)
+            {
+                paint[v.Count] = c; v.Add(p);
+                uv.Add(new Vector2(p.x + .37f * p.z, p.y));
+            }
+            void Bud(Vector3 root, Vector3 tip, Vector3 wide, Vector3 narrow, int sides, Color32 low, Color32 high)
+            {
+                int start = v.Count;
+                Point(root, low); Point(tip, high);
+                var middle = Vector3.Lerp(root, tip, .46f);
+                for (int j = 0; j < sides; j++)
+                {
+                    float a = j * (2 * Mathf.PI / sides);
+                    Point(middle + narrow * Mathf.Cos(a) + wide * Mathf.Sin(a), Color32.Lerp(low, high, .58f));
+                    int b = start + 2 + j, c = start + 2 + (j + 1) % sides;
+                    tri.Add(start); tri.Add(b); tri.Add(c);
+                    tri.Add(start + 1); tri.Add(c); tri.Add(b);
+                }
+            }
+
+            // 12-12 (QT, precision round): Nest in the rounded corners, keeping the original bounds that Gale reads for its planted stamps. 建议
+            int quarter = rim.Length / 4;
+            for (int i = 0; i < count; i++)
+            {
+                int spoke = ore ? (oreSide % 4) * quarter : i * quarter + quarter / 2;
+                if (count == 2) spoke = (spoke + rim.Length + (2 * i - 1) * quarter / 2) % rim.Length;
+                var edge = Vector3.Lerp(rim[spoke], rim[(spoke + 1) % rim.Length], R() * .56f);
+                var outward = edge.normalized; var along = Vector3.Cross(outward, Vector3.up);
+                float room = Mathf.Min(box.extents.x - Mathf.Abs(edge.x - box.center.x),
+                    box.extents.z - Mathf.Abs(edge.z - box.center.z));
+                float width = ore ? 2.35f : Mathf.Clamp01(room / .18f);
+                var foot = edge + Vector3.up * bottom;
+                float h = (ore ? .54f : .20f) * (.86f + .24f * R());
+                for (int blade = -1; blade <= 1; blade++)
+                {
+                    var root = foot + along * (blade * .022f * width);
+                    var tip = root + (outward * (.052f + .044f * R()) + along * (blade * .067f)) * width;
+                    tip.y = h * (blade == 0 ? 1 : .60f + .23f * R());
+                    if (!ore) tip.y = Mathf.Min(tip.y, peak);
+                    Bud(root, tip, along * (.036f * width), outward * (.019f * width), 3, sage, Color32.Lerp(fresh, sun, R()));
+                }
+                // 12-12 (QT, precision round): A flattened pebble breaks the seam beside the leaves. Bury its underside at the existing foot. 建议
+                var chip = foot + (outward * .067f + along * (i % 2 == 0 ? .095f : -.095f)) * width;
+                var cap = chip + Vector3.up * ((ore ? .23f : .097f) * (.84f + .24f * R()));
+                Bud(chip, cap, along * (.060f * width), outward * (.042f * width), 4, slate, cream);
+            }
+            return paint;
         }
 
         // 12-12 (QS, review round 10): Average duplicate normals on the wrap and the fan centres to hide the UV seams.

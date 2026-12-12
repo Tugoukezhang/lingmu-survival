@@ -23,13 +23,46 @@ Shader "Lingmu/Prop Fade"
         ZWrite On
         HLSLINCLUDE
         #include "Packages/com.unity.render-pipelines.universal/Shaders/LitInput.hlsl"
-        // 12-12 (QS, review round 10): Use SightlineLeaves' exact pixel lattice so overlapping layers leave the same holes. Maps stay solid. 建议
+        // 12-12 (QT, precision round): Exclude maps and other cameras from the orbit's opening.
         half _LingmuPropCoverage;
-        void ClipProp(float2 pixel)
+        float4 _LingmuOrbitEye;
+        // 12-12 (QT, precision round): Shift each three-pixel neighbourhood independently to break long IGN diagonals. Same native pixel and fixed phase in every pass. 建议
+        #include "Packages/com.unity.render-pipelines.core/ShaderLibrary/Random.hlsl"
+        float SightNoise(float2 pixel)
         {
-            if (unity_OrthoParams.w > .5) return;
-            float threshold = frac(52.9829189 * frac(dot(floor(pixel), float2(0.06711056, 0.00583715))));
-            clip(_LingmuPropCoverage - threshold);
+            float2 p = floor(pixel);
+            float3 h = frac(floor(p.xyx / 3.0) * .1031);
+            h += dot(h, h.yzx + 33.33);
+            return frac(InterleavedGradientNoise(p, 0) + frac((h.x + h.y) * h.z));
+        }
+
+        // 12-12 (QT, precision round): Project native sample centres back onto the actor planes. The projection already includes the render-target flip. 建议
+        float4 _LingmuHeroView, _LingmuPetView;
+        float SightMask(float2 pixel, float2 depthFade)
+        {
+            float2 ndc = (floor(pixel) + .5) * (2.0 / GetScaledScreenParams().xy) - 1.0;
+            #if UNITY_UV_STARTS_AT_TOP
+                ndc.y = -ndc.y;
+            #endif
+            float2 ray = ndc / float2(UNITY_MATRIX_P._m00, UNITY_MATRIX_P._m11);
+            float2 body = ray * _LingmuHeroView.z - _LingmuHeroView.xy;
+            body.y = max(abs(body.y) - .40, 0.0);
+            body *= _LingmuHeroView.w;
+            float2 coat = (ray * _LingmuPetView.z - _LingmuPetView.xy) * _LingmuPetView.w;
+            float2 strength = 1.0 - smoothstep(1.0, 4.0, float2(dot(body, body), dot(coat, coat)));
+            strength *= depthFade;
+            return max(strength.x, strength.y);
+        }
+
+        // 12-12 (QT, precision round): Only the foreground silhouette reaches the original coverage floor. Feather out to solid paint. 建议
+        void ClipProp(float4 positionCS)
+        {
+            float3 other = _WorldSpaceCameraPos - _LingmuOrbitEye.xyz;
+            if (unity_OrthoParams.w > .5 || _LingmuOrbitEye.w < .5 || dot(other, other) > .0025) return;
+            float z = LinearEyeDepth(positionCS.z, _ZBufferParams);
+            float2 depthFade = smoothstep(0.0, .24, float2(_LingmuHeroView.z, _LingmuPetView.z) - z);
+            float mask = SightMask(positionCS.xy, depthFade);
+            if (mask > 0) clip(lerp(1.0, _LingmuPropCoverage, mask) - SightNoise(positionCS.xy));
         }
         ENDHLSL
 
@@ -54,7 +87,8 @@ Shader "Lingmu/Prop Fade"
             float4 _Foot, _InvSize;
             half4 PropFragment(Varyings i, FRONT_FACE_TYPE front : FRONT_FACE_SEMANTIC) : SV_Target
             {
-                ClipProp(i.positionCS.xy);
+                // 12-12 (QT, precision round): Supply fragment depth as well as the native pixel.
+                ClipProp(i.positionCS);
                 SurfaceData s;
                 InitializeStandardLitSurfaceData(i.uv, s);
                 InputData input;
@@ -99,7 +133,8 @@ Shader "Lingmu/Prop Fade"
             #pragma vertex DepthOnlyVertex
             #pragma fragment PropDepth
             #include "Packages/com.unity.render-pipelines.universal/Shaders/DepthOnlyPass.hlsl"
-            float PropDepth(Varyings i) : SV_Target { ClipProp(i.positionCS.xy); return i.positionCS.z; }
+            // 12-12 (QT, precision round): Keep the depth prepass open at the same samples as colour.
+            float PropDepth(Varyings i) : SV_Target { ClipProp(i.positionCS); return i.positionCS.z; }
             ENDHLSL
         }
 
@@ -116,7 +151,8 @@ Shader "Lingmu/Prop Fade"
             #include "Packages/com.unity.render-pipelines.universal/Shaders/LitDepthNormalsPass.hlsl"
             half4 PropNormals(Varyings i) : SV_Target
             {
-                ClipProp(i.positionCS.xy);
+                // 12-12 (QT, precision round): Match the normal prepass to the colour opening.
+                ClipProp(i.positionCS);
                 half4 normal;
                 DepthNormalsFragment(i, normal);
                 return normal;

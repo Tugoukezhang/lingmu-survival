@@ -8,8 +8,8 @@ using Cell = Lingmu.World.AmbientFxPool.Cell;
 
 namespace Lingmu.World
 {
-    // 12-12 (QS, review round 10): Run after the clock, flame cards and critter poses but before screenshot coroutines. 建议
-    [DisallowMultipleComponent, DefaultExecutionOrder(100)]
+    // 12-12 (QT, precision round): Include UI camp placements and weather in the same Update, ahead of screenshot coroutines. 建议
+    [DisallowMultipleComponent, DefaultExecutionOrder(260)]
     public sealed class AmbientFx : MonoBehaviour
     {
         const float Tau = 2 * Mathf.PI;
@@ -22,7 +22,11 @@ namespace Lingmu.World
         ParticleSystem swarm;
         GameObject oldDust;
         readonly List<Renderer> hidden = new();
-        readonly List<(FxEmitter fire, Light source, ParticleSystem sparks)> fires = new();
+        // 12-12 (QT, precision round): Keep the fuel switch and both legacy emitters so they can be restored together.
+        RibbonSmoke smoke;
+        // 12-12 (QT, precision round): Lamps and lit fires compete for the same local point light.
+        NightLightPools lights;
+        readonly List<(FxEmitter fire, Light source, ParticleSystem sparks, ParticleSystem puffs)> fires = new();
         readonly List<Vector3> flues = new(), banks = new(), ponds = new(), clouds = new();
         readonly ParticleSystem.Particle[] insects = new ParticleSystem.Particle[20];
         int fireCount, day, seed;
@@ -44,8 +48,12 @@ namespace Lingmu.World
         static void Install(Scene scene, LoadSceneMode mode)
         {
             var game = GameSession.I;
-            if (!game || game.gameObject.scene != scene || game.indoor ||
-                !(game.Area is HomeArea or TownArea or ExpeditionArea)) return;
+            // 12-12 (QT, precision round): Only steam runs indoors. The rest of the island layer stays outside.
+            if (!game || game.gameObject.scene != scene) return;
+            if (game.Area is HouseArea house) { RibbonSmoke.Tea(house); return; }
+            if (game.indoor || !(game.Area is HomeArea or TownArea or ExpeditionArea)) return;
+            // 12-12 (QT, precision round): Allocate the action batch at scene load so first contact can be drawn in this frame's Update.
+            GameplayFx.Get();
             foreach (var terrain in FindObjectsByType<IslandTerrain>(FindObjectsSortMode.None))
                 if (terrain.gameObject.scene == scene && !terrain.TryGetComponent<AmbientFx>(out _))
                 {
@@ -65,11 +73,18 @@ namespace Lingmu.World
             foreach (var root in gameObject.scene.GetRootGameObjects())
                 if (root.name == "Props") { props = root.transform; break; }
             pool = new AmbientFxPool(land, shader, atlas);
+            // 12-12 (QT, precision round): Flues and active hearths share a single strip draw.
+            smoke = gameObject.AddComponent<RibbonSmoke>();
+            smoke.Init(transform, shader, atlas);
+            // 12-12 (QT, precision round): Bind once after outdoor fixtures have placed their receivers.
+            lights = new NightLightPools(session, land, props, shader, atlas);
             if (props)
             {
                 Chimney("C01_bld_cottage", .22f, 1f);
                 Chimney("C02_bld_shop_granny", .25f, .97f);
                 Chimney("C03_bld_workshop", .30f, .94f);
+                // 12-12 (QT, precision round): Include a named lab flue only if the imported roof actually supplies one.
+                Chimney("C04_bld_lab", 0, 0);
             }
             FindSites();
             var dust = session.player ? session.player.Find("motes") : null;
@@ -86,8 +101,11 @@ namespace Lingmu.World
         {
             if (oldDust && gameObject.scene.isLoaded) oldDust.SetActive(true);
             foreach (var r in hidden) if (r) r.forceRenderingOff = false;
-            foreach (var f in fires)
-                if (f.sparks) { var emission = f.sparks.emission; emission.enabled = true; }
+            // 12-12 (QT, precision round): Return both effects to FxEmitter if the ambient layer leaves a live island.
+            foreach (var f in fires) { Legacy(f.sparks, true); Legacy(f.puffs, true); }
+            if (smoke) { smoke.Flush(); Destroy(smoke); }
+            // 12-12 (QT, precision round): Restore the borrowed scene lights and fitted decals.
+            lights?.Release(); lights = null;
             hidden.Clear(); fires.Clear(); flues.Clear(); banks.Clear(); ponds.Clear(); clouds.Clear();
             props = null; flock = null; swarm = null; oldDust = null;
             pool?.Release(); pool = null;
@@ -100,6 +118,10 @@ namespace Lingmu.World
             if (pool == null) return;
             if (!session || session.S == null || !session.player || session.Battle != null)
             {
+                // 12-12 (QT, precision round): Empty the same frame's ribbons on a cut to battle.
+                smoke.Flush();
+                // 12-12 (QT, precision round): Do not carry the last pool light into a battle.
+                lights.Hide();
                 pool.Flush();
                 return;
             }
@@ -121,10 +143,16 @@ namespace Lingmu.World
             if (!flock) BindCritters();
             int camps = state.expedition?.fires?.Count ?? 0;
             if (fireCount != camps) { fireCount = camps; FindFires(); }
+            // 12-12 (QT, precision round): Give the lamps first claim on atlas slots and rank pools before capture.
+            lights.Begin(focus, pool);
             Drift();
-            Smoke();
+            // 12-12 (QT, precision round): Keep the original chimney height but give each mouth a continuous plume. 建议
+            foreach (var mouth in flues) smoke.Add(mouth, 1.8f);
             Water();
             Hearths();
+            smoke.Flush();
+            // 12-12 (QT, precision round): Commit the nearest light after all lit hearths have been considered.
+            lights.Finish();
             if (!rain && !night) Air();
             if (!rain && phase == "day" && session.Area is HomeArea or TownArea) Butterflies();
             if (!rain && (night || dusk)) Fireflies();
@@ -144,6 +172,8 @@ namespace Lingmu.World
                     else flues.Add(part.bounds.center + Vector3.up * part.bounds.extents.y);
                     return;
                 }
+            // 12-12 (QT, precision round): Skip estimated smoke positions on roofs without a known chimney.
+            if (up <= 0) return;
             var b = new Bounds();
             foreach (var r in house.GetComponentsInChildren<MeshRenderer>())
             {
@@ -154,7 +184,16 @@ namespace Lingmu.World
                 flues.Add(new Vector3(b.center.x + across * b.size.x, b.min.y + up * b.size.y, b.center.z));
         }
 
-        // 12-12 (QS, review round 10): Refresh on fire placement and retry if Start has not made the sparks. Preserve smoke, flame cards and fuel. 建议
+        // 12-12 (QT, precision round): Suppress only the replaced particles. FxEmitter still owns Play/Stop and both flame cards.
+        static void Legacy(ParticleSystem particles, bool on)
+        {
+            if (!particles) return;
+            var emission = particles.emission;
+            emission.enabled = on;
+            if (!on) particles.Clear(false);
+        }
+
+        // 12-12 (QT, precision round): Retry new camps until FxEmitter.Start has built both emitters. 建议
         void FindFires()
         {
             if (!props) return;
@@ -163,15 +202,14 @@ namespace Lingmu.World
                 if (fx.kind == "fire" && fx.isActiveAndEnabled)
                 {
                     var source = fx.transform.parent.GetComponentInChildren<Light>(true);
+                    // 12-12 (QT, precision round): Retain the camp's fuel flag even when no real light is nearby.
+                    lights.TrackFire(source);
                     var sparks = fx.transform.Find("embers")?.GetComponent<ParticleSystem>();
-                    if (sparks)
-                    {
-                        var emission = sparks.emission;
-                        emission.enabled = false;
-                        sparks.Clear(false);
-                    }
-                    else fireCount = -1;
-                    fires.Add((fx, source, sparks));
+                    // 12-12 (QT, precision round): Never double up the round puffs with the strip. 建议
+                    var puffs = fx.transform.Find("smoke")?.GetComponent<ParticleSystem>();
+                    Legacy(sparks, false); Legacy(puffs, false);
+                    if (!sparks || !puffs) fireCount = -1;
+                    fires.Add((fx, source, sparks, puffs));
                 }
         }
 
@@ -363,30 +401,15 @@ namespace Lingmu.World
             p.z += .24f * Mathf.Cos(time * .53f + phase);
             p.y += .12f * Mathf.Sin(time * 1.3f + phase);
             float pulse = .5f + .5f * Mathf.Sin(time * (1.65f + 1.4f * r) + phase);
-            float a = (.14f + pulse * pulse * .84f) * strength * (dusk ? .74f : 1);
-            float size = .135f + .055f * pulse;
-            pool.Card(Cell.Glow, p, size, size, new Color(.94f, 1, .29f, a));
+            // 12-12 (QT, precision round): Let the soft skirt breathe a little behind a small honey-green core. Both use matte alpha. 建议
+            float a = (.38f + .56f * pulse) * strength * (dusk ? .77f : 1);
+            float size = .087f + .027f * pulse;
+            float halo = .24f + .085f * (.5f + .5f * Mathf.Sin(time * (1.65f + 1.4f * r) + phase - .28f));
+            pool.Card(Cell.Firefly, p, halo, halo, new Color(.64f, .83f, .18f, a * .23f));
+            pool.Card(Cell.Firefly, p, size, size, new Color(.96f, .94f, .36f, a));
         }
 
-        // 12-12 (QS, review round 10): Small pale smoke lobes leave the same opening at staggered intervals. Let the wind take the older, wider puffs. 建议
-        void Smoke()
-        {
-            foreach (var mouth in flues)
-            {
-                for (int i = 0; i < 4; ++i)
-                {
-                    float age = Mathf.Repeat(time / 4.2f + i * .25f + mouth.x * .17f, 1);
-                    float d = .26f + age * .74f;
-                    Vector3 p = mouth + Vector3.up * (1.8f * age) + wind * (age * age * (rain ? 1.45f : .92f));
-                    p.z += .11f * age * Mathf.Sin(4 * age + time * 1.1f);
-                    Color tint = night ? new Color(.56f, .67f, .91f) : dusk ? new Color(1, .83f, .72f) : Color.white;
-                    tint.a = Mathf.Clamp01(age * 9) * (1 - age) * (rain ? .28f : night ? .32f : .56f);
-                    pool.Card(Cell.Puff, p, d, d * .93f, tint, .5f * Mathf.Sin(i + age * 3));
-                }
-            }
-        }
-
-        // 12-12 (QS, review round 10): Read the same switch as FxEmitter. A warm feathered card flickers in place without heat distortion, post effects or another light. 建议
+        // 12-12 (QT, precision round): Ribbons replace the old Smoke cards. The fire switch drives the plume, embers and shared light together.
         void Hearths()
         {
             foreach (var f in fires)
@@ -395,7 +418,11 @@ namespace Lingmu.World
                 Vector3 basePoint = f.fire.transform.position;
                 if ((basePoint - focus).sqrMagnitude > 22 * 22) continue;
                 float s = f.fire.size, t = time + basePoint.x;
+                // 12-12 (QT, precision round): Start inside the flame tip so the smoke stays attached on small campfires. 建议
+                smoke.Add(basePoint + Vector3.up * (.75f * s), 3.25f * s);
                 float flicker = .88f + .08f * Mathf.Sin(t * 6.2f) + .04f * Mathf.Sin(t * 11.5f);
+                // 12-12 (QT, precision round): The existing coal-bed decal and actor fill only need a restrained flickering side light. 建议
+                lights.Consider(basePoint + Vector3.up * s, .84f * flicker);
                 float level = (night ? .33f : dusk ? .23f : .14f) * (rain ? .68f : 1);
                 pool.Card(Cell.Glow, basePoint + Vector3.up * (.62f * s), 3.1f * s, 2.85f * s * flicker,
                     new Color(1, .38f, .085f, level * flicker));
