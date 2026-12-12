@@ -1,16 +1,16 @@
-"""GPT (Codex CLI, gpt-6.2-astra) as the art helper from the command line.
+"""GPT (Codex CLI, gpt-6.3-astra) as the art helper from the command line.
 
-    python tools/ai/codex.py <prompt.txt|-> [--cwd DIR] [--img ref.png ...] [--model gpt-6.2-astra]
+    python tools/ai/codex.py <prompt.txt|-> [--cwd DIR] [--img ref.png ...] [--model gpt-6.3-astra]
                              [--effort high] [--out reply.md] [--write]
 
 Runs `codex exec` non-interactively on the owner's ChatGPT plan (no API billing). Image generation uses Codex's
 built-in image_gen tool; the preamble below tells it to paint with that tool (never draw with code), to save every
 image under --cwd with the file name the brief asks for, and to finish with a plain list of saved paths.
 By default it may only write inside --cwd (sandbox workspace-write); --write is the same, kept for readability.
-The Codex binary is a copy of the one bundled with the Codex desktop app (D:/ClaudeTools/codex/codex.exe), since the
-WindowsApps original cannot be executed from outside the app.
+The Codex binary is a copy of the one bundled with the Codex desktop app (D:/ClaudeTools/codex/codex.exe, refreshed
+12-12 from app 26.1209 = CLI 0.177), since the WindowsApps original cannot be executed from outside the app.
 """
-import argparse, os, subprocess, sys
+import argparse, json, os, subprocess, sys
 
 CODEX = os.environ.get("CODEX_EXE", "D:/ClaudeTools/codex/codex.exe")
 
@@ -30,18 +30,36 @@ Rules:
 """
 
 
+def usable_model(want):
+    """12-12: the API lists gpt-6.3-astra, but the ChatGPT plan's Codex list may lag behind it. Codex refreshes
+    ~/.codex/models_cache.json on every run; if the wanted model is not in it yet, use the best Astra it does list
+    (so the script upgrades itself once the rollout reaches the account)."""
+    try:
+        with open(os.path.expanduser("~/.codex/models_cache.json"), encoding="utf-8") as f:
+            listed = [m.get("slug") for m in json.load(f).get("models", [])]
+    except (OSError, ValueError):
+        return want
+    if not listed or want in listed:
+        return want
+    astra = [s for s in listed if s and s.endswith("-astra")]
+    pick = astra[0] if astra else listed[0]
+    print(f"[codex] {want} is not offered to this Codex account yet; using {pick}", file=sys.stderr)
+    return pick
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("prompt")
     ap.add_argument("--cwd", default=".")
     ap.add_argument("--img", nargs="*", default=[])
-    ap.add_argument("--model", default="gpt-6.2-astra")
+    ap.add_argument("--model", default="gpt-6.3-astra")
     ap.add_argument("--effort", default="max")   # 12-04 owner: astra at the highest effort for every job
     ap.add_argument("--out")
     ap.add_argument("--raw", action="store_true", help="send the prompt without the art preamble")
     ap.add_argument("--write", action="store_true")
     ap.add_argument("--resume", help="session id to continue (e.g. after the host restarted); prompt = follow-up")
     o = ap.parse_args()
+    o.model = usable_model(o.model)
     brief = sys.stdin.read() if o.prompt == "-" else open(o.prompt, encoding="utf-8").read()
     os.makedirs(o.cwd, exist_ok=True)
     cwd = os.path.abspath(o.cwd)

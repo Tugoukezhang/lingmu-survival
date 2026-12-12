@@ -98,6 +98,7 @@ namespace Lingmu.Game
             SolidBody.Add(mailbox.gameObject, .22f);
             DressFarmCorners();
             CloseCottageWalls();
+            LetterLotSign();
             // 12-06 (质感大修, owner: "碰撞也有问题"; 碰撞探针: the hero could stand inside 58 % of the tent, 80 % of the chest,
             // 42 % of the campfire): each blocks one walk tile, but the models are wider or sit between tiles
             var props = GameObject.Find("Props");
@@ -181,6 +182,27 @@ namespace Lingmu.Game
                 if (bark) post.GetComponent<MeshRenderer>().sharedMaterial = PaintedTimber.For(bark) ?? bark;
                 cobble.gameObject.SetActive(false);
             }
+        }
+
+        // 12-08 (QP, Antigravity round 8 #7: "a blank white board stands in the middle of the empty fenced lot, it reads as
+        // unfinished"): the expansion lot's sign says what it is, painted in the HUD's dark wood ink beside its sprout 建议
+        static void LetterLotSign()
+        {
+            var props = GameObject.Find("expansion props");
+            var face = props ? props.transform.Find("sign face") : null;
+            if (!face || props.transform.Find("sign words")) return;
+            var words = new GameObject("sign words").transform; words.SetParent(props.transform, true);
+            words.rotation = face.rotation;
+            words.position = face.position + face.rotation * new Vector3(.085f, 0, -.017f);   // right of the sprout, just proud
+            var text = words.gameObject.AddComponent<TMPro.TextMeshPro>();
+            text.font = Lingmu.UI.UiKit.Bold; text.text = "待开垦"; text.fontSize = 1.25f; text.fontStyle = TMPro.FontStyles.Bold;
+            text.color = Lingmu.UI.UiKit.WoodDark; text.alignment = TMPro.TextAlignmentOptions.Center;
+            text.textWrappingMode = TMPro.TextWrappingModes.NoWrap;
+            text.rectTransform.sizeDelta = new Vector2(.40f, .24f);
+            // The baked post (Ø.095, centred on the board) stood ~1 cm proud of the cream face and hid the first
+            // character; set it back behind the board (its back is +z) so it holds the sign from behind.
+            var post = props.transform.Find("sign post");
+            if (post) post.position += Vector3.ProjectOnPlane(face.forward, Vector3.up).normalized * .055f;
         }
 
         // 12-05 (round-3 review: "light shows through the cottage's side wall between two logs"): the Tripo shell has slits

@@ -203,7 +203,11 @@ Shader "Lingmu/IslandTop"
                 // 12-08 (QN, GPT round 7 #3: "fine lime ticks cover the turf almost uniformly and compete with the wind streak and
                 // small animals; fade them before they fall below a pixel"): 70% strength, gone between 8 and 24 m 建议
                 half nearW = 1.0h - smoothstep(8.0h, 24.0h, half(distance(GetCameraPositionWS(), i.positionWS)));
-                grassCol *= 1.0h + (stroke - 0.5h) * _DetailStrength * 0.7h * nearW;
+                // 12-08 (QP, GPT round 8 #3: "fine bright strokes cover the gaps between tufts, so even empty ground competes
+                // with the creatures; mask them into broad patches with clean base green between"): the strokes live in ~3 m
+                // patches (about half the lawn) and fade to the plain base green between them 建议
+                half strokePatch = smoothstep(0.42h, 0.62h, VNoise(half2(wxz * 0.33h + 13.1h)));
+                grassCol *= 1.0h + (stroke - 0.5h) * _DetailStrength * 0.7h * nearW * strokePatch;
 
                 // Height-eroded transitions: path -> grass, slotG (farm soil / town plaza) -> grass+path, sand -> shoreline
                 half pathW = lerp(HeightMask(splat.r, grassH, pathTex.a, _BlendDepth), splat.r, 0.54h * _GroundZones);
@@ -215,6 +219,7 @@ Shader "Lingmu/IslandTop"
                 half slotGW = HeightMask(splat.g, curH, slotGTex.a, _BlendDepth * 0.85h);
                 half fountainCourse = _GroundZones * smoothstep(0.50h, 0.90h, min(splat.g, splat.a));
                 half3 paving = lerp(slotGTex.rgb, baseMap.rgb, fountainCourse);
+                half furrowTilt = 0.0h;
                 // 12-08 (QO, Antigravity round 7 #5: "the field is one flat grey-brown noise sheet with no turned furrows"): on
                 // the home farm the soil is raked: three furrows a metre running east-west like the tilled mounds' rows, wavering
                 // a little, broad light crests and narrower darker troughs, gone by 45 m where they would shimmer 建议
@@ -223,7 +228,11 @@ Shader "Lingmu/IslandTop"
                     float row = i.positionWS.z * 3.0 + 0.07 * sin(i.positionWS.x * 2.3) + 0.04 * sin(i.positionWS.x * 5.1 + 1.7);
                     half crest = pow(0.5h + 0.5h * half(cos(row * 6.2831853)), 0.55h);
                     half rake = _FieldFurrows * (1.0h - smoothstep(25.0h, 45.0h, half(distance(GetCameraPositionWS(), i.positionWS))));
-                    paving *= lerp(1.0h, 0.84h + 0.24h * crest, rake);
+                    // QP (both round-8 reviews: "the furrows barely read; the pebble flecks are stronger"): deeper troughs, and
+                    // the soil's own flecks calmed toward their local mean on the farm 建议
+                    paving = lerp(paving, SAMPLE_TEXTURE2D_LOD(_SlotGMap, sampler_GrassMap, wxz * _TileScales.w, 4).rgb, 0.45h * rake);
+                    paving *= lerp(1.0h, 0.72h + 0.38h * crest, rake);
+                    furrowTilt = -half(sin(row * 6.2831853)) * 0.55h * rake;
                 }
                 albedo = lerp(albedo, paving, slotGW);
                 curH = lerp(curH, slotGTex.a, slotGW);
@@ -238,6 +247,7 @@ Shader "Lingmu/IslandTop"
 
                 // Blend normals and transform to world space
                 slotGN.xy *= 1.0h - 0.78h * fountainCourse;
+                slotGN.y += furrowTilt;   // QP: the furrows catch the light on one flank (tangent-space v runs along world z)
                 half3 nTS = normalize(lerp(grassN * (1.0h - pathW * 0.5h), slotGN, slotGW));
                 nTS = lerp(nTS, half3(0.0h, 0.0h, 1.0h), saturate(sandW + waterW));
                 half3 nWS = normalize(i.normalWS + i.tangentWS * nTS.x + i.bitangentWS * nTS.y);

@@ -1,6 +1,6 @@
 # Small OpenAI helper for art work (review pictures, make / enhance images). The key is read from the environment
 # variable OPENAI_API_KEY (or, on Windows, the user's saved environment in the registry) and never printed or stored.
-#   python tools/ai/gpt.py review <prompt.txt> <out.md> <image> [image…]        ask gpt-6.2-astra about pictures
+#   python tools/ai/gpt.py review <prompt.txt> <out.md> <image> [image…]        ask gpt-6.3-astra about pictures
 #   python tools/ai/gpt.py edit <prompt.txt> <out.png> <image> [mask.png] [transparent]   repaint / enhance one picture
 #   python tools/ai/gpt.py make <prompt.txt> <out.png> [WxH] [transparent]      a new picture (optionally with a see-through background)
 #   python tools/ai/gpt.py code <brief.txt> <edits.json> <file> [file…]         GPT writes a code package as exact find/replace edits
@@ -10,7 +10,7 @@
 # usage page; a normal key cannot read billing).
 import sys, os, json, base64, mimetypes, urllib.request, uuid
 
-CHAT_MODEL = 'gpt-6.2-astra'
+CHAT_MODEL = 'gpt-6.3-astra'
 IMAGE_MODEL = 'gpt-image-2.6-sunburst'
 
 def key():
@@ -79,6 +79,12 @@ def review(prompt, images, timeout=240):
                 s = line[5:].strip()
                 if not s or s == '[DONE]': continue
                 ev = json.loads(s)
+                if ev.get('type') in ('response.failed', 'response.incomplete', 'error'):
+                    # 12-12: a failed/cut-off run used to come back as an empty reply with no hint why
+                    r = ev.get('response', {}) or {}
+                    usage = r.get('usage', {}) or usage
+                    print('[gpt] stream ended with', ev.get('type'), json.dumps(r.get('error') or r.get('incomplete_details')
+                          or ev.get('error') or ev.get('message') or '')[:400], file=sys.stderr)
                 if ev.get('type') == 'response.output_text.delta': out.append(ev.get('delta', ''))
                 elif ev.get('type') == 'response.completed':
                     usage = ev.get('response', {}).get('usage', {})

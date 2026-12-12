@@ -44,31 +44,51 @@ namespace Lingmu.World
             new Vector2(.96f,-.18f), new Vector2(.72f,.57f), new Vector2(.18f,.96f),
             new Vector2(-.52f,.75f), new Vector2(-1f,.17f) };
 
+        // 12-08 (QP, Antigravity round 8 #1: "hard flat facets on the cliff rock, a low-poly look"): the two shelves were 7-sided
+        // prisms in three courses, so each side was one big flat plane. The outline's corners are cut once (Chaikin, 14 points)
+        // and a shoulder course rounds the top edge into the sides; the shared vertices then shade as one rounded mass 建议
+        static Vector2[] roundShelf;
+        static Vector2[] RoundShelf()
+        {
+            if (roundShelf != null) return roundShelf;
+            var pts = new Vector2[Shelf.Length * 2];
+            for (int i = 0; i < Shelf.Length; i++)
+            {
+                Vector2 a = Shelf[i], b = Shelf[(i + 1) % Shelf.Length];
+                pts[2 * i] = Vector2.Lerp(a, b, .25f); pts[2 * i + 1] = Vector2.Lerp(a, b, .75f);
+            }
+            return roundShelf = pts;
+        }
+
         internal static void CliffOutcrop(List<Vector3> v, List<Vector2> uv, List<int> tri,
             Vector2 rim, Vector2 outward, float span, float reach, float depth, float skew)
         {
             var along = new Vector2(outward.y, -outward.x);
-            int first = v.Count, n = Shelf.Length;
-            for (int band = 0; band < 3; ++band)
+            var shelf = RoundShelf();
+            int first = v.Count, n = shelf.Length;
+            const int bands = 4;   // top, shoulder, belly, foot
+            for (int band = 0; band < bands; ++band)
                 for (int i = 0; i < n; ++i)
                 {
-                    var s = Shelf[i];
-                    float width = band == 0 ? .82f : band == 1 ? 1 : .68f;
-                    float nose = s.y * reach * width - (band == 2 ? reach * .47f : 0);
-                    var q = rim + along * (s.x * span * width + skew * (s.y + band * .14f)) + outward * nose;
+                    var s = shelf[i];
+                    float width = band == 0 ? .80f : band == 1 ? .95f : band == 2 ? 1 : .68f;
+                    float course = band == 0 ? 0 : band == 1 ? .5f : band == 2 ? 1 : 2;   // the old course index, for the skew
+                    float nose = s.y * reach * width - (band == 3 ? reach * .47f : 0);
+                    var q = rim + along * (s.x * span * width + skew * (s.y + course * .14f)) + outward * nose;
                     // 12-07 (GPT + Antigravity review: "two flat ochre wedges cut up through the green lip"): the shelf's top
                     // stays at or just under the turf (it rose ~.2 m above it at the high corner), so the lip overlaps it. 建议
                     float top = -.11f + (.05f * s.x - .06f * s.y) * span;
-                    float y = top - (band == 0 ? 0 : band == 1 ? .32f + s.y * .10f : 1.08f - .19f * s.x) * depth;
+                    float y = top - (band == 0 ? 0 : band == 1 ? .11f + s.y * .03f : band == 2 ? .32f + s.y * .10f : 1.08f - .19f * s.x) * depth;
                     v.Add(new Vector3(q.x, y, -q.y));
                     uv.Add(new Vector2(.41f + s.x * .34f + s.y * .17f, .75f - y + s.y * .16f));
                 }
+            int foot = first + (bands - 1) * n;
             for (int i = 1; i < n - 1; ++i)
             {
                 tri.AddRange(new[] { first, first + i, first + i + 1,
-                    first + 2*n, first + 2*n + i + 1, first + 2*n + i });
+                    foot, foot + i + 1, foot + i });
             }
-            for (int band = 0; band < 2; ++band)
+            for (int band = 0; band < bands - 1; ++band)
                 for (int i = 0; i < n; ++i)
                 {
                     int a = first + band * n + i, b = first + band * n + (i + 1) % n;

@@ -417,9 +417,14 @@ namespace Lingmu.Game
             // shadows hid behind their objects and the scene read flat. From ESE (-62) shadows run visibly left across the
             // turf; house fronts keep most light (half-Lambert). Dawn now swings through the east, as a sunrise should. 建议
             (0x3987ce, 0xc7e2ea, 0xb5cee2, 0x99acaa, 0x656e54, 0xffefd2, 1.65f, 49, -62, 0),
-            (0x596fa7, 0xedb58e, 0x96a4cc, 0x7b8eae, 0x53586e, 0xffb476, 1.25f, 18, 104, .36f),
+            // 12-08 (QP, Antigravity round 8 #4: "at 18:40 the grass, trees and airship are almost the colours of noon"): the
+            // dusk fills were the same cool blue as the night's, so everything in shade read cold; now a warm mauve sky fill,
+            // a rosy side fill and a warm brown bounce, and the low sun a little higher so more of the ground catches it 建议
+            (0x596fa7, 0xedb58e, 0xa4a2c4, 0x948aa2, 0x655a5e, 0xffb476, 1.25f, 21, 104, .36f),
             // 12-06 (质感大修 2, 星布谷地: 夜晚不压暗): night lifted about a third, kept blue so lamps and fires still glow warm
-            (0x283a66, 0x566c94, 0x6378a4, 0x4b5f84, 0x34405e, 0xb6cbf6,  .30f, 37, 136, 1)
+            // 12-08 (QP, Antigravity round 8 #4: "at 22:00 the moss stones turn a harsh saturated cobalt"): the night fills keep
+            // their value but lose about a quarter of their blue saturation (grey indigo) 建议
+            (0x283a66, 0x566c94, 0x737ea4, 0x596584, 0x3e455e, 0xb6cbf6,  .30f, 37, 136, 1)
         };
         static Color Rgb(int rgb) => new Color32((byte)(rgb >> 16), (byte)(rgb >> 8), (byte)rgb, 255);
 

@@ -11,6 +11,8 @@ Shader "Lingmu/FountainWater"
         // 12-06: 1 = fade in and out along v (jets, arcs); 0 = no end fade (GaleArena's wind ribbon tiles v round its ring,
         // and with the fade only the first quarter of the ring ever showed, a lone white sweep on one side)
         _EndFade ("Fade the ends along v", Float) = 1
+        // 12-08 (QP): 1 = a few tapered brush strokes along v with one or two soft bands across (GaleArena's wind ribbon)
+        _Strokes ("Brush strokes along v", Float) = 0
     }
     SubShader
     {
@@ -32,7 +34,7 @@ Shader "Lingmu/FountainWater"
 
             CBUFFER_START(UnityPerMaterial)
                 half4 _ShallowColor, _HighlightColor;
-                float _ScrollSpeed, _Wobble, _EndFade;
+                float _ScrollSpeed, _Wobble, _EndFade, _Strokes;
             CBUFFER_END
 
             // 12-08 (QO): uv1.x hides the surface (the battle's wind ribbon behind edge stones); meshes without uv1 read 0, all shown
@@ -67,8 +69,11 @@ Shader "Lingmu/FountainWater"
             {
                 float t = _Time.y * _ScrollSpeed;
                 float u = i.uv.x, v = i.uv.y;
-                float s1 = Noise(float2(u * 10.0, v * 5.0 - t * 1.4));
-                float s2 = Noise(float2(u * 20.0 + 3.1, v * 9.0 - t * 2.2));
+                // 12-08 (QP, GPT round 8 #7: "the parallel white arcs read as track lanes rather than wind; one tapered
+                // brushstroke per span"): with _Strokes the streaks run one or two bands across instead of ten 建议
+                float lanes = lerp(1.0, 0.2, saturate(_Strokes));
+                float s1 = Noise(float2(u * 10.0 * lanes, v * 5.0 - t * 1.4));
+                float s2 = Noise(float2(u * 20.0 * lanes + 3.1, v * 9.0 - t * 2.2));
                 float streak = smoothstep(0.35, 0.75, s1 * 0.65 + s2 * 0.45);
                 half3 n = normalize(i.normalWS);
                 half3 viewDir = normalize(GetWorldSpaceViewDir(i.positionWS));
@@ -78,8 +83,11 @@ Shader "Lingmu/FountainWater"
                 half fres = pow(1.0 - saturate(abs(dot(n, viewDir))), 1.8);
                 half3 col = lerp(_ShallowColor.rgb, _HighlightColor.rgb, saturate(streak * 0.8 + fres * 0.5 + spec));
                 float endFade = lerp(1.0, smoothstep(0.0, 0.12, v) * smoothstep(1.0, 0.82, v), _EndFade);
-                float sideFade = sin(saturate(u) * 3.14159265);
-                half a = saturate(_ShallowColor.a * 0.70 + streak * 0.25 + fres * 0.22 + spec * 0.25) * endFade * (0.45 + 0.55 * sideFade) * (1.0 - saturate(i.uv.z));
+                // QP: each stroke swells and tapers along the ring (a slow drift) and narrows across to a point at its ends
+                float brush = lerp(1.0, smoothstep(0.25, 0.62, Noise(float2(7.3, v * 2.2 - t * 0.04))), saturate(_Strokes));
+                float halfW = 0.5 * max(brush, 0.001);
+                float sideFade = sin(saturate((u - 0.5) / (2.0 * halfW) + 0.5) * 3.14159265) * smoothstep(0.0, 0.3, brush);
+                half a = saturate(_ShallowColor.a * 0.70 + streak * 0.25 + fres * 0.22 + spec * 0.25) * endFade * (0.45 + 0.55 * sideFade) * lerp(1.0, sideFade, saturate(_Strokes)) * (1.0 - saturate(i.uv.z));
                 return half4(MixFog(col, i.fog), a);
             }
             ENDHLSL

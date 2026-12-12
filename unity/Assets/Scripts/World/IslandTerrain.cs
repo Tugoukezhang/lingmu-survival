@@ -1233,17 +1233,35 @@ x * .21f + 31.7f, y * .21f + 8.3f));
                 }
             }
 
+            // 12-08 (QP, Antigravity round 8 #7: "a straight-edged plain brown box beside the campfire"): the billets lay
+            // touching, flat-shaded 7-sided, so at play distance they merged into one block. Now round (smooth sides),
+            // a hand apart, fanned a little, each cut end with a darker growth ring 建议
+            void Tube(Vector3[] a, Vector3[] b, int pigment)
+            {
+                int first = vertices.Count; var uv = new Vector2((pigment + .5f) / colours.Length, .5f);
+                foreach (var p in a) { vertices.Add(p); uvs.Add(uv); }
+                foreach (var p in b) { vertices.Add(p); uvs.Add(uv); }
+                int n = a.Length;
+                for (int i = 0; i < n; ++i)
+                {
+                    int j = (i + 1) % n;
+                    Tri(triangles, first + i, first + j, first + n + j); Tri(triangles, first + i, first + n + j, first + n + i);
+                }
+            }
             var fire = GroundPoint(new Vector2(layout.Campfire.x - .26f, layout.Campfire.y + .24f));
-            var grain = new Vector3(.27f, 0, -.96f).normalized;
-            var side = Vector3.Cross(Vector3.up, grain);
+            var pileGrain = new Vector3(.27f, 0, -.96f).normalized;
+            var pileSide = Vector3.Cross(Vector3.up, pileGrain);
             for (int i = 0; i < 4; ++i) // three billets on the soil, one left on the second row
             {
                 float r = i == 1 ? .093f : .103f;
-                var middle = fire + side * (i == 3 ? -.10f : (i - 1) * .19f)
+                var grain = Quaternion.Euler(0, (i - 1.2f) * 7f, 0) * pileGrain;
+                var side = Vector3.Cross(Vector3.up, grain);
+                var middle = fire + pileSide * (i == 3 ? -.12f : (i - 1) * .235f)
                     + Vector3.up * (i == 3 ? .256f : r * .9f);
-                var back = Ring(middle - grain * (.28f + .018f * i), side * r, Vector3.up * r, 7);
-                var cut = Ring(middle + grain * (.30f - .023f * i), side * r, Vector3.up * r, 7);
-                Join(back, cut, i % 2); Face(2, cut);
+                var back = Ring(middle - grain * (.28f + .018f * i), side * r, Vector3.up * r, 10);
+                var cut = Ring(middle + grain * (.30f - .023f * i), side * r, Vector3.up * r, 10);
+                Tube(back, cut, i % 2); Face(2, cut);
+                Face(6, Ring(middle + grain * (.304f - .023f * i), side * (r * .52f), Vector3.up * (r * .52f), 10));
                 System.Array.Reverse(back); Face(2, back);
             }
 

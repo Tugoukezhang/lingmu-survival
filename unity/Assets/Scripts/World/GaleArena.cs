@@ -489,6 +489,7 @@ namespace Lingmu.World
                 ribbonMat.SetColor("_ShallowColor", new Color(0.98f, 0.96f, 0.90f, 0.21f));
                 ribbonMat.SetColor("_HighlightColor", new Color(1.0f, 0.97f, 0.89f, 0.44f));
                 ribbonMat.SetFloat("_ScrollSpeed", 0.9f);
+                ribbonMat.SetFloat("_Strokes", 1);   // 12-08 (QP): tapered brush strokes, not parallel lanes
                 ribbonMat.SetFloat("_EndFade", 0);   // 12-06: the whole ring, not one quarter of it (GPT review: "a white sweep along the empty edge")
                 arenaOwned.Add(ribbonMat);
                 ribbonRenderer.sharedMaterial = ribbonMat;

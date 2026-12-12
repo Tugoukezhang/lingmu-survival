@@ -609,7 +609,9 @@ namespace Lingmu.Game
                 if (landingPath.Contains((x, y)) || !walk.IsFree(x, y) || Island.water[y][x] || (Mathf.Abs(p.x - c.x) < .75f && Mathf.Abs(p.z - c.z) < .67f)) continue;
                 var r = Camp.PlaceCampfire(S, x, y);
                 if (!r.ok) { g.Say("这里放不下营火"); return; }
-                AddFireView(r.fire); g.Save(); g.Say("营火生好啦！能烧 2 小时，靠近按「互动」添柴"); return;
+                // 12-08 (QP, GPT round 8 #8: the toast said "go close and press Interact" while the fire's panel, often opened
+                // right away, already offers 添一根柴): it names the fire's need, not a control 建议
+                AddFireView(r.fire); g.Save(); g.Say("营火生好啦！能烧 2 小时，柴快烧完时记得添"); return;
             }
             g.Say("附近没有空地放营火");
         }
