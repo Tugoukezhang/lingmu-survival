@@ -50,7 +50,8 @@ namespace Lingmu.World
             return false;
         }
 
-        void LateUpdate()
+        // 12-13 (QU, review round 10): Settle the visible feet after movement and before ContactShadow and coroutine captures.
+        void Update()
         {
             if (!root) return;
             var t = transform;

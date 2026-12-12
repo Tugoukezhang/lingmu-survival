@@ -267,7 +267,9 @@ namespace Lingmu.World
         // 12-12 (QS, review round 10): Sample the real water kernel once. A deep centre keeps even the widest ring inside the sandy lip. 建议
         void FindSites()
         {
+            // 12-13 (QU, review round 10): Prefer quiet edges of actual paths. Cache the segments only while choosing firefly sites.
             if (!walk) return;
+            var paths = land.Layout?.PathSegments();
             if (props)
                 foreach (var t in props.GetComponentsInChildren<Transform>())
                     if (Foliage.KindOf(t.name) is "bush" or "shrub")
@@ -281,10 +283,16 @@ namespace Lingmu.World
                     p.y = IslandTerrain.PondY + .02f;
                     ponds.Add(p);
                 }
-                // 12-12 (QS, review round 10): Break the tile grid, with more glows on the wet bank than on open turf. 建议
-                else if (walk.IsFree(x, z) && d < .25f &&
-                    (d > .02f || IslandTerrain.Hash(x, z, land.seed) < .11f && land.GroundAt(p) == "grass"))
+                // 12-13 (QU, review round 10): Reduce empty grass from 11% to 2%, favouring verges and existing banks. 建议
+                else if (walk.IsFree(x, z) && d < .25f)
                 {
+                    float pick = IslandTerrain.Hash(x, z, land.seed);
+                    if (d <= .02f)
+                    {
+                        bool lawn = pick < .02f && land.GroundAt(p) == "grass";
+                        if (!lawn && (pick >= .24f || paths == null ||
+                            IslandShape.PathClearance(new Vector2(p.x, -p.z), paths) > .45f)) continue;
+                    }
                     p.x += .62f * (Salt(x + z * land.Cols) - .5f);
                     p.z += .62f * (Salt(z + x * land.Rows) - .5f);
                     banks.Add(p);
@@ -367,11 +375,35 @@ namespace Lingmu.World
             }
         }
 
-        // 12-12 (QS, review round 10): Add low dusk sites near the focus. At night the existing drifting tree swarm contributes its actual world poses to the same stream. 建议
+        // 12-13 (QU, review round 10): Spend the existing quota around live fires and glass first. Keep each orbit anchored when the player moves. 建议
         void Fireflies()
         {
-            int shown = 0;
-            for (int i = 0; i < banks.Count && shown < 16; ++i)
+            int shown = 0, limit = DeviceTier.ReduceParticles ? 8 : 16;
+            void Cluster(Vector3 centre, int count)
+            {
+                centre.y = focus.y;
+                float weight = Mathf.InverseLerp(64, 25, (centre - focus).sqrMagnitude);
+                if (weight <= 0) return;
+                int seedAt = Mathf.RoundToInt(centre.x * 31 - centre.z * 73);
+                for (int i = 0; i < count && shown < limit; i++)
+                {
+                    float r = Salt(seedAt + i), angle = Tau * (i / (float)count + .18f * r);
+                    var p = centre + new Vector3(Mathf.Cos(angle), 0, Mathf.Sin(angle)) * (.95f + .68f * r);
+                    if (land.GroundAt(p) == null || (p - focus).sqrMagnitude < .36f) continue;
+                    p.y = land.FootHeightAt(p.x, -p.z) + .37f + .66f * r;
+                    Blink(p, r, weight);
+                    shown++;
+                }
+            }
+            foreach (var f in fires)
+                if (f.fire && f.fire.isActiveAndEnabled && (f.source ? f.source.enabled : f.fire.addLight))
+                    Cluster(f.fire.transform.position, 4);
+            for (int i = 0; i < lights.Lamps.Count && shown < limit; ++i)
+            {
+                var lamp = lights.Lamps[i];
+                if (lamp.owner && lamp.owner.gameObject.activeInHierarchy) Cluster(lamp.glass, 2);
+            }
+            for (int i = 0; i < banks.Count && shown < limit; ++i)
             {
                 var p = banks[i];
                 float sq = (p - focus).sqrMagnitude;
@@ -382,7 +414,8 @@ namespace Lingmu.World
                 ++shown;
             }
             if (!night || !swarm) return;
-            int n = swarm.GetParticles(insects);
+            // 12-13 (QU, review round 10): Leave fewer wandering cores in the unlit distance. 建议
+            int n = Mathf.Min(swarm.GetParticles(insects), limit / 2);
             for (int i = 0; i < n; ++i)
             {
                 var bug = insects[i];
@@ -401,12 +434,12 @@ namespace Lingmu.World
             p.z += .24f * Mathf.Cos(time * .53f + phase);
             p.y += .12f * Mathf.Sin(time * 1.3f + phase);
             float pulse = .5f + .5f * Mathf.Sin(time * (1.65f + 1.4f * r) + phase);
-            // 12-12 (QT, precision round): Let the soft skirt breathe a little behind a small honey-green core. Both use matte alpha. 建议
-            float a = (.38f + .56f * pulse) * strength * (dusk ? .77f : 1);
-            float size = .087f + .027f * pulse;
+            // 12-13 (QU, review round 10): Enlarge and lighten the phone-sized core. Keep the same halo size and alpha multiplier. 建议
+            float a = (.46f + .54f * pulse) * strength * (dusk ? .77f : 1);
+            float size = .108f + .032f * pulse;
             float halo = .24f + .085f * (.5f + .5f * Mathf.Sin(time * (1.65f + 1.4f * r) + phase - .28f));
             pool.Card(Cell.Firefly, p, halo, halo, new Color(.64f, .83f, .18f, a * .23f));
-            pool.Card(Cell.Firefly, p, size, size, new Color(.96f, .94f, .36f, a));
+            pool.Card(Cell.Firefly, p, size, size, new Color(1, .98f, .48f, a));
         }
 
         // 12-12 (QT, precision round): Ribbons replace the old Smoke cards. The fire switch drives the plume, embers and shared light together.

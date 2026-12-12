@@ -106,9 +106,10 @@ namespace Lingmu.World
             if (shape == Brush.Solid) { l = r = (x + .5f) / 8; bottom = top = (y + .5f) / 4; }
             Color32 from = linear ? left.linear : left;
             Color32 to = left == right ? from : (Color32)(linear ? right.linear : right);
-            // 12-12 (QT, precision round): Preserve the heart's soft painted alpha. Only legacy petals need rose correction. 建议
+            // 12-13 (QU, review round 10): Reuse the dust bit in the impact atlas only for flying gusts. Pull and rail UVs stay fixed. 建议
             var masks = new Color32((byte)(air ? 255 : 0), (byte)(shape is Brush.Petal or Brush.DryRing ? 255 : 0),
-                (byte)(shape == Brush.Puff ? 255 : 0), (byte)(shape == Brush.SunPool ? 255 : 0));
+                (byte)(shape == Brush.Puff || (air && shape == Brush.Gust) ? 255 : 0),
+                (byte)(shape == Brush.SunPool ? 255 : shape == Brush.FogBank ? 128 : 0));
             verts[count++] = new Vertex { point = a - origin, color = from, uv = new Vector2(l, bottom), masks = masks };
             verts[count++] = new Vertex { point = b - origin, color = from, uv = new Vector2(l, top), masks = masks };
             verts[count++] = new Vertex { point = c - origin, color = to, uv = new Vector2(r, top), masks = masks };

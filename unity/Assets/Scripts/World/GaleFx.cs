@@ -16,8 +16,8 @@ namespace Lingmu.World
         static readonly Vector3 Up = Vector3.up;
         static readonly Color Milk = new Color(1, .975f, .88f);
         static readonly Color Honey = new Color(1, .82f, .53f);
-        // 12-12 (QT, precision round): Keep both ends of the lighthouse wash in world space after rotating the island.
-        Vector3 lamp, landing, lampSide;
+        // 12-13 (QU, review round 10): Only the lens is fixed. The visible beam ends on the live guardian pose.
+        Vector3 lamp;
         static readonly Color Mist = new Color(.69f, .61f, .85f);
         readonly GaleBrush paint;
         // 12-12 (QS, review round 10): Bind the prewarmed arena renderers once and release their materials with the existing mesh list.
@@ -104,14 +104,9 @@ namespace Lingmu.World
                 baseEye = lastEye = eye.position;
             }
 
-            // 12-12 (QT, precision round): Project the exact lamp sector once for the wreaths, floating dust and oval on the turf.
+            // 12-13 (QU, review round 10): Keep the rule sector for the faint charging guide and wreath response only.
             var dir = arena.Dir(Gale.BeamDir);
-            if (leadFoe.boss)
-            {
-                lamp = arena.W(Gale.BeamApex, arena.LampHeight);
-                landing = Ground(lamp + dir * Gale.BeamLength);
-                lampSide = Vector3.Cross(Up, dir);
-            }
+            if (leadFoe.boss) lamp = arena.W(Gale.BeamApex, arena.LampHeight);
             Material veil = null;
             foreach (Transform child in root)
             {
@@ -127,10 +122,10 @@ namespace Lingmu.World
                     veil.SetVector("_Beam", new Vector4(dir.x, dir.z, Gale.BeamLength, Mathf.Tan(Gale.BeamAngle * .5f * Mathf.Deg2Rad)));
                     owned.Add(veil);
                 }
-                // 12-12 (QS, review round 10): Tag the central quad for the spiral, leaving the four drift lobes as a lighter perimeter. 建议
+                // 12-13 (QU, review round 10): Keep the central fog bank denser than its drifting perimeter.
                 var mesh = child.GetComponent<MeshFilter>().sharedMesh;
                 var core = new Color32[mesh.vertexCount];
-                // 12-12 (QS, review round 10): Let the rear spiral peek past the guardian's wing, within its original collision disc. 建议
+                // 12-13 (QU, review round 10): Keep the rear bank visible beyond the wing, inside its existing disc.
                 var delta = child.position - leadFoe.holder.position;
                 bool rear = cam && Vector3.Dot(delta, cam.transform.forward) > 0 && Vector3.Dot(delta, cam.transform.right) > 0;
                 byte wing = (byte)(rear ? 255 : 0);
@@ -162,8 +157,8 @@ namespace Lingmu.World
             for (int i = 0; i < live; i++)
             {
                 ref var f = ref pool[i];
+                // 12-13 (QU, review round 10): DrawImpact handles the two peak frames. Keep the same slot until its warm fade ends.
                 if (Age(f) >= f.life) continue;
-                if ((f.brush is Brush.Pearl or Brush.Violet) && Time.frameCount - f.frame >= 2) continue;
                 if (i != keep) pool[keep] = f;
                 keep++;
             }
@@ -310,40 +305,63 @@ namespace Lingmu.World
             paint.Stamp(b, at, right * x + vertical * y, vertical * x - right * y, Alpha(tint, height / .09f), air: true);
         }
 
-        // 12-12 (QT, precision round): Six slow dust motes sit inside the cone. A single soft footprint follows its centre ray. 建议
-        void Lamplight()
+        // 12-13 (QU, review round 10): Project the chest ornament onto the near coat along the same sightline, including during entry. 建议
+        void Lamplight(Pet pet, Camera cam)
         {
-            var along = Vector3.Cross(lampSide, Up);
-            paint.Stamp(Brush.SunPool, landing, lampSide * 3.52f, along * 2.38f, new Color(1, .96f, .82f, .28f));
-            for (int i = 0; i < 6; i++)
+            float h = pet.DisplayHeight;
+            var aim = pendant ? pendant.position : chest ? chest.position : pet.jelly.TransformPoint(Up * (.48f * h));
+            var landing = aim + (cam.transform.position - aim).normalized * (h * (pendant ? .12f : .32f));
+            Vector2 ray = cam.WorldToScreenPoint(landing) - cam.WorldToScreenPoint(lamp);
+            if (ray.sqrMagnitude < 1) return;
+            var along = (right * ray.x + up * ray.y).normalized;
+            var side = Vector3.Cross(front, along);
+            // 12-13 (QU, review round 10): Taper the last section into an elongated impression sharing the beam's projected axis. 建议
+            var start = side * .11f;
+            var end = side * (.16f * h);
+            var lip = Vector3.Lerp(lamp, landing, .91f);
+            var glow = new Color(1, .93f, .68f, .63f);
+            paint.Strip(Brush.Ribbon, lamp - start, lamp + start, lip + end, lip - end, Alpha(Milk, .86f), glow, 0, .91f, true);
+            paint.Strip(Brush.Ribbon, lip - end, lip + end, landing + end, landing - end, glow, Alpha(glow, 0), .91f, 1, true);
+            paint.Stamp(Brush.SunPool, landing, along * (.49f * h), side * (.19f * h), Alpha(Milk, .82f), true);
+            // 12-13 (QU, review round 10): Keep the motes inside the moving cone, halving their count on low phones. 建议
+            int motes = DeviceTier.ReduceParticles ? 3 : 6;
+            for (int i = 0; i < motes; i++)
             {
                 float t = Mathf.Repeat(.105f * clock + i * .618f, 1);
                 float u = .17f + .74f * t;
                 float sway = Mathf.Sin(1.4f * clock + i * 2.4f);
-                var at = Vector3.Lerp(lamp, landing, u) + lampSide * (u * sway * .84f);
+                var at = Vector3.Lerp(lamp, landing, u) + end * (u * sway * .58f);
                 float fade = Mathf.Sin(t * Mathf.PI);
                 Card(Brush.Dot, at, .064f + .042f * fade, Alpha(Milk, fade * .85f));
             }
         }
 
-        // 12-12 (QT, precision round): Curve one watercolour bank around the lower coat. Use the replay count, never the precalculated outcome. 建议
+        // 12-13 (QU, review round 10): Offset the banks in depth, phase and height. Even the last shield has a translucent front and back. 建议
         void Shield(Pet pet, int layers)
         {
             if (layers <= 0) return;
-            float h = pet.DisplayHeight;
-            float width = (GaleArena.GuardianSpan + .18f * layers) * .55f;
-            var vertical = up * (h * (.062f + .089f * layers));
-            var mid = pet.jelly.position + Up * (h * .205f) + right * (.07f * Mathf.Sin(clock * 1.3f));
-            var tint = new Color(.91f, .86f, 1, .14f * layers);
-            var prev = Vector3.zero;
-            for (int i = 0; i <= 8; i++)
+            float h = pet.DisplayHeight, density = Mathf.Clamp01(layers / 3f);
+            int banks = DeviceTier.ReduceParticles || layers < 3 ? 2 : 3;
+            accents += banks;
+            for (int layer = 0; layer < banks; layer++)
             {
-                float u = i / 8f, x = 2 * u - 1;
-                var point = mid + right * (x * width) + front * (1.48f - 2.26f * x * x)
-                    + up * (.055f * Mathf.Sin(clock * 1.65f + 4 * x));
-                if (i > 0) paint.Strip(Brush.FogBank, prev - vertical, prev + vertical, point + vertical, point - vertical,
-                    tint, tint, u - .125f, u, true);
-                prev = point;
+                float phase = clock * (.64f + .16f * layer) + layer * 2.4f;
+                float width = GaleArena.GuardianSpan * (.44f + .13f * density - .04f * layer);
+                var vertical = up * (h * (.12f + .095f * density));
+                var mid = pet.jelly.position + Up * (h * (.22f - .037f * layer))
+                    + right * (.35f * Mathf.Sin(phase)) + front * (.95f + .42f * layer);
+                var tint = Color.Lerp(Mist, Color.white, .32f + .28f * layer);
+                tint.a = (.12f + .33f * density) * (1 - .11f * layer);
+                var prev = Vector3.zero;
+                for (int i = 0; i <= 6; i++)
+                {
+                    float u = i / 6f, x = 2 * u - 1;
+                    var point = mid + right * (x * width) - front * (1.65f * x * x)
+                        + up * (.068f * Mathf.Sin(phase + 4 * x));
+                    if (i > 0) paint.Strip(Brush.FogBank, prev - vertical, prev + vertical, point + vertical, point - vertical,
+                        tint, tint, u - 1f / 6, u, true);
+                    prev = point;
+                }
             }
         }
 
@@ -356,8 +374,6 @@ namespace Lingmu.World
             var shooter = shooterRing && shooterRing.gameObject.activeSelf ? shooterRing.parent : null;
             // 12-12 (QT, precision round): Include the independent ambient marks in the budget on each redraw.
             accents = 0;
-            // 12-12 (QT, precision round): Keep the light stationary when the wind turns after a break.
-            if (lampSide != Vector3.zero) Lamplight();
             Wind(pets);
             foreach (var p in pets)
             {
@@ -373,8 +389,12 @@ namespace Lingmu.World
                     paint.Stamp(Brush.Ring, Ground(feet), Vector3.right * 1.91f, Vector3.forward * 1.91f, new Color(1, .87f, .58f, .88f));
                 // 12-12 (QT, precision round): Draw from the resolved pose even while the holder advances through a pass. 建议
                 if (p.pull > 0) Gather(p);
-                // 12-12 (QT, precision round): Follow the guardian through entry, recoil and the final clearing.
-                if (p.boss) Shield(p, fogCount);
+                // 12-13 (QU, review round 10): Place both effects after pose resolution, including a coroutine repaint before LateUpdate.
+                if (p.boss)
+                {
+                    Shield(p, fogCount);
+                    Lamplight(p, cam);
+                }
                 if (p.foe) Affection(p);
                 Ribbon(p);
                 if (p.snackUntil > 0) SnackArc(p);
@@ -424,21 +444,27 @@ namespace Lingmu.World
             int guideCount = windGaps.Count;
             foreach (var p in pets)
                 if (p.jelly && p.holder.gameObject.activeInHierarchy) windGaps.Add(p.jelly.position);
-            // 12-12 (QT, precision round): Modulate the same pooled strokes by turn strength, with no crosswind layer. 建议
+            // 12-13 (QU, review round 10): Pair strokes on a common moving chord. Odd counts add one short companion to the last group. 建议
             var dir = wind / speed; var cross = Vector3.Cross(Up, dir);
-            int count = 6 + Mathf.RoundToInt(4 * strength);
-            float alpha = Mathf.Lerp(.30f, .45f, strength) * Mathf.Clamp01(speed / Gale.WindMin);
+            int count = DeviceTier.ReduceParticles ? 6 : 6 + Mathf.RoundToInt(4 * strength);
+            float alpha = Mathf.Lerp(.52f, .72f, strength) * Mathf.Clamp01(speed / Gale.WindMin);
             accents += count;
-            for (int i = 0; i < count; i++)
+            for (int i = 0; i < count / 2; i++)
             {
-                float side = (Mathf.Repeat(.08f + i * .724f, 1) - .5f) * 8;
+                float side = (Mathf.Repeat(.12f + i * .618f, 1) - .5f) * 8;
                 float span = Mathf.Sqrt(Gale.Radius * Gale.Radius - side * side);
                 float u = Mathf.Repeat(windTravel / (2 * span) + .18f + i * .38197f, 1);
                 var at = centre + dir * ((2 * u - 1) * span) + cross * side + Up * (.26f + .08f * (i % 3));
                 float fade = Mathf.SmoothStep(0, 1, Mathf.Min(u, 1 - u) * 6);
-                float length = 2 + .75f * strength + .36f * (i % 3);
-                WindStroke(at, dir, cross, length, .045f + .025f * strength, i % 2 == 0 ? .10f : -.10f,
-                    Alpha(Milk, alpha * fade), guideCount);
+                float length = 3.55f + 1.05f * strength + .22f * (i % 3);
+                float bow = (i % 2 == 0 ? 1 : -1) * (.32f + .09f * strength);
+                int group = i == count / 2 - 1 ? count - i * 2 : 2;
+                for (int j = 0; j < group; j++)
+                {
+                    var start = at + cross * (j * .22f) - dir * (j * .34f);
+                    WindStroke(start, dir, cross, length * (1 - .21f * j), .067f + .024f * strength - .009f * j,
+                        bow * (1 - .13f * j), Alpha(Milk, alpha * fade * (1 - .21f * j)), guideCount);
+                }
             }
             windGaps.RemoveRange(guideCount, windGaps.Count - guideCount);
         }
@@ -448,14 +474,15 @@ namespace Lingmu.World
         {
             Vector3 low = default, high = default;
             Color previous = default;
-            for (int i = 0; i <= 4; i++)
+            // 12-13 (QU, review round 10): Give longer arcs two extra joins and fade before the rim as well as around aim dots. 建议
+            const int segments = 6;
+            for (int i = 0; i <= segments; i++)
             {
-                float u = i * .25f, arc = 4 * u * (1 - u);
+                float u = i / (float)segments, arc = 4 * u * (1 - u);
                 var axis = at + along * ((u - .5f) * length);
                 var mid = axis + across * (arc * bow);
-                // 12-12 (QT, precision round): Feather around the head or aiming point without erasing a whole lane on a busy field. 建议
                 var edge = across * (halfWidth * (.22f + .78f * u));
-                float visibility = 1;
+                float visibility = Mathf.Clamp01((Gale.Radius * Gale.Radius - (mid - centre).sqrMagnitude) * .2f);
                 for (int j = 0; j < windGaps.Count; j++)
                 {
                     var d = windGaps[j] - mid;
@@ -466,7 +493,7 @@ namespace Lingmu.World
                 }
                 var tint = Alpha(ink, visibility);
                 if (i > 0 && (previous.a > 0 || tint.a > 0))
-                    paint.Strip(Brush.Haze, low, high, mid + edge, mid - edge, previous, tint, u - .25f, u);
+                    paint.Strip(Brush.Haze, low, high, mid + edge, mid - edge, previous, tint, u - 1f / segments, u);
                 low = mid - edge; high = mid + edge; previous = tint;
             }
         }
@@ -519,24 +546,35 @@ namespace Lingmu.World
                 }
             }
             if (tail.count < 2) return;
-            var color = Color.Lerp(Tint(p), Milk, .22f);
+            // 12-13 (QU, review round 10): Space UVs by travelled distance through bounces, regardless of sampling rate or hit-stop. 建议
+            float length = 0;
+            for (int i = 1; i < tail.count; i++)
+                length += Vector3.Distance(tail.points[(tail.first + i - 1) % n], tail.points[(tail.first + i) % n]);
+            if (length < .001f) return;
+            var color = Color.Lerp(Honey, Tint(p), .22f);
             var last = tail.points[tail.first];
             var edge = Vector3.zero;
             Color prev = Alpha(color, 0);
+            float u = 0;
             for (int i = 1; i < tail.count; i++)
             {
                 int j = (tail.first + i) % n;
                 var point = tail.points[j];
                 float f = 1 - (clock - tail.times[j]) / life;
-                var normal = Vector3.Cross(front, point - last).normalized;
+                // 12-13 (QU, review round 10): Round the join in the view plane and leave the last few bristles transparent. 建议
+                float v = Mathf.Min(1, u + Vector3.Distance(point, last) / length);
+                var tangent = point - last;
+                if (i + 1 < tail.count)
+                {
+                    var ahead = tail.points[(j + 1) % n] - point;
+                    if (Vector3.Dot(tangent, ahead) > 0) tangent += ahead;
+                }
+                var normal = Vector3.Cross(front, tangent).normalized;
                 if (Vector3.Dot(normal, edge) < 0) normal = -normal;
-                var next = normal * (p.height * .37f * Mathf.Sqrt(f));
-                Color ink = Alpha(color, f * .94f);
-                // 12-12 (QT, precision round): Carry one split brush tip through the recorded bends without repeating straight slashes. 建议
-                float step = .78f / (tail.count - 1);
-                impact.Strip(Brush.Gust, last - edge, last + edge, point + next, point - next, prev, ink,
-                    .10f + (i - 1) * step, .10f + i * step, true);
-                last = point; edge = next; prev = ink;
+                var next = normal * (p.height * .24f * Mathf.Sqrt(v * f));
+                Color ink = Alpha(color, .96f * f * Mathf.SmoothStep(0, 1, v * 3));
+                impact.Strip(Brush.Gust, last - edge, last + edge, point + next, point - next, prev, ink, u, v, true);
+                last = point; edge = next; prev = ink; u = v;
             }
         }
 

@@ -39,8 +39,7 @@ Shader "Lingmu/SightlineLeaves"
             half _Bush;
         CBUFFER_END
         float4 _LingmuWind;
-        // 12-12 (QT, precision round): Use the orbit eye to isolate the gameplay mask from other cameras.
-        float4 _LingmuOrbitEye;
+        // 12-13 (QU, review round 10): The camera now hides a blocking crown as one renderer, preserving the leaf paint.
 
         struct Attributes
         {
@@ -64,56 +63,11 @@ Shader "Lingmu/SightlineLeaves"
             // 12-12 (QS, review round 10): Pack instance tint with fog to avoid an extra interpolator. 建议
             float3 fogTint : TEXCOORD3;
             float4 crownWS : TEXCOORD6;
-            // 12-12 (QT, precision round): Separate foreground depth weights for hero and companion.
-            float2 coverage : TEXCOORD4;
+            // 12-13 (QU, review round 10): No per-actor interpolator is needed for an intact crown.
             float3 shadowAt : TEXCOORD5;   // where the card asks the shadow map (its centre, nudged towards the sun)
         };
 
-        // 12-12 (QT, precision round): Shift each three-pixel neighbourhood independently to break long IGN diagonals. Same native pixel and fixed phase in every pass. 建议
-        #include "Packages/com.unity.render-pipelines.core/ShaderLibrary/Random.hlsl"
-        float SightNoise(float2 pixel)
-        {
-            float2 p = floor(pixel);
-            float3 h = frac(floor(p.xyx / 3.0) * .1031);
-            h += dot(h, h.yzx + 33.33);
-            return frac(InterleavedGradientNoise(p, 0) + frac((h.x + h.y) * h.z));
-        }
-
-        // 12-12 (QT, precision round): Project native sample centres back onto the actor planes. The projection already includes the render-target flip. 建议
-        float4 _LingmuHeroView, _LingmuPetView;
-        float SightMask(float2 pixel, float2 depthFade)
-        {
-            float2 ndc = (floor(pixel) + .5) * (2.0 / GetScaledScreenParams().xy) - 1.0;
-            #if UNITY_UV_STARTS_AT_TOP
-                ndc.y = -ndc.y;
-            #endif
-            float2 ray = ndc / float2(UNITY_MATRIX_P._m00, UNITY_MATRIX_P._m11);
-            float2 body = ray * _LingmuHeroView.z - _LingmuHeroView.xy;
-            body.y = max(abs(body.y) - .40, 0.0);
-            body *= _LingmuHeroView.w;
-            float2 coat = (ray * _LingmuPetView.z - _LingmuPetView.xy) * _LingmuPetView.w;
-            float2 strength = 1.0 - smoothstep(1.0, 4.0, float2(dot(body, body), dot(coat, coat)));
-            strength *= depthFade;
-            return max(strength.x, strength.y);
-        }
-
-        // 12-12 (QT, precision round): Reject rear cards in the vertex stage, leaving the feather to individual visible pixels. 建议
-        float2 SightCoverage(float3 centre)
-        {
-            float3 otherView = _WorldSpaceCameraPos - _LingmuOrbitEye.xyz;
-            if (_LingmuOrbitEye.w < 0.5 || unity_OrthoParams.w > 0.5 || dot(otherView, otherView) > 0.0025) return 0;
-            float z = -TransformWorldToView(centre).z;
-            return smoothstep(0.0, .24, float2(_LingmuHeroView.z, _LingmuPetView.z) - z);
-        }
-
-        // 12-12 (QT, precision round): Match the prop threshold through overlapping leaves and retain the original 35% core. 建议
-        void ClipSight(float2 pixel, float2 depthFade)
-        {
-            if (max(depthFade.x, depthFade.y) <= 0.0) return;
-            float mask = SightMask(pixel, depthFade);
-            if (mask > 0) clip(1.0 - .65 * mask - SightNoise(pixel));
-        }
-
+        // 12-13 (QU, review round 10): Retain only the painted leaf alpha test in both camera passes.
         // 12-12 (QS, review round 10): Match the trunk's height-weighted gust. Only the painted tips flutter, never the cores. 建议
         float3 CardWorld(Attributes v, out float3 centreWS)
         {
@@ -206,7 +160,7 @@ Shader "Lingmu/SightlineLeaves"
                                    float2(43758.5453, 24634.6345)) - 0.5;
                 }
                 o.shadowAt = centre + _MainLightPosition.xyz * 0.35;
-                o.coverage = SightCoverage(rest);
+                // 12-13 (QU, review round 10): No view-dependent coverage on the remaining cards.
                 return o;
             }
 
@@ -259,13 +213,12 @@ Shader "Lingmu/SightlineLeaves"
                 return MixFog(col, i.fogTint.x);
             }
 
-            // 12-12 (QS, review round 10): Read derivatives before the sightline clip. Solid cores stay opaque at every mip. 建议
+            // 12-13 (QU, review round 10): Keep the opaque cores and MSAA leaf edges free of screen noise.
             half4 frag(Varyings i) : SV_Target
             {
                 half4 tex = SAMPLE_TEXTURE2D(_BaseMap, sampler_BaseMap, i.uv);
                 tex = i.color.b > 0.5h ? half4(0.5h, 0.5h, 0.5h, 1) : tex;
                 half coverage = AlphaClip(tex.a, _Cutoff);
-                ClipSight(i.positionCS.xy, i.coverage);
                 // 12-12 (QT, precision round): Keep the weather material's old lighting only on planted bushes. 建议
                 Light sun = GetMainLight(TransformWorldToShadowCoord(i.shadowAt));
                 float3 radial = (i.positionWS - i.crownWS.xyz) * abs(i.crownWS.w);
@@ -329,18 +282,14 @@ Shader "Lingmu/SightlineLeaves"
                 Varyings o = (Varyings)0; UNITY_SETUP_INSTANCE_ID(v);
                 float3 centre; float3 ws = CardWorld(v, centre);
                 o.positionCS = TransformWorldToHClip(ws); o.uv = TRANSFORM_TEX(v.uv, _BaseMap);
-                // 12-12 (QS, review round 10): Cut against the rest position exactly as in the forward pass.
+                // 12-13 (QU, review round 10): Depth follows the same painted silhouette as colour.
                 o.color = v.color;
-                float3 rest = TransformObjectToWorld(v.positionOS.xyz);
-                o.coverage = SightCoverage(rest);
                 return o;
             }
-            // 12-12 (QS, review round 10): Match the visible edge and sightline in camera depth to avoid invisible occluders.
             half4 frag(Varyings i) : SV_Target
             {
                 half alpha = max(SAMPLE_TEXTURE2D(_BaseMap, sampler_BaseMap, i.uv).a, i.color.b);
                 half coverage = AlphaClip(alpha, _Cutoff);
-                ClipSight(i.positionCS.xy, i.coverage);
                 return half4(0, 0, 0, coverage);
             }
             ENDHLSL

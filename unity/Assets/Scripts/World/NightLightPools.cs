@@ -19,6 +19,12 @@ namespace Lingmu.World
         readonly Camera eye;
         readonly Material wash;
         readonly Light point, carried;
+        // 12-13 (QU, review round 10): Both tiers use the same two-height reach and the same 2850 K chromaticity. 建议
+        const float Reach = 2 * Game.GameSession.HeroHeight, Kelvin = 2850;
+        static readonly int FireLight = Shader.PropertyToID("_LingmuFireLight"), PoolTint = Shader.PropertyToID("_LingmuPoolTint");
+        readonly Color warm = Mathf.CorrelatedColorTemperatureToRGB(Kelvin);
+        // 12-13 (QU, review round 10): Fireflies use stable glass positions even while the one point switches between lamps.
+        internal IReadOnlyList<(Transform owner, Vector3 glass, float width)> Lamps => lamps;
         static readonly int Lamplight = Shader.PropertyToID("_LingmuLamplight"), Wetness = Shader.PropertyToID("_LingmuWetness");
         Vector3 hero, nearest;
         float dusk, best, gain;
@@ -33,10 +39,15 @@ namespace Lingmu.World
             area = game.Area.transform; land = island; eye = Camera.main;
             wash = new Material(shader) { name = "matte lantern wash", mainTexture = atlas, renderQueue = (int)RenderQueue.Transparent - 5 };
             wash.EnableKeyword("LINGMU_POOL");
-            point = new GameObject("nearest outdoor pool").AddComponent<Light>();
-            point.transform.SetParent(land.transform, false);
-            point.enabled = false; point.type = LightType.Point; point.shadows = LightShadows.None;
-            point.color = new Color(1, .81f, .58f); point.range = 3.6f;
+            // 12-13 (QU, review round 10): Low uses just the analytic falloff. Leave every distant receiver on its painted pool. 建议
+            if (DeviceTier.Current != DeviceTier.Level.Low)
+            {
+                point = new GameObject("nearest outdoor pool").AddComponent<Light>();
+                point.transform.SetParent(land.transform, false);
+                point.enabled = false; point.type = LightType.Point; point.shadows = LightShadows.None;
+                point.useColorTemperature = true; point.colorTemperature = Kelvin;
+                point.range = Reach;
+            }
             if (game.Area is Game.ExpeditionArea)
             {
                 var torch = GameObject.Find("player light");
@@ -140,7 +151,8 @@ namespace Lingmu.World
         {
             // 12-12 (QT, precision round): Resolve only outstanding quads, with no hierarchy scans once bound.
             if (pending.Count > 0) BindReceivers();
-            hero = focus; best = point.range * point.range; gain = 0;
+            // 12-13 (QU, review round 10): Rank the same candidates even without a Light component.
+            hero = focus; best = Reach * Reach; gain = 0;
             dusk = Mathf.InverseLerp(.34f * Shader.GetGlobalFloat(Wetness), 1, Shader.GetGlobalFloat(Lamplight));
             foreach (var (r, original) in receivers)
                 if (!original && r) r.enabled = dusk > 0;
@@ -193,32 +205,68 @@ namespace Lingmu.World
             }
         }
 
-        // 12-12 (QT, precision round): Spend the point budget on the closest pool. Beyond its reach allow only the carried light or one nearby accent. 建议
+        // 12-13 (QU, review round 10): A zero inverse radius skips the local branch on every receiver.
+        internal static void ClearLight()
+        {
+            Shader.SetGlobalVector(FireLight, Vector4.zero);
+            Shader.SetGlobalVector(PoolTint, Vector4.zero);
+        }
+
+        // 12-13 (QU, review round 10): Unit-luminance colour makes stop gains independent of temperature. Negative w marks shader-only light. 建议
+        void Publish(Vector3 p, float range, Color tint, float weight)
+        {
+            if (range <= 0 || weight <= 0) { ClearLight(); return; }
+            float y = .2126f * tint.r + .7152f * tint.g + .0722f * tint.b;
+            var c = tint * (weight / Mathf.Max(y, .001f));
+            Shader.SetGlobalVector(FireLight, new Vector4(p.x, p.y, p.z, 1 / (range * range)));
+            Shader.SetGlobalVector(PoolTint, new Vector4(c.r, c.g, c.b, point ? weight : -weight));
+        }
+
+        // 12-13 (QU, review round 10): Reserve the slot before considering a torch or accent. Fuel and torch enabled flags remain gameplay-owned. 建议
         internal void Finish()
         {
             RefreshAccents();
-            point.enabled = gain > 0 && dusk > 0;
-            if (point.enabled)
+            bool local = gain > 0 && dusk > 0;
+            bool torch = !local && carried && carried.enabled;
+            if (point && point.enabled != local) point.enabled = local;
+            bool allowCarried = point && !local;
+            if (carried && carried.gameObject.activeSelf != allowCarried) carried.gameObject.SetActive(allowCarried);
+            if (local)
             {
-                point.transform.position = nearest;
-                point.intensity = gain * dusk * (1 - Mathf.SmoothStep(0, 1, Mathf.InverseLerp(.36f, 1, best / (point.range * point.range))));
+                float weight = dusk * (1 - Mathf.SmoothStep(0, 1, Mathf.InverseLerp(.36f, 1, best / (Reach * Reach))));
+                Publish(nearest, Reach, warm, weight);
+                if (point)
+                {
+                    point.transform.position = nearest;
+                    point.intensity = gain * weight;
+                }
             }
-            if (carried && carried.gameObject.activeSelf == point.enabled) carried.gameObject.SetActive(!point.enabled);
+            // 12-13 (QU, review round 10): The carried light already yielded its slot, including when Low has no point.
             Light accent = null;
             for (int i = accents.Count - 1; i >= 0; --i)
             {
                 var l = accents[i];
                 if (!l) { accents.RemoveAt(i); continue; }
-                if (point.enabled || (carried && carried.isActiveAndEnabled) || !l.gameObject.activeInHierarchy) continue;
+                // 12-13 (QU, review round 10): A shader-only hearth also consumes the one available slot.
+                if (local || torch || !l.gameObject.activeInHierarchy || l.intensity <= 0) continue;
                 float d = (l.transform.position - hero).sqrMagnitude;
                 if (d < best) { best = d; accent = l; }
             }
-            foreach (var l in accents) if (l.enabled != (l == accent)) l.enabled = l == accent;
+            // 12-13 (QU, review round 10): Low keeps the existing carried/porch cues as a wash, without enabling any extra pixel lights. 建议
+            foreach (var l in accents) if (l.enabled != (point && l == accent)) l.enabled = point && l == accent;
+            if (local) return;
+            var fallback = torch ? carried : accent;
+            if (!point && fallback)
+                Publish(fallback.transform.position, fallback.range, fallback.color.linear, Mathf.Clamp01(fallback.intensity));
+            else ClearLight();
         }
 
         // 12-12 (QT, precision round): Battle and cutaway cameras do not borrow an outdoor point light.
         internal void Hide()
         {
+            // 12-13 (QU, review round 10): Release the shader slot and parked torch on the same frame as the camera cut.
+            ClearLight();
+            if (carried && carried.gameObject.activeSelf) carried.gameObject.SetActive(false);
             if (point) point.enabled = false;
             foreach (var l in accents) if (l && l.enabled) l.enabled = false;
         }
@@ -226,6 +274,8 @@ namespace Lingmu.World
         // 12-12 (QT, precision round): Return borrowed emitters and receivers if the layer is removed before scene unload.
         internal void Release()
         {
+            // 12-13 (QU, review round 10): An old island unloading additively cannot clear the new island's selection.
+            if (land && Game.GameSession.I && Game.GameSession.I.gameObject.scene == land.gameObject.scene) ClearLight();
             if (point) { point.enabled = false; Object.Destroy(point.gameObject); }
             if (carried) carried.gameObject.SetActive(true);
             foreach (var l in fuel) if (l) l.gameObject.SetActive(true);

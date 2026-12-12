@@ -1110,6 +1110,9 @@ public static class LingmuScenes
             tri.AddRange(new[] { 0, 1 + (i + 1) % sides, 1 + i });
         }
         top.SetVertices(v); top.SetUVs(0, uv); top.SetTriangles(tri, 0);
+        // 12-13 (QU merge review): IslandTop now reads baked contact from UV2. Static batching filled the missing channel with
+        // these metre UVs, so the far half of the turf went negative (navy). This turf has no contact: store zeros.
+        top.uv2 = new Vector2[v.Count];
         top.RecalculateNormals(); top.RecalculateTangents();
         var turf = PropFx.Child(root, "islet turf", Vector3.zero).gameObject;
         turf.AddComponent<MeshFilter>().sharedMesh = top;

@@ -32,7 +32,8 @@ namespace Lingmu.World
         Mesh pathMesh;
         Material filmMaterial;
         float wetness, lamplight, nextSplash, nextLeaves, nextBubble;
-        float leafWet = -1, leafNight = -1;
+        // 12-13 (QU, review round 10): Repaint only when the diffuse swatches actually change. 建议
+        float leafWet = -1, leafNight = -1, leafLamps = -1;
         readonly System.Random drops = new System.Random(717);
         readonly List<(Vector2 a, Vector2 b, float w)> paths = new List<(Vector2, Vector2, float)>();
         readonly List<MeshRenderer> crowns = new List<MeshRenderer>();
@@ -43,6 +44,8 @@ namespace Lingmu.World
         Color ordinaryRing;
         Vector3 lastRing;
         bool ringWasActive, atFire, pathChecked;
+        // 12-13 (QU, review round 10): Expansion can retire one baked segment while the island remains loaded.
+        Transform bakedGate;
 
         void Start()
         {
@@ -88,6 +91,13 @@ namespace Lingmu.World
             if (props) foreach (Transform prop in props.transform)
                 if (prop.name is "C01_bld_cottage" or "C02_bld_shop_granny" or "C03_bld_workshop" or "C04_bld_lab")
                     OutdoorFixture.Attach(prop.gameObject, OutdoorFixture.Surface.Windows);
+            // 12-13 (QU, review round 10): Static ContactShadow components have measured the props by this execution order.
+            if (terrain && props && (session.Area is HomeArea or TownArea))
+            {
+                ContactShadow.BakeGround(terrain, props.transform);
+                bakedGate = props.transform.Find("expansion fence/expansion gate");
+                if (bakedGate && !bakedGate.gameObject.activeSelf) bakedGate = null;
+            }
             nextBubble = Time.time + 8;
         }
 
@@ -336,22 +346,34 @@ namespace Lingmu.World
                 near = new Material(source); far = new Material(source);
                 for (int i = 0; i < dry.Length; i++) dry[i] = source.GetColor(Names[i]);
             }
-            public void Apply(float wet, float lamps)
+            // 12-13 (QU, review round 10): Only planted bushes still read these swatches. Compensate for underside and root shade in linear light. 建议
+            public void Apply(float wet, float lamps, float night)
             {
                 float value = (1-.17f*wet)*(1-.57f*lamps);
+                bool bush = near.HasProperty("_Bush") && near.GetFloat("_Bush") > .5f;
+                Color Paint(Color ink)
+                {
+                    ink *= value;
+                    if (!bush || night <= 0) return ink;
+                    var c = ink.linear;
+                    float y = .2126f * c.r + .7152f * c.g + .0722f * c.b;
+                    return (c + new Color(.86f, 1, 1.06f, 0) * Mathf.Max(0, .13f * night - .65f * y)).gamma;
+                }
                 for (int i = 0; i < dry.Length; i++)
                 {
-                    near.SetColor(Names[i],dry[i]*value);
-                    far.SetColor(Names[i],Color.Lerp(dry[i],dry[1],.22f)*value);
+                    near.SetColor(Names[i], Paint(dry[i]));
+                    far.SetColor(Names[i], Paint(Color.Lerp(dry[i],dry[1],.22f)));
                 }
             }
         }
         void UpdateCrowns()
         {
-            if (Mathf.Abs(wetness-leafWet) > .005f || Mathf.Abs(lamplight-leafNight) > .005f)
+            // 12-13 (QU, review round 10): Rain lamps must not lift shrubs at noon. Catch direct clock jumps before the shot. 建议
+            float night = session.OutdoorNight;
+            if (Mathf.Abs(wetness-leafWet) > .005f || Mathf.Abs(night-leafNight) > .005f || Mathf.Abs(lamplight-leafLamps) > .005f)
             {
-                leafWet = wetness; leafNight = lamplight;
-                foreach (var p in palettes) p.Apply(wetness,lamplight);
+                leafWet = wetness; leafNight = night; leafLamps = lamplight;
+                foreach (var p in palettes) p.Apply(wetness,lamplight,night);
             }
             foreach (var r in crowns)
             {
@@ -360,7 +382,8 @@ namespace Lingmu.World
                 if (!leaves.TryGetValue(source,out var p))
                 {
                     if (!source.HasProperty("_LitColor")) continue;
-                    p = new LeafPalette(source); p.Apply(wetness,lamplight); palettes.Add(p);
+                    // 12-13 (QU, review round 10): The first visible frame already uses the current night palette.
+                    p = new LeafPalette(source); p.Apply(wetness,lamplight,night); palettes.Add(p);
                     leaves[source] = leaves[p.near] = leaves[p.far] = p;
                 }
                 float distance = (r.transform.position-eye.transform.position).sqrMagnitude;
@@ -415,7 +438,18 @@ namespace Lingmu.World
         // 12-12 (QS, review round 10): Place wet surfaces and impacts before the capture coroutine. 建议
         void Update()
         {
-            if (!session || !eye || !terrain || shape == null) return;
+            // 12-13 (QU, review round 10): Town has no rain shape. Finish lighting before that early return and before the screenshot coroutine. 建议
+            if (!session || !eye) return;
+            if (Time.time >= nextLeaves || Mathf.Abs(session.OutdoorNight - leafNight) > .005f || Mathf.Abs(lamplight - leafLamps) > .005f)
+            {
+                UpdateCrowns(); nextLeaves = Time.time + .35f;
+            }
+            if (bakedGate && !bakedGate.gameObject.activeSelf)
+            {
+                ContactShadow.BakeGround(terrain, bakedGate.parent.parent);
+                bakedGate = null;
+            }
+            if (!terrain || shape == null) return;
             if (pond) PondRipples();
             if (wetness > 0 && !pathChecked) MakePathFilm();
             if (pathFilm) pathFilm.enabled = wetness > 0;
@@ -432,8 +466,8 @@ namespace Lingmu.World
         void LateUpdate()
         {
             if (!session || !eye) return;
+            // 12-13 (QU, review round 10): Only the original interaction effect stays here.
             UpdateFireRing();
-            if (Time.time >= nextLeaves) { nextLeaves = Time.time + .35f; UpdateCrowns(); }
             if (!rings || !rings.gameObject.activeInHierarchy || !terrain || shape == null) return;
             if (Time.time >= nextBubble)
             {

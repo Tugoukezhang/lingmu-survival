@@ -73,6 +73,9 @@ Shader "Lingmu/IslandCliff"
                 half _LipShade;
                 float _LipShadeDrop;
             CBUFFER_END
+            // 12-13 (QU, review round 10): Bind the outdoor compensation and the Low fallback outside the material buffer.
+            half4 _LingmuLightShape, _LingmuPoolTint;
+            float4 _LingmuFireLight;
         ENDHLSL
 
         Pass
@@ -235,10 +238,21 @@ Shader "Lingmu/IslandCliff"
                 half deep = smoothstep(0.42h, 0.08h, ndl);
                 half3 tone = lerp(lerp(_ShadowTint.rgb, _DeepTint.rgb, deep * 0.6h), half3(1.03h, 1.00h, 0.96h), lit);
                 half3 sunCol = half3(sun.color) / max(1.0h, max(half(sun.color.r), max(half(sun.color.g), half(sun.color.b))) * 0.90h);
-                half3 col = albedo * tone * sunCol;
+                // 12-13 (QU, review round 10): Recover key light on sunward rock above the old sun cap. 建议
+                half3 col = albedo * tone * sunCol * (1.0h + _LingmuLightShape.w * lit);
 
                 half3 sh = half3(SampleSH(nWS));
                 col += albedo * (sh * _Ambient);
+                // 12-13 (QU, review round 10): Keep the cliff foot readable. Only Low needs the analytic dock falloff here. 建议
+                half value = dot(col, half3(.2126h, .7152h, .0722h));
+                half lift = max(0.0h, _LingmuLightShape.y - .65h * value);
+                col += lift;
+                UNITY_BRANCH if (_LingmuPoolTint.w < 0)
+                {
+                    float3 d = _LingmuFireLight.xyz - i.positionWS;
+                    half falloff = 1.0h - smoothstep(.12, 1.0, dot(d, d) * _LingmuFireLight.w);
+                    col += _LingmuPoolTint.rgb * ((value + lift) * .32h * falloff);
+                }
 
                 #if defined(_ADDITIONAL_LIGHTS)
                 uint count = GetAdditionalLightsCount();

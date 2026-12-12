@@ -1,7 +1,7 @@
 // Studio Ghibli / Kazuo Oga painterly tree & shrub shader:
 // - 3-band gouache canopy lighting: warm sunlit chartreuse top, rich meadow emerald midtone, cool viridian-sky shadow
 // - Subtle procedural painterly brush-dapple modulation so flat polygon leaves read as lush hand-painted leaf clusters
-// - 12-05 (WP-2D): thin wood in the hero's sightline so the hero stays visible and framing trees stay solid.
+// 12-13 (QU, review round 10): PropOcclusion handles wood as a separate renderer from the crown.
 Shader "Lingmu/Foliage"
 {
     Properties
@@ -39,40 +39,7 @@ Shader "Lingmu/Foliage"
             half4 _BarkColor; half _BarkFlat;
         CBUFFER_END
 
-        float _LingmuFocusDist;
-
-        // 12-12 (QT, precision round): Use the same fixed native-pixel phase as leaf and prop coverage. 建议
-        #include "Packages/com.unity.render-pipelines.core/ShaderLibrary/Random.hlsl"
-        float SightNoise(float2 pixel)
-        {
-            float2 p = floor(pixel);
-            float3 h = frac(floor(p.xyx / 3.0) * .1031);
-            h += dot(h, h.yzx + 33.33);
-            return frac(InterleavedGradientNoise(p, 0) + frac((h.x + h.y) * h.z));
-        }
-
-        // 12-05 (WP-2D): keep a hint of bark unless the trunk is right against the lens.
-        void CameraFade(float3 ws, float4 positionCS)
-        {
-            float dist = distance(ws, _WorldSpaceCameraPos);
-            // the hero sightline fade needs the gameplay camera (title / previews: 0); the near-lens fade works for every camera
-            float before = _LingmuFocusDist > 0.1 ? saturate((_LingmuFocusDist - 0.4 - dist) / 1.2) : 0.0;
-            if (dist >= 1.25 && before <= 0.0) return;
-            float2 screenSize = GetScaledScreenParams().xy;
-            float2 deltaPx = positionCS.xy - 0.5 * screenSize;
-            float aim = 1.0 - smoothstep(0.12, 0.27, length(deltaPx) / screenSize.y);
-            float a = lerp(1.0, 0.15, aim * before);
-            if (dist < 1.25)
-            {
-                float centerMask = 1.0 - smoothstep(0.16, 0.34, length(deltaPx / screenSize));
-                float nearFade = saturate((dist - 0.45) / 0.75);
-                a = min(a, lerp(1.0, nearFade, centerMask));
-            }
-            if (a >= 0.995) return;
-            // 12-12 (QT, precision round): Match the leaf openings without changing trunk visibility.
-            clip(a - SightNoise(positionCS.xy));
-        }
-
+        // 12-13 (QU, review round 10): Remove the lens and centre-screen discard. The hash below is for painted pigment only.
         float Hash31(float3 p)
         {
             p = frac(p * 0.1031);
@@ -175,7 +142,7 @@ Shader "Lingmu/Foliage"
             half4 frag(Varyings i) : SV_Target
             {
                 UNITY_SETUP_INSTANCE_ID(i);
-                CameraFade(i.positionWS, i.positionCS);
+                // 12-13 (QU, review round 10): Visible trunks write solid colour and matching depth.
                 // 12-12 (QS, review round 10): Blend two upright projections of the existing bark painting across the broken FBX UVs. 建议
                 half3 n = normalize(i.normalWS);
                 half crown = i.treeInfo.y;
@@ -293,7 +260,8 @@ Shader "Lingmu/Foliage"
             struct Attributes { float4 positionOS : POSITION; UNITY_VERTEX_INPUT_INSTANCE_ID };
             struct Varyings { float4 positionCS : SV_POSITION; float3 positionWS : TEXCOORD0; };
             Varyings vert(Attributes v) { Varyings o; UNITY_SETUP_INSTANCE_ID(v); o.positionWS = Sway(TransformObjectToWorld(v.positionOS.xyz)); o.positionCS = TransformWorldToHClip(o.positionWS); return o; }
-            half4 frag(Varyings i) : SV_Target { CameraFade(i.positionWS, i.positionCS); return 0; }
+            // 12-13 (QU, review round 10): Hidden wood casts only shadows and does not enter camera depth.
+            half4 frag(Varyings i) : SV_Target { return 0; }
             ENDHLSL
         }
 
@@ -317,7 +285,8 @@ Shader "Lingmu/Foliage"
                 o.normalWS = TransformObjectToWorldNormal(v.normalOS);
                 return o;
             }
-            half4 frag(Varyings i) : SV_Target { CameraFade(i.positionWS, i.positionCS); return half4(normalize(i.normalWS), 0); }
+            // 12-13 (QU, review round 10): Match the solid camera depth pass.
+            half4 frag(Varyings i) : SV_Target { return half4(normalize(i.normalWS), 0); }
             ENDHLSL
         }
     }

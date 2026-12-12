@@ -46,6 +46,11 @@ namespace Lingmu.UI
         RectTransform bond;
         TextMeshProUGUI hint, foeName, meName, windText, calmText, vigorText, speedText, netText, foeSwitchText;
         Bar calmBar, vigorBar; Image windArrow, foeBadge, meBadge;
+        // 12-13 (QU, review round 10): Keep the three replay shields separate from the calm meter. 建议
+        readonly Image[] shields = new Image[3];
+        const float BossCardHeight = 188;
+        RectTransform shieldRow;
+        TextMeshProUGUI shieldText;
         Button fleeBtn, letGoBtn, snackBtn, netBtn, speedBtn, quickBtn, foeSwitchBtn, railBtn;
         TextMeshProUGUI railText, snackText;
         // 12-12 (QT, precision round): This face reports the existing drag, never takes ownership of it.
@@ -120,6 +125,16 @@ namespace Lingmu.UI
             calmBar.value.gameObject.SetActive(false);
             calmText = Single(Label(foeCard, "", FsMin, WoodDark, true, TextAlignmentOptions.Left));
             calmText.LowL(416, 20, 146, 48);
+            // 12-13 (QU, review round 10): Recessed sockets stay visible as the lavender fills break. Keep the heart destination intact. 建议
+            shieldRow = Rect("fog shields", foeCard).LowL(132, 68, 412, 48);
+            for (int i = 0; i < shields.Length; i++)
+            {
+                var socket = Panel(shieldRow, "socket", Color.white, BarTrack, false).LowL(i * 92, 9, 82, 30);
+                shields[i] = Panel(socket, "shield", Hex("9883BF"), BarFill, false);
+                shields[i].rectTransform.Fill(3);
+            }
+            shieldText = Single(Label(shieldRow, "", FsMin, WoodDark, true, TextAlignmentOptions.Left));
+            shieldText.LowL(284, 0, 128, 48);
             meCard = Combatant("me card", Yellow, Picked, out meBadge);
             meCard.LowL(54, 30, 560, 150);
             meName = Single(Label(meCard, "", FsBody, WoodDark, true, TextAlignmentOptions.Left)); meName.TopL(132, 15, 390, 48);
@@ -249,7 +264,13 @@ namespace Lingmu.UI
             if (foeSwitchBtn.gameObject.activeSelf) foeSwitchText.text = $"{targetIdx + 1}/{g.foes.Count} ›";
             int calm = phase == "moving" ? foeViews[targetIdx].revealedCalm : foe.calm;
             SetBar(calmBar, calm / (float)Gale.CalmMax, ""); calmText.text = $"安心 {calm}";
-            if (g.Boss && arena.FogCount > 0) calmText.text = $"雾罩 ×{arena.FogCount}";
+            // 12-13 (QU, review round 10): Use only revealed breaks, including the last one. Never relabel the calm track.
+            shieldRow.gameObject.SetActive(g.Boss);
+            if (g.Boss)
+            {
+                shieldText.text = $"雾罩 ×{arena.FogCount}";
+                for (int i = 0; i < shields.Length; i++) shields[i].enabled = i < arena.FogCount;
+            }
             // 12-12 (QT, precision round): Switch the actual matte fill without multiplying two pigments.
             calmBar.Tint(calm == Gale.CalmMax ? Yellow : Red);
             meName.text = $"{pet.name}  <size=27>Lv.{pet.level}</size>";
@@ -318,6 +339,8 @@ namespace Lingmu.UI
             bool switching = foeSwitchBtn.gameObject.activeSelf;
             float room = Mathf.Max(566, 132 + Mathf.Ceil(foeName.preferredWidth) + (switching ? 152 : 24));
             foeCard.SetSizeWithCurrentAnchors(RectTransform.Axis.Horizontal, room);
+            // 12-13 (QU, review round 10): Reserve the middle row only for the guardian, including when the HUD is reused. 建议
+            foeCard.SetSizeWithCurrentAnchors(RectTransform.Axis.Vertical, g.Boss ? BossCardHeight : 150);
             foeName.TopL(132, 15, room - (switching ? 284 : 156), 48);
             bool beside = meName.preferredWidth < 212;
             meCard.SetSizeWithCurrentAnchors(RectTransform.Axis.Vertical, beside ? 150 : 202);
@@ -501,7 +524,8 @@ namespace Lingmu.UI
             // Look across the launch lane on wide screens. Fit the complete rim and headroom once before accepting input.
             float wide = Mathf.InverseLerp(1.1f, 1.8f, cam.aspect);
             float pitch = Mathf.Lerp(47, 32, wide) - 5 * Mathf.InverseLerp(1.8f, 2.35f, cam.aspect);
-            var rot = arena.transform.rotation * Quaternion.Euler(pitch, Mathf.Lerp(-20, -54, wide), 0);
+            // 12-13 (QU, review round 10): Fit the round arena once at zero azimuth, preserving the lighthouse's own angle. 建议
+            var rot = arena.transform.rotation * Quaternion.Euler(pitch, g.Boss ? Mathf.Lerp(-20, -54, wide) : 0, 0);
             var forward = rot * Vector3.forward;
             float near = g.Boss ? .55f : Mathf.Lerp(.6f, 1.45f, wide);
             var look = arena.transform.position + Vector3.up * .32f - new Vector3(forward.x, 0, forward.z) * near;
@@ -510,9 +534,21 @@ namespace Lingmu.UI
                 var p = cam.WorldToViewportPoint(point);
                 return p.z > 0 && p.x > .045f && p.x < .955f && p.y > .068f && p.y < .89f;
             }
+            // 12-13 (QU, review round 10): Match the safe-area card edges before fitting the guardian and the rim. 建议
+            var tower = g.Boss ? arena.W(Gale.BeamApex, LighthouseView.ModelHeight) : default;
+            var safe = Screen.safeArea;
+            float cardRight = safe.xMin + (foeCard.rect.width + 78) * safe.width / hud.rect.width;
+            float cardBottom = safe.yMax - (BossCardHeight + 40) * safe.height / hud.rect.height;
             for (float d = 7; d < 40; d += .15f)
             {
                 cam.transform.SetPositionAndRotation(look - forward * d, rot);
+                // 12-13 (QU, review round 10): Reframe vertically only where the cap would meet the card. Keep the full-size view on wide phones. 建议
+                if (g.Boss)
+                {
+                    var cap = cam.WorldToScreenPoint(tower);
+                    if (cap.x < cardRight && cap.y > cardBottom)
+                        cam.transform.position += cam.transform.up * ((cap.y - cardBottom) * 2 * cap.z / (cam.pixelHeight * cam.projectionMatrix.m11));
+                }
                 bool fits = true;
                 for (int i = 0; i < 48 && fits; i++)
                 {
@@ -521,9 +557,34 @@ namespace Lingmu.UI
                 }
                 foreach (var pet in foeViews) fits &= Fits(pet.holder.position + Vector3.up * (pet.height + .62f));
                 foreach (var pet in teamViews) if (pet != null) fits &= Fits(pet.holder.position + Vector3.up * (pet.height + .62f));
-                if (g.Boss) fits &= Fits(arena.W(Gale.BeamApex, LighthouseView.ModelHeight));
+                // 12-13 (QU, review round 10): Test the lens and rim together after any vertical shift.
+                if (g.Boss) fits &= Fits(tower);
                 if (fits) break;
             }
+            // 12-13 (QU, review round 10): Maximise the closest opposing head pair before the first aim. Never turn the camera during play. 建议
+            if (g.Boss) return;
+            var pivot = arena.transform.position;
+            var offset = cam.transform.position - pivot;
+            var best = Quaternion.identity;
+            float widest = -1;
+            for (int i = 0; i < 3; i++)
+            {
+                var yaw = Quaternion.AngleAxis(i == 0 ? 0 : i == 1 ? -25 : 25, Vector3.up);
+                cam.transform.SetPositionAndRotation(pivot + yaw * offset, yaw * rot);
+                float gap = float.MaxValue;
+                foreach (var pet in teamViews)
+                {
+                    if (pet == null) continue;
+                    Vector2 head = cam.WorldToScreenPoint(arena.fx.HeadPoint(pet));
+                    foreach (var foe in foeViews)
+                    {
+                        Vector2 other = cam.WorldToScreenPoint(arena.fx.HeadPoint(foe));
+                        gap = Mathf.Min(gap, (head - other).sqrMagnitude);
+                    }
+                }
+                if (gap > widest) { widest = gap; best = yaw; }
+            }
+            cam.transform.SetPositionAndRotation(pivot + best * offset, best * rot);
         }
 
         void Teardown()
@@ -1062,6 +1123,8 @@ namespace Lingmu.UI
             if (h.kind == "mate")
             {
                 var mate = teamViews[h.index];
+                // 12-13 (QU, review round 10): Separate the hand-off silhouettes before either pose is held.
+                arena.fx.SpaceContact(cam, hitter, mate);
                 GaleArena.Bump(hitter, along, .14f + .12f * hard);
                 // 12-12 (QT, precision round): Preserve the hand-off hop and twirl, and let the short visual pulse own compression. 建议
                 GaleArena.Bump(mate, along, 0, .28f); GaleArena.Twirl(mate);
@@ -1094,6 +1157,8 @@ namespace Lingmu.UI
                 return 0;
             }
             var other = others[h.index];
+            // 12-13 (QU, review round 10): Include blocked touches without triggering a successful hit effect.
+            arena.fx.SpaceContact(cam, hitter, other);
             GaleArena.Bump(hitter, along, .16f + .16f * hard);
             // 12-12 (QR, review round 9): A shielded bump rolls off in violet mist, never a false gain or a new turn. 建议
             // 12-12 (QT, precision round): Keep the shield response and hop, without ringing a second spring after the contact pulse. 建议

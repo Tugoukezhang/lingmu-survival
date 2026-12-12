@@ -98,6 +98,9 @@ Shader "Lingmu/Grass"
             // 11-29 (docs/28, Luma Island comparison): grass parts around the hero's feet. xyz = feet (Player/PlayerMover),
             // w = radius in metres; 0 = off. Whole clumps lean away from the feet by where they stand (no torn cards).
             float4 _LingmuPusher;
+            // 12-13 (QU, review round 10): Share the terrain's shadow floor and single fire selection.
+            half4 _LingmuLightShape, _LingmuPoolTint;
+            float4 _LingmuFireLight;
 
             struct Attributes
             {
@@ -258,6 +261,16 @@ Shader "Lingmu/Grass"
                     half3 turf = i.ground * light / max(1.0h, peak * 0.90h);
                     col = lerp(turf, col, bladeFade);
                     bladeFade = 1.0h;
+                }
+                // 12-13 (QU, review round 10): Keep blades inside the same bounded pool as their roots. No extra light loop on grass. 建议
+                half value = dot(col, half3(.2126h, .7152h, .0722h));
+                half lift = max(0.0h, _LingmuLightShape.y - .65h * value);
+                col += lift;
+                UNITY_BRANCH if (_LingmuFireLight.w > 0)
+                {
+                    float3 d = _LingmuFireLight.xyz - i.positionWS;
+                    half falloff = 1.0h - smoothstep(.12, 1.0, dot(d, d) * _LingmuFireLight.w);
+                    col += _LingmuPoolTint.rgb * ((value + lift) * .625h * falloff);
                 }
                 col = MixFog(col, i.fog);
                 return half4(col, bladeFade);

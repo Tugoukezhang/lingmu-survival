@@ -397,6 +397,8 @@ namespace Lingmu.World
                 var (rgb, dark) = GameTime.TintAt(session.S.clock);
                 var c = new Color(((rgb >> 16) & 255) / 255f, ((rgb >> 8) & 255) / 255f, (rgb & 255) / 255f);
                 tint = Color.Lerp(Color.white, c, .8f) * Mathf.Lerp(1, .45f, Mathf.Clamp01((float)dark * 1.35f));
+                // 12-13 (QU, review round 10): Lower the night cloud sea along with the horizon, retaining the painted cloud contrast. 建议
+                tint *= 1 - .32f * session.OutdoorNight;
                 float hr = session.S.clock / 60f;
                 float morn = E(5.8f, 6.8f, hr) * (1 - E(8.2f, 10.2f, hr));
                 float dusk = E(16, 17.4f, hr) * (1 - E(18.8f, 19.6f, hr));
@@ -422,6 +424,18 @@ namespace Lingmu.World
                 isles.SetColor("_HazeColor", new Color(air.r / skyTint.r, air.g / skyTint.g, air.b / skyTint.b));
             }
             var cam = Camera.main; var cp = cam ? cam.transform.position : centre;
+            // 12-13 (QU, review round 10): Start linear haze beyond the far island corner. Leave expedition's night fog to UpdateNight. 建议
+            if (cam && session && session.S != null && !session.indoor && !KeepClear.HasValue &&
+                !(session.Area is Game.ExpeditionArea && Night.IsFoggy(session.S.clock)))
+            {
+                var forward = cam.transform.forward;
+                float rim = outline ? (Mathf.Abs(forward.x) * outline.Cols + Mathf.Abs(forward.z) * outline.Rows)
+                    * (.5f * HomeIslandLayout.TileSize) : islandRadius;
+                float clear = session.Area is Game.ExpeditionArea ? 45 : 30;
+                float start = Mathf.Max(clear, Vector3.Dot(centre - cp, forward) + rim + Game.GameSession.HeroHeight);
+                RenderSettings.fogStartDistance = start;
+                RenderSettings.fogEndDistance = start + 138;
+            }
             NightLighthouse(session, cp, drift);
             foreach (var c in clouds)
             {

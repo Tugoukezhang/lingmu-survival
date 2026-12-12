@@ -57,32 +57,28 @@ Shader "Lingmu/GaleInk"
             {
                 return half4(1, 1, 1, clamp(_HitFlash, 0.0, .35));
             }
-            // 12-12 (QT, precision round): Project each camera ray onto the beam axis for an analytic rounded cross-section. 建议
+            // 12-13 (QU, review round 10): Show the unchanged charging sector as a faint floor guide. The airborne beam follows the pendant. 建议
             #elif defined(GALE_LAMP)
             struct LampVaryings
             {
                 float4 pos : SV_POSITION;
                 float2 uv : TEXCOORD0;
-                half axial : TEXCOORD1;
             };
             LampVaryings vert(float3 pos : POSITION, float2 uv : TEXCOORD0)
             {
                 LampVaryings o;
-                float3 world = TransformObjectToWorld(pos);
-                o.pos = TransformWorldToHClip(world);
+                pos.y = .055;
+                o.pos = TransformObjectToHClip(pos);
                 o.uv = uv;
-                o.axial = dot(GetWorldSpaceNormalizeViewDir(world), _Beam.xyz);
                 return o;
             }
             half4 frag(LampVaryings i) : SV_Target
             {
-                // 12-12 (QT, precision round): pow(abs(N dot V), 1.8) squared form, zero at either rail and at the landing. 建议
+                // 12-13 (QU, review round 10): Feather only the sector boundary so the active turf stays readable without a hot spot. 建议
                 float d = saturate(i.uv.y);
                 float side = saturate(abs(i.uv.x) / max(d, .0001));
-                float facing2 = saturate((1 - i.axial * i.axial) * (1 - side * side));
-                half feather = pow(facing2, .9) * (1 - smoothstep(.52, 1, side));
-                half falloff = smoothstep(0, .06, d) * (1 - smoothstep(.22, 1, d));
-                return half4(_Gold.rgb, .36h * _BaseColor.a * feather * falloff);
+                half feather = smoothstep(.12, .31, d) * (1 - smoothstep(.79, 1, max(side, d)));
+                return half4(_Gold.rgb, .085h * _BaseColor.a * feather);
             }
             #else
             struct Input
@@ -118,12 +114,12 @@ Shader "Lingmu/GaleInk"
                 half air = 1;
                 half guard = 1;
                 #if defined(GALE_VEIL)
+                    // 12-13 (QU, review round 10): Keep distinct breakable clouds at their real centres, with painted fog in place of stamped spirals. 建议
                     half core = v.color.r;
-                    p.xy *= lerp(float2(.91,.89), float2(.93,1.38), core);
-                    // 12-12 (QS, review round 10): Move just the rear centre outward by less than a fog radius to clear the wing. 建议
+                    p.xy *= lerp(float2(.76,.67), float2(1.04,1.23), core);
                     p.xy += float2(0,.12) + v.color.g * float2(.63,-.34);
-                    o.uv = (lerp(float2(1,3), float2(4,0), core) + .032 + .936 * v.uv) / float2(8,4);
-                    o.tint.a *= lerp(.37, 2.58, core);
+                    o.uv = (lerp(float2(1,3), float2(6,3), core) + .032 + .936 * v.uv) / float2(8,4);
+                    o.tint.a *= lerp(.32, 2.15, core);
                 // 12-12 (QT, precision round): The pooled flash now uses the same UV and tint stream as other marks.
                 #else
                     o.uv = v.uv;
@@ -137,6 +133,9 @@ Shader "Lingmu/GaleInk"
                 // 12-12 (QT, precision round): Mask mip bleed at the new cell boundary without trimming the brush hairs. 建议
                 #if defined(GALE_STROKE)
                     o.card.xy = (frac(o.uv * 3) - .5) * .84;
+                    // 12-13 (QU, review round 10): Keep the unscrolled edge mask and move only the dash grain along its length. 建议
+                    if (v.masks.b > .5h)
+                        o.uv.x = (v.uv.x * 3 - 2) * 1.6 - frac(_Time.y * 2.4);
                 #else
                     o.card.xy = (frac(o.uv * float2(8,4)) - .5) * guard;
                 #endif
@@ -150,12 +149,19 @@ Shader "Lingmu/GaleInk"
             // 12-12 (QS, review round 10): Feather the bottom 22 cm per pixel and suppress neighbouring cells in coarse mips. 建议
             half4 frag(Varyings i) : SV_Target
             {
-                half4 tex = SAMPLE_TEXTURE2D(_BaseMap, sampler_BaseMap, i.uv);
+                // 12-13 (QU, review round 10): Mirror within the painted centre of the gust tile so scrolling never samples a neighbour. 建议
+                float2 uv = i.uv;
+                #if defined(GALE_STROKE)
+                    if (i.masks.y > .5h)
+                        uv.x = (2.42 + .64 * abs(frac(uv.x) - .5)) / 3;
+                #endif
+                half4 tex = SAMPLE_TEXTURE2D(_BaseMap, sampler_BaseMap, uv);
                 half edge = max(abs(i.card.x), abs(i.card.y));
                 half fade = smoothstep(0, .22, i.card.z) * (1 - smoothstep(.365, .392, edge));
                 half3 rgb = tex.rgb * i.tint.rgb;
                 #if defined(GALE_VEIL)
-                    // 12-12 (QS, review round 10): Only the finite, sloping light fan warms the near lip. Leave the remote spirals violet. 建议
+                    // 12-13 (QU, review round 10): Lose the bottom of the wreaths in the same soft wash as the body fog. 建议
+                    fade *= smoothstep(-.32h, -.09h, i.card.y);
                     float d = length(i.fromLamp);
                     float along = dot(i.fromLamp, _Beam.xy);
                     float side = abs(dot(i.fromLamp, float2(-_Beam.y, _Beam.x)));
@@ -169,6 +175,14 @@ Shader "Lingmu/GaleInk"
                     half threshold = (1 - i.tint.a) * 1.20h;
                     half grain = tex.a * .36h + tex.b * .64h;
                     tex.a *= lerp(1.0h, smoothstep(threshold, threshold + .14h, grain), i.masks.x);
+                    // 12-13 (QU, review round 10): A narrow ivory thread softens through warm pigment to clear at both rails. 建议
+                    if (i.masks.y > .5h)
+                    {
+                        half across = abs(i.card.y);
+                        half bright = 1 - smoothstep(.012h, .104h, across);
+                        rgb = lerp(i.tint.rgb, _Cream.rgb, bright);
+                        tex.a = (.45h + .35h * tex.a + .20h * bright) * (1 - smoothstep(.03h, .35h, across));
+                    }
                 #else
                     // 12-12 (QT, precision round): Leave the borderless heart and wind feather at their painted colour.
                     if (i.masks.x > .5)
@@ -178,9 +192,11 @@ Shader "Lingmu/GaleInk"
                     }
                     if (i.masks.y > .5)
                         rgb = lerp(_Cream.rgb, half3(1,1,1), saturate((tex.b - .8) * 5));
-                    // 12-12 (QT, precision round): Fade the elliptical landing into the lawn before its atlas gutter. 建议
-                    if (i.masks.z > .5)
+                    // 12-13 (QU, review round 10): Feather the chest ellipse separately from the dissolving bottom of each shield bank. 建议
+                    if (i.masks.z > .75h)
                         fade *= 1 - smoothstep(.014, .124, dot(i.card.xy, i.card.xy));
+                    else if (i.masks.z > .25h)
+                        fade *= smoothstep(-.30h, -.02h, i.card.y);
                 #endif
                 return half4(rgb, saturate(tex.a * i.tint.a) * fade);
             }

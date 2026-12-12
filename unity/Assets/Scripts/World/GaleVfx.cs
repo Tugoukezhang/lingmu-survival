@@ -24,8 +24,9 @@ namespace Lingmu.World
             for (int side = -1; side <= 1; side += 2)
             {
                 var wing = across * side;
+                // 12-13 (QU, review round 10): Distinguish the flat launch wings from the face-on contact crescent. 建议
                 Emit(Brush.Sweep, feet + wing * .27f, -forward * 2.9f + wing * 1.45f + Up * .45f,
-                    .92f, .26f, tint, angle: side, end: 2.12f);
+                    .92f, .26f, tint, angle: side, end: 2.12f, flat: true);
                 Emit(Brush.MilkCloud, feet - forward * .37f + wing * .19f,
                     -forward * 1.8f + wing * .58f + wind * .23f + Up * .72f, .29f, .32f, Alpha(Color.white, .76f), end: .68f);
                 Emit(Brush.Leaf, feet + wing * .58f, wing * 1.74f - forward + Up * 2.42f, .34f, .41f, Color.white, 10, side * 8);
@@ -63,7 +64,8 @@ namespace Lingmu.World
             target.hitAt = Time.unscaledTime;
             // 12-12 (QT, precision round): Keep the camera still on light touches. Freeze only the contacting pair, including a relay. 建议
             target.press = power * (target.boss ? .083f : .165f);
-            Flash(target, .22f * power);
+            // 12-13 (QU, review round 10): Retain the coat colour under the much smaller white contact. 建议
+            Flash(target, .055f * power);
             if (tier == Weight.Crit || tier == Weight.Combo) Shake(.06f, -normal, hit.speed);
             if (!settled) hitter.holdUntil = target.holdUntil = target.hitAt + .05f;
         }
@@ -80,20 +82,40 @@ namespace Lingmu.World
             int count = hit.tier == Weight.Combo ? 12 : 4 + tier * 3;
             var ring = boss ? new Color(.90f, .81f, 1) : tier >= (int)Weight.Crit ? new Color(1, .87f, .58f) : Color.white;
             if (hit.partner != null) Link(hit.partner, hit.hitter);
-            // 12-12 (QT, precision round): Share the paint lifetime with banks while retaining each real pair's screen direction.
-            Fan(at, core, hit.target.screen - hit.hitter.screen, power, count, ring, boss, petals);
+            // 12-13 (QU, review round 10): Compensate for the closer flash plane; stronger hits get a crescent, never a larger white centre. 建议
+            var a = cam.WorldToScreenPoint(HeadPoint(hit.hitter));
+            var b = cam.WorldToScreenPoint(HeadPoint(hit.target));
+            float depth = cam.WorldToScreenPoint(core).z;
+            float head = Mathf.Min(HeadSpan(hit.hitter, a.z), HeadSpan(hit.target, b.z)) * depth;
+            // 12-13 (QU, review round 10): Centre ordinary hits between the resolved faces. Keep the guardian's contact low at the shield. 建议
+            if (!boss)
+            {
+                var gap = (a + b) * .5f;
+                gap.z = depth;
+                core = cam.ScreenToWorldPoint(gap);
+                gap.z = cam.WorldToScreenPoint(at).z;
+                at = cam.ScreenToWorldPoint(gap);
+            }
+            Fan(at, core, b - a, power, count, ring, boss, petals, head, hit.tier is Weight.Crit or Weight.Combo);
         }
 
-        // 12-12 (QT, precision round): Use the same four layers and the same budget for every contact. 建议
-        void Fan(Vector3 at, Vector3 core, Vector2 toward, float power, int count, Color ring, bool boss, bool petals)
+        // 12-13 (QU, review round 10): Keep a small, late puff below the gap. Trade a single shard for the strong stroke. 建议
+        void Fan(Vector3 at, Vector3 core, Vector2 toward, float power, int count, Color ring, bool boss, bool petals,
+            float head = GaleArena.PetHeight * .5f, bool strong = false)
         {
-            Emit(Brush.MilkCloud, at - Up * .26f, wind * (boss ? .26f : .56f) + Up * .52f,
-                .36f, boss ? .396f : .30f, Alpha(Color.white, .79f), end: 1.09f * power, delay: .048f);
-            Emit(Brush.DryRing, at, default, .52f, .225f, ring, spin: .54f, angle: R(0, Tau),
-                end: (boss ? 3.14f : 2.24f) * power);
-            // 12-12 (QT, precision round): Keep the violet underpaint visible around the smaller warm boss centre. 建议
-            if (boss) Emit(Brush.Violet, core, default, 1.63f * power, .45f, Color.white);
-            Emit(Brush.Pearl, core, default, (boss ? .84f : 1.12f) * power, .45f, Color.white);
+            if (DeviceTier.ReduceParticles) count = (count + 1) / 2;
+            Emit(Brush.MilkCloud, at - Up * .34f, wind * .24f + Up * .28f,
+                .19f, .24f, Alpha(Milk, .32f), end: .59f * power, delay: .075f);
+            Emit(Brush.DryRing, at, default, head * .54f, .225f, Alpha(ring, .72f), spin: .54f,
+                angle: R(0, Tau), end: head * 2.35f * power);
+            if (boss) Emit(Brush.Violet, core, default, head * .72f, .16f, Alpha(Color.white, .64f));
+            if (strong)
+            {
+                var axis = (right * toward.x + up * toward.y).normalized;
+                Emit(Brush.Sweep, core, axis, head, .15f, Milk, end: head * 1.65f);
+                count--;
+            }
+            Emit(Brush.Pearl, core, default, .35f * head, .16f, Color.white);
 
             // 12-12 (QT, precision round): Fan away from the eyes and stagger the roots so the first petals do not form a rosette. 建议
             float start = Mathf.Atan2(toward.y, toward.x) + 1.06f;

@@ -1314,6 +1314,8 @@ x * .21f + 31.7f, y * .21f + 8.3f));
                 Tri(tri, k, k + 1, k + nx + 1); Tri(tri, k + 1, k + nx + 2, k + nx + 1);
             }
             var m = NewMesh("IslandTop"); m.vertices = v; m.uv = uv; m.SetTriangles(tri, 0);
+            // 12-13 (QU merge review): LingmuIslandTop reads contact from UV2. Islands without ContactShadow.BakeGround (expeditions) need explicit zeros.
+            m.uv2 = new Vector2[v.Length];
             m.RecalculateNormals(); m.RecalculateTangents(); m.RecalculateBounds(); return m;
         }
 

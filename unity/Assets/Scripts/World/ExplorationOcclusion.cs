@@ -10,31 +10,35 @@ namespace Lingmu.World
     // Most imported island props only block the walk map. Their visual bounds also work without physics colliders.
     internal sealed class ExplorationOcclusion
     {
+        // 12-13 (QU, review round 10): Share the actor segments and actual visible sections with ship and label checks.
+        readonly PropOcclusion props;
+        PropOcclusion.Hold hull;
         readonly List<Renderer> blockers = new List<Renderer>();
         readonly List<(Renderer renderer, Material[] original, Material[] faded)> ships = new List<(Renderer, Material[], Material[])>();
         readonly List<(Renderer renderer, Material original)> crowns = new List<(Renderer, Material)>();
         readonly Dictionary<Material, Material> leafMaterials = new Dictionary<Material, Material>();
         readonly Dictionary<Material, Color> hullColours = new Dictionary<Material, Color>();
-        readonly List<(Renderer renderer, Bounds bounds)> nearby = new List<(Renderer, Bounds)>();
-        Vector3 lastSample; float sampleIn;
-        Ray sight; float sightLength;
-        readonly HashSet<Renderer> crownSet = new HashSet<Renderer>();
-        readonly RaycastHit[] hits = new RaycastHit[16];
-        // 12-12 (QT, precision round): PropOcclusion supplies both actor planes. Retain the camera identity for map and cutaway guards.
+        // 12-13 (QU, review round 10): Reuse one broad phase across all labels, including newly placed colliders. 建议
+        readonly List<(Renderer renderer, Bounds bounds)> nearby;
+        readonly Collider[] colliders = new Collider[16];
+        int colliderFrame = -1, colliderCount;
         static readonly int Eye = Shader.PropertyToID("_LingmuOrbitEye");
         float opacity = 1;
         const float MaxBlockerWidth = 9f;
         bool fadedShip;
 
-        public ExplorationOcclusion(Scene scene)
+        // 12-13 (QU, review round 10): Keep the crown's existing weather shader swap independent of its visibility.
+        public ExplorationOcclusion(Scene scene, PropOcclusion props)
         {
+            this.props = props;
             var leaves = Resources.Load<Shader>("SightlineLeaves");
             foreach (var r in Object.FindObjectsByType<Renderer>(FindObjectsInactive.Include, FindObjectsSortMode.None))
             {
                 if (r.gameObject.scene != scene || !(r is MeshRenderer || r is SkinnedMeshRenderer)) continue;
                 if (r.name == "crown" && r.sharedMaterial && r.sharedMaterial.shader.name == "Lingmu/Leaves")
                 {
-                    blockers.Add(r); crownSet.Add(r);
+                    // 12-13 (QU, review round 10): Shadow-only crowns drop out of the same visibility check as wood.
+                    blockers.Add(r);
                     if (!leaves) continue;
                     var original = r.sharedMaterial;
                     if (!leafMaterials.TryGetValue(original, out var mat))
@@ -72,6 +76,8 @@ namespace Lingmu.World
                         size.y > .8f && wide > .75f && wide < MaxBlockerWidth) blockers.Add(r);
                 }
             }
+            // 12-13 (QU, review round 10): Reserve the largest possible neighbourhood once.
+            nearby = new List<(Renderer, Bounds)>(blockers.Count);
         }
 
         Material FadeMaterial(Material original)
@@ -93,12 +99,12 @@ namespace Lingmu.World
             return m;
         }
 
-        static bool Between(Renderer r, Ray ray, float distance, float padding)
+        // 12-13 (QU, review round 10): Reject hidden renderers and shorten the box to the still-visible foundation before the local test.
+        bool Between(Renderer r, Ray ray, float distance)
         {
             if (!r || !r.enabled || !r.gameObject.activeInHierarchy) return false;
-            var bounds = r.bounds; bounds.Expand(2 * padding);
-            if (!bounds.IntersectRay(ray, out float entry) || entry >= distance) return false;
-            if (padding > 0) return true;
+            var bounds = r.bounds;
+            if (!props.VisibleBounds(r, ref bounds) || !bounds.IntersectRay(ray, out float entry) || entry >= distance) return false;
             // Re-test in model space so a turned house or balloon does not hide labels in its AABB corners.
             var inverse = r.worldToLocalMatrix;
             var local = new Ray(inverse.MultiplyPoint3x4(ray.origin), inverse.MultiplyVector(ray.direction));
@@ -113,28 +119,34 @@ namespace Lingmu.World
             var delta = anchor - eye; float length = delta.magnitude - .18f;
             if (length <= 0) return false;
             var ray = new Ray(eye, delta);
+            // 12-13 (QU, review round 10): Use what the player actually sees throughout the clear delay, including the original ship label blocker.
             foreach (var part in nearby)
+                if (part.bounds.IntersectRay(ray, out float d) && d < length && Between(part.renderer, ray, length)) return true;
+
+            // 12-13 (QU, review round 10): Dynamic box blockers can appear between samples. One non-allocating overlap replaces every label raycast. 建议
+            if (colliderFrame != Time.frameCount)
             {
-                if (!part.renderer) continue;   // chopped since the last sample
-                // 12-05 review: a crown across the hero's sightline is dithered open, so it cannot hide a label behind it.
-                if (crownSet.Contains(part.renderer) && part.bounds.IntersectRay(sight, out float open) && open < sightLength) continue;
-                if (part.bounds.IntersectRay(ray, out float d) && d < length && Between(part.renderer, ray, length, 0)) return true;
+                colliderFrame = Time.frameCount;
+                colliderCount = Physics.OverlapSphereNonAlloc(eye, 16, colliders, Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore);
             }
-            int count = Physics.RaycastNonAlloc(ray, hits, length, Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore);
-            for (int i = 0; i < count; i++)
+            for (int i = 0; i < colliderCount; ++i)
             {
-                var b = hits[i].collider.bounds;
-                if (b.size.y >= .8f && Mathf.Max(b.size.x, b.size.z) >= .8f) return true;
+                var c = colliders[i];
+                if (!c || !c.enabled || !c.gameObject.activeInHierarchy) continue;
+                var b = c.bounds;
+                float wide = Mathf.Max(b.size.x, b.size.z);
+                if (b.size.y >= .8f && wide >= .8f && wide < MaxBlockerWidth && !b.Contains(eye) &&
+                    b.IntersectRay(ray, out float hit) && hit < length) return true;
             }
             return false;
         }
 
-        public void Update(Vector3 eye, Vector3 hero, float dt)
+        // 12-13 (QU, review round 10): Use the same confirmed sightlines for the whole airship. Keep the existing transparent hull and smooth alpha. 建议
+        public void Update(Vector3 eye, Vector3 hero, bool sample, double now, float dt)
         {
-            sampleIn -= dt;
-            if (sampleIn <= 0 || (hero - lastSample).sqrMagnitude > 1)
+            if (sample)
             {
-                nearby.Clear(); lastSample = hero; sampleIn = .25f;
+                nearby.Clear();
                 foreach (var r in blockers)
                 {
                     if (!r || !r.enabled || !r.gameObject.activeInHierarchy) continue;
@@ -142,15 +154,16 @@ namespace Lingmu.World
                     if (bounds.SqrDistance(hero) > 16 * 16) continue;
                     bounds.Expand(.35f); nearby.Add((r, bounds));
                 }
+                bool blocked = false;
+                foreach (var ship in ships)
+                {
+                    var r = ship.renderer;
+                    if (r && r.enabled && r.gameObject.activeInHierarchy && props.Blocks(r.bounds)) { blocked = true; break; }
+                }
+                hull.Sample(blocked, now);
             }
             Shader.SetGlobalVector(Eye, new Vector4(eye.x, eye.y, eye.z, 1));
-            var line = hero - eye; var ray = new Ray(eye, line); float length = line.magnitude;
-            // 12-12 (QT, precision round): Keep the original CPU ray for labels and the ship without publishing a second shader aim.
-            sight = ray; sightLength = length;
-            bool blocked = false;
-            foreach (var ship in ships)
-                if (Between(ship.renderer, ray, length, .32f)) { blocked = true; break; }
-            float next = Mathf.MoveTowards(opacity, blocked ? .35f : 1, Mathf.Min(dt, .07f) * 2.6f);
+            float next = Mathf.MoveTowards(opacity, hull.Active(now) ? .35f : 1, Mathf.Min(dt, .07f) * 2.6f);
             if (next == opacity) return;
             opacity = next; UseFadedShip(opacity < 1);
             foreach (var pair in hullColours)

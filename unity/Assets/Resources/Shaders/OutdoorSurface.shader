@@ -25,6 +25,9 @@ Shader "Lingmu/Outdoor Surface"
             half _BumpScale, _Smoothness, _Metallic, _Role, _Burning;
         CBUFFER_END
         half _LingmuWetness, _LingmuLamplight;
+        // 12-13 (QU, review round 10): Share one cast tone, one shadow floor and the same selected light as the lawn.
+        half4 _LingmuLightShape, _LingmuCastTone, _LingmuPoolTint;
+        float4 _LingmuFireLight;
         // 12-12 (QT, precision round): Only StoneKit opts into the extra vertex paint on the same draw as its moss.
         struct Vertex { float3 pos : POSITION; float3 normal : NORMAL; float4 tangent : TANGENT; float2 uv : TEXCOORD0; half4 paint : COLOR; };
         // The imported fire contains tall, painted sheets. Fold them into the coal bed in every pass.
@@ -182,7 +185,9 @@ Shader "Lingmu/Outdoor Surface"
                 input.bakedGI = SampleSH(n); input.vertexLighting = i.fogAndLights.yzw;
                 input.shadowMask = half4(1,1,1,1); input.normalizedScreenSpaceUV = GetNormalizedScreenSpaceUV(i.pos);
                 half3 rgb;
-                if (_Role < .5h || (_Role > 3.5h && _Role < 4.5h))
+                // 12-13 (QU, review round 10): Paving takes the bounded ground gain. Keep emission separate throughout.
+                bool paving = _Role < .5h || (_Role > 3.5h && _Role < 4.5h);
+                if (paving)
                 {
                     // 12-05 (R3 review: navy stones on an orange dusk path): stones, planks and the campfire ring lie on the ground, so they
                     // light like it, with the gouache half-Lambert of Shaders/LingmuIslandTop (its tints and sky fill) and
@@ -194,9 +199,11 @@ Shader "Lingmu/Outdoor Surface"
                     half castLit = smoothstep(.22h, .76h, half(sun.shadowAttenuation));   // 12-06 kept half the light in cast shadows; 12-08 (QI) the island top's cool cast tone, so shadows read on paths and planks too 建议
                     half deep = smoothstep(.42h, .08h, ndl);
                     half3 tone = lerp(lerp(half3(.83h, .86h, .98h), half3(.74h, .77h, .92h), deep * .55h), half3(1.03h, 1.0h, .96h), lit);
-                    tone *= lerp(half3(.58h, .63h, .88h), half3(1, 1, 1), max(castLit, .6h * _LingmuLamplight));   // faint moon shadows
+                    // 12-13 (QU, review round 10): A step across the path must not change cast depth or capped sun strength. 建议
+                    half3 castTone = lerp(half3(.58h, .63h, .88h), _LingmuCastTone.rgb, _LingmuLightShape.x);
+                    tone *= lerp(castTone, half3(1, 1, 1), max(castLit, _LingmuCastTone.w));
                     half3 sunCol = half3(sun.color) / max(1.0h, max(half(sun.color.r), max(half(sun.color.g), half(sun.color.b))) * .9h);
-                    rgb = s.albedo * (tone * sunCol + input.bakedGI * .36h) + s.emission;
+                    rgb = s.albedo * (tone * sunCol * (1.0h + _LingmuLightShape.w) + input.bakedGI * .36h) + s.emission;
                     // wet stone keeps a soft sun sheen, as the PBR smoothness gave it
                     half wetSheen = _LingmuWetness * smoothstep(.12h, .84h, n.y);
                     rgb += sunCol * pow(saturate(dot(n, SafeNormalize(input.viewDirectionWS + half3(sun.direction)))), 48) * .3h * wetSheen * lit * castLit;   // 建议
@@ -208,21 +215,45 @@ Shader "Lingmu/Outdoor Surface"
                         half3 moon = lerp(rgb, value.xxx, .44h) * half3(.84h, .78h, .67h);
                         rgb = lerp(rgb, moon, night);
                     }
-                    #if defined(_ADDITIONAL_LIGHTS_VERTEX)
-                        rgb += s.albedo * input.vertexLighting;
-                    #endif
-                    #if defined(_ADDITIONAL_LIGHTS)
-                        uint count = GetAdditionalLightsCount();
-                        for (uint li = 0; li < count; li++)
-                        {
-                            Light l = GetAdditionalLight(li, i.ws);
-                            rgb += s.albedo * half3(l.color) * half(l.distanceAttenuation) * smoothstep(.25h, .75h, half(dot(n, l.direction) * .5h + .5h)) * .55h;
-                        }
-                    #endif
+                    // 12-13 (QU, review round 10): Run the legacy light path only when no selected analytic pool applies.
+                    if (_LingmuFireLight.w <= 0)
+                    {
+                        #if defined(_ADDITIONAL_LIGHTS_VERTEX)
+                            rgb += s.albedo * input.vertexLighting;
+                        #endif
+                        #if defined(_ADDITIONAL_LIGHTS)
+                            uint count = GetAdditionalLightsCount();
+                            for (uint li = 0; li < count; li++)
+                            {
+                                Light l = GetAdditionalLight(li, i.ws);
+                                rgb += s.albedo * half3(l.color) * half(l.distanceAttenuation) * smoothstep(.25h, .75h, half(dot(n, l.direction) * .5h + .5h)) * .55h;
+                            }
+                        #endif
+                    }
                 }
                 else rgb = UniversalFragmentPBR(input,s).rgb;
-                // 12-12 (QT, precision round): Shade the surface once before fog, leaving painted light sources intact.
-                return half4(MixFog(lerp(s.emission, rgb, groundTint), i.fogAndLights.x),1);
+                // 12-13 (QU, review round 10): Dark pigment retains detail under eaves. Do not amplify windows or coals. 建议
+                half3 diffuse = max(0.0h, rgb - s.emission) * groundTint;
+                half diffuseY = dot(diffuse, half3(.2126h, .7152h, .0722h));
+                half lift = max(0.0h, _LingmuLightShape.y - .65h * diffuseY);
+                diffuse += lift;
+                UNITY_BRANCH if (_LingmuFireLight.w > 0)
+                {
+                    float3 d = _LingmuFireLight.xyz - i.ws;
+                    float r2 = dot(d, d) * _LingmuFireLight.w;
+                    half falloff = 1.0h - smoothstep(.12, 1.0, r2);
+                    half spill = .625h * falloff;
+                    if (!paving)
+                    {
+                        // 12-13 (QU, review round 10): PBR already receives the real point. Low substitutes wrap. Canvas and cabin also catch soft ground bounce. 建议
+                        half wrap = saturate(.5h + .5h * dot(n, half3(SafeNormalize(d))));
+                        spill = _LingmuPoolTint.w < 0 ? .32h * wrap * falloff : 0.0h;
+                        if (_Role > 2.5h && _Role < 3.5h)
+                            spill += .35h * wrap * saturate(1.0 - .25 * r2);
+                    }
+                    diffuse += _LingmuPoolTint.rgb * ((diffuseY + lift) * spill);
+                }
+                return half4(MixFog(s.emission + diffuse, i.fogAndLights.x), 1);
             }
             ENDHLSL
         }

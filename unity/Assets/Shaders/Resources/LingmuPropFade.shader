@@ -1,9 +1,9 @@
-// 12-12 (QS, review round 10): One opaque cutout variant for imported props and Outdoor Surface houses, loaded only by the orbit camera.
+// 12-13 (QU, review round 10): Preserve the base of fused models below one level cut through roof and walls.
 Shader "Lingmu/Prop Fade"
 {
     Properties
     {
-        // 12-12 (QS, review round 10): Retain the original painted material and change coverage per renderer. 建议
+        // 12-13 (QU, review round 10): The cutaway reuses the original painted surface.
         [MainTexture] _BaseMap("Paint", 2D) = "white" {}
         [MainColor] _BaseColor("Tint", Color) = (1,1,1,1)
         [Normal] _BumpMap("Normal", 2D) = "bump" {}
@@ -14,7 +14,8 @@ Shader "Lingmu/Prop Fade"
         [HideInInspector] _Role("Surface", Float) = 0
         [HideInInspector] _Foot("Foot centre", Vector) = (0,0,0,0)
         [HideInInspector] _InvSize("Inverse dimensions", Vector) = (1,1,1,0)
-        [PerRendererData] _LingmuPropCoverage("Coverage", Range(0,1)) = 1
+        // 12-13 (QU, review round 10): Use the same planted height for every material of the building. 建议
+        [HideInInspector] _LingmuCutY("Cut height in world metres", Float) = 0
     }
     SubShader
     {
@@ -23,46 +24,19 @@ Shader "Lingmu/Prop Fade"
         ZWrite On
         HLSLINCLUDE
         #include "Packages/com.unity.render-pipelines.universal/Shaders/LitInput.hlsl"
-        // 12-12 (QT, precision round): Exclude maps and other cameras from the orbit's opening.
-        half _LingmuPropCoverage;
+        // 12-13 (QU, review round 10): Reconstruct height from this fragment, with no scene-depth read. Keep maps and other cameras solid. 建议
+        float _LingmuCutY;
         float4 _LingmuOrbitEye;
-        // 12-12 (QT, precision round): Shift each three-pixel neighbourhood independently to break long IGN diagonals. Same native pixel and fixed phase in every pass. 建议
-        #include "Packages/com.unity.render-pipelines.core/ShaderLibrary/Random.hlsl"
-        float SightNoise(float2 pixel)
-        {
-            float2 p = floor(pixel);
-            float3 h = frac(floor(p.xyx / 3.0) * .1031);
-            h += dot(h, h.yzx + 33.33);
-            return frac(InterleavedGradientNoise(p, 0) + frac((h.x + h.y) * h.z));
-        }
-
-        // 12-12 (QT, precision round): Project native sample centres back onto the actor planes. The projection already includes the render-target flip. 建议
-        float4 _LingmuHeroView, _LingmuPetView;
-        float SightMask(float2 pixel, float2 depthFade)
-        {
-            float2 ndc = (floor(pixel) + .5) * (2.0 / GetScaledScreenParams().xy) - 1.0;
-            #if UNITY_UV_STARTS_AT_TOP
-                ndc.y = -ndc.y;
-            #endif
-            float2 ray = ndc / float2(UNITY_MATRIX_P._m00, UNITY_MATRIX_P._m11);
-            float2 body = ray * _LingmuHeroView.z - _LingmuHeroView.xy;
-            body.y = max(abs(body.y) - .40, 0.0);
-            body *= _LingmuHeroView.w;
-            float2 coat = (ray * _LingmuPetView.z - _LingmuPetView.xy) * _LingmuPetView.w;
-            float2 strength = 1.0 - smoothstep(1.0, 4.0, float2(dot(body, body), dot(coat, coat)));
-            strength *= depthFade;
-            return max(strength.x, strength.y);
-        }
-
-        // 12-12 (QT, precision round): Only the foreground silhouette reaches the original coverage floor. Feather out to solid paint. 建议
         void ClipProp(float4 positionCS)
         {
             float3 other = _WorldSpaceCameraPos - _LingmuOrbitEye.xyz;
             if (unity_OrthoParams.w > .5 || _LingmuOrbitEye.w < .5 || dot(other, other) > .0025) return;
-            float z = LinearEyeDepth(positionCS.z, _ZBufferParams);
-            float2 depthFade = smoothstep(0.0, .24, float2(_LingmuHeroView.z, _LingmuPetView.z) - z);
-            float mask = SightMask(positionCS.xy, depthFade);
-            if (mask > 0) clip(lerp(1.0, _LingmuPropCoverage, mask) - SightNoise(positionCS.xy));
+            float depth = positionCS.z;
+            #if !UNITY_REVERSED_Z
+                depth = lerp(UNITY_NEAR_CLIP_VALUE, 1.0, depth);
+            #endif
+            float2 uv = positionCS.xy / GetScaledScreenParams().xy;
+            clip(_LingmuCutY - ComputeWorldSpacePosition(uv, depth, UNITY_MATRIX_I_VP).y);
         }
         ENDHLSL
 

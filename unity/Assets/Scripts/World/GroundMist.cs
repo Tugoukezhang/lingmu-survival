@@ -3,6 +3,8 @@ using UnityEngine.Rendering;
 
 namespace Lingmu.World
 {
+    // 12-13 (QU, review round 10): Read the updated weather amount and the orbit camera before orienting the cards. 建议
+    [DefaultExecutionOrder(250)]
     public class GroundMist : MonoBehaviour
     {
         [Range(0, 1)] public float amount;
@@ -58,7 +60,8 @@ namespace Lingmu.World
             return mist;
         }
 
-        void LateUpdate()
+        // 12-13 (QU, review round 10): Place mist before coroutine captures, on the same clock as the fog.
+        void Update()
         {
             if (amount <= 0 && !visible) return;
             var cam = Camera.main; visible = amount > 0 && cam;
@@ -76,10 +79,9 @@ namespace Lingmu.World
                 view.enabled = near > 0; if (!view.enabled) continue;
                 // 11-28 review: yaw alone keeps the wisps low and broad as the camera pitches down.
                 delta.y = 0; if (delta.sqrMagnitude > .0001f) card.rotation = Quaternion.LookRotation(delta);
-                float alpha = Mathf.SmoothStep(0, 1, amount) * near * (.17f + .04f * Mathf.Sin(t * .36f + phase));   // QN: was .24 ± .05
-                // QN: half-way to the fog colour, so at night the wisps are a lighter blue haze, not white cut-outs on the dark
-                // grass (the same rule as the battle's cloud banks) 建议
-                var tint = Color.Lerp(RenderSettings.fogColor, new Color(.84f, .83f, .98f), .55f); tint.a = alpha;
+                // 12-13 (QU, review round 10): Let dark expedition haze follow the live horizon without whitening the grass. 建议
+                float alpha = Mathf.SmoothStep(0, 1, amount) * near * (.14f + .03f * Mathf.Sin(t * .36f + phase));
+                var tint = Color.Lerp(RenderSettings.fogColor, new Color(.84f, .83f, .98f), .36f); tint.a = alpha;
                 block.SetColor(Base, tint);
                 block.SetVector(MapST, new Vector4(.498f, .498f, .001f + i % 2 * .5f, .001f + i / 2 % 2 * .5f));
                 view.SetPropertyBlock(block);

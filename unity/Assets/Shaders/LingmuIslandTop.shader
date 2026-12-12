@@ -84,7 +84,9 @@ Shader "Lingmu/IslandTop"
                 half _BlendDepth;
                 half _Ambient;
             CBUFFER_END
-            half _LingmuLamplight;
+            // 12-13 (QU, review round 10): Match the stone receivers and the selected pool without material instances.
+            half4 _LingmuLightShape, _LingmuCastTone, _LingmuPoolTint;
+            float4 _LingmuFireLight;
         ENDHLSL
 
         Pass
@@ -108,6 +110,8 @@ Shader "Lingmu/IslandTop"
                 float3 normalOS : NORMAL;
                 float4 tangentOS : TANGENT;
                 float2 uv : TEXCOORD0;
+                // 12-13 (QU, review round 10): Only the runtime island mesh has a baked contact channel.
+                float2 contact : TEXCOORD1;
             };
 
             struct Varyings
@@ -118,7 +122,8 @@ Shader "Lingmu/IslandTop"
                 half3 normalWS : TEXCOORD2;
                 half3 tangentWS : TEXCOORD3;
                 half3 bitangentWS : TEXCOORD4;
-                half fog : TEXCOORD5;
+                // 12-13 (QU, review round 10): Pack the contact fade with fog to reuse the same interpolator.
+                half2 fogContact : TEXCOORD5;
             };
 
             // 12-12 (QT, precision round): As on the cliff, keep the fractional hash bits that half loses on phones.
@@ -162,7 +167,8 @@ Shader "Lingmu/IslandTop"
                 o.tangentWS = half3(nrm.tangentWS);
                 o.bitangentWS = half3(nrm.bitangentWS);
                 o.uv = TRANSFORM_TEX(v.uv, _BaseMap);
-                o.fog = half(ComputeFogFactor(o.positionCS.z));
+                // 12-13 (QU, review round 10): Missing secondary UVs leave the surface unchanged.
+                o.fogContact = half2(ComputeFogFactor(o.positionCS.z), saturate(v.contact.x));   // 12-13 (QU merge review): never darker than black
                 return o;
             }
 
@@ -277,31 +283,43 @@ Shader "Lingmu/IslandTop"
                 half ndl = dot(nWS, half3(sun.direction)) * 0.5h + 0.5h;
                 half shade = smoothstep(0.24h, 0.68h, ndl);
                 half shadow = smoothstep(0.22h, 0.76h, half(sun.shadowAttenuation));
-                // 12-06 (质感大修 2, 星布谷地: shadows never go dark) cast shadows kept about half the light. 12-08 (QI, both round-5
-                // reviews: "flat"): with the pale tint and the sky fill added after, a cast shadow came out only ~8% darker and no
-                // fence, tent or tree shadow showed on the lawn (a debug render showed them all there). Form shading stays as it
-                // was; a cast shadow now multiplies its own cool tone: lawn about (155,178,115) -> (128,149,108), never dark 建议
+                // 12-13 (QU, review round 10): Form shade and the separate cast tone use the same sun.
                 half lit = shade;
                 half deep = smoothstep(0.42h, 0.08h, ndl);
                 half3 tone = lerp(lerp(_ShadowTint.rgb, _DeepTint.rgb, deep * 0.55h), half3(1.03h, 1.00h, 0.96h), lit);
-                // moonlight casts faint shadows: as the lamps come on (dusk .36, night 1) the cast tone fades to ~40%
-                tone *= lerp(half3(0.58h, 0.63h, 0.88h), half3(1, 1, 1), max(shadow, 0.6h * _LingmuLamplight));
+                // 12-13 (QU, review round 10): Bring back the lost key after sun normalisation. Preserve the evening cast. 建议
+                half3 castTone = lerp(half3(.58h, .63h, .88h), _LingmuCastTone.rgb, _LingmuLightShape.x);
+                tone *= lerp(castTone, half3(1, 1, 1), max(shadow, _LingmuCastTone.w));
                 half3 sunCol = half3(sun.color) / max(1.0h, max(half(sun.color.r), max(half(sun.color.g), half(sun.color.b))) * 0.90h);
-                half3 col = albedo * tone * sunCol;
+                half3 col = albedo * tone * sunCol * (1.0h + _LingmuLightShape.w);
 
                 half3 sh = half3(SampleSH(nWS));
                 col += albedo * (sh * _Ambient);
 
-                #if defined(_ADDITIONAL_LIGHTS)
-                uint count = GetAdditionalLightsCount();
-                for (uint li = 0; li < count; li++)
+                // 12-13 (QU, review round 10): Roll off into a neutral night floor without clipping the pigment. 建议
+                col *= 1.0h - i.fogContact.y;
+                half value = dot(col, half3(.2126h, .7152h, .0722h));
+                half lift = max(0.0h, _LingmuLightShape.y - .65h * value);
+                col += lift;
+                // 12-13 (QU, review round 10): One bounded +0.7 EV source replaces inverse-square light on the lawn, including Low. 建议
+                UNITY_BRANCH if (_LingmuFireLight.w > 0)
                 {
-                    Light l = GetAdditionalLight(li, i.positionWS);
-                    col += albedo * half3(l.color) * half(l.distanceAttenuation) * smoothstep(0.25h, 0.75h, half(dot(nWS, l.direction) * 0.5h + 0.5h)) * 0.55h;
+                    float3 d = _LingmuFireLight.xyz - i.positionWS;
+                    half falloff = 1.0h - smoothstep(.12, 1.0, dot(d, d) * _LingmuFireLight.w);
+                    col += _LingmuPoolTint.rgb * ((value + lift) * .625h * falloff);
+                }
+                #if defined(_ADDITIONAL_LIGHTS)
+                else
+                {
+                    uint count = GetAdditionalLightsCount();
+                    for (uint li = 0; li < count; li++)
+                    {
+                        Light l = GetAdditionalLight(li, i.positionWS);
+                        col += albedo * half3(l.color) * half(l.distanceAttenuation) * smoothstep(0.25h, 0.75h, half(dot(nWS, l.direction) * 0.5h + 0.5h)) * 0.55h;
+                    }
                 }
                 #endif
-
-                return half4(MixFog(col, i.fog), 1.0h);
+                return half4(MixFog(col, i.fogContact.x), 1.0h);
             }
             ENDHLSL
         }

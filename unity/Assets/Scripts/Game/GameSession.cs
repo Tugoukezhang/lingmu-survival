@@ -198,14 +198,12 @@ namespace Lingmu.Game
         internal bool BattleResultOpen => resultOpen;
         Color sunColor, ambient, equator, groundAmb, fogColor;
         float sunIntensity, skyExposure; Material sky;
-        // 12-12 (QT, precision round): Keep the shadow lift local to this outdoor scene.
-        UnityEngine.Rendering.Universal.LiftGammaGain outdoorLift;
+        // 12-13 (QU, review round 10): Day key, linear shadow floor, crown cut and normalised sun compensation. Keep interiors neutral.
+        static readonly int LightShape = Shader.PropertyToID("_LingmuLightShape");
+        static readonly int CastTone = Shader.PropertyToID("_LingmuCastTone");
+        // 12-13 (QU, review round 10): Share the dry night weight with clouds and shrubs.
+        internal float OutdoorNight { get; private set; }
         World.OutdoorWeather outdoor;
-        // 12-12 (QS, review round 10): Track the actual fire emitters, including fuel-controlled expedition hearths.
-        static readonly int FireLight = Shader.PropertyToID("_LingmuFireLight");
-        readonly List<(World.FxEmitter fx, Light light)> hearths = new List<(World.FxEmitter, Light)>();
-        int hearthCount;
-        Vector4 fireLight;
         float wetness, targetWetness;
         int ticksSinceSave, framesHere;
         bool leaving;
@@ -230,8 +228,8 @@ namespace Lingmu.Game
             {
                 Shader.SetGlobalFloat("_LingmuWetness", 0);
                 Shader.SetGlobalFloat("_LingmuLamplight", 0);
-                // 12-12 (QS, review round 10): A local hearth must not light the next scene.
-                Shader.SetGlobalVector(FireLight, Vector4.zero);
+                // 12-13 (QU, review round 10): Clear the shared selection and daylight when leaving an island.
+                ResetOutdoorLight();
                 Player.PlayerMover.SpeedMultiplier = 1f; I = null;
             }
             if (sky) Destroy(sky);
@@ -254,16 +252,14 @@ namespace Lingmu.Game
             if (sun && !indoor) World.CloudShadows.Attach(sun);
             Shader.SetGlobalFloat("_LingmuWetness", 0);
             Shader.SetGlobalFloat("_LingmuLamplight", 0);
-            // 12-12 (QS, review round 10): Reset even when the previous session unloads after this one.
-            Shader.SetGlobalVector(FireLight, Vector4.zero);
-            // 12-12 (QT, precision round): Use the existing grading LUT, preserving paper tone, skin colours and overlay UI. 建议
+            // 12-13 (QU, review round 10): Keep the existing grading pass, with a small chroma reserve for warm highlights. 建议
+            ResetOutdoorLight();
             if (!indoor)
             {
                 outdoor = gameObject.AddComponent<World.OutdoorWeather>();
                 var grade = gameObject.AddComponent<UnityEngine.Rendering.Volume>();
                 grade.isGlobal = true; grade.priority = 1;
-                outdoorLift = grade.profile.Add<UnityEngine.Rendering.Universal.LiftGammaGain>();
-                grade.profile.Add<UnityEngine.Rendering.Universal.ColorAdjustments>().saturation.Override(-2f);
+                grade.profile.Add<UnityEngine.Rendering.Universal.ColorAdjustments>().saturation.Override(-5f);
             }
             ambient = RenderSettings.ambientSkyColor; equator = RenderSettings.ambientEquatorColor;
             groundAmb = RenderSettings.ambientGroundColor; fogColor = RenderSettings.fogColor;
@@ -372,34 +368,14 @@ namespace Lingmu.Game
                 Shader.SetGlobalFloat("_LingmuWetness", wetness);
                 OutdoorLight();
             }
-            // 12-12 (QS, review round 10): Moving between fires also changes the nearest wash while the clock is paused.
-            if (!leaving && !indoor && player) UpdateFireLight();
         }
 
-        // 12-12 (QS, review round 10): Match FxEmitter.UpdateFire's switch. Cache on placement, share one soft 2 m light centred in the flame. 建议
-        void UpdateFireLight()
+        // 12-13 (QU, review round 10): NightLightPools already ranks fuelled fires with lamps in Update. Only that winner may warm actors. 建议
+        static void ResetOutdoorLight()
         {
-            int count = Area is HomeArea ? 1 : Area is ExpeditionArea ? (S.expedition?.fires?.Count ?? 0) : 0;
-            if (hearthCount != count)
-            {
-                hearthCount = count; hearths.Clear();
-                foreach (var fx in FindObjectsByType<World.FxEmitter>(FindObjectsSortMode.None))
-                    if (fx.gameObject.scene == gameObject.scene && fx.kind == "fire" && fx.transform.parent)
-                        hearths.Add((fx, fx.transform.parent.GetComponentInChildren<Light>(true)));
-            }
-            var next = Vector4.zero;
-            float nearest = float.PositiveInfinity;
-            foreach (var (fx, lamp) in hearths)
-            {
-                if (!fx || !fx.isActiveAndEnabled || !(lamp ? lamp.enabled : fx.addLight)) continue;
-                var p = fx.transform.position + Vector3.up * fx.size;
-                float d = (player.position - p).sqrMagnitude;
-                if (d >= nearest) continue;
-                nearest = d;
-                next = new Vector4(p.x, p.y, p.z, .25f);
-            }
-            if (next == fireLight) return;
-            fireLight = next; Shader.SetGlobalVector(FireLight, next);
+            Shader.SetGlobalVector(LightShape, Vector4.zero);
+            Shader.SetGlobalVector(CastTone, Vector4.zero);
+            World.NightLightPools.ClearLight();
         }
         int litClock = -1;
         ParticleSystem rain;
@@ -470,16 +446,12 @@ namespace Lingmu.Game
             // 12-07 (QI, GPT + Antigravity round 5): the day sun stood behind the default camera's right shoulder (-32), so cast
             // shadows hid behind their objects and the scene read flat. From ESE (-62) shadows run visibly left across the
             // turf; house fronts keep most light (half-Lambert). Dawn now swings through the east, as a sunrise should. 建议
-            // 12-12 (QT, precision round): Keep shadows cool but the ground bounce nearly neutral through the dawn blend. 建议
-            (0x468aca, 0xc9e1ec, 0xbacfe7, 0xa8b1bd, 0x797679, 0xfff3df, 1.65f, 49, -62, 0),
+            // 12-13 (QU, review round 10): Recover daylight on uncapped Lit materials and cool the distant air. 建议
+            (0x468aca, 0xcadfea, 0xbacfe7, 0xa8b1bd, 0x797679, 0xfff3df, 1.78f, 49, -62, 0),
             // 12-12 (QT, precision round): Rake the sun across the far side of both dock views. Fill the near side with lavender. 建议
             (0x706f9d, 0xedba98, 0xb1abcc, 0x9d92b3, 0x756778, 0xffbf80, 1.25f, 21, -174, .36f),
-            // 12-06 (质感大修 2, 星布谷地: 夜晚不压暗): night lifted about a third, kept blue so lamps and fires still glow warm
-            // 12-08 (QP, Antigravity round 8 #4: "at 22:00 the moss stones turn a harsh saturated cobalt"): the night fills keep
-            // their value but lose about a quarter of their blue saturation (grey indigo) 建议
-            // 12-12 (QS, review round 10): Lift linear night fill about 15% toward soft violet without raising chroma or changing the moon. 建议
-            // 12-12 (QT, precision round): Shift just sky and fog to indigo. Retain the D4 fills, moon and lamp timing. 建议
-            (0x343865, 0x656998, 0x8085ae, 0x646b8b, 0x464963, 0xb6cbf6,  .30f, 37, 136, 1)
+            // 12-13 (QU, review round 10): Darken the visible indigo sky while keeping the diffuse fill softer and less violet. 建议
+            (0x232743, 0x383d53, 0x858ba8, 0x6a7086, 0x4c5060, 0xb6cbf6,  .30f, 37, 136, 1)
         };
         static Color Rgb(int rgb) => new Color32((byte)(rgb >> 16), (byte)(rgb >> 8), (byte)rgb, 255);
 
@@ -492,10 +464,10 @@ namespace Lingmu.Game
                                   { from = 0; to = 1; t = Mathf.InverseLerp(16, 18 + 2f / 3, hour); }
             else                  { from = 1; to = 2; t = Mathf.InverseLerp(18 + 2f / 3, 21, hour); }
             t = Mathf.SmoothStep(0, 1, t);
-            // 12-12 (QT, precision round): Raise cool shadow detail through dusk and release it at dawn, independent of rain lamps. 建议
+            // 12-13 (QU, review round 10): The first playable morning already needs cast shadows. Keep dusk and wet lamp fill independent. 建议
             float night = from == 2 ? 1 - t : to == 2 ? t : 0;
-            // 12-12 (QT review): the lift volume exists only outdoors; guard it in case a wetness fade reaches an indoor session.
-            if (outdoorLift) outdoorLift.lift.Override(Vector4.Lerp(new Vector4(1, 1, 1, 0), new Vector4(.94f, .89f, 1, .01f), night));
+            OutdoorNight = night;
+            float day = from == 0 ? 1 - t : to == 0 ? Mathf.SmoothStep(0, 1, t / .648f) : 0;
             var a = OutdoorKeys[from]; var b = OutdoorKeys[to];
             Color Blend(int first, int last) => Color.Lerp(Rgb(first), Rgb(last), t);
             var zenith = Blend(a.zenith, b.zenith); var horizon = Blend(a.horizon, b.horizon);
@@ -503,11 +475,12 @@ namespace Lingmu.Game
             zenith = Color.Lerp(zenith, rainSky, wetness);
             horizon = Color.Lerp(horizon, Color.Lerp(zenith, horizon, .4f), wetness * .72f);
             float fill = 1 - .12f * wetness;
-            // 12-12 (QT, precision round): Share the rain-adjusted upper fill with the visible low sky.
+            // 12-13 (QU, review round 10): Scale irradiance once in linear space. The sky gradient still uses its uncut paint. 建议
             var skyFill = Blend(a.skyFill, b.skyFill) * fill;
-            RenderSettings.ambientSkyColor = skyFill;
-            RenderSettings.ambientEquatorColor = Blend(a.sideFill, b.sideFill) * fill;
-            RenderSettings.ambientGroundColor = Blend(a.bounce, b.bounce) * fill;
+            Color Diffuse(Color c) => (c.linear * (1 - .18f * day)).gamma;
+            RenderSettings.ambientSkyColor = Diffuse(skyFill);
+            RenderSettings.ambientEquatorColor = Diffuse(Blend(a.sideFill, b.sideFill) * fill);
+            RenderSettings.ambientGroundColor = Diffuse(Blend(a.bounce, b.bounce) * fill);
             RenderSettings.fogColor = horizon;
             if (sun)
             {
@@ -517,13 +490,18 @@ namespace Lingmu.Game
                 sun.intensity = Mathf.Lerp(a.intensity, b.intensity, t);
                 sun.transform.rotation = Quaternion.Euler(Mathf.Lerp(a.pitch, b.pitch, t), Mathf.LerpAngle(a.yaw, b.yaw, t), 0);
             }
+            // 12-13 (QU, review round 10): The shaders cap peak sun at 1 / .9. Dawn and wet light below that cap already get the full key. 建议
+            float peak = sun ? sun.color.linear.maxColorComponent * sun.intensity : 0;
+            float compensation = .04f * day * Mathf.InverseLerp(1 / .9f, OutdoorKeys[0].intensity, peak);
+            // 12-13 (QU merge review): .08 lifted dark cloth to a milky grey at night (the hero looked see-through in the firefly shot). Half that. 建议
+            Shader.SetGlobalVector(LightShape, new Vector4(day, .045f * night, .17f * night, compensation));
             // Backdrop owns a second sky instance after Start. Write the one the camera actually draws.
             var visibleSky = RenderSettings.skybox;
             if (visibleSky && visibleSky.HasProperty("_Zenith"))
             {
                 visibleSky.SetColor("_Zenith", zenith);
-                // 12-12 (QT, precision round): Tie the low gradient to the trilight and fade the warm band before moonlight. 建议
-                visibleSky.SetColor("_MidSky", Color.Lerp(Color.Lerp(zenith, horizon, .46f), skyFill, .2f));
+                // 12-13 (QU, review round 10): Stop the pale diffuse probe bleeding back into the dark sky. 建议
+                visibleSky.SetColor("_MidSky", Color.Lerp(Color.Lerp(zenith, horizon, .46f), skyFill, .2f * (1 - night)));
                 visibleSky.SetColor("_Horizon", horizon); visibleSky.SetColor("_Below", horizon);
                 visibleSky.SetColor("_Warm", Color.Lerp(horizon, Blend(a.sun, b.sun), .23f * (1 - night) * (1 - wetness)));
             }
@@ -533,12 +511,15 @@ namespace Lingmu.Game
                 visibleSky.SetFloat("_Exposure", Mathf.Lerp(1.1f, .36f, Mathf.Lerp(a.lamps, b.lamps, t)));
             }
             float lamps = Mathf.Lerp(a.lamps, b.lamps, t);
+            // 12-13 (QU, review round 10): The same cool cast reaches paving and lawn. Wet days keep their softer shadows. 建议
+            var cast = new Vector4(.40f, .45f, .63f, 0);
+            cast.w = .6f * Mathf.Lerp(lamps * (1 - day), 1, .34f * wetness);
+            Shader.SetGlobalVector(CastTone, cast);
             // Keep a low amber light in wet daylight without pushing the tree crowns into their night palette.
             Shader.SetGlobalFloat("_LingmuLamplight", Mathf.Lerp(lamps, 1, .34f * wetness));
             Lingmu.World.StoneKit.LightFoam();   // 12-12 (QQ): the pond crystals' contact foam follows the light
-            // 12-12 (QS, review round 10): Crowns take only .07 of SH. Lift their separate night palette from .43 to .4585, keeping the real lamp clock intact. 建议
-            // 12-12 (QT, precision round): Reuse the same night weight, preserving D4's independent leaf lift.
-            if (outdoor) outdoor.SetLight(wetness, lamps - .05f * night);
+            // 12-13 (QU, review round 10): The bush palette follows the actual night, excluding rainy daylight.
+            if (outdoor) outdoor.SetLight(wetness, lamps);
         }
 
         public void AfterAction()

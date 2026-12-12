@@ -15,6 +15,8 @@ namespace Lingmu.World
         static IslandTerrain island;
         OutdoorWeather weather;
         float lift;
+        // 12-13 (QU, review round 10): Retain just the solid footprint measured before attaching any blob or light.
+        Bounds bakedFoot;
 
         public static ContactShadow Add(GameObject model)
         {
@@ -80,6 +82,10 @@ namespace Lingmu.World
                 bool shaded = fence || crate || house || GetComponent<OutdoorFixture>() ||
                     name is "rock" or "crystal" or "thorn" or "C06_fountain" or "C14_lamp" or "C15_campfire_lit" or "lamp" or "campfire" or "lighthouse";
 
+                // 12-13 (QU, review round 10): Use the original wall setback. Fences and the round basin meet the ground at full width.
+                if (weather && (house || fence || name is "C07_tent" or "tent" or "C06_fountain" or "fountain"))
+                    bakedFoot = new Bounds(b.center, b.size * (house ? scaleMult : 1));
+
                 // 12-12 (QT, precision round): C29 starts at the post, not the rail midpoint. Use one soft spot per joint. 建议
                 bool box = crate || house;
                 float spread = house ? 1.36f : boulder ? 1.64f : weather || bush || shaded ? 1.48f : 1;
@@ -110,6 +116,51 @@ namespace Lingmu.World
                 // 12-12 (QT, precision round): Spawned actors already have a correctly oriented footprint before the first capture.
                 Update();
             }
+        }
+
+        // 12-13 (QU, review round 10): IslandTerrain.TopMesh is a runtime grid. Store contact in unused UV2, visiting only the cells near a foot. 建议
+        internal static void BakeGround(IslandTerrain land, Transform props)
+        {
+            var top = land.transform.Find("Top")?.GetComponent<MeshFilter>();
+            var mesh = top ? top.sharedMesh : null;
+            // 12-13 (QU, review round 10): Match IslandTerrain.Sub and guard against a changed mesh layout. 建议
+            const int sub = 4;
+            int nx = land.Cols * sub, nz = land.Rows * sub;
+            if (!mesh || !mesh.isReadable || mesh.vertexCount != (nx + 1) * (nz + 1)) return;
+            var uv = new Vector2[mesh.vertexCount];
+            const float fade = .20f * GameSession.HeroHeight;
+            void Stamp(Vector3 centre, float rx, float rz, bool round, Vector3 right)
+            {
+                var p = land.transform.InverseTransformPoint(centre);
+                float reach = rx + rz + fade;
+                int x0 = Mathf.Max(0, Mathf.FloorToInt((p.x - reach) * sub));
+                int z0 = Mathf.Max(0, Mathf.FloorToInt((-p.z - reach) * sub));
+                int x1 = Mathf.Min(nx, Mathf.CeilToInt((p.x + reach) * sub));
+                int z1 = Mathf.Min(nz, Mathf.CeilToInt((-p.z + reach) * sub));
+                for (int z = z0; z <= z1; ++z) for (int x = x0; x <= x1; ++x)
+                {
+                    float dx = x / (float)sub - p.x, dz = -z / (float)sub - p.z;
+                    float u = Mathf.Max(0, Mathf.Abs(dx * right.x + dz * right.z) - rx);
+                    float v = Mathf.Max(0, Mathf.Abs(dz * right.x - dx * right.z) - rz);
+                    float edge = round ? Mathf.Sqrt(dx * dx + dz * dz) - Mathf.Min(rx, rz) : Mathf.Sqrt(u * u + v * v);
+                    int i = z * (nx + 1) + x;
+                    uv[i].x = Mathf.Max(uv[i].x, Mathf.SmoothStep(.20f, 0, edge / fade));
+                }
+            }
+
+            // 12-13 (QU, review round 10): A maximum prevents dark joints at overlapping rails. Retain the named fallback for existing scene checks.
+            foreach (var contact in props.GetComponentsInChildren<ContactShadow>())
+            {
+                var b = contact.bakedFoot;
+                if (b.size.x <= 0 || !contact.quad) continue;
+                Stamp(b.center, b.extents.x, b.extents.z, contact.name is "C06_fountain" or "fountain", Vector3.right);
+                contact.quad.GetComponent<MeshRenderer>().enabled = false;
+            }
+            // 12-13 (QU, review round 10): Use LingmuScenes.Bench seat spans in plot space, excluding the offset lamp. 建议
+            var street = props.Find("示范街");
+            if (street) foreach (Transform plot in street)
+                if (plot.name is "广场北长椅" or "广场南长椅") Stamp(plot.position, .78f, .24f, false, plot.right);
+            mesh.uv2 = uv;
         }
 
         Vector3 Ground(Vector3 p)

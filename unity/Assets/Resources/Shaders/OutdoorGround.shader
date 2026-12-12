@@ -28,6 +28,9 @@ Shader "Lingmu/Outdoor Ground"
                 half _Mode, _Gain;
             CBUFFER_END
             half _LingmuWetness, _LingmuLamplight;
+            // 12-13 (QU, review round 10): The selected hearth owns its ground gain, distant fires retain the existing decal.
+            float4 _LingmuFireLight;
+            half4 _LingmuPoolTint;
             TEXTURE2D(_SplatMap); SAMPLER(sampler_SplatMap);
             struct V { float4 pos : POSITION; float2 uv : TEXCOORD0; };
             struct F { float4 pos : SV_POSITION; float2 uv : TEXCOORD0; float3 ws : TEXCOORD1; half fog : TEXCOORD2; };
@@ -54,6 +57,12 @@ Shader "Lingmu/Outdoor Ground"
                     half falloff = 1 - smoothstep(.04h,1.0h,dot(p,p));
                     half k = falloff * falloff * (_Mode < 1.5h ? _Gain * _LingmuLamplight :
                         (.24h + .30h * _LingmuLamplight) * (.94h + .06h*sin(_Time.y*5.6h)));
+                    // 12-13 (QU, review round 10): Match the quad centre to the flame in XZ and fade out just that coal-bed pass. 建议
+                    if (_Mode > 1.5h && _LingmuFireLight.w > 0)
+                    {
+                        float2 delta = TransformObjectToWorld(float3(0, 0, 0)).xz - _LingmuFireLight.xz;
+                        if (dot(delta, delta) < .01) k *= 1.0h - abs(_LingmuPoolTint.w);
+                    }
                     // light, not paint: added on top of the surface's own colour (blend DstColor One), faded by the fog
                     color = half3(1.45h, .80h, .30h) * k * ComputeFogIntensity(i.fog);
                     return half4(color, 1);

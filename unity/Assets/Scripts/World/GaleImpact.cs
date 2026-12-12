@@ -12,9 +12,52 @@ namespace Lingmu.World
         readonly MaterialPropertyBlock flashBlock = new MaterialPropertyBlock();
         static readonly int HitFlash = Shader.PropertyToID("_HitFlash");
 
+        // 12-13 (QU, review round 10): A tail or a wing can dominate the bounds. Sample the actual head joint, with a fitted fallback. 建议
+        readonly Dictionary<Pet, Transform> heads = new Dictionary<Pet, Transform>();
+        Transform chest, pendant;
+        internal Vector3 HeadPoint(Pet pet) => heads.TryGetValue(pet, out var joint) && joint
+            ? joint.position : pet.jelly.TransformPoint(Up * (.64f * pet.DisplayHeight));
+
+        // 12-13 (QU, review round 10): Use the arena's half-height head estimate at each pet's own depth. 建议
+        static float HeadSpan(Pet p, float depth) => .5f * p.DisplayHeight / Mathf.Max(.01f, depth);
+
+        // 12-13 (QU, review round 10): Leave one smaller head between faces. Feed only lateral recoil to the existing rim/rock solver. 建议
+        internal void SpaceContact(Camera cam, Pet a, Pet b)
+        {
+            if (!cam || !a.jelly || !b.jelly) return;
+            var first = cam.WorldToScreenPoint(HeadPoint(a));
+            var second = cam.WorldToScreenPoint(HeadPoint(b));
+            if (first.z <= 0 || second.z <= 0) return;
+            float focal = cam.pixelHeight * .5f * cam.projectionMatrix.m11;
+            float required = 2 * focal * Mathf.Min(HeadSpan(a, first.z), HeadSpan(b, second.z));
+            Vector2 gap = first - second;
+            if (gap.sqrMagnitude >= required * required) return;
+            bool moveA = !a.locked && !a.boss, moveB = !b.locked && !b.boss;
+            float pixels = Mathf.Sqrt(required * required - gap.y * gap.y) - Mathf.Abs(gap.x);
+            var side = cam.transform.right * (Mathf.Sign(gap.x) * pixels / focal * (moveA && moveB ? .5f : 1));
+            // 12-13 (QU, review round 10): The heart and a second contact can read the pose before PlacePets rebuilds it from setback.
+            if (moveA) Shift(a, side * first.z);
+            if (moveB) Shift(b, -side * second.z);
+
+            static void Shift(Pet pet, Vector3 step)
+            {
+                pet.setback += step;
+                pet.jelly.position += step;
+            }
+        }
+
         // 12-12 (QT, precision round): Unity draws extra material slots on the last submesh only. Prewarm an aligned pass for split meshes. 建议
         internal void PrepareFlash(Pet pet)
         {
+            // 12-13 (QU, review round 10): Cache rig anchors once at spawn, including the guardian's hanging lantern.
+            if (pet.skin)
+                foreach (var bone in pet.skin.bones)
+                {
+                    if (!bone) continue;
+                    if (bone.name == "Head") heads[pet] = bone;
+                    if (pet.boss && bone.name == "Chest") chest = bone;
+                    if (pet.boss && bone.name == "Lantern") pendant = bone;
+                }
             pet.surfaces = pet.model.GetComponentsInChildren<Renderer>(true);
             for (int i = 0; i < pet.surfaces.Length; i++)
             {
@@ -129,10 +172,14 @@ namespace Lingmu.World
             switch (f.brush)
             {
                 case Brush.Pearl:
+                    // 12-13 (QU, review round 10): Two peak frames even on a same-frame redraw, then a shrinking honey afterglow. 建议
+                    bool peak = Time.frameCount - f.frame < 2;
+                    float size = f.size * (peak ? 1 : 1 - .42f * k);
+                    impact.Stamp(f.brush, f.start, right * size, up * size, peak ? Color.white : Alpha(Honey, 1 - k), true);
+                    break;
                 case Brush.Violet:
-                    bool first = Time.frameCount == f.frame;
-                    float size = f.size * (first ? 1 : 1.15f);
-                    impact.Stamp(f.brush, f.start, right * size, up * size, Alpha(f.tint, first ? 1 : .71f), true);
+                    // 12-13 (QU, review round 10): Fade the violet underpaint without enlarging it over the face.
+                    impact.Stamp(f.brush, f.start, right * f.size, up * f.size, Alpha(f.tint, 1 - k), true);
                     break;
                 case Brush.DryRing:
                     float roll = f.angle + f.spin * open;
@@ -146,6 +193,15 @@ namespace Lingmu.World
                     impact.Stamp(f.brush, pos, right * span, up * span, Alpha(f.tint, opacity), true);
                     break;
                 case Brush.Sweep:
+                    // 12-13 (QU, review round 10): Turn the open crescent back towards the runner. Launch sweeps stay on the turf. 建议
+                    if (!f.flat)
+                    {
+                        var axis = f.velocity;
+                        var tip = f.start + axis * (span * (.16f * open - .18f));
+                        impact.Stamp(f.brush, tip, Vector3.Cross(front, axis) * span, -axis * (span * .68f),
+                            Alpha(f.tint, 1 - k * k), true);
+                        break;
+                    }
                     var forward = Vector3.ProjectOnPlane(-f.velocity, Up).normalized;
                     var across = Vector3.Cross(Up, forward) * f.angle;
                     impact.Stamp(f.brush, f.start + f.velocity * time, forward * span, across * (span * .56f),

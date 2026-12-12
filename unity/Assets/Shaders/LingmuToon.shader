@@ -99,15 +99,9 @@ Shader "Lingmu/Toon"
                 half k = 1.0h - smoothstep(0.04, 1.0, r2);
                 return half3(_LingmuShopTint.rgb) * (k * k * _LingmuLamplight);
             }
-            // 12-12 (QS, review round 10): Amber bounce fades to zero with zero slope at the hearth radius, on the same lamp clock. 建议
+            // 12-13 (QU, review round 10): NightLightPools supplies one position and a unit-luminance tint for every tier.
             float4 _LingmuFireLight;
-            half3 LingmuFireWash(float3 ws)
-            {
-                if (_LingmuFireLight.w <= 0.0 || _LingmuLamplight <= 0.0h) return half3(0, 0, 0);
-                float3 d = ws - _LingmuFireLight.xyz;
-                half k = saturate(1.0 - dot(d, d) * _LingmuFireLight.w);
-                return half3(0.50h, 0.235h, 0.085h) * (k * k * _LingmuLamplight);
-            }
+            half4 _LingmuPoolTint, _LingmuLightShape;
 
             // 12-12 (QT, precision round): UV3 holds bind-pose object coordinates. Limit the sphere to the muzzle and cheeks, fading out towards the fringe, ears and collar. 建议
             half FaceVolume(float3 bind, inout float3 volume, out float2 faceXY)
@@ -290,7 +284,8 @@ Shader "Lingmu/Toon"
                     col = lerp(col, base.rgb * lerp(_ShadowTint.rgb, 1.0h, diffuse), cap);
                     col = lerp(col, half3(0.694h, 0.371h, 0.270h) * _BaseColor.rgb, skin * 0.58h * (1.0h - shadow * smoothstep(0.30h, 0.66h, ndl)));
                 }
-                col *= sunCol;
+                // 12-13 (QU, review round 10): Compensate the capped sun only on lit planes, preserving warm cheeks. 建议
+                col *= sunCol * (1.0h + _LingmuLightShape.w * shadow * saturate(ndl));
 
                 // Soft sky ambient + gentle sunlit meadow ground bounce from below
                 half3 sh = SampleSH(nl);
@@ -331,23 +326,32 @@ Shader "Lingmu/Toon"
                 // 12-12 (QT, precision round): The light sets brightness only. The painted reflection cannot slide when the camera moves. 建议
                 col += saturate(half3(1.0h, 0.98h, 0.94h) - col) * glint * (0.50h + 0.25h * saturate(sunCol.g));
 
-                #if defined(_ADDITIONAL_LIGHTS)
-                // 12-12 (QS, review round 10): Use the same soft coat normal for local lights to avoid relighting each tuft separately.
-                // 12-12 (QT, precision round): Local lights also respect the cheek sphere.
+                // 12-13 (QU, review round 10): Keep iris ink dark. A neutral toe leaves fabric detail visible before local colour. 建议
+                half value = dot(col, half3(.2126h, .7152h, .0722h));
+                half lift = max(0.0h, _LingmuLightShape.y - .65h * value) * (1.0h - iris);
+                col += lift;
                 half3 fillNormal = lerp(n, nl, max(max(face, cap), pile));
-                uint count = GetAdditionalLightsCount();
-                for (uint li = 0; li < count; li++)
+                // 12-13 (QU, review round 10): The facing side gains 0.4 EV. Use one half-Lambert lobe instead of stacking a second fire wash. 建议
+                UNITY_BRANCH if (_LingmuFireLight.w > 0)
                 {
-                    Light l = GetAdditionalLight(li, i.positionWS);
-                    // 12-12 (QS, review round 10): Retain the original falloff and the surface normal outside the pile. 建议
-                    col += base.rgb * l.color * l.distanceAttenuation * smoothstep(0.3, 0.75, dot(fillNormal, l.direction) * 0.5 + 0.5) * 0.55;
+                    float3 d = _LingmuFireLight.xyz - i.positionWS;
+                    half falloff = 1.0h - smoothstep(.12, 1.0, dot(d, d) * _LingmuFireLight.w);
+                    half wrap = saturate(.5h + .5h * dot(fillNormal, half3(SafeNormalize(d))));
+                    col += _LingmuPoolTint.rgb * ((value + lift) * .32h * wrap * falloff);
                 }
-                #endif
-                // 12-12 (QQ, GPT round 8 #1): Darken the finished lighting as matte paint (0.14 建议), then restore a share of that colour through fog.
-                // 12-12 (QR, review round 9): Warm the painted body and fur together before dorsal shading and fog.
-                col += base.rgb * LingmuShopWash(i.positionWS);
-                // 12-12 (QS, review round 10): Warm the coat and its painted base before fog.
-                col += base.rgb * LingmuFireWash(i.positionWS);
+                else
+                {
+                    #if defined(_ADDITIONAL_LIGHTS)
+                    uint count = GetAdditionalLightsCount();
+                    for (uint li = 0; li < count; li++)
+                    {
+                        Light l = GetAdditionalLight(li, i.positionWS);
+                        // 12-12 (QS, review round 10): Retain the original falloff and the surface normal outside the pile. 建议
+                        col += base.rgb * l.color * l.distanceAttenuation * smoothstep(0.3, 0.75, dot(fillNormal, l.direction) * 0.5 + 0.5) * 0.55;
+                    }
+                    #endif
+                    col += base.rgb * LingmuShopWash(i.positionWS);
+                }
                 col *= 1.0h - 0.14h * i.fogDorsal.y * _Dorsal;
                 col = lerp(MixFog(col, i.fogDorsal.x), col, _FogKeep);
                 // 12-12 (QR, review round 9): Keep the ±8% cue through fog, warming only the front by 1–2% 建议

@@ -30,16 +30,20 @@ namespace Lingmu.Player
         bool atDock;
         float dockWeight, framedYaw;
         ExplorationOcclusion occlusion;
-        // 12-12 (QS, review round 10): Static scenery has walk footprints but usually no physics colliders.
+        // 12-13 (QU, review round 10): Share a clock for ground, props and hull. Measure risk on the untouched orbit to avoid camera hunting. 建议
         PropOcclusion props;
         Game.LeadPetFollower follower;
-        static readonly int FocusDist = Shader.PropertyToID("_LingmuFocusDist");
+        Vector3 originalEye;
+        double nextSample;
+        float nudge, groundLimit = 1;
         Vector3 focus; bool hasFocus; float k = 1; int dragTouch = -1; bool mouseDrag; float pinchFrom = -1;
         // set by the UI: true when a screen point is over a button or panel (a drag starting there doesn't turn the camera)
         public static System.Func<Vector2, bool> OverUi;
         static bool Free(Vector2 p) => OverUi == null || !OverUi(p);
 
-        public void Snap() { if (target) { focus = target.position; hasFocus = true; Place(); } }
+        // 12-13 (QU merge review): A cut (scene entry, teleport, shot) settles the occlusion on its first frame instead of after two samples.
+        public void Snap() { if (target) { focus = target.position; hasFocus = true; Place(); settle = true; } }
+        bool settle;
 
         // Both authored piers moor the ship on the east side. Look across the deck from the water on the west.
         public void FrameDock(Vector3? point)
@@ -48,7 +52,12 @@ namespace Lingmu.Player
             if (atDock) dockAim = point.Value;
         }
 
-        public void MapCapture(bool takingPhoto) => occlusion?.UseFadedShip(!takingPhoto);
+        // 12-13 (QU, review round 10): Show the whole planted scene to both map cameras, then reapply only the active cuts.
+        public void MapCapture(bool takingPhoto)
+        {
+            props?.MapCapture(takingPhoto);
+            occlusion?.UseFadedShip(!takingPhoto);
+        }
 
         public bool HidesAnchor(Vector3 anchor) => occlusion != null && occlusion.Blocks(transform.position, anchor);
 
@@ -65,24 +74,30 @@ namespace Lingmu.Player
             if (kb != null) yaw += ((kb.zKey.isPressed ? 1 : 0) - (kb.cKey.isPressed ? 1 : 0)) * Time.deltaTime * 1.8f;
             if (!hasFocus || (focus - target.position).sqrMagnitude > 25) { focus = target.position; hasFocus = true; }
             focus = Vector3.Lerp(focus, target.position, 1 - Mathf.Exp(-Time.deltaTime * 7));
-            Place();
-            if (occlusion == null) occlusion = new ExplorationOcclusion(gameObject.scene);
-            occlusion.Update(transform.position, target.position + Vector3.up * .99f, Time.unscaledDeltaTime);
-            // 12-12 (QS, review round 10): Reuse the trunk shader's focus fade and follow lead swaps via the actor slot.
+            // 12-13 (QU, review round 10): Never catch up with multiple casts after a slow frame. Update after the lead's pose and before UI. 建议
+            double now = Time.unscaledTimeAsDouble;
+            bool sample = now >= nextSample || settle;
+            if (sample) nextSample = now + PropOcclusion.Interval;
+            Place(sample);
             if (props == null)
             {
-                props = new PropOcclusion(gameObject.scene);
+                // 12-13 (QU, review round 10): Disable legacy random card thinning even if a previous editor session left its global set. 建议
+                Shader.SetGlobalFloat("_LingmuFocusDist", 0);
+                props = new PropOcclusion(gameObject.scene, GetComponent<Camera>());
+                occlusion = new ExplorationOcclusion(gameObject.scene, props);
                 if (Game.GameSession.I) follower = Game.GameSession.I.GetComponent<Game.LeadPetFollower>();
             }
-            Shader.SetGlobalFloat(FocusDist, Vector3.Distance(transform.position, target.position + Vector3.up * lookHeight));
-            props.Update(transform.position, target.position, follower ? follower.Actor : null, Time.unscaledDeltaTime);
+            props.Update(target.position, originalEye, follower ? follower.Actor : null, sample, now, settle);
+            settle = false;
+            occlusion.Update(transform.position, target.position, sample, now, Time.unscaledDeltaTime);
         }
-        // 12-12 (QS, review round 10): Restore solid scenery during cutaways and on target loss.
+
+        // 12-13 (QU, review round 10): Restore renderer state and the neutral boom for cutaways. Leave legacy leaf-card thinning off. 建议
         void ClearSight()
         {
-            occlusion?.Dispose(); occlusion = null;
             props?.Dispose(); props = null;
-            Shader.SetGlobalFloat(FocusDist, 0);
+            occlusion?.Dispose(); occlusion = null;
+            follower = null; nudge = 0; groundLimit = k = 1;
         }
         void OnDisable()
         {
@@ -90,7 +105,8 @@ namespace Lingmu.Player
             atDock = false; dockWeight = 0;
         }
 
-        void Place()
+        // 12-13 (QU, review round 10): Snap may pose a preview between samples without issuing an extra ground cast.
+        void Place(bool sample = false)
         {
             near = Mathf.Lerp(near, Close ? 1 : 0, 1 - Mathf.Exp(-Time.deltaTime * 3.5f));
             float pt = Mathf.Lerp(pitch, Mathf.Max(minPitch, pitch - 0.1f), near), dist = distance * Mathf.Lerp(1, 0.6f, near);
@@ -124,9 +140,25 @@ namespace Lingmu.Player
             }
             float cp = Mathf.Cos(pt), sp = Mathf.Sin(pt);
             var back = new Vector3(Mathf.Sin(useYaw) * cp, sp, -Mathf.Cos(useYaw) * cp);
-            float want = dist;
-            if (Physics.SphereCast(eye, 0.25f, back, out var hit, dist, groundMask, QueryTriggerInteraction.Ignore)) want = Mathf.Max(dist * 0.28f, hit.distance - 0.2f);
-            k = Mathf.Lerp(k, want / dist, 1 - Mathf.Exp(-Time.deltaTime * (want / dist < k ? 12 : 3)));
+            // 12-13 (QU, review round 10): Lift by 0.3 hero heights and pull in near the lab, seed stall and farm trees. 建议
+            originalEye = eye + back * dist;
+            nudge = Mathf.MoveTowards(nudge, props != null && props.Nudge ? 1 : 0, Time.unscaledDeltaTime * 5);
+            if (nudge > 0)
+            {
+                const float height = Game.GameSession.HeroHeight;
+                float pull = Mathf.Clamp(dist - minDistance, 0, height);
+                float run = cp * dist - pull * nudge;
+                var offset = new Vector3(Mathf.Sin(useYaw) * run, sp * dist + .3f * height * nudge, -Mathf.Cos(useYaw) * run);
+                dist = offset.magnitude;
+                back = offset.normalized;
+            }
+            // 12-13 (QU, review round 10): One ground sphere cast per sample, interpolated every frame. Keep the existing collision margin. 建议
+            if (sample)
+            {
+                groundLimit = groundMask.value != 0 && Physics.SphereCast(eye, .25f, back, out var hit, dist, groundMask, QueryTriggerInteraction.Ignore)
+                    ? Mathf.Max(.28f, (hit.distance - .2f) / dist) : 1;
+            }
+            k = Mathf.Lerp(k, groundLimit, 1 - Mathf.Exp(-Time.deltaTime * (groundLimit < k ? 12 : 3)));
             transform.position = eye + back * dist * k;
             transform.rotation = Quaternion.LookRotation(eye - transform.position, Vector3.up);
             if (kick > 0.0005f)
