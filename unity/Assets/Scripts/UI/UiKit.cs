@@ -608,6 +608,22 @@ namespace Lingmu.UI
             Single(Label(disc, caption, FsMin, WoodDark, true)).Middle(0, -3.5f * GridStep, diameter - 22, 3.5f * GridStep);
             return cell;
         }
+        // 12-13 (QX-U, battle HUD): 战斗圆键把触区与圆纸面分开，图标和短名沿用 Kit6 的字号与按压反馈。 建议
+        internal static Button BattleKey(RectTransform parent, string name, string icon, Action click, float cells)
+        {
+            float d = cells * GridStep;
+            var hit = Panel(parent, "button " + name, Color.clear, FlatSmall);
+            hit.rectTransform.sizeDelta = Vector2.one * d;
+            var face = Panel(hit.transform, "disc", Color.white, ButtonDisc, false, true);
+            face.rectTransform.Fill(GridStep * .5f);
+            var button = KitClick(hit, click, face);
+            if (icon != null)
+                KitGlyph(face.transform, "icon", Kit(icon)).Middle(0, d * .14f, d * .5f, d * .5f);
+            var caption = Single(Label(face.transform, name, FsMin, Ink, true));
+            caption.name = "label";
+            caption.Middle(0, -d * .23f, d * .70f, GridStep * 3.5f);
+            return button;
+        }
 
         // 12-13 (QW, owner feedback): 开关沿用按键反馈，用滑块位置同时表达状态。 建议
         internal static Button ToggleKey(RectTransform parent, string text, bool on, Action click)

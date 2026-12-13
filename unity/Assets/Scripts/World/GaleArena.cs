@@ -36,7 +36,16 @@ namespace Lingmu.World
             // 12-12 (QS, review round 10): Only the visual step limiter and the unskinned projection need a scaled fallback footprint.
             // 12-13 (QX, battle 2.0): Project the tin and revealed shell, not a hidden full-size coat or end state.
             internal GaleTin tin;
-            internal float seatedRadius;
+            // 12-13 (QX, battle 2.0): Only visible, replayed values drive mood. The shot's final calm and shell may already be in the rules. 建议
+            internal Bounds tinBounds;
+            internal Blink eyes;
+            internal bool shy, blinking, stagger, startled;
+            internal int previousShell, idleHash, lastCalm;
+            internal float soft, happy, brace, distance, squeeze, shutEyes;
+            internal Vector3 step;
+            // 12-13 (QX, battle 2.0): A lasting crouch belongs to the skin, separately from the transient impact spring.
+            internal Vector3 posture = Vector3.one, modelUp;
+            internal int Mood => revealedCalm >= Gale.CalmMax ? 3 : revealedCalm >= 70 ? 2 : revealedCalm >= 30 ? 1 : 0;
             internal int revealedShell;
             internal bool revealedDaze;
             internal float Footprint => tin != null ? Gale.PetR : boss ? Gale.BossR : (foe ? Gale.FoeR : Gale.PetR) * PetScale;
@@ -358,6 +367,21 @@ namespace Lingmu.World
         // 12-13 (QX, battle 2.0): Fit the tin after measuring the whole coat.
         internal void Equip(PetView pet, bool evolved) => pet.tin = new GaleTin(pet, evolved, fx, arenaOwned);
 
+        // 12-13 (QX, battle 2.0): Preview a manual choice immediately. The launch still owns the latch and the recorded mode. 建议
+        internal void PreviewTin(bool open)
+        {
+            if (shooter?.tin == null || shooter.locked || shooter.dizzy > 0) return;
+            if (open) shooter.tin.Contact(false);
+            else
+            {
+                Sigh(shooter, -.09f);
+                PetClips.Play(shooter.anim, "tin_tuck");
+            }
+        }
+
+        // 12-13 (QX, battle 2.0): Wisps and light orbs lift the collecting rider without a collision, hit-stop or change of course.
+        internal void Pickup(PetView collector) => collector?.tin?.Contact(false);
+
         // 12-13 (QX, battle 2.0): The pop effect replaces the puff on the recorded frame.
         internal void PopWisp(GV at)
         {
@@ -507,6 +531,15 @@ namespace Lingmu.World
                     // 12-13 (QW, owner feedback): Fog breakup follows the same paint clock as the impact.
                     fog.brokenAt = fx.Clock;
                     FogCount--;
+                    // 12-13 (QX, battle 2.0): The guardian feels each broken mask. The last one knocks it off balance. 建议
+                    foreach (var guardian in pets)
+                        if (guardian.boss)
+                        {
+                            var away = Vector3.ProjectOnPlane(guardian.holder.position - W(cloud.p), Vector3.up);
+                            React(guardian, away, FogCount == 0 ? .35f : .23f, true, FogCount == 0);
+                            if (FogCount == 0) (runner ?? shooter)?.tin?.Cheer();
+                            break;
+                        }
                     return;
                 }
         }
@@ -723,10 +756,7 @@ namespace Lingmu.World
             foreach (var p in pets)
             {
                 if (!p.jelly || !p.holder.gameObject.activeInHierarchy) continue;
-                // 12-13 (QW, owner feedback): The pressed pose stays at its peak for the pair hold.
-                // 12-13 (QX, battle 2.0): Keep lid movement on the game clock during contact holds.
-                p.tin?.Tick(dt);
-                if (p.startle < 9) p.startle += frames;
+                // 12-13 (QX, battle 2.0): Hold the hinge, the rider and both spring roots on the same impact pose.
                 if (p.locked)
                 {
                     // 12-13 (QW, owner feedback): Readback time must not thaw frozen feet.
@@ -736,12 +766,17 @@ namespace Lingmu.World
                     p.jelly.localRotation = Quaternion.Inverse(p.holder.rotation) * p.frozenFacing;
                 }
                 // 12-13 (QW, owner feedback): Scale the animated take once, alongside the released recoil and local slow motion. 建议
-                if (p.hitAge < 10 && p.hitFrame != Time.frameCount) p.hitAge += frames;
+                // 12-13 (QX, battle 2.0): Recoil keeps a longer follow-through than the spark, even on a slow capture. 建议
+                if (p.hitAge < 12 && p.hitFrame != Time.frameCount) p.hitAge += frames;
+                if (p.startle < 9) p.startle += frames;
                 if (p.reaction > 0) Settle(p, dt);
                 Prepare(p, frames);
                 Stride(p, dt);
                 if (p.anim) p.anim.speed = p.playback * fx.Rate;
                 Watch(p, focus, dt);
+                // 12-13 (QX, battle 2.0): Resolve eyes and aim while the visible body still shares the frame's actor.
+                p.tin?.Tick(dt, cam, focus);
+                Expression(p, dt);
                 Wobble(p, dt);
                 // 12-12 (QT, precision round): Add the last few centimetres of breathing room as the runner comes to rest. 建议
                 p.clearance = Mathf.MoveTowards(p.clearance, p.gait <= Gale.StopSpeed ? .0175f : 0, .0175f * dt / GapEase);
@@ -821,10 +856,16 @@ namespace Lingmu.World
             // 12-13 (QW, owner feedback): Stagger the breath without drawing from gameplay random. The guardian keeps its authored wing beat. 建议
             v.phase = pets.Count * 2.4f;
             v.fitted = model.localPosition;
+            // 12-13 (QX, battle 2.0): Cache the fallback eye switch and the same species temperament used by Gale.
+            v.eyes = model.GetComponent<Blink>();
+            v.shy = !boss && Stealth.TemperOf(species) == "shy";
             if (model.TryGetComponent<SpringBones>(out var soft)) soft.BindArena(v);
             else if (winged && v.anim) model.gameObject.AddComponent<SpringBones>().BindArena(v);
             // 12-12 (QT, precision round): Measure the fitted rest mesh once before animation, LOD overlays or the first recoil.
             v.modelScale = model.localScale;
+            // 12-13 (QX, battle 2.0): FBX axes vary. Cache which imported scale axis controls the upright silhouette.
+            var up = Quaternion.Inverse(model.localRotation) * Vector3.up;
+            v.modelUp = Vector3.Scale(up, up);
             if (v.skin && v.skin.sharedMesh && !boss)
             {
                 MeasurePet(v);
@@ -897,22 +938,26 @@ namespace Lingmu.World
             pet.skin.BakeMesh(baked, true);
             var rig = pet.skin.transform;
             var toFeet = pet.jelly.worldToLocalMatrix * Matrix4x4.TRS(rig.position, rig.rotation, Vector3.one);
+            // 12-13 (Claude, batch 9 merge): The bake leaves out the inherited import scale (Tripo rigs carry about x100), so the tin seat
+            // blew those pets up about 100x and the camera ended up inside them. Measure the seat bounds at true size. The legacy coat and
+            // soles keep their old values until QX-A round 3 re-checks avoidance and tilt with true sizes.
+            var toSeat = pet.jelly.worldToLocalMatrix * Matrix4x4.TRS(rig.position, rig.rotation, rig.lossyScale);
             var verts = baked.vertices;
             Destroy(baked);
             // 12-12 (QT, precision round): The lowest level vertex can be different from all eight leaning toe tips. 建议
-            // 12-13 (QX, battle 2.0): Reuse the spawn-time bake for the tucked footprint. No per-frame vertex reads. 建议
-            float widest = 0, seated = 0, low = float.MaxValue;
+            // 12-13 (QX, battle 2.0): Keep import scale and origin in the fit. One long plume must not dictate the width. 建议
+            float widest = 0, low = float.MaxValue;
             for (int i = 0; i < verts.Length; i++)
             {
+                var seat = toSeat.MultiplyPoint3x4(verts[i]);
                 var v = verts[i] = toFeet.MultiplyPoint3x4(verts[i]);
                 if (v.y < low) { low = v.y; pet.soles[0] = v; }
                 widest = Mathf.Max(widest, v.x * v.x + v.z * v.z);
-                // 12-13 (QX, battle 2.0): Preserve head width by only folding the long axis of the seated pet.
-                float depth = v.z * GaleTin.TuckedDepth;
-                seated = Mathf.Max(seated, v.x * v.x + depth * depth);
+                // 12-13 (QX, battle 2.0): Keep the original fitted centre independent of the largest radius.
+                if (i == 0) pet.tinBounds = new Bounds(seat, Vector3.zero);
+                else pet.tinBounds.Encapsulate(seat);
             }
             pet.coat = Mathf.Sqrt(widest);
-            pet.seatedRadius = Mathf.Sqrt(seated);
             // 12-12 (QT, precision round): Fit the tilt supports once, in the same local coordinates as the upright paw. 建议
             for (int i = 1; i < pet.soles.Length; i++)
             {
@@ -1034,17 +1079,67 @@ namespace Lingmu.World
             p.crouch = Mathf.SmoothStep(0, 1, p.windUp) * tension;
         }
 
-        // 12-13 (QW, owner feedback): A quiet chest beat and a short look at the current actor. Suppress both under emotes and travel. 建议
+        // 12-13 (QX, battle 2.0): Leave attack, snack, capture and guardian takes alone. A mood owns only the quiet loop. 建议
         static readonly int HoverId = Animator.StringToHash("hover");
+        static void IdleTake(PetView p, ref bool quiet)
+        {
+            var an = p.anim;
+            if (!an || !an.runtimeAnimatorController) return;
+            var state = an.IsInTransition(0) ? an.GetNextAnimatorStateInfo(0) : an.GetCurrentAnimatorStateInfo(0);
+            int hash = state.shortNameHash;
+            bool ours = p.idleHash != 0 && hash == p.idleHash;
+            if (!quiet)
+            {
+                if (ours && (p.charging || p.gait > PetClips.Stopped)) BackToMove(p);
+                return;
+            }
+            if (!ours && hash != PetClips.MoveId && hash != HoverId)
+            {
+                if (p.tin == null || !state.loop) quiet = false;
+                return;
+            }
+            if (!p.foe) return;
+            // 12-13 (QX, battle 2.0): Alternate temperament and tension on long waits. Calm thresholds always win immediately. 建议
+            string act = p.Mood switch
+            {
+                0 when Mathf.Sin(p.phase * .24f) > 0 => p.shy ? "idle_shy" : "idle_bold",
+                0 => "idle_tense",
+                1 => "idle_soft",
+                _ => "idle_happy"
+            };
+            string clip = PetClips.State(an, act);
+            if (clip == null && p.Mood == 0) clip = PetClips.State(an, "idle_tense") ??
+                PetClips.State(an, p.shy ? "idle_shy" : "idle_bold");
+            if (clip == null)
+            {
+                if (ours) BackToMove(p);
+                return;
+            }
+            p.idleHash = Animator.StringToHash(clip);
+            if (hash != p.idleHash) an.CrossFadeInFixedTime(p.idleHash, .25f, 0, 0);
+        }
+
+        // 12-13 (QX, battle 2.0): Blink supplies a squint on existing skins. Release only this arena's own override. 建议
+        static void Expression(PetView p, float dt)
+        {
+            p.shutEyes = Mathf.Max(0, p.shutEyes - dt);
+            if (!p.eyes) return;
+            bool closed = p.shutEyes > 0 || p.brace > .65f ||
+                (p.foe && p.happy * p.idle > .9f && Mathf.Sin(p.phase * .7f) > .986f);
+            if (closed && !p.eyes.Hold) { p.blinking = true; p.eyes.Hold = true; }
+            else if (!closed && p.blinking) { p.blinking = false; p.eyes.Hold = false; }
+        }
+
+        // 12-13 (QX, battle 2.0): The visible mood eases over a quarter-second. Step only on the artwork, never the replay holder. 建议
         static void Watch(PetView p, PetView focus, float dt)
         {
             bool quiet = !p.tail.live && !p.charging && p.gait <= PetClips.Stopped && p.reaction <= 0 &&
                 p.hitAge >= 8 && p.crouch == 0 && p.hop <= 0 && p.twirl <= 0 && p.dizzy <= 0;
-            if (quiet && p.anim && p.anim.runtimeAnimatorController)
-            {
-                int state = p.anim.GetCurrentAnimatorStateInfo(0).shortNameHash;
-                quiet = !p.anim.IsInTransition(0) && (state == PetClips.MoveId || state == HoverId);
-            }
+            IdleTake(p, ref quiet);
+            p.soft = Mathf.MoveTowards(p.soft, p.foe && p.Mood >= 1 ? 1 : 0, dt * 4);
+            p.happy = Mathf.MoveTowards(p.happy, p.foe && p.Mood >= 2 ? 1 : 0, dt * 4);
+            bool incoming = p.tin != null && focus != null && focus.foe && (focus.charging || focus.tail.live) && p.dizzy <= 0;
+            p.brace = Mathf.MoveTowards(p.brace, incoming ? 1 : 0, dt * 7);
             p.idle = Mathf.MoveTowards(p.idle, quiet ? 1 : 0, dt * 9);
             p.phase += dt * BreathRate;
             p.flinch = quiet && p.startle < 9 ? Mathf.Sin(Mathf.PI * Mathf.Sqrt(p.startle / 9)) : 0;
@@ -1059,9 +1154,32 @@ namespace Lingmu.World
                     look = Mathf.Clamp(angle, -19, 19) * Mathf.Max(p.flinch, Mathf.Sin(t));
                 }
             }
+            // 12-13 (QX, battle 2.0): Shy pets pull back and peek. Approaching and rejoicing use separate rhythms. 建议
+            float tense = p.foe ? 1 - p.soft : 0;
+            float peek = Mathf.Pow(Mathf.Max(0, Mathf.Sin(p.phase * .74f)), 3);
+            look += tense * (p.shy ? 24 : 12) * Mathf.Sin(p.phase * .65f);
             p.glance = Mathf.MoveTowards(p.glance, look, dt * 85);
+            p.flinch += tense * p.idle * (p.shy ? .68f : .42f) + p.brace * .72f;
+            float approach = (p.soft - p.happy) * (.075f + .046f * Mathf.Sin(p.phase));
+            float retreat = tense * (p.shy ? .155f : .05f) * peek;
+            float shift = tense * Mathf.Sin(p.phase * (p.shy ? 12.5f : 1.21f)) * (p.shy ? .021f : .046f);
+            float joy = Mathf.Max(0, Mathf.Sin(2 * p.phase));
+            // 12-13 (QX, battle 2.0): A glance can turn away while the paws still drift toward the current shooter.
+            var toward = p.holder.forward;
+            if (p.foe && focus != null && !focus.foe && focus.holder)
+                toward = Vector3.ProjectOnPlane(focus.holder.position - p.holder.position, Vector3.up).normalized;
+            p.step = p.idle * (toward * (approach - retreat) + p.holder.right * shift +
+                Vector3.up * (.105f * p.happy * joy * joy + .021f * (p.soft - p.happy) * peek));
         }
         internal const float BreathRate = 2 * Mathf.PI / 1.8f;
+        // 12-13 (QX, battle 2.0): Keep the fitted toes planted as the chest lowers. Use absolute scale to avoid cumulative shrink. 建议
+        static void Posture(PetView p, float sink)
+        {
+            float tall = 1 - sink, wide = 1 + .45f * sink;
+            p.posture = new Vector3(wide, tall, wide);
+            p.model.localScale = Vector3.Scale(p.modelScale, Vector3.one * wide + p.modelUp * (tall - wide));
+            p.model.localPosition = Vector3.Scale(p.fitted, p.posture);
+        }
 
         // 12-12 (QR, review round 9): Integrate the bounce separately so replay can refresh placement without stepping it twice.
         void Wobble(PetView v, float dt)
@@ -1087,7 +1205,13 @@ namespace Lingmu.World
             // 12-13 (QW, owner feedback): Widen a little into the crouch, keep the chest motion below the resting scale tolerance. 建议
             // 12-13 (QW, owner feedback): A deep crouch must not invert the breath. 建议
             float breath = .02f * Mathf.Sin(v.phase) * v.idle * (1 - Mathf.Clamp01(v.crouch));
-            float sink = .10f * v.crouch + .055f * v.flinch - breath;
+            // 12-13 (QX, battle 2.0): The belly, forepaws and tin brace together before a wild charge. 建议
+            float sink = .10f * v.crouch - breath + .135f * v.brace;
+            // 12-13 (QX, battle 2.0): A settled jelly must return to rest even while the wild pet remains tense. 建议
+            if (v.foe)
+                Posture(v, .055f * v.flinch + v.idle * ((1 - v.soft) * (v.shy ? .10f : .074f) -
+                    .037f * v.soft + .043f * v.happy * Mathf.Cos(v.phase * 2)));
+            else sink += .055f * v.flinch;
             scale = Vector3.Scale(scale, new Vector3(1 + .45f * sink, 1 - sink, 1 + .45f * sink));
             // 12-12 (QT, precision round): The short contact pulse always works from the current unpulsed scale. 建议
             // 12-13 (QW, owner feedback): Let the brace share the same unpulsed baseline as a contact. 建议
@@ -1102,7 +1226,16 @@ namespace Lingmu.World
             }
             // 12-12 (QT, precision round): Align the lean with the same eased compression as the paws. 建议
             // 12-13 (QW, owner feedback): Keep the silhouette low during a pull and let an onlooker rock back on surprise. 建议
+            // 12-13 (QX, battle 2.0): Curious head tilt and a restrained whole-body sway also read on the guardian's hover. 建议
             float yaw = 0, roll = v.bank, pitch = v.lean - 6 * v.crouch - 8 * v.brake - 3 * v.flinch;
+            if (v.foe)
+            {
+                float t = v.phase;
+                roll += v.idle * ((v.soft - v.happy) * (5 + 3 * Mathf.Sin(t)) + v.happy * 5 * Mathf.Sin(t * 2) +
+                    (1 - v.soft) * (v.shy ? 1.7f * Mathf.Sin(10 * t) : 3.8f * Mathf.Sin(t)));
+                pitch += v.idle * (7 * (1 - v.soft) - 4 * v.soft);
+                yaw += .43f * v.idle * v.glance;
+            }
             v.twirlCool -= dt;
             if (v.twirl > 0)
             {
@@ -1114,8 +1247,12 @@ namespace Lingmu.World
             {
                 v.dizzy = Mathf.Max(0, v.dizzy - dt);
                 // 12-13 (QW, owner feedback): After the recoil, a long daze plays the authored dizzy take instead of the plain gait. 建议
-                if (v.dazedPose < 0 && v.dizzy > .7f && v.hitAge >= 8 && v.reaction <= 0 && !v.charging && !v.locked && PetClips.State(v.anim, "dizzy") != null)
-                { v.dazedPose = ++v.pose; PetClips.Play(v.anim, "dizzy", .15f); }
+                // 12-13 (QX, battle 2.0): A seated wobble has priority over the free-standing dizzy take. 建议
+                if (v.dazedPose < 0 && v.dizzy > .25f && v.hitAge >= 8 && v.reaction <= 0 && !v.charging && !v.locked)
+                {
+                    string daze = v.tin != null && PetClips.State(v.anim, "tin_wobble") != null ? "tin_wobble" : "dizzy";
+                    if (PetClips.Play(v.anim, daze, .15f)) v.dazedPose = ++v.pose;
+                }
                 // 12-13 (QW, owner feedback): Let the incoming charge finish its directional recoil before adding the dizzy sway. 建议
                 // 12-13 (QW, owner feedback): Match the dazed sway to the duration of this take. 建议
                 float fade = Mathf.Clamp01(v.dizzy / .6f) * Mathf.SmoothStep(0, 1, (v.hitAge - 5) / 3), a = fx.Clock * 8.5f;
@@ -1132,23 +1269,105 @@ namespace Lingmu.World
             v.unpressed = v.jelly.localRotation = Quaternion.Euler(Mathf.Clamp(pitch, -18, 18), yaw, Mathf.Clamp(roll, -16, 16));
         }
 
-        // 12-13 (QW, owner feedback): Resolve even a close pass on its actual frame. Keep the relay hop without spinning the receiver. 建议
+        // 12-13 (QX, battle 2.0): Start both sides on the same contact sample. Paint can outlive the two or three held body frames. 建议
+        void React(PetView p, Vector3 away, float distance, bool crack, bool stagger, bool striking = false)
+        {
+            p.knock = away.sqrMagnitude > .0001f ? away.normalized : -p.holder.forward;
+            p.hitFrame = Time.frameCount;
+            p.hitAge = 0;
+            p.step = Vector3.zero;
+            p.distance = distance;
+            p.stagger = stagger;
+            p.startled = crack;
+            p.idle = p.flinch = p.glance = 0;
+            // 12-13 (QX, battle 2.0): Release the crouch before the absolute contact pose takes over. 建议
+            if (p.foe) Posture(p, 0);
+            p.unpressed = Quaternion.identity;
+            bool heavy = distance >= .25f || stagger;
+            p.squeeze = (heavy ? .235f : .15f) * (p.boss ? .72f : 1);
+            float until = fx.Beat + (heavy ? .095f : .064f);
+            p.holdUntil = p.locked ? Mathf.Max(p.holdUntil, until) : until;
+            if (p.tin != null)
+            {
+                // 12-13 (QX, battle 2.0): A struck tin rebounds as a unit before the rider gets dizzy. 建议
+                if (!striking) p.tin.Contact(true);
+                // 12-13 (QX, battle 2.0): Enter the fallback squint before the pair freezes, even on a same-frame redraw. 建议
+                p.shutEyes = striking ? .13f : .38f;
+                Expression(p, 0);
+                return;
+            }
+            if (striking) return;
+            p.facing = p.holder.localRotation;
+            p.twirl = 0;
+            if (p.speedParam) p.anim.SetFloat(PetClips.SpeedId, 0);
+            // 12-13 (QX, battle 2.0): Take the flinch first, then let Settle restore the current mood, daze or friendship. 建议
+            p.reactionPose = ++p.pose;
+            p.reaction = stagger ? .48f : .40f;
+            p.playback = 1;
+            if (p.boss) PetClips.Guardian(p.anim, "hurt", fade: .08f, held: true);
+            else
+            {
+                var clip = stagger ? "hit_heavy" : crack ? "startle" : heavy ? "hit_heavy" : "hit_light";
+                // 12-13 (QX, battle 2.0): Keep authored eyes when available, otherwise let the existing blink texture answer immediately. 建议
+                if (!PetClips.Play(p.anim, clip, held: true))
+                {
+                    p.shutEyes = .38f;
+                    Expression(p, 0);
+                }
+                if (stagger && p.revealedCalm < Gale.CalmMax) Dizzy(p, 1.45f);
+            }
+        }
+
+        // 12-13 (QX, battle 2.0): Recoil is an absolute offset, never integrated into the replay, the avoidance solver or the next frame. 建议
+        static Vector3 Recoil(PetView p)
+        {
+            if (p.hitAge >= 12) return Vector3.zero;
+            float t = p.hitAge;
+            float fly = Mathf.SmoothStep(0, 1, t / 3) * Mathf.SmoothStep(1, 0, (t - 3) / 9);
+            float up = p.stagger ? .17f : p.startled ? .105f : .035f;
+            return p.knock * (p.distance * fly) + Vector3.up * (up * Mathf.Sin(Mathf.PI * Mathf.Clamp01(t / 8)));
+        }
+
+        // 12-13 (QX, battle 2.0): Override the tiny inner translation for a seated rider. Its chest must stay on the same lip. 建议
+        static void ContactBody(PetView p)
+        {
+            if (p.hitAge >= 12 || !p.jelly) return;
+            if (p.tin != null)
+            {
+                p.model.localPosition = p.fitted;
+                p.recoil = 0;
+                p.push = Vector3.zero;
+            }
+            float t = p.hitAge;
+            float press = t < 3 ? Mathf.SmoothStep(1, -.64f, t / 3) : Mathf.SmoothStep(-.64f, 0, (t - 3) / 6);
+            float height = 1 - p.squeeze * press;
+            float width = 1 / Mathf.Sqrt(height);
+            p.jelly.localScale = Vector3.Scale(p.springScale, new Vector3(width, height, width));
+            float snap = t < 2 ? Mathf.Lerp(.64f, 1, t * .5f) : Mathf.SmoothStep(1, 0, (t - 2) / 7);
+            float tilt = (p.stagger ? 22 : p.startled ? 17 : 13) * snap;
+            float wobble = p.stagger ? Mathf.Sin(t * 1.06f) * Mathf.SmoothStep(11, 0, t / 12) : 0;
+            float glance = p.startled ? Mathf.Sin(Mathf.PI * t / 12) * 16 * Mathf.Sign(Vector3.Dot(p.knock, p.holder.right)) : 0;
+            p.jelly.rotation = Quaternion.AngleAxis(tilt, Vector3.Cross(Vector3.up, p.knock)) *
+                p.holder.rotation * p.unpressed * Quaternion.Euler(0, -glance, wobble);
+        }
+
+        // 12-13 (QX, battle 2.0): Derive tier from the recorded contact press, including the partner bonus. Never read ahead to the resolved shot. 建议
         void Receive(PetView p)
         {
             var source = p.struckBy;
             if (!p.holder || source == null || p.lastHit == p.hitAt) return;
             p.lastHit = p.hitAt;
-            // 12-13 (QW, owner feedback): The source is already travelling when the receiver reacts.
-            p.twirl = 0;
-            if (p.foe == source.foe) return;
-            p.knock = p.impactNormal;
-            p.hitFrame = Time.frameCount;
-            p.hitAge = 0;
-            p.facing = p.holder.localRotation;
-            if (p.speedParam) p.anim.SetFloat(PetClips.SpeedId, 0);
-            p.idle = p.flinch = p.glance = 0;
-            p.unpressed = Quaternion.identity;
-            if (p.cheerUntil <= fx.Clock) p.hopVel = 0;
+            bool crack = p.foe && p.previousShell > p.revealedShell;
+            bool broke = crack && p.revealedShell == 0;
+            p.previousShell = p.revealedShell;
+            float force = p.press / (p.boss ? .083f : .165f);
+            float distance = broke || force >= 1.13f ? .35f : force >= 1 ? .26f : .15f;
+            var away = p.impactNormal;
+            if (away == Vector3.zero) away = Vector3.ProjectOnPlane(p.holder.position - source.holder.position, Vector3.up);
+            React(p, away, distance, crack, broke);
+            React(source, -away, distance * .45f, false, false, true);
+            source.holdUntil = Mathf.Max(source.holdUntil, p.holdUntil);
+            if (broke) source.tin?.Cheer();
             foreach (var friend in pets)
                 if (friend != p && friend.foe == p.foe && !friend.tail.live && friend.holder && friend.holder.gameObject.activeInHierarchy)
                     friend.startle = 0;
@@ -1159,12 +1378,20 @@ namespace Lingmu.World
         {
             // 12-12 (QT, precision round): Run before projection and through the held pose, including same-frame replay redraws.
             bool moving = false;
+            // 12-13 (QX, battle 2.0): Arm both springs before posing either one, even if the hitter was spawned first.
+            foreach (var pet in pets) Receive(pet);
             foreach (var pet in pets)
             {
-                // 12-13 (QW, owner feedback): The first recoil must be visible to the replay coroutine before the next Update.
-                Receive(pet);
+                // 12-13 (QX, battle 2.0): Full calm can also come from a wisp or a snack. Cheer once at the displayed threshold.
+                if (pet.foe && pet.lastCalm < Gale.CalmMax && pet.revealedCalm >= Gale.CalmMax)
+                {
+                    if (!pet.stagger || pet.hitAge >= 12) (pet.struckBy ?? shooter)?.tin?.Cheer();
+                    if (pet.reaction <= 0 && pet.snackFriend == null && !pet.boss) Act(pet, "happy");
+                }
+                pet.lastCalm = pet.revealedCalm;
                 fx.ContactPose(pet);
-                // 12-13 (QX, battle 2.0): Refit immediately for coroutine captures.
+                // 12-13 (QX, battle 2.0): Rebuild from the unpressed spring, including same-frame coroutine samples.
+                ContactBody(pet);
                 pet.tin?.Pose();
                 if (pet.struckBy != null) moving = true;
             }
@@ -1187,11 +1414,14 @@ namespace Lingmu.World
                     // 12-12 (QT, precision round): Correct either sign of foot drift with one transform read for every support on the body.
                     var pose = p.jelly.localToWorldMatrix;
                     float lift = float.NegativeInfinity;
-                    // 12-13 (QX, battle 2.0): Plant the rolled foot of the bowl, not the tucked paws. 建议
-                    if (p.tin != null) lift = Gale.PetR * .76f * new Vector2(pose.m10, pose.m12).magnitude;
-                    else foreach (var sole in p.soles) lift = Mathf.Max(lift, -pose.MultiplyVector(sole).y);
+                    // 12-13 (QX, battle 2.0): Plant at the new, narrower rolled foot. 建议
+                    if (p.tin != null) lift = Gale.PetR * .61f * new Vector2(pose.m10, pose.m12).magnitude;
+                    // 12-13 (QX, battle 2.0): Project the toes with the same per-frame skin posture as the visible mesh.
+                    else foreach (var sole in p.soles)
+                        lift = Mathf.Max(lift, -pose.MultiplyVector(Vector3.Scale(sole, p.posture)).y);
                     // 12-13 (QW, owner feedback): Plant on the current replay sample from the first tick.
-                    p.planted = p.holder.position + Vector3.up * (lift + p.hop * p.holder.localScale.y);
+                    // 12-13 (QX, battle 2.0): Add the bounded reaction before avoidance so the camera, shell and shadow follow it.
+                    p.planted = p.holder.position + Vector3.up * (lift + p.hop * p.holder.localScale.y) + p.step + Recoil(p);
                     // 12-12 (QT, precision round): Let the friendship step return with the last centimetres of the hop. 建议
                     if (p.hop <= 0 && p.hopVel <= 0) p.greet = Vector3.zero;
                     p.planted += p.greet * Mathf.Min(.32f, p.hop * .92f);
@@ -1448,6 +1678,14 @@ namespace Lingmu.World
         // 12-13 (QW, owner feedback): The live clock covers all reactions, including a mid-hit change of replay speed. 建议
         public void Soothe(PetView pet)
         {
+            // 12-13 (QX, battle 2.0): Receive selects the take after Bonk. Blocked guardian contacts have no Bonk or calm award. 建议
+            if (pet.boss && runner != null && (pet.struckBy == null || pet.lastHit == pet.hitAt))
+            {
+                React(pet, pet.impactNormal, .15f, false, false);
+                React(runner, -pet.impactNormal, .07f, false, false, true);
+                return;
+            }
+            if (pet.struckBy != null && pet.lastHit != pet.hitAt) return;
             Act(pet, "hit");
             pet.reactionPose = pet.pose;
             pet.reaction = .5f;
@@ -1460,11 +1698,9 @@ namespace Lingmu.World
         static void Settle(PetView pet, float dt)
         {
             if (pet.pose != pet.reactionPose) { pet.reaction = 0; return; }
-            // 12-12 (QT, precision round): Hold the first expression for 150 ms after thaw before opening into joy or relaxing. 建议
-            float before = pet.reaction;
-            // 12-13 (QW, owner feedback): Do not multiply by speed a second time.
+            // 12-13 (QX, battle 2.0): Keep the expression through recovery. A short snack take may still settle early. 建议
             pet.reaction -= dt;
-            if (before > .35f && pet.reaction <= .35f)
+            if (pet.reaction <= 0 || (pet.hitAge >= 12 && pet.reaction <= .35f))
             {
                 if (pet.revealedCalm >= Gale.CalmMax)
                 {
@@ -1608,6 +1844,9 @@ namespace Lingmu.World
         {
             foreach (var pet in foes)
             {
+                // 12-13 (QX, battle 2.0): Start from the displayed shell before the first replay event.
+                pet.previousShell = pet.revealedShell;
+                pet.lastCalm = pet.revealedCalm;
                 Mark(ref pet.aimMark, "heartline", pet.Head, Color.white);
                 CircleHint(pet, true); CircleHint(pet, false);
             }
@@ -1627,6 +1866,13 @@ namespace Lingmu.World
             // 12-12 (QT, precision round): Fit the actual outer radius despite the inherited pet scale. Mark the three pull tiers without a global colour change. 建议
             shooter.pull = Mathf.Clamp01(power);
             shooter.charging = true;
+            // 12-13 (QX, battle 2.0): A bank can aim away from the recipient. Look at the first foe on the real predicted path.
+            if (shooter.tin != null)
+            {
+                shooter.tin.LookAt = null;
+                foreach (var hit in shot.hits)
+                    if (hit.kind == "body" && hit.by < 0) { shooter.tin.LookAt = foes[hit.index]; break; }
+            }
             // 12-13 (QW, owner feedback): Cinch the painted ring while preserving its tested anchor.
             float radius = GaleFx.PullRadius(shooter.pull);
             shooterPaint.localScale = Vector3.one * (radius / (.84f * shooter.circleScale));
@@ -1755,7 +2001,12 @@ namespace Lingmu.World
             fx.windGaps.Clear();
             heartMarks.Clear();
             // 12-12 (QT, precision round): Reset only the gesture. Let the spring unfold through the first travel frames. 建议
-            if (shooter != null) { shooter.pull = 0; shooter.charging = false; }
+            // 12-13 (QX, battle 2.0): A cancelled aim must release the previous target.
+            if (shooter != null)
+            {
+                shooter.pull = 0; shooter.charging = false;
+                if (shooter.tin != null) shooter.tin.LookAt = null;
+            }
             shooterPaint.localScale = Vector3.one;
             PropFx.Tint(warmBand, new Color(1, .87f, .58f));
             band.Flush();

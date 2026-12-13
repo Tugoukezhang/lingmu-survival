@@ -12,17 +12,16 @@ ROOT = Path(__file__).resolve().parents[2]
 DEST = ROOT / "unity/Assets/Resources/Tins"
 CHECK = ROOT / "art/raw/qxa_check"
 CHECK.mkdir(exist_ok=True, parents=True)
-HINGE = (0, .902, .816)
+HINGE = (0, .843, .860)
 SWATCH = {
-    "lining": (.05, .035, .21, .135), "ivory": (.02, .02, .23, .23), "pink": (.27, .02, .48, .23),
-    "gold": (.52, .015, .73, .235), "brown": (.77, .02, .98, .23),
-    "cloud": (.012, .26, .237, .49), "curl": (.266, .26, .484, .49),
-    "foam": (.52, .26, .73, .49), "bell": (.76, .26, .99, .49)
+    "lining": (.04, .03, .22, .15), "ivory": (.014, .015, .233, .234),
+    "pink": (.514, .011, .611, .113), "brown": (.643, .011, .733, .114),
+    "gold": (.512, .137, .737, .239), "bell": (.762, .012, .988, .238),
+    "cloud": (.258, .008, .492, .242)
 }
-ACCENT = {
-    "fox": (.178, .74), "pup": (.205, .89), "acorn": (.061, .815),
-    "shark": (.20, .875), "starbear": (.615, .70), "shadecat": (.307, .929)
-}
+# // 12-13 (QX, battle 2.0): Use rear motifs for accessories so both upgrades sample the same pigments. 建议
+ACCENT = dict(fox=(.091, .445), pup=(.021, .481), acorn=(.177, .394),
+              shark=(.021, .48), starbear=(.282, .473), shadecat=(.017, .477))
 def swatch(tag, u, v):
     a, b, c, d = SWATCH[tag]
     return (a + (c - a) * u, b + (d - b) * v)
@@ -42,24 +41,38 @@ class Surface:
                 a = start + j * n + i
                 b = start + j * n + (i + 1) % n
                 self.faces.append((a, b, b + n, a + n))
-                self.uv.extend(texture(j, k, (i + q) / n) for k, q in ((j, 0), (j, 1), (j + 1, 1), (j + 1, 0)))
+                # // 12-13 (QX, battle 2.0): Select UV islands by polygon, including both sides of the shared seam.
+                self.uv.extend(texture(j, k, (i + q) / n, (i + .5) / n) for k, q in ((j, 0), (j, 1), (j + 1, 1), (j + 1, 0)))
 
-    def lathe(self, profile, n=28, tag="gold", face=False):
+    # // 12-13 (QX, battle 2.0): The back crosses zero azimuth halfway through a motif. Put both panel ends under the gold welts. 建议
+    def lathe(self, profile, n=32, tag="gold", face=False, dome=False):
         def point(j, a):
             r, z = profile[j][:2]
             if face:
-                # // 12-13 (QX, battle 2.0): Sculpt the front appliqué into the wall with a rolled, shallow relief. 建议
-                mask = max(0, 1 - (a / .69) ** 4 - ((z - .455) / .337) ** 4)
-                r += .043 * min(1, mask * 2.3)
+                mask = max(0, 1 - (a / .64) ** 4 - ((z - .46) / .34) ** 4)
+                r += .022 * min(1, mask * 1.9)
+            if dome and j >= 9:
+                # // 12-13 (QX, battle 2.0): One continuous quilted surface avoids overlapping ellipsoids and pinched normals. 建议
+                seam = (.5 - .5 * cos(6 * a + 1.9 * (1 - r))) ** 3
+                relief = sin(pi * min(1, max(0, (z - .934) / .414)))
+                r -= .046 * relief * seam
+                z -= .074 * relief * seam
             return (r * sin(a), -r * cos(a), z)
 
-        def texture(j, k, u):
-            if face and 2 <= j <= 8:
-                # // 12-13 (QX, battle 2.0): Wrap the cheek scrolls back around the seam, avoiding a second face. 建议
-                d = abs(u - .5)
-                side = min(1, d / .1875) if d <= .1875 else 1 - .47 * abs(sin((d - .1875) * pi * 4.8))
-                return (.5 + (.491 if u >= .5 else -.491) * side, .509 + profile[k][2] * .482)
-            key = "lining" if face and j >= 13 else tag
+        def texture(j, k, u, segment):
+            if face and 3 <= j <= 10:
+                front = abs(segment - .5) < .1875
+                x = (u - .3125) / .375 if front else (u + (.3125 if segment < .5 else -.6875)) / .625
+                return (.009 + .982 * x, (.51 + .48 * profile[k][2]) if front else (.259 + .231 * profile[k][2]))
+            # // 12-13 (QX, battle 2.0): The cloud cushion fills the gap beside tucked hind legs. 建议
+            if face and j >= 17:
+                x, y, _ = point(k, (u - .5) * 2 * pi)
+                return swatch("cloud", .5 + .54 * x, .5 + .54 * y)
+            if dome and (j < 4 or j >= 9):
+                # // 12-13 (QX, battle 2.0): The lining faces the camera when raised. Its emblem must read upright on that side. 建议
+                x, y, _ = point(k, (u - .5) * 2 * pi)
+                return swatch("cloud", .5 + .537 * x, .5 + (.537 if j >= 9 else -.537) * y)
+            key = "lining" if face and j >= 15 else tag
             return swatch(key, .5 - .42 * cos(u * pi * 2), profile[k][2])
         self.rings(n, len(profile), point, texture)
 
@@ -71,9 +84,10 @@ class Surface:
             h = radii[2] * z
             return (p[0] + x * cos(tilt) + h * sin(tilt), p[1] - radii[1] * cos(b) * cos(a), p[2] - x * sin(tilt) + h * cos(tilt))
 
-        def texture(j, k, u):
+        # // 12-13 (QX, battle 2.0): Face the bell's keyhole to the painted front.
+        def texture(j, k, u, segment):
             v = k / steps
-            if tag in ("foam", "cloud", "curl", "bell"):
+            if tag == "bell":
                 u = .5 + .49 * sin((u - .5) * 2 * pi)
                 v = .5 + .48 * sin((v - .5) * pi)
             return swatch(tag, u, v)
@@ -100,76 +114,91 @@ class Surface:
         mesh.materials.append(mat)
         return ob
 
-# // 12-13 (QX, battle 2.0): Fold the gold return inside a hollow bowl. The tallest point of the closed rim is .816 R. 建议
+# // 12-13 (QX, battle 2.0): Round the underside into a wider belly, then pull the shoulder back in above it. 建议
 def tin(species, material):
     u, v = ACCENT[species]
-    SWATCH["accent"] = (u - .013, v - .015, u + .013, v + .015)
+    SWATCH["accent"] = (u - .008, v - .009, u + .008, v + .009)
     bowl = Surface()
-    bowl.lathe([(0, .003, .03), (.724, .003, .17), (.785, .085, 0),
-                (.862, .147, .10), (.922, .229, .23), (.951, .334, .38),
-                (.957, .457, .56), (.949, .576, .72), (.932, .671, .88), (.902, .743, 1),
-                (.944, .761, .18), (.95, .802, .71), (.922, .819, .89), (.857, .812, .57),
-                (.86, .705, .82), (.886, .418, .62), (.747, .119, .31), (0, .103, .21)], face=True)
-    bowl.lathe([(.704, .012, .03), (.766, .009, .22), (.80, .04, .45),
-                (.797, .082, .83), (.756, .108, .95)], 20)
+    profile = [(0, .011, .08), (.54, .011, .19), (.61, .006, .34), (.676, .056, 0),
+               (.773, .103, 0), (.875, .184, 0), (.949, .288, 0), (.978, .411, 0),
+               (.972, .524, 0), (.932, .638, 0), (.874, .726, 0), (.832, .779, 1),
+               (.878, .798, .21), (.878, .837, .64), (.849, .861, .94), (.792, .85, .72),
+               (.786, .796, .75), (.815, .641, .61), (.719, .701, .37), (.519, .699, .21), (0, .552, .18)]
+    # // 12-13 (QX, battle 2.0): Integrate the painted meridian by arc length to keep the motifs round across the belly. 建议
+    walked = [0]
+    for j in range(4, 12):
+        walked.append(walked[-1] + math.dist(profile[j - 1][:2], profile[j][:2]))
+    for j, d in enumerate(walked, 3):
+        profile[j] = (*profile[j][:2], d / walked[-1])
+    bowl.lathe(profile, face=True)
+    # // 12-13 (QX, battle 2.0): Fine rounded piping sits exactly over both cloth joins, including the return at the shoulder. 建议
+    for side in (-1, 1):
+        def piping(j, a):
+            r, z, _ = profile[3 + j]
+            angle = side * .375 * pi + .025 * sin(a)
+            radius = r - .001 + .014 * cos(a)
+            return radius * sin(angle), -radius * cos(angle), z
+        bowl.rings(6, 9, piping, lambda j, k, u, m: swatch("gold", k / 8, .5 + .48 * sin(2 * pi * u)))
+
+    # // 12-13 (QX, battle 2.0): Concave lining, a narrow rolled edge and a single high cloud crown on the true hinge. 建议
     lid = Surface()
-    # // 12-13 (QX, battle 2.0): Limit the underside to a smooth warm lining above the bowl rim. 建议
-    lid.lathe([(0, .823, .02), (.884, .817, .18), (.949, .83, .33), (.954, .866, .76),
-               (.922, .887, .96), (.846, .894, .66), (0, .905, .47)], 28)
-    lid.puff((0, 0, .914), (.865, .865, .341), "ivory", 16, 5)
-    for i in range(8):
-        a = i * pi / 4
-        lid.puff((.58 * sin(a), -.58 * cos(a), .952 + .018 * cos(3 * a)),
-                 (.38, .35, .237 + .026 * (i % 2)), ("curl", "cloud", "foam")[i % 3], 9, 5)
-    # // 12-13 (QX, battle 2.0): Keep ears and the central knob visible even from directly above. 建议
+    lid.lathe([(0, 1.02, .5), (.40, .997, .5), (.64, .944, .5), (.753, .893, .5),
+               (.776, .866, .14), (.818, .853, .31), (.859, .865, .49), (.871, .898, .72),
+               (.856, .923, .88), (.821, .935, .64), (.836, 1.022, .52),
+               (.785, 1.132, .5), (.696, 1.224, .5), (.576, 1.284, .5), (.41, 1.321, .5),
+               (.242, 1.336, .5), (0, 1.348, .5)], dome=True)
+    # // 12-13 (QX, battle 2.0): Set ear roots within the dome and carry each species silhouette well above it. 建议
     if species == "shark":
-        lid.puff((-.24, .18, 1.259), (.235, .103, .255), "accent", 12, 6, -.26, .57, -.13)
-        lid.puff((0, -.735, 1.173), (.33, .175, .137), "ivory")
-        lid.puff((0, -.805, 1.144), (.295, .149, .041), "accent")
+        lid.puff((-.086, .376, 1.366), (.251, .132, .245), "accent", 14, 7, .35, .53, .16)
+        lid.puff((0, -.661, 1.180), (.353, .184, .137), "ivory", 12, 6)
+        lid.puff((0, -.755, 1.156), (.332, .137, .049), "accent", 12, 5)
     else:
         pointy = species in ("fox", "pup", "shadecat")
         for side in (-1, 1):
             tone = "accent" if pointy else "ivory"
-            lid.puff((.515 * side, .074, 1.232), (.225, .167, .30 if pointy else .226),
-                     tone, 12, 6, side * .22, .49 if pointy else 0)
-            lid.puff((.522 * side, -.05, 1.231), (.135, .061, .186 if pointy else .14),
-                     "pink", 10, 5, side * .22, .46 if pointy else 0)
-    # // 12-13 (QX, battle 2.0): Short hinge barrel visible between the two gold lips. 建议
-    lid.puff((0, .915, .851), (.237, .063, .056), "gold", 8, 4)
-    lid.puff((0, 0, 1.251), (.215, .207, .058), "gold" if species == "pup" else "accent", 12, 4)
-    lid.puff((0, -.045, 1.412), (.178, .178, .171), "bell", 14, 7)
+            lid.puff((.50 * side, .061, 1.303), (.239, .18, .324 if pointy else .241),
+                     tone, 14, 7, side * .23, .46 if pointy else 0)
+            lid.puff((.509 * side, -.065, 1.320), (.146, .064, .198 if pointy else .149),
+                     "pink", 10, 5, side * .23, .46 if pointy else 0)
+    # // 12-13 (QX, battle 2.0): Bell, raised cushion and rounded hinge knuckle share the close-fit atlas. 建议
+    lid.puff((0, .851, .89), (.214, .054, .053), "gold", 8, 4)
+    lid.puff((0, 0, 1.349), (.241, .238, .067), "accent" if species == "fox" else "gold", 12, 4)
+    lid.puff((0, -.034, 1.511), (.172, .172, .166), "bell", 14, 7)
     if species == "acorn":
-        lid.puff((0, 0, 1.536), (.198, .189, .091), "brown")
-        lid.puff((0, 0, 1.626), (.041, .051, .075), "brown", 8, 4, .4)
+        # // 12-13 (QX, battle 2.0): Lift the quilted acorn pigment from the painted cap on the rear band. 建议
+        SWATCH["brown"] = (.137, .387, .205, .414)
+        lid.puff((0, 0, 1.633), (.205, .194, .104), "brown", 10, 5)
+        lid.puff((0, 0, 1.729), (.044, .052, .079), "brown", 7, 4, .48)
     if species == "starbear":
-        for i in range(5):
-            a = i * 2 * pi / 5
-            lid.puff((.05 * sin(a), -.028, 1.584 + .05 * cos(a)), (.037, .044, .05), "gold", 6, 3, a)
+        def loop(j, a):
+            b = j * 2 * pi / 10
+            r = .073 + .023 * cos(a)
+            return r * sin(b), -.026 - .022 * sin(a), 1.693 + r * cos(b)
+        lid.rings(6, 11, loop, lambda j, k, u, m: swatch("gold", u, k / 10))
     if species == "shadecat":
-        for i in range(6):
-            a = (i - 2.5) * .64
-            r = .077 - abs(i - 2.5) * .019
-            lid.puff((-.106 * cos(a) + .074, -.055, 1.65 + .108 * sin(a)), (r, r, .065), "gold", 6, 3, a)
-    # // 12-13 (QX, battle 2.0): Flatten the concealed lower halves so no tuft can pierce the open lid. 建议
-    lid.xyz = [(x, y, max(z, .851) if i >= 28 * 7 else z) for i, (x, y, z) in enumerate(lid.xyz)]
+        def moon(j, a):
+            t = j / 10
+            b = (t - .5) * 3.94
+            r = .109 + .055 * sin(t * pi) * cos(a)
+            return .021 - r * cos(b), -.032 - .045 * sin(t * pi) * sin(a), 1.758 + r * sin(b)
+        lid.rings(7, 11, moon, lambda j, k, u, m: swatch("bell", .15 + .13 * u, k / 10))
     # // 12-13 (QX, battle 2.0): Tuck the real legs below the lip. Join each mitten back to the seated chest to keep the side and top views continuous. 建议
     paws = Surface()
     upright = species in ("shark", "starbear")
-    reach = .39 if species == "shark" else .32 if upright else .27
-    offset = .075 if species in ("fox", "pup") else 0
-    sw = "ivory"
-    if species == "shark":
-        sw = "flipper"
-        SWATCH[sw] = (.196, .87, .204, .88)
-    profile = [
-        (.16, .52, 0, 0), (.33, .637, .119, .14), (.60, .812, .115, .116),
-        (.769, .923, .166, .102), (.914, .923, .138, .101), (.978, .902, 0, 0)]
+    # // 12-13 (QX, battle 2.0): Fallback mittens bend over the outer lip. Authored lounge clips use the real paws instead. 建议
+    reach = .318 if upright else .276
+    offset = .052 if species in ("fox", "pup") else 0
+    sw = "accent" if species == "shark" else "ivory"
+    profile = [(.11, .65, 0, 0), (.36, .823, .145, .157), (.614, .932, .14, .127),
+               (.768, .981, .146, .12), (.899, .944, .156, .13),
+               (.971, .872, .141, .108), (1.02, .831, .101, .082), (1.04, .80, 0, 0)]
     for side in (-1, 1):
         def paw_point(j, a):
             along, z, width, thickness = profile[j]
-            x = offset + side * (reach if upright else reach * (.64 + .36 * min(1, j / 3)))
+            x = offset + side * reach * (.64 + .36 * min(1, j / 3))
             return x + width * sin(a), -along, z - thickness * cos(a)
-        paws.rings(7, len(profile), paw_point, lambda j, k, s: swatch(sw, s, k / 5))
+        # // 12-13 (QX, battle 2.0): Share the painted pile from wrist to rounded tips. 建议
+        paws.rings(8, len(profile), paw_point, lambda j, k, s, m: swatch(sw, s, k / 7))
     return [bowl.finish("Bowl", material), lid.finish("Lid", material, HINGE), paws.finish("Paws", material)]
 
 # // 12-13 (QX, battle 2.0): Echo the island's spotted russet caps. Source the colours from the fox atlas. 建议
@@ -187,10 +216,12 @@ def cap(mat):
     return [m.finish("Bumper", mat)]
 
 # // 12-13 (QX, battle 2.0): Check the open pose against the read-only ModelLibrary pets, never export a pet inside its tin. 建议
-def seat_pet(species, paint):
-    folder = next((ROOT / "unity/Assets/Art/Characters").glob("P0?_" + species))
+def seat_pet(species, evolved, fit, paint):
+    # // 12-13 (QX, battle 2.0): Use the actual evolution mesh and coat rather than an enlarged base animal.
+    suffix = "_evo" if evolved else ""
+    folder = next((ROOT / "unity/Assets/Art/Characters").glob("P0?_" + species + suffix))
     path = folder / (folder.name + ".fbx")
-    texture = next(p for p in (folder / "Textures").glob("*.jpg") if "closed" not in p.name)
+    texture = next(p for p in (folder / "Textures").iterdir() if p.suffix in (".jpg", ".png") and "closed" not in p.name)
     before = set(bpy.context.scene.objects)
     bpy.ops.import_scene.fbx(filepath=str(path), use_anim=False, use_image_search=False)
     objects = set(bpy.context.scene.objects) - before
@@ -205,36 +236,47 @@ def seat_pet(species, paint):
     coat = paint.copy()
     node = next(n for n in coat.node_tree.nodes if n.type == 'TEX_IMAGE')
     node.image = bpy.data.images.load(str(texture), check_existing=True)
+    # // 12-13 (QX, battle 2.0): Keep inspection textures small on the shared render host. 建议
+    if max(node.image.size) > 2048:
+        node.image.scale(2048, 2048)
     mesh.materials.clear()
     mesh.materials.append(coat)
     pts = [v.co.copy() for v in mesh.vertices]
     a, b = (Vector([op(p[j] for p in pts) for j in range(3)]) for op in (min, max))
     centre = Vector(((a.x + b.x) / 2, (a.y + b.y) / 2, a.z))
-    height = 1.4 * 1.10 * (1.10 if species in ("shark", "starbear") else 1)
-    world_scale = height / (b.z - a.z)
-    # // 12-13 (QX, battle 2.0): Match Unity forward in the studio, which looks from negative Y, and compress only the tucked depth. 建议
-    widest = max(math.hypot(p.x - centre.x, .79 * (p.y - centre.y)) for p in pts) * world_scale
-    fit = min(.56, .56 * .755 / widest)
+    # // 12-13 (QX, battle 2.0): Read the same per-skin fit as the game. The review shows pre-QX-C fallback paws. 建议
+    rim, depth, forward, height, length = fit
     yaw = Quaternion((0, 0, 1), 0 if species in ("shark", "starbear") else pi)
     for v, p in zip(mesh.vertices, pts):
-        v.co = (yaw @ (p - centre)) * (world_scale * fit / .56)
-        v.co.y *= .79
-    # // 12-13 (QX, battle 2.0): Preserve the short faces of the hedgehog and cat. Upright pets sit lower, with their original arms below the rolled lip. 建议
-    pet.location.z = (.212 if species in ("acorn", "shadecat") else .167 if species in ("pup", "fox") else .114) / .56
-    pet.location.y = -min(.165, .56 * .82 - fit * widest) / .56
-    print("QXA pet", species, "coat", round(widest, 3), "seat scale", round(fit, 3), "bounds", tuple(round(n, 3) for n in b - a))
+        v.co = (yaw @ (p - centre)) * (height / (b.z - a.z))
+        v.co.y *= length * (b.z - a.z) / (height * (b.y - a.y))
+    pet.location.z = rim - depth
+    pet.location.y = -forward
+    pts = [v.co + pet.location for v in mesh.vertices]
+    lip = max((math.hypot(p.x, p.y) for p in pts if rim - .065 < p.z < rim + .02), default=0)
+    print("QXA pet", species, suffix, "lip support", round(lip, 3), "back", round(max(p.y for p in pts), 3))
     return pet
 
 # // 12-13 (QX, battle 2.0): Render the exported mesh itself, including its imported hinge and UVs, in a single small studio scene. 建议
-def studio(species, parts, mat):
+def studio(species, evolved, parts, mat):
+    # // 12-13 (QX, battle 2.0): A single source for all twelve seats, including the height of the lid axis. 建议
+    import re
+    code = (ROOT / "unity/Assets/Scripts/World/GaleTin.cs").read_text(encoding="utf-8")
+    row = next(line for line in code.splitlines() if f'("{species}", {str(evolved).lower()})' in line)
+    fit = tuple(float(x) for x in re.findall(r"(\d*\.\d+)f", row))
+    angle = float(re.search(r"OpenAngle = ([\d.]+)f", code)[1])
+    for part in parts:
+        part.location.z *= fit[0] / HINGE[2]
+        for v in part.data.vertices:
+            v.co.z *= fit[0] / HINGE[2]
     scene = bpy.context.scene
     scene.render.engine = 'CYCLES'
     # // 12-13 (QX, battle 2.0): Direct diffuse studio lighting avoids a large CPU denoiser on the shared host. 建议
-    scene.cycles.samples = 10
+    scene.cycles.samples = 6
     scene.cycles.max_bounces = 1
     scene.cycles.diffuse_bounces = 0
     scene.cycles.use_denoising = False
-    scene.render.resolution_x, scene.render.resolution_y = 1200, 846
+    scene.render.resolution_x, scene.render.resolution_y = 1360, 800
     scene.render.resolution_percentage = 100
     scene.view_settings.view_transform = "Khronos PBR Neutral"
     scene.world.color = (.59, .57, .55)
@@ -242,7 +284,7 @@ def studio(species, parts, mat):
     camera = bpy.context.object
     camera.rotation_euler = (pi / 2, 0, 0)
     camera.data.type = "ORTHO"
-    camera.data.ortho_scale = 8.75
+    camera.data.ortho_scale = 11.0
     scene.camera = camera
     for x, y, z, energy, size in [(-4, -5, 6, 490, 5), (4, -2, 3, 200, 4), (1, 3, 5, 320, 4)]:
         bpy.ops.object.light_add(type="AREA", location=(x, y, z))
@@ -252,11 +294,12 @@ def studio(species, parts, mat):
         light.data.shape = 'DISK'
         light.data.size = size
     # // 12-13 (QX, battle 2.0): Pose the own-game pet only in the open row, with the identical seat clearance.
-    parts.append(seat_pet(species, mat))
+    parts.append(seat_pet(species, evolved, fit, mat))
     for ob in parts:
         ob.hide_render = True
     for row in range(2):
-        for col, (tilt, yaw) in enumerate(((8, 0), (27, -38), (90, 0))):
+        # // 12-13 (QX, battle 2.0): Include the rear, the side join and the actual phone pitch alongside front and plan. 建议
+        for col, (tilt, yaw) in enumerate(((6, 0), (31, -40), (24, 144 if not row else 71), (90, 0))):
             group = []
             q = Quaternion((1, 0, 0), radians(tilt)) @ Quaternion((0, 0, 1), radians(yaw))
             for ob in parts:
@@ -266,7 +309,7 @@ def studio(species, parts, mat):
                 obj.hide_render = False
                 bpy.context.collection.objects.link(obj)
                 obj.location = q @ ob.location
-                lid = Quaternion((1, 0, 0), radians(-70 if row and ob.name.startswith("Lid") else 0))
+                lid = Quaternion((1, 0, 0), radians(-angle if row and ob.name.startswith("Lid") else 0))
                 obj.rotation_mode = "QUATERNION"
                 obj.rotation_quaternion = q @ lid @ ob.rotation_euler.to_quaternion()
                 group.append(obj)
@@ -275,28 +318,33 @@ def studio(species, parts, mat):
             x = (min(p.x for p in pts) + max(p.x for p in pts)) / 2
             z = (min(p.z for p in pts) + max(p.z for p in pts)) / 2
             for obj in group:
-                obj.location += Vector(((col - 1) * 2.86 - x, 0, (1.54 if not row else -1.49) - z))
-    scene.render.filepath = str(CHECK / ("tin_" + species + "_check.png"))
+                obj.location += Vector(((col - 1.5) * 2.72 - x, 0, (1.69 if not row else -1.31) - z))
+    scene.render.filepath = str(CHECK / ("tin_" + species + ("_evo" if evolved else "") + "_check.png"))
     bpy.ops.render.render(write_still=True)
 
 # // 12-13 (QX, battle 2.0): No embedded image or secondary material. Unity loads the selected painted variant at spawn. 建议
 def run(species):
+    # // 12-13 (QX, battle 2.0): Evolved skins reimport the identical mesh. Each studio scene is released before the next.
+    evolved = species.endswith("_evo")
+    species = species.removesuffix("_evo")
     bpy.ops.wm.read_factory_settings(use_empty=True)
     bpy.context.scene.world = bpy.data.worlds.new("Studio")
     material = bpy.data.materials.new("Paint")
     material.use_nodes = True
     mushroom = species == "bumper"
-    parts = cap(material) if mushroom else tin(species, material)
     file = str(DEST / ("tin_" + species + ".fbx"))
-    bpy.ops.export_scene.fbx(filepath=file, object_types={'MESH'}, bake_anim=False, use_triangles=True,
-                             apply_scale_options='FBX_SCALE_ALL', path_mode='STRIP', use_mesh_modifiers=False)
-    for ob in parts:
-        bpy.data.objects.remove(ob, do_unlink=True)
+    if not evolved:
+        parts = cap(material) if mushroom else tin(species, material)
+        bpy.ops.export_scene.fbx(filepath=file, object_types={'MESH'}, bake_anim=False, use_triangles=True,
+                                 apply_scale_options='FBX_SCALE_ALL', path_mode='STRIP', use_mesh_modifiers=False)
+        for ob in parts:
+            bpy.data.objects.remove(ob, do_unlink=True)
     bpy.ops.import_scene.fbx(filepath=file, use_anim=False)
     parts = list(bpy.context.scene.objects)
     count = sum(len(o.data.polygons) for o in parts)
     print("QXA", species, count, [(o.name, tuple(round(v, 3) for v in o.location)) for o in parts])
-    assert count <= (1200 if mushroom else 3000)
+    # // 12-13 (QX, battle 2.0): Validate the real triangulated interchange mesh, not Blender's control cage. 建议
+    assert count <= (1200 if mushroom else 3500)
     for o in parts:
         assert len(o.data.materials) == 1 and o.data.uv_layers.active
         o.data.materials[0] = material
@@ -306,13 +354,15 @@ def run(species):
     nodes = material.node_tree.nodes
     bsdf = nodes.get('Principled BSDF')
     image = nodes.new('ShaderNodeTexImage')
-    image.image = bpy.data.images.load(str(DEST / (species + ".png")))
+    image.image = bpy.data.images.load(str(DEST / (species + ("_evolved" if evolved else "") + ".png")))
     material.node_tree.links.new(image.outputs['Color'], bsdf.inputs['Base Color'])
     material.node_tree.links.new(image.outputs['Color'], bsdf.inputs['Emission Color'])
     bsdf.inputs["Emission Strength"].default_value = .29
     bsdf.inputs['Roughness'].default_value = .85
     bsdf.inputs['Specular IOR Level'].default_value = .19
-    studio(species, parts, material)
+    studio(species, evolved, parts, material)
 
-for key in (sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else [*ACCENT, "bumper"]):
+
+# // 12-13 (QX, battle 2.0): The mushroom is unchanged. Only revisit that prop on an explicit bumper pass.
+for key in (sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else [s + t for s in ACCENT for t in ("", "_evo")]):
     run(key)

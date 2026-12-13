@@ -200,9 +200,10 @@ namespace Lingmu.World
         }
 
         // 12-13 (QX, battle 2.0): Erode the warm front before a slower dry imprint. A capture spirals inwards instead. 建议
-        void Shock(Vector3 at, float radius, Color tint, float life, float delay = 0)
+        // 12-13 (QX, battle 2.0): The first wave must clear the fitted tin. Other ripples retain their authored start. 建议
+        void Shock(Vector3 at, float radius, Color tint, float life, float delay = 0, float inner = 0)
         {
-            Emit(Brush.Shock, Ground(at), default, radius * .22f, life, tint,
+            Emit(Brush.Shock, Ground(at), default, Mathf.Clamp(inner, radius * .22f, radius * .79f), life, tint,
                 angle: R(0, Tau), end: radius, delay: delay);
         }
 
@@ -282,6 +283,8 @@ namespace Lingmu.World
             }
             // 12-13 (QX, battle 2.0): Keep floor paintings horizontal and the outer relay wave anchored to the actual hit area.
             if (f.flat) { DrawRelayMark(f, k); return; }
+            // 12-13 (QX, battle 2.0): A separate upright star rises above the painted ground star, including across stones.
+            if (f.brush == Brush.Sunburst) { DrawSun(f, k); return; }
             if (f.brush is Brush.Seedling or Brush.Crown or Brush.FireTongue or Brush.Crystal or Brush.WindLeaf or Brush.Wavelet or Brush.HalfMoon)
             {
                 DrawRelayRim(f, k);

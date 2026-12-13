@@ -52,17 +52,17 @@ namespace Lingmu.World
         // 12-12 (QT, precision round): Keep a dense chronological prefix and share the cap with directly drawn accents.
         readonly Fleck[] pool = new Fleck[ComboLimit];
         int live, accents;
-        // 12-12 (QT, precision round): Keep an absolute rest frame so small tracking offsets never accumulate. 建议
-        Vector3 baseEye, lastEye, follow;
-        // 12-13 (QX, battle 2.0): Fit the same measured rim and tower as GaleView, without changing the arena or gesture scale. 建议
-        const float LensGain = 1.12f;
-        float rimRadius;
-        Vector3 towerTop;
-        // 12-13 (QV, review round 11): Use a stable base lens independent of the travelling body's speed. 建议
-        float baseLens, trioBlend;
-        Vector3 trioOffset;
-        float trioZoom = 1;
-        bool rowFramed;
+        // 12-13 (QX, battle 2.0): One encounter-local fit for the field, all visible actors, the tower and the HUD. 建议
+        Vector3 baseEye, lastEye, towerTop, frameEye, pushPoint;
+        float baseLens, rimRadius, frameLens, horizontalLens, pushAt = -1, pushEnd, pushFrom;
+        float sideRoom, headRoom, footRoom, leftCard, leftFloor, rightCard, leftRoof, rightRoof, cardFloor;
+        float toolLeft, toolFloor;
+        RectTransform hud, foePanel, teamPanel, hintPanel, railPanel, quickPanel;
+        Vector3[] caps, wisps;
+        int wispCount, limitCount;
+        readonly Vector4[] limits = new Vector4[32];
+        // 12-13 (QX, battle 2.0): Spawn precedes Bind. Keep these references only until the landing pose and tin anchors have been measured. 建议
+        readonly List<Pet> opening = new List<Pet>(6);
         // 12-13 (QW, owner feedback): The beat follows replay speed. Only movement and paint ease for a finish. 建议
         internal float Beat { get; private set; }
         internal float Delta { get; private set; }
@@ -126,27 +126,8 @@ namespace Lingmu.World
         {
             var root = arena.transform;
             shooterRing = root.Find("shooter ring");
-            // 12-12 (QT, precision round): The entire guide lies inside the already fitted rim. Also fit the farthest head plus its marker once, before input. 建议
-            if (cam)
-            {
-                var eye = cam.transform;
-                if (!leadFoe.boss)
-                {
-                    var far = Vector3.ProjectOnPlane(eye.forward, Up).normalized;
-                    var head = centre + far * (Gale.Radius - Gale.PetR) + Up * (GaleArena.PetHeight * 1.21f + .55f);
-                    var local = eye.InverseTransformPoint(head);
-                    float back = local.y * cam.projectionMatrix.m11 / .80f - local.z;
-                    if (back > 0) eye.position -= eye.forward * back;
-                }
-                // 12-13 (QV, review round 11): Measure from the original field camera on every shot, without cumulative zoom. 建议
-                baseLens = Mathf.Tan(.5f * cam.fieldOfView * Mathf.Deg2Rad);
-                baseEye = lastEye = eye.position;
-                // 12-13 (QX, battle 2.0): Include the outer post line in the very first aim frame. The tower retains its authored card clearance. 建议
-                right = eye.right; up = eye.up; front = -eye.forward;
-                rimRadius = (battle ? battle.State.field.radius : Gale.Radius) + .5f;
-                if (!leadFoe.boss) FitLens(cam, null);
-                else towerTop = arena.W(Gale.BeamApex, LighthouseView.ModelHeight);
-            }
+            // 12-13 (QX, battle 2.0): Bind once after GaleView chooses yaw. Wait for the actual posed actors before fitting the lens.
+            if (cam) PrepareFrame(arena, cam, leadFoe.boss);
 
             // 12-13 (QV, review round 11): The water ring adds an uncapped highlight. Leave the field edge to the posts and the long gusts.
             var rim = root.Find("wind ribbon");
@@ -162,6 +143,10 @@ namespace Lingmu.World
                 var fan = beam.GetComponent<MeshFilter>().sharedMesh;
                 fan.bounds = new Bounds(beam.transform.InverseTransformPoint(centre), Vector3.one * (Gale.Radius * 3));
             }
+            // 12-13 (QX, battle 2.0): BossIntro saves the destination before its first yield. Set the landing lens now to avoid a visible cut.
+            foreach (var p in opening) if (p.tin != null) BowlRadius(p);
+            if (guardian != null && cam) FrameField(cam, opening, true);
+            opening.Clear();
             Material veil = null;
             foreach (Transform child in root)
             {
@@ -268,7 +253,8 @@ namespace Lingmu.World
             {
                 // 12-13 (QX, battle 2.0): Protect the pulse, shock fronts, capture and links before loose debris.
                 // 12-13 (QX, battle 2.0): Keep the leading stroke and footprint if loose sparks have to make room.
-                bool key = pool[i].brush is Brush.Flare or Brush.Slash or Brush.Shock or Brush.Closing or Brush.GoldSilk or Brush.Boing ||
+                // 12-13 (QX, battle 2.0): A crowded low-tier relay may shed a trailing glint. Preserve the starburst at the centre.
+                bool key = pool[i].brush is Brush.Flare or Brush.Slash or Brush.Shock or Brush.Closing or Brush.GoldSilk or Brush.Boing or Brush.Sunburst ||
                     (pool[i].flat && (int)pool[i].brush >= (int)Brush.Glow) ||
                     IsSeal(pool[i].brush) || pool[i].from != null;
                 if (drop > 0 && (!key || keep >= budget)) { drop--; continue; }
@@ -348,7 +334,8 @@ namespace Lingmu.World
             reduced = false;
 #endif
             // 12-13 (QW, owner feedback): Discard any pending kick when the OS switches to reduced motion. 建议
-            if (reduced) { kickAt = -1; kickPending = false; }
+            // 12-13 (QX, battle 2.0): Clear the entire push on an accessibility change, including the BREAK hold. 建议
+            if (reduced) { kickAt = pushAt = -1; kickPending = false; }
         }
 
         // 12-13 (QW, owner feedback): Keep a single winning impulse and its focus when several contacts coincide. 建议
@@ -365,143 +352,218 @@ namespace Lingmu.World
             kickPending = true;
         }
 
-        // 12-13 (QW, owner feedback): Add a single damped kick to the resolved solo, party or guardian framing. 建议
-        void Punch(Camera cam, List<Pet> pets)
+        // 12-13 (QX, battle 2.0): Project the playable rim at the previous reference depth. A shallower view spends less height on empty turf. 建议
+        void PrepareFrame(GaleArena arena, Camera cam, bool boss)
+        {
+            var eye = cam.transform;
+            float lens = Mathf.Tan(.5f * cam.fieldOfView * Mathf.Deg2Rad);
+            float depth = Vector3.Dot(centre - eye.position, eye.forward);
+            if (!boss)
+            {
+                // 12-13 (QX, battle 2.0): Preserve the old reference size across aspects without retreating on every moving head. 建议
+                var far = Vector3.ProjectOnPlane(eye.forward, Up).normalized;
+                var head = centre + far * (Gale.Radius - Gale.PetR) + Up * (GaleArena.PetHeight * 1.21f + .55f);
+                var local = eye.InverseTransformPoint(head);
+                depth += Mathf.Max(0, local.y / (.80f * lens) - local.z);
+            }
+            else towerTop = arena.W(Gale.BeamApex, LighthouseView.ModelHeight);
+
+            // 12-13 (QX, battle 2.0): Keep the selected yaw and the intro's landing pose. Never rotate the lens during a drag. 建议
+            float angle = Mathf.Asin(-eye.forward.y) * Mathf.Rad2Deg;
+            // 12-13 (QX, battle 2.0): The field camera starts closer on 20:9. Compensate without stretching the world or changing yaw. 建议
+            float wide = Mathf.InverseLerp(1.78f, 2.22f, cam.aspect);
+            float pitch = boss ? 29f : Mathf.Lerp(33, 23.5f, Mathf.InverseLerp(1.22f, 1.78f, cam.aspect)) - 1.5f * wide;
+            eye.rotation = Quaternion.AngleAxis(Mathf.Min(0, pitch - angle), eye.right) * eye.rotation;
+            right = eye.right; up = eye.up; front = -eye.forward;
+            baseEye = centre + front * depth;
+            baseLens = lens / (boss ? 1.29f : 1.12f * 1.20f);
+            rimRadius = battle ? battle.State.field.radius : Gale.Radius;
+            lastEye = eye.position = baseEye - up * (boss ? -.48f : .15f);
+            if (!battle) return;
+
+            // 12-13 (QX, battle 2.0): Cache only fixed HUD cards. Ignore temporary pop scales and moving intent bubbles.
+            hud = (RectTransform)battle.transform;
+            foePanel = hud.Find("foe card") as RectTransform;
+            teamPanel = hud.Find("me card") as RectTransform;
+            hintPanel = hud.Find("hint") as RectTransform;
+            railPanel = hud.Find("button 风轨") as RectTransform;
+            quickPanel = hud.Find("button 一键安抚") as RectTransform;
+            var field = battle.State.field;
+            caps = new Vector3[field.bumpers.Count];
+            wisps = new Vector3[field.wisps.Count];
+            for (int i = 0; i < caps.Length; i++) caps[i] = arena.W(field.bumpers[i].p, Gale.BumperR);
+            for (int i = 0; i < wisps.Length; i++) wisps[i] = arena.W(field.wisps[i], .31f);
+            wispCount = wisps.Length;
+        }
+
+        // 12-13 (QX, battle 2.0): Physics consumes the entire shot on release. Remove a wisp from framing only on its replayed pop. 建议
+        void ForgetWisp(Vector3 at)
+        {
+            for (int i = 0; i < wispCount; i++)
+                if (Vector3.ProjectOnPlane(wisps[i] - at, Up).sqrMagnitude < .001f)
+                {
+                    wisps[i] = wisps[--wispCount];
+                    return;
+                }
+        }
+
+        // 12-13 (QX, battle 2.0): A new hit can extend a push without snapping out first. Use the stamp's own visible lifetime. 建议
+        void PushIn(Vector3 at)
         {
             if (reduced) return;
+            pushFrom = PushWeight();
+            pushAt = Beat;
+            pushEnd = Beat + .1f;
+            pushPoint = at;
+        }
+
+        // 12-13 (QX, battle 2.0): Three replay frames in, ten back. The hold is independent of the physical slow motion. 建议
+        float PushWeight()
+        {
+            if (reduced || pushAt < 0) return 0;
+            if (Stamping) pushEnd = Mathf.Max(pushEnd, Beat);
+            float rise = Mathf.SmoothStep(pushFrom, 1, (Beat - pushAt) / .1f);
+            return rise * Mathf.SmoothStep(1, 0, (Beat - pushEnd) * 3);
+        }
+
+        // 12-13 (QX, battle 2.0): Use the same safe-area coordinates and logical card dimensions as GaleView. 建议
+        void ReadHud(Camera cam, bool landing)
+        {
+            var safe = Lingmu.UI.UiKit.SafeArea;
+            float w = Mathf.Max(1, Screen.width), h = Mathf.Max(1, Screen.height);
+            if (safe.width <= 0 || safe.height <= 0) safe = new Rect(0, 0, w, h);
+            float width = hud ? Mathf.Max(1, hud.rect.width) : 1920;
+            float height = hud ? Mathf.Max(1, hud.rect.height) : 1080;
+            float sx = 2 * safe.width / (width * w), sy = 2 * safe.height / (height * h);
+            float left = 2 * safe.xMin / w - 1, edge = 2 * safe.xMax / w - 1;
+            float top = 2 * safe.yMax / h - 1, bottom = 1 - 2 * safe.yMin / h;
+            float hint = guardian != null ? 94 : 188;
+            if (!landing && hintPanel && hintPanel.gameObject.activeSelf)
+                hint = Mathf.Max(hint, 104 + hintPanel.rect.height);
+            float opponent = foePanel ? foePanel.rect.width : 566;
+            float team = teamPanel ? teamPanel.rect.width : 557;
+            float card = teamPanel ? teamPanel.rect.height : 236;
+            // 12-13 (QX, battle 2.0): Express clearances in half-screen units. The two upper corners and the mode card have different depths. 建议
+            sideRoom = Mathf.Max(.25f, Mathf.Min(-left, edge) - .025f) * cam.aspect;
+            headRoom = Mathf.Max(.22f, top - sy * (hint + 9));
+            footRoom = Mathf.Max(.22f, bottom - sy * 182);
+            leftCard = left + sx * (opponent + 68);
+            leftFloor = left + sx * (team + 68);
+            rightCard = edge - sx * 354;
+            leftRoof = Mathf.Max(.22f, top - sy * 228);
+            rightRoof = Mathf.Max(.22f, top - sy * 271);
+            cardFloor = Mathf.Max(.22f, bottom - sy * (card + 40));
+            toolFloor = Mathf.Max(.22f, bottom - sy * 308);
+            // 12-13 (QX, battle 2.0): Only the raised rail or quick-action button consumes this second row. 建议
+            bool rail = !landing && railPanel && railPanel.gameObject.activeSelf;
+            bool quick = !landing && quickPanel && quickPanel.gameObject.activeSelf;
+            // 12-13 (QX, battle 2.0): Widening the lens can move a prop from the outer margin onto the right-hand buttons. 建议
+            toolLeft = rail || quick ? edge - sx * (rail ? 464 : 283) : float.PositiveInfinity;
+        }
+
+        // 12-13 (QX, battle 2.0): Each projected footprint gives two linear constraints on camera elevation at any lens slope. 建议
+        void Reserve(Vector3 at, float halfWidth, float halfHeight = 0)
+        {
+            var d = at - frameEye;
+            float z = Mathf.Max(.1f, Vector3.Dot(d, -front));
+            float x = Vector3.Dot(d, right), y = Vector3.Dot(d, up);
+            frameLens = Mathf.Max(frameLens, (Mathf.Abs(x) + halfWidth) / (sideRoom * z));
+            float l = (x - halfWidth) / (horizontalLens * z), r = (x + halfWidth) / (horizontalLens * z);
+            float roof = headRoom, floor = footRoom;
+            if (l < leftCard) roof = Mathf.Min(roof, leftRoof);
+            if (r > rightCard) roof = Mathf.Min(roof, rightRoof);
+            if (l < leftFloor) floor = Mathf.Min(floor, cardFloor);
+            if (r > toolLeft) floor = Mathf.Min(floor, toolFloor);
+            limits[limitCount++] = new Vector4(halfHeight - y, z * floor, -halfHeight - y, z * roof);
+        }
+
+        // 12-13 (QX, battle 2.0): Solve the nearest admissible lens once. Only test pairs when the requested zoom cannot fit vertically. 建议
+        float FitElevation(float preferred)
+        {
+            float low = float.MinValue, high = float.MaxValue;
+            for (int pass = 0; pass < 2; pass++)
+            {
+                low = float.MinValue; high = float.MaxValue;
+                for (int i = 0; i < limitCount; i++)
+                {
+                    var v = limits[i];
+                    low = Mathf.Max(low, v.x - v.y * frameLens);
+                    high = Mathf.Min(high, v.z + v.w * frameLens);
+                }
+                if (low <= high || pass != 0) break;
+                for (int i = 0; i < limitCount; i++)
+                for (int j = 0; j < limitCount; j++)
+                {
+                    var a = limits[i]; var b = limits[j];
+                    frameLens = Mathf.Max(frameLens, (a.x - b.z) / (a.y + b.w));
+                }
+            }
+            return Mathf.Clamp(preferred, low, Mathf.Max(low, high));
+        }
+
+        // 12-13 (QX, battle 2.0): Resolve the whole visible pose together. The camera cannot chase the saved end state or the hidden tall coat. 建议
+        void FrameField(Camera cam, List<Pet> pets, bool landing = false)
+        {
+            if (rimRadius <= 0 || cam.transform.position != lastEye) return;
+            // 12-13 (QX, battle 2.0): Leave the entrance animation and an in-progress gesture in their own fixed projection. 建议
+            if (!landing && battle)
+            {
+                if (battle.Phase is "intro" or "rail") return;
+                if (battle.Phase == "aim" && !Stamping && !kickPending && Beat > pushEnd + .34f)
+                    foreach (var p in pets) if (p.charging || p.pull > 0) return;
+            }
+            ReadHud(cam, landing);
             if (kickPending) { kickAt = Beat; kickPending = false; }
             float t = Beat - kickAt;
-            float left = kickAt < 0 ? 0 : Mathf.Clamp01(1 - t / kickLife);
-            float finish = Mathf.Clamp01((Beat - finishAt) / FinishTime);
-            if (left <= 0 && (finish <= 0 || finish >= 1)) return;
-            // 12-13 (QW, owner feedback): Measure at the current trio lens, so a pulled-back camera keeps a similar
-            // pixel kick. Bias normal and stronger punches toward the seam before clamping the combined move. 建议
-            float lens = Mathf.Tan(.5f * cam.fieldOfView * Mathf.Deg2Rad);
-            frameSlope = .25f * lens;
-            float wide = kickPoint.HasValue ? Framing(kickPoint.Value) : 1;
-            float punch = kickZoom * left * left * wide;
-            float zoom = Mathf.Max(punch, .048f * Mathf.Sin(Mathf.PI * finish));
-            var step = impulse * (wide * left * left * Mathf.Cos(Tau * 6 * t));
-            if (wide > 1 && kickZoom >= Feel[(int)Weight.Hit].zoom && kickPoint.HasValue)
-                step += Vector3.ProjectOnPlane(kickPoint.Value - lastEye, front) *
-                    (Mathf.InverseLerp(1, 1.35f, wide) * punch / (1 + zoom));
-            float amount = 1;
-            var safe = Screen.safeArea;
-            var offset = new Vector2(Vector3.Dot(step, right) / cam.aspect, Vector3.Dot(step, up)) * (.5f * (1 + zoom) / lens);
+            float kick = reduced || kickAt < 0 ? 0 : Mathf.Clamp01(1 - t / kickLife);
+            kick *= kick;
+            float push = PushWeight();
+            float finish = reduced ? 0 : Mathf.Clamp01((Beat - finishAt) / FinishTime);
+            float extra = Mathf.Max(kickZoom * kick, .048f * Mathf.Sin(Mathf.PI * finish));
+            float zoom = Mathf.Max(extra, .06f * push);
+            var offset = impulse * (kick * Mathf.Cos(Tau * 6 * t));
+            var point = push > 0 ? pushPoint : kickPoint ?? centre;
+            offset += Vector3.ProjectOnPlane(point - centre, front) * zoom;
+            frameEye = baseEye + right * Vector3.Dot(offset, right);
+            frameLens = Mathf.Tan(Mathf.Atan(baseLens) * (1 - zoom));
+            horizontalLens = frameLens * cam.aspect;
+            limitCount = 0;
 
-            // 12-13 (QW, owner feedback): Bound the additional displacement of every head, paw and wing against the safe area and HUD. 建议
+            // 12-13 (QX, battle 2.0): Fit the rule rim horizontally, with the reachable tin centres between the upper and lower HUD strips. 建议
+            float z = Vector3.Dot(centre - frameEye, -front);
+            float r = rimRadius + .06f, dz = r * up.y;
+            float x = Mathf.Abs(Vector3.Dot(centre - frameEye, right));
+            float den = Mathf.Max(.01f, z * z - dz * dz);
+            frameLens = Mathf.Max(frameLens, (x * z + r * Mathf.Sqrt(den + up.y * up.y * x * x)) / (sideRoom * den));
+            var far = Vector3.ProjectOnPlane(-front, Up).normalized;
+            // 12-13 (QX, battle 2.0): The guardian needs room above both wings and the tower. Keep all active props clear independently. 建议
+            float wide = Mathf.InverseLerp(1.78f, 2.22f, cam.aspect);
+            float reach = (guardian != null ? .69f * rimRadius : rimRadius - Gale.PetR - .60f * wide) * (1 - .11f * push);
+            Reserve(centre - far * reach, 0);
+            // 12-13 (QX, battle 2.0): Even at the closest aim retain the physical near lip, allowing only scenery to run under the controls. 建议
+            float near = rimRadius * front.y;
+            limits[limitCount++] = new Vector4(near, (z - rimRadius * up.y) * (.982f + .12f * push), near, z);
+            Reserve(centre + far * r, 0);
+            if (guardian != null) Reserve(towerTop, .43f);
+            if (caps != null)
+                for (int i = 0; i < caps.Length; i++) Reserve(caps[i], Gale.BumperR, Gale.BumperR);
+            for (int i = 0; i < wispCount; i++) Reserve(wisps[i], Gale.WispR * 1.47f, Gale.WispR);
             foreach (var p in pets)
             {
                 if (!p.jelly || !p.holder.gameObject.activeInHierarchy) continue;
-                var feet = cam.WorldToViewportPoint(p.jelly.position);
-                var head = cam.WorldToViewportPoint(p.Head);
-                if (head.z <= 0 || feet.z <= 0) return;
-                float half = (p.boss ? GaleArena.GuardianSpan * .5f : Mathf.Max(p.radius, p.Footprint)) /
-                    (2 * lens * cam.aspect * Mathf.Min(feet.z, head.z));
-                float lo = Mathf.Min(head.x, feet.x) - half, hi = Mathf.Max(head.x, feet.x) + half;
-                float xMin = safe.xMin / Screen.width + .025f, xMax = safe.xMax / Screen.width - .025f;
-                var move = (new Vector2(head.x, head.y) - Vector2.one * .5f) * zoom - offset / head.z;
-                var footMove = (new Vector2(feet.x, feet.y) - Vector2.one * .5f) * zoom - offset / feet.z;
-                // 12-13 (QW, owner feedback): A horizontal kick can cross into a corner card even with no vertical motion. Test the swept width. 建议
-                float leftEdge = half * zoom - Mathf.Min(move.x, footMove.x);
-                float rightEdge = half * zoom + Mathf.Max(move.x, footMove.x);
-                LimitMove(lo - xMin, leftEdge, ref amount);
-                LimitMove(xMax - hi, rightEdge, ref amount);
-                lo -= Mathf.Max(0, leftEdge);
-                hi += Mathf.Max(0, rightEdge);
-                float yMin = safe.yMin / Screen.height + (lo < .35f || hi > .88f ? .18f : .05f);
-                float yMax = safe.yMax / Screen.height - (hi > .8f ? .245f : lo < .34f ? .18f : .12f);
-                if (feet.y < yMin || head.y > yMax) return;
-                LimitMove(feet.y - yMin, -footMove.y, ref amount);
-                LimitMove(yMax - head.y, move.y, ref amount);
-                if (amount <= 0) return;
+                // 12-13 (QX, battle 2.0): Use the separated footprint while resting. Idle breathing must not move the camera.
+                var feet = p.tail.live || p.locked ? p.jelly.position : p.holder.position + p.setback;
+                float h = p.DisplayHeight;
+                Reserve(feet, p.Footprint, .09f);
+                Reserve(feet + Up * h, p.Footprint);
+                if (p.boss) Reserve(feet + Up * (.52f * h), GaleArena.GuardianSpan * .5f, .23f * h);
+                else if (p.tail.left > 0) Reserve(feet + Up * (.51f * h), .66f * h, .64f * h);
             }
-            float gain = 1 + zoom * amount;
-            cam.fieldOfView = 2 * Mathf.Atan(lens / gain) * Mathf.Rad2Deg;
-            lastEye += step * (amount * (1 + zoom) / gain);
-            cam.transform.position = lastEye;
-        }
 
-        // 12-13 (QW, owner feedback): Tight framing can only reduce a shake, never move the original camera away from the action. 建议
-        static void LimitMove(float room, float travel, ref float amount)
-        {
-            if (travel > 0) amount = Mathf.Min(amount, room / travel);
-        }
-
-        // 12-13 (QV, review round 11): Bound the three projected bodies independently of tail animation. 建议
-        bool FrameTrio(Camera cam, List<Pet> pets, bool moving)
-        {
-            int allies = 0, visible = 0;
-            foreach (var p in pets)
-            {
-                if (!p.jelly || !p.holder.gameObject.activeInHierarchy) continue;
-                visible++;
-                if (!p.foe) allies++;
-            }
-            bool party = allies == 3;
-            bool focus = !reduced && (party || (moving && visible == 3));
-            if (!focus && trioBlend <= 0) return false;
-            if (moving || !party || reduced) rowFramed = false;
-            // 12-13 (QW, owner feedback): Even a cached row must restore its original lens before the next impulse.
-            if (focus && !rowFramed && Beat >= ContactUntil)
-            {
-                // 12-13 (QV, review round 11): Measure each body at its own depth. Keep any extra opponents inside the vertical fit. 建议
-                float left = float.MaxValue, rightEdge = float.MinValue, low = float.MaxValue, high = float.MinValue;
-                float depth = 0, extraLeft = float.MaxValue, extraRight = float.MinValue;
-                foreach (var p in pets)
-                {
-                    if (!p.jelly || !p.holder.gameObject.activeInHierarchy) continue;
-                    float half = .5f * p.DisplayHeight;
-                    // 12-13 (QW, owner feedback): A brief lunge must not cause another zoom when the trio starts tracking again. 建议
-                    var feet = moving && p.holdUntil > 0 && Beat < p.holdUntil + GaleArena.ContactEase
-                        ? p.planted + p.setback : p.jelly.position;
-                    var delta = feet + Up * half - baseEye;
-                    float z = Mathf.Max(.01f, Vector3.Dot(delta, -front));
-                    float y = Vector3.Dot(delta, up);
-                    low = Mathf.Min(low, (y - half) / z);
-                    high = Mathf.Max(high, (y + half) / z);
-                    float x = Vector3.Dot(delta, right);
-                    if (party && p.foe)
-                    {
-                        extraLeft = Mathf.Min(extraLeft, (x - half) / z);
-                        extraRight = Mathf.Max(extraRight, (x + half) / z);
-                        continue;
-                    }
-                    float radius = p.Footprint;
-                    if (p.skin)
-                    {
-                        var axis = p.skin.localToWorldMatrix.transpose.MultiplyVector(right);
-                        radius = Mathf.Clamp(Vector3.Scale(axis, p.skin.localBounds.extents).magnitude, .7f * half, half);
-                    }
-                    left = Mathf.Min(left, (x - radius) / z);
-                    rightEdge = Mathf.Max(rightEdge, (x + radius) / z);
-                    depth += z;
-                }
-                // 12-13 (QV, review round 11): Target 48% across and a third of the viewport, preserving space above and below for the HUD. 建议
-                const float centreX = .48f, span = .33f;
-                float mid = .5f * (left + rightEdge);
-                float lens = Mathf.Max((rightEdge - left) / (2 * span * cam.aspect), (high - low) / 1.36f);
-                if (party)
-                {
-                    float room = Mathf.Max(mid - extraLeft, extraRight - mid);
-                    lens = Mathf.Max(lens, room / (.78f * cam.aspect));
-                    rowFramed = !moving;
-                }
-                lens = Mathf.Clamp(lens, baseLens / 1.65f, baseLens * 1.45f);
-                trioZoom = baseLens / lens;
-                float dx = mid + (1 - 2 * centreX) * lens * cam.aspect;
-                float dy = .5f * (low + high) - .04f * lens;
-                // 12-13 (QX, battle 2.0): Keep the director near the island centre so a narrow party does not push the opposite rim off screen. 建议
-                trioOffset = Vector3.ClampMagnitude((right * dx + up * dy) * (depth / 3), .48f);
-            }
-            // 12-13 (QV, review round 11): Ease in after release, freeze through contact, then return to the full rim for aiming. 建议
-            // 12-13 (QW, owner feedback): Freeze tracking for the contact, then resume in replay time.
-            if (!focus || Beat >= ContactUntil)
-                trioBlend = Mathf.MoveTowards(trioBlend, focus ? 1 : 0, Delta / .15f);
-            float mix = Mathf.SmoothStep(0, 1, trioBlend);
-            cam.fieldOfView = 2 * Mathf.Atan(baseLens / Mathf.Lerp(1, trioZoom, mix)) * Mathf.Rad2Deg;
-            cam.transform.position = lastEye = baseEye + trioOffset * mix;
-            return true;
+            // 12-13 (QX, battle 2.0): Apply the bounded elevation instead of resetting to the old trio pose after the punch. 建议
+            float rise = FitElevation((guardian != null ? -.48f : .15f) - Vector3.Dot(offset, up));
+            cam.transform.position = lastEye = frameEye - up * rise;
+            cam.fieldOfView = 2 * Mathf.Atan(frameLens) * Mathf.Rad2Deg;
         }
 
         // 12-12 (QR, review round 9): Age once per frame even if a coroutine repaints the just-resolved pose later this frame. 建议
@@ -515,66 +577,7 @@ namespace Lingmu.World
             Expire();
             foreach (var pet in pets)
                 if (pet.tail.flashUntil > 0 && Beat + .0001f >= pet.tail.flashUntil) WarmHit(pet, 0);
-            if (!cam) return;
-            var eye = cam.transform;
-            right = eye.right; up = eye.up; front = -eye.forward;
-            // 12-12 (QT, precision round): Never own the entry close-up or a restored exploration camera. Return exactly to the fitted eye before input. 建议
-            if (eye.position != lastEye) return;
-            Pet runner = null;
-            foreach (var p in pets)
-                if (p.tail.live && p.jelly && p.holder.gameObject.activeInHierarchy && (runner == null || p.gait > runner.gait)) runner = p;
-            // 12-13 (QV, review round 11): Keep the guardian and smaller encounters on their existing follow path.
-            // 12-13 (QW, owner feedback): Respect the existing trio framing and never accumulate punch zoom across frames. 建议
-            if (guardian != null || !FrameTrio(cam, pets, runner != null))
-            {
-                var goal = Vector3.zero;
-                if (!reduced && runner != null)
-                {
-                    var track = Vector3.ProjectOnPlane(runner.jelly.position - centre, front);
-                    goal = Vector3.ClampMagnitude(track * .055f, .18f) * Mathf.InverseLerp(.6f, 5f, runner.gait);
-                }
-                follow = Vector3.MoveTowards(Vector3.Lerp(follow, goal, 1 - Mathf.Exp(-10 * Delta)), goal, Delta * .45f);
-                eye.position = lastEye = baseEye + follow;
-                cam.fieldOfView = 2 * Mathf.Atan(baseLens) * Mathf.Rad2Deg;
-            }
-            Punch(cam, pets);
-            // 12-13 (QX, battle 2.0): Cap the final lens, including follow and kick, never yesterday's accumulated zoom.
-            FitLens(cam, pets);
-        }
-
-        // 12-13 (QX, battle 2.0): The unrolled camera sees a circle. Its vertical extrema are the near/far points and its sides are tangents. 建议
-        void FitLens(Camera cam, List<Pet> pets)
-        {
-            if (rimRadius <= 0) return;
-            float lens = Mathf.Tan(.5f * cam.fieldOfView * Mathf.Deg2Rad) / LensGain;
-            var rel = centre - lastEye;
-            float x = Mathf.Abs(Vector3.Dot(rel, right)), y = Vector3.Dot(rel, up), z = Vector3.Dot(rel, -front);
-            float c = up.y, dy = rimRadius * Mathf.Abs(front.y), dz = rimRadius * c;
-            if (z <= dz) return;
-            float divisor = z * z - dz * dz;
-            float side = (x * z + rimRadius * Mathf.Sqrt(divisor + c * c * x * x)) / divisor;
-            float high = Mathf.Max((dy - y) / (z - dz), (y + dy) / (z + dz));
-            lens = Mathf.Max(lens, Mathf.Max(side / (.95f * cam.aspect), high / .95f));
-
-            // 12-13 (QX, battle 2.0): Reserve space for the currently displayed ears and countdown, never a simulated future position. 建议
-            if (pets != null)
-                foreach (var pet in pets)
-                {
-                    if (!pet.jelly || !pet.holder.gameObject.activeInHierarchy) continue;
-                    var head = pet.Head + Up * (pet.boss ? 0 : .41f) - lastEye;
-                    float depth = Mathf.Max(.01f, Vector3.Dot(head, -front));
-                    float width = pet.boss ? GaleArena.GuardianSpan * .5f : pet.Footprint;
-                    lens = Mathf.Max(lens, (Mathf.Abs(Vector3.Dot(head, right)) + width) / (.91f * cam.aspect * depth));
-                    lens = Mathf.Max(lens, Vector3.Dot(head, up) / (.83f * depth));
-                }
-            if (guardian != null)
-            {
-                var tower = towerTop - lastEye;
-                float depth = Mathf.Max(.01f, Vector3.Dot(tower, -front));
-                lens = Mathf.Max(lens, Mathf.Abs(Vector3.Dot(tower, right)) / (.80f * cam.aspect * depth));
-                lens = Mathf.Max(lens, Vector3.Dot(tower, up) / (.78f * depth));
-            }
-            cam.fieldOfView = 2 * Mathf.Atan(lens) * Mathf.Rad2Deg;
+            // 12-13 (QX, battle 2.0): Resolve placement once poses are available in Draw, also reached by replay and intro coroutines.
         }
 
         void Card(Brush b, Vector3 at, float size, Color tint, float roll = 0)
@@ -693,8 +696,6 @@ namespace Lingmu.World
         internal void Draw(List<Pet> pets, Camera cam, int fogCount)
         {
             right = cam.transform.right; up = cam.transform.up; front = -cam.transform.forward;
-            // 12-13 (QW, owner feedback): Use the final lens for in-flight stamps, including same-frame coroutine redraws. 建议
-            frameSlope = .25f / cam.projectionMatrix.m11;
             alongTurf = Vector3.ProjectOnPlane(-front, Up).normalized;
             var shooter = shooterRing && shooterRing.gameObject.activeSelf ? shooterRing.parent : null;
             // 12-12 (QT, precision round): Include the independent ambient marks in the budget on each redraw.
@@ -703,6 +704,9 @@ namespace Lingmu.World
             // 12-13 (QX, battle 2.0): Only a currently drawn HDR core can turn on bloom. All scrolling follows the replay clock. 建议
             // 12-13 (QX, battle 2.0): Replay once at the resolved pose, before coroutine capture.
             DrawBreak();
+            // 12-13 (QX, battle 2.0): Place the camera before projecting any contacts, including same-frame coroutine redraws. 建议
+            FrameField(cam, pets);
+            frameSlope = .25f / cam.projectionMatrix.m11;
             if (glow) glow.weight = 0;
             flowInk.SetFloat(FlowClock, clock);
             skills.BeginSkills(cam, impact);
@@ -718,7 +722,8 @@ namespace Lingmu.World
             Wind(pets, cam);
             foreach (var p in pets)
             {
-                if (!p.jelly || !p.holder.gameObject.activeInHierarchy) continue;
+                // 12-13 (QX, battle 2.0): Discard pending lid cues on hide so capture cannot replay them on a later reveal. 建议
+                if (!p.jelly || !p.holder.gameObject.activeInHierarchy) { p.tail.lidCue = 0; continue; }
                 // 12-12 (QR, review round 9): Ground the visible paws. The contact patch softens as the pet lifts or shrinks and never tilts with the rig. 建议
                 var feet = p.jelly.position;
                 float lift = Mathf.Clamp01((feet.y - centre.y) / p.height);
@@ -925,6 +930,11 @@ namespace Lingmu.World
             internal MeshRenderer shell;
             // 12-13 (QX, battle 2.0): Remember the old count only for the crumbling plate, never for the rules.
             internal int left, total, banks, previousPlates;
+            // 12-13 (QX, battle 2.0): Cache only the exposed rendering anchors of this tin, with one pending lid edge.
+            internal Transform hinge, bowl;
+            internal float rim;
+            internal int lidCue;
+            internal bool measured;
             internal float cracked = -1, nextWave;
             internal bool wasMoving, rail;
 

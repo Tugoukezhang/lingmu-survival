@@ -29,6 +29,8 @@ namespace Lingmu.World
         // 12-13 (QW, owner feedback): Cache all original surfaces once. Split materials share the same coat signal.
         internal void PrepareFlash(Pet pet)
         {
+            // 12-13 (QX, battle 2.0): Collect only the initial actors for measuring the intro landing and caching the fitted bowls. 建议
+            if (rimRadius <= 0) opening.Add(pet);
             // 12-13 (QU, review round 10): Cache rig anchors once at spawn, including the guardian's hanging lantern.
             if (pet.skin)
                 foreach (var bone in pet.skin.bones)
@@ -84,9 +86,12 @@ namespace Lingmu.World
         }
 
         // 12-13 (QX, battle 2.0): Speed selects physical scale independently of progression, damage multipliers and audio. 建议
-        void Contact(Vector3 at, Vector3 core, Vector3 direction, float speed, Color tint, float heat)
+        // 12-13 (QX, battle 2.0): Carry the drawn radius through without changing speed tiers or the physics radius.
+        void Contact(Vector3 at, Vector3 core, Vector3 direction, float speed, Color tint, float heat, float lip)
         {
             int grade = speed < 3.5f ? 0 : speed < 8 ? 1 : 2;
+            // 12-13 (QX, battle 2.0): Match the timed push to the two larger contact stars, independently of elemental bonuses. 建议
+            if (grade > 0) PushIn(at);
             float power = .76f + .23f * grade;
             float radius = (.94f + .32f * grade) * Framing(at);
             var warm = Color.Lerp(Honey, tint, .24f);
@@ -99,7 +104,8 @@ namespace Lingmu.World
                 Emit(Brush.Slash, core, axis.sqrMagnitude < .01f ? right : axis, radius * .61f,
                     grade == 0 ? .096f : .128f, Color.Lerp(warm, Milk, .36f));
             }
-            Shock(at, radius, Color.Lerp(warm, Milk, heat * .46f), .26f + .048f * grade);
+            // 12-13 (QX, battle 2.0): Clear the bowl on the first contact frame, preserving the final wave radius. 建议
+            Shock(at, radius, Color.Lerp(warm, Milk, heat * .46f), .26f + .048f * grade, inner: lip);
             Emit(Brush.Scuff, Ground(at), default, radius * .47f, .54f, Alpha(Apricot, .34f),
                 angle: R(0, Tau), end: radius * .66f, delay: .052f);
             // 12-13 (QX, battle 2.0): A big hit gets half again as many streaks, bounded by the shared emitter. 建议

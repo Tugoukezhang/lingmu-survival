@@ -14,6 +14,8 @@ using Lingmu.World;
 using TMPro;
 using UnityEngine;
 using UnityEngine.UI;
+// 12-13 (QX-U, battle HUD): 读长按与移出事件，松手不消耗道具。
+using UnityEngine.EventSystems;
 using static Lingmu.UI.UiKit;
 
 namespace Lingmu.UI
@@ -30,8 +32,9 @@ namespace Lingmu.UI
         readonly GaleOrb[] lights = new GaleOrb[Gale.OrbMax];
         readonly float[] lightBorn = new float[Gale.OrbMax], lightStar = new float[Gale.OrbMax];
         int orbCount;
-        // 12-12 (QR, review round 9): Reuse the bounded pickup ordering scratch and contact note list. 建议
+        // 12-13 (QX-U, battle HUD): 继续复用拾光顺序缓冲，教学只讲首次遇到的机制。
         readonly GaleOrbTake[] ordered = new GaleOrbTake[Gale.OrbMax];
+        static readonly HashSet<string> learned = new HashSet<string>();
         readonly List<string> notes = new List<string>(6);
         int targetIdx;
         string phase;                       // intro | aim | rail | moving | wild | circle | done
@@ -42,22 +45,22 @@ namespace Lingmu.UI
 
         // HUD
         RectTransform hud, strokeLayer, foeCard, meCard, snackPanel, feedbackLayer;
-        // 12-12 (QQ, Antigravity round 8 #8): 羁绊行随当前伙伴的名字排在卡内。
-        RectTransform bond;
+        // 12-13 (QX-U, battle HUD): 角上的读数与出手控件各自成组，换阶段时整组收起。 建议
+        const float U = GridStep;
+        RectTransform bond, modes, launch, windCard, tipBox, hintBox, recommendation;
         TextMeshProUGUI hint, foeName, meName, windText, calmText, vigorText, speedText, netText, foeSwitchText;
-        Bar calmBar, vigorBar; Image windArrow, foeBadge, meBadge;
-        // 12-13 (QU, review round 10): Keep the three replay shields separate from the calm meter. 建议
+        TextMeshProUGUI railText, snackText, temperament, launchText, itemTip;
+        Bar calmBar, vigorBar, powerMeter;
+        Image windArrow, foeBadge, meBadge, railShade, pullArrow;
         readonly Image[] shields = new Image[3];
-        const float BossCardHeight = 188;
         RectTransform shieldRow;
         TextMeshProUGUI shieldText;
-        Button fleeBtn, letGoBtn, snackBtn, netBtn, speedBtn, quickBtn, foeSwitchBtn, railBtn;
-        TextMeshProUGUI railText, snackText;
-        // 12-12 (QT, precision round): This face reports the existing drag, never takes ownership of it.
-        Image railShade;
-        RectTransform launch, windCard;
-        TextMeshProUGUI launchText;
-        Bar powerMeter;
+        Button fleeBtn, letGoBtn, snackBtn, netBtn, speedBtn, quickBtn, foeSwitchBtn, railBtn, openBtn, shutBtn;
+        string snackInfo, netInfo;
+        // 12-13 (QX-U, battle HUD): 同一存档切换场景不重播拖动教学，退出游戏后不额外写存档。
+        static int aimCount;
+        static string sessionKey;
+        bool reprojecting;
         bool showingPower;
         readonly Image[] bondPips = new Image[Gale.BondMax];
         // 12-12 (QR, review round 9): A ring of dots covers the usual finger loop without adding UI objects while drawing. 建议
@@ -75,8 +78,8 @@ namespace Lingmu.UI
         // 12-12 (QR, review round 9): Reserve the gesture samples independently of visible ink. Long loops still reach the rules in full. 建议
         readonly List<GV> stroke = new List<GV>(128);
         readonly List<GV> railPath = new List<GV>();
-        bool railCapped, sawFullBond;
-        bool usedWind, usedBank, usedOrb, sawOrb, usedCombo, fast;
+        // 12-13 (QX-U, battle HUD): 记录实际用过的机制，取消每轮重复播报。
+        bool railCapped, fast;
         // 12-13 (QW, owner feedback): GaleFx reads the live replay speed for pet poses. 建议
         internal float Speed => fast ? 2f : 1f;
 
@@ -165,126 +168,121 @@ namespace Lingmu.UI
                 strokeDots[i] = Panel(strokeLayer, "dot", new Color(1, .93f, .62f, .95f), FlatCircle, false);
                 strokeDots[i].gameObject.SetActive(false);
             }
-            // 12-12 (QT, precision round): Element medallions, one coloured spine per side, and broad recessed meters. 建议
-            RectTransform Combatant(string name, Color spine, Color tint, out Image badge)
+            // 12-13 (QX-U, battle HUD): 两张状态卡同纸、同内边距。多人只扩右侧切换位，读数不跟着移动。 建议
+            RectTransform Combatant(string name, Color tint, out Image badge)
             {
                 var card = Panel(root, name, Color.white, MilkCard, false).rectTransform;
-                Panel(card, "spine", spine, Capsule, false).Dock(0, .5f, 0, .5f, 7, 0, 14, 116);
-                var medallion = Medal(card, "element", 94, tint).TopL(24, 25, 94, 94);
-                badge = KitImage(medallion, "el_normal", 84);
-                badge.rectTransform.Fill(7);
+                var medallion = Medal(card, "element", 9 * U, tint);
+                medallion.TopL(2 * U, name == "foe card" ? 4 * U : 2 * U, 9 * U, 9 * U);
+                badge = KitImage(medallion, "el_normal", 8 * U);
+                badge.rectTransform.Fill(U);
                 return card;
             }
-            foeCard = Combatant("foe card", Red, RoseTint, out foeBadge);
-            // 12-13 (QW, owner feedback): 敌我读数对齐，切换、倍速留出完整触区。 建议
-            foeCard.TopL(6 * GridStep, 3 * GridStep, 59 * GridStep, 16 * GridStep);
-            foeName = Single(Label(foeCard, "", FsBody, WoodDark, true, TextAlignmentOptions.Left));
-            foeSwitchBtn = Button(foeCard, "1/2", CreamDark, WoodDark, KeyType, CycleTarget);
-            // 12-13 (QW, owner feedback): 敌我读数对齐，切换、倍速留出完整触区。 建议
-            foeSwitchBtn.TopR(2 * GridStep, GridStep, 13 * GridStep, 7 * GridStep);
-            foeSwitchText = Single(foeSwitchBtn.GetComponentInChildren<TextMeshProUGUI>());
-            foeSwitchBtn.gameObject.SetActive(false);
-            KitImage(foeCard, "heart", 36).LowL(126, 26, 36, 36);
-            // 12-13 (QW, owner feedback): 敌我读数对齐，切换、倍速留出完整触区。 建议
-            calmBar = MakeBar(foeCard, "calm", Red); calmBar.root.LowL(18 * GridStep, 3.5f * GridStep, 23 * GridStep, 2 * GridStep);
+            foeCard = Combatant("foe card", RoseTint, out foeBadge);
+            foeCard.TopL(6 * U, 3 * U, 52 * U, 17 * U);
+            foeName = Single(Label(foeCard, "", FsBody, Ink, true, TextAlignmentOptions.Left));
+            foeName.TopL(13 * U, U, 25 * U, 5 * U);
+            var tag = Panel(foeCard, "temper", Hex("E6DCEE"), Capsule, false);
+            tag.TopL(39 * U, 1.5f * U, 11 * U, 4 * U);
+            temperament = Single(Label(tag.transform, "", FsMin, Ink, true));
+            temperament.rectTransform.Fill();
+            foeSwitchBtn = Button(foeCard, "1/2", CreamDark, Ink, FsSub, CycleTarget);
+            foeSwitchBtn.TopR(2 * U, 2 * U, 13 * U, 13 * U);
+            foeSwitchText = foeSwitchBtn.GetComponentInChildren<TextMeshProUGUI>();
+            KitImage(foeCard, "heart", 4 * U).TopL(12 * U, 11 * U, 4 * U, 4 * U);
+            calmBar = MakeBar(foeCard, "calm", Red);
+            calmBar.root.TopL(17 * U, 12 * U, 19 * U, 2 * U);
             calmBar.value.gameObject.SetActive(false);
-            calmText = Single(Label(foeCard, "", FsMin, WoodDark, true, TextAlignmentOptions.Left));
-            // 12-13 (QW, owner feedback): 敌我读数对齐，切换、倍速留出完整触区。 建议
-            calmText.LowL(43 * GridStep, 2 * GridStep, 15 * GridStep, 5 * GridStep);
-            // 12-13 (QU, review round 10): Recessed sockets stay visible as the lavender fills break. Keep the heart destination intact. 建议
-            shieldRow = Rect("fog shields", foeCard).LowL(132, 68, 412, 48);
+            calmText = Single(Label(foeCard, "", FsMin, Ink, true, TextAlignmentOptions.Left));
+            calmText.TopL(38 * U, 10.5f * U, 13 * U, 5 * U);
+            shieldRow = Rect("fog shields", foeCard).TopL(13 * U, 6 * U, 38 * U, 4 * U);
             for (int i = 0; i < shields.Length; i++)
             {
-                var socket = Panel(shieldRow, "socket", Color.white, BarTrack, false).LowL(i * 92, 9, 82, 30);
-                shields[i] = Panel(socket, "shield", Hex("9883BF"), BarFill, false);
+                var socket = Panel(shieldRow, "socket", Color.white, BarTrack, false).LowL(i * 8 * U, .5f * U, 7 * U, 3 * U);
+                shields[i] = Panel(socket, "shield", Hex("A18BBF"), BarFill, false);
                 shields[i].rectTransform.Fill(3);
             }
-            shieldText = Single(Label(shieldRow, "", FsMin, WoodDark, true, TextAlignmentOptions.Left));
-            shieldText.LowL(284, 0, 128, 48);
-            meCard = Combatant("me card", Yellow, Picked, out meBadge);
-            // 12-13 (QW, owner feedback): 敌我读数对齐，切换、倍速留出完整触区。 建议
-            meCard.LowL(6 * GridStep, 3 * GridStep, 58 * GridStep, 16 * GridStep);
-            meName = Single(Label(meCard, "", FsBody, WoodDark, true, TextAlignmentOptions.Left)); meName.TopL(132, 15, 390, 48);
-            // 12-13 (QW, owner feedback): 活力说明跟随相邻数值的深墨色。
-            // 12-13 (QX, battle 2.0): Reserve a full separate row for the tin switch.
-            vigorLabel = Single(Label(meCard, "活力", FsMin, WoodDark, true, TextAlignmentOptions.Left));
-            // 12-13 (QW, owner feedback): 敌我读数对齐，切换、倍速留出完整触区。 建议
-            vigorBar = MakeBar(meCard, "vigor", Grass); vigorBar.root.LowL(20.5f * GridStep, 3.5f * GridStep, 21 * GridStep, 2 * GridStep);
+            shieldText = Single(Label(shieldRow, "", FsMin, Ink, true, TextAlignmentOptions.Left));
+            shieldText.LowL(25 * U, 0, 13 * U, 4 * U);
+
+            // 12-13 (QX-U, battle HUD): 左下留两行固定读数，下半张只在能选罐时出现。 建议
+            meCard = Combatant("me card", Picked, out meBadge);
+            meCard.LowL(6 * U, 3 * U, 62 * U, 28 * U);
+            meName = Single(Label(meCard, "", FsBody, Ink, true, TextAlignmentOptions.Left));
+            Single(Label(meCard, "活力", FsMin, Ink, true)).TopL(12 * U, 7 * U, 7 * U, 4 * U);
+            vigorBar = MakeBar(meCard, "vigor", Grass);
             vigorBar.value.gameObject.SetActive(false);
-            // 12-13 (QW, owner feedback): 敌我读数对齐，切换、倍速留出完整触区。 建议
-            vigorText = Single(Label(meCard, "", FsMin, WoodDark, true, TextAlignmentOptions.Left)); vigorText.LowL(43 * GridStep, 2 * GridStep, 14 * GridStep, 5 * GridStep);
-            bond = Panel(meCard, "bond", Color.white, SlotFilled, false).rectTransform;
-            // 12-13 (QW, owner feedback): 压暗浅槽上的羁绊文字，不动字号与战斗反馈。
-            Single(Label(bond, "羁绊", FsMin, WoodDark, true)).LowL(6, 0, 62, 50);
+            vigorText = Single(Label(meCard, "", FsMin, Ink, true));
+            vigorText.TopR(2 * U, 7 * U, 13 * U, 4 * U);
+            bond = Panel(meCard, "bond", Color.white, SlotFilled, false).TopR(2 * U, U, 18 * U, 5 * U);
+            Single(Label(bond, "羁绊", FsMin, Ink, true)).TopL(.5f * U, 0, 7 * U, 5 * U);
             for (int i = 0; i < bondPips.Length; i++)
             {
-                var socket = Panel(bond, "socket", Milk, FlatCircle, false).LowL(72 + i * 32, 11, 28, 28);
+                var socket = Panel(bond, "socket", Milk, FlatCircle, false).TopL((8 + i * 3) * U, 1.1f * U, 2.8f * U, 2.8f * U);
                 bondPips[i] = Panel(socket, "pip", Rule, FlatCircle, false);
                 bondPips[i].rectTransform.Fill(3);
             }
-            // 12-12 (QT, precision round): A stationary compass surrounds the original screen-space wind arrow. 建议
-            // 12-13 (QW, owner feedback): 敌我读数对齐，切换、倍速留出完整触区。 建议
-            windCard = Panel(root, "wind", Color.white, MilkCard, false).TopR(6 * GridStep, 5 * GridStep, 30 * GridStep, Target);
-            // 12-13 (QW, owner feedback): 风向盘完整放在信息卡内。 建议
-            var dial = Medal(windCard, "compass", 96, SeaTint).TopL(12, 5, 96, 96);
-            Panel(dial, "ticks", Hex("5F95AB"), CompassTicks, false).rectTransform.Fill(4);
-            var arrow = Rect("arrow", dial).Middle(0, 0, 78, 78);
-            windArrow = Panel(arrow, "shaft", Hex("457F99"), Capsule, false);
-            windArrow.Middle(-4, 0, 68, 10);
-            Panel(arrow, "head", Hex("457F99"), Direction, false).Middle(24, 0, 40, 38).localRotation = Quaternion.Euler(0, 0, -90);
-            Panel(arrow, "hub", Milk, FlatCircle, false).Middle(0, 0, 8, 8);
-            windText = Single(Label(windCard, "", FsSub, WoodDark, true)); windText.Pad(124, 4, 12, 0);
-            // 12-13 (QW, owner feedback): 敌我读数对齐，切换、倍速留出完整触区。 建议
-            speedBtn = Button(root, "2倍速", WoodMid, Ivory, KeyType, ToggleSpeed); speedBtn.TopR(6 * GridStep, 19 * GridStep, 19 * GridStep, 8 * GridStep);
-            speedText = speedBtn.GetComponentInChildren<TextMeshProUGUI>();
-            // 12-13 (QW, owner feedback): 战斗提示仅换纸签底图，反馈和时序保持原样。 建议
-            var hintBox = Panel(root, "hint", Color.white, TipCard, false).rectTransform;
-            hint = Label(hintBox, "", FsSub, Ivory, true); hint.Pad(38, 4, 38, 4);
 
-            // 12-12 (QT, precision round): Pull and release remain field gestures. This gold action zone passes all touches straight through. 建议
-            // 12-13 (QW, owner feedback): 藤网、喂食、离开分级，食物栏避开风轨和安抚。 建议
-            launch = Panel(root, "launch gesture", Color.white, BtnCream, false, true).rectTransform;
-            KitImage(launch, "icon_wind_gale", 86).Dock(0, .5f, 0, .5f, 22, 3, 86, 86);
-            // 12-13 (QW, owner feedback): 藤网、喂食、离开分级，食物栏避开风轨和安抚。 建议
-            launchText = Single(Label(launch, "后拉瞄准", FsBody, WoodDark, true)); launchText.Pad(112, 8, 26, 0);
+            // 12-13 (QX-U, battle HUD): 风向盘与倍速、溜走同角。箭头随风旋转，风力短名保留在盘内。 建议
+            windCard = Rect("wind", root).TopR(36 * U, 3 * U, 13 * U, 13 * U);
+            var dial = Medal(windCard, "compass", 12 * U, SeaTint);
+            dial.Middle(0, 0, 12 * U, 12 * U);
+            Panel(dial, "ticks", Hex("5F95AB"), CompassTicks, false).rectTransform.Fill(4);
+            var arrow = Rect("arrow", dial).Middle(0, 1.35f * U, 7 * U, 7 * U);
+            windArrow = Panel(arrow, "shaft", Hex("457F99"), Capsule, false);
+            windArrow.Middle(-.5f * U, 0, 5 * U, U);
+            Panel(arrow, "head", Hex("457F99"), Direction, false).Middle(2 * U, 0, 3 * U, 3 * U).localRotation = Quaternion.Euler(0, 0, -90);
+            Panel(arrow, "hub", Milk, FlatCircle, false).Middle(0, 0, U, U);
+            windText = Single(Label(dial, "", FsMin, Ink, true));
+            windText.Middle(0, -3.2f * U, 7 * U, 3.5f * U);
+            speedBtn = BattleKey(root, "2倍速", null, ToggleSpeed, 13);
+            speedBtn.TopR(21 * U, 3 * U, 13 * U, 13 * U);
+            speedText = speedBtn.GetComponentInChildren<TextMeshProUGUI>();
+            speedText.text = "2×";
+            speedText.Middle(0, 1.8f * U, 8 * U, 4.5f * U);
+            var speedFace = speedText.transform.parent;
+            for (int i = 0; i < 2; i++)
+                Panel(speedFace, "forward", WoodMid, Direction, false).Middle((i * 2.5f - 1.25f) * U, -2 * U, 2.5f * U, 2.5f * U)
+                    .localRotation = Quaternion.Euler(0, 0, -90);
+            fleeBtn = BattleKey(root, "溜走", "act_door", Flee, 13);
+            fleeBtn.TopR(6 * U, 3 * U, 13 * U, 13 * U);
+            hintBox = Panel(root, "hint", WoodMid, Capsule, false).rectTransform;
+            hint = Single(Label(hintBox, "", FsSub, Ivory, true));
+            hint.Pad(2 * U, 0, 2 * U, 0);
+
+            // 12-13 (QX-U, battle HUD): 拖动提示和力度读数共享一个随场景投影的非交互标签。 建议
+            launch = Panel(root, "launch gesture", WoodMid, Capsule, false).Middle(0, 0, 14 * U, 7 * U);
+            pullArrow = Panel(launch, "pull arrow", Picked, Direction, false);
+            pullArrow.Middle(-4 * U, 0, 3 * U, 3 * U).localRotation = Quaternion.Euler(0, 0, 140);
+            launchText = Single(Label(launch, "", FsMin, Ivory, true));
             powerMeter = MakeBar(launch, "power", Sky);
-            powerMeter.root.Pad(118, 22, 36, 84);
-            powerMeter.root.gameObject.SetActive(false);
-            // 12-13 (QW, owner feedback): 藤网、喂食、离开分级，食物栏避开风轨和安抚。 建议
-            fleeBtn = Button(root, "溜走", Cream, Muted, FsSub, Flee); fleeBtn.LowR(6 * GridStep, 5 * GridStep, 14 * GridStep, Target);
-            letGoBtn = Button(root, "让它回去", CreamDark, WoodDark, KeyType, LetGo); letGoBtn.LowR(22 * GridStep, 5 * GridStep, 24 * GridStep, Target);
-            letGoBtn.gameObject.SetActive(false);
-            TextMeshProUGUI ItemLabel(Button button, string icon)
-            {
-                var art = KitImage(button.transform, icon, 60);
-                art.Dock(0, .5f, 0, .5f, 14, 2, 60, 60);
-                button.GetComponent<UiPress>().Icon(art);
-                var caption = button.GetComponentInChildren<TextMeshProUGUI>();
-                caption.Pad(76, 6, 12, 2);
-                return caption;
-            }
-            // 12-13 (QW, owner feedback): 藤网、喂食、离开分级，食物栏避开风轨和安抚。 建议
-            snackBtn = Button(root, "喂零食", Grass, WoodDark, KeyType, ToggleSnacks); snackBtn.LowR(22 * GridStep, 4 * GridStep, 27 * GridStep, 13 * GridStep);
-            snackText = ItemLabel(snackBtn, "item_berry");
-            // 12-13 (QW, owner feedback): 藤网、喂食、离开分级，食物栏避开风轨和安抚。 建议
-            netBtn = Button(root, "藤网", Yellow, WoodDark, FsHeading, UseVineNet); netBtn.LowR(51 * GridStep, 3 * GridStep, 27 * GridStep, 15 * GridStep);
-            netText = ItemLabel(netBtn, "item_net_vine");
-            railBtn = Button(root, "风轨", CreamDark, WoodDark, KeyType, ToggleRail);
+            powerMeter.root.Middle(0, -1.75f * U, 10 * U, 1.5f * U);
+            powerMeter.value.gameObject.SetActive(false);
+
+            // 12-13 (QX-U, battle HUD): 右下两枚道具键只留短名和库存，长按说明与零食菜单共用上方空间。 建议
+            letGoBtn = Button(root, "让它回去", CreamDark, Ink, KeyType, LetGo);
+            letGoBtn.LowR(6 * U, 3 * U, 24 * U, 13 * U);
+            snackBtn = BattleKey(root, "喂零食", "item_berry", ToggleSnacks, 16);
+            snackBtn.LowR(6 * U, 3 * U, 16 * U, 16 * U);
+            netBtn = BattleKey(root, "藤网", "item_net_vine", UseVineNet, 16);
+            netBtn.LowR(24 * U, 3 * U, 16 * U, 16 * U);
+            snackText = CountBadge(snackBtn);
+            netText = CountBadge(netBtn);
+            tipBox = Panel(root, "item tip", WoodMid, Capsule, false).LowR(6 * U, 21 * U, 36 * U, 6 * U);
+            itemTip = Single(Label(tipBox, "", FsMin, Ivory, true));
+            itemTip.Pad(2 * U, 0, 2 * U, 0);
+            railBtn = Button(root, "风轨", CreamDark, Ink, KeyType, ToggleRail);
             railText = railBtn.GetComponentInChildren<TextMeshProUGUI>();
-            // 12-13 (QW, owner feedback): 藤网、喂食、离开分级，食物栏避开风轨和安抚。 建议
-            quickBtn = Button(root, "一键安抚", CreamDark, WoodDark, KeyType, DoQuickCalm); quickBtn.LowR(6 * GridStep, 20 * GridStep, 22 * GridStep, Target);
-            snackPanel = Panel(root, "snack panel", Color.white, SubCardSprite, false, true).rectTransform;
-            // 12-13 (QW, owner feedback): 藤网、喂食、离开分级，食物栏避开风轨和安抚。 建议
-            snackPanel.LowR(6 * GridStep, 20 * GridStep, 90 * GridStep, 14 * GridStep);
-            snackPanel.gameObject.SetActive(false);
+            quickBtn = Button(root, "一键安抚", CreamDark, Ink, KeyType, DoQuickCalm);
+            quickBtn.LowR(58 * U, 4 * U, 20 * U, 13 * U);
+            snackPanel = Panel(root, "snack panel", Color.white, MilkCard).LowR(6 * U, 21 * U, 84 * U, 17 * U);
             for (int i = 0; i < foods.Length; i++)
             {
                 int slot = i;
-                foods[i] = Button(snackPanel, "零食", Cream, WoodDark, FsMin, () => UseSnack(foodIds[slot]));
-                // 12-13 (QW, owner feedback): 藤网、喂食、离开分级，食物栏避开风轨和安抚。 建议
-                foods[i].LowL((2 + i * 22) * GridStep, 1.5f * GridStep, 20 * GridStep, Target);
+                foods[i] = Button(snackPanel, "零食", Cream, Ink, FsMin, () => UseSnack(foodIds[slot]));
+                foods[i].LowL((2 + i * 20) * U, 2 * U, 19 * U, 13 * U);
             }
-            // 12-13 (QX, battle 2.0): Build the new HUD once. Existing heart flights render above it.
+            // 12-13 (QX-U, battle HUD): 所有状态都使用同一个 HUD 实例，反馈层始终在最上面。
             BuildTinHud();
             feedbackLayer = Rect("calm feedback", root).Fill();
             var outline = Resources.Load<Material>("Materials/FloatTextBold");
@@ -302,69 +300,97 @@ namespace Lingmu.UI
             }
         }
 
-        // 12-13 (QX, battle 2.0): Stable lanes for the goal, tin controls and animated readouts on both phone aspects. 建议
+        // 12-13 (QX-U, battle HUD): 共用计数角标。按住后读取当前目标说明，移出或失活时同时清掉说明。 建议
+        TextMeshProUGUI CountBadge(Button button)
+        {
+            var badge = Panel(button.transform, "stock", WoodMid, Capsule, false);
+            badge.TopR(0, 0, 5.5f * U, 4.5f * U);
+            var count = Single(Label(badge.transform, "", FsMin, Ivory, true));
+            count.rectTransform.Fill(1);
+            button.gameObject.AddComponent<GaleItemHold>().show = on =>
+            {
+                if (on)
+                {
+                    snackPanel.gameObject.SetActive(false);
+                    itemTip.text = button == netBtn ? netInfo : snackInfo;
+                }
+                tipBox.gameObject.SetActive(on);
+            };
+            return count;
+        }
+
+        // 12-13 (QX-U, battle HUD): 段名、效果和推荐分开，推荐永远跟随规则，手选只影响这一弹。 建议
         RectTransform goals, streak, bankTag, tally, coach;
         readonly Image[] steps = new Image[3];
         readonly TextMeshProUGUI[] stepNames = new TextMeshProUGUI[3], intentWords = new TextMeshProUGUI[3];
         static readonly string[] Goals = { "破雾", "安抚", "画圈" };
         static readonly string[] Lessons = { "拉开罐子瞄准", "先关罐把雾壳撞碎", "安心满了画个圈" };
         const string CoachKey = "lm_gale_coach";
-        TextMeshProUGUI modeText, modeHint, streakText, bankText, totals, lesson, vigorLabel;
+        TextMeshProUGUI streakText, bankText, totals, lesson;
         Image veil;
-        Button mode;
-        int step, combo, coachIndex;
-        float lessonStart;
-        bool skipTally, replayOpen;
+        int step, combo, coachIndex, powerSample;
+        float lessonStart, hintUntil, handoffStart, actionEnd;
+        bool skipTurn;
         bool? lidChoice;
         bool Open => lidChoice ?? Gale.AutoOpen(CurrentFoe());
         GaleArena.PetView bankOwner;
         GaleShot prediction;
 
-        // 12-13 (QX, battle 2.0): All dynamic labels are normal TMP children, visible to UiLayoutAuditTests. 建议
+        // 12-13 (QX-U, battle HUD): 只有当前半边填鹅黄，另一半露出共用凹槽。图标使用独立透明切片。 建议
+        Button TinKey(bool open)
+        {
+            string title = open ? "开罐" : "关罐";
+            var hit = Panel(modes, "button " + title, Color.clear, FlatSmall);
+            hit.LowL((open ? 0 : 29) * U, 0, 29 * U, 12 * U);
+            var face = Panel(hit.transform, "selected tin", Yellow, Capsule, false);
+            face.rectTransform.Fill(2);
+            var key = KitClick(hit, () => PickMode(open), face);
+            var art = Resources.Load<Sprite>(open ? "UI/Battle/tin_open" : "UI/Battle/tin_closed");
+            KitGlyph(hit.transform, "tin", art).TopL(2 * U, 2 * U, 7 * U, 8 * U);
+            Single(Label(hit.transform, title, FsBody, Ink, true)).TopL(10 * U, U, 8 * U, 5 * U);
+            string effect = open ? $"安心×{Gale.OpenCalm:0.0}" : "弹得远·破雾";
+            Single(Label(hit.transform, effect, FsMin, Ink, true, TextAlignmentOptions.Left))
+                .TopL(10 * U, 6 * U, 18 * U, 4 * U);
+            return key;
+        }
+
+        // 12-13 (QX-U, battle HUD): 标签只建一次。可点的教学和小结用透明大触区套住矮纸条。 建议
         void BuildTinHud()
         {
-            goals = Panel(hud, "goals", WoodMid, Capsule, false).Dock(.5f, 1, .5f, 1, 0, -24, 474, 70);
+            goals = Panel(hud, "goals", Color.white, HudFrost, false).rectTransform;
             for (int i = 0; i < steps.Length; i++)
             {
                 steps[i] = Panel(goals, "step " + (i + 1), Yellow, Capsule, false);
-                steps[i].TopL(7 + 155 * i, 7, 150, 56);
+                steps[i].TopL((1 + 16 * i) * U, .5f * U, 16 * U, 6 * U);
                 stepNames[i] = Single(Label(steps[i].transform, "", FsSub, Ink, true));
                 stepNames[i].rectTransform.Fill(3);
-                var bubble = Panel(hud, "intent " + i, WoodMid, Capsule, false);
-                bubble.Middle(0, 0, 138, 54);
-                intentWords[i] = Single(Label(bubble.transform, "", FsMin, Ivory, true));
-                intentWords[i].rectTransform.Fill(4);
+                intentWords[i] = Bubble("intent " + i, out _);
             }
             veil = Panel(calmBar.root, "fog veil", Hex("9989B8", .52f), Capsule, false);
             veil.rectTransform.Fill();
-            mode = Button(meCard, "关罐·冲撞", Yellow, Ink, FsSub, ToggleMode);
-            mode.LowL(14, 12, 58 * GridStep - 28, 78);
-            modeText = mode.GetComponentInChildren<TextMeshProUGUI>();
-            modeText.LowL(8, 6, 244, 66);
-            modeHint = Single(Label(mode.transform, "", FsMin, WoodDark, true));
-            modeHint.LowR(9, 6, 264, 66);
+            modes = Panel(meCard, "tin modes", Color.white, SlotFilled, false).LowL(2 * U, 2 * U, 58 * U, 12 * U);
+            openBtn = TinKey(true);
+            shutBtn = TinKey(false);
+            recommendation = Panel(modes, "recommended", WoodMid, Capsule, false).rectTransform;
+            Single(Label(recommendation, "推荐", FsMin, Ivory, true)).rectTransform.Fill();
+            streakText = Bubble("combo", out streak);
+            bankText = Bubble("bank", out bankTag);
 
-            TextMeshProUGUI Chip(string key, float width, float height, float size, out RectTransform rect, Action skip = null)
-            {
-                var face = Panel(hud, key, WoodMid, Capsule, skip != null);
-                rect = face.Middle(0, 0, width, height);
-                var words = Single(Label(rect, "", size, Ivory, true));
-                words.Pad(14, 4, 14, 4);
-                if (skip != null) KitClick(face, skip);
-                return words;
-            }
-            streakText = Chip("combo", 280, 94, FsTitle, out streak);
-            // 12-13 (QX, battle 2.0): Combo growth owns the font size. TMP auto-sizing would restore the same maximum every tick.
-            streakText.enableAutoSizing = false;
-            // 12-13 (QX review): The centre slot collided with the break stamp and calm numbers above the foe. Use the free right edge. 建议
-            streak.Dock(1, .5f, 1, .5f, -56, 70, 280, 94);
-            bankText = Chip("bank", 174, 56, FsMin, out bankTag);
-            totals = Chip("shot tally", 1080, 86, FsSub, out tally, () => skipTally = true);
-            totals.color = Picked;
-            lesson = Chip("coach", 490, 76, FsSub, out coach, DismissCoach);
-            coach.Dock(.5f, 1, .5f, 1, 0, -106, 490, 76);
+            var result = Panel(hud, "shot tally", Color.clear, FlatSmall);
+            tally = result.rectTransform;
+            KitClick(result, () => skipTurn = true);
+            var sheet = Panel(tally, "summary", Color.white, MilkCard, false);
+            sheet.Pad(0, 2 * U, 0, 2 * U);
+            totals = Single(Label(sheet.transform, "", FsSub, Ink, true));
+            totals.Pad(2 * U, 0, 2 * U, 0);
+            var tutorial = Panel(hud, "coach", Color.clear, FlatSmall);
+            coach = tutorial.rectTransform;
+            KitClick(tutorial, DismissCoach);
+            var paper = Panel(coach, "lesson", WoodMid, Capsule, false);
+            paper.Pad(0, 6 * U, 0, 0);
+            lesson = Single(Label(paper.transform, "", FsSub, Ivory, true));
+            lesson.Pad(2 * U, 0, 2 * U, 0);
         }
-
         // 12-13 (QX, battle 2.0): A save has a creation timestamp and seed. Switching between saves must not reset either lesson.
         void StartCoach()
         {
@@ -375,10 +401,11 @@ namespace Lingmu.UI
             if (seen.Contains(key)) return;
             PlayerPrefs.SetString(CoachKey, seen + key);
             coachIndex = 0;
+            // 12-13 (QX-U, battle HUD): 教学占用同一个顶部位置，不积压开局提示。
             lessonStart = arena.fx.Beat;
             lesson.text = Lessons[0] + "　" + SmallRun("跳过 ›");
             coach.gameObject.SetActive(true);
-            hint.transform.parent.gameObject.SetActive(false);
+            Say("");
         }
 
         // 12-13 (QX, battle 2.0): Bulk activation during the boss introduction must not revive an old tally or an empty lesson.
@@ -387,15 +414,25 @@ namespace Lingmu.UI
             streak.gameObject.SetActive(false);
             bankTag.gameObject.SetActive(false);
             tally.gameObject.SetActive(false);
+            // 12-13 (QX-U, battle HUD): 复用场景时不让上场的长按、旧轨迹或动效残留。 建议
             coach.gameObject.SetActive(false);
+            tipBox.gameObject.SetActive(false);
+            launch.gameObject.SetActive(false);
             bankOwner = null;
+            skipTurn = false;
+            if (phase != "done") { hint.text = ""; hintBox.gameObject.SetActive(false); }
+            foreach (var p in pops) p.label.gameObject.SetActive(false);
+            foreach (var f in flights) f.icon.gameObject.SetActive(false);
         }
 
         // 12-13 (QX, battle 2.0): Clear markers before the capture shrink, retreat, or result beats.
         void HideTinHud()
         {
             HideShotWidgets();
-            goals.gameObject.SetActive(false); mode.gameObject.SetActive(false);
+            // 12-13 (QX-U, battle HUD): 关闭抓捕前的整组控件，避免遗留角标和可点的切换键。
+            goals.gameObject.SetActive(false); modes.gameObject.SetActive(false);
+            meCard.gameObject.SetActive(false); foeCard.gameObject.SetActive(false);
+            speedBtn.gameObject.SetActive(false); windCard.gameObject.SetActive(false);
             arena.Intent(g, false);
             for (int i = 0; i < intentWords.Length; i++)
             {
@@ -408,19 +445,21 @@ namespace Lingmu.UI
             }
         }
 
-        // 12-13 (QX, battle 2.0): Restore the pending world hint after the last bubble.
+        // 12-13 (QX-U, battle HUD): 教学结束直接回到三步目标。
         void DismissCoach()
         {
             coach.gameObject.SetActive(false);
-            hint.transform.parent.gameObject.SetActive(!string.IsNullOrEmpty(hint.text));
+            UpdateHeader();
         }
 
-        // 12-13 (QX, battle 2.0): The toggle lasts one shot. Invalidate the cached trajectory even when the pointer stays still.
-        void ToggleMode()
+        // 12-13 (QX-U, battle HUD): 点哪一半就选哪一半。即使手指没移动，也重算同一条瞄准线。
+        void PickMode(bool open)
         {
             if (phase != "aim" && phase != "rail") return;
             DismissCoach();
-            lidChoice = !Open;
+            lidChoice = open;
+            // 12-13 (QX merge): Preview the selected tin pose immediately (QX-A).
+            arena.PreviewTin(open);
             Refresh();
             Reaim();
         }
@@ -428,8 +467,11 @@ namespace Lingmu.UI
         void Reaim()
         {
             if (!aimOk || phase != "aim") return;
+            // 12-13 (QX-U, battle HUD): 重算同一次瞄准，保留新手提示次数。
+            reprojecting = true;
             aimOk = false;
             Aim(aimDir, aimPower);
+            reprojecting = false;
         }
 
         // 12-13 (QX, battle 2.0): Use only revealed contacts while replaying. Group capture requires every remaining pet. 建议
@@ -447,56 +489,171 @@ namespace Lingmu.UI
             veil.enabled = !g.Boss && shell > 0 && calm < Gale.CalmMax;
             bool ready = phase == "circle" || (phase != "moving" && Gale.AllCalm(g));
             step = ready ? 2 : shell > 0 && calm < Gale.CalmMax ? 0 : 1;
-            goals.gameObject.SetActive(phase != "intro" && phase != "done");
+            // 12-13 (QX-U, battle HUD): 顶部共用一个位置。推荐与当前选择分离，多目标跟随选中的对手。 建议
             for (int i = 0; i < steps.Length; i++)
             {
-                steps[i].color = i < step ? Grass : i == step ? Yellow : WoodMid;
-                stepNames[i].color = i > step ? CreamDark : WoodDark;
+                steps[i].color = i == step ? Yellow : i < step ? LeafTint : Color.clear;
+                stepNames[i].color = i < step ? GrassDark : i > step ? Muted : Ink;
                 stepNames[i].text = (i < step ? "✓ " : "①②③"[i] + " ") + Goals[i];
             }
+            UpdateHeader();
             bool choose = phase is "aim" or "rail";
-            mode.gameObject.SetActive(choose);
+            modes.gameObject.SetActive(choose);
             if (choose)
             {
-                modeText.text = (lidChoice.HasValue ? "" : SmallRun("自动 ") ) + (Open ? "开罐·蹭蹭" : "关罐·冲撞");
-                modeHint.text = Open ? "安心 ×1.3 · 不破雾" : "弹得远 · 能破雾";
-                mode.GetComponent<UiPress>().Select(Open);
+                openBtn.targetGraphic.color = Open ? Yellow : Color.clear;
+                shutBtn.targetGraphic.color = Open ? Color.clear : Yellow;
+                recommendation.TopL((Gale.AutoOpen(foe) ? 19 : 48) * U, .5f * U, 9 * U, 4 * U);
             }
             arena.Intent(g, choose, aimOk ? prediction : null);
+            // 12-13 (QX-U, battle HUD): WildActs 已结算整轮，回放中不能用下一轮的倒数覆盖本次动作。
+            if (phase == "wild") return;
             for (int i = 0; i < intentWords.Length; i++)
             {
-                var label = intentWords[i];
                 var wild = i < g.foes.Count ? g.foes[i] : null;
-                bool show = wild != null && !wild.fled && !g.Boss && phase != "done";
-                label.transform.parent.gameObject.SetActive(show);
-                if (!show) continue;
+                if (wild == null || wild.fled || g.Boss || phase is "intro" or "done")
+                {
+                    intentWords[i].transform.parent.gameObject.SetActive(false);
+                    continue;
+                }
                 var v = foeViews[i];
                 int value = phase == "moving" ? v.revealedCalm : wild.calm;
-                bool dizzy = v.revealedDaze;
-                // 12-13 (QX, battle 2.0): Feeding alone does not stop a shy animal from fleeing below the friendly threshold.
-                label.text = dizzy ? "晕" : value >= Gale.CalmFriendly ? "♥" :
+                string words = v.revealedDaze ? "晕" : value >= Gale.CalmFriendly ? "♥" :
                     wild.temper == "shy" ? $"想逃 {wild.countdown}" : $"冲撞 {wild.countdown}";
-                label.color = dizzy ? Yellow : wild.countdown == 1 ? Hex("FFC8A8") : Ivory;
+                SetBubble(intentWords[i], words, v.revealedDaze || wild.countdown == 1 ? Picked : Ivory);
             }
         }
 
-        // 12-13 (QX, battle 2.0): Follow the visible pose and keep numbers out of the header and off the aim hearts. 建议
+        // 12-13 (QX-U, battle HUD): 相同字号、留白及短弹入，只有内容变化才重测宽度。 建议
+        readonly Dictionary<RectTransform, float> bubbleBirth = new Dictionary<RectTransform, float>();
+        TextMeshProUGUI Bubble(string key, out RectTransform rect)
+        {
+            rect = Panel(hud, key, WoodMid, Capsule, false).Middle(0, 0, 14 * U, 6 * U);
+            var words = Single(Label(rect, "", FsSub, Ivory, true));
+            words.Pad(1.5f * U, 0, 1.5f * U, 0);
+            return words;
+        }
+
+        void SetBubble(TextMeshProUGUI label, string value, Color color)
+        {
+            var box = (RectTransform)label.transform.parent;
+            label.color = color;
+            if (label.text == value && box.gameObject.activeSelf && bubbleBirth.ContainsKey(box)) return;
+            label.text = value;
+            // 12-13 (QX-U, battle HUD): 读数宽度按整格向上取整，不让标点贴边。 建议
+            box.sizeDelta = new Vector2(Mathf.Max(7 * U, GridCeil(label.GetPreferredValues(value).x + 4 * U)), 6 * U);
+            bubbleBirth[box] = arena.fx.Beat;
+            box.gameObject.SetActive(true);
+        }
+
+        // 12-13 (QX-U, battle HUD): 为卡片、所有宠物和并发飘字预留固定空间，重排不分配列表。 建议
+        readonly Rect[] occupied = new Rect[40];
+        int occupiedCount;
+        RectTransform stamp;
+        readonly Vector3[] hudCorners = new Vector3[4];
+
+        void Reserve(Transform control)
+        {
+            if (!control || !control.gameObject.activeInHierarchy) return;
+            ((RectTransform)control).GetWorldCorners(hudCorners);
+            var lo = Vector2.positiveInfinity;
+            var hi = Vector2.negativeInfinity;
+            foreach (var corner in hudCorners)
+            {
+                Vector2 xy = hud.InverseTransformPoint(corner);
+                lo = Vector2.Min(lo, xy);
+                hi = Vector2.Max(hi, xy);
+            }
+            occupied[occupiedCount++] = new Rect(lo, hi - lo);
+        }
+
+        // 12-13 (QX-U, battle HUD): 用实机镜头投影头顶、脚底和身体宽度，连队友及首领一起避开。 建议
+        void ReservePet(GaleArena.PetView pet)
+        {
+            if (pet == null || !pet.holder.gameObject.activeInHierarchy) return;
+            Vector2 top = HudPoint(pet.Head), foot = HudPoint(pet.jelly.position);
+            float width = Mathf.Abs(HudPoint(pet.jelly.position + cam.transform.right * pet.Footprint).x - foot.x);
+            float radius = Mathf.Max(8 * U, width * 1.25f);
+            occupied[occupiedCount++] = UnityEngine.Rect.MinMaxRect(Mathf.Min(top.x, foot.x) - radius, foot.y - 3 * U,
+                Mathf.Max(top.x, foot.x) + radius, Mathf.Max(top.y, foot.y + radius) + 2 * U);
+        }
+
+        // 12-13 (QX-U, battle HUD): 搜索只在发生碰撞时扩展，最挤时宁可让次要读数短暂让位，绝不穿过脸或上一枚气泡。 建议
+        void PlaceFree(RectTransform rect, Vector2 desired, float scale)
+        {
+            var bounds = hud.rect;
+            Vector2 size = rect.rect.size * Mathf.Max(1, scale) + Vector2.one * U;
+            Vector2 half = size * .5f;
+            float left = bounds.xMin + half.x + U, right = bounds.xMax - half.x - U;
+            float low = bounds.yMin + half.y + U, high = bounds.yMax - half.y - 11 * U;
+            var start = new Vector2(Mathf.Clamp(desired.x, left, right), Mathf.Clamp(desired.y, low, high));
+            for (int r = 0; r < 13; r++)
+            {
+                for (int dx = -r; dx <= r; dx++)
+                {
+                    int dy = r - Mathf.Abs(dx);
+                    for (int sign = 1; sign >= -1; sign -= 2)
+                    {
+                        var at = start + new Vector2(dx * size.x, sign * dy * size.y);
+                        if (at.y >= low && at.y <= high && at.x >= left && at.x <= right)
+                        {
+                            var candidate = new Rect(at - half, size);
+                            int i = 0;
+                            while (i < occupiedCount && !occupied[i].Overlaps(candidate)) i++;
+                            if (i == occupiedCount)
+                            {
+                                occupied[occupiedCount++] = candidate;
+                                rect.anchoredPosition = at;
+                                rect.localScale = Vector3.one * scale;
+                                return;
+                            }
+                        }
+                        if (dy == 0) break;
+                    }
+                }
+            }
+            rect.localScale = Vector3.zero;
+        }
+
+        // 12-13 (QX-U, battle HUD): 用战斗帧计时，双倍速和抓帧时同样可见。 建议
+        void PlaceBubble(RectTransform box, Vector2 at)
+        {
+            if (!box.gameObject.activeSelf) return;
+            bubbleBirth.TryGetValue(box, out float start);
+            PlaceFree(box, at, Mathf.SmoothStep(.80f, 1, (arena.fx.Beat - start) / .14f));
+        }
+
         void TickTinHud()
         {
-            if (goals.gameObject.activeSelf)
-                steps[step].color = Color.Lerp(Yellow, Picked, .18f + .14f * Mathf.Sin(arena.fx.Clock * 5));
-            if (coach.gameObject.activeSelf && arena.fx.Beat - lessonStart >= .96f)
+            if (phase is "intro" or "done") return;
+            // 12-13 (QX-U, battle HUD): 三条教学共用约两秒半，提示过期自动恢复目标。 建议
+            if (coach.gameObject.activeSelf && arena.fx.Beat - lessonStart >= .84f)
             {
                 lessonStart = arena.fx.Beat;
                 if (++coachIndex == Lessons.Length) DismissCoach();
                 else lesson.text = Lessons[coachIndex] + "　" + SmallRun("跳过 ›");
             }
-            var half = hud.rect.size * .5f;
-            if (bankOwner != null && bankTag.gameObject.activeSelf)
+            if (hintBox.gameObject.activeSelf && arena.fx.Beat >= hintUntil) Say("");
+            occupiedCount = 0;
+            Reserve(foeCard); Reserve(meCard); Reserve(coach); Reserve(tally);
+            Reserve(windCard); Reserve(speedBtn.transform); Reserve(fleeBtn.transform);
+            Reserve(snackPanel); Reserve(tipBox); Reserve(snackBtn.transform); Reserve(netBtn.transform);
+            Reserve(letGoBtn.transform); Reserve(railBtn.transform); Reserve(quickBtn.transform);
+            if (arena.fx.Stamping)
             {
-                var at = HudPoint(bankOwner.jelly.position) - Vector2.up * 58;
-                bankTag.anchoredPosition = new Vector2(Mathf.Clamp(at.x, 96 - half.x, half.x - 96),
-                    Mathf.Clamp(at.y, 184 - half.y, half.y - 220));
+                if (stamp) Reserve(stamp);
+                else occupied[occupiedCount++] = new Rect(-40 * U, hud.rect.yMax - 42 * U, 80 * U, 32 * U);
+            }
+            foreach (var pet in teamViews) ReservePet(pet);
+            foreach (var pet in foeViews) ReservePet(pet);
+
+            // 12-13 (QX-U, battle HUD): 力度紧贴第一段预测线；未拉动时贴在罐子下方。 建议
+            if (launch.gameObject.activeSelf)
+            {
+                Vector2 at = aimOk && prediction != null
+                    ? HudPoint(arena.W(prediction.path[powerSample], .35f)) + Vector2.up * 5 * U
+                    : HudPoint(meView.jelly.position) - Vector2.up * 8 * U;
+                PlaceFree(launch, at, 1);
             }
             for (int i = 0; i < foeViews.Count; i++)
             {
@@ -504,57 +661,44 @@ namespace Lingmu.UI
                 if (!bubble.gameObject.activeSelf) continue;
                 var pet = foeViews[i];
                 bool marked = pet.aimMark && pet.aimMark.gameObject.activeSelf;
-                var at = HudPoint(pet.Head) + new Vector2(marked ? 115 : 0, 46);
-                at.x = Mathf.Clamp(at.x, 80 - half.x, half.x - 80);
-                // 12-13 (QX, battle 2.0): Keep intent readable when the tin passes beneath the counter or the end strip. 建议
-                float bottom = (tally.gameObject.activeSelf ? 320 : 206) - half.y;
-                at.y = Mathf.Clamp(at.y, bottom, half.y - 242);
-                // 12-13 (QX review): The combo chip now sits on the right edge. Keep bubbles left of it. 建议
-                float chipLeft = half.x + streak.anchoredPosition.x - streak.sizeDelta.x;
-                if (streak.gameObject.activeSelf && Mathf.Abs(at.y - streak.anchoredPosition.y) < 80 && at.x > chipLeft - 74)
-                    at.x = chipLeft - 74;
-                for (int j = 0; j < i; j++)
-                {
-                    var other = (RectTransform)intentWords[j].transform.parent;
-                    if (!other.gameObject.activeSelf) continue;
-                    if (Mathf.Abs(at.x - other.anchoredPosition.x) < 144 && Mathf.Abs(at.y - other.anchoredPosition.y) < 58)
-                    {
-                        var prev = other.anchoredPosition;
-                        if (prev.y - 60 >= bottom) at.y = prev.y - 60;
-                        else at.x = prev.x + (prev.x > 0 ? -146 : 146);
-                    }
-                }
-                bubble.anchoredPosition = at;
-                // 12-13 (QX review): The 「破雾！」 stamp owns the top centre for its 0.73 s. Bubbles return when it lifts.
-                bubble.localScale = arena.fx.Stamping ? Vector3.zero : Vector3.one;
+                PlaceBubble(bubble, HudPoint(pet.Head) + new Vector2(marked ? 14 * U : 0, 6 * U));
             }
+            if (bankOwner != null) PlaceBubble(bankTag, HudPoint(bankOwner.jelly.position) - Vector2.up * 8 * U);
+            PlaceBubble(streak, new Vector2(hud.rect.xMax - 16 * U, 0));
+            foreach (var p in pops)
+                if (p.label.gameObject.activeSelf && p.label.alpha > 0)
+                    PlaceFree(p.label.rectTransform, p.desired, p.scale);
         }
 
         // 12-13 (QX, battle 2.0): Orb pickups and hits share a single monotonic replay counter. 建议
         void Contact(Vector3 at)
         {
             arena.fx.ComboTick(++combo, at);
-            streak.gameObject.SetActive(true);
-            streakText.SetText("连击 {0}", combo);
-            streakText.fontSize = Mathf.Min(FsDisplay * 1.18f, FsBody + combo * 3) * TextScale;
-            streakText.color = Color.Lerp(Ivory, Yellow, Mathf.Clamp01(combo / 7f));
+            // 12-13 (QX-U, battle HUD): 连击沿用同一气泡与字号，按每次实际碰撞重新弹入。
+            SetBubble(streakText, $"连击 {combo}", Picked);
         }
 
-        // 12-13 (QX, battle 2.0): Keep the tally tappable while any last hearts travel to the card. 建议
+        // 12-13 (QX-U, battle HUD): 直接弹出已经结算的正数，不把零排成一行，落空时给下一次操作提示。 建议
         IEnumerator Tally(GaleShot shot)
         {
-            skipTally = false;
+            skipTurn = false;
+            handoffStart = arena.fx.Beat;
+            Say("");
+            notes.Clear();
+            if (shot.combo > 0) notes.Add($"连击 {shot.combo}");
+            if (shot.banks > 0) notes.Add($"反弹 {shot.banks}");
+            if (shot.cracked > 0) notes.Add($"破雾 {shot.cracked} 块");
+            if (shot.relays > 0) notes.Add($"连携 {shot.relays}");
+            if (shot.calmTotal > 0) notes.Add($"安心 +{shot.calmTotal}");
+            totals.text = notes.Count > 0 ? "这一弹  " + string.Join(" · ", notes) :
+                g.Boss ? "先借灯光驱雾" : "擦肩而过，试试换个角度";
             tally.gameObject.SetActive(true);
-            int last = -1;
-            for (float time = 0; time < .9f && !skipTally; time += arena.fx.Delta)
+            FitHint();
+            while (!skipTurn && arena.fx.Beat - handoffStart < .46f)
             {
-                float f = Mathf.SmoothStep(0, 1, time / .33f);
-                int N(int n) => Mathf.RoundToInt(f * n);
-                if (last != N(shot.calmTotal + shot.combo))
-                {
-                    last = N(shot.calmTotal + shot.combo);
-                    totals.text = $"这一弹：连击 {N(shot.combo)} · 反弹 {N(shot.banks)} · 破雾 {N(shot.cracked)} 块 · 连携 {N(shot.relays)} → 安心 +{N(shot.calmTotal)}";
-                }
+                float age = arena.fx.Beat - handoffStart;
+                totals.rectTransform.localScale = Vector3.one * Mathf.SmoothStep(.82f, 1, age / .13f);
+                TickTinHud();
                 yield return null;
             }
             tally.gameObject.SetActive(false);
@@ -595,25 +739,25 @@ namespace Lingmu.UI
 
         void ToggleSpeed()
         {
-            // 12-13 (QW, owner feedback): Scale the short tails already playing, too.
+            // 12-13 (QX-U, battle HUD): 改速时不重新读取已经结算的对手信息。
             float previous = Speed;
             fast = !fast;
             GameAudio.RetimeLayers(Speed / previous);
-            Refresh();
+            SpeedFace();
         }
 
         void Refresh()
         {
             if (g == null) return;
             var foe = CurrentFoe(); var m = foe.mon; var pet = g.Pet;
-            // 12-12 (QT, precision round): Match the reference minimum on the level and temperament. 建议
-            // 12-13 (QW, owner feedback): 战斗标签和飘字套用字阶，保留原效果调用和时机。 建议
-            string temper = g.Boss ? "灯塔破雾" : foe.temper == "bold" ? "好斗" : "胆小";
-            foeName.text = $"{m.name}  {SmallRun($"Lv.{m.level} · {temper}")}";
+            // 12-13 (QX-U, battle HUD): 性格独立成签。只在选目标阶段提供切换，编号只统计留场的对手。 建议
+            temperament.text = g.Boss ? "灯塔破雾" : foe.temper == "bold" ? "好斗" : "胆小";
+            foeName.text = $"{m.name}  {SmallRun($"Lv.{m.level}")}";
             foeBadge.sprite = Kit(ElementBadge(m.element)); foeBadge.enabled = foeBadge.sprite;
-            foeSwitchBtn.gameObject.SetActive(g.foes.Count(f => !f.fled) > 1);
-            // 12-04: "1/2 切换" wrapped onto two lines inside the 84 px chip; the arrow says "switch" on one line
-            if (foeSwitchBtn.gameObject.activeSelf) foeSwitchText.text = $"{targetIdx + 1}/{g.foes.Count} ›";
+            int alive = g.foes.Count(f => !f.fled);
+            foeSwitchBtn.gameObject.SetActive(alive > 1 && (phase is "aim" or "rail" or "circle"));
+            if (foeSwitchBtn.gameObject.activeSelf)
+                foeSwitchText.text = $"{g.foes.Take(targetIdx + 1).Count(f => !f.fled)}/{alive} ›";
             int calm = phase == "moving" ? foeViews[targetIdx].revealedCalm : foe.calm;
             SetBar(calmBar, calm / (float)Gale.CalmMax, ""); calmText.text = $"安心 {calm}";
             // 12-13 (QX, battle 2.0): One revealed shell row for both encounters.
@@ -629,19 +773,17 @@ namespace Lingmu.UI
             // 12-12 (QT, precision round): Match life and bond to the field palette, using unchanged thresholds. 建议
             SetBar(vigorBar, f, ""); vigorText.text = $"{pet.hp}/{pet.maxHp}"; vigorBar.Tint(f > .5f ? Grass : f > .2f ? Orange : Red);
             for (int i = 0; i < bondPips.Length; i++) bondPips[i].color = i < g.bond ? Orange : Rule;
-            float s = g.field.wind.Len;
-            windText.text = s < 2.5f ? "风：微风" : s < 3.0f ? "风：和风" : "风：大风";
-            PointWindArrow();
-
-            speedText.text = fast ? "2倍速 ✓" : "2倍速";
-            // 12-12 (QT, precision round): Preserve the speed checkmark without competing with the launch colour.
-            speedBtn.GetComponent<UiPress>().Select(fast);
+            // 12-13 (QX-U, battle HUD): 对方动作结束才切换下一轮的风向。
+            if (phase != "wild") WindFace();
+            SpeedFace();
+            fleeBtn.interactable = !Busy;
 
             bool aimPhase = phase == "aim";
             if (aimPhase || phase == "rail") arena.SetShooter(meView);
-            bool hasFood = g.b.inventory.Any(st => st.count > 0 && PetCare.IsPetFood(st.id));
+            // 12-13 (QX-U, battle HUD): 合计可喂库存。禁用时保留数量和原因，长按显示具体偏好。 建议
+            int foodCount = g.b.inventory.Where(st => st.count > 0 && PetCare.IsPetFood(st.id)).Sum(st => st.count);
             snackBtn.gameObject.SetActive(aimPhase && !g.Boss);
-            snackBtn.interactable = !foe.Calm && !foe.snacked && hasFood;
+            snackBtn.interactable = !foe.Calm && !foe.snacked && foodCount > 0;
             if (snackBtn.gameObject.activeSelf)
             {
                 // The dex reveals favourite food for a caught species. A favourite tasted in this encounter is known too.
@@ -650,9 +792,12 @@ namespace Lingmu.UI
                     save.pets.Any(p => p.species == m.species) || (g.b.bait.TryGetValue(m.uid, out var bait) && bait >= 1.49);
                 string foodId = known ? GameData.Species(m.species).food : null;
                 string food = string.IsNullOrEmpty(foodId) ? null : GameData.Item(foodId)?.name;
-                // 12-12 (QT, precision round): Keep favourite food legible under the unchanged action caption. 建议
-                // 12-13 (QW, owner feedback): 战斗标签和飘字套用字阶，保留原效果调用和时机。 建议
-                snackText.text = food == null ? "喂零食" : $"喂零食\n{SmallRun("最爱·" + food)}";
+                // 12-13 (QX-U, battle HUD): 副行按需查看；背包总数太长时用角标缩写。 建议
+                snackText.text = Stock(foodCount);
+                snackInfo = foe.Calm ? "已经安心了" : foe.snacked ? "已经喂过零食" :
+                    foodCount == 0 ? "背包里没有零食" : food == null ? "选一种零食喂给它" : "最爱·" + food;
+                snackBtn.transform.Find("disc/icon").GetComponent<Image>().color =
+                    snackBtn.interactable ? Color.white : new Color(1, 1, 1, .55f);
             }
 
             int vines = Inventory.CountOf(g.b.inventory, "item_net_vine");
@@ -662,107 +807,102 @@ namespace Lingmu.UI
             if (railBtn.gameObject.activeSelf)
             {
                 railText.text = drawingRail ? "取消" : "风轨";
-                // 12-12 (QT, precision round): Extra utilities share a second row, above the item controls. 建议
-                // 12-13 (QW, owner feedback): 藤网、喂食、离开分级，食物栏避开风轨和安抚。 建议
-                railBtn.LowR(30 * GridStep, 20 * GridStep, 17 * GridStep, Target);
+                // 12-13 (QX-U, battle HUD): 额外操作紧挨道具组，避免占用第二行。 建议
+                railBtn.LowR(drawingRail || g.Boss ? 6 * U : 42 * U, 4 * U, 14 * U, 13 * U);
             }
             netBtn.gameObject.SetActive(aimPhase && !g.Boss && vines > 0);
             if (netBtn.gameObject.activeSelf)
             {
-                // 12-05 review: the net is deterministic, so show the calm still missing instead of a bare 0% / 100%.
-                int percent = Gale.VineNetPercent(g, foe);
-                string odds = percent > 0 ? "能收服" : foe == null ? "" : $"安心 {Mathf.Min(foe.calm, Gale.CalmFriendly)}/{Gale.CalmFriendly}";
-                // 12-12 (QT, precision round): Respect the body minimum for the existing calm requirement. 建议
-                // 12-13 (QW, owner feedback): 战斗标签和飘字套用字阶，保留原效果调用和时机。 建议
-                netText.text = $"藤网×{vines}\n{SmallRun(odds)}";
-                // 12-12 (QT, precision round): Indicate readiness in the ink only. The net remains secondary.
-                netText.color = percent > 0 ? GrassDark : WoodDark;
+                // 12-13 (QX-U, battle HUD): 按住看还差多少安心，达到门槛才把数量变成嫩芽色。 建议
+                bool ready = Gale.VineNetPercent(g, foe) > 0;
+                netText.text = Stock(vines);
+                netText.color = ready ? LeafTint : Ivory;
+                netText.transform.parent.GetComponent<Image>().color = ready ? GrassDark : WoodMid;
+                netInfo = ready ? "能收服" : $"安心 {Mathf.Min(foe.calm, Gale.CalmFriendly)}/{Gale.CalmFriendly}";
             }
             quickBtn.gameObject.SetActive(aimPhase && Gale.CanQuickCalm(g));
-            // 12-12 (QT, precision round): Only draw the gesture while it can be used.
-            if (!aimPhase) snackPanel.gameObject.SetActive(false);
+            // 12-13 (QX-U, battle HUD): 出手或进入画圈后，不残留菜单和长按说明。
+            if (!aimPhase) { snackPanel.gameObject.SetActive(false); tipBox.gameObject.SetActive(false); }
             LaunchState();
         }
 
-        // 12-12 (QT, precision round): Keep the title, switch and tutorial in disjoint regions, even with large text. 建议
+        // 12-13 (QX-U, battle HUD): 最小字号下保留三位计数的宽度。 建议
+        static string Stock(int count) => count > 99 ? "99+" : count.ToString();
+
+        void SpeedFace()
+        {
+            // 12-13 (QX-U, battle HUD): 不变更点击区，用底色和勾同时标出倍速状态。
+            speedBtn.targetGraphic.color = fast ? Picked : Color.white;
+            speedText.text = fast ? "2× ✓" : "2×";
+        }
+
+        void WindFace()
+        {
+            // 12-13 (QX-U, battle HUD): 保留原风力分界，省去重复的“风”字。
+            float s = g.field.wind.Len;
+            windText.text = s < 2.5f ? "微风" : s < 3.0f ? "和风" : "大风";
+            PointWindArrow();
+        }
+
+        // 12-13 (QX-U, battle HUD): 标题与羁绊永远分列；长名字和大字模式可以保留展开宽度。 建议
         void LayoutCards()
         {
-            bool switching = foeSwitchBtn.gameObject.activeSelf;
-            // 12-13 (QW, owner feedback): 按安全区剩余宽度放瞄准提示，避开底部两组按钮。 建议
-            float room = Mathf.Max(59 * GridStep, GridCeil(foeName.preferredWidth + (switching ? 31 : 17) * GridStep));
-            foeCard.SetSizeWithCurrentAnchors(RectTransform.Axis.Horizontal, room);
-            // 12-13 (QU, review round 10): Reserve the middle row only for the guardian, including when the HUD is reused. 建议
-            // 12-13 (QW, owner feedback): 按安全区剩余宽度放瞄准提示，避开底部两组按钮。 建议
-            // 12-13 (QX, battle 2.0): Leave a full line for shell pips and a separate line for calm.
-            foeCard.SetSizeWithCurrentAnchors(RectTransform.Axis.Vertical, BossCardHeight);
-            foeName.TopL(14 * GridStep, 1.5f * GridStep, room - (switching ? 31 : 17) * GridStep, 5 * GridStep);
-            // 12-13 (QW, owner feedback): 两列显示时姓名矩形止于羁绊槽之前。 建议
-            bool beside = meName.preferredWidth < 212;
-            meName.rectTransform.SetSizeWithCurrentAnchors(RectTransform.Axis.Horizontal, beside ? 218 : 390);
-            // 12-13 (QW, owner feedback): 按安全区剩余宽度放瞄准提示，避开底部两组按钮。 建议
-            // 12-13 (QX, battle 2.0): Collapse the switch while moving. Keep vigor above its touch area. 建议
-            float extra = mode.gameObject.activeSelf ? 85 : 0;
-            meCard.SetSizeWithCurrentAnchors(RectTransform.Axis.Vertical, (beside ? 16 : 21) * GridStep + extra);
-            vigorLabel.LowL(132, 20 + extra, 64, 48);
-            vigorBar.root.LowL(20.5f * GridStep, 3.5f * GridStep + extra, 21 * GridStep, 2 * GridStep);
-            vigorText.LowL(43 * GridStep, 2 * GridStep + extra, 14 * GridStep, 5 * GridStep);
-            if (beside) bond.TopR(18, 14, 176, 50);
-            else bond.LowL(132, 70 + extra, 176, 50);
-            // 12-13 (QW, owner feedback): 按安全区剩余宽度放瞄准提示，避开底部两组按钮。 建议
-            FitLaunch();
+            foeCard.SetSizeWithCurrentAnchors(RectTransform.Axis.Horizontal, (foeSwitchBtn.gameObject.activeSelf ? 67 : 52) * U);
+            bool expanded = modes.gameObject.activeSelf;
+            float width = expanded || meName.preferredWidth > 24 * U ? 62 * U : 56 * U;
+            meCard.sizeDelta = new Vector2(width, (expanded ? 28 : 13) * U);
+            meName.TopL(13 * U, U, width - 34 * U, 5 * U);
+            vigorBar.root.TopL(20 * U, 8 * U, width - 36 * U, 2 * U);
             FitHint();
         }
 
-        // 12-12 (QT, precision round): Reflow the same HUD when the inset area changes during play.
         internal void Refit()
         {
+            // 12-13 (QX-U, battle HUD): 沿用公共安全区，重排锚点和场上提示。
             FitSafe(hud);
-            // 12-13 (QW, owner feedback): 按安全区剩余宽度放瞄准提示，避开底部两组按钮。 建议
-            FitLaunch();
             FitHint();
+            if (arena) TickTinHud();
         }
 
-        // 12-12 (QT, precision round): A long ambush instruction can use two or three lines without reducing type. 建议
-        // 12-13 (QW, owner feedback): 按安全区剩余宽度放瞄准提示，避开底部两组按钮。 建议
-        void FitLaunch()
-        {
-            const float left = 66 * GridStep, right = 80 * GridStep;
-            float centre = (hud.rect.width + left - right) * .5f;
-            launch.Dock(0, 0, .5f, 0, centre, 4 * GridStep, Mathf.Min(34 * GridStep, hud.rect.width - left - right), 14 * GridStep);
-        }
-
+        // 12-13 (QX-U, battle HUD): 单一顶部位置避开扩展的对手卡与右上角圆键。小结靠低位，窄屏下从伙伴卡右侧开始。 建议
         void FitHint()
         {
-            var box = (RectTransform)hint.transform.parent;
-            float left = foeCard.rect.width + 78, right = windCard.rect.width + 88;
-            float available = Mathf.Max(360, hud.rect.width - left - right);
-            float width = Mathf.Clamp(hint.GetPreferredValues(hint.text).x + 84, 240, Mathf.Min(920, available));
-            float height = Mathf.Max(84, hint.GetPreferredValues(hint.text, width - 76, 0).y + 28);
-            float centre = Mathf.Clamp(hud.rect.width * .5f, left + width * .5f, hud.rect.width - right - width * .5f);
-            // 12-13 (QX, battle 2.0): Stack the hint below the goal strip. Tally sits between the lower cards. 建议
-            float header = Mathf.Clamp(hud.rect.width / 2, left + 240, hud.rect.width - right - 240);
-            goals.Dock(0, 1, .5f, 1, header, -24, 474, 70);
-            coach.Dock(0, 1, .5f, 1, header, -106, 490, 76);
-            box.Dock(0, 1, .5f, 1, centre, phase is "intro" or "done" ? -36 : -104, width, height);
-            tally.Dock(.5f, 0, .5f, 0, 0, 198, Mathf.Min(1120, hud.rect.width - 120), 86);
+            float w = hud.rect.width;
+            float left = (phase is "intro" or "done") ? 6 * U : foeCard.rect.width + 8 * U;
+            float right = w - ((phase is "intro" or "done") ? 6 : 52) * U;
+            void Centre(RectTransform box, float width, float height)
+            {
+                width = Mathf.Min(width, right - left);
+                float centre = Mathf.Clamp(w / 2, left + width / 2, right - width / 2);
+                box.Dock(0, 1, .5f, 1, centre, -3 * U, width, height);
+            }
+            Centre(goals, 50 * U, 7 * U);
+            Centre(coach, 48 * U, 13 * U);
+            if (hintBox.gameObject.activeSelf)
+                Centre(hintBox, Mathf.Max(26 * U, GridCeil(hint.GetPreferredValues(hint.text).x + 6 * U)), 7 * U);
+            if (tally.gameObject.activeSelf)
+            {
+                float width = Mathf.Clamp(GridCeil(totals.GetPreferredValues(totals.text).x + 7 * U), 32 * U, 80 * U);
+                float x = Mathf.Max(w / 2, meCard.rect.width + 9 * U + width / 2);
+                tally.Dock(0, 0, .5f, 0, x, 3 * U, width, 13 * U);
+            }
         }
 
-        // 12-12 (QT, precision round): Reflect the exact preview power in Update. No new gesture, timer or shot path. 建议
+        // 12-13 (QX-U, battle HUD): 同一次拉动的多帧采样只算一次。取消后恢复手势，第二次后只留实际力度。 建议
         void LaunchState()
         {
-            bool aiming = phase == "aim";
-            if (launch.gameObject.activeSelf != aiming) launch.gameObject.SetActive(aiming);
-            if (!aiming) return;
-            if (showingPower != aimOk)
+            bool show = phase == "aim" && (aimOk || aimCount < 2) && !snackPanel.gameObject.activeSelf;
+            if (launch.gameObject.activeSelf != show) launch.gameObject.SetActive(show);
+            if (!show) return;
+            if (showingPower != aimOk || string.IsNullOrEmpty(launchText.text))
             {
                 showingPower = aimOk;
-                launchText.text = aimOk ? "松手弹出" : "后拉瞄准";
-                launchText.Pad(112, aimOk ? 38 : 8, 26, 0);
+                pullArrow.gameObject.SetActive(!aimOk);
                 powerMeter.root.gameObject.SetActive(aimOk);
+                launchText.Middle(aimOk ? 0 : 2 * U, aimOk ? 1.2f * U : 0, 9 * U, 4 * U);
+                if (!aimOk) launchText.text = "后拉";
             }
-            if (aimOk) SetBar(powerMeter, aimPower, "");
         }
-
         void PointWindArrow()
         {
             if (!cam || arena == null) return;
@@ -771,13 +911,26 @@ namespace Lingmu.UI
             var v = b - a; windArrow.rectTransform.parent.localRotation = Quaternion.Euler(0, 0, Mathf.Atan2(v.y, v.x) * Mathf.Rad2Deg);
         }
 
-        void Say(string text)
+        // 12-13 (QX-U, battle HUD): 教学、事件和目标互斥。阶段结束后不再复活提示或目标。
+        void UpdateHeader()
+        {
+            bool prompt = !coach.gameObject.activeSelf && !string.IsNullOrEmpty(hint.text);
+            hintBox.gameObject.SetActive(prompt);
+            goals.gameObject.SetActive(!prompt && !coach.gameObject.activeSelf && phase != "intro" && phase != "done");
+        }
+
+        // 12-13 (QX-U, battle HUD): 走战斗时钟，抓帧和倍速不会造成常驻提示。 建议
+        void Say(string text, float seconds = 2.5f)
         {
             hint.text = text;
-            // 12-13 (QX, battle 2.0): Only one text bubble owns this lane.
-            hint.transform.parent.gameObject.SetActive(!coach.gameObject.activeSelf && !string.IsNullOrEmpty(text));
-            // 12-12 (QT, precision round): Measure against the live cards each time the tutorial copy changes.
-            if (!string.IsNullOrEmpty(text)) FitHint();
+            hintUntil = arena.fx.Beat + seconds;
+            UpdateHeader();
+            if (hintBox.gameObject.activeSelf) FitHint();
+        }
+
+        void Teach(string text)
+        {
+            if (learned.Add(text)) Say(text);
         }
 
         // ---------- start and end ----------
@@ -791,7 +944,15 @@ namespace Lingmu.UI
             int seed = Gale.Seed(b.foe.mons[0].uid, s.S.day);
             g = Gale.IsBossBattle(b) ? Gale.CreateBoss(b, seed) : Gale.Create(b, seed);
             ClearOrbViews();
-            usedWind = usedBank = usedOrb = sawOrb = usedCombo = sawFullBond = fast = false; dragging = aimOk = false; targetIdx = 0;
+            // 12-13 (QX-U, battle HUD): 每场清除临时提示和旧动画，拖动教学按本次会话的有效拉动次数计算。 建议
+            bubbleBirth.Clear();
+            fast = dragging = aimOk = false; targetIdx = 0;
+            if (sessionKey != s.S.createdAt + "/" + s.S.seed)
+            {
+                sessionKey = s.S.createdAt + "/" + s.S.seed;
+                aimCount = 0;
+                learned.Clear();
+            }
             stroke.Clear(); ClearStroke();
             // 12-12 (QT, precision round): Use the same inset canvas as the settlement without adding a hierarchy level.
             FitSafe(hud);
@@ -847,6 +1008,8 @@ namespace Lingmu.UI
             arena.PrepareMarks(teamViews, foeViews);
             // 12-12 (QS, review round 10): Tint the prewarmed backing only. Keep hollow predictions and element advantage colours intact. 建议
             arena.fx.Bind(arena, cam, foeViews[0]);
+            // 12-13 (QX-U, battle HUD): 直接取得本场已建立的印章矩形，连倾斜和弹入幅度一起避开。
+            stamp = strokeLayer.Find("gale break/title stamp") as RectTransform;
             foreach (var pet in foeViews)
             {
                 var backing = pet.aimMark.transform.Find("ink backing");
@@ -859,12 +1022,12 @@ namespace Lingmu.UI
             // 12-12 (QQ, Antigravity round 8 #8): 首次显示也按实际特性文字与切换钮排版。
             Refresh();
             if (g.Boss) StartCoroutine(BossIntro());
-            // 12-13 (QX, battle 2.0): The bottom gesture already explains pulling. Preserve approach and group hints.
-            else Say(b.ambush ? $"悄悄靠近，开局安心 +{Gale.AmbushCalm}" :
-                g.foes.Count > 1 ? $"前方有 {g.foes.Count} 只野生宠物，顺风弹出" : "顺着风弹，撞碎雾壳");
+            // 12-13 (QX-U, battle HUD): 普通开场让出顶部给目标，偷袭和群体遭遇只报新信息。先落位再投影。
+            else if (b.ambush) Say($"悄悄靠近，开局安心 +{Gale.AmbushCalm}");
+            else if (g.foes.Count > 1) Say("点左上角切换对手");
             StartCoach();
-            TickTinHud();
             arena.PlacePets(cam);
+            TickTinHud();
             UiMotion.PopIn(foeCard); UiMotion.PopIn(meCard);
             GameAudio.Play("send");
         }
@@ -888,17 +1051,18 @@ namespace Lingmu.UI
             var oldPaper = plate.sprite; var oldColor = plate.color;
             // 12-12 (QT, precision round): Keep high contrast on the temporary introductory banner.
             plate.sprite = FlatSmall; plate.color = WoodMid;
+            // 12-13 (QX-U, battle HUD): 入场收字也走游戏时间，慢速抓图不会吞掉演出。 建议
             banner.localScale = Vector3.one; Say(Lighthouse.Text.boss_intro[0]);
-            yield return new WaitForSecondsRealtime(2.8f);
-            // 建议：收字 0.25 秒，再用 1 秒落地；雾环这时才回到规则判定点。
-            for (float t = 0; t < .25f && phase == "intro"; t += Time.unscaledDeltaTime)
+            yield return Wait(2.5f);
+            for (float t = 0; t < .25f && phase == "intro"; t += Time.deltaTime)
             {
                 banner.localScale = new Vector3(1, 1 - Mathf.SmoothStep(0, 1, t / .25f), 1);
                 yield return null;
             }
             if (phase != "intro") yield break;
             Say(""); banner.localScale = Vector3.one; plate.sprite = oldPaper; plate.color = oldColor;
-            for (float t = 0; t < 1 && phase == "intro"; t += Time.unscaledDeltaTime)
+            // 12-13 (QX-U, battle HUD): 登场移动同步到抓帧时钟，不改变镜头目标。 建议
+            for (float t = 0; t < 1 && phase == "intro"; t += Time.deltaTime)
             {
                 float k = Mathf.SmoothStep(0, 1, t);
                 pet.holder.position = Vector3.Lerp(high, ground, k);
@@ -916,7 +1080,9 @@ namespace Lingmu.UI
             // 12-13 (QX, battle 2.0): Only restore widgets applicable at the start of a boss turn.
             HideShotWidgets();
             letGoBtn.gameObject.SetActive(false); snackPanel.gameObject.SetActive(false); Say(""); phase = "aim"; Refresh();
+            // 12-13 (QX-U, battle HUD): 首个可瞄准帧就定位提示。
             arena.PlacePets(cam);
+            TickTinHud();
         }
 
         void TakeCamera()
@@ -941,11 +1107,11 @@ namespace Lingmu.UI
                 var p = cam.WorldToViewportPoint(point);
                 return p.z > 0 && p.x > .045f && p.x < .955f && p.y > .068f && p.y < .89f;
             }
-            // 12-13 (QU, review round 10): Match the safe-area card edges before fitting the guardian and the rim. 建议
+            // 12-13 (QX-U, battle HUD): 灯塔避开实际卡片下沿，按同一安全区换算边距，不沿用旧卡高。 建议
             var tower = g.Boss ? arena.W(Gale.BeamApex, LighthouseView.ModelHeight) : default;
-            var safe = Screen.safeArea;
-            float cardRight = safe.xMin + (foeCard.rect.width + 78) * safe.width / hud.rect.width;
-            float cardBottom = safe.yMax - (BossCardHeight + 40) * safe.height / hud.rect.height;
+            var safe = UiKit.SafeArea;
+            float cardRight = safe.xMin + (foeCard.rect.width + 8 * U) * safe.width / hud.rect.width;
+            float cardBottom = safe.yMax - (foeCard.rect.height + 4 * U) * safe.height / hud.rect.height;
             for (float d = 7; d < 40; d += .15f)
             {
                 cam.transform.SetPositionAndRotation(look - forward * d, rot);
@@ -1040,7 +1206,9 @@ namespace Lingmu.UI
             if (phase == "done") return;
             phase = "done"; dragging = false; arena.HideAim();
             // 12-13 (QX, battle 2.0): No detached intent bubbles, preview or input after leaving.
+            // 12-13 (QX-U, battle HUD): 清空教学后立即刷新最后一句，不留可交互的旧卡片。
             HideTinHud();
+            UpdateHeader();
             railShade.gameObject.SetActive(false); railBtn.gameObject.SetActive(false);
             foreach (var fv in foeViews) arena.CircleHint(fv, false);
             ClearStroke();
@@ -1127,10 +1295,10 @@ namespace Lingmu.UI
             if (foe.Calm) return;
             if (foe.snacked) { Say($"已经喂过{foe.mon.name}零食了"); return; }
             bool show = !snackPanel.gameObject.activeSelf;
-            // 12-13 (QW, owner feedback): 藤网、喂食、离开分级，食物栏避开风轨和安抚。 建议
+            // 12-13 (QX-U, battle HUD): 固定菜单通道，不因风轨解锁而跳动。
+            tipBox.gameObject.SetActive(false);
             snackPanel.gameObject.SetActive(show);
-            if (show) snackPanel.anchoredPosition = new Vector2(-6 * GridStep,
-                (quickBtn.gameObject.activeSelf || railBtn.gameObject.activeSelf ? 33 : 20) * GridStep);
+            LaunchState();
             if (!show) return;
             // 12-12 (QR, review round 9): Rebind the same four choices instead of destroying and recreating the menu. 建议
             var choices = g.b.inventory.Where(st => st.count > 0 && PetCare.IsPetFood(st.id))
@@ -1184,7 +1352,8 @@ namespace Lingmu.UI
             if (phase != "aim" || g == null) return;
             snackPanel.gameObject.SetActive(false);
             var foe = CurrentFoe();
-            if (foe.calm < Gale.CalmFriendly) { Say($"需要安心 {Gale.CalmFriendly} 以上才能扔藤网"); return; }
+            // 12-13 (QX-U, battle HUD): 门槛不足时只解释原因，保留库存。
+            if (foe.calm < Gale.CalmFriendly) { DismissCoach(); Say($"安心达到 {Gale.CalmFriendly} 才能扔藤网"); return; }
             if (!Gale.ThrowVineNet(g, foe)) { Say("背包里没有藤编网了"); Refresh(); return; }
             var fv = foeViews[Mathf.Clamp(targetIdx, 0, foeViews.Count - 1)];
             StartCoroutine(NetClose(fv, foe));
@@ -1220,8 +1389,10 @@ namespace Lingmu.UI
             // 12-12 (QR, review round 9): Drive pooled text, heart flights and orb animation before the capture coroutine. 建议
             // 12-13 (QW, owner feedback): The arena and HUD lock to the same frame even during slow readback.
             arena.fx.Tick();
-            // 12-13 (QX, battle 2.0): Move overlay anchors before screenshot coroutines.
-            TickTinHud();
+            // 12-13 (QX-U, battle HUD): 空地轻点跳过本次交接，切倍速不吞掉回合，抬手也不会误弹下一罐。
+            var pointer = UnityEngine.InputSystem.Pointer.current;
+            if ((tally.gameObject.activeSelf || phase == "wild") && pointer != null &&
+                pointer.press.wasPressedThisFrame && !OverButton(pointer.position.ReadValue())) skipTurn = true;
             if (feedbackLayer.gameObject.activeInHierarchy) Feedback();
             FloatOrbs();
             for (int i = 0; i < g.foes.Count && i < foeViews.Count; i++)
@@ -1255,6 +1426,8 @@ namespace Lingmu.UI
                     GaleArena.Face(teamViews[i], i == g.b.me.active && phase == "aim" && aimOk ? aimDir : lookTarget - g.team[i].p);
                 }
             }
+            // 12-13 (QX-U, battle HUD): 先采手势和飘字，再把本帧全部位置一次排好。
+            TickTinHud();
         }
 
         static bool OverButton(Vector2 p) => OrbitCamera.OverUi != null && OrbitCamera.OverUi(p);
@@ -1305,7 +1478,9 @@ namespace Lingmu.UI
             // 12-13 (QW, owner feedback): Switching input modes releases any partial detent. 建议
             pullStep = 0;
             dragging = aimOk = false; stroke.Clear(); arena.HideAim();
-            Say(phase == "rail" ? "从伙伴脚下开始画" : TipLine()); Refresh();
+            // 12-13 (QX-U, battle HUD): 取消风轨时直接恢复目标。
+            DismissCoach();
+            Say(phase == "rail" ? "从伙伴脚下开始画" : ""); Refresh();
         }
 
         void RailInput()
@@ -1348,6 +1523,10 @@ namespace Lingmu.UI
             // audit #23: the drawn path stays valid while the aim, wind and turn stay the same.
             if (aimOk && aimPower == power && aimDir.x == dir.x && aimDir.y == dir.y &&
                 previewTurn == g.turn && previewWind.x == wind.x && previewWind.y == wind.y) return;
+            // 12-13 (QX-U, battle HUD): 一次连续拖动只计一次。切换罐型触发的重算不消耗教学次数。 建议
+            if (!aimOk && !reprojecting && aimCount < 2) aimCount++;
+            if (coach.gameObject.activeSelf) DismissCoach();
+            if (hintBox.gameObject.activeSelf) Say("");
             aimDir = dir; aimPower = power; aimOk = true; previewWind = wind; previewTurn = g.turn;
             // 12-13 (QW, owner feedback): Only the presentation samples detents. The full precision goes to preview.
             Tension(power);
@@ -1356,6 +1535,12 @@ namespace Lingmu.UI
             arena.Intent(g, true, shot);
             // 12-12 (QR, review round 9): Feed the preview value to the crouch and guide without changing the predicted shot. 建议
             arena.ShowAim(g, shot, teamViews, foeViews, arena.W(g.me.p - aimDir * (.55f + power * 1.25f)), power);
+            // 12-13 (QX-U, battle HUD): 取轨迹首段而非最终落点，滑动时不重复扫描预览事件。 建议
+            powerSample = Mathf.Min(Gale.PreviewCut(shot), Mathf.RoundToInt(.16f / Gale.Dt));
+            LaunchState();
+            // 12-13 (QX-U, battle HUD): 手势没变时不再每帧写字和修改填充锚点。 建议
+            launchText.SetText("{0}%", Mathf.RoundToInt(aimPower * 100));
+            SetBar(powerMeter, aimPower, "");
         }
 
         public void Fire(GV dir, float power)
@@ -1428,7 +1613,9 @@ namespace Lingmu.UI
 
         void BurstOrb(GaleOrbTake take, GaleArena.PetView pet)
         {
-            var at = RemoveOrb(take.orb); usedOrb = true;
+            // 12-13 (QX-U, battle HUD): 拾光说明随本次事件出现。
+            var at = RemoveOrb(take.orb);
+            Teach("拾到光点，下一撞更安心");
             // 12-12 (QR, review round 9): A short gold star spray follows precisely the pickup event. 建议
             arena.fx.Scatter(Brush.Star, at, 10, .29f, 1.75f, PropFx.Cream);
             GameAudio.Pickup();
@@ -1436,6 +1623,8 @@ namespace Lingmu.UI
             if (take.heal > 0) ShowPetText(pet, .3f, $"活力 +{take.heal}", Grass, 3.4f);
             // 12-13 (QW, owner feedback): Show the mend effect only when the orb really restores vigour.
             arena.fx.OrbHeal(pet, take.heal);
+            // 12-13 (QX merge): Let the collecting rider answer the pickup (QX-A).
+            arena.Pickup(pet);
         }
 
         // ---------- playing a shot back ----------
@@ -1445,7 +1634,8 @@ namespace Lingmu.UI
             // 12-13 (QX, battle 2.0): Hop and latch before moving. Do not debit the hop from the simulated path.
             DismissCoach(); Say("");
             lidChoice = null; prediction = null;
-            combo = 0; replayOpen = shot.open;
+            // 12-13 (QX-U, battle HUD): 连击读数按本弹重置。
+            combo = 0;
             for (float t = 0; t < GaleTin.HopTime; t += arena.fx.Delta)
             {
                 meView.tin.Hop(t / GaleTin.HopTime, shot.open);
@@ -1465,26 +1655,13 @@ namespace Lingmu.UI
             }
             // 12-13 (QW, owner feedback): Carry the route only to select its travelling wind sound.
             yield return Replay(shot, meView, foeViews, true, rail);
-            // 12-12 (QS, review round 10): Retire a relay-only note before pickup tips or the wild turn.
-            // 12-13 (QX, battle 2.0): The tally covers the whole shot, including the last relay.
+            // 12-13 (QX-U, battle HUD): 把飞心、首次提示与小结合并到同一段，不再额外停顿。交接开始后由同一时钟管理。
             bankOwner = null;
             streak.gameObject.SetActive(false); bankTag.gameObject.SetActive(false);
-            if (hint.text == "伙伴接力中") Say("");
             yield return Tally(shot);
             SyncOrbs();
-            // 12-12 (QR, review round 9): Preserve the wait for the final HUD flight. 建议
-            while (HeartsFlying()) yield return null;
             FocusFirstActive();
             Refresh();
-            if (g.Boss && shot.hits.Any(h => h.blocked || (h.kind == "fogbreak" && arena.FogCount == 0)))
-                // 12-13 (QW, owner feedback): Hold the fog-break hint in game time so capture readback cannot consume it. 建议
-                yield return Wait(1.6f);
-            // 12-12 (QR, review round 9): Use only visible lights to decide when to show the existing first-bank hint. 建议
-            else if (!g.Boss && !sawOrb && orbCount > 0)
-            {
-                sawOrb = true; Say("撞石头留下了光点：穿过它，下一下更安心，还能回点活力");
-                yield return new WaitForSeconds(1.6f);   // 12-04 (WP-2C): keep the first hint readable even at 2×.
-            }
             if (g.b.over != null) { End(); yield break; }
             // 12-12 (QR, review round 9): The last friend gets its own beat when the party stops. Long replays and first-bank hints cannot spend it early. 建议
             if (Gale.AllCalm(g))
@@ -1496,6 +1673,8 @@ namespace Lingmu.UI
                     var pet = foeViews[last.index];
                     arena.fx.Celebrate(pet, last.by < 0 ? meView : teamViews[last.by]);
                     ShowPetText(pet, .2f, FriendTitle, Yellow, 4.3f);
+                    // 12-13 (QX-U, battle HUD): 画圈当帧升起的标题也先走避让再抓图。
+                    TickTinHud();
                 }
                 yield break;
             }
@@ -1506,6 +1685,8 @@ namespace Lingmu.UI
         IEnumerator Replay(GaleShot shot, GaleArena.PetView mover, List<GaleArena.PetView> others, bool mine, bool rail = false)
         {
             float t = 0, hold = 0, nextStar = 0; int next = 0, nextTake = 0; int n = shot.path.Count;
+            // 12-13 (QX-U, battle HUD): 对手沿原轨迹重放，占用本次交接中分到的时间，不另起规则模拟。
+            float replayStart = arena.fx.Beat;
             // 12-12 (QR, review round 9): A charging wild pet kicks up its own wind and carries its own element. 建议
             // 12-13 (QW, owner feedback): A wild charge has its own softer breath and no player release vibration. 建议
             bool gust = false;
@@ -1546,13 +1727,21 @@ namespace Lingmu.UI
                 // then play the recorded samples normally with no catch-up debt. 建议
                 if (mine && !rail && t == 0) dt = Mathf.Min(dt, arena.fx.Rate / 30f);
                 // 12-13 (QW, owner feedback): Carry a fractional ricochet pause through a fast frame without spending a whole extra frame. 建议
-                if (hold > 0)
+                // 12-13 (QX-U, battle HUD): 玩家击停照旧，对方冲撞在本轮的截止帧采到末点。
+                if (mine && hold > 0)
                 {
                     float paused = Mathf.Min(dt, hold);
                     dt -= paused; hold -= paused;
                     if (dt <= 0) { yield return null; continue; }
                 }
-                t += dt;
+                // 12-13 (QX-U, battle HUD): 跳过只压缩演出。下方按原时间顺序逐个处理经过的碰撞，保留最终位置。 建议
+                if (mine) t += dt;
+                else
+                {
+                    float fraction = skipTurn || arena.fx.Beat >= actionEnd ? 1 :
+                        Mathf.InverseLerp(replayStart, actionEnd, arena.fx.Beat);
+                    t = fraction * (Mathf.Max(shot.duration, n * Gale.Dt) + Gale.Dt);
+                }
                 int i = Mathf.Min(n - 1, (int)(t / Gale.Dt)); int j = Mathf.Max(0, i - 2);
                 var v = (shot.path[i] - shot.path[j]) * (1f / Mathf.Max(Gale.Dt, (i - j) * Gale.Dt));
                 // 12-13 (QW, owner feedback): Let launch air clear before sounding the first rail or tailwind segment. 建议
@@ -1591,8 +1780,8 @@ namespace Lingmu.UI
                         {
                             int banks = h.banks + 1;
                             bankOwner = source;
-                            bankText.SetText("反弹 ×{0}", banks);
-                            bankTag.gameObject.SetActive(true);
+                            // 12-13 (QX-U, battle HUD): 反弹与意图共用同一纸签和弹入。
+                            SetBubble(bankText, $"反弹 ×{banks}", Ivory);
                             arena.fx.BankGlow(source, banks);
                         }
                         if (h.kind == "mate")
@@ -1618,7 +1807,8 @@ namespace Lingmu.UI
                 TickTinHud();
 
                 bool done = i >= n - 1 && next == shot.hits.Count && nextTake == takeCount;
-                if (arena.fx.Beat < arena.fx.ContactUntil)
+                // 12-13 (QX-U, battle HUD): 对方动作和特效同步进行，击停不能再延长交接。
+                if (mine && arena.fx.Beat < arena.fx.ContactUntil)
                 {
                     hold = 0;
                     while (arena.fx.Beat < arena.fx.ContactUntil) yield return null;
@@ -1652,6 +1842,8 @@ namespace Lingmu.UI
             {
                 arena.PopWisp(h.at);
                 arena.fx.WispPop(arena.W(h.at, .31f));
+                // 12-13 (QX merge): Answer the wisp without physical recoil (QX-A).
+                arena.Pickup(hitter);
                 if (h.calm > 0)
                 {
                     targetIdx = h.index;
@@ -1659,7 +1851,8 @@ namespace Lingmu.UI
                     recipient.revealedCalm += h.calm;
                     SendHeart(recipient.Head, recipient.revealedCalm);
                     ShowPetText(recipient, .28f, $"安心 +{h.calm}", Picked, 3.4f);
-                    if (h.halved) Say("雾挡住了一半");
+                    // 12-13 (QX-U, battle HUD): 遮雾教学仅首次显示。
+                    if (h.halved) Teach("雾挡住了一半");
                     if (h.calmed) arena.fx.Finish(recipient);
                     Refresh();
                 }
@@ -1681,7 +1874,7 @@ namespace Lingmu.UI
             }
             if (h.kind == "fog")
             {
-                usedBank = true;
+                // 12-13 (QX-U, battle HUD): 反弹层由气泡与小结直接反馈。
                 GaleArena.Bump(hitter, along, .08f);
                 // 12-12 (QR, review round 9): An unlit bounce leaves cool wisps, without a friendship cue. 建议
                 arena.fx.Scatter(Brush.Mist, arena.W(h.at, .55f), 5, .62f, 1.26f, Color.white);
@@ -1694,8 +1887,8 @@ namespace Lingmu.UI
                 GaleArena.Bump(hitter, along, .14f + .12f * hard);
                 // 12-12 (QT, precision round): Preserve the hand-off hop and twirl, and let the short visual pulse own compression. 建议
                 GaleArena.Bump(mate, along, 0, .28f); GaleArena.Twirl(mate);
-                // 12-12 (QS, review round 10): Show the relay only after contact and never overwrite an earlier hit multiplier.
-                if (string.IsNullOrEmpty(hint.text)) Say("伙伴接力中");
+                // 12-13 (QX-U, battle HUD): 首次连携解释动作，后续只保留现场计数。
+                Teach("撞到伙伴，接力出击");
                 // 12-12 (QT, precision round): Only connect the two partners that actually touched on this sample.
                 // 12-13 (QW, owner feedback): Count the real hand-off once, before subsequent assisted hits.
                 var relay = arena.fx.Bonk(hitter, mate, h, along, mate);
@@ -1707,7 +1900,7 @@ namespace Lingmu.UI
             }
             if (h.kind != "body")
             {
-                if (mine) usedBank = true;
+                // 12-13 (QX-U, battle HUD): 反弹提示不再占据顶部。
                 // 12-06 (GaleFx): a bounce off a rock or the rim used to show nothing; now a ring, a fan of sparks
                 // off the surface and a kick that grows with the speed of the contact
                 // 12-13 (QX, battle 2.0): Spring the cap as the tin changes direction.
@@ -1747,7 +1940,8 @@ namespace Lingmu.UI
                 // 12-13 (QW, owner feedback): A blocked hit uses the same pose clock, without a reward.
                 if (other.boss) arena.Soothe(other);
                 arena.fx.Scatter(Brush.Mist, arena.W(h.at, .72f), 6, .72f, 1.64f, new Color(.8f, .72f, .95f));
-                Say("浓雾挡住了，先驱散它"); GameAudio.Play("hit_weak", .5f); return .04f;
+                // 12-13 (QX-U, battle HUD): 首领受阻时给出具体解法。
+                Teach("先借灯光，再撞雾团"); GameAudio.Play("hit_weak", .5f); return .04f;
             }
             // 12-12 (QT, precision round): Read only this replay hit. A shielded touch never starts a successful impact.
             var partner = h.combo && h.calm > 0 ? hitter.relayFrom ?? mover : null;
@@ -1775,21 +1969,14 @@ namespace Lingmu.UI
                     // 12-13 (QW, owner feedback): The visible gain still stops at the calm cap.
                     // 12-13 (QX review): On a break the stamp owns the first beat. The number lands as the stamp starts to lift. 建议
                     ImpactNumber(other, tier, gained, true, celebrateHere, h.broke ? BreakNumberLag : 0);
-                    // Keep the animal's face clear; optional arithmetic fits on the existing hint strip.
-                    // 12-12 (QR, review round 9): Reuse the multiplier list across all contacts. 建议
-                    notes.Clear();
-                    // 12-13 (QX, battle 2.0): State the loss or bonus only on the hit that earned it.
-                    if (h.broke) notes.Add($"破雾！安心 +{Gale.BreakCalm} · 晕一回合");
-                    else if (h.halved) notes.Add("雾挡住了一半");
-                    else if (hitter.tin != null && replayOpen) notes.Add($"蹭蹭 ×{Gale.OpenCalm:0.0}");
-                    // 12-13 (QW, owner feedback): Keep the fixed bonus distinct from the growing link count. 建议
-                    if (h.combo) { notes.Add($"伙伴加成 ×{Gale.ComboBonus:0.00}"); usedCombo = true; }
-                    if (h.rail) notes.Add($"风轨 ×{Gale.RailBonus:0.0}");
-                    if (h.eff != 1) notes.Add($"{(h.eff > 1 ? "克制" : "微弱")} ×{h.eff:0.00}");
-                    if (h.banks > 0) { notes.Add($"反弹 ×{1 + Gale.BankBonus * Mathf.Min(h.banks, Gale.BankCap):0.0}"); usedBank = true; }
-                    if (h.downwind) { notes.Add($"顺风 ×{Gale.DownwindBonus:0.0}"); usedWind = true; }
-                    if (h.orb > 0) notes.Add($"光点 +{h.orb}");
-                    Say(string.Join("　", notes));
+                    // 12-13 (QX-U, battle HUD): 每次只提示一条新机制。破雾交给印章、晕眩气泡和结算，避免满屏重复算式。
+                    if (!h.broke)
+                    {
+                        if (h.halved) Teach("雾挡住了一半");
+                        else if (h.combo) Teach($"伙伴接力 ×{Gale.ComboBonus:0.00}");
+                        else if (h.downwind) Teach($"顺风 ×{Gale.DownwindBonus:0.0}");
+                        else if (h.banks > 0) Teach("先反弹，撞得更有力");
+                    }
                     // 12-12 (QQ, Antigravity round 8 #8): 技能回血飘字跟随出手的宠物。
                     if (h.heal > 0) ShowPetText(hitter, .3f, $"{h.skillNote} +{h.heal}", Grass, 3.4f);
                     Refresh();
@@ -1822,6 +2009,9 @@ namespace Lingmu.UI
             public GaleArena.PetView pet;
             public Vector2 start;
             public float born, side, top;
+            // 12-13 (QX-U, battle HUD): 保留原飘动目标，避让偏移不累积到下一帧。
+            public Vector2 desired;
+            public float scale;
             // 12-13 (QW, owner feedback): One recycled label carries the current chain. Each gain has its own bounce.
             public int link;
             public float peak, margin;
@@ -1909,9 +2099,18 @@ namespace Lingmu.UI
             else p.label.text = words;
             p.label.color = color;
             p.label.fontSizeMax = font * TextScale;
-            p.margin = Mathf.Max(185, 3.2f * p.label.fontSizeMax * p.peak);
+            // 12-13 (QX-U, battle HUD): 框宽随实际内容，避免多个空白大字框彼此穿插。
+            FitPop(p);
             p.label.gameObject.SetActive(true);
             FloatPop(p);
+        }
+
+        // 12-13 (QX-U, battle HUD): 只在换字时量一次，留出描边与放大余量。 建议
+        void FitPop(Pop p)
+        {
+            float width = GridCeil(p.label.GetPreferredValues(p.label.text).x + 3 * U);
+            p.label.rectTransform.sizeDelta = new Vector2(Mathf.Clamp(width, 7 * U, 54 * U), 8 * U);
+            p.margin = p.label.rectTransform.sizeDelta.x * .5f * p.peak;
         }
 
         // 12-13 (QW, owner feedback): Drift clear of the head and clamp to the safe HUD below the top controls.
@@ -1925,6 +2124,8 @@ namespace Lingmu.UI
                 // 12-12 (QR, review round 9): Give the title its own bounce after the number, also on quick calm and feeding. 建议
                 // 12-13 (QW, owner feedback): 战斗标签和飘字套用字阶，保留原效果调用和时机。 建议
                 p.label.text = FriendTitle; p.label.color = Yellow; p.label.fontSizeMax = FsTitle * TextScale;
+                // 12-13 (QX-U, battle HUD): 数字切换成较长的交友标题后重新量字。
+                FitPop(p);
                 // 12-13 (QW, owner feedback): Restart the title in the label's time domain. 建议
                 // 12-13 (QW, owner feedback): Reuse the same slot on the live clock. 建议
                 p.born = arena.fx.Beat; p.friend = false; p.cheering = true; age = 0;
@@ -1959,12 +2160,16 @@ namespace Lingmu.UI
                 if (p.pet != null && p.pet.jelly && p.pet.holder.gameObject.activeSelf)
                     p.top = Mathf.Max(p.top, HudPoint(p.pet.Head).y + 45);
                 pos.y = Mathf.Max(pos.y, p.top);
-                float cap = box.yMax - 203;
+                // 12-13 (QX-U, battle HUD): 给顶部短提示留一整行及标题峰值的半高，之后还要走矩形避让。 建议
+                float cap = box.yMax - 11 * U - p.label.rectTransform.rect.height * scale * .5f;
                 pos.x += p.side * (Mathf.SmoothStep(0, 108, (pos.y - cap + 88) / 88) + Mathf.Max(0, pos.y - cap));
                 pos.y = Mathf.Min(pos.y, cap);
             }
             // 12-13 (QW, owner feedback): Reserve space for the largest digit run, including accessibility text.
             pos.x = Mathf.Clamp(pos.x, box.xMin + p.margin, box.xMax - p.margin);
+            // 12-13 (QX-U, battle HUD): 统一在 TickTinHud 安排顺序，避免先画的数字挤走后到的倒数。
+            p.desired = pos;
+            p.scale = scale;
             p.label.rectTransform.anchoredPosition = pos;
             p.label.rectTransform.localScale = Vector3.one * scale;
             p.label.alpha = Mathf.Clamp01((1.25f - age) / .36f);
@@ -1994,13 +2199,7 @@ namespace Lingmu.UI
             selected.icon.gameObject.SetActive(true);
         }
 
-        // 12-12 (QR, review round 9): Wait on the existing visual cue without allocating another enumerator per hit. 建议
-        bool HeartsFlying()
-        {
-            foreach (var f in flights) if (f.icon.gameObject.activeSelf) return true;
-            return false;
-        }
-
+        // 12-13 (QX-U, battle HUD): 飞心与小结并行；目标换位时仍以飞出当时的目标为准。
         // 12-13 (QW, owner feedback): A heart lands on its original beat even when the pet slows down.
         void Feedback()
         {
@@ -2028,134 +2227,137 @@ namespace Lingmu.UI
             }
         }
 
-        // ---------- the wild pet's turn ----------
+        // 12-13 (QX-U, battle HUD): 结算只调用一次。先同时亮出本回合的意图，再按规则顺序演出，避免提前显示重置的倒数。 建议
         IEnumerator WildTurn()
         {
             phase = "wild";
-            yield return Wait(.22f);   // 12-13 (QT, F4c pacing): .35 -> .22, the hand-over no longer drags 建议
             var acts = Gale.WildActs(g);
+            Say("对方行动");
             foreach (var a in acts)
             {
-                int idx = Mathf.Max(0, g.foes.IndexOf(a.foe));
-                var fv = foeViews[Mathf.Clamp(idx, 0, foeViews.Count - 1)];
+                int idx = g.foes.IndexOf(a.foe);
+                string words = a.act switch
+                {
+                    "dazed" => "晕住了，跳过",
+                    "charge" => "冲撞 0",
+                    "ready" => $"冲撞 {a.foe.countdown}",
+                    "run" => "想逃 0",
+                    "hop" => $"想逃 {a.foe.countdown}",
+                    "sit" when g.Boss => g.fog.Count > 0 ? "唤雾" : "起风",
+                    _ => "♥"
+                };
+                SetBubble(intentWords[idx], words, a.act is "charge" or "run" or "dazed" ? Picked : Ivory);
+            }
+            TickTinHud();
+            // 12-13 (QX-U, battle HUD): 交接共用一个截止时间，包含小结。倍速用 Beat 一次换算，点跳过只结清余下动画。 建议
+            float start = arena.fx.Beat;
+            float duration = Mathf.Max(0, handoffStart + 1.16f - start);
+            int order = 0;
+            foreach (var a in acts)
+            {
+                int idx = g.foes.IndexOf(a.foe);
+                var fv = foeViews[idx];
+                float begin = arena.fx.Beat;
+                // 12-13 (QX-U, battle HUD): 伙伴疲惫时把这一段末尾留给退场，避免同一帧播放和隐藏。 建议
+                float slotEnd = start + duration * ++order / acts.Count;
+                actionEnd = a.tired ? Mathf.Lerp(begin, slotEnd, .72f) : slotEnd;
                 switch (a.act)
                 {
                     case "sit" when g.Boss:
-                        // 12-12 (QR, review round 9): The guardian's recorded sit action plays its authored fog cast. 建议
                         GaleArena.Act(fv, "attack"); arena.fx.Cast(fv);
                         arena.PlacePets(cam);
-                        // 12-13 (QW, owner feedback): End the cast with the repainted fog at either speed. 建议
-                        yield return Wait(1.2f);
-                        GaleArena.BackToMove(fv);
                         break;
-                    // 12-13 (QX, battle 2.0): Daze consumes an action without consuming a countdown step. 建议
                     case "dazed":
-                        Say($"{a.foe.mon.name}晕乎乎的，跳过这回合");
                         GaleArena.Dizzy(fv, 1.1f);
-                        yield return Wait(.66f);
-                        fv.revealedDaze = false;
-                        break;
-                    case "ready":
-                        Say($"{a.foe.mon.name}准备冲撞，破雾能让它停下");
-                        yield return Wait(.35f);
                         break;
                     case "charge":
-                        Say($"野生{a.foe.mon.name}扑过来了！");
-                        // 12-04 (WP-2C): a later charge may already have changed the active pet.
-                        GaleArena.Face(fv, a.shot.others[a.target][0] - a.from, true); GaleArena.Act(fv, "attack");
-                        yield return Wait(.35f);
+                        GaleArena.Face(fv, a.shot.others[a.target][0] - a.from, true);
+                        GaleArena.Act(fv, "attack");
+                        while (!skipTurn && arena.fx.Beat < Mathf.Lerp(begin, actionEnd, .18f)) yield return null;
                         GaleArena.BackToMove(fv);
                         yield return Replay(a.shot, fv, teamViews, false);
                         break;
                     case "hop":
-                        Say($"{a.foe.mon.name}有点害怕，跳开了");
-                        // 12-12 (QR, review round 9): A shy hop lifts a little leaf scatter, without a charge flash. 建议
                         arena.fx.Scatter(Brush.Leaf, fv.jelly.position, 5, .25f, 1.22f, Color.white);
-                        yield return Hop(fv, a.from, a.to);
+                        GaleArena.Act(fv, "happy");
+                        while (!skipTurn && arena.fx.Beat < actionEnd)
+                        {
+                            float k = Mathf.InverseLerp(begin, actionEnd, arena.fx.Beat);
+                            var p = a.from + (a.to - a.from) * k;
+                            arena.Move(fv, p, 3, a.to - a.from);
+                            fv.holder.position += Vector3.up * (Mathf.Sin(k * Mathf.PI) * .55f);
+                            arena.PlacePets(cam);
+                            TickTinHud();
+                            yield return null;
+                        }
+                        arena.Move(fv, a.to, 0, a.to - a.from);
+                        GaleArena.Rest(fv); GaleArena.BackToMove(fv);
+                        GaleArena.Bump(fv, Vector3.zero, .22f);
                         break;
                     case "run":
-                        Say($"{a.foe.mon.name}吓跑了……下次悄悄靠近试试");
-                        // 12-13 (QX, battle 2.0): Remove any remaining shell with its owner.
                         arena.fx.ShellShow(fv, 0, a.foe.shellMax);
-                        intentWords[idx].transform.parent.gameObject.SetActive(false);
                         arena.HideCalmRing(fv);
-                        // 12-12 (QR, review round 9): A fleeing pet leaves a fading puff rather than an attack marker. 建议
                         arena.fx.Scatter(Brush.Puff, fv.jelly.position, 5, .39f, .93f, Color.white);
                         yield return HopOff(fv, a.from, (a.from - arena.F(teamViews[a.target].holder.position)).Norm);
+                        intentWords[idx].transform.parent.gameObject.SetActive(false);
                         break;
                     case "wait":
-                        // 12-12 (QQ, Antigravity round 8 #8): 等待动作的音符也从脸旁移开。
                         ShowPetText(fv, .3f, "♪", new Color(1, .75f, .8f), 4f);
                         GaleArena.Act(fv, "eat");
-                        Say($"{a.foe.mon.name}好像不那么怕你了");
-                        yield return Wait(.6f);
-                        GaleArena.BackToMove(fv);
+                        // 12-13 (QX-U, battle HUD): 音符出现的第一帧也参与脸部避让。
+                        TickTinHud();
                         break;
                 }
+                while (!skipTurn && arena.fx.Beat < actionEnd) yield return null;
+                if (a.act == "dazed") fv.revealedDaze = false;
+                if (a.act == "wait" || g.Boss) GaleArena.BackToMove(fv);
                 if (a.tired)
                 {
                     var tired = teamViews[a.target];
                     GaleArena.Act(tired, "faint");
-                    Say(a.swapped ? $"伙伴玩累了，接下来看{a.swapName}的" : $"{g.b.me.mons[a.target].name}玩累了，休息一下");
-                    yield return Wait(.6f);
+                    // 12-13 (QX-U, battle HUD): 主动跳过照常完成换人。
+                    while (!skipTurn && arena.fx.Beat < slotEnd) yield return null;
                     tired.holder.gameObject.SetActive(false);
                     if (a.swapped) GameAudio.Play("send");
                 }
             }
+
+            // 12-13 (QX-U, battle HUD): 野生侧完成行动才换风和操作权；画圈、战败及逃跑不再闪一次瞄准控件。 建议
             FocusFirstActive();
-            Refresh();
-            if (g.b.over != null) { if (g.b.over == "lose") Say("伙伴们都玩累了"); End(); yield break; }
+            if (g.b.over != null)
+            {
+                Say(g.b.over == "lose" ? "伙伴们都玩累了" : "野生伙伴跑远了");
+                End(); yield break;
+            }
             if (Gale.AllCalm(g)) { BeginCircle(); yield break; }
-            arena.SetWind(g.field.wind); PointWindArrow();
-            yield return Wait(.15f);   // 12-13 (QT, F4c pacing): .25 -> .15 back to aiming 建议
+            arena.SetWind(g.field.wind);
             phase = "aim";
             Refresh();
-            // 12-05 (WP-2C): wait for the button so the wild turn cannot overwrite the first full-gauge hint.
-            if (!sawFullBond && g.bond == Gale.BondMax) { sawFullBond = true; Say("羁绊满了！点「风轨」，用手指画出伙伴的路线"); }
-            else Say(TipLine());
-        }
-
-        string TipLine()
-        {
-            if (g.Boss) return g.fog.Count > 0 ? "穿过金色灯光或光点，再用发亮的伙伴撞散雾团" : "雾散了，风在帮你";
-            if (g.turn >= 2 && !usedCombo && g.team.Any(p => p != g.me && p.r > 0))
-                return "小窍门：撞一下队友，它会滑出去帮你撞野生宠物（连携 ×1.25）";
-            if (g.note == "restless") return $"{g.Foe.mon.name}有点想逃了，快让它安心";
-            if (g.turn >= 1 && !usedWind) return "小窍门：顺着风弹（看草往哪边倒），安心涨得多";
-            if (g.turn >= 2 && !usedBank) return "小窍门：先撞石头或石边再撞它，反弹越多安心越多";
-            if (g.orbs.Count > 0 && !usedOrb) return "小窍门：穿过石头边的光点，下一下更安心";
-            // 12-13 (QX, battle 2.0): The bubble counts turns. Explain the two different actions the player can take in response.
-            if (g.Foe.temper == "bold" && g.Foe.calm < Gale.CalmFriendly && g.Foe.countdown == 1)
-                return g.Foe.shell > 0 ? "沿虚线冲撞前，先破雾让它晕一回合" : "避开虚线，开罐蹭蹭让它安心";
-            return "风向变了，看看草再弹";
-        }
-
-        IEnumerator Hop(GaleArena.PetView v, GV from, GV to)
-        {
-            GaleArena.Act(v, "happy");
-            for (float t = 0; t < .5f; t += Time.deltaTime * Speed)
-            {
-                float k = t / .5f; var p = from + (to - from) * k;
-                arena.Move(v, p, 3, to - from); v.holder.position += Vector3.up * (Mathf.Sin(k * Mathf.PI) * .55f);
-                // 12-12 (QR, review round 9): Project at the actual hop height when the coroutine moves after Update.
-                arena.PlacePets(cam);
-                yield return null;
-            }
-            arena.Move(v, to, 0, to - from); GaleArena.Rest(v); GaleArena.BackToMove(v);
-            GaleArena.Bump(v, Vector3.zero, .22f);   // 12-06 (QB-3): lands soft and squishes
+            string next = "轮到你了";
+            if (acts.Exists(a => a.swapped)) next += $" · 换{g.Pet.name}上场";
+            else if (g.bond == Gale.BondMax && learned.Add("风轨")) next += " · 羁绊满了，试试风轨";
+            else if (orbCount > 0 && learned.Add("拾光")) next += " · 撞光点可恢复活力";
+            else if (g.Boss && g.fog.Count > 0 && learned.Add("灯塔")) next += " · 先借灯光，再撞雾团";
+            Say(next, next == "轮到你了" ? .7f : 2.5f);
+            TickTinHud();
         }
 
         IEnumerator HopOff(GaleArena.PetView v, GV from, GV dir)
         {
             var to = from + dir * 4;
-            // 12-13 (QW, owner feedback): A farewell hop follows the win slowdown as well as replay speed. 建议
-            for (float t = 0; t < .8f; t += arena.fx.Delta)
+            // 12-13 (QX-U, battle HUD): 逃走占用自己的动作时间，主动放生保留原来的告别时长。 建议
+            bool fleeing = phase == "wild";
+            float begin = arena.fx.Beat;
+            float duration = fleeing ? actionEnd - begin : .8f;
+            for (float t = 0; t < duration && !(fleeing && skipTurn); t += fleeing ? Time.deltaTime * Speed : arena.fx.Delta)
             {
-                float k = t / .8f; arena.Move(v, from + (to - from) * k, 5, dir);
+                float k = t / duration; arena.Move(v, from + (to - from) * k, 5, dir);
                 v.holder.position += Vector3.up * (Mathf.Abs(Mathf.Sin(k * Mathf.PI * 2)) * .4f);
                 v.holder.localScale = Vector3.one * (1 - k);
                 // 12-12 (QR, review round 9): Refresh the shrinking silhouette before this frame is sampled.
+                // 12-13 (QX-U, battle HUD): 跳起后跟随真实头顶。
                 arena.PlacePets(cam);
+                if (fleeing) TickTinHud();
                 yield return null;
             }
             v.holder.gameObject.SetActive(false);
@@ -2171,11 +2373,12 @@ namespace Lingmu.UI
                 if (!g.foes[i].fled && !g.Boss) GaleArena.Act(foeViews[i], "happy");
             letGoBtn.gameObject.SetActive(!g.Boss);
             Refresh();
-            if (g.Boss) { Say("它安心了！用手指围着雾林之主画一个圈"); GameAudio.Play("sparkle"); return; }
+            // 12-13 (QX-U, battle HUD): 只解释当前可行动作，画圈提示收起后保留第三步。
             bool net = Gale.NetFor(g) != null;
             int calmCount = g.foes.Count(f => !f.fled && f.Calm);
-            Say(net ? (calmCount > 1 ? "全部安心了！用手指画圈选一只带回家，或点「让它回去」" : $"{g.Foe.mon.name}安心了！用手指画个圈把它圈住，带它回家")
-                : "没有捕宠网了：让它自己回家吧（网在「制作」里用草编）");
+            Say(g.Boss ? "围着雾林之主画一圈" : !net ? "没有捕宠网，点「让它回去」" :
+                calmCount > 1 ? "画圈选一只带回家" : "画圈带它回家");
+            TickTinHud();
             GameAudio.Play("sparkle");
         }
 
@@ -2267,5 +2470,44 @@ namespace Lingmu.UI
         }
 
         void ClearStroke() { foreach (var d in strokeDots) if (d) d.gameObject.SetActive(false); }
+    }
+
+    // 12-13 (QX-U, battle HUD): 长按只读说明，显式取消本次点击，移出、抬手和禁用都收起提示。 建议
+    internal sealed class GaleItemHold : MonoBehaviour, IPointerDownHandler, IPointerUpHandler, IPointerExitHandler
+    {
+        internal Action<bool> show;
+        PointerEventData press;
+        float deadline;
+        bool held;
+
+        public void OnPointerDown(PointerEventData e)
+        {
+            if (e.button != PointerEventData.InputButton.Left || press != null) return;
+            press = e;
+            deadline = Time.time + .38f;
+        }
+
+        void Update()
+        {
+            if (press == null || held || Time.time < deadline) return;
+            held = true;
+            press.eligibleForClick = false;
+            show(true);
+        }
+
+        void Release()
+        {
+            if (held)
+            {
+                press.eligibleForClick = false;
+                show(false);
+            }
+            held = false;
+            press = null;
+        }
+
+        public void OnPointerUp(PointerEventData e) { if (e == press) Release(); }
+        public void OnPointerExit(PointerEventData e) { if (e == press) Release(); }
+        void OnDisable() => Release();
     }
 }

@@ -72,8 +72,10 @@ namespace Lingmu.World
             Shock(at, 1.82f, Lilac, .43f, .073f);
             if (Beat == breakAt) return;
             breakAt = Beat;
+            // 12-13 (QX, battle 2.0): Sample the outgoing lens before the new stamp can extend an already finished push. 建议
+            PushIn(at);
             stampAt = float.PositiveInfinity;
-            Shake(.17f, Up, .036f, .29f, at);
+            Shake(.13f, Up, 0, .29f, at);
             Game.Haptics.Pulse(38, 222, ReplaySpeed, true);
             UI.GameAudio.Layer("Sfx/gale_thump", .48f, .79f * ReplaySpeed);
             UI.GameAudio.Layer("Sfx/gale_light", .62f, 1.16f * ReplaySpeed);
@@ -104,6 +106,8 @@ namespace Lingmu.World
         // 12-13 (QX, battle 2.0): Swell for three beats, then peel off clouds at different heights and leave tiny glints. 建议
         internal void WispPop(Vector3 at)
         {
+            // 12-13 (QX, battle 2.0): Retire the exact wisp from camera protection at this beat. 建议
+            ForgetWisp(at);
             var spot = at + Up * Mathf.Max(0, centre.y + .46f - at.y);
             Emit(Brush.WispBud, spot, default, 1.13f, .166f, Milk);
             int count = Detail == 0 ? 3 : 4;
@@ -136,17 +140,54 @@ namespace Lingmu.World
             if (pet != null) pet.tail.banks = Mathf.Clamp(banks, 0, 3);
         }
 
-        // 12-13 (QX, battle 2.0): Let the lid clear the pet's face. Closing produces only a little pressure ring. 建议
+        // 12-13 (QX, battle 2.0): SetPeek runs before the final tin pose. Sample the real hinge once the pose has landed. 建议
         internal void TinPop(Pet pet, bool open)
         {
-            if (pet == null || !pet.jelly) return;
-            if (!open) { Shock(pet.jelly.position, .81f, Honey, .18f); return; }
-            var lid = pet.jelly.position + Up * (.56f * pet.DisplayHeight);
-            Puffs(lid, Up * .42f, 2, .48f, Milk);
+            if (pet != null && pet.jelly) pet.tail.lidCue = open ? 1 : -1;
+        }
+
+        // 12-13 (QX, battle 2.0): Use the public pose supplied with the hook. No hierarchy scans, private tin fields or writes to its transforms.
+        static float BowlRadius(Pet pet)
+        {
+            var tail = pet.tail;
+            if (pet.tin == null) return pet.Footprint;
+            // 12-13 (QX merge): A swapped tin destroys the old renderers. Measure again when the cached bowl is gone.
+            if (pet.surfaces != null && (!tail.measured || !tail.bowl))
+            {
+                tail.bowl = null; tail.hinge = null; tail.rim = 0;
+                foreach (var part in pet.surfaces)
+                {
+                    if (!part || !(part is MeshRenderer)) continue;
+                    string name = part.name;
+                    if (name == "Lid") tail.hinge = part.transform;
+                    if (name == "Bowl")
+                    {
+                        tail.bowl = part.transform;
+                        tail.rim = part.localBounds.extents.x;
+                    }
+                }
+                tail.measured = true;
+            }
+            return tail.bowl && tail.rim > 0 ? tail.rim * tail.bowl.TransformVector(Vector3.right).magnitude : pet.Footprint;
+        }
+
+        // 12-13 (QX, battle 2.0): Separate the two small jets along the hinge axis. Keep the direct, unequipped hook useful in samples. 建议
+        void LidCue(Pet pet, float radius)
+        {
+            var tail = pet.tail;
+            bool opening = tail.lidCue > 0;
+            tail.lidCue = 0;
+            var feet = tail.bowl ? tail.bowl.position : pet.jelly.position;
+            if (!opening) { Shock(feet, radius * 1.44f, Honey, .18f, inner: radius); return; }
+            var lid = tail.hinge ? tail.hinge.position : feet + Up * (.56f * pet.DisplayHeight) + alongTurf * (.82f * radius);
+            var back = Vector3.ProjectOnPlane(lid - feet, Up).normalized;
+            var hingeAxis = Vector3.Cross(Up, back);
+            Puffs(lid, Up * .74f + back * .37f, 2, radius * .89f, Milk);
             for (int i = 0; i < 2 + Detail; i++)
             {
-                var side = right * ((i % 2 == 0 ? -1 : 1) * pet.Footprint);
-                Emit(Brush.Wish, lid + side, side + Up * R(1.25f, 2.31f), R(.18f, .34f), .41f, Milk, 4, 2, delay: i * .026f);
+                var side = hingeAxis * (i % 2 == 0 ? -1 : 1);
+                Emit(Brush.Wish, lid + side * (.24f * radius), side * 1.14f + Up * R(1.25f, 2.31f),
+                    R(.18f, .34f), .41f, Milk, 4, 2, delay: i * .026f);
             }
         }
 

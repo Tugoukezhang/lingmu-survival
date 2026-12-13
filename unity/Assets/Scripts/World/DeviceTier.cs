@@ -54,13 +54,18 @@ namespace Lingmu.World
         // 12-13 (QX, battle 2.0): Keep native resolution and the low-tier budget across quality changes without mutating shared Editor assets. 建议
         static void ApplyPipeline(int previous, int current)
         {
-            if (!Phone || !(GraphicsSettings.currentRenderPipeline is UniversalRenderPipelineAsset rp)) return;
+            // 12-13 (QX, battle 2.0): Read the selected asset even during a quality change. Native mobile avoids the two FSR setup passes. 建议
+            if (!Phone || !((QualitySettings.renderPipeline ?? GraphicsSettings.currentRenderPipeline) is UniversalRenderPipelineAsset rp)) return;
+            rp.upscalingFilter = UpscalingFilterSelection.Auto;
             rp.supportsHDR = Current != Level.Low;
             rp.hdrColorBufferPrecision = HDRColorBufferPrecision._32Bits;
             rp.msaaSampleCount = Current == Level.High ? 4 : Current == Level.Mid ? 2 : 1;
             rp.renderScale = 1;
             rp.mainLightShadowmapResolution = Current == Level.Low ? 512 : 2048;
             if (Current == Level.Low) rp.shadowDistance = 18;
+            // 12-13 (QX, battle 2.0): The fallback depends on the selected renderer and its opaque texture setting.
+            var cam = Camera.main;
+            if (cam) ApplyCamera(cam.gameObject.scene, LoadSceneMode.Single);
         }
 
         // 12-13 (QX, battle 2.0): Only a live HDR impact can enable the extra pass. URP's soft knee starts at half the linear threshold. 建议
@@ -81,6 +86,18 @@ namespace Lingmu.World
             return glow;
         }
 
+        // 12-13 (QX, battle 2.0): Ask once per scene or quality switch. Use the mobile HDR format and its half-float fallback. 建议
+        static bool CanResolve(Camera cam)
+        {
+            if ((QualitySettings.renderPipeline ?? GraphicsSettings.currentRenderPipeline) is UniversalRenderPipelineAsset rp &&
+                rp.supportsCameraOpaqueTexture && !SystemInfo.supportsStoreAndResolveAction) return false;
+            var format = SystemInfo.SupportsRenderTextureFormat(RenderTextureFormat.RGB111110Float)
+                ? RenderTextureFormat.RGB111110Float : RenderTextureFormat.ARGBHalf;
+            var target = new RenderTextureDescriptor(Mathf.Max(1, cam.pixelWidth), Mathf.Max(1, cam.pixelHeight), format, 24)
+                { msaaSamples = Current == Level.High ? 4 : 2 };
+            return SystemInfo.GetRenderTextureSupportedMSAASampleCount(target) > 1;
+        }
+
         // 12-13 (QX, battle 2.0): The battle borrows the main camera. Overlay text resolves afterwards. Skip portrait and minimap targets.
         static void ApplyCamera(Scene scene, LoadSceneMode mode)
         {
@@ -88,10 +105,12 @@ namespace Lingmu.World
             if (!cam || cam.gameObject.scene != scene || cam.targetTexture) return;
             var data = cam.GetUniversalAdditionalCameraData();
             cam.allowHDR = Current != Level.Low;
-            cam.allowMSAA = Phone && Current != Level.Low;
+            // 12-13 (QX, battle 2.0): Use a single filter on fur and grass. Reserve FXAA for an unsupported mobile MSAA target.
+            bool phoneAA = Phone && Current != Level.Low;
+            cam.allowMSAA = phoneAA && CanResolve(cam);
             data.renderPostProcessing = true;
             data.antialiasing = !Phone ? AntialiasingMode.SubpixelMorphologicalAntiAliasing :
-                Current == Level.Mid ? AntialiasingMode.FastApproximateAntialiasing : AntialiasingMode.None;
+                phoneAA && !cam.allowMSAA ? AntialiasingMode.FastApproximateAntialiasing : AntialiasingMode.None;
             data.antialiasingQuality = AntialiasingQuality.High;
             var sun = RenderSettings.sun;
             if (Phone && sun && sun.shadows == LightShadows.Soft)

@@ -320,6 +320,9 @@ public class UiLayoutAuditTests
             screen = $"ui_{id} {w}x{h} {safe}";
             yield return Frames(2);
             Inspect();
+            // 12-13 (QX-U, battle HUD): 原审计保留，战斗额外检查各区域、真实触区及独立悬浮数字。
+            if (id.StartsWith("gale_") || id is "p12_boss_entry" or "p12_boss_fight")
+                InspectBattle(Object.FindAnyObjectByType<GaleView>());
         }
         UiKit.AuditSafeArea = null;
         yield return null;
@@ -560,6 +563,155 @@ public class UiLayoutAuditTests
         g.Act(g.CurrentSpot()); yield return Visit("fish_catch");
     }
 
+    // 12-13 (QX-U, battle HUD): 使用真实的投影后像素，涵盖 UiPress 的触区补偿和安全区缩放。控件与嵌入的图文分别核对。 建议
+    void InspectBattle(GaleView gale)
+    {
+        Assert.IsNotNull(gale, screen);
+        var areas = new List<(Transform node, Rect box)>();
+        var targets = new List<(Transform node, Rect box)>();
+        void Add(List<(Transform node, Rect box)> list, Transform node, Rect box)
+        {
+            if (Outside(box, safe)) Hit("战斗安全区", node, box, null, safe);
+            foreach (var other in list)
+                if (Overlap(box, other.box)) Hit("战斗区域重叠", node, box, other.node, other.box);
+            list.Add((node, box));
+        }
+
+        void CheckKeys(Transform parent)
+        {
+            foreach (var key in parent.GetComponentsInChildren<Button>())
+            {
+                if (!key.isActiveAndEnabled) continue;
+                var image = key.GetComponent<Image>();
+                Assert.IsTrue(image && image.raycastTarget && image.enabled, Node(key.transform));
+                var r = image.rectTransform;
+                var hit = Pixels(r);
+                float sx = hit.width / r.rect.width, sy = hit.height / r.rect.height;
+                var pad = image.raycastPadding;
+                hit.xMin += pad.x * sx; hit.yMin += pad.y * sy;
+                hit.xMax -= pad.z * sx; hit.yMax -= pad.w * sy;
+                if (hit.width < 88 || hit.height < 88)
+                    Hit("战斗触区小于88px", r, hit, null, new Rect(hit.position, Vector2.one * 88));
+                Add(targets, r, hit);
+            }
+        }
+
+        if (gale.Phase == "done")
+        {
+            var result = Object.FindAnyObjectByType<BattleOutcomeView>();
+            Assert.IsNotNull(result);
+            Assert.IsFalse(gale.transform.Cast<Transform>().Any(t => t.gameObject.activeInHierarchy));
+            CheckKeys(result.transform);
+            return;
+        }
+        CheckKeys(gale.transform);
+        Assert.AreEqual(1, new[] { "goals", "hint", "coach" }.Count(n => gale.transform.Find(n).gameObject.activeInHierarchy),
+            screen + " 顶部只能有一个提示或目标");
+        // 12-13 (QX-U, battle HUD): 笔迹与飞心是经过战场的动画。其余顶层 HUD、飘字和实际印章都要留出互斥空间。
+        foreach (RectTransform part in gale.transform)
+        {
+            if (!part.gameObject.activeInHierarchy || part.name is "stroke" or "calm feedback") continue;
+            var box = Pixels(part);
+            Assert.Greater(box.width, 0, Node(part));
+            Add(areas, part, box);
+        }
+        foreach (var label in gale.transform.Find("calm feedback").GetComponentsInChildren<TMP_Text>())
+            if (Shown(label)) Add(areas, label.transform, Pixels(label.rectTransform));
+        var stamp = gale.transform.Find("stroke/gale break/title stamp") as RectTransform;
+        if (stamp && stamp.gameObject.activeInHierarchy && stamp.GetComponent<CanvasGroup>().alpha > .01f)
+        {
+            var ink = stamp.GetComponentInChildren<TMP_Text>();
+            ink.ForceMeshUpdate();
+            var b = ink.textBounds;
+            corners[0] = ink.transform.TransformPoint(b.min);
+            corners[1] = ink.transform.TransformPoint(b.max);
+            corners[2] = ink.transform.TransformPoint(new Vector3(b.min.x, b.max.y));
+            corners[3] = ink.transform.TransformPoint(new Vector3(b.max.x, b.min.y));
+            Add(areas, stamp, ProjectCorners(null));
+        }
+        foreach (var label in gale.GetComponentsInChildren<TMP_Text>())
+        {
+            if (!Shown(label)) continue;
+            label.ForceMeshUpdate();
+            Rect bounds = Pixels(label.rectTransform);
+            CheckText(label, bounds);
+            CheckParents(label, bounds, true);
+        }
+    }
+
+    // 12-13 (QX-U, battle HUD): 阶段很短，捕获固定步长下的当前帧。两种安全区都要在同一阶段检查。 建议
+    IEnumerator BattleBeat(GaleView gale, string name, System.Func<bool> ready)
+    {
+        yield return Until(ready, name, 20);
+        foreach (bool cut in new[] { false, true })
+        {
+            safe = cut ? new Rect(72, 24, Screen.width - 96, Screen.height - 36) : new Rect(0, 0, Screen.width, Screen.height);
+            UiKit.AuditSafeArea = safe;
+            screen = $"ui_qxu_{name} {Screen.width}x{Screen.height} {safe}";
+            yield return Frames(2);
+            Assert.IsTrue(ready(), screen + " 错过演出");
+            Canvas.ForceUpdateCanvases();
+            InspectBattle(gale);
+        }
+        UiKit.AuditSafeArea = null;
+        yield return null;
+    }
+
+    // 12-13 (QX-U, battle HUD): 两边各三只，使用真实切换、手选、发射和行动。保留原有双人队和首领用例。 建议
+    IEnumerator BattleGroup()
+    {
+        var state = SaveRules.NewGameState(starter: "fox");
+        state.day = 5;
+        foreach (string id in new[] { "acorn", "pup" })
+        {
+            var mate = PetMath.CreateStarter(id, 5, "audit-team-" + id);
+            state.pets.Add(mate); state.party.Add(mate.uid);
+        }
+        Inventory.AddItem(state.inventory, "item_net_vine", 2, 99);
+        GameSession.UseState(state); yield return Load("HomeIsland");
+        var foes = new[] { "fox", "acorn", "pup" }.Select(id => PetMath.CreateStarter(id, 4, "audit-foe-" + id)).ToList();
+        var session = GameSession.I;
+        Assert.IsTrue(session.StartBattle(foes, null, false));
+        var gale = Object.FindAnyObjectByType<GaleView>();
+        var g = gale.State;
+        Assert.AreEqual(3, g.team.Count);
+        Assert.AreEqual(3, g.foes.Count);
+        Click("开罐");
+        Click("1/2");
+        yield return Visit("gale_group");
+        Click("关罐");
+        var dir = g.foes[1].body.p - g.me.p;
+        gale.Aim(dir, .8f);
+        yield return Visit("gale_group_aim");
+        float previous = Time.captureDeltaTime;
+        try
+        {
+            Time.captureDeltaTime = 1f / 30;
+            gale.Fire(dir, .8f);
+            var tally = gale.transform.Find("shot tally");
+            yield return BattleBeat(gale, "moving", () => gale.Phase == "moving" && !tally.gameObject.activeInHierarchy);
+            // 12-13 (QX-U, battle HUD): 起跳时还没有连击。另查第一次真实碰撞，覆盖正在变化的倒数、反弹与印章。
+            var combo = gale.transform.Find("combo").gameObject;
+            yield return Until(() => combo.activeInHierarchy || tally.gameObject.activeInHierarchy, "第一次接触");
+            if (combo.activeInHierarchy)
+            {
+                safe = Screen.safeArea;
+                screen = $"ui_qxu_contact {Screen.width}x{Screen.height} {safe}";
+                Canvas.ForceUpdateCanvases();
+                InspectBattle(gale);
+            }
+            yield return BattleBeat(gale, "tally", () => tally.gameObject.activeInHierarchy);
+            yield return BattleBeat(gale, "foe_turn", () => gale.Phase == "wild");
+            yield return Until(() => gale.Phase == "aim", "交接完成");
+        }
+        finally { Time.captureDeltaTime = previous; UiKit.AuditSafeArea = null; }
+        yield return Visit("gale_return", 0);
+        Click("溜走");
+        // 12-13 (QX-U, battle HUD): 确认结算关闭后才加载下一场景，避免跨场残留。
+        yield return Until(() => session.Battle == null && GameObject.Find("button 继续"), "退出多人对战");
+        Click("继续");
+    }
+
     // 12-13 (QW, owner feedback): 通过公开操作进入瞄准、零食、安心与结算，不搬动石块、不改数值。建议
     IEnumerator BattleAndEnding()
     {
@@ -584,6 +736,8 @@ public class UiLayoutAuditTests
         Assert.IsTrue(gale.TryCircle(gale.CircleAroundFoe()));
         yield return Until(() => GameObject.Find("button 继续"), "对战结算");
         yield return Visit("gale_result", 1.2f); Click("继续");
+        // 12-13 (QX-U, battle HUD): 在两个原始分辨率中都走一次多人回合。
+        yield return BattleGroup();
 
         // 12-13 (QW, owner feedback): 夜间首领与通关断点使用两个独立测试存档，保留正常游戏的胜负和奖励逻辑。建议
         foreach (bool won in new[] { false, true })

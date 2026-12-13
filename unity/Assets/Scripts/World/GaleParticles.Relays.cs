@@ -12,7 +12,8 @@ namespace Lingmu.World
             var tint = PigmentFor(school);
             float phase = R(0, Tau);
             float scale = Mathf.Clamp(radius / 1.4f, .72f, 1.26f);
-            int count = 10 + Detail * 2;
+            // 12-13 (QX, battle 2.0): Stagger two rings of falling stars so the front row reads even over the pale grass. 建议
+            int count = (school == 2 ? 14 : 10) + Detail * 2;
             Shock(at, radius, tint, .46f);
             Sparks(floor + Up * .34f, Up, 5 + Detail, .94f, tint);
 
@@ -23,7 +24,14 @@ namespace Lingmu.World
                 5 => Brush.FrostFlower, _ => Brush.Glow
             };
             var wash = school == 3 ? new Color(.48f, .32f, .69f) : tint;
-            Emit(Brush.Glow, floor, default, radius * 2.45f, .71f, Alpha(wash, school == 2 ? .72f : .49f), flat: true);
+            // 12-13 (QX, battle 2.0): A second warm ring outlives the first wave. Keep the pool translucent and the heart local. 建议
+            Emit(Brush.Glow, floor, default, radius * 2.45f, school == 2 ? .73f : .71f,
+                Alpha(school == 2 ? Honey : wash, school == 2 ? .85f : .49f), flat: true);
+            if (school == 2)
+            {
+                Shock(at, radius * .90f, Honey, .61f, .09f, radius * .48f);
+                Emit(Brush.Sunburst, floor + Up * (.58f * scale), default, radius * 1.23f, .59f, Milk);
+            }
             if (paint != Brush.Glow)
                 Emit(paint, floor, default, radius * 2.26f, .70f, Alpha(Color.white, .80f),
                     spin: school == 0 ? 1.6f : -.34f, angle: school == 3 ? -.66f : 0, flat: true);
@@ -63,14 +71,16 @@ namespace Lingmu.World
                         Emit(Brush.Splash, start, dir * R(.28f, .93f) + Up * R(2.55f, 3.48f),
                             size * .32f, .59f, Color.white, 12, .84f, -.36f * Vector3.Dot(dir, right), delay: .05f + delay);
                         break;
-                    // 12-13 (QX, battle 2.0): Bright stars rain in front of the sunburst with a fine trailing glint. 建议
+                    // 12-13 (QX, battle 2.0): Offset the inner shower in time and height. Short golden tails give the rain a clear direction. 建议
                     case 2:
-                        Emit(outer ? Brush.GoldTip : Brush.Wish, foot + Up * R(.91f, 1.56f),
-                            dir * .21f - Up * .19f, size * (outer ? .58f : .36f), .63f, Milk, 5.7f, 1.36f, delay: delay);
-                        if (outer) Emit(Brush.Glimmer, foot + Up * 1.20f, -Up * .83f,
-                            size * .47f, .51f, Honey, 4, angle: Mathf.PI * .5f, delay: .09f + delay);
+                        var rain = floor + dir * (radius * (outer ? .88f : .46f)) + Up * (scale * (outer ? R(.85f, 1.21f) : R(1.32f, 1.85f)));
+                        var fall = dir * .23f - Up * (outer ? .43f : .67f);
+                        float lag = delay + (outer ? 0 : .047f);
+                        Emit(outer ? Brush.Wish : Brush.GoldTip, rain, fall, size * (outer ? .53f : .79f),
+                            .63f, Milk, 6.2f, R(-.67f, .67f), end: .16f * scale, delay: lag);
+                        if (!outer) Emit(Brush.Glimmer, rain + Up * (.29f * scale), fall, size * .86f,
+                            .56f, Honey, 6.2f, angle: Mathf.PI * .5f, end: .30f * scale, delay: lag);
                         break;
-                    // 12-13 (QX, battle 2.0): Negative-space crescents revolve between muted violet banks. 建议
                     case 3:
                         if (outer) Emit(Brush.HalfMoon, floor, radial, size * .69f, .66f, Color.white,
                             angle: a, spin: 2.34f, delay: delay);
@@ -92,6 +102,21 @@ namespace Lingmu.World
                         break;
                 }
             }
+        }
+
+        // 12-13 (QX, battle 2.0): Separate the slowly turning rays from the shrinking glint. Leave bloom to contact flashes. 建议
+        void DrawSun(in Fleck f, float k)
+        {
+            float swell = Mathf.SmoothStep(.32f, 1, k * 4);
+            float size = f.size * swell * (1 - .54f * k * k);
+            float angle = reduced ? 0 : .56f * k;
+            float fade = 1 - Mathf.SmoothStep(0, 1, (k - .38f) / .62f);
+            var x = (right * Mathf.Cos(angle) + up * Mathf.Sin(angle)) * size;
+            var y = (up * Mathf.Cos(angle) - right * Mathf.Sin(angle)) * size;
+            var at = f.start + Up * (.27f * k);
+            Chip(Brush.Glow, at, x * 1.16f, y * 1.16f, Alpha(Honey, .53f * fade));
+            Chip(Brush.Sunburst, at, x, y, Alpha(f.tint, fade));
+            Chip(Brush.GoldTip, at, right * (.68f * size), up * (.91f * size), Alpha(Milk, fade));
         }
 
         // 12-13 (QX, battle 2.0): A grounded decal grows in the field plane and recedes via alpha, never a square opaque card. 建议

@@ -1322,12 +1322,17 @@ public class HomeIslandPlayTests
         yield return new WaitForSeconds(0.8f);
         var gale = Object.FindAnyObjectByType<GaleView>(); var g = gale.State;
         Assert.IsTrue(g.Boss && g.fog.Count == 3, "三团雾护着它");
-        Shot("boss_fog");
+        // 12-13 (QX-U, battle HUD): 原用例在登场中调用 Fire 会直接返回，必须先等首次可操作帧。
+        yield return TinWait(() => gale.Phase == "aim", "首领登场完成");
+        BattleFrame("boss_fog", gale);
         // straight at it: the fog shields it (no calm yet)
         gale.Fire(g.Foe.body.p - g.me.p, .9f);
-        for (int i = 0; i < 60 && gale.Phase != "aim" && s.Battle != null; i++) yield return new WaitForSeconds(0.1f);
+        // 12-13 (QX-U, battle HUD): 确认确实完成了一弹，避免误把未出手的零安心判为成功。 建议
+        Assert.AreEqual("moving", gale.Phase);
+        yield return TinWait(() => gale.Phase == "aim" || s.Battle == null, "首领回应");
         Assert.AreEqual(0, g.Foe.calm, "雾没散之前撞它没有安心");
-        Shot("boss_after_shot");
+        // 12-13 (QX-U, battle HUD): 所有新增战斗采样留在工作树。
+        BattleFrame("boss_after_shot", gale);
     }
 
     // 12-05 (WP-3C): fishing at the home dock on a rainy day - cast, wait for the bite, reel in on the "!"
@@ -1383,9 +1388,13 @@ public class HomeIslandPlayTests
         var g = gale.State;
         Assert.AreEqual(3, g.team.Count, "三只伙伴都在场上");
         Assert.IsTrue(g.team.All(b => b.r > 0), "三只都站着");
-        Shot("gale_team");
+        // 12-13 (QX-U, battle HUD): 三人队的完整状态和实际瞄准各采一张，原有样张保留。 建议
+        BattleFrame("gale_team", gale);
         var mate = g.team.First(b => b != g.me); var mateStart = mate.p;
-        gale.Aim(mate.p - g.me.p, .85f); yield return null; Shot("gale_team_aim");
+        gale.Aim(mate.p - g.me.p, .85f); yield return null;
+        BattleFrame("gale_team_aim", gale);
+        BattleFrame("qxu_team", gale);
+        Assert.IsTrue(gale.transform.Find("launch gesture/power").gameObject.activeInHierarchy);
         gale.Fire(mate.p - g.me.p, .85f);
         // 12-06 (QB-3): every pet's body sits on a spring ("jelly" between the holder and the model); the kick-off and
         // the bump squash it, and it rings back to its own shape once the shot is over
@@ -1398,11 +1407,13 @@ public class HomeIslandPlayTests
         {
             foreach (var j in jellies) if (j) squished = Mathf.Max(squished, (j.localScale - Vector3.one).magnitude);
             yield return null;
-            if (f % 2 == 0) Shot($"gale_combo_{f:00}");
+            // 12-13 (QX-U, battle HUD): 保留原逐帧组，改用工作树内的战斗抓图。
+            if (f % 2 == 0) BattleFrame($"gale_combo_{f:00}", gale);
         }
         Time.captureDeltaTime = 0;
         Assert.Greater(squished, .05f, "出手和碰撞时身体被压扁、拉长");
-        Shot("gale_team_combo");
+        // 12-13 (QX-U, battle HUD): 连携画面与三人队用同一画布。
+        BattleFrame("gale_team_combo", gale);
         // 12-13 (QX, battle 2.0): A relay now includes hop, contact holds, tally and the existing first-pickup hint. 建议
         yield return TinWait(() => gale.Phase != "moving", "完整连携回放");
         Assert.AreNotEqual("moving", gale.Phase, "连携这一下放完了");
@@ -1411,7 +1422,8 @@ public class HomeIslandPlayTests
         // which this sideways test shot may or may not do - here the picture is for the layout)
         yield return new WaitForSeconds(0.8f);
         Assert.That(g.bond, Is.InRange(0, Gale.BondMax), "羁绊在 0–3 之间");
-        Shot("gale_team_bond");
+        // 12-13 (QX-U, battle HUD): 连携后的羁绊槽保留原文件名。
+        BattleFrame("gale_team_bond", gale);
         for (int i = 0; i < 80 && gale.Phase != "aim"; i++) yield return new WaitForSeconds(0.1f);   // the wild turn may bump too
         if (gale.Phase == "aim")
         {
@@ -1445,7 +1457,10 @@ public class HomeIslandPlayTests
         var g = gale.State;
         gale.Aim((g.Foe.body.p - g.me.p).Rotate(0.3f), 0.8f); yield return null;
         Assert.IsTrue(Object.FindObjectsByType<Renderer>(FindObjectsSortMode.None).Count(r => r.name == "dot" && r.gameObject.activeInHierarchy) > 5, "瞄准虚线");
-        Shot("gale_aim");
+        // 12-13 (QX-U, battle HUD): 远征正常遭遇必须显示轨迹力度，底部不再需要独立发射卡。
+        Assert.IsTrue(gale.transform.Find("launch gesture/power").gameObject.activeInHierarchy);
+        BattleFrame("gale_aim", gale);
+        BattleFrame("qxu_expedition", gale);
         int shots = 0; bool shotHit = false;
         // 12-13 (QX, battle 2.0): Allow the same shot cap including the new tally and hop for each pull. 建议
         for (int i = 0; i < 360 && gale.Phase != "circle" && s.Battle != null && shots < 14; i++)
@@ -1462,8 +1477,9 @@ public class HomeIslandPlayTests
                     {
                         yield return null;
                         // 12-13 (QX, battle 2.0): Include the six hop frames before the first impact. 建议
-                    if (f == 16) Shot("gale_hit");
-                        Shot($"gale_fx_{f:00}");
+                    // 12-13 (QX-U, battle HUD): 既有冲撞序列与新布局共用场景相机。
+                    if (f == 16) BattleFrame("gale_hit", gale);
+                    BattleFrame($"gale_fx_{f:00}", gale);
                     }
                     Time.captureDeltaTime = 0;
                 }
@@ -1472,10 +1488,17 @@ public class HomeIslandPlayTests
         }
         Assert.AreEqual("circle", gale.Phase, $"弹了 {shots} 下：安心满了（{g.Foe.calm}），结果 {g.b.over}");
         yield return new WaitForSeconds(0.5f);
-        Shot("gale_calm");
+        // 12-13 (QX-U, battle HUD): 圈选与收服使用原来的完整交互路径。
+        BattleFrame("gale_calm", gale);
+        BattleFrame("qxu_circle", gale);
+        Assert.IsFalse(gale.transform.Find("me card/tin modes").gameObject.activeInHierarchy);
         Assert.IsTrue(gale.TryCircle(gale.CircleAroundFoe()), "画圈带回家");
         yield return new WaitForSeconds(2.2f);
-        Shot("gale_result");
+        // 12-13 (QX-U, battle HUD): 结算出现时，旧战场组件应全部退场。
+        Assert.IsNotNull(GameObject.Find("button 继续"));
+        Assert.IsFalse(gale.transform.Cast<Transform>().Any(t => t.gameObject.activeInHierarchy));
+        BattleFrame("gale_result", gale);
+        BattleFrame("qxu_result", gale);
         Assert.IsNull(s.Battle, "对战结束");
         Assert.AreEqual(pets + 1, s.S.pets.Count, "多了一只伙伴");
         Click("继续"); yield return null; yield return null;
@@ -1821,12 +1844,13 @@ public class HomeIslandPlayTests
         Assert.IsTrue(sources.Any(a => a.loop && a.clip && a.clip.name == "night"), "夜里听到原来的夜声");
     }
 
-    // Render the scene once and let the real canvas composite over it at landscape resolution.
-    // Grab works in batch PlayMode where the desktop framebuffer and WaitForEndOfFrame can be unavailable.
-    // 12-13 (QX, battle 2.0): Use the current worktree for battle captures. Keep native wide-phone resolution when the runner supplies it. 建议
-    static void GaleFrame(string name, Canvas canvas)
+    // 12-13 (QX-U, battle HUD): 战斗样张只写工作树。保留 QX-A 原文件名与目录，新样张进入 QX-U 检查目录。
+    static void BattleFrame(string name, GaleView gale) =>
+        GaleFrame("ui_" + name, gale.GetComponentInParent<Canvas>().rootCanvas, true);
+
+    static void GaleFrame(string name, Canvas canvas, bool hud = false)
     {
-        string directory = Path.GetFullPath(Path.Combine(Application.dataPath, "../../art/raw/qxa_check"));
+        string directory = Path.GetFullPath(Path.Combine(Application.dataPath, "../../art/raw", hud ? "qxu_check" : "qxa_check"));
         int width = Camera.main.aspect > 2 ? 2400 : 1600;
         var world = Camera.main; int height = Mathf.RoundToInt(width / world.aspect);
         var oldTarget = world.targetTexture; var oldActive = RenderTexture.active;
@@ -1925,21 +1949,37 @@ public class HomeIslandPlayTests
             GrabTin();
             yield return TinWait(() => bank.activeInHierarchy, "场边反弹");
             StringAssert.Contains("1", bank.GetComponentInChildren<TMPro.TMP_Text>().text);
+            // 12-13 (QX-U, battle HUD): 取实际反弹帧，确认连击、反弹同时可见且道具已退场。
+            Assert.IsTrue(count.gameObject.activeInHierarchy);
+            Assert.IsFalse(gale.transform.Find("button 喂零食").gameObject.activeInHierarchy);
+            BattleFrame("qxu_moving", gale);
             while (frame < 12) { GrabTin(); yield return null; }
             yield return TinWait(() => count.text == "连击 2", "碰到对手");
             yield return TinWait(() => Quaternion.Angle(opened, lid.localRotation) < 45, "命中短暂开盖");
             while (frame < 18) { GrabTin(); yield return null; }
             yield return TinWait(() => !strip.activeSelf && Quaternion.Angle(opened, lid.localRotation) > 60, "继续滚动时收盖");
             yield return TinWait(() => strip.activeInHierarchy, "停下后展示这一弹");
+            // 12-13 (QX-U, battle HUD): 首帧直接给最终数字，不允许先滚过一行零。
+            var first = strip.GetComponentInChildren<TMPro.TMP_Text>().text;
+            StringAssert.EndsWith("+" + expected.calmTotal, first);
             while (frame < 24) { GrabTin(); yield return null; }
+            BattleFrame("qxu_tally", gale);
             Assert.Less(Quaternion.Angle(opened, lid.localRotation), 2, "停下探头");
             Assert.IsFalse(bank.activeSelf);
             Assert.IsFalse(count.transform.parent.gameObject.activeSelf);
             var words = strip.GetComponentInChildren<TMPro.TMP_Text>();
-            yield return TinWait(() => words.text.EndsWith("+" + expected.calmTotal), "结算数字滚完");
-            StringAssert.Contains($"连击 {expected.combo} · 反弹 {expected.banks} · 破雾 {expected.cracked} 块 · 连携 {expected.relays}", words.text);
+            // 12-13 (QX-U, battle HUD): 对每一项核对真实结果，零项必须省略。点击应跳过余下交接，晕眩仍只结算一次。 建议
+            Assert.AreEqual(first, words.text);
+            foreach (var pair in new[] { ("连击", expected.combo), ("反弹", expected.banks), ("破雾", expected.cracked), ("连携", expected.relays) })
+            {
+                if (pair.Item2 > 0) StringAssert.Contains($"{pair.Item1} {pair.Item2}" + (pair.Item1 == "破雾" ? " 块" : ""), words.text);
+                else StringAssert.DoesNotContain(pair.Item1, words.text);
+            }
+            Assert.Less(((RectTransform)strip.transform).rect.width, 1080);
             strip.GetComponent<Button>().onClick.Invoke();
             yield return TinWait(() => !strip.activeSelf, "点击跳过结算");
+            yield return TinWait(() => gale.Phase == "aim", "跳过后可以继续弹");
+            Assert.AreEqual(1, gale.State.Foe.skipped);
         }
         finally { Time.captureDeltaTime = previous; }
     }
@@ -1962,12 +2002,69 @@ public class HomeIslandPlayTests
             Assert.AreNotEqual("晕", bubble.text);
             yield return TinWait(() => bubble.text == "晕", "最后一片雾壳在接触时碎掉");
             yield return null;
+            // 12-13 (QX-U, battle HUD): 分别取破雾、晕住跳过和交还操作权，避免只看规则完成后的状态。 建议
             GaleFrame("ui_shell_break", gale.GetComponentInParent<Canvas>().rootCanvas);
+            BattleFrame("qxu_break", gale);
+            var header = gale.transform.Find("hint").GetComponentInChildren<TMPro.TMP_Text>(true);
+            yield return TinWait(() => gale.Phase == "wild", "对方行动节拍");
+            Assert.AreEqual("对方行动", header.text);
+            Assert.AreEqual("晕住了，跳过", bubble.text);
+            Assert.IsFalse(gale.transform.Find("goals").gameObject.activeSelf);
+            BattleFrame("qxu_dazed", gale);
             yield return TinWait(() => gale.Phase == "aim", "晕眩消耗一次行动");
+            StringAssert.StartsWith("轮到你了", header.text);
+            BattleFrame("qxu_return", gale);
             Assert.AreEqual((false, 1, countdown, hp), (foe.dazed, foe.skipped, foe.countdown, gale.State.Pet.hp));
             Assert.AreNotEqual("晕", bubble.text);
         }
         finally { Time.captureDeltaTime = previous; }
+    }
+
+    // 12-13 (QX-U, battle HUD): 用实际好斗对手连续两弹，第一轮准备、第二轮冲撞；倍速只缩短演出。 建议
+    [UnityTest] public IEnumerator 乘风_倒数和交接()
+    {
+        float saved = Time.captureDeltaTime;
+        try
+        {
+            Time.captureDeltaTime = 1f / 30;
+            var st = SaveRules.NewGameState(starter: "fox");
+            st.day = 5;
+            GameSession.UseState(st);
+            yield return Load("HomeIsland");
+            Assert.IsTrue(GameSession.I.StartBattle(new System.Collections.Generic.List<PetInstance> {
+                PetMath.CreateStarter("fox", 4, "qxu-charge") }, null, false));
+            var gale = Object.FindAnyObjectByType<GaleView>();
+            var state = gale.State;
+            var bubble = gale.transform.Find("intent 0").GetComponentInChildren<TMPro.TMP_Text>(true);
+            var strip = gale.transform.Find("shot tally").gameObject;
+            var header = gale.transform.Find("hint").GetComponentInChildren<TMPro.TMP_Text>(true);
+            Assert.AreEqual("冲撞 2", bubble.text);
+            for (int speed = 1; speed <= 2; speed++)
+            {
+                if (speed == 2) Click("2倍速");
+                else Assert.IsTrue(gale.transform.Find("launch gesture").gameObject.activeSelf);
+                var away = state.me.p - state.Foe.body.p;
+                var dir = Enumerable.Range(0, 24).Select(k => away.Rotate(k * Mathf.PI / 12))
+                    .First(d => !Gale.Preview(state, d, 0).hits.Any(h => h.kind == "body"));
+                gale.Aim(dir, 0); yield return null;
+                gale.Fire(dir, 0);
+                yield return TinWait(() => strip.activeInHierarchy, "弹后小结");
+                float start = Time.time;
+                yield return TinWait(() => gale.Phase == "wild", "对方行动");
+                Assert.AreEqual("对方行动", header.text);
+                Assert.AreEqual(speed == 1 ? "冲撞 1" : "冲撞 0", bubble.text);
+                Assert.IsFalse(strip.activeInHierarchy);
+                yield return Frames(2);
+                if (speed == 2) BattleFrame("qxu_foe_turn", gale);
+                yield return TinWait(() => gale.Phase == "aim", "交回操作");
+                float elapsed = Time.time - start;
+                Assert.That(elapsed, Is.InRange(1.05f / speed, 1.2f / speed + 2 * Time.captureDeltaTime));
+                StringAssert.StartsWith("轮到你了", header.text);
+                Assert.AreEqual(speed == 1 ? "冲撞 1" : "冲撞 2", bubble.text);
+            }
+            Assert.IsFalse(gale.transform.Find("launch gesture").gameObject.activeSelf, "两次瞄准后收起后拉提示");
+        }
+        finally { Time.captureDeltaTime = saved; }
     }
 
     // 12-13 (QX, battle 2.0): Exercise all goal transitions through HUD and shots, restoring the pre-test tutorial preference. 建议
@@ -1994,22 +2091,41 @@ public class HomeIslandPlayTests
             lesson.GetComponent<Button>().onClick.Invoke();
             Assert.IsFalse(lesson.gameObject.activeSelf);
             var veil = gale.transform.Find("foe card/calm/fog veil").GetComponent<Image>();
-            string Step(int i) => gale.transform.Find("goals/step " + i).GetComponentInChildren<TMPro.TMP_Text>().text;
-            var mode = gale.transform.Find("me card/button 关罐·冲撞").GetComponentInChildren<TMPro.TMP_Text>();
+            // 12-13 (QX-U, battle HUD): 推荐随壳数变化；选择看实际填色和轨迹，不能只修改文案。 建议
+            string Step(int i) => gale.transform.Find("goals/step " + i).GetComponentInChildren<TMPro.TMP_Text>(true).text;
+            var modes = gale.transform.Find("me card/tin modes");
+            var open = modes.Find("button 开罐").GetComponent<Button>();
+            var shut = modes.Find("button 关罐").GetComponent<Button>();
+            var tag = modes.Find("recommended");
+            Assert.AreEqual("推荐", tag.GetComponentInChildren<TMPro.TMP_Text>().text);
+            Assert.IsTrue(open.transform.Find("tin").GetComponent<Image>().sprite);
+            Assert.IsTrue(shut.transform.Find("tin").GetComponent<Image>().sprite);
             Assert.AreEqual("① 破雾", Step(1)); Assert.IsTrue(veil.enabled);
-            StringAssert.Contains("自动", mode.text); StringAssert.Contains("关罐·冲撞", mode.text);
+            Assert.Greater(tag.position.x, shut.transform.position.x);
+            Assert.AreEqual(UiKit.Yellow, shut.targetGraphic.color);
+            Assert.AreEqual(0f, open.targetGraphic.color.a);
             GaleFrame("ui_goal_1", canvas);
             var dir = new GV(0, -1);
             gale.Aim(dir, 1);
-            Click("关罐·冲撞"); StringAssert.Contains("开罐·蹭蹭", mode.text);
+            // 12-13 (QX-U, battle HUD): 连点同一段不反选，推荐仍留在关罐处。
+            Click("开罐"); Click("开罐");
+            Assert.AreEqual(UiKit.Yellow, open.targetGraphic.color);
+            Assert.AreEqual(0f, shut.targetGraphic.color.a);
+            Assert.Greater(tag.position.x, shut.transform.position.x);
             var expected = Gale.Preview(g, dir, 1, true);
             var arena = Object.FindAnyObjectByType<GaleArena>();
             Assert.Less((arena.F(GameObject.Find("wind landing").transform.position) - expected.end).Len, .002f);
-            Click("关罐·冲撞"); gale.Fire(dir, 1);
+            // 12-13 (QX-U, battle HUD): 两段都要能直接命中。
+            Click("关罐"); Assert.AreEqual(UiKit.Yellow, shut.targetGraphic.color);
+            gale.Fire(dir, 1);
             yield return TinWait(() => gale.Phase == "aim", "破雾后继续安抚");
             Assert.AreEqual("✓ 破雾", Step(1)); Assert.AreEqual("② 安抚", Step(2));
             Assert.IsFalse(veil.enabled);
-            StringAssert.Contains("自动", mode.text); StringAssert.Contains("开罐·蹭蹭", mode.text);
+            // 12-13 (QX-U, battle HUD): 下一弹应接管为开罐，提示消失后恢复三步目标。 建议
+            Assert.AreEqual(UiKit.Yellow, open.targetGraphic.color);
+            Assert.AreEqual(0f, shut.targetGraphic.color.a);
+            Assert.Less(tag.position.x, shut.transform.position.x);
+            yield return TinWait(() => gale.transform.Find("goals").gameObject.activeInHierarchy, "短提示自动收起");
             GaleFrame("ui_goal_2", canvas);
             for (int i = 0; i < 5 && gale.Phase == "aim"; i++)
             {
@@ -2018,7 +2134,12 @@ public class HomeIslandPlayTests
             }
             Assert.AreEqual("circle", gale.Phase);
             Assert.AreEqual("✓ 安抚", Step(2)); Assert.AreEqual("③ 画圈", Step(3));
+            // 12-13 (QX-U, battle HUD): 同时记录交友飘字与画圈提示，检查标题没有钻到提示下面。 建议
+            yield return Frames(3);
             GaleFrame("ui_goal_3", canvas);
+            BattleFrame("qxu_friend", gale);
+            Assert.IsFalse(gale.transform.Find("goals").gameObject.activeSelf);
+            yield return TinWait(() => gale.transform.Find("goals").gameObject.activeSelf, "画圈目标恢复");
         }
         finally
         {
@@ -2039,8 +2160,9 @@ public class HomeIslandPlayTests
         var arena = Object.FindAnyObjectByType<GaleArena>();
         var banner = gale.transform.Find("hint");
         Assert.IsTrue(banner.gameObject.activeSelf && gale.Phase == "intro");
-        float deadline = Time.realtimeSinceStartup + 6;
-        while (gale.Phase == "intro" && Time.realtimeSinceStartup < deadline) yield return null;
+        // 12-13 (QX-U, battle HUD): 入场按游戏时间判断，慢抓帧不再吃掉收字时间。 建议
+        float deadline = Time.time + 6;
+        while (gale.Phase == "intro" && Time.time < deadline) yield return null;
         Assert.AreEqual("aim", gale.Phase);
         Assert.IsFalse(banner.gameObject.activeSelf, "登场文案整条收起");
         var lamp = arena.transform.Find("lighthouse lantern");
@@ -2052,7 +2174,12 @@ public class HomeIslandPlayTests
         Assert.AreEqual(3, wreaths.Length);
         foreach (var fog in gale.State.fog)
             Assert.IsTrue(wreaths.Any(r => (arena.F(r.transform.position) - fog.p).Len < .01f));
+        // 12-13 (QX-U, battle HUD): 首领同版，保留雾罩且不生成捕捉道具。 建议
         GaleFrame("boss_v2", gale.GetComponentInParent<Canvas>().rootCanvas);
+        Assert.IsFalse(gale.transform.Find("button 藤网").gameObject.activeInHierarchy);
+        Assert.IsFalse(gale.transform.Find("button 喂零食").gameObject.activeInHierarchy);
+        Assert.IsTrue(gale.transform.Find("foe card/fog shields").gameObject.activeInHierarchy);
+        BattleFrame("qxu_boss", gale);
     }
 
     // 12-13 (QX, battle 2.0): Drive every battle-2.0 effect hook directly and keep frame strips for review.
@@ -2102,6 +2229,10 @@ public class HomeIslandPlayTests
     // 12-13 (QW, owner feedback): A bold wild charge leaves my pet in the authored dizzy take, then the gait returns.
     [UnityTest] public IEnumerator 乘风_被撞晕()
     {
+        // 12-13 (QX merge, from QX-A): Accept the seated tin takes and rigs that predate them.
+        static bool Wobbling(Animator a) => a.GetCurrentAnimatorStateInfo(0).IsName(PetClips.State(a, "tin_wobble") ?? "dizzy_idle");
+        static bool Resting(Animator a) => a.GetCurrentAnimatorStateInfo(0).IsName("Move") || a.GetCurrentAnimatorStateInfo(0).IsName("tin_lounge");
+
         var st = SaveRules.NewGameState(starter: "fox"); st.day = 5;
         var wild = PetMath.CreateStarter("fox", 4, "dz-fox-1");
         GameSession.UseState(st); yield return Load("HomeIsland");
@@ -2135,16 +2266,16 @@ public class HomeIslandPlayTests
             {
                 yield return null;
                 dazed = arena.GetComponentsInChildren<Animator>().FirstOrDefault(an => an.isActiveAndEnabled &&
-                    an.GetCurrentAnimatorStateInfo(0).IsName("dizzy_idle") && an.GetCurrentAnimatorStateInfo(0).normalizedTime > .12f);
+                    Wobbling(an) && an.GetCurrentAnimatorStateInfo(0).normalizedTime > .12f);
             }
         }
         Assert.IsNotNull(dazed, $"被撞以后晕乎乎（{turns} 回合，结果 {g.b.over}）");
         Shot("gale_dizzy");
         yield return new WaitForSeconds(.35f);
-        if (dazed.GetCurrentAnimatorStateInfo(0).IsName("dizzy_idle")) { second = true; Shot("gale_dizzy_b"); }
+        if (Wobbling(dazed)) { second = true; Shot("gale_dizzy_b"); }
         float back = Time.time + 3;
-        while (Time.time < back && !dazed.GetCurrentAnimatorStateInfo(0).IsName("Move")) yield return null;
-        Assert.IsTrue(dazed.GetCurrentAnimatorStateInfo(0).IsName("Move"), $"晕完回到走路姿态（第二张 {second}）");
+        while (Time.time < back && !Resting(dazed)) yield return null;
+        Assert.IsTrue(Resting(dazed), $"晕完回到走路姿态（第二张 {second}）");
     }
 
     [UnityTest] public IEnumerator 乘风_落点连携拾光与安心回放()
@@ -2189,9 +2320,29 @@ public class HomeIslandPlayTests
         var landing = GameObject.Find("wind landing"); Assert.IsNotNull(landing);
         Assert.Less((arena.F(landing.transform.position) - preview.end).Len, .002f);
         string food = GameData.Item(GameData.Species(wild.species).food).name;
-        StringAssert.Contains(food, gale.transform.Find("button 喂零食/label").GetComponent<TMPro.TMP_Text>().text);
-        StringAssert.IsMatch("安心 \\d+/60|能收服", gale.transform.Find("button 藤网/label").GetComponent<TMPro.TMP_Text>().text);
+        // 12-13 (QX-U, battle HUD): 沿用双人瞄准基准。长按必须显示原来的偏好/门槛并吞掉松手点击，库存不能减少。 建议
+        var tip = gale.transform.Find("item tip").GetComponentInChildren<TMPro.TMP_Text>(true);
+        foreach (string item in new[] { "喂零食", "藤网" })
+        {
+            var key = gale.transform.Find("button " + item).gameObject;
+            var badge = key.transform.Find("stock").GetComponentInChildren<TMPro.TMP_Text>();
+            string count = badge.text;
+            Assert.IsNotEmpty(count);
+            Assert.IsFalse(tip.gameObject.activeInHierarchy);
+            var data = new PointerEventData(EventSystem.current) { eligibleForClick = true, button = PointerEventData.InputButton.Left };
+            ExecuteEvents.Execute(key, data, ExecuteEvents.pointerDownHandler);
+            yield return TinWait(() => tip.gameObject.activeInHierarchy, "长按显示说明");
+            if (item == "喂零食") StringAssert.Contains(food, tip.text);
+            else StringAssert.IsMatch("安心 \\d+/60|能收服", tip.text);
+            ExecuteEvents.Execute(key, data, ExecuteEvents.pointerUpHandler);
+            Assert.IsFalse(data.eligibleForClick);
+            Assert.IsFalse(tip.gameObject.activeInHierarchy);
+            Assert.AreEqual(count, badge.text);
+            Assert.IsFalse(gale.transform.Find("snack panel").gameObject.activeSelf);
+        }
+        yield return null;
         GaleFrame("gale_aim_v2", canvas);
+        BattleFrame("qxu_aim", gale);
 
         int before = g.Foe.calm;
         var fill = arena.transform.Find("calm ring/fill").GetComponent<MeshFilter>().sharedMesh;

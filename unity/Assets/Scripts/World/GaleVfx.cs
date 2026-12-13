@@ -232,11 +232,14 @@ namespace Lingmu.World
             pixel.z = Mathf.Max(cam.nearClipPlane, Mathf.Min(a.z, b.z) - .46f * Mathf.Min(hit.hitter.DisplayHeight, hit.target.DisplayHeight));
             var core = cam.ScreenToWorldPoint(pixel);
             var feel = Feel[(int)hit.tier];
-            Shake(feel.kick, -hit.normal, feel.zoom, .12f + feel.stop, at);
+            // 12-13 (QX, battle 2.0): Keep recoil separate from the longer solid-hit lens envelope. 建议
+            Shake(feel.kick, -hit.normal, hit.data.speed < 3.5f ? feel.zoom : 0, .12f + feel.stop, at);
             // 12-13 (QX, battle 2.0): The contact is independent of skills and relay waves. Never stamp a whole hit movie.
             var tint = hit.hitter.boss || hit.target.boss ? Lilac : PigmentFor(School(hit.hitter));
             if (hit.partner != null) Link(hit.partner, hit.hitter);
-            Contact(at, core, -hit.normal, hit.data.speed, tint, hit.heat);
+            // 12-13 (QX, battle 2.0): Start at the actual bowl lip for a hit in either direction. 建议
+            float lip = hit.hitter.tin != null ? BowlRadius(hit.hitter) : hit.target.tin != null ? BowlRadius(hit.target) : 0;
+            Contact(at, core, -hit.normal, hit.data.speed, tint, hit.heat, lip);
             if (hit.data.kind == "mate") Rise(hit.target, Glyph(hit.target), Brush.Glint);
             else if (!hit.data.blocked)
                 SkillHit(hit.hitter, hit.target, hit.data, core, hit.tier, hit.skill);
@@ -407,13 +410,17 @@ namespace Lingmu.World
                 Shock(feet, .84f, Alpha(Zephyr, .79f), .26f);
                 tail.nextWave = clock + (Detail == 0 ? .22f : .14f);
             }
-            // 12-13 (QX, battle 2.0): Stack thin inclined bands at separate heights to keep the charge count readable. 建议
+            // 12-13 (QX, battle 2.0): Anchor to the fitted bowl, independent of the height of an open lid or a lounging pet. 建议
+            if (tail.lidCue == 0 && tail.banks == 0) return;
+            float radius = BowlRadius(pet);
+            if (tail.lidCue != 0) LidCue(pet, radius);
+            if (tail.bowl) feet = tail.bowl.position;
             for (int i = 0; i < tail.banks; i++)
             {
-                float height = (.16f + .105f * i) * pet.DisplayHeight;
-                float pulse = reduced ? 0 : .024f * Mathf.Sin(clock * 8 + i);
-                Band(feet + Up * height, pet.Footprint * (1.17f + .11f * i) + pulse, .061f,
-                    Color.Lerp(Apricot, Milk, .23f * i), .12f, .45f * i, .085f * (i - 1));
+                float height = radius * (.112f + .091f * i);
+                float pulse = reduced ? 0 : .014f * Mathf.Sin(clock * 8 + i);
+                Band(feet + Up * height, radius * (1.01f + .078f * i + pulse), radius * .088f,
+                    Color.Lerp(Apricot, Milk, .29f * i), .09f, .45f * i, .023f * (i - 1));
             }
         }
 
