@@ -75,14 +75,16 @@ def sheets(pet, name):
     turn.save(CHECK/f'turn_{pet}.png')
     actions = sorted(p.stem[:-2] for p in folder.glob('*-0.png'))
     assert len(actions)>=9
-    page = Image.new('RGB',(1000,66+len(actions)*150),'#F8F3E9')
+    # // 12-13 (QW, owner feedback): Fit all new A2 poses on a single sheet within the review memory limit. 建议
+    step=min(150,(2048-66)//len(actions))
+    page = Image.new('RGB',(1000,66+len(actions)*step),'#F8F3E9')
     g5.label(page,g5.DATA[pet]['evolution']['name'],20,33,24)
     for j in range(5):
         g5.label(page,str(j*25)+'%',320+j*150,34,18,center=True)
     for i,action in enumerate(actions):
-        g5.label(page,action,18,136+150*i,19)
+        g5.label(page,action,18,65+step*i+step//2,19)
         for j in range(5):
-            paste(page,folder/f'{action}-{j}.png',245+j*150,65+i*150,150)
+            paste(page,folder/f'{action}-{j}.png',320-step//2+j*150,65+i*step,step)
     page.save(CHECK/f'takes_{pet}.png')
 
 

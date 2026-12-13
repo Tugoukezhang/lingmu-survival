@@ -20,7 +20,10 @@ ART = g5.ROOT / 'unity/Assets/Art/Characters'
 
 # // 12-13 (QW, owner feedback): Separate designed seams from new contacts. Compare all trim triangles with the body and with other trims at every whole frame. 建议
 def contacts(mesh, key, sc, arm, actions, duration):
-    info = json.loads((OUT/(key+'.json')).read_text())
+    # // 12-13 (QW, owner feedback): Compare the two meshes on the same A2 controller without overwriting the old proof.
+    report = OUT/'r2'/('before' if mode=='before' else 'after')
+    report.mkdir(exist_ok=True,parents=True)
+    info = json.loads(((report if mode=='before' else OUT)/(key+'.json')).read_text())
     start = info['base']
     groups = {g.index: g.name.split(':')[-1] for g in mesh.vertex_groups}
     face = np.array([p.vertices[:] for p in mesh.data.polygons])
@@ -52,7 +55,7 @@ def contacts(mesh, key, sc, arm, actions, duration):
         return collisions(mesh.evaluated_get(bpy.context.evaluated_depsgraph_get()).data)
     known = collisions(mesh.data) | sample()
     labels = list(pairs)
-    with (OUT/(key+'_contacts.csv')).open('w',newline='',encoding='utf-8-sig') as f:
+    with (report/(key+'_contacts.csv')).open('w',newline='',encoding='utf-8-sig') as f:
         writer = csv.writer(f)
         writer.writerow(['动作','帧数','新增交叠组','帧号（从零起）'])
         for act,action in sorted(actions.items()):
@@ -77,7 +80,8 @@ def subject(name, mode):
     key = name + ('_evo' if evolved else '')
     target = OUT / key
     target.mkdir(exist_ok=True, parents=True)
-    folder = ART / key
+    # // 12-13 (QW, owner feedback): Preserve a frozen pre-edit copy so baseline scans work while fitting the new pieces.
+    folder = OUT/'r2/before' if mode=='before' else ART / key
     bpy.ops.import_scene.fbx(filepath=str(folder / (key + '.fbx')), use_image_search=False)
     mesh, = [o for o in bpy.data.objects if o.type == 'MESH']
     arm, = [o for o in bpy.data.objects if o.type == 'ARMATURE']
@@ -89,7 +93,7 @@ def subject(name, mode):
                 for take in source.takes if take.id==b'Take'}
     del source
     # // 12-13 (QW, owner feedback): Drive the grown skin directly with the original clips, including any final QW-A2 takes supplied at recheck.
-    if evolved and mode in ('preview','final','contact'):
+    if evolved:
         before = set(bpy.data.objects)
         own = set(bpy.data.actions)
         bpy.ops.import_scene.fbx(filepath=str(ART/name/(name+'.fbx')), use_image_search=False)
@@ -98,7 +102,9 @@ def subject(name, mode):
             bpy.data.objects.remove(obj, do_unlink=True)
     arm.animation_data_create().action = actions['idle']
     sc.frame_set(round(actions['idle'].frame_range[0]))
-    if mode=='contact':
+    # // 12-13 (QW, owner feedback): Never lose a previously unseen take just because it is absent in the old evolution file.
+    assert set(actions)==set(duration), (key,set(actions)^set(duration))
+    if mode in ('before','contact'):
         contacts(mesh,key,sc,arm,actions,duration)
         return
     tex, = [t for t in (folder / 'Textures').glob('*.png' if evolved else '*.jpg') if 'eyes_closed' not in t.name]

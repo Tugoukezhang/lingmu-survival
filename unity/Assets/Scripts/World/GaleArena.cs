@@ -717,6 +717,12 @@ namespace Lingmu.World
             holder.position = W(at);
             float h = PetHeight * (species is "starbear" or "shark" ? 1.1f : 1f);
             if (boss) h *= Gale.BossR / Gale.PetR;
+            // 12-13 (QW-V round 2): An evolved skin stands a little taller for its crest and plumes. Rules radii are unchanged. 建议
+            float evoScale = !boss && skinKey == "pet_" + species + "_evolved" ? species switch
+            {
+                "fox" => 1.06f, "pup" => 1.05f, "acorn" => 1.04f, "shark" => 1.05f, "starbear" => 1.08f, "shadecat" => 1.03f, _ => 1f
+            } : 1f;
+            h *= evoScale;
             // 12-12 (QS, review round 10): Scale the artwork before fitting the fur and measuring the bounds. Leave gesture and camera heights alone.
             var v = new PetView { holder = holder, species = species, height = h, boss = boss, lastPos = holder.position };
             bool winged = boss && ModelLibrary.HasModel("boss_guardian");
@@ -740,7 +746,12 @@ namespace Lingmu.World
             else if (winged && v.anim) model.gameObject.AddComponent<SpringBones>().BindArena(v);
             // 12-12 (QT, precision round): Measure the fitted rest mesh once before animation, LOD overlays or the first recoil.
             v.modelScale = model.localScale;
-            if (v.skin && v.skin.sharedMesh && !boss) MeasurePet(v);
+            if (v.skin && v.skin.sharedMesh && !boss)
+            {
+                MeasurePet(v);
+                // 12-13 (QW-V round 2): Keep the base avoidance radius under the taller evolved art.
+                v.coat /= evoScale;
+            }
             pets.Add(v);
             if (boss)
             {

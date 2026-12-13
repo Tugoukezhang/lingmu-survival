@@ -9,6 +9,9 @@ import numpy as np
 from scipy.spatial.transform import Rotation
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'blender'))
 from qwa_motion import ART, ROOT, Rig, channels, child, euler
+# // 12-13 (QW, owner feedback): A2 shortens the plant and changes four sprint speeds. Match its bake and the PetClips table.
+from qwa2_motion import SPRINT, sprint_phase
+from qwa2_check import ground, slip
 
 OUT = ROOT/'art/raw/qwv_check'
 
@@ -23,8 +26,9 @@ def intervals(when, ticks):
 
 
 # // 12-13 (QW, owner feedback): Verify object hierarchy, actions, UV prefix, rest matrices, original cluster weights and source integrity independently.
-def verify(base, new):
-    assert base.parent == new.parent and base.frames == new.frames and base.takes == new.takes
+def verify(base, new, original=False):
+    # // 12-13 (QW, owner feedback): Before the refit the embedded takes predate A2. Both passes must evaluate the new external controller.
+    assert base.parent == new.parent and base.fps == new.fps
     for key in base.bind:
         assert np.array_equal(base.bind[key],new.bind[key])
     for key in base.weights:
@@ -39,6 +43,9 @@ def verify(base, new):
         else:
             assert np.array_equal(keep,uv[ix][:len(keep)])
     assert np.allclose(sum(new.weights.values()),1)
+    if original:
+        return
+    assert base.frames == new.frames and base.takes == new.takes
     for name in base.takes.values():
         a,b = (rig.file.channels(name) for rig in (base,new))
         assert a.keys()==b.keys()
@@ -49,7 +56,8 @@ def verify(base, new):
 
 # // 12-13 (QW, owner feedback): Use contact phases from the rig, interpolate rotations along the short quaternion arc and add the matching travel. 建议
 def take(base, rig, name, height, parts):
-    count = rig.frames[name]
+    # // 12-13 (QW, owner feedback): Read new listen, stretch, dizzy and biped care clips from the base rig.
+    count = base.frames[name]
     density = 4 if name=='run' else 1
     ticks = np.arange(count*density*2+1)/(density*2)
     pose = channels(base.file,base.takes[name],ticks)
@@ -65,18 +73,24 @@ def take(base, rig, name, height, parts):
     # // 12-13 (QW, owner feedback): Test both display heights and the planted paw that straddles the loop seam. 建议
     arena = 1.4*1.10*(1.10 if rig.reverse else 1)
     drift, issues, plants = 0,[],0
+    # // 12-13 (QW, owner feedback): Check both authored support and the independent A2 low-paw test on the larger battle skin. 建议
+    speed = ground(base,name)
+    _, observed, _ = slip(rig,name,points,ticks,arena*100,speed)
     for i, (_,idx,pad) in enumerate(base.paws):
         low = points[:,idx,2].min(1)
         xy = points[:,pad,:2].mean(1)
         if name in ('walk','run'):
-            _,_,active = base.gait(name,ticks/count,count,i)
+            phase = ticks/count
+            if name=='run' and base.code in SPRINT and 'dizzy_idle' in base.takes:
+                phase = sprint_phase(base,phase,i)
+            _,_,active = base.gait(name,phase,count,i)
         elif name == 'swim':
             continue
         else:
             active = low <= .012*base.h
             if name in ('faint','defeat_02'):
                 active &= ticks <= count*.23
-        travel = base.sign*base.rate(name)*ticks*rig.h/base.fps
+        travel = base.sign*speed*ticks*rig.h/base.fps
         planted = np.flatnonzero(active)
         phases = np.split(planted,np.where(np.diff(planted)>1)[0]+1)
         if name in ('walk','run') and active[0] and active[-1] and len(phases)>1:
@@ -97,28 +111,33 @@ def take(base, rig, name, height, parts):
         struck = next((part for part,start,end in parts if start<=vid<end),'body')
     return [rig.path.stem, name, count+1, len(ticks), plants, round(float(drift),4) if plants else '',
             round(float(drift*arena/height),4) if plants else '',round(float(floor.min()),5), round(float(tip.min()),4),
-            intervals(floor<0,ticks), ' / '.join(issues), struck]
+            intervals(floor<0,ticks), ' / '.join(issues), struck, '' if observed=='-' else round(float(observed),4)]
 
 
 # // 12-13 (QW, owner feedback): Retain per-take evidence and fingerprints so a later QW-A2 export can be detected and replayed. 建议
 if __name__ == '__main__':
+    # // 12-13 (QW, owner feedback): Keep both generations of evidence and reuse identical frame ranges.
+    original = 'before' in sys.argv
+    codes = [arg for arg in sys.argv[1:] if arg.startswith('P0')]
+    report = OUT/'r2'/('before' if original else 'after')
+    report.mkdir(exist_ok=True, parents=True)
     for path in sorted(ART.glob('P0*/*.fbx')):
-        if path.stem.endswith('_evo') or (len(sys.argv)>1 and path.stem[:3] not in sys.argv): continue
+        if path.stem.endswith('_evo') or (codes and path.stem[:3] not in codes): continue
         key = path.stem+'_evo'
-        target = ART/key/(key+'.fbx')
+        target = (report if original else ART/key)/(key+'.fbx')
         old, new = Rig(path), Rig(target)
-        info = json.loads((OUT/(key+'.json')).read_text())
-        verify(old,new)
+        info = json.loads(((report if original else OUT)/(key+'.json')).read_text())
+        verify(old,new,original)
         height = (.71 if new.reverse else .59)*info['height']
         rows = []
         for a in old.takes:
             row = take(old,new,a,height,info['parts'])
             rows.append(row)
             print(key,a, 'slip / Gale / floor / trim',row[5:9],row[-1],flush=True)
-        with (OUT/(key+'_motion.csv')).open('w',newline='',encoding='utf-8-sig') as f:
+        with (report/(key+'_motion.csv')).open('w',newline='',encoding='utf-8-sig') as f:
             writer = csv.writer(f)
             writer.writerow(['模型','动作','帧数','采样数','支撑段','按总高滑移cm','按战斗高度滑移cm','最低点cm',
-                             '新件最低cm','穿地帧','超限掌号@帧 (cm)','最低部件'])
+                             '新件最低cm','穿地帧','超限掌号@帧 (cm)','最低部件','A2低足战斗cm'])
             writer.writerows(rows)
         print(key,'verified',len(old.parent),sha256(path.read_bytes()).hexdigest(),flush=True)
         del old,new

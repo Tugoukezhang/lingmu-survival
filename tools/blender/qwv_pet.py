@@ -7,7 +7,9 @@ from pathlib import Path
 from math import pi, sin, cos
 import json
 import sys
-import bpy
+# // 12-13 (QW, owner feedback): CPython also evaluates the unexported garment fit against the new A2 poses.
+if __name__ == '__main__':
+    import bpy
 import numpy as np
 sys.path.insert(0, str(Path(__file__).parent))
 from anim_v4_fbx import AnimationFile, label, child, encode_bin, encode_element
@@ -25,6 +27,8 @@ FIT = {
     'shadecat': (1.25, .90, .14, .12, 0, .345, .41),
 }
 CREAM, GOLD, LIGHT, SILVER, FLAME, RED, LEAF, WOOD, FROST, ICE, NAVY, SEA, NIGHT, CHECK, PLUM, ROSE = range(16)
+# // 12-13 (QW, owner feedback): Duplicate only the luminous swatches so thread, cord and pale lining do not glow with the gems. 建议
+LIT_GOLD, LIT_ROSE, LIT_CREAM, LIT_SILVER, FIRE_TIP, ICE_CORE, STARS, PLUME, WINDOW, SNOW_TIP = range(16,26)
 X, Y, Z = np.eye(3)
 S = (-1, 1)
 
@@ -72,6 +76,8 @@ def fit(v, pet):
     if pet == 'starbear':
         # // 12-13 (QW, owner feedback): Tuck the scarf fringe under the checked lining at the back of the blanket. 建议
         v[:,1] += .035*ramp(-y,.13,.176)*ramp(z,.275,.346)*(1-ramp(z,.426,.50))
+        # // 12-13 (QW, owner feedback): Raise only the outside nap of the forearm to seat the plaid on the outward side of the wrist. 建议
+        v[:,2] += .031*ramp(abs(x),.182,.237)*ramp(z,.41,.465)*(1-ramp(z,.495,.558))
     if pet == 'shadecat':
         # // 12-13 (QW, owner feedback): Separate the existing brush from the new crescent by spreading its upper half. 建议
         brush = ramp(-y,.045,.22)*ramp(z,.39,.72)
@@ -174,7 +180,8 @@ class Plush:
             self.cord(vein, [p+normal*(r*width) for p,r in zip(path,[.13,.37,.44,.39,.27])],.006,5,normal)
 
     # // 12-13 (QW, owner feedback): Draped double-sided mantle with a rolled, scalloped edge, open in front of the paws. 建议
-    def cape(self, dye, trim, centre, shoulders, hem, gap, scallop=.021, waves=5):
+    # // 12-13 (QW, owner feedback): Light the captain's lower piping separately from the gold side stitching. 建议
+    def cape(self, dye, trim, centre, shoulders, hem, gap, scallop=.021, waves=5, hem_dye=None):
         c = np.array(centre)
         w, d, drop = hem
         a, b = shoulders
@@ -207,7 +214,7 @@ class Plush:
                 self.tex.extend([((u+U)/2,v)]*3)
         self.parts.append((self.group,first,len(self.verts)))
         self.weights.setdefault(self.bone,[]).extend((i,1.) for i in range(first,len(self.verts)))
-        self.cord(trim,[r[2] for r in paths],.012,6,Z)
+        self.cord(hem_dye if hem_dye is not None else trim,[r[2] for r in paths],.012,6,Z)
         for i in (0,-1):
             self.cord(trim,paths[i][:3],.012,6,Y)
         return paths
@@ -223,7 +230,8 @@ class Plush:
         for j in range(6):
             d = X*cos(j*pi/3+pi/6)+Y*sin(j*pi/3+pi/6)
             self.cord(GOLD,[c+s*(d*w+t*Z) for t,w in [(-.84,.58),(-.47,1),(.47,1),(.84,.58)]],.061*s,5)
-        self.gem(FLAME,c+Y*.894*s,s*.32)
+        # // 12-13 (QW, owner feedback): The window admits the core light, the frame stays opaque. 建议
+        self.gem(WINDOW,c+Y*.894*s,s*.32)
         self.tuft(RED,[c-Z*s*k for k in (1,1.26,1.66,1.71)],np.array([.1,.24,.29,.16])*s,.86,8)
 
     # // 12-13 (QW, owner feedback): Keep the chest rope, lift a forked flame crown above the ears and spread the two side brushes clear of the hind feet. 建议
@@ -251,12 +259,14 @@ class Plush:
                 self.puff(CREAM,[x+s*(.159+j*.04),.291-.052*j,.415+.01*sin(j)],(.055,.057,.05),8)
             self.attach('brush',{'bone_1':.70,'tripo::Root':.30})
             root = [.134,-.351,.452]
-            self.tuft(FLAME,[root,[.154+s*.103,-.399,.492],[.158+s*.188,-.425,.562],
+            # // 12-13 (QW, owner feedback): Reserve a partial slot for just the curled flame tips. 建议
+            self.tuft(FIRE_TIP,[root,[.154+s*.103,-.399,.492],[.158+s*.188,-.425,.562],
                          [.173+s*.242,-.408,.648],[.181+s*.242,-.39,.736],[.173+s*.207,-.36,.786]],
                       [.065,.132,.124,.097,.052,.009],.9,11)
             self.leaf(RED,[.14+s*.07,-.342,.452],[.17+s*.291,-.352,.608],.069,[.046*s,.013,-.028])
         self.attach('chest lantern','bone_22')
-        self.lantern(x,.446,.327,.073)
+        # // 12-13 (QW, owner feedback): Leave the forward paw a channel under the paper lamp during the A2 gallop. 建议
+        self.lantern(x,.448,.326,.069)
         self.attach('tail lantern',{'bone_1':.70,'tripo::Root':.30})
         self.cord(RED,[(.386,-.41,.67),(.487,-.447,.646),(.506,-.449,.555)],.011)
         self.lantern(.506,-.449,.508,.055)
@@ -271,7 +281,8 @@ class Plush:
             self.leaf(FROST,[x+s*.186,.152,.816],[x+s*.289,.061,1.045],.054,[s*.024,.028,0])
             self.leaf(CREAM,[x+s*.211,.113,.78],[x+s*.349,-.022,.933],.048,[s*.025,0,-.025])
             self.attach('horn','tripo::Head_1')
-            self.tuft(ICE,[(x+s*a,y,z) for a,y,z in [(.099,.315,.825),(.105,.33,.87),(.144,.317,.932),(.15,.284,.998),(.13,.262,1.029)]],
+            # // 12-13 (QW, owner feedback): Keep the horn roots dull, unlike the ice spheres. 建议
+            self.tuft(ICE_CORE,[(x+s*a,y,z) for a,y,z in [(.099,.315,.825),(.105,.33,.87),(.144,.317,.932),(.15,.284,.998),(.13,.262,1.029)]],
                       [.039,.047,.035,.018,.007],.86,7)
             self.puff(SILVER,[x+.104*s,.312,.852],(.056,.046,.022),9,True)
             self.attach('mane','tripo::Head_0')
@@ -285,33 +296,40 @@ class Plush:
         self.attach('brooch',{'tripo::Spine_2':.61,'tripo::Head_1':.39})
         # // 12-13 (QW, owner feedback): The snow pin needs a padded back between the flower and the gold setting in side view. 建议
         C = np.array([x,.404,.377])
-        self.tuft(GOLD,[C-Y*h for h in (.088,.055,.018,.004)],[.021,.033,.047,.039],1,8,Z)
+        # // 12-13 (QW, owner feedback): Angle the small back stud down into the tassel instead of the loose section of the scarf. 建议
+        self.tuft(GOLD,[C-Y*h-Z*(h*.51) for h in (.074,.042,.016,.004)],[.016,.024,.036,.035],1,8,Z)
         self.gem(GOLD,C,.075,6)
         for i in range(6):
             a=i*pi/3
             d = X*sin(a)+Z*cos(a)
             self.tuft(ICE,[C+Y*.021+d*t for t in (.006,.047,.071)], [.015,.021,.004],.82,6)
-        self.puff(CREAM,C+.039*Y,(.024,.014,.024),8)
+        # // 12-13 (QW, owner feedback): Light only the pin centre and snow tips, not the white mane. 建议
+        self.puff(LIT_CREAM,C+.039*Y,(.024,.014,.024),8)
         self.attach('frost tail',{'tripo::Tail_0':.42,'bone_29':.21,'tripo::Spine_0':.37})
         for j in range(3):
-            self.leaf(CREAM if j!=1 else FROST,[.298,-.388,.528],[.475+.044*j,-.354,.744-.092*j],.078,[.045,-.015,-.032])
+            self.leaf(SNOW_TIP if j!=1 else FROST,[.298,-.388,.528],[.475+.044*j,-.354,.744-.092*j],.078,[.045,-.015,-.032])
         for x,z in ((.33,.772),(.56,.518)):
-            self.puff(ICE,[x,-.324,z],(.034,.034,.034),8)
+            self.puff(ICE_CORE,[x,-.324,z],(.034,.034,.034),8)
 
     # // 12-13 (QW, owner feedback): Layer leaf fans behind the untouched orange quills and goggles. Keep the crown on the skull. 建议
     def acorn(self):
         def nut(c,w):
             c=np.array(c)
             self.puff(GOLD,c,(w,w*.74,w*1.14),10)
-            self.puff(WOOD,c+Z*w*.69,(w*1.03,w*.81,w*.44),9)
+            # // 12-13 (QW, owner feedback): Gold cap and kernel light belong to the centre nut only. 建议
+            crown=self.group=='crown'
+            self.puff(LIT_GOLD if crown else WOOD,c+Z*w*.69,(w*1.03,w*.81,w*.44),9)
             self.cord(LEAF,[c+Z*w,c+Z*w*1.4+X*w*.18],w*.13)
-            self.puff(LIGHT,c+Y*w*.719,(w*.33,w*.12,w*.39),7)
+            self.puff(LIGHT if crown else CREAM,c+Y*w*.719,(w*.33,w*.12,w*.39),7)
         self.attach('canopy','Chest')
         for i in range(15):
             a = (i-7)*.276
             d = X*sin(a)+Z*cos(a)
             c = [0,-.033 if abs(a)<.55 else .026,.498]
             self.leaf(LEAF,c+d*.321,c+d*.575-Y*.089,.114,d*.028+Y*.035,GOLD if i%2==1 else None,n=7)
+            # // 12-13 (QW, owner feedback): Sew dew beads into the outer leaf tips, leaving the inner quills in shadow. 建议
+            if i in (2,4,6,8,10,12):
+                self.puff(LIGHT,c+d*.553-Y*.048,(.015,.015,.017),6)
         for i in range(10):
             a=(i-4.5)*.518
             d = X*sin(a)+Z*cos(a)
@@ -334,6 +352,8 @@ class Plush:
         self.puff(LEAF,[0,.244,.909],(.121,.103,.083),10)
         nut([0,.342,.96],.061)
         self.attach('collar',{'Chest':.67,'Head':.33})
+        # // 12-13 (QW, owner feedback): Seat the forward string of beads on a central felt loop clear of both upper arms. 建议
+        self.puff(LEAF,[0,.385,.267],(.036,.056,.025),8)
         # // 12-13 (QW, owner feedback): Keep the two outer collar beads inside the arc of the front paws. 建议
         for i in range(1,6):
             self.puff(LEAF,[.05*(i-3),.433-.006*(i-3)**2,.272+abs(3-i)*.018],(.038,.029,.035),7)
@@ -356,7 +376,8 @@ class Plush:
             self.tuft(NAVY,brim,[.032,.034,.034,.034,.025,.007],.97,9)
             self.cord(GOLD,np.array(brim)-Z*.026+Y*.015,.009)
             self.leaf(SEA,[s*.184,.041,.83],[s*.41,.015,.926],.073,[s*.035,.016,-.029])
-            self.cord(GOLD,[[s*.238,.097,.828],[s*.29,.099,.851],[s*.334,.089,.859],[s*.369,.068,.887]],.012)
+            # // 12-13 (QW, owner feedback): Only the two wave emblems, the hem and the tail piping get the sailor's reflected light. 建议
+            self.cord(LIT_GOLD,[[s*.238,.097,.828],[s*.29,.099,.851],[s*.334,.089,.859],[s*.369,.068,.887]],.012)
             # // 12-13 (QW, owner feedback): Keep the shoulder tassels above the high punching arm and the wrist fin outside the elbow. 建议
             self.attach('epaulette',{'UpperChest':.66,('Left_Shoulder' if s>0 else 'Right_Shoulder'):.34})
             c = np.array([s*.254,.081,.481])
@@ -367,7 +388,9 @@ class Plush:
                 self.tuft(GOLD,[p,p+[s*.013,0,-.029],p+[s*.018,0,-.043]],[.012,.018,.009],.9,6)
             # // 12-13 (QW, owner feedback): Keep the foam stripe on the front of the flipper, clear of the hem behind the elbow. 建议
             self.attach('wave cuff','Left_LowerArm' if s>0 else 'Right_LowerArm')
-            self.leaf(SEA,[.32*s,.074,.444],[s*.428,.064,.462],.035,[.012*s,.022,.013],CREAM)
+            # // 12-13 (QW, owner feedback): Move the foam to the outside face of each fin, leaving both elbows open during swimming. 建议
+            # // 12-13 (QW, owner feedback): Arch only the embroidered centre above the fin. Keep both sewn ends beneath the surface. 建议
+            self.leaf(SEA,[.277*s,.069,.467],[s*.388,.032,.465],.029,[.012*s,.043,.036],CREAM)
             self.attach('collar','UpperChest')
             self.leaf(NAVY,[.128*s,.177,.472],[.296*s,.137,.584],.062,[0,.007,.015],GOLD)
             for j in range(4):
@@ -381,13 +404,15 @@ class Plush:
         self.cord(GOLD,[c+Y*.046+[x,0,z] for x,z in [(-.039,-.012),(-.027,-.036),(0,-.043),(.027,-.036),(.039,-.012)]],.007)
         self.cord(GOLD,[c+Y*.046+Z*.035+(X*sin(a)+Z*cos(a))*.012 for a in np.linspace(0,2*pi,9)],.005)
         self.attach('naval cape','UpperChest')
-        self.cape(NAVY,GOLD,(0,-.067,.506),(.208,.19),(.328,.316,.222),1.4)
+        # // 12-13 (QW, owner feedback): Recut the cape behind both outstretched hands. 建议
+        self.cape(NAVY,GOLD,(0,-.067,.506),(.208,.19),(.328,.316,.222),1.94,hem_dye=LIT_GOLD)
         self.leaf(SEA,[0,-.229,.427],[0,-.461,.593],.069,[0,-.025,.079],normal=X)
         self.attach('belt','Chest')
         # // 12-13 (QW, owner feedback): Fit the belt arc to the abdomen below the scarf instead of clipping a flat disc through it. 建议
-        arc = [(-.224,.129),(-.213,.174),(-.187,.207),(-.153,.234),(-.109,.252),(-.063,.269),
-               (0,.278),(.063,.269),(.109,.252),(.153,.234),(.187,.207),(.213,.174),(.224,.129)]
-        self.tuft(WOOD,[(x,y,.291) for x,y in arc],[.028]*len(arc),.61,12,Y)
+        # // 12-13 (QW, owner feedback): Turn the two ends into the belly under the seam before the swinging forearms pass. 建议
+        arc = [(-.151,.198),(-.177,.206),(-.153,.234),(-.109,.252),(-.063,.269),
+               (0,.278),(.063,.269),(.109,.252),(.153,.234),(.177,.206),(.151,.198)]
+        self.tuft(WOOD,[(x,y,.291) for x,y in arc],[.025]*len(arc),.61,12,Y)
         for s in S:
             self.puff(GOLD,[s*.108,.262,.291],(.012,.02,.03),8,True)
         # // 12-13 (QW, owner feedback): Recess the compass into its rim so the low point of the star clears defeat_02. 建议
@@ -398,8 +423,9 @@ class Plush:
         self.attach('fluke','Spine')
         self.tuft(SEA,[[0,-.218,.205],[.055,-.344,.175],[.135,-.401,.185],[.233,-.429,.233],[.324,-.423,.281]],
                   [.049,.087,.098,.084,.064],.75,11)
-        self.leaf(SEA,[.233,-.424,.217],[.489,-.408,.411],.09,[.017,0,.077],CREAM)
-        self.leaf(SEA,[.234,-.425,.25],[.397,-.414,.126],.066,[.042,0,-.016],CREAM)
+        # // 12-13 (QW, owner feedback): Keep the navy fluke surface out of the luminous crest mask. 建议
+        self.leaf(SEA,[.233,-.424,.217],[.489,-.408,.411],.09,[.017,0,.077],LIT_CREAM)
+        self.leaf(SEA,[.234,-.425,.25],[.397,-.414,.126],.066,[.042,0,-.016],LIT_CREAM)
 
     # // 12-13 (QW, owner feedback): Hang a bell outside the round ears. Tilt the embroidered orbit and wrap the arms in plaid cuffs. 建议
     def starbear(self):
@@ -417,38 +443,47 @@ class Plush:
             self.gem(GOLD,[.077*a,.167-abs(a)*.017,.886],.024,5)
         self.attach('star bell','Head')
         self.puff(GOLD,[.374,.024,.851],(.021,.021,.025),7)
-        self.gem(GOLD,[.376,.024,.792],.061,5,.64)
+        # // 12-13 (QW, owner feedback): Light the bell, wire and lining stars independently of the hat embroidery. 建议
+        self.gem(LIT_GOLD,[.376,.024,.792],.061,5,.64)
         self.gem(LIGHT,[.376,.043,.792],.046,5,.65)
         self.attach('orbit','Head')
         def orbit(a):
             return np.array([.263*cos(a),.172*sin(a),1.101+.034*cos(a)+.03*sin(a)])
-        self.cord(GOLD,[orbit(t) for t in np.linspace(0,2*pi,41)],.007,6,Z)
+        self.cord(LIT_GOLD,[orbit(t) for t in np.linspace(0,2*pi,41)],.007,6,Z)
         for j in range(6):
             p=orbit(pi/2+j*pi/3)
             self.gem(LIGHT,p,.036 if not j else .023,5)
         self.attach('blanket','UpperChest')
         # // 12-13 (QW, owner feedback): Leave the upper arm's front swing open. Reduce the bow loops where the paws meet in clap. 建议
-        self.cape(NIGHT,CREAM,(0,-.012,.49),(.15,.156),(.253,.194,.14),1.52)
-        self.cape(CHECK,CREAM,(0,-.009,.528),(.156,.171),(.244,.206,.096),.79)
+        # // 12-13 (QW, owner feedback): Slope the plaid away from the jaw and free both hands at the back of clap and stretch. 建议
+        self.cape(STARS,CREAM,(0,-.018,.49),(.15,.156),(.253,.213,.117),2.29)
+        self.cape(CHECK,CREAM,(0,-.017,.501),(.156,.171),(.244,.219,.076),2.27)
         for s in S:
             self.attach('collar','UpperChest')
-            for j in range(4):
-                self.puff(CREAM,[s*(.065+.027*j),.19-.021*j,.512-.004*j],(.034,.039,.03),7)
+            # // 12-13 (QW, owner feedback): A narrow folded ruffle sits just above the bow, off the inner arc of each clapping paw. 建议
+            for j in range(3):
+                self.puff(CREAM,[s*(.048+.022*j),.209-.009*j,.485-.004*j],(.024,.024,.023),7)
             self.attach('bow','UpperChest')
             self.tuft(NIGHT,[[.022*s,.219,.46],[.069*s,.211,.47],[.109*s,.201,.483],[.12*s,.183,.485]],
                       [.021,.042,.052,.026],.59,10)
             self.leaf(NIGHT,[0,.23,.464],[s*.063,.221,.354],.027,[s*.006,.014,0],GOLD)
             self.attach('cuff','Left_LowerArm' if s>0 else 'Right_LowerArm')
             # // 12-13 (QW, owner feedback): Centre the cuffs on the fitted wrist after the torso lift, away from the upper arm. 建议
-            self.tuft(CHECK,[[s*a,-.011,.5] for a in (.288,.298,.324,.33)],[.064,.072,.072,.064],1,12,Z)
-            self.gem(GOLD,[s*.311,.061,.495],.021,5)
+            # // 12-13 (QW, owner feedback): Narrow the lining along the inside of the wrist without hiding the gold stud. 建议
+            # // 12-13 (QW, owner feedback): Lift the outer piping above the chest on the penultimate sprint sample while keeping the sewn edge seated. 建议
+            self.tuft(CHECK,[[s*a,-.029,.574] for a in (.289,.296,.32,.325)],[.012,.015,.015,.012],1.45,12,Y)
+            self.gem(GOLD,[s*.311,-.009,.578],.013,5)
         self.attach('star clasp','UpperChest')
+        # // 12-13 (QW, owner feedback): Bridge the gap between the shallow pad and the chest with a narrow fabric stud. 建议
+        self.puff(NIGHT,[0,.19,.462],(.015,.022,.018),8)
         # // 12-13 (QW, owner feedback): Sew the star to its bow with a solid, velvet-covered clasp. 建议
-        self.puff(NIGHT,[0,.203,.462],(.055,.061,.056),9)
+        # // 12-13 (QW, owner feedback): Replace the deep button back with a flat pad sewn to the bow above the belly. 建议
+        self.puff(NIGHT,[0,.223,.455],(.049,.022,.041),9)
         self.gem(GOLD,[0,.236,.47],.073,5,.61)
         self.gem(LIGHT,[0,.261,.47],.055,5,.6)
         self.attach('starlight','Chest')
-        for x,z,w in ((-.409,.714,.033),(-.401,.488,.027),(.418,.52,.035)):
+        # // 12-13 (QW, owner feedback): Keep the left hanging star outside the recoil arc of the newly fitted plaid. 建议
+        for x,z,w in ((-.409,.714,.033),(-.442,.488,.027),(.418,.52,.035)):
             self.gem(LIGHT,[x,-.114,z],w,5,.78)
 
     # // 12-13 (QW, owner feedback): Two swept ears and a silver crescent frame the original fringe. End the train above the hocks. 建议
@@ -462,7 +497,8 @@ class Plush:
                           [.063,.074,.059,.034,.006],.57,9)
             self.leaf(ROSE,[s*.155,.375,.717],[s*.241,.287,.947],.029,[s*.034,0,0])
             self.attach('moon','bone_7')
-            self.tuft(SILVER,[[s*x,.413,z] for x,z in [(0,.842),(.072,.864),(.121,.905),(.122,.962),(.09,1.002)]],
+            # // 12-13 (QW, owner feedback): Split the glowing crescent and crystals from the plain silver wings and cords. 建议
+            self.tuft(LIT_SILVER,[[s*x,.413,z] for x,z in [(0,.842),(.072,.864),(.121,.905),(.122,.962),(.09,1.002)]],
                       [.016,.024,.023,.012,.004],.87,9)
             self.leaf(SILVER,[s*.043,.398,.846],[s*.163,.327,.837],.027,[.016*s,0,-.015])
             self.attach('collar','bone_6')
@@ -471,20 +507,22 @@ class Plush:
             c = np.array([s*.234,.368,.263])
             self.cord(SILVER,[c+Z*.113,c+Z*.054],.007)
             self.gem(SILVER,c,.051)
-            self.gem(ROSE,c+Y*.012,.041)
+            self.gem(LIT_ROSE,c+Y*.012,.041)
         self.attach('moon','bone_7')
         self.gem(NIGHT,[0,.424,.925],.077)
         self.gem(SILVER,[0,.443,.925],.065)
-        self.gem(ROSE,[0,.454,.925],.052)
+        self.gem(LIT_ROSE,[0,.454,.925],.052)
         self.gem(LIGHT,[0,.477,.932],.022)
         self.attach('mantle','tripo::Spine_1')
         self.cape(ROSE,SILVER,(0,.161,.463),(.188,.235),(.318,.396,.158),.65)
         self.cape(PLUM,ROSE,(0,.159,.501),(.198,.219),(.349,.403,.155),.59)
         # // 12-13 (QW, owner feedback): Move the clasp under the chin and support the new tails from the same base as the curled brush. 建议
         self.attach('garnet',{'bone_6':.78,'bone_7':.22})
+        # // 12-13 (QW, owner feedback): Plant the back of the setting in the old pendant below the neck fold. 建议
+        self.puff(GOLD,[0,.418,.321],(.016,.036,.015),8)
         self.gem(GOLD,[0,.451,.341],.059)
         self.gem(SILVER,[0,.459,.341],.051)
-        self.gem(ROSE,[0,.467,.341],.041)
+        self.gem(LIT_ROSE,[0,.467,.341],.041)
         # // 12-13 (QW, owner feedback): The distal joint clears the floor when asleep. Blending the root into this crescent sinks its tip.
         self.attach('brush','bone_34')
         for s in S:
@@ -492,7 +530,8 @@ class Plush:
                      (.423,-.373,.74),(.45,-.338,.848),(.398,-.307,.931),(.319,-.307,.953)]],
                      [.067,.13,.139,.134,.097,.056,.009],.85,12)
             self.leaf(ROSE,[.271*s,-.303,.64],[.467*s,-.266,.87],.079,[s*.067,.032,-.021])
-            self.tuft(SILVER,[[s*x,-.293,z] for x,z in [(.442,.868),(.417,.92),(.36,.959),(.31,.959),(.277,.925)]],
+            # // 12-13 (QW, owner feedback): Give the two feather ends an isolated pink swatch. 建议
+            self.tuft(PLUME,[[s*x,-.293,z] for x,z in [(.442,.868),(.417,.92),(.36,.959),(.31,.959),(.277,.925)]],
                       [.033,.055,.039,.026,.005],.8,9)
 
     # // 12-13 (QW, owner feedback): Calibrate silhouette height against the same travel rates as the original controllers. Preserve soles and taper at the shoulder. 建议
@@ -500,21 +539,135 @@ class Plush:
         v = np.array(self.verts)
         scale = min(1.,(1.006-.15)/(v[:,2].max()-.15))
         v += (v-[0,0,.15])*(scale-1)*ramp(v[:,2],.095,.242)[:,None]
+        # // 12-13 (QW, owner feedback): Paint a continuous gradient across a garment and its trim. Never rewrite a body cluster. 建议
+        changed = np.zeros(len(v),bool)
+        skin = {}
+        def blend(a,b,t):
+            changed[start:end] = True
+            for bone,w in ((a,1-t),(b,t)):
+                skin.setdefault(bone,[]).extend((start+i,float(q)) for i,q in enumerate(w) if q>0)
         for group,start,end in self.parts:
             p = v[start:end]
             # // 12-13 (QW, owner feedback): Trim lateral hems for the side collapse and the cat's curled sleep. Keep both sides symmetric. 建议
             if self.pet=='fox' and group=='cloud':
-                p[:,0] = -.08+(p[:,0]+.08)*.889
+                # // 12-13 (QW, owner feedback): Flare the tips clear of the running shoulder. The puff stays on the yoke. 建议
+                hem = 1-ramp(p[:,2],.29,.399)
+                p[:,0] = -.08+(p[:,0]+.08)*(.933+.12*hem)
+                # // 12-13 (QW, owner feedback): Curl the outermost two flame tips inward as the fox rolls onto its shoulder. 建议
+                p[:,0] -= np.sign(p[:,0]+.08)*.012*ramp(abs(p[:,0]+.08),.218,.263)
+                p[:,2] += .04*hem
+                p[:,1] += .019*hem
+                arm = 'tripo::0_Right_Limb_0' if p[:,0].mean()<-.08 else 'tripo::Spine_2'
+                blend('tripo::Spine_1',arm,.32*hem)
+            # // 12-13 (QW, owner feedback): Roll the two brush roots back over the hip during sleep without moving the lantern loop. 建议
+            if self.pet=='fox' and group=='brush':
+                back=1-ramp(p[:,2],.391,.596)
+                p[:,1] -= .07*back
+                p[:,2] += .044*back
+                blend('bone_1','tripo::Root',.30+.29*back)
+            # // 12-13 (QW, owner feedback): Rake only the lower rim forward so the lamp cannot hit the sleeping chin. 建议
+            if self.pet=='fox' and group=='chest lantern':
+                p[:,1] += .039*(1-ramp(p[:,2],.255,.302))*ramp(p[:,2],.178,.239)
             if self.pet=='pup' and group in ('mantle','mane'):
                 p[:,0] = -.023+(p[:,0]+.032)*(.743 if group=='mantle' else .795)
                 if group=='mantle':
-                    p[:,2] += .027
+                    # // 12-13 (QW, owner feedback): Keep the rear scallop in front of the rising tail and close the front against the neck. 建议
+                    p[:,2] += .032+.037*(1-ramp(p[:,2],.357,.442))
+                    p[:,1] = .154+(p[:,1]-.074)*.47
+                    blend('tripo::Spine_2','tripo::Spine_1',.66*(1-ramp(p[:,1],-.113,.082)))
+                else:
+                    p[:,2] += .028
+                    p[:,1] += .028
+                    blend('tripo::Head_0','tripo::Spine_2',.45*(1-ramp(p[:,1],.062,.14)))
+            # // 12-13 (QW, owner feedback): Pin the brooch below the chin, allowing the top settings to follow the bowed head. 建议
+            if self.pet=='pup' and group=='brooch':
+                p[:] = (p-[-.05,.375,.36])*.83+[-.05,.383,.326]
+                blend('tripo::Spine_2','tripo::Head_1',.36+.44*ramp(p[:,2],.272,.385))
             if self.pet=='acorn' and group=='canopy':
                 p[:,0] *= .97
+                # // 12-13 (QW, owner feedback): Set back the inner border behind the turned cheeks. Lift only the low leaves over the back knees. 建议
+                p[:,1] -= .05*ramp(p[:,2],.45,.59)*(1-ramp(p[:,2],.68,.814))
+                # // 12-13 (QW, owner feedback): Roll the bottom of the leaf fan up and back over the full A2 hind-leg arc. 建议
+                bottom=1-ramp(p[:,2],.222,.366)
+                p[:,2] += .08*bottom
+                p[:,1] -= .045*bottom
+            # // 12-13 (QW, owner feedback): The shoulder roots sit on the chest. Curve each tip around the corresponding arm, clear of the goggles. 建议
+            if self.pet=='acorn' and group=='shoulder':
+                side=np.sign(p[:,0].mean())
+                p[:,0] += side*.074
+                p[:,1] += .064
+                p[:,2] = .284+(p[:,2]-.306)*.664
+                # // 12-13 (QW, owner feedback): Return just the stems to the chest. The swept leaf blades must stay clear of the lifting paw. 建议
+                stem=1-ramp(abs(p[:,0]),.219,.274)
+                p[:,0] -= side*.068*stem
+                p[:,1] += (.318-p[:,1])*.86*stem
+                p[:,2] += .005*stem
+                # // 12-13 (QW, owner feedback): Bend only the short leaf stems back into the fabric below the chin. 建议
+                tip=1-ramp(abs(p[:,0]),.165,.202)
+                p[:,0] -= side*.015*tip
+                p[:,1] -= .032*tip
+                p[:,2] += .010*tip
+                # // 12-13 (QW, owner feedback): Narrow the first ring only, including its gold seam, between the turning chin and shoulder. 建议
+                stem_ring=p[:8 if len(p)==48 else 5]
+                stem_ring[:] += .70*(stem_ring.mean(0)-stem_ring)
+                blend('Chest','UpperArm.L' if side<0 else 'UpperArm.R',.39*ramp(abs(p[:,0]),.167,.35))
+            if self.pet=='acorn' and group=='collar':
+                p[:,0] *= .605
+                p[:,1] += .053
+                blend('Chest','Head',.12+.18*ramp(p[:,2],.221,.292))
+            # // 12-13 (QW, owner feedback): Hold the high collar close to the scarf while following the shoulder and forearm at the outside edges. 建议
+            if self.pet=='shark' and group=='collar':
+                p[:,0] *= .9
+                p[:,1] += .04
+                blend('UpperChest','Left_Shoulder' if p[:,0].mean()>0 else 'Right_Shoulder',.32*ramp(abs(p[:,0]),.094,.25))
+            if self.pet=='shark' and group=='wave cuff':
+                side='Left_' if p[:,0].mean()>0 else 'Right_'
+                blend(side+'LowerArm',side+'Hand',.92*ramp(abs(p[:,0]),.295,.352))
+                # // 12-13 (QW, owner feedback): Slide the stitched root along the fin to clear the chest on cast_a_spell frame 22. 建议
+                p[:,0] += .006*np.sign(p[:,0])*(1-ramp(abs(p[:,0]),.241,.287))
             if self.pet=='starbear' and group=='blanket':
-                p[:,1] += .032*ramp(-p[:,1],.05,.195)
+                # // 12-13 (QW, owner feedback): The lower hem follows the back instead of cutting across the rump in a bow. 建议
+                p[:,1] += .029*ramp(-p[:,1],.111,.209)
+                p[:,2] += .024*(1-ramp(p[:,2],.288,.41))
+                blend('UpperChest','Chest',.68*(1-ramp(p[:,2],.297,.442)))
+            if self.pet=='starbear' and group=='bow':
+                p[:,0] *= .73
+                p[:,1] += .017
+                p[:,2] = .4+(p[:,2]-.412)*.8
+                blend('UpperChest','Chest',.36*(1-ramp(p[:,2],.31,.414)))
+            if self.pet=='starbear' and group=='star clasp':
+                p[:,2] -= .018
+                blend('UpperChest','Chest',.19*(1-ramp(p[:,2],.338,.451)))
+            if self.pet=='starbear' and group=='cuff':
+                side='Left_' if p[:,0].mean()>0 else 'Right_'
+                blend(side+'LowerArm',side+'Hand',.48*ramp(abs(p[:,0]),.25,.29))
             if self.pet=='shadecat':
-                p[:,0] *= dict(brush=.72,mantle=.73,collar=.792,pair=.867,ear=.965).get(group,1)
+                # // 12-13 (QW, owner feedback): Fold the train away from the hind legs. Shorten the outside of the two fans where the pet lies on its side. 建议
+                p[:,0] *= dict(brush=.658,mantle=.716,collar=.792,pair=.81,ear=.912).get(group,1)
+                if group=='mantle':
+                    p[:,1] = .146+(p[:,1]-.146)*.844
+                    p[:,2] += .026*(1-ramp(p[:,2],.28,.439))
+                    blend('tripo::Spine_1','tripo::Spine_0',.52*(1-ramp(p[:,1],-.102,.096)))
+                if group=='brush':
+                    base=1-ramp(p[:,2],.399,.578)
+                    p[:,1] -= .036*base
+                    p[:,2] += .052*base
+                if group=='ear':
+                    p[:,2] += .04*(1-ramp(p[:,2],.61,.817))
+                if group=='garnet':
+                    p[:] = (p-[0,.46,.341])*.84+[0,.481,.32]
+                    blend('bone_6','bone_7',.25+.33*ramp(p[:,2],.273,.367))
+                # // 12-13 (QW, owner feedback): Angle each hanging chain slightly toward the chest clasp when curled up. 建议
+                if group=='pair':
+                    p[:,1] += .031*ramp(p[:,2],.251,.345)
+        # // 12-13 (QW, owner feedback): Emit only positive influences with a unit sum on each replacement vertex. 建议
+        for bone in list(self.weights):
+            self.weights[bone] = [(i,w) for i,w in self.weights[bone] if not changed[i]]
+            if not self.weights[bone]:
+                del self.weights[bone]
+        for bone,entries in skin.items():
+            if entries:
+                self.weights.setdefault(bone,[]).extend(entries)
         return v
 
     # // 12-13 (QW, owner feedback): Keep mesh, node and skeleton names stable for QW-A2. Write per-corner normals and the untouched UV prefix. 建议
