@@ -229,6 +229,8 @@ namespace Lingmu.Game
                 things[t.id] = thorn;
             }
             var lily = Resources.Load<Material>("Materials/LilyPad");
+            // 12-13 (QU, review round 10): Keep the actual stone centres for the shoreline pass without another random draw.
+            var shoreStones = new List<Vector2>();
             var rng = new System.Random(isl.seed * 17 + 9);
             for (int y = 1; y < isl.rows - 1; y++)
                 for (int x = 1; x < isl.cols - 1; x++)
@@ -240,6 +242,8 @@ namespace Lingmu.Game
                         // 12-06: on the pond's sloping bank (IslandTerrain.PondBank), not at turf height above it
                         var shore = W(x + ox, y + oy); shore.y = terrain.SurfaceHeightAt(x + ox + .5f, y + oy + .5f);
                         StoneKit.ShoreStones(props, shore, isl.seed * 73 + y * 97 + x);
+                        // 12-13 (QU, review round 10): Use terrain metres, including the existing scatter offset.
+                        shoreStones.Add(new Vector2(shore.x, -shore.z));
                     }
                     else if (lily && wd > .52f && rng.NextDouble() < .24)
                     {
@@ -252,6 +256,8 @@ namespace Lingmu.Game
                         var qr = q.GetComponent<Renderer>(); qr.sharedMaterial = lily; qr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
                     }
                 }
+            // 12-13 (QU, review round 10): Finish the water mesh once the shoreline dressing exists.
+            terrain.BakePondShore(shoreStones);
             PlaceLandingDock(isl);
             // 12-07 night (Antigravity round 4: "the expedition airship sits by the cliff, not moored"): the home berth, beside the
             // outer planks (the dock's centre is .9 tile out, the home ship 1.25 beyond its dock's centre), and the same line 建议

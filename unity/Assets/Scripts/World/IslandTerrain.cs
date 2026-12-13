@@ -211,8 +211,16 @@ namespace Lingmu.World
             topMat.SetColor("_BaseColor", Color.white); topMat.SetTexture("_BaseMap", ground);
             if (splatMap && topMat.HasProperty("_SplatMap")) topMat.SetTexture("_SplatMap", splatMap);
             if (topMat.HasProperty("_Cutoff")) topMat.SetFloat("_Cutoff", .5f);
-            // 12-08 (QO): the home farm's soil is raked into furrows (Shaders/LingmuIslandTop.shader, _FieldFurrows)
-            if (topMat.HasProperty("_FieldFurrows")) topMat.SetFloat("_FieldFurrows", preset == "home" ? 1 : 0);
+            // 12-13 (QU, review round 10): Bake the rows locally. Disable the island-wide rake and its blurred extra sample. 建议
+            if (topMat.HasProperty("_FieldFurrows")) topMat.SetFloat("_FieldFurrows", 0);
+            if (S.field.HasValue && topMat.HasProperty("_TileScales"))
+            {
+                // 12-13 (QU, review round 10): One square metre of crumbs per repeat, independent of the field aspect ratio. 建议
+                var soil = Resources.Load<Texture2D>("Textures/Ground/FarmSoil");
+                if (soil) topMat.SetTexture("_SlotGMap", soil);
+                var ts = topMat.GetVector("_TileScales"); ts.w = 1f; topMat.SetVector("_TileScales", ts);
+                topMat.SetFloat("_SlotGBump", .24f);
+            }
             if (preset == "town" && topMat.HasProperty("_PlazaTex"))
             {
                 var plazaTex = topMat.GetTexture("_PlazaTex");
@@ -1054,8 +1062,11 @@ namespace Lingmu.World
             bool zones = S.home != null || town || expedition != null;
             // 12-12 (QS, review round 10): Reuse the existing meadow and sand channels, without another GPU texture.
             var patches = zones ? PrepareGroundZones(roads, expedition) : null;
-            var drySoil = Ink(0xb58052); var moistSoil = Ink(0x93613f);
+            // 12-13 (QU, review round 10): Neutral loam between the painted crumbs, without extra red in the troughs. 建议
+            var drySoil = Ink(0xb98f6c); var moistSoil = Ink(0x86654e);
+            // 12-13 (QU, review round 10): IslandGround is sRGB. Apply the wet multiplier in linear albedo before encoding it. 建议
             var sand = Ink(0xe5d29c);
+            var wetSand = (sand.linear * .72f).gamma;
             for (int j = 0; j < gh; ++j)
             {
                 float y = (gh - j - .5f) / PixPerTile;
@@ -1161,13 +1172,18 @@ namespace Lingmu.World
                         if (fd < .28f)
                         {
                             float mix = 1 - Fade(-.06f, .28f, fd + (fine - .5f) * .038f);
-                            float ridge = .5f + .5f * Mathf.Cos(Tau * (y + .037f * (stroke - .5f)));
-                            var soil = Color.Lerp(moistSoil, drySoil, .15f + .70f * ridge) * (.94f + .12f * fine);
+                            // 12-13 (QU, review round 10): Half-metre rows drift and break up in both axes. Fade contact inwards from the timber. 建议
+                            float row = y * 2f + .36f * (stroke - .5f) + .12f * (fine - .5f);
+                            float ridge = .5f - .5f * Mathf.Cos(Tau * row);
+                            float contact = Fade(0, .065f, -fd) * (1 - Fade(.08f, .26f, -fd + (fine - .5f) * .05f));
+                            float relief = Mathf.Lerp(.5f, ridge, Fade(.18f, .62f, mid + .3f * (fine - .5f)));
+                            var soil = Color.Lerp(moistSoil, drySoil, .16f + .64f * relief + .20f * fine) * (1 - .22f * contact);
                             c = Color.Lerp(c, soil, mix);
                             float soilW = 1 - Fade(-.06f, .24f, fd + (fine - .5f) * .038f);
                             gSlot = Mathf.Max(gSlot, soilW);
                             rPath *= 1 - soilW * .9f;
-                            meadowW *= 1 - soilW;
+                            // 12-13 (QU, review round 10): IslandTop blends the base wash into slot G via min(G,A) in .50–.90. Vary its share inside only. 建议
+                            meadowW = Mathf.Lerp(meadowW * (1 - soilW), .67f + .14f * (stroke - .5f) + .05f * contact, Fade(0, .08f, -fd));
                             g *= Fade(.11f, .28f, fd);
                         }
                     }
@@ -1187,13 +1203,13 @@ namespace Lingmu.World
 x * .21f + 31.7f, y * .21f + 8.3f));
                             float sandF = Fade(.015f, .22f, wd) * (1 - turfBank);
                             float waterF = Fade(.30f, .40f, wd);
-                            c = Color.Lerp(c, sand * (.96f + .07f * fine), sandF);
-                            // 12-12 (QS, review round 10): Show damp sand above water via IslandTop's B=.50–.82 base blend. Keep grassy bays in the meadow layer. 建议
-                            float damp = patches != null ? DampBank(x, y, wd) : 0;
-                            float soil = Mathf.Max(Fade(.20f, .29f, wd), damp * .82f);
-                            c = Color.Lerp(c, Color.Lerp(Ink(0xb59c6c), Ink(0x6f7745), turfBank) * (.94f + .1f * fine), soil);
+                            // 12-13 (QU, review round 10): The 30 cm probe follows the bank normal. Let wet sand continue under the shallows without painting over moss. 建议
+                            float damp = DampBank(x, y, wd);
                             float reveal = damp * (1 - Fade(.20f, .74f, turfBank));
-                            wetInk = Mathf.Lerp(.5f * sandF, .82f, Mathf.Max(reveal, patches != null ? waterF : 0));
+                            var beach = Color.Lerp(sand, wetSand, damp) * (.96f + .07f * fine);
+                            c = Color.Lerp(c, beach, Mathf.Max(sandF, reveal));
+                            c = Color.Lerp(c, Ink(0x6f7745) * (.94f + .1f * fine), damp * turfBank);
+                            wetInk = Mathf.Lerp(.5f * sandF, .82f, Mathf.Max(reveal, waterF));
                             meadowW = Mathf.Max(meadowW, damp * turfBank);
                             c = Color.Lerp(c, Color.Lerp(Ink(0x7c7a52), Ink(0x34402f), Fade(.42f, .95f, wd)) * (.92f + .14f * mid), Fade(.30f, .46f, wd));
                             bSandWater = sandF * .5f + waterF * .5f;
@@ -1339,6 +1355,74 @@ x * .21f + 31.7f, y * .21f + 8.3f));
             }
             var m = NewMesh("PondWater"); m.SetVertices(v); m.SetColors(col); m.SetTriangles(tri, 0);
             m.RecalculateNormals(); m.RecalculateBounds(); return m;
+        }
+
+        // 12-13 (QU, review round 10): Intersect the ground triangles with the pond plane. Weather owns vertex RGB, so keep signed metres and breakers in UV2. 建议
+        internal void BakePondShore(List<Vector2> stones)
+        {
+            if (!water) return;
+            var vertices = water.vertices; var indices = water.triangles;
+            var points = new Vector2[vertices.Length]; var depth = new float[vertices.Length];
+            for (int i = 0; i < vertices.Length; ++i)
+            {
+                var v = vertices[i]; points[i] = new Vector2(v.x, -v.z);
+                depth[i] = PondY - SurfaceHeightAt(v.x, -v.z);
+            }
+            Vector2 Crossing(int a, int b) => Vector2.Lerp(points[a], points[b], depth[a] / (depth[a] - depth[b]));
+            var bank = new List<(Segment edge, float rank)>();
+            float length = 0;
+            for (int i = 0; i < indices.Length; i += 3)
+            {
+                int a = indices[i], b = indices[i + 1], c = indices[i + 2];
+                bool wa = depth[a] > 0, wb = depth[b] > 0, wc = depth[c] > 0;
+                if (wa == wb && wb == wc) continue;
+                if (wa == wb) (a, c) = (c, a);
+                else if (wa == wc) (a, b) = (b, a);
+                var start = Crossing(a, b); var delta = Crossing(a, c) - start;
+                float span = delta.magnitude;
+                if (span < .0001f) continue;
+                // 12-13 (QU, review round 10): Favour stone feet and inlets where both tangent probes land high. Break ties in short wave groups. 建议
+                var p = start + delta * .5f; var side = delta * (.62f / span);
+                float near = 1;
+                foreach (var stone in stones) near = Mathf.Min(near, (p - stone).sqrMagnitude);
+                float inlet = .56f - WaterDepthAt(p.x + side.x, p.y + side.y) - WaterDepthAt(p.x - side.x, p.y - side.y);
+                float wave = Mathf.Sin(p.x * 3.1f + 1.7f * Mathf.Sin(p.y * 2.3f)) + Mathf.Sin(p.y * 3.9f - p.x * 1.8f);
+                float rank = .60f * (1 - Fade(.04f, .64f, near)) + inlet + .16f * wave;
+                bank.Add((new Segment { a = start, d = delta, invLen2 = 1 / delta.sqrMagnitude }, rank));
+                length += span;
+            }
+            if (bank.Count == 0) return;
+            // 12-13 (QU, review round 10): Budget by actual arc length, not vertex count. Only the nearest edge matters within the shallow strip. 建议
+            bank.Sort((a, b) => b.rank.CompareTo(a.rank));
+            float left = length * .30f;
+            int breaks = 0;
+            while (breaks < bank.Count && left > 0) left -= bank[breaks++].edge.d.magnitude;
+            // 12-13 (QU, review round 10): Reuse terrain bins. A cell diagonal beyond the shelf covers all vertices interpolating into it. 建议
+            const float width = .12f * Lingmu.Game.GameSession.HeroHeight;
+            float reach = width + Step * Mathf.Sqrt(2f);
+            var pad = Vector2.one * reach;
+            var bins = new List<int>[S.cols * S.rows];
+            for (int j = 0; j < bank.Count; ++j)
+            {
+                var e = bank[j].edge; var end = e.a + e.d;
+                Bin(bins, j, Vector2.Min(e.a, end) - pad, Vector2.Max(e.a, end) + pad);
+            }
+            var shore = new Vector2[points.Length];
+            for (int i = 0; i < points.Length; ++i)
+            {
+                var p = points[i];
+                var nearby = bins[Mathf.Min((int)p.y, S.rows - 1) * S.cols + Mathf.Min((int)p.x, S.cols - 1)];
+                float best = reach * reach; int nearest = -1;
+                if (nearby != null)
+                    foreach (int j in nearby)
+                    {
+                        float sq = bank[j].edge.TowardsAxis(p).sqrMagnitude;
+                        if (sq < best) { best = sq; nearest = j; }
+                    }
+                shore[i] = new Vector2(Mathf.Sign(depth[i]) * Mathf.Sqrt(best), nearest >= 0 && nearest < breaks ? 1 : 0);
+            }
+            water.uv2 = shore;
+            waterMat.SetFloat("_InvShallowWidth", 1f / width);
         }
 
         // Both camp corners share one little opaque mesh. The palette is eight texels, sampled at face centres.

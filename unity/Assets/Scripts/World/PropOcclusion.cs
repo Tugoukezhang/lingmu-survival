@@ -320,6 +320,7 @@ namespace Lingmu.World
                 swept.Expand(2 * Radius);
 
                 // 12-13 (QU, review round 10): Catch the lab at the shoulder and the seed-stand beam at the boots before they cover a face.
+                Vector3 chest = feet + Vector3.up * (.55f * H);
                 Vector3 back = originalEye - feet;
                 float rise = back.y; back.y = 0;
                 float reach = back.magnitude;
@@ -339,6 +340,13 @@ namespace Lingmu.World
                         hit = (crowded && part.section != null) || b.SqrDistance(eye) < Lens * Lens ||
                             (part.tree ? BlocksBlob(b) || part.trunk && part.trunk.enabled && BlocksBlob(part.trunk.bounds) : Blocks(b) ||
                             part.trunk && part.trunk.enabled && Blocks(part.trunk.bounds));
+                        // 12-13 (QU merge review): The hero inside a merged frame (the north chime gate's two posts) is passing through it.
+                        // Its box held the sightline, so the posts vanished under a floating beam. Frames the hero stands in stay. 建议
+                        if (hit && part.section == null && !part.tree)
+                        {
+                            var frame = b; frame.Expand(2 * Radius);
+                            if (frame.Contains(chest)) hit = false;
+                        }
                     }
                     part.hold.Sample(hit, now, instant);
                 }

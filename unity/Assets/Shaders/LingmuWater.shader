@@ -17,6 +17,8 @@ Shader "Lingmu/Water"
         _Rings ("Ring ripples", Range(0, 1)) = 1
         // 12-12 (QS, review round 10): Pond-only contact in world XZ, normalised age and starting radius. 建议
         [HideInInspector] _Contact ("Water contact", Vector) = (0, 0, 0, 0)
+        // 12-13 (QU, review round 10): Only terrain ponds have a measured shoreline. Keep the fountain on its bowl ramp. 建议
+        [HideInInspector] _InvShallowWidth ("Inverse shallow width", Float) = 0
         _Gloss ("Sun glint sharpness", Float) = 220
         _Glint ("Sun glint strength", Float) = 2.2
     }
@@ -55,11 +57,13 @@ Shader "Lingmu/Water"
             CBUFFER_START(UnityPerMaterial)
                 float4 _NormalMap_ST, _Contact;
                 half4 _Shallow, _Deep, _Sky, _Foam, _Bank;
-                float _RippleScale, _RippleSpeed;
+                // 12-13 (QU, review round 10): Fit the shoreline in the existing material constant buffer.
+                float _RippleScale, _RippleSpeed, _InvShallowWidth;
                 half _RippleStrength, _Rings, _Gloss, _Glint;
             CBUFFER_END
 
-            struct Attributes { float4 positionOS : POSITION; half4 color : COLOR; };
+            // 12-13 (QU, review round 10): UV2 carries signed bank distance and the fixed breaker mask independently of lily and rain contacts. 建议
+            struct Attributes { float4 positionOS : POSITION; half4 color : COLOR; float2 shore : TEXCOORD1; };
             struct Varyings
             {
                 float4 positionCS : SV_POSITION;
@@ -67,6 +71,8 @@ Shader "Lingmu/Water"
                 // 12-12 (QS, review round 10): Carry bank coverage, pond span and pad distance without a new sampler.
                 half3 water : TEXCOORD1;
                 half fog : TEXCOORD2;
+                // 12-13 (QU, review round 10): Interpolate across the waterline before clamping. 建议
+                half2 shore : TEXCOORD3;
             };
 
             Varyings vert(Attributes v)
@@ -79,6 +85,8 @@ Shader "Lingmu/Water"
                 o.positionCS = TransformWorldToHClip(o.positionWS);
                 // 12-12 (QT, precision round): Expedition already stores shore span in green. For a plain pond derive it from red, reserving zero for bowls. 建议
                 o.water = v.color.rgb;
+                // 12-13 (QU, review round 10): Convert metres to shallow widths once per vertex.
+                o.shore = half2(v.shore.x * _InvShallowWidth, v.shore.y);
                 if (v.color.a > 0 && v.color.g == 0)
                     o.water.g = max(1.0h / 255.0h, (v.color.r - .28h) / .72h);
                 o.fog = ComputeFogFactor(o.positionCS.z);
@@ -144,6 +152,8 @@ Shader "Lingmu/Water"
                 half bank = 1.0h - smoothstep(0.30h, 0.47h, d + ripple.y * 0.045h);
                 col = lerp(col, _Bank.rgb * light, bank * 0.22h);
                 // 12-12 (QT, precision round): Fade the sand before reaching deep teal. The bowl has its own red depth ramp. 建议
+                // 12-13 (QU, review round 10): Separate the short see-through shelf from the broad pond colour gradient. 建议
+                half submerged = smoothstep(0.0h, 1.0h, i.shore.x);
                 half bed = 1.0h - depth;
                 if (pond > 0.0h)
                 {
@@ -151,6 +161,13 @@ Shader "Lingmu/Water"
                     bed = 1.0h - smoothstep(0.06h, 0.55h, i.water.g);
                     half3 centre = lerp(deep, shallow, 0.24h) + half3(0.032h, 0.056h, 0.025h);
                     half3 shelf = shallow + half3(0.156h, 0.13h, 0.106h);
+                    // 12-13 (QU, review round 10): Drop the bright solid collar and lower the centre value without shifting its hue. 建议
+                    if (_InvShallowWidth > 0.0)
+                    {
+                        bed = 1.0h - submerged;
+                        shelf = shallow;
+                        centre *= 0.90h;
+                    }
                     half3 fill = lerp(light, half3(0.96h, 0.99h, 1.0h), 0.62h * daylight);
                     col = lerp(shelf, centre, inland) * fill;
                 }
@@ -163,9 +180,13 @@ Shader "Lingmu/Water"
                 half web = SAMPLE_TEXTURE2D(_LingmuCaustics, sampler_LingmuCaustics, webUV).r;
                 half rays = bed * sun.shadowAttenuation * saturate(sun.color.g) * (1.0h - saturate(_LingmuLamplight + _LingmuWetness));
                 col = lerp(col, half3(1.0h, 0.96h, 0.76h), sqrt(saturate(web)) * rays * 0.48h);
-                half grazing = 1.0h - saturate(dot(n, V));
-                half3 sky = lerp(_Sky.rgb, ambient, 0.45h) * (sun.color * 0.32h + ambient * 0.66h);
-                col = lerp(col, sky, 0.055h + 0.185h * grazing * grazing);
+                // 12-13 (QU, review round 10): Leave the fitted pond matte even at low viewing angles. Keep the fountain unchanged. 建议
+                if (_InvShallowWidth <= 0.0)
+                {
+                    half grazing = 1.0h - saturate(dot(n, V));
+                    half3 sky = lerp(_Sky.rgb, ambient, 0.45h) * (sun.color * 0.32h + ambient * 0.66h);
+                    col = lerp(col, sky, 0.055h + 0.185h * grazing * grazing);
+                }
 
                 // 12-12 (QS, review round 10): Sunward crests carry short warm highlights. Crossfade instead of
                 // adding HDR specular and re-rolling screen-sized sparkles several times a second. 建议
@@ -185,25 +206,32 @@ Shader "Lingmu/Water"
                 // 12-12 (QS, review round 10): Retain both scrolling layers but quiet the sun flecks on the pond. 建议
                 col = lerp(col, foamTint, (brush + glint) * (1.0h - 0.35h * pond) * smoothstep(0.32h, 0.55h, d));
 
-                // 12-12 (QS, review round 10): The bank crosses at depth .28. Leave a little room on the water
-                // side for a broken soft-edged band and a fainter travelling lip, even when foreshortened. 建议
+                // 12-13 (QU, review round 10): Move the wash across the shore. Keep the foam anchored to the selected rocks and bays. 建议
                 float phase = p.x * 1.12 + p.y * 0.73;
-                half gaps = smoothstep(-0.48h, 0.52h, sin(phase + 1.7 * sin(p.y * 1.4)) + ripple.x * 0.8h);
-                // 12-12 (QT, precision round): One slow breath moves the crest and widens the wash. The dry side stays on IslandTerrain's damp sand. 建议
                 half breath = sin(phase + t * 2.1);
                 half lap = breath * 0.014h;
-                half edge = d - 0.32h - lap + ripple.x * 0.039h;
-                half aa = clamp(fwidth(d) * 0.55h, 0.004h, 0.035h);
-                half shore = 1.0h - smoothstep(0.006h, 0.027h + aa, abs(edge));
-                half lip = 1.0h - smoothstep(0.0h, 0.022h + aa, abs(edge - 0.065h - lap + ripple.y * 0.07h));
-                half foam = shore * lerp(0.06h, 0.60h, gaps) + lip * gaps * saturate(0.13h + b.x * 0.65h);
-                // 12-12 (QS, review round 10): Keep a soft cream core on the water side even in the gaps.
-                // The leaf texture reaches half a pad width. Put a breathing ring just beyond it. 建议
+                half foam;
+                if (_InvShallowWidth > 0.0)
+                {
+                    half breaks = smoothstep(0.32h, 0.68h, i.shore.y + ripple.y * 0.32h);
+                    half edge = i.shore.x - 0.34h - breath * 0.09h + ripple.x * 0.42h;
+                    half aa = clamp(fwidth(i.shore.x) * 0.5h, 0.02h, 0.22h);
+                    half wash = 1.0h - smoothstep(0.035h, 0.24h + aa, abs(edge));
+                    half fleck = 1.0h - smoothstep(0.0h, 0.13h + aa, abs(edge - 0.37h + ripple.y * 0.38h));
+                    foam = breaks * (wash * 0.58h + fleck * saturate(0.10h + b.x * 0.45h));
+                }
+                else
+                {
+                    // 12-13 (QU, review round 10): Preserve the separate stone bowl's original rim and travelling lip. 建议
+                    half gaps = smoothstep(-0.48h, 0.52h, sin(phase + 1.7 * sin(p.y * 1.4)) + ripple.x * 0.8h);
+                    half edge = d - 0.32h - lap + ripple.x * 0.039h;
+                    half aa = clamp(fwidth(d) * 0.55h, 0.004h, 0.035h);
+                    half shore = 1.0h - smoothstep(0.006h, 0.027h + aa, abs(edge));
+                    half lip = 1.0h - smoothstep(0.0h, 0.022h + aa, abs(edge - 0.065h - lap + ripple.y * 0.07h));
+                    foam = shore * lerp(0.06h, 0.60h, gaps) + lip * gaps * saturate(0.13h + b.x * 0.65h);
+                }
                 if (pond > 0.0h)
                 {
-                    // 12-12 (QT, precision round): The soft edge expands inland on the water, leaving a thin broken ivory line at low tide. 建议
-                    half rim = 1.0h - smoothstep(0.012h, 0.046h + breath * 0.012h + aa, abs(edge - 0.012h));
-                    foam = rim * lerp(0.28h, 0.74h, gaps) + lip * gaps * (0.14h + 0.07h * breath);
                     // 12-12 (QS, review round 10): Remove the interpolation error of squared distance on
                     // IslandTerrain's quarter-metre grid so the small rings stay round between vertices. 建议
                     half2 cell = frac(p * 4.0);
@@ -230,7 +258,9 @@ Shader "Lingmu/Water"
                 col = lerp(col, foamTint, foam);
                 // 12-12 (QT, precision round): Let a little of the real bank through without the old silt or sculpted blue bowl overpowering the painted bed. 建议
                 half alpha = lerp(0.50h + 0.18h * pond, 0.94h, smoothstep(0.28h, 0.73h, d));
-                alpha = max(alpha, 0.82h * bed) + foam * 0.45h;
+                // 12-13 (QU, review round 10): Reveal the real wet sand through gaps. Keep foam opaque enough to read at phone size. 建议
+                alpha = _InvShallowWidth > 0.0 ? lerp(0.24h, alpha, submerged) : max(alpha, 0.82h * bed);
+                alpha += foam * 0.45h;
                 col = MixFog(col, i.fog);
                 return half4(col, saturate(alpha));
             }

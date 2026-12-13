@@ -49,13 +49,13 @@ Shader "Lingmu/Leaves"
         struct Attributes
         {
             float4 positionOS : POSITION;   // the card's centre
-            // 12-12 (QS, review round 10): Broadleaf local offset or the tier and bush normal.
+            // 12-13 (QU, review round 10): Baked lobe normal, with the broadleaf offset length retained for the other camera material.
             float3 normalOS : NORMAL;
             float2 uv : TEXCOORD0;          // atlas uv
             float2 corner : TEXCOORD1;      // the corner's offset from the centre, in metres (x right, y up)
             // 12-12 (QS, review round 10): All passes need the same signed crown radius for the card scale and wind.
             float4 crownOS : TEXCOORD2;
-            // 12-12 (QT, precision round): Bush openness, pigment, solid core and outer-leaf wind weight.
+            // 12-13 (QU, review round 10): Offset/openness, baked tree AO or bush pigment, solid core, wind.
             half4 color : COLOR;
             UNITY_VERTEX_INPUT_INSTANCE_ID
         };
@@ -149,6 +149,8 @@ Shader "Lingmu/Leaves"
 
             // 12-12 (QT, precision round): Use the current outdoor keys even before LateUpdate reapplies the old dark palette. 建议
             float _LingmuLamplight, _LingmuWetness;
+            // 12-13 (QU, review round 10): QU-L publishes the night canopy reduction in Z, neutral when unset.
+            half4 _LingmuLightShape;
             float2 CrownTime()
             {
                 float rain = 0.34 * _LingmuWetness;
@@ -169,11 +171,8 @@ Shader "Lingmu/Leaves"
                 o.crownWS.xyz = TransformObjectToWorld(v.crownOS.xyz) + (centre - rest);
                 o.crownWS.w = sign(v.crownOS.w) * rsqrt(max(dot(upRadius, upRadius), FLT_EPS));
                 o.positionWS = ws; o.positionCS = TransformWorldToHClip(ws);
-                // 12-12 (QS, review round 10): Broadleaf NORMAL stores the lobe offset, so the whole card curves with its neighbours.
-                if (_Bush < 0.5h && v.crownOS.w > 0)
-                    o.normalWS = (TransformObjectToWorldDir(v.normalOS, false) + (ws - centre)) * o.crownWS.w;
-                else
-                    o.normalWS = TransformObjectToWorldNormal(v.normalOS);
+                // 12-13 (QU, review round 10): The corners already have their own normals. Billboard rotation must not turn the lobe's light.
+                o.normalWS = TransformObjectToWorldNormal(v.normalOS);
                 o.uv = TRANSFORM_TEX(v.uv, _BaseMap); o.color = v.color;
                 o.fogTint.x = ComputeFogFactor(o.positionCS.z);
                 // 12-12 (QT, precision round): Reuse the two tint lanes for tree lighting. Bushes keep their instance hash. 建议
@@ -189,40 +188,27 @@ Shader "Lingmu/Leaves"
                 return o;
             }
 
-            // 12-12 (QS, review round 10): Ease card depths toward a convex envelope. Preserve real parallax at the shoulders. 建议
-            float3 RoundedVolume(float3 offset, float3 view)
-            {
-                float depth = dot(offset, view);
-                float3 plane = offset - view * depth;
-                float front = saturate(0.84 - 0.72 * dot(plane, plane));
-                return offset + view * ((front - depth) * 0.72);
-            }
-
-            // 12-12 (QT, precision round): Let the light move the bands instead of adding sun and sky on top of painted light. 建议
+            // 12-13 (QU, review round 10): Use the same three paint values at every distance. Local normals replace both camera-facing volume fits. 建议
             half3 TreeLight(Varyings i, Light sun, float3 radial, half3 paint)
             {
                 bool pine = i.crownWS.w < 0;
-                float3 view = UNITY_MATRIX_V[2].xyz;
-                float3 body = RoundedVolume(radial, view);
-                body.y *= 1.25;
-                float3 lobe = pine ? i.normalWS : RoundedVolume(i.normalWS * 3.35, view);
-                half3 n = SafeNormalize(body + lobe * (pine ? 0.32 : 0.56));
+                half3 view = UNITY_MATRIX_V[2].xyz;
+                half3 n = SafeNormalize(i.normalWS);
                 half facing = dot(n, sun.direction);
-                half ao = smoothstep(0.15h, 0.88h, half(length(radial)));
-                // 12-12 (QT, precision round): Remove the facing bias of the opened cards so the midtone survives a camera orbit. 建议
-                half key = 0.25h * (facing - 0.60h * dot(view, sun.direction)) + 0.60h * half(radial.y);
-                key += 0.21h * clamp(half(lobe.y), -1.0h, 1.0h) - 0.14h * half(view.y);
-                key -= 0.10h * (1.0h - ao) + 0.06h * (1.0h - sun.shadowAttenuation);
-                // 12-12 (QT, precision round): Centre the two soft transitions on the projected shade and cap percentiles. 建议
-                half bodyBand = smoothstep(-0.40h, -0.06h, key);
-                half capBand = smoothstep(0.055h, 0.395h, key);
+                half ao = i.color.g;
+                // 12-13 (QU, review round 10): Keep the cool skirt under each dome. Let tier height separate distant pine skirts through the mips. 建议
+                half key = (pine ? 0.62h : 0.36h) * half(radial.y) + 0.20h * n.y + 0.14h * facing;
+                key -= 0.16h * (1.0h - ao) + 0.06h * (1.0h - sun.shadowAttenuation);
+                half bodyBand = smoothstep(-0.40h, -0.035h, key);
+                half capBand = smoothstep(0.08h, 0.46h, key);
 
                 // 12-12 (QT, precision round): Linear pigments compensate the island's Neutral, split tone and yellow-green curve. 建议
                 half dusk = i.fogTint.y, night = i.fogTint.z;
                 half day = 1.0h - dusk - night;
-                half3 shade = day * half3(0.064h, 0.163h, 0.119h) + dusk * half3(0.060h, 0.121h, 0.116h) + night * half3(0.041h, 0.084h, 0.128h);
-                half3 mid = day * half3(0.134h, 0.381h, 0.096h) + dusk * half3(0.141h, 0.224h, 0.103h) + night * half3(0.069h, 0.145h, 0.178h);
-                half3 top = day * half3(0.378h, 0.660h, 0.104h) + dusk * half3(0.324h, 0.346h, 0.073h) + night * half3(0.115h, 0.237h, 0.359h);
+                // 12-13 (QU, review round 10): Cool the lower daylight paint and temper the green midtone as the stronger lobe contrast exposes more of it. 建议
+                half3 shade = day * half3(0.071h, 0.163h, 0.135h) + dusk * half3(0.060h, 0.121h, 0.116h) + night * half3(0.041h, 0.084h, 0.128h);
+                half3 mid = day * half3(0.146h, 0.377h, 0.112h) + dusk * half3(0.141h, 0.224h, 0.103h) + night * half3(0.069h, 0.145h, 0.178h);
+                half3 top = day * half3(0.378h, 0.660h, 0.117h) + dusk * half3(0.324h, 0.346h, 0.073h) + night * half3(0.115h, 0.237h, 0.359h);
                 half3 col = lerp(lerp(shade, mid, bodyBand), top, capBand);
                 if (pine) col *= lerp(half3(0.76h, 0.85h, 0.92h), half3(1, 1, 1), night);
 
@@ -232,9 +218,14 @@ Shader "Lingmu/Leaves"
                 col = lerp(col, half3(0.888h, 0.491h, 0.178h), 0.22h * dusk * side);
                 col = lerp(col, half3(0.170h, 0.324h, 0.657h), 0.15h * night * edge * capBand);
                 half ink = dot(paint, half3(0.30h, 0.59h, 0.11h)) - (pine ? 0.25h : 0.36h);
-                half stroke = ink * _TexMix * (1.0h - i.color.b) + (i.color.g - 0.5h) * 0.035h;
-                // 12-12 (QT, precision round): Reserve headroom for the daylight grade and a night floor through the corner vignette. 建议
+                // 12-13 (QU, review round 10): A narrow scalar lift preserves the painted hue. Occluded tips stay recessed and moonlit undersides keep a cool floor. 建议
+                half stroke = ink * _TexMix * (1.0h - i.color.b);
+                half tip = smoothstep(0.55h, 0.76h, 0.75h * n.y + 0.25h * facing);
+                col *= ao * (1.0h + 0.15h * tip * sun.shadowAttenuation * ao);
                 col *= (1.0h + clamp(stroke, -0.16h + 0.06h * night, 0.11h)) * (1.0h - 0.14h * _LingmuWetness * (1.0h - night));
+                // 12-13 (QU, review round 10): Dim only upper paint before protecting the cool floor. 建议
+                col *= 1.0h - _LingmuLightShape.z * bodyBand;
+                col = max(col, shade * (0.54h + 0.26h * night));
                 return MixFog(col, i.fogTint.x);
             }
 
@@ -305,10 +296,8 @@ Shader "Lingmu/Leaves"
             {
                 Varyings o = (Varyings)0; UNITY_SETUP_INSTANCE_ID(v);
                 float3 centre; float3 ws = CardWorld(v, centre);   // UNITY_MATRIX_V is the light's here: the card faces the sun
-                // 12-12 (QS, review round 10): Broadleaf NORMAL is a displacement. Bias casters with the whole crown normal instead.
-                float3 n = _Bush < 0.5h && v.crownOS.w > 0
-                    ? SafeNormalize(TransformObjectToWorldDir(v.positionOS.xyz - v.crownOS.xyz, false))
-                    : TransformObjectToWorldNormal(v.normalOS);
+                // 12-13 (QU, review round 10): Use the same outward lobe directions for shadow bias, without another crown fit.
+                float3 n = TransformObjectToWorldNormal(v.normalOS);
                 ws = ApplyShadowBias(ws, n, _LightDirection);
                 o.positionCS = TransformWorldToHClip(ws);
                 #if UNITY_REVERSED_Z

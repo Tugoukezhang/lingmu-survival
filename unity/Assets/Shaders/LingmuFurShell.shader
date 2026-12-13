@@ -79,6 +79,9 @@ Shader "Lingmu/FurShell"
             }
             // 12-12 (QS, review round 10): Amber bounce fades to zero with zero slope at the hearth radius, on the same lamp clock. 建议
             float4 _LingmuFireLight;
+            // 12-13 (QU, review round 10): the body (LingmuToon) now takes the shared night floor and one half-Lambert fire lobe;
+            // the shells read the same globals so coat and body stay one value at night.
+            half4 _LingmuPoolTint, _LingmuLightShape;
             half3 LingmuFireWash(float3 ws)
             {
                 if (_LingmuFireLight.w <= 0.0 || _LingmuLamplight <= 0.0h) return half3(0, 0, 0);
@@ -269,8 +272,18 @@ Shader "Lingmu/FurShell"
                 // 12-12 (QQ, GPT round 8 #1): Match the body's matte darkening (0.14 建议) and fog retention without changing strand coverage.
                 // 12-12 (QR, review round 9): Warm the painted body and fur together before dorsal shading and fog.
                 col += base.rgb * LingmuShopWash(i.positionWS);
-                // 12-12 (QS, review round 10): Warm the coat and its painted base before fog.
-                col += base.rgb * LingmuFireWash(i.positionWS);
+                // 12-13 (QU, review round 10): Same night floor and fire lobe as LingmuToon (QU-L), instead of the old amber wash,
+                // so the shells never read darker or oranger than the body under them. 建议
+                half value = dot(col, half3(.2126h, .7152h, .0722h));
+                half lift = max(0.0h, _LingmuLightShape.y - .65h * value);
+                col += lift;
+                UNITY_BRANCH if (_LingmuFireLight.w > 0)
+                {
+                    float3 d = _LingmuFireLight.xyz - i.positionWS;
+                    half falloff = 1.0h - smoothstep(.12, 1.0, dot(d, d) * _LingmuFireLight.w);
+                    half wrap = saturate(.5h + .5h * dot(n, half3(SafeNormalize(d))));
+                    col += _LingmuPoolTint.rgb * ((value + lift) * .32h * wrap * falloff);
+                }
                 col *= 1.0h - 0.14h * i.fogDorsal.y * _Dorsal;
                 col = lerp(MixFog(col, i.fogDorsal.x), col, _FogKeep);
                 // 12-12 (QR, review round 9): Keep the ±8% cue through fog, warming only the front by 1–2% 建议

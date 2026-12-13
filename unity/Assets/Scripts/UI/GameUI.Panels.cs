@@ -57,14 +57,23 @@ namespace Lingmu.UI
 
         public void OpenNpc(string npc)
         {
+            // 12-13 (QU, review round 10): Measure the actual increase because the daily award can reach the friendship cap. 建议
+            int before = Town.FriendOf(session.S, npc);
             var r = Town.Talk(session.S, npc);
+            int gain = Town.FriendOf(session.S, npc) - before;
             talkNpc = npc; talkLine = r.line; npcTab = "talk";
-            if (r.gain > 0) session.Say($"{GameData.Npcs[npc].name}好感 +{r.gain}");
-            if (r.gain > 0 && toasts.Count > 0) Lingmu.World.GameplayFx.Celebrate(toasts[toasts.Count - 1].r);   // 12-12 (QT, F5 wiring): a warm celebration burst at the new toast
             if (r.present != null && !r.present.full) session.Say($"收到礼物：" + string.Join("、", r.present.items.Select(kv => $"{GameData.Item(kv.Key).name} ×{kv.Value}")));
             if (r.present != null && r.present.full) session.Say("背包满了，礼物下次再给你");
             session.AfterAction();
+            // 12-13 (QU, review round 10): Only the new conversation consumes this gain. Fall back if Open could not show the row. 建议
+            pendingTalkGain = gain;
             Open("npc:" + npc);
+            if (pendingTalkGain > 0)
+            {
+                pendingTalkGain = 0;
+                session.Say($"{GameData.Npcs[npc].name}好感 +{gain}");
+                if (toasts.Count > 0) Lingmu.World.GameplayFx.Celebrate(toasts[toasts.Count - 1].r);
+            }
         }
 
         // ---------- building ----------

@@ -198,13 +198,15 @@ namespace Lingmu.Game
                 else if (t.name == "corner shingle") t.gameObject.SetActive(false);   // the pale chip at the post's foot read as part of the "ball"
                 else if (t.name == "raised bed log")
                 {
-                    if (!bark && t.TryGetComponent<MeshRenderer>(out var log)) bark = log.sharedMaterial;
-                    // 12-08 (QL, Antigravity round 6 #3: "four thin straight sticks frame a flat brown board"): stout, half-sunk
-                    // logs, their axis lifted so they still rest on the turf. QM (round 7: "a sleeve sticks out mid-rail" where
-                    // a thicker log met a thinner one): one diameter for all, 17 cm 建议
-                    var s = t.localScale; float grow = .17f - s.x;
+                    // 12-13 (QU, review round 10): Bury the dark underside. The inside soil wash supplies contact without a second straight cast shadow. 建议
+                    var s = t.localScale;
                     t.localScale = new Vector3(.17f, s.y, .17f);
-                    t.position += Vector3.up * grow * .35f;
+                    var p = t.position; p.y = .012f + (s.x - .105f) * .25f; t.position = p;
+                    if (t.TryGetComponent<MeshRenderer>(out var log))
+                    {
+                        if (!bark) bark = log.sharedMaterial;
+                        log.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+                    }
                 }
             }
             foreach (var cobble in cobbles)

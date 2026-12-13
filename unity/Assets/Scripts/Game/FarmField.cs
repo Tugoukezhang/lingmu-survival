@@ -1,5 +1,5 @@
 // Shows the farm plots of the home island from the game state:
-//  - a tilled plot is a mound of earth with three furrows (darker and a little shiny once watered)
+// 12-13 (QU, review round 10): Tilled mounds follow the half-metre rows of the surrounding field. 建议
 //  - a crop grows through three stages of leaves that sway in the wind, built from leaf cards per crop:
 //    carrot (feathery thin tops), strawberry (low and bushy), sunflower (stalk with broad leaves), starwheat (a clump
 //    of blades turning gold), pumpkin (big leaves spreading low)
@@ -27,10 +27,14 @@ namespace Lingmu.Game
 
         void Start()
         {
-            soilDry = Tpl("SoilDry");
+            // 12-13 (QU, review round 10): Keep the town's shared dry material untouched and use the same crumbs across the wet switch. 建议
+            soilDry = new Material(Tpl("SoilDry")) { name = "Dry furrows", hideFlags = HideFlags.DontSave };
             soilWet = new Material(Tpl("SoilWet")) { name = "Watered furrows", hideFlags = HideFlags.DontSave };
-            soilWet.SetColor("_BaseColor", new Color(.57f, .49f, .43f));
-            soilWet.SetFloat("_Smoothness", .34f);
+            var soil = Resources.Load<Texture2D>("Textures/Ground/FarmSoil");
+            if (soil) { soilDry.SetTexture("_BaseMap", soil); soilWet.SetTexture("_BaseMap", soil); }
+            soilDry.SetFloat("_BumpScale", .30f); soilWet.SetFloat("_BumpScale", .20f);
+            soilWet.SetColor("_BaseColor", new Color(.56f, .50f, .46f));
+            soilWet.SetFloat("_Smoothness", .30f);
             leafBroad = Tpl("CropLeaf"); leafThin = Tpl("CropLeafThin");
             head = Tpl("CropHead"); ear = Tpl("CropEar"); produceMat = Tpl("Produce");
             mpb = new MaterialPropertyBlock();
@@ -45,6 +49,10 @@ namespace Lingmu.Game
                         v.root.SetParent(transform); v.root.position = HomeIslandLayout.TileToWorld(x, y);
                         v.root.rotation = Quaternion.Euler(0, ((x * 7 + y * 13) % 4) * 3f - 4.5f, 0);   // not quite in a grid: hand-dug
                         v.soil = Part(v.root, "soil", soilMesh, soilDry, out _);
+                        // 12-13 (QU, review round 10): Offset the shared swatch once per plot, without consuming the island random stream. 建议
+                        mpb.Clear();
+                        mpb.SetVector("_BaseMap_ST", new Vector4(1, 1, IslandTerrain.Hash(x, y, L.Seed), IslandTerrain.Hash(y, x, L.Seed)));
+                        v.soil.SetPropertyBlock(mpb);
                         v.leaves = Part(v.root, "leaves", null, leafBroad, out v.leafMesh);
                         v.produce = Part(v.root, "produce", null, produceMat, out v.produceMesh);
                         views[Farm.PlotKey(x, y)] = v;
@@ -63,7 +71,8 @@ namespace Lingmu.Game
         }
 
         void Update() { if (Time.time >= next) { next = Time.time + 0.25f; Refresh(); } }
-        void OnDestroy() { if (soilWet) Destroy(soilWet); }
+        // 12-13 (QU, review round 10): Release both private soil materials and their shared mound when leaving home.
+        void OnDestroy() { if (soilDry) Destroy(soilDry); if (soilWet) Destroy(soilWet); if (soilMesh) Destroy(soilMesh); }
 
         void Refresh()
         {
@@ -110,18 +119,21 @@ namespace Lingmu.Game
         // ---------- meshes ----------
         static Mesh SoilMesh()
         {
-            // 0.88 m square mound: three furrows running east-west, edges rounded down into the ground
+            // 12-13 (QU, review round 10): Keep the footprint and triangle count. Roll the rim just below ground to avoid a hard square. 建议
             const int n = 18; const float size = 0.88f;
             var v = new List<Vector3>(); var uv = new List<Vector2>(); var tri = new List<int>();
             for (int j = 0; j <= n; j++)
                 for (int i = 0; i <= n; i++)
                 {
                     float u = i / (float)n, w = j / (float)n;
-                    float edge = Mathf.Clamp01(Mathf.Min(Mathf.Min(u, 1 - u), Mathf.Min(w, 1 - w)) / 0.14f);
+                    // 12-13 (QU, review round 10): Match ridge centres at ±25 cm, vary the crest with the loose soil and keep UVs in metres. 建议
+                    float edge = Mathf.Clamp01(Mathf.Min(Mathf.Min(u, 1 - u), Mathf.Min(w, 1 - w)) / .19f);
                     edge = edge * edge * (3 - 2 * edge);
-                    float ridge = 0.5f + 0.5f * Mathf.Cos(w * Mathf.PI * 2 * 3);       // three ridges across
-                    float h = edge * (0.05f + 0.035f * ridge) + Mathf.PerlinNoise(u * 9 + 3, w * 9) * 0.008f;
-                    v.Add(new Vector3((u - 0.5f) * size, h, (w - 0.5f) * size)); uv.Add(new Vector2(u * 0.9f, w * 0.9f));
+                    float z = (w - .5f) * size;
+                    float crumb = Mathf.PerlinNoise(u * 9 + 3, w * 9) - .5f;
+                    float ridge = .5f - .5f * Mathf.Cos(2 * Mathf.PI * (z * 2f + .18f * crumb));
+                    float h = edge * (.046f + .026f * ridge + .016f * crumb) - .004f;
+                    v.Add(new Vector3((u - .5f) * size, h, z)); uv.Add(new Vector2(u, w) * size);
                 }
             for (int j = 0; j < n; j++)
                 for (int i = 0; i < n; i++)

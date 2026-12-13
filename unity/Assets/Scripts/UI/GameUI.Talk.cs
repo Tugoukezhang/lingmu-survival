@@ -15,6 +15,10 @@ namespace Lingmu.UI
     public partial class GameUI
     {
         string typedFor, selectedGift, subFor, questPage;
+        // 12-13 (QU, review round 10): Keep the daily pulse local to one opening and reuse the resident list across page changes. 建议
+        int pendingTalkGain;
+        NpcIdle[] talkResidents;
+
         // 12-12 (QR, review round 9): Keep the world sharp and place dialogue, map and their controls inside the same safe bounds. 建议
         RectTransform NewScreen()
         {
@@ -30,16 +34,21 @@ namespace Lingmu.UI
             // 12-12 (QT, precision round): Dim only when reading a request or choosing a gift. 建议
             var scr = NewScreen();
             if (npcTab != "talk") dim.color = Scrim;
+            // 12-13 (QU, review round 10): Reserve the same left edge during errands so a covered pet never peeks out on a page switch. 建议
+            float portraitW = npcTab == "gift" ? Mathf.Clamp(scr.rect.width - 1370, 312, 510) : 550;
+            var area = Rect("portrait area", scr).LowL(32, 0, portraitW, portraitW * 1.58f);
+            var focus = area.gameObject.AddComponent<TalkFocus>();
+            talkResidents ??= FindObjectsByType<NpcIdle>(FindObjectsSortMode.None);
+            focus.Bind(session, talkResidents);
             if (npcTab == "quest")
             {
                 QuestBox(scr, s, npc, n); subFor = npcTab; return;
             }
-            // 12-12 (QT, precision round): Keep a single speaking surface. Leave room for the full-length resident and a raised name across the edge. 建议
+            // 12-13 (QU, review round 10): Anchor the painting and contact shadow to the protected rectangle. 建议
             var portrait = Kit6("npc_" + npc) ?? Resources.Load<Sprite>("UI/Portraits/npc_" + npc) ?? Resources.Load<Sprite>("Icons/Npcs/npc_" + npc);
-            float portraitW = npcTab == "gift" ? Mathf.Clamp(scr.rect.width - 1370, 312, 510) : 550;
-            Panel(scr, "contact", Hex("3E2F26", .24f), SoftBlob, false).LowL(32, 0, portraitW, 96);
-            var art = KitGlyph(scr, "portrait", portrait);
-            art.LowL(32, 0, portraitW, portraitW * 1.58f); UiMotion.Bob(art, 3, .35f);
+            Panel(area, "contact", Hex("3E2F26", .24f), SoftBlob, false).LowL(0, 0, portraitW, 96);
+            var art = KitGlyph(area, "portrait", portrait);
+            art.rectTransform.Fill(); UiMotion.Bob(art, 3, .35f);
             if (npcTab == "talk")
             {
                 var note = Panel(scr, "note", Color.white, SpeechCard).LowR(58, 42, Mathf.Clamp(scr.rect.width - 594, 1110, 1360), 288);
@@ -50,11 +59,18 @@ namespace Lingmu.UI
                 Chip(note, n.role, LeafTint, 190, 50).TopL(334, 8, 190, 50);
                 int f = Town.FriendOf(s, npc), hearts = Town.Hearts(f);
                 var row = Panel(note, "hearts", CreamDark, Capsule, false).TopL(540, 8, 408, 50);
-                Label(note, $"好感 {f}/100", FsMin, Ink, true, TextAlignmentOptions.Right).TopL(548, 9, 172, 48);
+                // 12-13 (QU, review round 10): Keep the maximum value on the same line as the pulsing heart. 建议
+                Single(Label(row, $"好感 {f}/100", FsMin, Ink, true, TextAlignmentOptions.Right)).TopL(8, 1, 172, 48);
                 for (int i = 0; i < 5; i++)
                 {
-                    var h = KitImage(row, "heart", 40); h.TopL(190 + i * 42, 5, 40, 40);
+                    // 12-13 (QU, review round 10): Centre the pulse on the heart receiving this point, including a newly completed heart. 建议
+                    var h = KitImage(row, "heart", 40); h.Dock(0, .5f, .5f, .5f, 210 + i * 42, 0, 40, 40);
                     if (i >= hearts) h.color = new Color(.85f, .72f, .67f, .43f);
+                    if (pendingTalkGain > 0 && i == Town.Hearts(f - 1) && row.gameObject.activeInHierarchy && canvas.isActiveAndEnabled)
+                    {
+                        focus.Pulse(h, pendingTalkGain);
+                        pendingTalkGain = 0;
+                    }
                 }
                 Label(note, "”", 84, Rule, true).TopR(30, 20, 76, 86);
                 KitImage(note, "deco_rule_wave_dots", 200).LowL(62, 12, 200, 36);
@@ -328,6 +344,100 @@ namespace Lingmu.UI
             });
             // 12-12 (QT, precision round): Match the daily request target. 建议
             bt.Dock(1, .5f, 1, .5f, -34, 12, 202, Target); bt.interactable = ready;
+        }
+    }
+
+    // 12-13 (QU, review round 10): Check the camera, safe area and foot shadows after their Updates and before coroutine captures. 建议
+    [DefaultExecutionOrder(190)]
+    internal sealed class TalkFocus : MonoBehaviour
+    {
+        readonly List<Renderer[]> actors = new List<Renderer[]>();
+        readonly HashSet<Renderer[]> hidden = new HashSet<Renderer[]>();
+        readonly Plane[] planes = new Plane[6];
+        readonly Vector3[] corners = new Vector3[4];
+        Camera cam;
+        Image heart;
+        TextMeshProUGUI amount;
+        Color rest;
+        float started;
+
+        // 12-13 (QU, review round 10): Skip world tags, other scenes and parts hidden by another system. 建议
+        internal void Bind(GameSession session, NpcIdle[] residents)
+        {
+            cam = Camera.main;
+            void Track(Transform actor)
+            {
+                if (!actor || actor.gameObject.scene != gameObject.scene) return;
+                var parts = actor.GetComponentsInChildren<Renderer>(true)
+                    .Where(r => !r.forceRenderingOff && !r.GetComponentInParent<WorldTag>(true)).ToArray();
+                if (parts.Length > 0) actors.Add(parts);
+            }
+            Track(session.player);
+            foreach (var npc in residents) if (npc) Track(npc.transform);
+            if (session.Area)
+            {
+                foreach (var pet in session.Area.GetComponentsInChildren<CompanionActor>()) Track(pet.transform);
+                if (session.Area is TownArea) Track(session.Area.transform.Find("守灯伙伴"));
+            }
+            Update();
+        }
+
+        // 12-13 (QU, review round 10): Show the exact gain by the hearts without taking the errand's space or covering a gift message. 建议
+        internal void Pulse(Image target, int gain)
+        {
+            heart = target; rest = heart.color; started = Time.unscaledTime;
+            amount = Single(Label(heart.transform.parent, $"+{gain}", FsSub, Hex("944330"), true));
+            amount.Dock(1, .5f, 0, .5f, 6, 0, 64, 50);
+            AnimateHeart();
+        }
+
+        // 12-13 (QU, review round 10): One short beat even while the clock is paused, then return to the earned heart count. 建议
+        void AnimateHeart()
+        {
+            float t = Time.unscaledTime - started;
+            float beat = Mathf.Sin(Mathf.PI * Mathf.Clamp01(t / .64f));
+            heart.rectTransform.localScale = Vector3.one * (1 + .16f * beat);
+            heart.color = Color.Lerp(rest, Color.white, beat);
+            amount.alpha = Mathf.Clamp01((1.2f - t) / .3f);
+            if (t < 1.2f) return;
+            heart.rectTransform.localScale = Vector3.one; heart.color = rest; heart = null;
+            Destroy(amount.gameObject);
+        }
+
+        // 12-13 (QU, review round 10): Crop the view frustum to the overlay's pixel corners, including the camera push-in. 建议
+        void Update()
+        {
+            if (heart) AnimateHeart();
+            if (!cam || !OrbitCamera.Close) { RestoreActors(); return; }
+            ((RectTransform)transform).GetWorldCorners(corners);
+            var view = cam.pixelRect;
+            var size = corners[2] - corners[0];
+            if (size.x <= 0 || size.y <= 0) return;
+            var crop = Matrix4x4.identity;
+            crop.m00 = view.width / size.x;
+            crop.m11 = view.height / size.y;
+            crop.m03 = (2 * view.center.x - corners[0].x - corners[2].x) / size.x;
+            crop.m13 = (2 * view.center.y - corners[0].y - corners[2].y) / size.y;
+            GeometryUtility.CalculateFrustumPlanes(crop * cam.projectionMatrix * cam.worldToCameraMatrix, planes);
+            foreach (var parts in actors)
+            {
+                // 12-13 (QU, review round 10): Hide the whole actor if any visible mesh crosses the portrait, including tails and shadows. 建议
+                bool covered = false;
+                foreach (var r in parts)
+                    if (r && r.enabled && r.gameObject.activeInHierarchy && (r is MeshRenderer or SkinnedMeshRenderer or SpriteRenderer)
+                        && GeometryUtility.TestPlanesAABB(planes, r.bounds)) { covered = true; break; }
+                if (covered ? hidden.Add(parts) : hidden.Remove(parts))
+                    foreach (var r in parts) if (r) r.forceRenderingOff = covered;
+            }
+        }
+
+        // 12-13 (QU, review round 10): Restore at the start of dismissal as well as on page replacement or scene teardown. 建议
+        void OnDisable() => RestoreActors();
+        void RestoreActors()
+        {
+            foreach (var parts in hidden)
+                foreach (var r in parts) if (r) r.forceRenderingOff = false;
+            hidden.Clear();
         }
     }
 }
