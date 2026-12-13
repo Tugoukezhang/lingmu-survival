@@ -9,10 +9,11 @@ namespace Lingmu.World
     internal sealed partial class GaleFx
     {
         // 12-13 (QX, battle 2.0): Bound loose mesh particles separately from Shuriken on each tier, even in long relays. 建议
-        const int ComboLimit = 120;
+        // 12-13 (QX, battle 2.0): Share the extra mid/high slots across relay crowns and BREAK rays. Keep the low cap. 建议
+        const int ComboLimit = 152;
         float comboUntil;
-        int Limit => clock < comboUntil ? (Detail == 0 ? 48 : Detail == 1 ? 88 : ComboLimit)
-            : (Detail == 0 ? 36 : Detail == 1 ? 64 : 96);
+        int Limit => clock < comboUntil ? (Detail == 0 ? 48 : Detail == 1 ? 112 : ComboLimit)
+            : (Detail == 0 ? 36 : Detail == 1 ? 80 : 120);
         const float Tau = 2 * Mathf.PI;
         static readonly Vector3 Up = Vector3.up;
         static readonly Color Milk = new Color(1, .975f, .88f);
@@ -195,8 +196,9 @@ namespace Lingmu.World
         static Color Alpha(Color c, float a) { c.a *= Mathf.Clamp01(a); return c; }
         Vector3 Ground(Vector3 at) { at.y = centre.y + .095f; return at; }
         // 12-13 (QW, owner feedback): Age the silk, painted burst and trail only on the game's clock, including fixed captures.
-        // 12-13 (QX, battle 2.0): A short key flash uses the unslowed replay beat. All physical layers use motion time.
-        float Age(in Fleck f) => (f.brush == Brush.Flare ? Beat : clock) - f.born;
+        // 12-13 (QX, battle 2.0): Keep the graphic hit accents short while physical plumes and fragments ease through BREAK.
+        static bool BeatAccent(Brush brush) => brush is Brush.Flare or Brush.Ray or Brush.Slash;
+        float Age(in Fleck f) => (BeatAccent(f.brush) ? Beat : clock) - f.born;
 
         // 12-13 (QW, owner feedback): View and arena can Update in either order. Advance once, never on a same-frame redraw. 建议
         internal void Tick()
@@ -217,9 +219,8 @@ namespace Lingmu.World
             Delta = step * motion;
             Beat += step;
             clock += Delta;
-            // 12-13 (QX, battle 2.0): Advance replay-owned particles and screen accents before either Update path can repaint them.
+            // 12-13 (QX, battle 2.0): Age physical particles here. The screen flash starts with the first rendered key.
             StepParticles();
-            DrawBreak();
             // 12-13 (QW, owner feedback): Reserve one shared cue after the longest same-frame hold. Victory already has its own seal. 建议
             if (finishPet == null) return;
             finishAt = Mathf.Max(finishAt, ContactUntil);
@@ -266,7 +267,9 @@ namespace Lingmu.World
             for (int i = 0; i < live; i++)
             {
                 // 12-13 (QX, battle 2.0): Protect the pulse, shock fronts, capture and links before loose debris.
-                bool key = pool[i].brush is Brush.Flare or Brush.Shock or Brush.Closing or Brush.GoldSilk ||
+                // 12-13 (QX, battle 2.0): Keep the leading stroke and footprint if loose sparks have to make room.
+                bool key = pool[i].brush is Brush.Flare or Brush.Slash or Brush.Shock or Brush.Closing or Brush.GoldSilk or Brush.Boing ||
+                    (pool[i].flat && (int)pool[i].brush >= (int)Brush.Glow) ||
                     IsSeal(pool[i].brush) || pool[i].from != null;
                 if (drop > 0 && (!key || keep >= budget)) { drop--; continue; }
                 if (i != keep) pool[keep] = pool[i];
@@ -285,7 +288,7 @@ namespace Lingmu.World
             // 12-13 (QW, owner feedback): A refreshed link uses this same time origin.
             pool[live++] = new Fleck { brush = brush, start = start, velocity = velocity, size = size,
                 // 12-13 (QX, battle 2.0): A capture coroutine can emit after the last Draw. Arm its short flash at first submission.
-                life = life, tint = tint, born = brush == Brush.Flare ? float.PositiveInfinity : clock + delay,
+                life = life, tint = tint, born = BeatAccent(brush) ? float.PositiveInfinity : clock + delay,
                 gravity = gravity, spin = spin, angle = angle, end = end,
                 flat = flat, from = from, to = to };
         }
@@ -698,6 +701,8 @@ namespace Lingmu.World
             accents = 0;
             // 12-13 (QW, owner feedback): Resolve each contact once and reserve the visible main shape before any trail, decal or loose chip.
             // 12-13 (QX, battle 2.0): Only a currently drawn HDR core can turn on bloom. All scrolling follows the replay clock. 建议
+            // 12-13 (QX, battle 2.0): Replay once at the resolved pose, before coroutine capture.
+            DrawBreak();
             if (glow) glow.weight = 0;
             flowInk.SetFloat(FlowClock, clock);
             skills.BeginSkills(cam, impact);
@@ -759,7 +764,7 @@ namespace Lingmu.World
                 // 12-13 (QX, battle 2.0): Only footprints still use the priority pass.
                 if (IsSeal(f.brush)) continue;
                 // 12-13 (QX, battle 2.0): Start once, even if the same captured frame is redrawn after a contact. 建议
-                if (f.brush == Brush.Flare && float.IsPositiveInfinity(f.born)) f.born = Beat;
+                if (float.IsPositiveInfinity(f.born)) f.born = Beat;
                 float t = Age(f);
                 if (t < 0 || t >= f.life) continue;
                 // 12-13 (QX, battle 2.0): Draw replay mesh particles ahead of the legacy skill index range.
@@ -918,7 +923,8 @@ namespace Lingmu.World
             internal bool live;
             // 12-13 (QX, battle 2.0): Per-owner state survives a trail restart and follows holder visibility. 建议
             internal MeshRenderer shell;
-            internal int left, total, banks;
+            // 12-13 (QX, battle 2.0): Remember the old count only for the crumbling plate, never for the rules.
+            internal int left, total, banks, previousPlates;
             internal float cracked = -1, nextWave;
             internal bool wasMoving, rail;
 

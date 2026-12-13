@@ -36,11 +36,17 @@ namespace Lingmu.World
             var grain = Resources.Load<Texture2D>("Vfx/GaleGrain");
             flowInk = Pigment("GaleFlow", grain, true);
             shellInk = Pigment("GaleShell", grain, true);
+            // 12-13 (QX, battle 2.0): Share the painted purple curls between the surface and its fragments without another draw batch.
+            var flourish = Resources.Load<Texture2D>("Vfx/GaleFlourish");
+            shellInk.SetTexture("_Flourish", flourish);
+            var flecks = Pigment("GalePaint", atlas);
+            flecks.SetTexture("_Flourish", flourish);
             dome = MakeDome();
             owned.Add(dome);
             glow = DeviceTier.CoreBloom(root);
             streams = new GaleBrush(root, "gale streams", flowInk, owned, Detail == 0 ? 480 : 896, 2);
-            petals = new GaleBrush(root, "gale flecks", Pigment("GalePaint", atlas), owned, ComboLimit * 2, 6);
+            // 12-13 (QX, battle 2.0): The extra core star uses the existing paired-quad reserve. 建议
+            petals = new GaleBrush(root, "gale flecks", flecks, owned, ComboLimit * 2, 6);
             sparks = Emitter(root, atlas, true, Detail == 0 ? 18 : Detail == 1 ? 36 : 56);
             dust = Emitter(root, Resources.Load<Texture2D>("Vfx/GaleDust"), false, Detail == 0 ? 6 : Detail == 1 ? 12 : 18);
             PrepareBreak();
@@ -159,28 +165,34 @@ namespace Lingmu.World
         // 12-13 (QX, battle 2.0): Guttered cells are single ingredients. Energy travels separately from the LDR vertex colour. 建议
         void Chip(Brush brush, Vector3 at, Vector3 x, Vector3 y, Color color, float energy = 0)
         {
-            int index = (int)brush - (int)Brush.Tongue;
+            // 12-13 (QX, battle 2.0): The green mask picks a second painted sheet without changing any old UVs. 建议
+            bool extra = (int)brush >= (int)Brush.CloudBall;
+            int index = (int)brush - (int)(extra ? Brush.CloudBall : Brush.Tongue);
             float u = (index % 4) * .25f, v = (3 - index / 4) * .25f;
             x *= .5f; y *= .5f;
             petals.Layer(at - x - y, at - x + y, at + x + y, at + x - y, color, color,
-                u, u + .25f, new Color32((byte)(255 * Mathf.Clamp01(energy)), 0, 0, 0), v, v + .25f);
+                u, u + .25f, new Color32((byte)(255 * Mathf.Clamp01(energy)), (byte)(extra ? 255 : 0), 0, 0), v, v + .25f);
         }
 
         // 12-13 (QX, battle 2.0): Build only the thin visible band. Reuse the same ends for a seamless join. 建议
-        void Band(Vector3 at, float radius, float width, Color tint, float erosion, float turn = 0, float slope = 0)
+        // 12-13 (QX, battle 2.0): The mushroom can squeeze one axis of the same complete strip. 建议
+        void Band(Vector3 at, float radius, float width, Color tint, float erosion, float turn = 0, float slope = 0, float squash = 1)
         {
             if (tint.a <= .005f || radius <= .01f) return;
             int count = Detail == 0 ? 24 : radius > 1.6f ? 44 : 32;
             if (!streams.CanFit(count)) return;
             float delta = Tau / count;
             float x = Mathf.Cos(turn), z = Mathf.Sin(turn), dx = Mathf.Cos(delta), dz = Mathf.Sin(delta);
-            var radial = new Vector3(x, slope * x, z);
+            // 12-13 (QX, battle 2.0): Keep the trigonometric recurrence circular, then deform both ends equally.
+            var radial = new Vector3(x, slope * x, z * squash);
             float inside = Mathf.Max(0, radius - width), outside = radius + width;
             var mask = new Color32(0, (byte)(255 * Mathf.Clamp01(erosion)), (byte)(255 * Mathf.Repeat(turn, 1)), 0);
             for (int i = 1; i <= count; i++)
             {
                 var next = new Vector3(x * dx - z * dz, 0, z * dx + x * dz);
                 x = next.x; z = next.z; next.y = slope * x;
+                // 12-13 (QX, battle 2.0): Squash only the submitted position.
+                next.z *= squash;
                 streams.Layer(at + radial * inside, at + radial * outside, at + next * outside, at + next * inside,
                     tint, tint, (i - 1f) / count, i / (float)count, mask);
                 radial = next;
@@ -194,29 +206,93 @@ namespace Lingmu.World
                 angle: R(0, Tau), end: radius, delay: delay);
         }
 
-        // 12-13 (QX, battle 2.0): Keep the HDR key to at most two 60 Hz frames, independent of a simultaneous slow finish. 建议
-        void Flash(Vector3 at, float diameter, float energy)
+        // 12-13 (QX, battle 2.0): A solid contact has two 30 Hz exposures. Small taps and pickups keep one. 建议
+        void Flash(Vector3 at, float diameter, float energy, bool strong = false)
         {
-            Emit(Brush.Flare, at, default, diameter, .032f, Milk, angle: reduced ? .18f : energy);
+            Emit(Brush.Flare, at, default, diameter, strong && !reduced ? .065f : .032f, Milk, angle: reduced ? .18f : energy);
+        }
+
+        // 12-13 (QX, battle 2.0): Bend the stroke around the common tangent, taper both ends and sweep towards the exit. 建议
+        void DrawSlash(in Fleck f, float k)
+        {
+            const int steps = 10;
+            if (!streams.CanFit(steps)) return;
+            var axis = f.velocity;
+            var tangent = Vector3.Cross(axis, front);
+            float extent = f.size * (.67f + .45f * k);
+            var last = Vector3.zero;
+            var edge = Vector3.zero;
+            Color ink = default;
+            for (int i = 0; i <= steps; i++)
+            {
+                float u = i / (float)steps, s = 2 * u - 1, arc = 1 - s * s;
+                var next = f.start + (tangent * (s + .38f * k - .16f) + axis * (.16f + .37f * k - .52f * s * s)) * extent;
+                var wide = axis * (arc * (.19f - .11f * k) * extent);
+                var tint = Alpha(f.tint, Mathf.Clamp01(arc * 2) * (1 - k * k));
+                if (i > 0) streams.Layer(last - edge, last + edge, next + wide, next - wide, ink, tint,
+                    u - 1f / steps, u, new Color32(255, (byte)(k * 126), 92, 0));
+                last = next; edge = wide; ink = tint;
+            }
         }
 
         // 12-13 (QX, battle 2.0): Mesh effects have independent physical trajectories and clocks. Glints thin while shards tumble. 建议
         void DrawLayer(in Fleck f, float t, float k)
         {
             float open = 1 - (1 - k) * (1 - k);
+            // 12-13 (QX, battle 2.0): Broad translucent halo, long painted points and a much smaller hot centre. 建议
             if (f.brush == Brush.Flare)
             {
-                float span = f.size * (1 - .26f * k);
-                Chip(Brush.Glow, f.start, right * span, up * span, Alpha(Apricot, .68f), f.angle * .71f);
-                Chip(Brush.Twinkle, f.start, right * span * 1.31f, up * span * 1.49f, Milk, f.angle);
-                if (glow) glow.weight = 1;
+                float span = f.size * (1 - .31f * k);
+                Chip(Brush.Glow, f.start, right * span * 1.4f, up * span * 1.4f, Alpha(Apricot, .56f - .24f * k));
+                // 12-13 (QX, battle 2.0): Keep the long painted gold points below bloom. Only the smaller heart burns white. 建议
+                Chip(Brush.GoldTip, f.start, right * span * 1.42f, up * span * 1.56f, Milk);
+                Chip(Brush.Wish, f.start, right * span * .68f, up * span * .78f, Milk, f.angle);
+                if (glow && !reduced) glow.weight = 1;
+                return;
+            }
+            // 12-13 (QX, battle 2.0): Short accents move on the beat, independent of slow motion. Keep rays outside the facial disc. 建议
+            if (f.brush == Brush.Slash) { DrawSlash(f, k); return; }
+            if (f.brush == Brush.Ray)
+            {
+                var axis = f.velocity;
+                float span = f.size * (.54f + .64f * Mathf.Sin(k * Mathf.PI));
+                var center = f.start + axis * (f.end + .86f * open + span * .5f);
+                // 12-13 (QX, battle 2.0): Slide low rays towards the lens along their sightline. Keep the projected fan intact above the grass. 建议
+                float tip = center.y - .5f * span * Mathf.Abs(axis.y);
+                float depth = Mathf.Clamp01((lastEye.y - centre.y - .21f) / Mathf.Max(.01f, lastEye.y - tip));
+                center = lastEye + (center - lastEye) * depth;
+                Chip(Brush.Glimmer, center, axis * (span * depth), Vector3.Cross(front, axis) * ((.19f + .14f * (1 - k)) * depth),
+                    Alpha(f.tint, 1 - k * k));
+                return;
+            }
+            // 12-13 (QX, battle 2.0): The pink cap compresses then springs back past round, unlike a regular impact. 建议
+            if (f.brush == Brush.Boing)
+            {
+                float press = reduced ? 1 : 1 - .54f * Mathf.Cos(k * 10) * (1 - k) * (1 - k);
+                Band(f.start, f.size * (.28f + .72f * open), .25f - .16f * k, Alpha(f.tint, 1 - k * k),
+                    k * .77f, squash: press);
+                return;
+            }
+            // 12-13 (QX, battle 2.0): Build pressure before releasing the outer curls. 建议
+            if (f.brush == Brush.WispBud)
+            {
+                float swell = f.size * (.52f + .63f * Mathf.Sin(k * Mathf.PI));
+                Chip(Brush.CloudBall, f.start + Up * (.21f * k), right * swell, up * swell, Alpha(Milk, 1 - k * k));
+                return;
+            }
+            // 12-13 (QX, battle 2.0): Keep floor paintings horizontal and the outer relay wave anchored to the actual hit area.
+            if (f.flat) { DrawRelayMark(f, k); return; }
+            if (f.brush is Brush.Seedling or Brush.Crown or Brush.FireTongue or Brush.Crystal or Brush.WindLeaf or Brush.Wavelet or Brush.HalfMoon)
+            {
+                DrawRelayRim(f, k);
                 return;
             }
             if (f.brush is Brush.Shock or Brush.Scuff or Brush.Closing)
             {
                 bool close = f.brush == Brush.Closing, mark = f.brush == Brush.Scuff;
                 float r = Mathf.Lerp(f.size, f.end, close ? k * k : open);
-                float width = close ? .065f : mark ? .16f : Mathf.Lerp(.16f, .032f, open);
+                // 12-13 (QX, battle 2.0): Leave a legible strip even at the foreshortened far edge on a phone. 建议
+                float width = close ? .065f : mark ? .16f : Mathf.Lerp(.205f, .048f, open);
                 float fade = close ? Mathf.Clamp01((1 - k) * 7) : 1 - k * k;
                 Band(f.start + (close ? Up * (.54f * k) : default), r, width, Alpha(f.tint, fade),
                     close ? .08f : mark ? .49f + .47f * k : k, f.angle + (close ? 3 * k : .31f * k));
@@ -238,7 +314,14 @@ namespace Lingmu.World
             if (f.brush is Brush.Porcelain or Brush.Sliver or Brush.Gravel or Brush.Blade)
                 x *= .34f + .66f * Mathf.Abs(Mathf.Cos(angle * 1.27f));
             if (f.brush == Brush.Tongue) y *= .8f + .56f * Mathf.Sin(Mathf.PI * k);
-            if (f.brush is Brush.Wish or Brush.Twinkle) x *= .84f + .16f * Mathf.Cos(15 * k);
+            // 12-13 (QX, battle 2.0): Cloud chunks breathe as they roll downward instead of turning edge-on like paper. 建议
+            if (f.brush is Brush.CloudBall or Brush.CloudWave or Brush.CloudTail or Brush.CloudTuft)
+            {
+                float curl = Mathf.Sin(k * Mathf.PI);
+                x *= .81f + .43f * curl;
+                y *= 1.02f - .19f * curl;
+            }
+            if (f.brush is Brush.Wish or Brush.Twinkle or Brush.GoldTip) x *= .84f + .16f * Mathf.Cos(15 * k);
             Chip(f.brush, pos, x, y, Alpha(f.tint, 1 - Mathf.SmoothStep(0, 1, (k - .52f) / .48f)));
         }
     }

@@ -42,6 +42,9 @@ namespace Lingmu.Rules
     {
         public float radius;                                   // the stone rim: bodies bounce off it
         public List<GaleRock> rocks = new List<GaleRock>();
+        // 12-13 (QX, battle 2.0): Separate lists keep every seeded rock and its replay index intact.
+        public readonly List<GaleRock> bumpers = new List<GaleRock>();
+        public readonly List<GV> wisps = new List<GV>();
         public GV wind;                                        // m/s², pushes a moving body along
     }
 
@@ -49,6 +52,10 @@ namespace Lingmu.Rules
     {
         public Mon mon; public GaleBody body; public string temper;   // bold | shy (Stealth.Temper) | boss
         public int calm; public bool rewarded, fled, snacked;
+        // 12-13 (QX, battle 2.0): A broken shell postpones the next action, including a shy escape.
+        public int shell, shellMax, countdown, skipped;
+        public bool dazed;
+        internal float aimOffset;
         public bool Calm => calm >= Gale.CalmMax;
         public bool Done => Calm || fled;
     }
@@ -70,6 +77,12 @@ namespace Lingmu.Rules
         public int orb;                                        // 12-04 (WP-2C): replay labels the light's share separately.
         public int by = -1;                                    // 12-04 (WP-2C): a partner's contacts keep its party slot.
         public bool combo;
+        // 12-13 (QX, battle 2.0): A replay reads the contact, never the already resolved end state.
+        public int cracked, shellLeft;
+        public bool broke, halved;
+        public string element;
+        public GV centre;
+        public float radius;
         public bool rail;                                      // 12-05 (WP-2C): only the rider earns the rail multiplier.
         public GaleBody fog; public bool blocked;              // 12-05 (WP-3B): replay the shield as it was at contact.
     }
@@ -86,6 +99,9 @@ namespace Lingmu.Rules
         public float[] litAt;                                  // 12-05 (WP-3B): light belongs to a party slot for this shot.
         public float duration;
         public GV end;
+        // 12-13 (QX, battle 2.0): The selected lid stays fixed through every relay of this shot.
+        public bool open;
+        public int combo, banks, cracked, relays, calmTotal, orbs;
     }
 
     public class GaleState
@@ -147,7 +163,10 @@ namespace Lingmu.Rules
         public const int OrbMax = 2, OrbCalm = 10;
         public const float OrbR = .32f, OrbHeal = .08f, OrbGap = .75f;
 
-        public struct SnackResult { public bool ok, fav; public int calm; public string reason; }
+        // 12-13 (QX, battle 2.0): Separate entry speed from calm and preserve the original bank cap. 建议
+        public const int BoldShell = 3, ShyShell = 2, BreakCalm = 15, ChargeTurns = 2, WispCalm = 4;
+        public const float OpenSpeed = .85f, OpenCalm = 1.3f, BumperR = .38f, BumperBounce = 1.15f, WispR = .26f, RelayR = 1.45f;
+        public struct SnackResult { public bool ok, fav, halved; public int calm; public string reason; }
 
         public static int Seed(string foeUid, int day)
         {
@@ -211,8 +230,49 @@ namespace Lingmu.Rules
             // 12-04 (WP-2C): fitting partners around the finished field keeps every rock draw intact.
             foreach (var mate in g.team)
                 if (mate != g.me && mate.r > 0 && Overlaps(g, mate.p, mate.r, mate)) mate.p = FreeSpot(g, mate.p, mate.r, mate);
+            // 12-13 (QX, battle 2.0): The guardian uses only lighthouse fog.
+            if (!boss) foreach (var foe in g.foes)
+            {
+                bool shy = foe.temper == "shy";
+                foe.shell = foe.shellMax = shy ? ShyShell : BoldShell;
+                foe.countdown = shy ? Patience(g, foe) : ChargeTurns;
+            }
+            PlaceExtras(g);
             return g;
         }
+
+        // 12-13 (QX, battle 2.0): An independent stream leaves wind, rocks and hops untouched. Keep the opening lane free of caps. 建议
+        static void PlaceExtras(GaleState g)
+        {
+            // 12-13 (QX, battle 2.0): Independent layout salts keep the original day-eight lighthouse firing lane and wind stream free. 建议
+            var rng = new Mulberry32(g.seed ^ (g.Boss ? 0x514175 : 0x514158));
+            var f = g.field;
+            int wisps = g.Boss ? 0 : 3 + (int)(rng.Next() * 3);
+            for (int i = 0; i < 2 + wisps; i++)
+            {
+                bool cap = i < 2;
+                float r = cap ? BumperR : WispR;
+                for (int attempt = 0; attempt < 512; attempt++)
+                {
+                    float reach = (float)Math.Sqrt(rng.Next()) * (f.radius - r - .48f);
+                    var p = new GV(0, reach).Rotate((float)(rng.Next() * 2 * Math.PI));
+                    if (Overlaps(g, p, r + .20f, null) || NearExtra(f, p, r + .36f) ||
+                        g.orbs.Any(o => (o.p - p).Len < OrbR + r + .2f)) continue;
+                    if (cap && g.foes.Any(foe =>
+                    {
+                        var lane = foe.body.p - g.me.p;
+                        return (g.me.p + lane * Clamp01(GV.Dot(p - g.me.p, lane) / lane.Len2) - p).Len < r + PetR + .22f;
+                    })) continue;
+                    if (cap) f.bumpers.Add(new GaleRock { p = p, r = r });
+                    else f.wisps.Add(p);
+                    break;
+                }
+            }
+        }
+
+        // 12-13 (QX, battle 2.0): Apply the same clearance when a new light appears after a bank.
+        static bool NearExtra(GaleField f, GV p, float r) =>
+            f.bumpers.Any(b => (p - b.p).Len < b.r + r) || f.wisps.Any(w => (p - w).Len < WispR + r);
 
         // 3–4 rocks, away from the rim, the pets and each other, and never all in one half
         static void PlaceRocks(GaleState g)
@@ -242,7 +302,8 @@ namespace Lingmu.Rules
 
         // ---- the simulation ----
         // Moves `mover` from its place with velocity `launch` until it stops. `others` can be shoved. Works on copies.
-        public static GaleShot Simulate(GaleField f, GaleBody mover, IList<GaleBody> others, GV launch, float maxTime = MaxTime)
+        // 12-13 (QX, battle 2.0): Keep wild charges on their original friction and soft impulse.
+        public static GaleShot Simulate(GaleField f, GaleBody mover, IList<GaleBody> others, GV launch, float maxTime = MaxTime, bool tin = false)
         {
             var m = new GaleBody { p = mover.p, v = launch, r = mover.r, mass = mover.mass };
             var bodies = others.Select(o => new GaleBody { p = o.p, v = new GV(0, 0), r = o.r, mass = o.mass }).ToList();
@@ -255,41 +316,16 @@ namespace Lingmu.Rules
             Record();
             while (t < maxTime)
             {
-                t += Dt;
-                float speed = m.v.Len;
-                var dir = m.v.Norm;
-                var acc = f.wind * Clamp01(speed / WindFade) - m.v * Drag - dir * Roll;
-                m.v += acc * Dt;
-                if (GV.Dot(m.v, dir) <= 0 && speed < 1) m.v = new GV(0, 0);   // friction never pushes it backwards
-                m.p += m.v * Dt;
+                // 12-13 (QX, battle 2.0): Pickups and collisions in one tick share exactly the same timestamp.
+                t = shot.path.Count * Dt;
+                // 12-13 (QX, battle 2.0): One obstacle solver for solo, relay and charge.
+                RollPet(f, m, shot, t, -1, ref banks, tin);
                 // shoved bodies slide a little and stop quickly
                 foreach (var o in bodies)
                 {
                     if (o.v.Len2 < 1e-4f) { o.v = new GV(0, 0); continue; }
                     o.v = o.v * (float)Math.Max(0, 1 - 5.5 * Dt); o.p += o.v * Dt;
                     KeepInside(f, o);
-                }
-                // rocks
-                for (int i = 0; i < f.rocks.Count; i++)
-                {
-                    var rk = f.rocks[i]; var d = m.p - rk.p; float min = rk.r + m.r;
-                    if (d.Len2 >= min * min) continue;
-                    var n = d.Norm; m.p = rk.p + n * min;
-                    float vn = GV.Dot(m.v, n); if (vn >= 0) continue;
-                    shot.hits.Add(new GaleHit { t = t, kind = "rock", index = i, at = rk.p + n * rk.r, normal = n, speed = -vn, banks = banks });
-                    m.v -= n * ((1 + RockBounce) * vn); banks++;
-                }
-                // the rim
-                float lim = f.radius - m.r;
-                if (m.p.Len2 > lim * lim)
-                {
-                    var n = -m.p.Norm; m.p = -n * lim;
-                    float vn = GV.Dot(m.v, n);
-                    if (vn < 0)
-                    {
-                        shot.hits.Add(new GaleHit { t = t, kind = "rim", at = -n * f.radius, normal = n, speed = -vn, banks = banks });
-                        m.v -= n * ((1 + RimBounce) * vn); banks++;
-                    }
                 }
                 // other bodies: a soft elastic bump, the heavier one moves less
                 for (int i = 0; i < bodies.Count; i++)
@@ -306,6 +342,8 @@ namespace Lingmu.Rules
                     shot.hits.Add(new GaleHit { t = t, kind = "body", index = i, at = o.p + n * o.r, normal = n, speed = -vn, banks = banks, downwind = down });
                     float j = -(1 + BodyBounce) * vn / (1 / m.mass + 1 / o.mass);
                     m.v += n * (j / m.mass); o.v -= n * (j / o.mass);
+                    // 12-13 (QX, battle 2.0): The elastic casing carries the tin back out of a head-on contact.
+                    if (tin) Rebound(m, n, vn);
                 }
                 Record();
                 if (t > .15f && m.v.Len < StopSpeed) break;
@@ -318,12 +356,15 @@ namespace Lingmu.Rules
         public static GaleShot Simulate(GaleField f, GaleBody mover, IList<GaleBody> others, IList<GaleBody> team, GV launch, float maxTime = MaxTime) =>
             SimulateParty(f, mover, others, team, launch, maxTime, null);
 
-        static GaleShot SimulateParty(GaleField f, GaleBody mover, IList<GaleBody> others, IList<GaleBody> team, GV launch, float maxTime, List<GV> rail, GaleState boss = null)
+        // 12-13 (QX, battle 2.0): A drawn rail keeps its length even with the slower open lid.
+        static GaleShot SimulateParty(GaleField f, GaleBody mover, IList<GaleBody> others, IList<GaleBody> team, GV launch, float maxTime,
+            List<GV> rail, GaleState boss = null, bool tin = false, float railSpeed = RailSpeed)
         {
             int active = team.IndexOf(mover);
             if (boss == null && rail == null && (team.Count == 0 || (team.Count == 1 && active == 0)))
             {
-                var solo = Simulate(f, mover, others, launch, maxTime);
+                // 12-13 (QX, battle 2.0): Solo and team previews use the same tin.
+                var solo = Simulate(f, mover, others, launch, maxTime, tin);
                 if (active == 0) solo.partners.Add(solo.path);
                 return solo;
             }
@@ -357,12 +398,14 @@ namespace Lingmu.Rules
             if (boss != null) LightAlong(active, m.p, default, 0);
             while (t < maxTime)
             {
-                t = rail == null ? t + Dt : shot.path.Count * Dt;
+                // 12-13 (QX, battle 2.0): Match solo and rail timestamps.
+                t = shot.path.Count * Dt;
                 for (int i = 0; i < pets.Count; i++)
                     if ((!riding || i != active) && pets[i].r > 0 && pets[i].v.Len2 > 0)
                     {
                         var pet = pets[i]; var from = pet.p;
-                        RollPet(f, pet, shot, t, i == active ? -1 : i, ref banks[i]);
+                        // 12-13 (QX, battle 2.0): Only the active tin gains rolling distance. Relays keep their old speed.
+                        RollPet(f, pet, shot, t, i == active ? -1 : i, ref banks[i], tin && i == active);
                         if (boss != null)
                         {
                             var d = pet.p - from; var dir = d.Norm; float travel = d.Len;
@@ -410,7 +453,8 @@ namespace Lingmu.Rules
             // 12-05 (WP-2C): spend the rest of a tick around a corner, with each launch using its own segment's tangent.
             void RideStep()
             {
-                float left = RailSpeed * Dt;
+                // 12-13 (QX, battle 2.0): Advance by the selected mode's rail speed.
+                float left = railSpeed * Dt;
                 while (left > 0 && nextRail < rail.Count)
                 {
                     var target = rail[nextRail]; var d = target - m.p; float len = d.Len; var dir = d.Norm;
@@ -419,17 +463,18 @@ namespace Lingmu.Rules
                     var cloud = boss == null ? null : FirstFog(active, m.p, dir, ref travel);
                     if (boss != null) LightAlong(active, m.p, dir, travel);
                     for (int i = 0; i < pets.Count; i++)
-                        if (i != active) RailContact(m, pets[i], dir, travel, true, i, launched, shot, t);
-                    for (int i = 0; i < foes.Length; i++) RailContact(m, foes[i], dir, travel, false, i, brushed, shot, t, boss != null, fog?.Count > 0);
+                        // 12-13 (QX, battle 2.0): Record the true speed for body hits and interrupted rides.
+                        if (i != active) RailContact(m, pets[i], dir, travel, true, i, launched, shot, t, railSpeed);
+                    for (int i = 0; i < foes.Length; i++) RailContact(m, foes[i], dir, travel, false, i, brushed, shot, t, railSpeed, boss != null, fog?.Count > 0);
                     if (cloud != null)
                     {
-                        m.p += dir * travel; m.v = dir * RailSpeed; left -= travel;
+                        m.p += dir * travel; m.v = dir * railSpeed; left -= travel;
                         if (TouchFog(active, cloud, m.p, dir)) { riding = false; nextRail = rail.Count; return; }
                         continue;
                     }
                     m.p = reached ? target : m.p + dir * travel;
                     if (reached) nextRail++;
-                    m.v = nextRail < rail.Count ? dir * RailSpeed : default;
+                    m.v = nextRail < rail.Count ? dir * railSpeed : default;
                     left -= travel;
                 }
             }
@@ -492,13 +537,16 @@ namespace Lingmu.Rules
                 }
                 float impulse = BodyImpulse(pet, other, vn);
                 pet.v += n * (impulse / pet.mass); if (!anchored) other.v -= n * (impulse / other.mass);
+                // 12-13 (QX, battle 2.0): Do not accelerate resting allies or alter the guardian.
+                if (tin && pet == m && kind == "body") Rebound(pet, n, vn);
             }
         }
 
         static float BodyImpulse(GaleBody pet, GaleBody other, float vn) => -(1 + BodyBounce) * vn / (1 / pet.mass + 1 / other.mass);
 
         // 12-05 (WP-2C): sweep the short segment so even a grazing touch between replay frames counts once.
-        static void RailContact(GaleBody rider, GaleBody other, GV dir, float travel, bool mate, int index, bool[] touched, GaleShot shot, float t, bool anchored = false, bool blocked = false)
+        // 12-13 (QX, battle 2.0): Use the recorded ride speed for calm, shell and impulse.
+        static void RailContact(GaleBody rider, GaleBody other, GV dir, float travel, bool mate, int index, bool[] touched, GaleShot shot, float t, float railSpeed, bool anchored = false, bool blocked = false)
         {
             if (touched[index] || other.r <= 0) return;
             var offset = rider.p - other.p; float contact = CircleEntry(offset, dir, rider.r + other.r);
@@ -506,10 +554,10 @@ namespace Lingmu.Rules
             touched[index] = true;
             var n = (offset + dir * contact).Norm; if (n.Len2 == 0) n = -dir;
             shot.hits.Add(new GaleHit { t = t, kind = mate ? "mate" : "body", index = index, rail = !mate,
-                at = other.p + n * other.r, normal = n, speed = RailSpeed, blocked = blocked });
+                at = other.p + n * other.r, normal = n, speed = railSpeed, blocked = blocked });
             if (mate) { other.v = dir * RailMateSpeed; return; }
             if (anchored) return;
-            float vn = GV.Dot(dir * RailSpeed - other.v, n);
+            float vn = GV.Dot(dir * railSpeed - other.v, n);
             if (vn < 0) other.v -= n * (BodyImpulse(rider, other, vn) / other.mass);
         }
 
@@ -539,36 +587,69 @@ namespace Lingmu.Rules
             return (d + dir * nearest).Len2 <= BeamLength * BeamLength;
         }
 
-        static void RollPet(GaleField f, GaleBody pet, GaleShot shot, float t, int by, ref int banks)
+        // 12-13 (QX, battle 2.0): Return part of the normal speed without injecting energy from a moving foe. 建议
+        static void Rebound(GaleBody pet, GV n, float vn)
+        {
+            float extra = -.64f * vn - GV.Dot(pet.v, n);
+            if (extra > 0) pet.v += n * extra;
+        }
+
+        // 12-13 (QX, battle 2.0): A rolling tin coasts farther at speed. Keep low-speed braking so gusts cannot trap it. 建议
+        static void RollPet(GaleField f, GaleBody pet, GaleShot shot, float t, int by, ref int banks, bool tin)
         {
             float speed = pet.v.Len; var dir = pet.v.Norm;
-            var acc = f.wind * Clamp01(speed / WindFade) - pet.v * Drag - dir * Roll;
+            float drag = tin ? Drag - .35f * Clamp01((speed - WindFade) / WindFade) : Drag;
+            var acc = f.wind * Clamp01(speed / WindFade) - pet.v * drag - dir * Roll;
             pet.v += acc * Dt;
             if (GV.Dot(pet.v, dir) <= 0 && speed < 1) pet.v = default;
             pet.p += pet.v * Dt;
-            for (int i = 0; i < f.rocks.Count; i++)
+            // 12-13 (QX, battle 2.0): Caps use the same normal as rocks but spring back faster.
+            for (int k = 0; k < f.rocks.Count + f.bumpers.Count; k++)
             {
-                var rk = f.rocks[i]; var d = pet.p - rk.p; float min = rk.r + pet.r;
+                bool cap = k >= f.rocks.Count;
+                int i = cap ? k - f.rocks.Count : k;
+                var rk = cap ? f.bumpers[i] : f.rocks[i]; var d = pet.p - rk.p; float min = rk.r + pet.r;
                 if (d.Len2 >= min * min) continue;
                 var n = d.Norm; pet.p = rk.p + n * min;
                 float vn = GV.Dot(pet.v, n); if (vn >= 0) continue;
-                shot.hits.Add(new GaleHit { t = t, kind = "rock", by = by, index = i, at = rk.p + n * rk.r, normal = n, speed = -vn, banks = banks });
-                pet.v -= n * ((1 + RockBounce) * vn); banks++;
+                // 12-13 (QX, battle 2.0): Continuous pressure against a wall is a single contact.
+                string kind = cap ? "bumper" : "rock";
+                if (Pressing(shot, t, by, kind, i, -vn)) { pet.v -= n * vn; continue; }
+                shot.hits.Add(new GaleHit { t = t, kind = kind, by = by, index = i, at = rk.p + n * rk.r, normal = n, speed = -vn, banks = banks });
+                pet.v -= n * ((1 + (cap ? BumperBounce : RockBounce)) * vn); banks++;
             }
             float lim = f.radius - pet.r;
             if (pet.p.Len2 <= lim * lim) return;
             var rim = -pet.p.Norm; pet.p = -rim * lim;
             float inward = GV.Dot(pet.v, rim); if (inward >= 0) return;
+            // 12-13 (QX, battle 2.0): Do not farm banks by sliding along the lip.
+            if (Pressing(shot, t, by, "rim", 0, -inward)) { pet.v -= rim * inward; return; }
             shot.hits.Add(new GaleHit { t = t, kind = "rim", by = by, at = -rim * f.radius, normal = rim, speed = -inward, banks = banks });
             pet.v -= rim * ((1 + RimBounce) * inward); banks++;
+        }
+
+        // 12-13 (QX, battle 2.0): Match the body cooldown, allowing an intervening bounce even in a tight lane. 建议
+        static bool Pressing(GaleShot shot, float t, int by, string kind, int index, float speed)
+        {
+            // 12-13 (QX, battle 2.0): Ignore alternating pinches at the rim, but allow a real fast return via a second collider. 建议
+            for (int i = shot.hits.Count - 1; i >= 0 && t - shot.hits[i].t < .12f; i--)
+            {
+                var h = shot.hits[i];
+                if (h.by != by) continue;
+                if (h.kind == kind && h.index == index) return true;
+                if (speed >= 1.5f) return false;
+            }
+            return false;
         }
 
         static void KeepInside(GaleField f, GaleBody o)
         {
             float lim = f.radius - o.r;
             if (o.p.Len2 > lim * lim) { var n = o.p.Norm; o.p = n * lim; float vn = GV.Dot(o.v, n); if (vn > 0) o.v -= n * (2 * vn); }
-            foreach (var rk in f.rocks)
+            // 12-13 (QX, battle 2.0): A shoved body cannot end up inside a cap.
+            for (int i = 0; i < f.rocks.Count + f.bumpers.Count; i++)
             {
+                var rk = i < f.rocks.Count ? f.rocks[i] : f.bumpers[i - f.rocks.Count];
                 var d = o.p - rk.p; float min = rk.r + o.r;
                 if (d.Len2 < min * min) { var n = d.Norm; o.p = rk.p + n * min; float vn = GV.Dot(o.v, n); if (vn < 0) o.v -= n * (2 * vn); }
             }
@@ -621,13 +702,23 @@ namespace Lingmu.Rules
             return Math.Max(1, (int)Math.Round(CalmBase * speedF * bankF * windF * levelF * elementMult * skillMult));
         }
 
-        // what the aiming line shows: the path up to the first thing it touches, and a little after (to show the bounce)
-        public static GaleShot Preview(GaleState g, GV dir, float power) =>
-            SimulateParty(g.field, g.me, g.foes.Select(f => f.body).ToList(), g.team, LaunchVelocity(dir, power), MaxTime, null, g.Boss ? g : null);
+        // 12-13 (QX, battle 2.0): Select once per shot. Preview can follow the card in a group encounter.
+        public static bool AutoOpen(GaleFoe target) => target.shell == 0;
+
+        public static GaleShot Preview(GaleState g, GV dir, float power, bool? open = null)
+        {
+            bool lid = open ?? AutoOpen(g.Foe);
+            var shot = SimulateParty(g.field, g.me, g.foes.Select(f => f.body).ToList(), g.team,
+                LaunchVelocity(dir, power) * (lid ? OpenSpeed : 1), MaxTime, null, g.Boss ? g : null, !g.Boss);
+            Evaluate(g, shot, lid);
+            return shot;
+        }
 
         public static int PreviewCut(GaleShot s, float after = .22f)
         {
-            float until = s.hits.Count > 0 ? s.hits[0].t + after : s.duration;
+            // 12-13 (QX, battle 2.0): Crossing a transparent pickup must not shorten the trajectory guide.
+            var obstacle = s.hits.Find(h => h.kind != "wisp" && h.kind != "fogbreak");
+            float until = obstacle != null ? obstacle.t + after : s.duration;
             return Math.Min(s.path.Count - 1, (int)Math.Ceiling(until / Dt));
         }
 
@@ -663,76 +754,182 @@ namespace Lingmu.Rules
             return false;
         }
 
-        public static GaleShot RideRail(GaleState g, IList<GV> stroke)
+        // 12-13 (QX, battle 2.0): Use the same lid selection and hit ledger on the rail.
+        public static GaleShot RideRail(GaleState g, IList<GV> stroke, bool? open = null)
         {
             if (g == null || g.b.over != null || g.bond != BondMax || g.me.r <= 0) return null;
             var path = new List<GV>(); TraceRail(g, stroke, path);
             if (path.Count < 2) return null;
-            var shot = SimulateParty(g.field, g.me, g.foes.Select(f => f.body).ToList(), g.team, default, MaxTime + RailLength / RailSpeed, path, g.Boss ? g : null);
+            // 12-13 (QX, battle 2.0): Avoid shortening an open ride at the time limit. 建议
+            bool lid = open ?? AutoOpen(g.Foe);
+            float speed = RailSpeed * (lid ? OpenSpeed : 1);
+            var shot = SimulateParty(g.field, g.me, g.foes.Select(f => f.body).ToList(), g.team, default, MaxTime + RailLength / speed, path, g.Boss ? g : null, false, speed);
+            Evaluate(g, shot, lid);
             FinishShot(g, shot);
             g.bond = 0;
             return shot;
         }
 
-        public static GaleShot Shoot(GaleState g, GV dir, float power)
+        // 12-13 (QX, battle 2.0): A wisp, combo or light can award the single bond pip for this shot. 建议
+        public static GaleShot Shoot(GaleState g, GV dir, float power, bool? open = null)
         {
             if (g.b.over != null) return null;
-            var shot = Preview(g, dir, power);
+            var shot = Preview(g, dir, power, open);
             FinishShot(g, shot);
-            // 12-05 (WP-2C): even several pickups and combo hits together earn just one pip for this shot.
-            if (shot.orbsTaken.Count > 0 || shot.hits.Exists(h => h.combo)) g.bond = Math.Min(BondMax, g.bond + 1);
+            if (shot.orbs > 0 || shot.hits.Exists(h => h.combo || h.kind == "wisp")) g.bond = Math.Min(BondMax, g.bond + 1);
             return shot;
         }
 
+        // 12-13 (QX, battle 2.0): A bank improves a real crack, never a slow graze. 建议
+        public static int CrackCount(float speed, int banks, int shell, bool open) =>
+            open || speed < 3 ? 0 : Math.Min(shell, (speed >= 7 ? 2 : 1) + (banks > 0 ? 1 : 0));
+
+        // 12-13 (QX, battle 2.0): The last fragment falls before calm is calculated. 建议
+        static int ThroughShell(int gain, int left) => left > 0 ? Math.Max(1, gain / 2) : gain;
+
+        // 12-13 (QX, battle 2.0): Merge non-blocking pickups by first crossing, preserving contact order on ties.
+        static void Pickups(GaleState g, GaleShot shot)
+        {
+            foreach (var h in shot.hits)
+            {
+                if (h.kind is "rock" or "rim" or "bumper" or "fog") shot.banks++;
+                if (h.kind != "mate") continue;
+                // 12-13 (QX, battle 2.0): The wolf shares water stats with the shark, but its relay is an ice wave.
+                var mate = g.b.me.mons[h.index];
+                h.element = mate.species == "pup" ? "ice" : mate.element switch
+                {
+                    "火" => "fire", "森" => "grass", "水" => "water", "光" => "light", "暗" => "dark", _ => mate.element
+                };
+                h.radius = RelayR;
+                h.centre = h.at - h.normal * PetR;
+                shot.relays++;
+            }
+            if (!g.Boss) foreach (var orb in g.orbs)
+            {
+                int i = shot.path.FindIndex(p => (p - orb.p).Len < PetR + OrbR);
+                if (i >= 0) shot.orbsTaken.Add(new GaleOrbTake { t = i * Dt, orb = orb });
+            }
+            foreach (var w in g.field.wisps)
+            {
+                int first = shot.path.Count, by = -1;
+                foreach (var hit in shot.hits)
+                {
+                    if (hit.kind != "mate" || (w - hit.centre).Len > hit.radius + WispR) continue;
+                    first = (int)Math.Round(hit.t / Dt); by = hit.index; break;
+                }
+                for (int slot = 0; slot < shot.partners.Count; slot++)
+                {
+                    if (g.team[slot].r <= 0) continue;
+                    var path = shot.partners[slot];
+                    for (int i = 0; i < first; i++)
+                    {
+                        if (slot != g.b.me.active && (i == 0 || (path[i] - path[i - 1]).Len2 == 0)) continue;
+                        if ((path[i] - w).Len2 > (PetR + WispR) * (PetR + WispR)) continue;
+                        first = i; by = slot == g.b.me.active ? -1 : slot; break;
+                    }
+                }
+                if (first >= shot.path.Count) continue;
+                var pop = new GaleHit { t = first * Dt, at = w, by = by, kind = "wisp" };
+                int pos = shot.hits.Count;
+                while (pos > 0 && shot.hits[pos - 1].t > pop.t) pos--;
+                shot.hits.Insert(pos, pop);
+            }
+            shot.orbs = shot.orbsTaken.Count;
+            shot.combo = shot.hits.Count + shot.orbs;
+        }
+
+        // 12-13 (QX, battle 2.0): Preview and live play share the same chronological ledger without touching the save or RNG. 建议
+        static void Evaluate(GaleState g, GaleShot shot, bool open)
+        {
+            shot.open = open;
+            Pickups(g, shot);
+            var left = g.foes.Select(f => f.shell).ToArray();
+            var calm = g.foes.Select(f => f.calm).ToArray();
+            var spent = Enumerable.Repeat(-1f, g.team.Count).ToArray();
+            // 12-13 (QX, battle 2.0): The crack premium carries through a relay. Ordinary calm multipliers still use each hitter's own banks. 建议
+            int reflected = 0;
+            foreach (var h in shot.hits)
+            {
+                if (h.kind is "rim" or "rock" or "bumper") reflected++;
+                bool wisp = h.kind == "wisp";
+                if (!wisp && h.kind != "body") continue;
+                if (wisp)
+                {
+                    int frame = (int)Math.Round(h.t / Dt);
+                    float best = float.MaxValue;
+                    for (int i = 0; i < g.foes.Count; i++)
+                    {
+                        if (g.foes[i].fled || calm[i] >= CalmMax) continue;
+                        float d = (shot.others[i][frame] - h.at).Len2;
+                        if (d < best) { best = d; h.index = i; }
+                    }
+                    if (best == float.MaxValue) continue;
+                }
+                h.combo = !wisp && h.by >= 0;
+                int target = h.index;
+                var foe = g.foes[target];
+                if (h.blocked || foe.fled || calm[target] >= CalmMax) continue;
+                int gain = WispCalm;
+                if (!wisp)
+                {
+                    int slot = h.by < 0 ? g.b.me.active : h.by;
+                    var pet = g.b.me.mons[slot];
+                    h.eff = ElementFactor(pet.element, foe.mon.element);
+                    var (mult, heal, _, note) = SkillBonuses(pet, foe.mon.element);
+                    h.heal = heal;
+                    if (mult > 1.001f || heal > 0) h.skillNote = note;
+                    gain = CalmGain(h.speed, h.banks, h.downwind, pet.level, foe.mon.level, h.eff, mult);
+                    if (h.combo) gain = (int)Math.Round(gain * ComboBonus);
+                    else if (h.rail) gain = (int)Math.Round(gain * RailBonus);
+                    foreach (var take in shot.orbsTaken)
+                        if (take.by == h.by && take.t > spent[slot] && take.t <= h.t) h.orb += OrbCalm;
+                    spent[slot] = h.t;
+                    gain += h.orb;
+                    if (g.Boss)
+                    {
+                        gain = (int)Math.Round(gain * BossCalmFactor);
+                        h.orb = (int)Math.Round(h.orb * BossCalmFactor);
+                    }
+                    if (open) gain = (int)Math.Round(gain * OpenCalm);
+                    h.cracked = CrackCount(h.speed, reflected, left[target], open);
+                    left[target] -= h.cracked;
+                    shot.cracked += h.cracked;
+                    h.broke = h.cracked > 0 && left[target] == 0;
+                    if (h.broke) gain += BreakCalm;
+                }
+                h.shellLeft = left[target];
+                h.halved = h.shellLeft > 0;
+                h.calm = Math.Min(CalmMax - calm[target], ThroughShell(gain, h.shellLeft));
+                calm[target] += h.calm;
+                h.calmed = calm[target] >= CalmMax;
+                shot.calmTotal += h.calm;
+            }
+        }
+
+        // 12-13 (QX, battle 2.0): Spend each pickup and reward each pet only when the player commits.
         static void FinishShot(GaleState g, GaleShot shot)
         {
             shot.mine = true;
             var healed = new bool[g.team.Count];
-            if (g.Boss)
+            foreach (var take in shot.orbsTaken)
             {
-                foreach (var take in shot.orbsTaken)
-                {
-                    take.heal = HealOrb(g.b.me.mons[take.by < 0 ? g.b.me.active : take.by]);
-                    g.orbs.Remove(take.orb);
-                }
-                foreach (var h in shot.hits) if (h.kind == "fogbreak") g.fog.Remove(h.fog);
+                take.heal = HealOrb(g.b.me.mons[take.by < 0 ? g.b.me.active : take.by]);
+                g.orbs.Remove(take.orb);
             }
-            else TakeOrbs(g, shot, g.Pet);
-            float spentThrough = -1;
-            var spentBy = g.Boss ? Enumerable.Repeat(-1f, g.team.Count).ToArray() : null;
-            foreach (var h in shot.hits.Where(h => h.kind == "body"))
+            foreach (var h in shot.hits)
             {
-                h.combo = h.by >= 0;
-                var foe = g.foes[h.index]; if (h.blocked || foe.fled || foe.Calm) continue;
-                int slot = h.combo ? h.by : g.b.me.active; var pet = g.b.me.mons[slot];
-                h.eff = ElementFactor(pet.element, foe.mon.element);
-                var (skillMult, healOnHit, _, skillNote) = SkillBonuses(pet, foe.mon.element);
-                h.calm = CalmGain(h.speed, h.banks, h.downwind, pet.level, foe.mon.level, h.eff, skillMult);
-                if (h.combo) h.calm = (int)Math.Round(h.calm * ComboBonus);
-                else if (h.rail) h.calm = (int)Math.Round(h.calm * RailBonus);
-                if (!h.combo || g.Boss)
-                {
-                    // 12-04 (WP-2C): a partner cannot spend the mover's light.
-                    float since = g.Boss ? spentBy[slot] : spentThrough;
-                    foreach (var take in shot.orbsTaken)
-                        if (take.by == h.by && take.t > since && take.t <= h.t) h.orb += OrbCalm;
-                    if (g.Boss) spentBy[slot] = h.t; else spentThrough = h.t;
-                    h.calm += h.orb;
-                }
-                if (g.Boss)
-                {
-                    h.calm = (int)Math.Round(h.calm * BossCalmFactor);
-                    h.orb = (int)Math.Round(h.orb * BossCalmFactor);
-                }
-                foe.calm = Math.Min(CalmMax, foe.calm + h.calm);
-                if (!healed[slot] && healOnHit > 0 && pet.hp < pet.maxHp)
-                {
-                    healed[slot] = true;
-                    h.heal = Math.Min(healOnHit, pet.maxHp - pet.hp);
-                    pet.hp += h.heal;
-                }
-                if (skillMult > 1.001f || h.heal > 0) h.skillNote = skillNote;
-                if (foe.Calm) { h.calmed = true; if (!g.Boss) Reward(g, foe, pet); }
+                if (h.kind == "fogbreak") g.fog.Remove(h.fog);
+                if (h.kind == "wisp") g.field.wisps.Remove(h.at);
+                if (h.calm <= 0) continue;
+                var foe = g.foes[h.index];
+                int slot = h.by < 0 ? g.b.me.active : h.by;
+                var pet = g.b.me.mons[slot];
+                foe.shell = h.shellLeft;
+                if (h.broke) foe.dazed = true;
+                foe.calm += h.calm;
+                h.heal = healed[slot] ? 0 : Math.Min(h.heal, Math.Max(0, pet.maxHp - pet.hp));
+                if (h.heal > 0) { pet.hp += h.heal; healed[slot] = true; }
+                if (foe.Calm && !g.Boss) Reward(g, foe, pet);
             }
             for (int i = 0; i < g.team.Count; i++)
                 if (g.team[i].r > 0) g.team[i].p = shot.partners[i][shot.path.Count - 1];
@@ -741,20 +938,6 @@ namespace Lingmu.Rules
                 if (!g.foes[i].fled) g.foes[i].body.p = shot.others[i][shot.others[i].Count - 1];
             g.turn++;
             if (g.Boss && g.fog.Count == 0) Tailwind(g);
-        }
-
-        // 12-04 (WP-2C): field order decides which pickup gets the last few missing HP.
-        static void TakeOrbs(GaleState g, GaleShot shot, Mon pet)
-        {
-            for (int k = 0; k < g.orbs.Count;)
-            {
-                var orb = g.orbs[k];
-                int i = shot.path.FindIndex(p => (p - orb.p).Len < PetR + OrbR);
-                if (i < 0) { k++; continue; }
-                int heal = HealOrb(pet);
-                shot.orbsTaken.Add(new GaleOrbTake { t = i * Dt, orb = orb, heal = heal });
-                g.orbs.RemoveAt(k);
-            }
         }
 
         static int HealOrb(Mon pet)
@@ -775,6 +958,8 @@ namespace Lingmu.Rules
                 if (p.Len > Radius - .7f) p = p.Norm * (Radius - .7f);
                 if ((p - shot.end).Len < PetR + OrbR + .1f || g.orbs.Any(o => (p - o.p).Len < .9f)) continue;
                 if (g.team.Any(pet => pet != g.me && pet.r > 0 && (p - pet.p).Len < pet.r + OrbR + .1f)) continue;
+                // 12-13 (QX, battle 2.0): A light must not be buried in a cap or hidden by a wisp. 建议
+                if (NearExtra(g.field, p, OrbR + .1f)) continue;
                 var orb = new GaleOrb { p = p };
                 g.orbs.Add(orb); shot.orbsMade.Add(orb);
             }
@@ -792,12 +977,14 @@ namespace Lingmu.Rules
             double mult = PetMath.BaitMultiplier(target.mon.species, itemId);
             bool fav = mult >= 1.49;
             g.b.bait[target.mon.uid] = g.b.bait.TryGetValue(target.mon.uid, out var prev) ? Math.Max(prev, mult) : mult;
-            int gain = fav ? SnackCalmFavourite : SnackCalmBase;
+            // 12-13 (QX, battle 2.0): Fog reduces calm only. Bait, favourite and once-per-foe rules stay intact.
+            int gain = ThroughShell(fav ? SnackCalmFavourite : SnackCalmBase, target.shell);
             int before = target.calm;
             target.calm = Math.Min(CalmMax, target.calm + gain);
             target.snacked = true;
             if (target.Calm) Reward(g, target);
-            return new SnackResult { ok = true, fav = fav, calm = target.calm - before };
+            // 12-13 (QX, battle 2.0): Explain a reduced snack on the card.
+            return new SnackResult { ok = true, fav = fav, halved = target.shell > 0, calm = target.calm - before };
         }
 
         // a calmed wild pet counts like a won fight: exp for the pet that calmed it, clover
@@ -820,7 +1007,8 @@ namespace Lingmu.Rules
         public static bool QuickCalm(GaleState g)
         {
             if (!CanQuickCalm(g)) return false;
-            foreach (var foe in g.foes) if (!foe.fled) { foe.calm = CalmMax; Reward(g, foe); }
+            // 12-13 (QX, battle 2.0): Quick calm also clears the visible shell.
+            foreach (var foe in g.foes) if (!foe.fled) { foe.shell = 0; foe.calm = CalmMax; Reward(g, foe); }
             return true;
         }
 
@@ -840,6 +1028,34 @@ namespace Lingmu.Rules
             return nearest;
         }
 
+        // 12-13 (QX, battle 2.0): Keep the old group patience, excluding actual skipped actions. 建议
+        static int Patience(GaleState g, GaleFoe foe) => ShyPatience + (g.foes.Count - 1) * 3 + foe.skipped;
+
+        // 12-13 (QX, battle 2.0): The small aim error is chosen on wind-up. Reading intent consumes no random numbers. 建议
+        public static GaleShot PredictCharge(GaleState g, GaleFoe foe, GaleShot after = null)
+        {
+            if (foe.temper != "bold" || foe.countdown != 1 || foe.dazed || foe.fled || foe.calm >= CalmFriendly) return null;
+            var body = foe.body;
+            var team = g.team;
+            int target = NearestPet(g, body.p);
+            if (after != null)
+            {
+                int index = g.foes.IndexOf(foe);
+                int calm = foe.calm;
+                foreach (var hit in after.hits)
+                    if (hit.index == index && (hit.broke || (calm += hit.calm) >= CalmFriendly)) return null;
+                body = new GaleBody { p = after.others[index].Last(), r = body.r, mass = body.mass };
+                team = new List<GaleBody>();
+                for (int i = 0; i < g.team.Count; i++)
+                    team.Add(new GaleBody { p = after.partners[i].Last(), r = g.team[i].r, mass = g.team[i].mass });
+                target = g.b.me.active;
+                for (int i = 0; i < team.Count; i++)
+                    if (team[i].r > 0 && (team[i].p - body.p).Len2 < (team[target].p - body.p).Len2) target = i;
+            }
+            var aim = (team[target].p - body.p).Rotate(foe.aimOffset);
+            return Simulate(g.field, body, team, aim.Norm * ChargeSpeed, 2.2f);
+        }
+
         public static List<WildTurn> WildActs(GaleState g)
         {
             var list = new List<WildTurn>();
@@ -852,14 +1068,24 @@ namespace Lingmu.Rules
                 if (g.fog.Count == 0) Tailwind(g); else Veer(g);
                 return list;
             }
-            int patience = ShyPatience + (g.foes.Count - 1) * 3;
+            // 12-13 (QX, battle 2.0): Resolve daze before friendliness, so a break always has a visible skip.
             foreach (var foe in g.foes)
             {
                 if (foe.fled) continue;
+                if (foe.dazed)
+                {
+                    foe.dazed = false;
+                    foe.skipped++;
+                    list.Add(new WildTurn { foe = foe, act = "dazed", from = foe.body.p, to = foe.body.p });
+                    continue;
+                }
                 if (foe.Calm || foe.calm >= CalmFriendly) { list.Add(new WildTurn { foe = foe, act = foe.Calm ? "sit" : "wait", from = foe.body.p, to = foe.body.p }); continue; }
                 int target = NearestPet(g, foe.body.p);
                 if (foe.temper == "shy")
                 {
+                    // 12-13 (QX, battle 2.0): The bubble counts down to the same turn as the escape check.
+                    int patience = Patience(g, foe);
+                    foe.countdown = Math.Max(0, patience - g.turn);
                     if (g.turn >= patience)
                     {
                         foe.fled = true; foe.body.r = 0;
@@ -872,9 +1098,16 @@ namespace Lingmu.Rules
                     if (g.turn >= patience - 2) g.note = "restless";
                     continue;
                 }
-                // bold: a run at my pet, aimed a little off so it can miss behind a rock
-                var aim = (g.team[target].p - foe.body.p).Rotate(((float)g.rng.Next() - .5f) * .18f);
-                var shot = Simulate(g.field, foe.body, g.team, aim.Norm * ChargeSpeed, 2.2f);
+                // 12-13 (QX, battle 2.0): Telegraph for one full shot, then reuse that exact simulation. 建议
+                if (foe.countdown > 1)
+                {
+                    foe.countdown--;
+                    if (foe.countdown == 1) foe.aimOffset = ((float)g.rng.Next() - .5f) * .18f;
+                    list.Add(new WildTurn { foe = foe, act = "ready", target = target, from = foe.body.p, to = foe.body.p });
+                    continue;
+                }
+                var shot = PredictCharge(g, foe);
+                foe.countdown = ChargeTurns;
                 var pet = g.b.me.mons[target];
                 foreach (var h in shot.hits.Where(h => h.kind == "body" && h.index == target))
                 {
@@ -943,6 +1176,8 @@ namespace Lingmu.Rules
                 var p = foe.body.p + d;
                 if (p.Len > g.field.radius - foe.body.r - .35f) continue;
                 if (g.field.rocks.Any(k => (p - k.p).Len < k.r + foe.body.r + .15f)) continue;
+                // 12-13 (QX, battle 2.0): Do not hop onto a mushroom or hide a wisp. 建议
+                if (NearExtra(g.field, p, foe.body.r + .1f)) continue;
                 var close = g.team[NearestPet(g, p)]; float gap = (p - close.p).Len;
                 if (gap < foe.body.r + close.r + .8f) continue;
                 float score = gap - .3f * p.Len;

@@ -1262,7 +1262,8 @@ public class HomeIslandPlayTests
         var gale = Object.FindAnyObjectByType<GaleView>();
         Assert.IsNotNull(gale, "乘风对战界面");
         var g = gale.State;
-        for (int i = 0; i < 200 && gale.Phase != "circle" && s.Battle != null; i++)
+        // 12-13 (QX, battle 2.0): Include hop and tally in the expedition encounter budget. 建议
+        for (int i = 0; i < 360 && gale.Phase != "circle" && s.Battle != null; i++)
         {
             if (gale.Phase == "aim") gale.Fire(g.Foe.body.p - g.me.p, 1);
             yield return new WaitForSeconds(0.25f);
@@ -1402,7 +1403,8 @@ public class HomeIslandPlayTests
         Time.captureDeltaTime = 0;
         Assert.Greater(squished, .05f, "出手和碰撞时身体被压扁、拉长");
         Shot("gale_team_combo");
-        for (int i = 0; i < 40 && gale.Phase == "moving"; i++) yield return new WaitForSeconds(0.1f);
+        // 12-13 (QX, battle 2.0): A relay now includes hop, contact holds, tally and the existing first-pickup hint. 建议
+        yield return TinWait(() => gale.Phase != "moving", "完整连携回放");
         Assert.AreNotEqual("moving", gale.Phase, "连携这一下放完了");
         Assert.Greater((mate.p - mateStart).Len, .2f, "队友被撞出去，滑开了");
         // 12-05 (WP-2C): the 羁绊 pips next to the pet card (a pip fills only when the bumped partner then hits a wild pet,
@@ -1445,7 +1447,8 @@ public class HomeIslandPlayTests
         Assert.IsTrue(Object.FindObjectsByType<Renderer>(FindObjectsSortMode.None).Count(r => r.name == "dot" && r.gameObject.activeInHierarchy) > 5, "瞄准虚线");
         Shot("gale_aim");
         int shots = 0; bool shotHit = false;
-        for (int i = 0; i < 200 && gale.Phase != "circle" && s.Battle != null && shots < 14; i++)
+        // 12-13 (QX, battle 2.0): Allow the same shot cap including the new tally and hop for each pull. 建议
+        for (int i = 0; i < 360 && gale.Phase != "circle" && s.Battle != null && shots < 14; i++)
         {
             if (gale.Phase == "aim")
             {
@@ -1458,7 +1461,8 @@ public class HomeIslandPlayTests
                     for (int f = 1; f <= 18; f++)
                     {
                         yield return null;
-                        if (f == 10) Shot("gale_hit");
+                        // 12-13 (QX, battle 2.0): Include the six hop frames before the first impact. 建议
+                    if (f == 16) Shot("gale_hit");
                         Shot($"gale_fx_{f:00}");
                     }
                     Time.captureDeltaTime = 0;
@@ -1819,11 +1823,11 @@ public class HomeIslandPlayTests
 
     // Render the scene once and let the real canvas composite over it at landscape resolution.
     // Grab works in batch PlayMode where the desktop framebuffer and WaitForEndOfFrame can be unavailable.
+    // 12-13 (QX, battle 2.0): Use the current worktree for battle captures. Keep native wide-phone resolution when the runner supplies it. 建议
     static void GaleFrame(string name, Canvas canvas)
     {
-        const string directory = ShotDir;
-        if (!Directory.Exists(directory)) return;
-        const int width = 1600;
+        string directory = Path.GetFullPath(Path.Combine(Application.dataPath, "../../art/raw/qxa_check"));
+        int width = Camera.main.aspect > 2 ? 2400 : 1600;
         var world = Camera.main; int height = Mathf.RoundToInt(width / world.aspect);
         var oldTarget = world.targetTexture; var oldActive = RenderTexture.active;
         var frame = new Texture2D(width, height, TextureFormat.RGB24, false);
@@ -1849,6 +1853,177 @@ public class HomeIslandPlayTests
             world.targetTexture = oldTarget; RenderTexture.active = oldActive;
             canvas.worldCamera = oldCamera; canvas.planeDistance = distance; canvas.renderMode = mode;
             Object.DestroyImmediate(paper); Object.DestroyImmediate(ui.gameObject); Object.DestroyImmediate(frame);
+        }
+    }
+
+    // 12-13 (QX, battle 2.0): A straight lane on the seeded field gives one rim bank before a full-speed contact. Keep every rock and bumper. 建议
+    static IEnumerator TinBattle()
+    {
+        var st = SaveRules.NewGameState(starter: "fox"); st.day = 5;
+        var wild = PetMath.CreateStarter("fox", 4, "qx-fox");
+        GameSession.UseState(st);
+        yield return Load("HomeIsland");
+        Assert.IsTrue(GameSession.I.StartBattle(new System.Collections.Generic.List<PetInstance> { wild }, null, false));
+        var gale = Object.FindAnyObjectByType<GaleView>();
+        var arena = Object.FindAnyObjectByType<GaleArena>();
+        var g = gale.State;
+        g.field.wind = default; arena.SetWind(default);
+        g.Foe.body.p = new GV(0, -1.55f);
+        var foe = arena.transform.Cast<Transform>().Single(t => t.name == "pet fox" && !t.Find("jelly/cloud tin"));
+        foe.position = arena.W(g.Foe.body.p);
+        var preview = Gale.Preview(g, new GV(0, -1), 1);
+        Assert.IsFalse(preview.open);
+        Assert.AreEqual("rim", preview.hits[0].kind);
+        var hit = preview.hits.First(h => h.kind == "body");
+        Assert.AreEqual((1, 3, true), (hit.banks, hit.cracked, hit.broke));
+        yield return new WaitForSeconds(.3f);
+    }
+
+    // 12-13 (QX, battle 2.0): Scaled deadlines also work during slow camera readback. 建议
+    static IEnumerator TinWait(System.Func<bool> ready, string reason)
+    {
+        float until = Time.time + 15;
+        while (!ready() && Time.time < until) yield return null;
+        Assert.IsTrue(ready(), reason);
+    }
+
+    // 12-13 (QX, battle 2.0): Capture the actual lid, seat and HUD at 30 Hz. Skip only the coast and hit-stop gaps between groups. 建议
+    [UnityTest] public IEnumerator 乘风_罐罐弹()
+    {
+        float previous = Time.captureDeltaTime;
+        try
+        {
+            Time.captureDeltaTime = 1f / 30;
+            yield return TinBattle();
+            var arena = Object.FindAnyObjectByType<GaleArena>();
+            var gale = Object.FindAnyObjectByType<GaleView>();
+            var canvas = gale.GetComponentInParent<Canvas>().rootCanvas;
+            var tin = arena.GetComponentsInChildren<Transform>().Single(t => t.name == "cloud tin");
+            var seat = tin.Find("tin seat");
+            var lid = tin.GetComponentsInChildren<Transform>().Single(t => t.name == "Lid");
+            var bank = gale.transform.Find("bank").gameObject;
+            var count = gale.transform.Find("combo").GetComponentInChildren<TMPro.TMP_Text>(true);
+            var strip = gale.transform.Find("shot tally").gameObject;
+            var opened = lid.localRotation;
+            float initial = seat.localPosition.y, high = initial;
+            int frame = 0;
+            void GrabTin() => GaleFrame($"ui_tin_{frame++:00}", canvas);
+            GrabTin();
+            var down = new GV(0, -1);
+            var expected = Gale.Preview(gale.State, down, 1);
+            gale.Fire(down, 1);
+            Assert.AreEqual("moving", gale.Phase);
+            while (frame < 7)
+            {
+                yield return null;
+                high = Mathf.Max(high, seat.localPosition.y);
+                GrabTin();
+            }
+            Assert.Greater(high, initial + .05f, "起跳");
+            yield return TinWait(() => Quaternion.Angle(opened, lid.localRotation) > 60, "盖子合拢");
+            Assert.Less(seat.localPosition.y, initial);
+            GrabTin();
+            yield return TinWait(() => bank.activeInHierarchy, "场边反弹");
+            StringAssert.Contains("1", bank.GetComponentInChildren<TMPro.TMP_Text>().text);
+            while (frame < 12) { GrabTin(); yield return null; }
+            yield return TinWait(() => count.text == "连击 2", "碰到对手");
+            yield return TinWait(() => Quaternion.Angle(opened, lid.localRotation) < 45, "命中短暂开盖");
+            while (frame < 18) { GrabTin(); yield return null; }
+            yield return TinWait(() => !strip.activeSelf && Quaternion.Angle(opened, lid.localRotation) > 60, "继续滚动时收盖");
+            yield return TinWait(() => strip.activeInHierarchy, "停下后展示这一弹");
+            while (frame < 24) { GrabTin(); yield return null; }
+            Assert.Less(Quaternion.Angle(opened, lid.localRotation), 2, "停下探头");
+            Assert.IsFalse(bank.activeSelf);
+            Assert.IsFalse(count.transform.parent.gameObject.activeSelf);
+            var words = strip.GetComponentInChildren<TMPro.TMP_Text>();
+            yield return TinWait(() => words.text.EndsWith("+" + expected.calmTotal), "结算数字滚完");
+            StringAssert.Contains($"连击 {expected.combo} · 反弹 {expected.banks} · 破雾 {expected.cracked} 块 · 连携 {expected.relays}", words.text);
+            strip.GetComponent<Button>().onClick.Invoke();
+            yield return TinWait(() => !strip.activeSelf, "点击跳过结算");
+        }
+        finally { Time.captureDeltaTime = previous; }
+    }
+
+    // 12-13 (QX, battle 2.0): The rules resolve immediately. Do not capture the break until the corresponding replay event. 建议
+    [UnityTest] public IEnumerator 乘风_破雾()
+    {
+        float previous = Time.captureDeltaTime;
+        try
+        {
+            Time.captureDeltaTime = 1f / 30;
+            yield return TinBattle();
+            var gale = Object.FindAnyObjectByType<GaleView>();
+            var foe = gale.State.Foe;
+            int hp = gale.State.Pet.hp, countdown = foe.countdown;
+            var bubble = gale.transform.Find("intent 0").GetComponentInChildren<TMPro.TMP_Text>();
+            Assert.AreEqual(3, foe.shell);
+            gale.Fire(new GV(0, -1), 1);
+            Assert.AreEqual(0, foe.shell); Assert.IsTrue(foe.dazed);
+            Assert.AreNotEqual("晕", bubble.text);
+            yield return TinWait(() => bubble.text == "晕", "最后一片雾壳在接触时碎掉");
+            yield return null;
+            GaleFrame("ui_shell_break", gale.GetComponentInParent<Canvas>().rootCanvas);
+            yield return TinWait(() => gale.Phase == "aim", "晕眩消耗一次行动");
+            Assert.AreEqual((false, 1, countdown, hp), (foe.dazed, foe.skipped, foe.countdown, gale.State.Pet.hp));
+            Assert.AreNotEqual("晕", bubble.text);
+        }
+        finally { Time.captureDeltaTime = previous; }
+    }
+
+    // 12-13 (QX, battle 2.0): Exercise all goal transitions through HUD and shots, restoring the pre-test tutorial preference. 建议
+    [UnityTest] public IEnumerator 乘风_目标条()
+    {
+        const string key = "lm_gale_coach";
+        bool present = PlayerPrefs.HasKey(key); string previous = PlayerPrefs.GetString(key, "");
+        float frameTime = Time.captureDeltaTime;
+        try
+        {
+            Time.captureDeltaTime = 1f / 30;
+            PlayerPrefs.DeleteKey(key);
+            yield return TinBattle();
+            var gale = Object.FindAnyObjectByType<GaleView>();
+            var g = gale.State; var canvas = gale.GetComponentInParent<Canvas>().rootCanvas;
+            var lesson = gale.transform.Find("coach");
+            Assert.IsTrue(lesson.gameObject.activeInHierarchy);
+            Assert.IsNotEmpty(PlayerPrefs.GetString(key));
+            var words = lesson.GetComponentInChildren<TMPro.TMP_Text>();
+            StringAssert.Contains("拉开罐子瞄准", words.text);
+            GaleFrame("ui_coach", canvas);
+            yield return TinWait(() => words.text.Contains("先关罐把雾壳撞碎"), "第二条教学");
+            yield return TinWait(() => words.text.Contains("安心满了画个圈"), "第三条教学");
+            lesson.GetComponent<Button>().onClick.Invoke();
+            Assert.IsFalse(lesson.gameObject.activeSelf);
+            var veil = gale.transform.Find("foe card/calm/fog veil").GetComponent<Image>();
+            string Step(int i) => gale.transform.Find("goals/step " + i).GetComponentInChildren<TMPro.TMP_Text>().text;
+            var mode = gale.transform.Find("me card/button 关罐·冲撞").GetComponentInChildren<TMPro.TMP_Text>();
+            Assert.AreEqual("① 破雾", Step(1)); Assert.IsTrue(veil.enabled);
+            StringAssert.Contains("自动", mode.text); StringAssert.Contains("关罐·冲撞", mode.text);
+            GaleFrame("ui_goal_1", canvas);
+            var dir = new GV(0, -1);
+            gale.Aim(dir, 1);
+            Click("关罐·冲撞"); StringAssert.Contains("开罐·蹭蹭", mode.text);
+            var expected = Gale.Preview(g, dir, 1, true);
+            var arena = Object.FindAnyObjectByType<GaleArena>();
+            Assert.Less((arena.F(GameObject.Find("wind landing").transform.position) - expected.end).Len, .002f);
+            Click("关罐·冲撞"); gale.Fire(dir, 1);
+            yield return TinWait(() => gale.Phase == "aim", "破雾后继续安抚");
+            Assert.AreEqual("✓ 破雾", Step(1)); Assert.AreEqual("② 安抚", Step(2));
+            Assert.IsFalse(veil.enabled);
+            StringAssert.Contains("自动", mode.text); StringAssert.Contains("开罐·蹭蹭", mode.text);
+            GaleFrame("ui_goal_2", canvas);
+            for (int i = 0; i < 5 && gale.Phase == "aim"; i++)
+            {
+                gale.Fire(g.Foe.body.p - g.me.p, 1);
+                yield return TinWait(() => gale.Phase is "aim" or "circle", "安心逐弹增长");
+            }
+            Assert.AreEqual("circle", gale.Phase);
+            Assert.AreEqual("✓ 安抚", Step(2)); Assert.AreEqual("③ 画圈", Step(3));
+            GaleFrame("ui_goal_3", canvas);
+        }
+        finally
+        {
+            Time.captureDeltaTime = frameTime;
+            if (present) PlayerPrefs.SetString(key, previous); else PlayerPrefs.DeleteKey(key);
         }
     }
 
@@ -1905,7 +2080,7 @@ public class HomeIslandPlayTests
             for (int f = 0; f <= 14; f++) { yield return null; if (f % 2 == 0) Shot($"fx_crack_{f:00}"); }
             for (int f = 0; f < 10; f++) yield return null;
             fx.ComboTick(5, dummy.holder.position); fx.ShellCrack(dummy, 2, from); fx.ShellShow(dummy, 0, 3); fx.ShellBreak(dummy);
-            for (int f = 0; f <= 32; f++) { yield return null; if (f % 2 == 0) Shot($"fx_break_{f:00}"); }
+            for (int f = 0; f <= 32; f++) { yield return null; if (f <= 6 || f % 2 == 0) Shot($"fx_break_{f:00}"); }
             for (int f = 0; f < 20; f++) yield return null;
             var bump = arena.W(new GV(1.8f, 1.6f), .3f);
             fx.Bumper(bump, Vector3.left, 7);
@@ -1917,8 +2092,8 @@ public class HomeIslandPlayTests
             {
                 for (int f = 0; f < 16; f++) yield return null;
                 fx.MateBurst(mate, el, mate.holder.position, 1.4f);
-                for (int f = 0; f < 6; f++) yield return null;
-                Shot($"fx_mate_{el}");
+                // 12-13 (QX review): Sample the burst, the peak, the relay rings and the settle. 建议
+                for (int f = 1; f <= 22; f++) { yield return null; if (f is 3 or 6 or 12 or 18 or 22) Shot($"fx_mate_{el}_{f:00}"); }
             }
         }
         finally { Time.captureDeltaTime = 0; }
@@ -1941,8 +2116,20 @@ public class HomeIslandPlayTests
             float deadline = Time.time + 20;
             while (gale.Phase != "aim" && Time.time < deadline && g.b.over == null) yield return null;
             if (gale.Phase != "aim") break;
-            // a soft shot away from the fox, so its run comes back at my pet
-            gale.Fire(g.me.p - g.Foe.body.p, .35f); turns++;
+            // 12-13 (QX, battle 2.0): The fox now waits a turn. Use its real forecast to stay in the charge lane instead of bouncing behind a rock. 建议
+            var away = g.me.p - g.Foe.body.p;
+            var dir = away; float pull = .35f;
+            if (g.Foe.countdown == 1)
+            {
+                for (int k = 0; k < 24; k++)
+                {
+                    var soft = away.Rotate(k * Mathf.PI / 12);
+                    var attack = Gale.PredictCharge(g, g.Foe, Gale.Preview(g, soft, 0));
+                    if (attack == null || !attack.hits.Exists(h => h.kind == "body" && h.speed > 5)) continue;
+                    dir = soft; pull = 0; break;
+                }
+            }
+            gale.Fire(dir, pull); turns++;
             deadline = Time.time + 12;
             while (Time.time < deadline && dazed == null && gale.Phase != "aim")
             {
@@ -1973,13 +2160,21 @@ public class HomeIslandPlayTests
         var arena = Object.FindAnyObjectByType<GaleArena>();
         var g = gale.State; var camera = Camera.main; var canvas = gale.GetComponentInParent<Canvas>().rootCanvas;
 
-        // A real bank makes the orb. On the next turn this seed passes the orb, touches the acorn, then the pup.
-        gale.Fire(g.field.rocks[0].p - g.me.p, 1);
+        // 12-13 (QX, battle 2.0): Clear the pup on the outward leg so the altered roll still makes a real rock pickup. 建议
+        gale.Fire((g.field.rocks[0].p - g.me.p).Rotate(-5 * Mathf.Deg2Rad), .8f);
         float deadline = Time.time + 20;
         while (gale.Phase != "aim" && Time.time < deadline) yield return null;
         Assert.AreEqual("aim", gale.Phase); Assert.IsNotEmpty(g.orbs);
-        var dir = new GV(0, 1).Rotate(162 * Mathf.Deg2Rad);
+        // 12-13 (QX, battle 2.0): Find the same three visible marks in the new rebound geometry. Keep the actual checks below. 建议
+        var dir = new GV(0, 1).Rotate(193 * Mathf.Deg2Rad);
         var preview = Gale.Preview(g, dir, 1);
+        for (int bearing = 0; bearing < 360; bearing++)
+        {
+            if (preview.orbs > 0 && preview.hits.Exists(h => h.kind == "mate" && h.index == 1)
+                && preview.hits.FindLast(h => h.kind == "body")?.by == -1) break;
+            dir = new GV(0, 1).Rotate(bearing * Mathf.Deg2Rad);
+            preview = Gale.Preview(g, dir, 1);
+        }
         Assert.IsTrue(preview.hits.Exists(h => h.kind == "body" && h.by < 0));
         Assert.IsTrue(preview.hits.Exists(h => h.kind == "mate" && h.index == 1));
         Assert.IsTrue(g.orbs.Any(o => preview.path.Any(p => (p - o.p).Len < Gale.PetR + Gale.OrbR)));

@@ -90,11 +90,20 @@ namespace Lingmu.World
             float power = .76f + .23f * grade;
             float radius = (.94f + .32f * grade) * Framing(at);
             var warm = Color.Lerp(Honey, tint, .24f);
-            Flash(core, (.58f + .22f * grade) * Framing(core), (.49f + .18f * grade) * (1 + .16f * heat));
+            // 12-13 (QX, battle 2.0): Enlarge only the two harder keys. Sweep a four-frame arc across the projected contact normal. 建议
+            float diameter = grade == 0 ? .58f : grade == 1 ? 1.03f : 1.31f;
+            Flash(core, diameter * Framing(core), (.49f + .18f * grade) * (1 + .16f * heat), grade > 0);
+            if (!reduced)
+            {
+                var axis = Vector3.ProjectOnPlane(direction, front).normalized;
+                Emit(Brush.Slash, core, axis.sqrMagnitude < .01f ? right : axis, radius * .61f,
+                    grade == 0 ? .096f : .128f, Color.Lerp(warm, Milk, .36f));
+            }
             Shock(at, radius, Color.Lerp(warm, Milk, heat * .46f), .26f + .048f * grade);
             Emit(Brush.Scuff, Ground(at), default, radius * .47f, .54f, Alpha(Apricot, .34f),
                 angle: R(0, Tau), end: radius * .66f, delay: .052f);
-            int streaks = Mathf.Min(6 + grade * 4, 8 + 3 * Detail);
+            // 12-13 (QX, battle 2.0): A big hit gets half again as many streaks, bounded by the shared emitter. 建议
+            int streaks = grade == 2 ? 12 + (Detail * 9 + 1) / 2 : Mathf.Min(6 + grade * 4, 8 + 3 * Detail);
             Sparks(core, direction, streaks, power, warm);
             Puffs(Ground(at), -direction * .41f, 2 + Mathf.Min(Detail, grade), .64f * power, Milk);
             for (int i = 0; i < 2 + Mathf.Min(Detail, grade); i++)
@@ -122,28 +131,24 @@ namespace Lingmu.World
             4 => new Color(.71f, .91f, .45f), _ => new Color(.75f, .88f, 1)
         };
 
-        // 12-13 (QX, battle 2.0): Use the same silhouettes for skill and relay, with a wider, delayed wave only for teammates. 建议
-        void ElementBurst(int school, Vector3 at, float radius, bool relay)
+        // 12-13 (QX, battle 2.0): A skill hit is a short spray. The relay has its own sustained, area-sized sequence. 建议
+        void ElementBurst(int school, Vector3 at, float radius)
         {
             var tint = PigmentFor(school);
             var brush = (Brush)((int)Brush.Tongue + school);
-            int count = relay ? 5 + 2 * Detail : 3 + Detail;
+            int count = 3 + Detail;
             float phase = R(0, Tau);
-            float span = relay ? .51f : .37f;
-            if (relay)
-            {
-                Shock(at, radius, tint, span);
-                Sparks(at, Up, 5 + Detail, .85f, tint);
-            }
+            const float span = .37f;
             if (school == 1) Shock(at, radius * .77f, tint, span, .08f);
             if (school == 3) Emit(Brush.Scuff, Ground(at), default, .41f, span, new Color(.39f, .27f, .57f, .79f), end: radius);
             for (int i = 0; i < count; i++)
             {
                 var dir = Radial(phase + Tau * (i + R(-.14f, .14f)) / count);
                 var side = Vector3.Cross(Up, dir);
-                var start = at + dir * (radius * (relay ? .46f : .14f));
-                var speed = dir * (radius * (relay ? 1.14f : 1.91f));
-                float size = (relay ? .48f : .37f) * R(.75f, 1.18f);
+                // 12-13 (QX, battle 2.0): Leave the fast airborne pieces on the skill's original trajectory. 建议
+                var start = at + dir * (radius * .14f);
+                var speed = dir * (radius * 1.91f);
+                float size = .37f * R(.75f, 1.18f);
                 float gravity = 0, spin = R(-2, 2), tilt = 0;
                 var shape = brush;
                 // 12-13 (QX, battle 2.0): Distinguish rising curls, ballistic drops, glints, orbiting crescents, leaves and a radial frost front. 建议
@@ -159,13 +164,9 @@ namespace Lingmu.World
                         break;
                     case Brush.Crescent:
                         speed = speed * .62f + side * 1.78f + Up * .98f; spin = -4; tilt = i * 1.17f; break;
+                    // 12-13 (QX, battle 2.0): A chip spins freely here. The relay rotates the entire leaf path. 建议
                     case Brush.Blade:
-                        speed += side * .73f + Up * 1.62f; spin = R(4, 9); gravity = 6;
-                        if (relay && i % 3 == 0)
-                        {
-                            shape = Brush.Nut; start += Up * 1.12f; speed = dir * radius - Up * 1.41f; spin = 2;
-                        }
-                        break;
+                        speed += side * .73f + Up * 1.62f; spin = R(4, 9); gravity = 6; break;
                     case Brush.Ice:
                         speed += Up * R(.63f, 1.98f); spin = 0; size *= 1.23f;
                         tilt = Mathf.Atan2(Vector3.Dot(speed, up), Vector3.Dot(speed, right)) - 1.04f;

@@ -23,7 +23,11 @@ namespace Lingmu.World
         Wake, Seal = Wake + 6, FogSeal = Seal + 6, HealSeal, JoySeal,
         // 12-13 (QX, battle 2.0): Keep the legacy sheet addresses intact. Everything from Shock uses the new meshes.
         Shock, Scuff, Closing, Flare, Tongue, Splash, Wish, Crescent, Blade, Ice, Porcelain, Gravel,
-        Glow, Glimmer, Twinkle, Rose, Nut, Swirl, Love, Sliver
+        Glow, Glimmer, Twinkle, Rose, Nut, Swirl, Love, Sliver,
+        // 12-13 (QX, battle 2.0): Match the new four-row sheet. Mesh-only commands have no atlas cells. 建议
+        CloudBall, CloudWave, CloudTuft, CloudTail, FrostFlower, Scorch, Seedling, Crown,
+        FireTongue, Crystal, WindLeaf, Wavelet, HalfMoon, Sunburst, PinkPetal, GoldTip,
+        Slash, Ray, Boing, WispBud
     }
 
     // 12-12 (QS, review round 10): Keep the arena batch, with a separate height mask for airborne ink.

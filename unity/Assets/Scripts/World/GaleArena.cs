@@ -34,9 +34,14 @@ namespace Lingmu.World
             internal Renderer[] surfaces;
             internal bool foe;
             // 12-12 (QS, review round 10): Only the visual step limiter and the unskinned projection need a scaled fallback footprint.
-            internal float Footprint => boss ? Gale.BossR : (foe ? Gale.FoeR : Gale.PetR) * PetScale;
+            // 12-13 (QX, battle 2.0): Project the tin and revealed shell, not a hidden full-size coat or end state.
+            internal GaleTin tin;
+            internal float seatedRadius;
+            internal int revealedShell;
+            internal bool revealedDaze;
+            internal float Footprint => tin != null ? Gale.PetR : boss ? Gale.BossR : (foe ? Gale.FoeR : Gale.PetR) * PetScale;
             // 12-12 (QS, review round 10): GaleView also uses the nominal height for the capture gesture. Only the art follows the larger fit.
-            internal float DisplayHeight => boss ? height : height * PetScale;
+            internal float DisplayHeight => tin != null ? tin.Height : boss ? height : height * PetScale;
             internal SkinnedMeshRenderer skin;
             internal Vector3 Head
             {
@@ -102,6 +107,9 @@ namespace Lingmu.World
         internal GaleFx fx;
         GaleGarden garden;
         // 12-12 (QT, precision round): Each existing forecast group draws a cocoa edge and a cream centre in the same mesh. 建议
+        // 12-13 (QX, battle 2.0): A pooled brush holds all charge predictions.
+        GaleBrush intent;
+        int capStart;
         readonly GaleBrush[] guide = new GaleBrush[6];
         // Billboard-plane centres and full sizes, in units of the rules body's radius.
         static readonly (float x, float y, float width, float height)[] FogPuffs = {
@@ -321,11 +329,69 @@ namespace Lingmu.World
                 rockViews.Add((rock.transform, rock.transform.localScale));
             }
             // 12-12 (QS, review round 10): Upload the stationary fringe and all rock feet together, once.
+            // 12-13 (QX, battle 2.0): Append caps after stone indices to reuse their spring. Wisps share the mist mesh. 建议
+            capStart = rockViews.Count;
+            var mushroomAsset = Resources.Load<GameObject>("Tins/tin_bumper");
+            foreach (var b in g.field.bumpers)
+            {
+                var mushroom = Instantiate(mushroomAsset, transform, false);
+                mushroom.name = "bumper " + (rockViews.Count - capStart);
+                mushroom.transform.position = W(b.p);
+                // 12-13 (QX, battle 2.0): Normalize the actual imported radius, independent of FBX units and the rotated lighthouse field. 建议
+                var capMesh = mushroom.GetComponentInChildren<MeshRenderer>();
+                float importedRadius = capMesh.localBounds.extents.x * Mathf.Abs(capMesh.transform.lossyScale.x);
+                mushroom.transform.localScale *= b.r / Mathf.Max(.0001f, importedRadius);
+                capMesh.sharedMaterial = GaleTin.Paint("fox", arenaOwned);
+                keepClear.Add((new Vector3(b.p.x, 0, b.p.y), b.r));
+                rockViews.Add((mushroom.transform, mushroom.transform.localScale));
+            }
+            foreach (var w in g.field.wisps)
+                AddFog(new GaleBody { kind = "wisp", p = w, r = Gale.WispR }, PropFx.Ink("mist"));
+            if (!g.Boss) intent = new GaleBrush(transform, "charge preview", ink, arenaOwned, 96, 1);
             garden.Finish();
             rockSquish = new float[rockViews.Count]; rockVel = new float[rockViews.Count];
             if (g.Boss) BuildLighthouse(g);
             // 12-12 (QT, precision round): Both contact stamps now share the dynamic impact mesh.
             BuildAim(); SetWind(g.field.wind);
+        }
+
+        // 12-13 (QX, battle 2.0): Fit the tin after measuring the whole coat.
+        internal void Equip(PetView pet, bool evolved) => pet.tin = new GaleTin(pet, evolved, fx, arenaOwned);
+
+        // 12-13 (QX, battle 2.0): The pop effect replaces the puff on the recorded frame.
+        internal void PopWisp(GV at)
+        {
+            for (int i = 0; i < fogViews.Count; i++)
+            {
+                var fog = fogViews[i];
+                if (fog.body.kind != "wisp" || !fog.body.p.Equals(at)) continue;
+                fog.renderer.gameObject.SetActive(false);
+                fogViews.RemoveAt(i);
+                return;
+            }
+        }
+
+        // 12-13 (QX, battle 2.0): Dash the path by distance so a slow tail never turns into a solid stripe. 建议
+        internal void Intent(GaleState g, bool visible, GaleShot after = null)
+        {
+            if (intent == null) return;
+            if (visible) foreach (var foe in g.foes)
+            {
+                var shot = Gale.PredictCharge(g, foe, after);
+                if (shot == null) continue;
+                float walked = 0, next = foe.body.r;
+                var red = new Color(.93f, .39f, .34f, .82f);
+                for (int i = 1; i < shot.path.Count; i++)
+                {
+                    var d = shot.path[i] - shot.path[i - 1];
+                    walked += d.Len;
+                    if (walked < next) continue;
+                    var dir = Dir(d);
+                    intent.Stamp(Brush.Dot, W(shot.path[i], .135f), Vector3.Cross(Vector3.up, dir) * .115f, dir * .36f, red);
+                    next += .44f;
+                }
+            }
+            intent.Flush();
         }
 
         void BuildLighthouse(GaleState g)
@@ -388,10 +454,13 @@ namespace Lingmu.World
             }
             mesh.uv = uv; mesh.triangles = triangles;
             // The battle scene checks locate this renderer by its original name and field position.
-            fog.renderer = Stamp(transform, "fog wreath", mist, FogInk, Vector3.one * cloud.r, mesh);
-            fog.renderer.transform.position = W(cloud.p, .94f);
+            // 12-13 (QX, battle 2.0): Wisps never enter the boss shield count. 建议
+            bool wisp = cloud.kind == "wisp";
+            fog.renderer = Stamp(transform, wisp ? "wisp" : "fog wreath", mist,
+                wisp ? new Color(.89f, .82f, 1, .77f) : FogInk, Vector3.one * (cloud.r * (wisp ? .52f : 1)), mesh);
+            fog.renderer.transform.position = W(cloud.p, wisp ? .31f : .94f);
             fogViews.Add(fog);
-            FogCount++;
+            if (!wisp) FogCount++;
         }
 
         static void ShapeFog(FogView fog, float time, float spread)
@@ -475,7 +544,8 @@ namespace Lingmu.World
             if (on)
             {
                 runner = v;
-                v.tail.Start(v.jelly.position + Vector3.up * (v.height * .41f), fx.Clock);
+                // 12-13 (QX, battle 2.0): Start the closed-tin trail on the bowl instead of the standing animal. 建议
+                v.tail.Start(v.jelly.position + Vector3.up * ((v.tin == null ? v.height : v.DisplayHeight) * .41f), fx.Clock);
             }
             // 12-12 (QT, precision round): A relay only remembers who passed to it during the current replay.
             else
@@ -598,6 +668,13 @@ namespace Lingmu.World
         {
             var hit = W(h.at);
             if (h.kind == "rock") KnockRock(h.index, .06f + .085f * hard);
+            // 12-13 (QX, battle 2.0): Impact is on the rim of the cap. 建议
+            else if (h.kind == "bumper")
+            {
+                KnockRock(capStart + h.index, .24f + .14f * hard);
+                fx.Bumper(W(h.at, .7f * Gale.BumperR), Dir(h.normal), h.speed);
+                return;
+            }
             else garden.Flap(hit, hard);
             fx.Bank(hit, Dir(h.normal), hard);
         }
@@ -647,6 +724,8 @@ namespace Lingmu.World
             {
                 if (!p.jelly || !p.holder.gameObject.activeInHierarchy) continue;
                 // 12-13 (QW, owner feedback): The pressed pose stays at its peak for the pair hold.
+                // 12-13 (QX, battle 2.0): Keep lid movement on the game clock during contact holds.
+                p.tin?.Tick(dt);
                 if (p.startle < 9) p.startle += frames;
                 if (p.locked)
                 {
@@ -821,14 +900,19 @@ namespace Lingmu.World
             var verts = baked.vertices;
             Destroy(baked);
             // 12-12 (QT, precision round): The lowest level vertex can be different from all eight leaning toe tips. 建议
-            float widest = 0, low = float.MaxValue;
+            // 12-13 (QX, battle 2.0): Reuse the spawn-time bake for the tucked footprint. No per-frame vertex reads. 建议
+            float widest = 0, seated = 0, low = float.MaxValue;
             for (int i = 0; i < verts.Length; i++)
             {
                 var v = verts[i] = toFeet.MultiplyPoint3x4(verts[i]);
                 if (v.y < low) { low = v.y; pet.soles[0] = v; }
                 widest = Mathf.Max(widest, v.x * v.x + v.z * v.z);
+                // 12-13 (QX, battle 2.0): Preserve head width by only folding the long axis of the seated pet.
+                float depth = v.z * GaleTin.TuckedDepth;
+                seated = Mathf.Max(seated, v.x * v.x + depth * depth);
             }
             pet.coat = Mathf.Sqrt(widest);
+            pet.seatedRadius = Mathf.Sqrt(seated);
             // 12-12 (QT, precision round): Fit the tilt supports once, in the same local coordinates as the upright paw. 建议
             for (int i = 1; i < pet.soles.Length; i++)
             {
@@ -890,7 +974,8 @@ namespace Lingmu.World
             if (v.speedParam && v.reaction <= 0)
             {
                 // 12-13 (QW, owner feedback): Match the field's contact speed without changing the replay velocity. 建议
-                var (param, rate) = PetClips.GroundStride(v.species, Mathf.Min(v.drive, 6f), v.DisplayHeight);
+                // 12-13 (QX, battle 2.0): A tucked pet keeps its idle and reaction clips.
+                var (param, rate) = PetClips.GroundStride(v.species, v.tin != null ? 0 : Mathf.Min(v.drive, 6f), v.DisplayHeight);
                 // 12-13 (QW, owner feedback): Finish the walking blend on the same sample as the recorded stop. 建议
                 float value = param == 0 ? 0 : Mathf.MoveTowards(v.anim.GetFloat(PetClips.SpeedId), param, dt * 12);
                 v.anim.SetFloat(PetClips.SpeedId, value);
@@ -1079,6 +1164,8 @@ namespace Lingmu.World
                 // 12-13 (QW, owner feedback): The first recoil must be visible to the replay coroutine before the next Update.
                 Receive(pet);
                 fx.ContactPose(pet);
+                // 12-13 (QX, battle 2.0): Refit immediately for coroutine captures.
+                pet.tin?.Pose();
                 if (pet.struckBy != null) moving = true;
             }
             // 12-12 (QT, precision round): Resting pets only need ground distances. Moving silhouettes also get a screen-space gap.
@@ -1100,7 +1187,9 @@ namespace Lingmu.World
                     // 12-12 (QT, precision round): Correct either sign of foot drift with one transform read for every support on the body.
                     var pose = p.jelly.localToWorldMatrix;
                     float lift = float.NegativeInfinity;
-                    foreach (var sole in p.soles) lift = Mathf.Max(lift, -pose.MultiplyVector(sole).y);
+                    // 12-13 (QX, battle 2.0): Plant the rolled foot of the bowl, not the tucked paws. 建议
+                    if (p.tin != null) lift = Gale.PetR * .76f * new Vector2(pose.m10, pose.m12).magnitude;
+                    else foreach (var sole in p.soles) lift = Mathf.Max(lift, -pose.MultiplyVector(sole).y);
                     // 12-13 (QW, owner feedback): Plant on the current replay sample from the first tick.
                     p.planted = p.holder.position + Vector3.up * (lift + p.hop * p.holder.localScale.y);
                     // 12-12 (QT, precision round): Let the friendship step return with the last centimetres of the hop. 建议
@@ -1110,7 +1199,9 @@ namespace Lingmu.World
                 }
                 // 12-12 (QT, precision round): Keep even a shrinking farewell on the safe side of the posts until it disappears.
                 var scale = p.jelly.localScale;
-                p.radius = (Mathf.Max(p.Footprint, p.coat * Mathf.Max(scale.x, scale.z)) + p.clearance) * p.holder.localScale.x;
+                // 12-13 (QX, battle 2.0): A hidden tail must not push the tin away from the collision.
+                float coat = p.tin != null ? Gale.PetR : p.coat;
+                p.radius = (Mathf.Max(p.Footprint, coat * Mathf.Max(scale.x, scale.z)) + p.clearance) * p.holder.localScale.x;
                 if (p.radius > 0 && !p.locked) Constrain(p);
                 if (!cam || !moving) { p.lastPos = p.holder.position; continue; }
                 ProjectPet(p, cam, pixels);
@@ -1189,7 +1280,8 @@ namespace Lingmu.World
             // 12-12 (QS, review round 10): Only scale the fallback. The oriented skin matrix already contains the larger fitted model. 建议
             p.centre = p.jelly.position + Vector3.up * (p.DisplayHeight * .5f);
             p.axes = new Vector2(p.Footprint, p.DisplayHeight * .5f);
-            if (p.skin)
+            // 12-13 (QX, battle 2.0): Use the tin silhouette while the pet is tucked.
+            if (p.tin == null && p.skin)
             {
                 var box = p.skin.localBounds;
                 var matrix = p.skin.localToWorldMatrix;
@@ -1438,7 +1530,8 @@ namespace Lingmu.World
             int bounce = path.Count, end = path.Count - 1;
             foreach (var h in shot.hits)
             {
-                if (h.by != slot || h.kind == "fogbreak") continue;
+                // 12-13 (QX, battle 2.0): A wisp does not change direction.
+                if (h.by != slot || h.kind is "fogbreak" or "wisp") continue;
                 int index = Mathf.RoundToInt(h.t / Gale.Dt);
                 if (bounce == path.Count) bounce = index;
                 else { end = Mathf.Min(end, index); break; }

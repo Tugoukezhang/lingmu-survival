@@ -11,8 +11,15 @@ namespace Lingmu.World
         {
             if (foe == null || !foe.holder || foe.boss) return;
             var state = foe.tail;
+            // 12-13 (QX, battle 2.0): Keep the just-lost plate for the short split. A duplicate sync must not restart it. 建议
+            int before = state.total == max ? state.left : 0;
             state.total = Mathf.Max(0, max);
             state.left = Mathf.Clamp(left, 0, state.total);
+            if (state.left != before)
+            {
+                state.previousPlates = before;
+                if (state.left < before) state.cracked = clock;
+            }
             if (state.left == 0)
             {
                 if (state.shell) state.shell.enabled = false;
@@ -30,7 +37,8 @@ namespace Lingmu.World
             var away = Vector3.ProjectOnPlane(at - from, Up).normalized;
             if (away.sqrMagnitude < .01f) away = Vector3.right;
             foe.tail.cracked = clock;
-            Fragments(at, away, (2 + Detail) * Mathf.Min(3, pieces), false);
+            // 12-13 (QX, battle 2.0): Release small directed cloud knots, leaving room for the final burst. 建议
+            Fragments(at, away, (2 + Detail) * Mathf.Min(2, pieces), false);
             UI.GameAudio.Layer("Sfx/gale_rock", .31f, ReplaySpeed * 1.38f);
         }
 
@@ -40,42 +48,74 @@ namespace Lingmu.World
             if (foe == null || !foe.jelly || foe.boss) return;
             ShellShow(foe, 0, foe.tail.total);
             var at = ShellCentre(foe);
-            comboUntil = clock + .65f;
-            Fragments(at, default, 9 + 4 * Detail, true);
-            Flash(at + front * (.59f * foe.DisplayHeight), 1.44f, 1);
-            Sparks(at, Up, 8 + Detail * 3, 1.21f, Honey);
-            Shock(at, 2.18f, Honey, .44f);
-            Shock(at, 1.70f, Lilac, .42f, .064f);
+            // 12-13 (QX, battle 2.0): Keep the key on the projected chest rather than lifting it towards the face. 建议
+            comboUntil = Mathf.Max(comboUntil, clock + .75f);
+            var chest = foe.Torso;
+            var key = chest + (lastEye - chest).normalized * (foe.DisplayHeight * .64f);
+            Fragments(at, default, 6 + 2 * Detail, true);
+            Flash(key, 1.58f, 1, true);
+            Sparks(key, Up, 10 + Detail * 4, 1.21f, Honey);
+            // 12-13 (QX, battle 2.0): A five-frame halo of staggered strokes precedes the double ground wave. 建议
+            if (!reduced)
+            {
+                int count = 8 + 3 * Detail;
+                float turn = R(0, Tau);
+                for (int i = 0; i < count; i++)
+                {
+                    float a = turn + (i + R(-.18f, .18f)) * Tau / count;
+                    var axis = right * Mathf.Cos(a) + up * Mathf.Sin(a);
+                    Emit(Brush.Ray, key, axis, R(.67f, 1.32f), .164f, (i & 1) == 0 ? Honey : Milk,
+                        end: foe.DisplayHeight * R(.42f, .56f));
+                }
+            }
+            Shock(at, 2.26f, Honey, .44f, .021f);
+            Shock(at, 1.82f, Lilac, .43f, .073f);
             if (Beat == breakAt) return;
             breakAt = Beat;
+            stampAt = float.PositiveInfinity;
             Shake(.17f, Up, .036f, .29f, at);
             Game.Haptics.Pulse(38, 222, ReplaySpeed, true);
             UI.GameAudio.Layer("Sfx/gale_thump", .48f, .79f * ReplaySpeed);
             UI.GameAudio.Layer("Sfx/gale_light", .62f, 1.16f * ReplaySpeed);
-            DrawBreak();
         }
 
-        // 12-13 (QX, battle 2.0): Bias spore spray towards the outgoing bounce. 建议
+        // 12-13 (QX, battle 2.0): Compress a pink ripple, lift a cream puff and kick a fan of petals towards the rebound. 建议
         internal void Bumper(Vector3 at, Vector3 normal, float speed)
         {
             float k = Mathf.Clamp01(speed / Rules.Gale.MaxLaunch);
-            at.y = Mathf.Max(at.y, centre.y + .19f);
-            var peach = Color.Lerp(new Color(1, .69f, .54f), Milk, comboHeat * .36f);
-            Shock(at, .72f + .51f * k, peach, .29f);
-            Sparks(at, normal, 6, .71f + .21f * k, peach);
-            Puffs(at, normal * .72f, 2, .43f, Milk);
-            for (int i = 0; i <= Detail; i++)
-                Emit(Brush.Rose, at, normal * 1.2f + Up * R(1.7f, 3.2f) + Radial(Tau * i / 3), .24f, .46f, Milk, 11, R(-6, 6));
+            at.y = Mathf.Max(at.y, centre.y + .28f);
+            var pink = Color.Lerp(new Color(1, .53f, .68f), Milk, comboHeat * .25f);
+            Emit(Brush.Boing, Ground(at), default, 1.11f + .43f * k, .43f, pink);
+            Shock(at, .87f + .29f * k, Milk, .31f, .064f);
+            Sparks(at, normal, 6, .88f + .21f * k, pink);
+            Puffs(at, Up * 1.46f + normal * .37f, 2, .82f, Milk);
+            int count = 6 + Detail;
+            for (int i = 0; i < count; i++)
+            {
+                var side = Radial(Tau * (i + .24f) / count);
+                var v = normal * .92f + Up * R(2.2f, 3.81f) + side * R(2.36f, 3.16f);
+                Emit((i & 1) == 0 ? Brush.PinkPetal : Brush.Rose, at + side * .16f, v, R(.34f, .52f),
+                    .52f, Milk, 12, R(-7, 7), i * 2.4f, .16f);
+                if ((i & 1) == 0) Emit(Brush.GoldTip, at, v * 1.22f, .26f, .39f, Milk, 13, delay: .03f);
+            }
             Shake(.04f + .027f * k, normal, .009f, .15f, at);
         }
 
-        // 12-13 (QX, battle 2.0): Lilac breath unravels quietly so a small pickup cannot be mistaken for BREAK. 建议
+        // 12-13 (QX, battle 2.0): Swell for three beats, then peel off clouds at different heights and leave tiny glints. 建议
         internal void WispPop(Vector3 at)
         {
-            var spot = at + Up * Mathf.Max(0, centre.y + .36f - at.y);
-            Puffs(spot, wind * .19f, 2, .64f, new Color(.79f, .75f, 1, .81f));
-            Emit(Brush.Swirl, spot, Up * .76f, .58f, .38f, Lilac, spin: 3);
-            Emit(Brush.Twinkle, spot, Up * 1.4f, .27f, .28f, Milk);
+            var spot = at + Up * Mathf.Max(0, centre.y + .46f - at.y);
+            Emit(Brush.WispBud, spot, default, 1.13f, .166f, Milk);
+            int count = Detail == 0 ? 3 : 4;
+            for (int i = 0; i < count; i++)
+            {
+                float a = (i + .34f) * Tau / count;
+                var side = right * Mathf.Cos(a) + up * (.55f * Mathf.Sin(a));
+                var v = side * 2.12f + Up * .91f + wind * .085f;
+                Emit((Brush)((int)Brush.CloudBall + i), spot + side * .19f, v, R(.67f, .89f), .51f,
+                    Alpha(Color.white, .90f), 1.6f, i % 2 == 0 ? -2 : 2, a * .24f, .32f, delay: .092f);
+                Emit(Brush.GoldTip, spot + side * .31f, v * 1.34f, .31f, .41f, Milk, 2, 1.2f, delay: .115f);
+            }
         }
 
         // 12-13 (QX, battle 2.0): One glint and one short pitched tick, even when several contacts share a frame. 建议
@@ -83,7 +123,8 @@ namespace Lingmu.World
         {
             comboHeat = Mathf.Clamp01((combo - 1) / 7f);
             if (combo <= 0) return;
-            if (combo > 1) comboUntil = clock + .46f;
+            // 12-13 (QX, battle 2.0): A tiny tick must not cut the longer area reserve short. 建议
+            if (combo > 1) comboUntil = Mathf.Max(comboUntil, clock + .46f);
             var spot = at + Up * Mathf.Max(.18f, centre.y + .49f - at.y);
             Emit(Brush.Wish, spot, Up * .94f, .16f + .08f * comboHeat, .22f, Milk, spin: 1.8f);
             UI.GameAudio.Layer("Sfx/gale_tick", .16f, ReplaySpeed * (.88f + .057f * Mathf.Min(combo, 12)));
@@ -117,9 +158,9 @@ namespace Lingmu.World
                 "fire" => 0, "water" => 1, "light" => 2, "dark" => 3, "grass" => 4, "ice" => 5,
                 _ => mate == null ? 2 : School(mate)
             };
-            comboUntil = clock + .58f;
-            var spot = at + Up * Mathf.Max(0, centre.y + .35f - at.y);
-            ElementBurst(school, spot, Mathf.Max(.01f, radius), true);
+            // 12-13 (QX, battle 2.0): Hold the relay budget until the last falling glints and fading imprint retire. 建议
+            comboUntil = Mathf.Max(comboUntil, clock + .78f);
+            Relay(school, at, Mathf.Max(.01f, radius));
         }
     }
 }

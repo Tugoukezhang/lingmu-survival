@@ -174,7 +174,8 @@ namespace Lingmu.World
                 hit.speed >= 9 || (hit.speed >= 7.2f && (hit.eff > 1 || hit.banks > 0)) ? Weight.Crit :
                 hit.speed >= 6 || hit.eff > 1 || hit.rail ? Weight.Strong : Weight.Hit;
             if (pass) target.relayFrom = hitter;
-            if (pass || hit.combo) comboUntil = clock + .45f;
+            // 12-13 (QX, battle 2.0): Short same-frame hits must not retire a longer relay early. 建议
+            if (pass || hit.combo) comboUntil = Mathf.Max(comboUntil, clock + .45f);
             // 12-13 (QW, owner feedback): Keep the world-space approach even if the runner turns during the hold.
             // 12-13 (QX, battle 2.0): Use the recorded wind bonus as a fallback for direct replay entries.
             if (hit.rail) hitter.tail.rail = true;
@@ -301,7 +302,8 @@ namespace Lingmu.World
             float scale = tier == Weight.Graze ? .83f : tier == Weight.Evolution ? 1.22f : strong ? 1.12f : 1;
             // 12-13 (QX, battle 2.0): Let individual paper shapes cross the seam. Stop the decal short of the expanding shock front. 建议
             float width = 2 * target.Footprint * scale;
-            ElementBurst(School(source), core, Mathf.Min(1.61f, width), false);
+            // 12-13 (QX, battle 2.0): Do not duplicate a teammate's full-area burst on a contact. 建议
+            ElementBurst(School(source), core, Mathf.Min(1.61f, width));
             Emit(Seal(source), Ground(target.jelly.position), default, width * .85f, strong ? .46f : .40f,
                 Alpha(Color.white, .59f), spin: 1.4f, end: width * 1.44f, flat: true, delay: .054f);
             if (id != null) Bits(source, core, id, scale, strong);
@@ -398,13 +400,9 @@ namespace Lingmu.World
                 tail.banks = 0;
             }
             tail.wasMoving = tail.live;
-            if (!tail.live)
-            {
-                if (tail.count == 0) tail.rail = false;
-                return;
-            }
-            // 12-13 (QX, battle 2.0): Leave spaced wavelets along the path, without adding a second wave in a held pose. 建议
-            if (tail.rail && !pet.locked && clock >= tail.nextWave && pet.gait > Gale.StopSpeed)
+            // 12-13 (QX, battle 2.0): BankGlow is authoritative even in a static sample or a paused stroke. Only moving tins emit wavelets. 建议
+            if (!tail.live && tail.count == 0) tail.rail = false;
+            if (tail.live && tail.rail && !pet.locked && clock >= tail.nextWave && pet.gait > Gale.StopSpeed)
             {
                 Shock(feet, .84f, Alpha(Zephyr, .79f), .26f);
                 tail.nextWave = clock + (Detail == 0 ? .22f : .14f);
