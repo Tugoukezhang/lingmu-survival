@@ -30,6 +30,10 @@ namespace Lingmu.World
         internal readonly Material strokeInk;
         readonly Material white;
         readonly GaleBrush impact;
+        // 12-13 (QW, owner feedback): One arena-owned batch for all live skills. Read learned passives and the displayed outro only. 建议
+        readonly GaleBrush skills;
+        readonly Lingmu.UI.GaleView battle;
+        int Detail => reduced || DeviceTier.ReduceParticles ? 0 : DeviceTier.Current == DeviceTier.Level.Mid ? 1 : 2;
         // 12-12 (QT, precision round): GaleArena owns the painted strength band. The effects only need the current shooter.
         Transform shooterRing;
         readonly Vector3 centre;
@@ -84,6 +88,14 @@ namespace Lingmu.World
             strokeInk.SetTexture("_BaseMap", Resources.Load<Texture2D>("Gale/GaleImpact"));
             owned.Add(strokeInk);
             impact = new GaleBrush(root, "gale contacts", strokeInk, owned, ComboLimit + 128, 2);
+            // 12-13 (QW, owner feedback): Leave the ivory contact above the pigment. One lookup at construction, never during a hit. 建议
+            var view = Object.FindAnyObjectByType<Lingmu.UI.GaleView>();
+            if (view && view.State?.seed == seed) battle = view;
+            var skillInk = new Material(ink) { name = "Gale skills" };
+            skillInk.EnableKeyword("GALE_SKILL");
+            skillInk.SetTexture("_BaseMap", Resources.Load<Texture2D>("Gale/GaleSkills"));
+            owned.Add(skillInk);
+            skills = new GaleBrush(root, "gale skills", skillInk, owned, ComboLimit + 96, 1);
             white = new Material(ink) { name = "Gale pet flash" };
             white.EnableKeyword("GALE_FLASH");
             // 12-13 (QV, review round 11): A white mix keeps highlights below clipping when the target is already sunlit.
@@ -196,6 +208,8 @@ namespace Lingmu.World
             for (int i = 0; i < live; i++)
             {
                 bool key = pool[i].brush is Brush.Pearl or Brush.Violet or Brush.DryRing or Brush.GoldSilk;
+                // 12-13 (QW, owner feedback): Shed loose trail flecks before a burst or a real heal.
+                key |= IsFilm(pool[i].brush) || pool[i].brush == Brush.Sweep || pool[i].from != null;
                 if (drop > 0 && (!key || keep >= budget)) { drop--; continue; }
                 if (i != keep) pool[keep] = pool[i];
                 keep++;
@@ -445,6 +459,8 @@ namespace Lingmu.World
         // 12-13 (QU, review round 10): Offset the banks in depth, phase and height. Even the last shield has a translucent front and back. 建议
         void Shield(Pet pet, int layers)
         {
+            // 12-13 (QW, owner feedback): Use the last displayed wreath count for the next cast, never the simulated end of a shot. 建议
+            fogVisible = layers > 0;
             if (layers <= 0) return;
             float h = pet.DisplayHeight, density = Mathf.Clamp01(layers / 3f);
             int banks = DeviceTier.ReduceParticles || layers < 3 ? 2 : 3;
@@ -480,6 +496,11 @@ namespace Lingmu.World
             var shooter = shooterRing && shooterRing.gameObject.activeSelf ? shooterRing.parent : null;
             // 12-12 (QT, precision round): Include the independent ambient marks in the budget on each redraw.
             accents = 0;
+            // 12-13 (QW, owner feedback): A coroutine repaint submits a fresh mesh but never repeats a result.
+            skills.BeginSkills(cam);
+            // 12-13 (QW, owner feedback): Bind after all pets have spawned, while the wild list is still in replay order.
+            if (!movesBound) BindWildMoves(pets);
+            Outro();
             // 12-13 (QV, review round 11): Keep the beam and its source together when the last guardian holder disappears.
             if (beam && (!guardian.holder || !guardian.holder.gameObject.activeInHierarchy)) beam.enabled = false;
             Wind(pets, cam);
@@ -496,7 +517,9 @@ namespace Lingmu.World
                 if (!p.foe && shooter && shooter != p.holder)
                     paint.Stamp(Brush.Ring, Ground(feet), Vector3.right * 1.91f, Vector3.forward * 1.91f, new Color(1, .87f, .58f, .88f));
                 // 12-12 (QT, precision round): Draw from the resolved pose even while the holder advances through a pass. 建议
-                if (p.pull > 0) Gather(p);
+                // 12-13 (QW, owner feedback): Rail drawing and wild wind-up have no pull value. Clear the stamp immediately on cancel. 建议
+                if (p.charging || p.pull > 0) Gather(p);
+                else p.tail.chargeAt = -1;
                 // 12-13 (QU, review round 10): Place both effects after pose resolution, including a coroutine repaint before LateUpdate.
                 if (p.boss)
                 {
@@ -519,12 +542,24 @@ namespace Lingmu.World
             if (vineEnd > clock) Vines();
             // 12-12 (QT, precision round): Budget reserved delays as live, leaving room for the accents already submitted.
             Trim(Mathf.Max(0, Limit - accents));
+            // 12-13 (QW, owner feedback): Give the newest contact first claim on remaining area before older dust and footprint fades. 建议
+            for (int i = live - 1; i >= 0; i--)
+            {
+                ref var mark = ref pool[i];
+                if (!IsFilm(mark.brush)) continue;
+                float age = Age(mark);
+                if (age >= 0) DrawSkill(mark, age, age / mark.life);
+            }
             for (int i = 0; i < live; i++)
             {
                 ref var f = ref pool[i];
+                // 12-13 (QW, owner feedback): Never submit the same flipbook twice.
+                if (IsFilm(f.brush)) continue;
                 float t = Age(f);
                 if (t < 0) continue;
                 float k = t / f.life;
+                // 12-13 (QW, owner feedback): Keep skill cells out of the existing impact sheet's shard fallback.
+                if ((int)f.brush >= (int)Brush.Ember) { DrawSkill(f, t, k); continue; }
                 if ((int)f.brush >= (int)Brush.Pearl) { DrawImpact(f, t, k); continue; }
                 float fade = f.brush is Brush.Heart or Brush.Petal ? 1 - Mathf.SmoothStep(0, 1, (k - .64f) / .36f) : 1 - k * k;
                 float size = Mathf.Lerp(f.size, f.end, f.end > f.size ? 1 - (1 - k) * (1 - k) : k * k);
@@ -539,6 +574,8 @@ namespace Lingmu.World
             }
             // 12-12 (QT, precision round): All new stamps use one upload and one shared material. 建议
             paint.Flush();
+            // 12-13 (QW, owner feedback): Flush even an empty frame so no retired glyph or link stays visible.
+            skills.Flush();
             impact.Flush();
         }
 
@@ -643,6 +680,10 @@ namespace Lingmu.World
             internal readonly float[] times = new float[24];
             internal int first, count, emitted;
             internal float next;
+            // 12-13 (QW, owner feedback): Timestamp each pet independently of the shared launch pose. 建议
+            internal float chargeAt = -1;
+            // 12-13 (QW, owner feedback): Wild tackles carry a neutral stroke and still shed the charging animal's own element.
+            internal string moveElement;
             internal bool live;
 
             internal void Start(Vector3 at, float t)
@@ -673,11 +714,11 @@ namespace Lingmu.World
                 // 12-12 (QT, precision round): Skip short jitter at a settling paw. 建议
                 if (tail.count == 0 || delta.sqrMagnitude > .15f * .15f)
                 {
-                    if (tail.count != 0 && clock >= tail.next && p.stretch > .016f)
+                    // 12-13 (QW, owner feedback): Use the replay speed, independent of rig stretch. Thin secondary marks on slower phones. 建议
+                    if (tail.count != 0 && clock >= tail.next && p.gait > Gale.StopSpeed)
                     {
                         Element(p, head, delta.normalized, tail.emitted++);
-                        // 12-12 (QS, review round 10): Keep the continuous ribbon, reduce decorative emission rate by 35%. 建议
-                        tail.next = clock + .08f;
+                        tail.next = clock + (Detail == 0 ? .14f : Detail == 1 ? .10f : .08f);
                     }
                     tail.points[end] = head; tail.times[end] = clock;
                     if (tail.count < n) tail.count++;
@@ -696,6 +737,10 @@ namespace Lingmu.World
             var lastScreen = cam.WorldToScreenPoint(last);
             var edge = Vector3.zero;
             Color prev = Alpha(color, 0);
+            // 12-13 (QW, owner feedback): Lay the painted filament inside the existing gust, with identical joins and face gaps. 建议
+            var wake = (Brush)((int)Brush.Wake + ElementIndex(p));
+            Color lastInk = Alpha(Color.white, 0);
+            float width = p.element == "火" ? .88f : p.element == "水" ? .76f : .67f;
             float u = 0;
             for (int i = 1; i < tail.count; i++)
             {
@@ -716,34 +761,42 @@ namespace Lingmu.World
                 // 12-13 (QV, review round 11): Keep the travelling gust under the same wind ceiling and out of the eye line. 建议
                 Color ink = Alpha(color, windAlpha * f * Mathf.SmoothStep(0, 1, v * 3));
                 var screen = cam.WorldToScreenPoint(point);
+                // 12-13 (QW, owner feedback): Pigment follows the visible run even in still air, independent of the field-wind brightness. 建议
+                var pigment = Alpha(Color.white, .88f * Mathf.Sqrt(f) * Mathf.SmoothStep(0, 1, v * 4));
                 if (!CrossesFace(lastScreen, screen, Mathf.Max(edge.magnitude, next.magnitude)))
+                {
                     impact.Strip(Brush.Gust, last - edge, last + edge, point + next, point - next, prev, ink, u, v, true);
+                    skills.Strip(wake, last - edge * width, last + edge * width, point + next * width, point - next * width,
+                        lastInk, pigment, u, v, true);
+                }
+                lastInk = pigment;
                 lastScreen = screen;
                 last = point; edge = next; prev = ink; u = v;
             }
         }
 
-        // 12-12 (QR, review round 9): Alternate the large motif and fine accents. No per-element material or emitter. 建议
+        // 12-13 (QW, owner feedback): Vary the silhouette and motion as well as colour, keeping each emission rooted in a real path sample. 建议
         void Element(Pet p, Vector3 head, Vector3 forward, int i)
         {
             var side = Vector3.Cross(front, forward).normalized * (i % 2 == 0 ? 1 : -1);
-            var at = head + side * R(.13f, .4f);
+            var at = head + side * (i % 3 == 0 ? .32f : .19f);
             var v = side * .58f - forward * .9f + Up * .64f;
-            var ink = Tint(p);
+            bool extra = Detail == 2 || (Detail == 1 && i % 2 == 0);
+            float size = i % 3 == 0 ? .39f : .25f;
             switch (p.element)
             {
                 case "火":
-                    Emit(Brush.Flame, at, v, .39f, .46f, Color.white, angle: R(-.55f, .55f));
-                    Emit(Brush.Dot, at, v * 1.9f, .13f, .58f, Honey);
+                    Emit(Brush.Ember, at, v + Up * .42f, size, .39f, Color.white, angle: .32f * Mathf.Sin(i));
+                    if (extra) Emit(Brush.Glint, at, v * 1.9f, .14f, .46f, Color.white);
                     break;
                 case "水":
-                    Emit(Brush.Drop, at, v * 1.5f, .31f, .52f, Color.white, 6);
-                    if (i % 3 == 0) Ring(at, Alpha(ink, .86f), 1.25f, .45f);
+                    Emit(Brush.Dew, at, v * 1.5f, size, .42f, Color.white, 6);
+                    if (extra) Emit(Brush.Dew, at, v * 2 + Up * .52f, .17f, .43f, Color.white, 10);
                     break;
-                case "森": Emit(Brush.Leaf, at, v, .43f, .62f, Color.white, 2, 8, i); break;
-                case "光": Emit(Brush.Star, at, v, .41f, .53f, Milk, spin: 2); break;
-                case "暗": Emit(Brush.Wisp, at, v, .51f, .54f, Color.white, spin: -2); break;
-                default: Emit(Brush.Curl, at, v, .47f, .49f, Milk, spin: 3); break;
+                case "森": Emit(Brush.LeafTip, at, v, size, .46f, Color.white, 2, 7, i); break;
+                case "光": Emit(Brush.Glint, at, v, size, .40f, Color.white, spin: 2); break;
+                case "暗": Emit(Brush.WispTip, at, v, size * 1.22f, .48f, Color.white, spin: -2); break;
+                default: Emit(Brush.Breeze, at, v, size, .39f, Color.white, spin: 3); break;
             }
         }
     }

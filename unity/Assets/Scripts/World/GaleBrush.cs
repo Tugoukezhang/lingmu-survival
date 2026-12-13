@@ -15,7 +15,11 @@ namespace Lingmu.World
         Ring, Feather, Dot, SunPool, Sprig, Clover, Daisies, Caps,
         Bush, Grass, Sheen, Flag, Mist, Poppies, Cedar, Halo,
         // 12-12 (QT, precision round): The separate impact sheet keeps the old garden and veil UVs intact.
-        Pearl, DryRing, MilkCloud, Blossom, StarChip, Gust, GoldSilk, Sweep, Violet
+        Pearl, DryRing, MilkCloud, Blossom, StarChip, Gust, GoldSilk, Sweep, Violet,
+        // 12-13 (QW, owner feedback): GaleSkills keeps fire, water, light, dark, forest and neutral in the same order in each bank. 建议
+        Ember, Dew, Glint, WispTip, LeafTip, Breeze, Note, Mend,
+        Acorn, Frost, Guard, Down, Lantern, Vortex, Moon, CloudCurl,
+        Film, Wake = Film + 24, Seal = Wake + 6, FogSeal = Seal + 6, HealSeal, JoySeal
     }
 
     // 12-12 (QS, review round 10): Keep the arena batch, with a separate height mask for airborne ink.
@@ -90,10 +94,78 @@ namespace Lingmu.World
             count = 0;
         }
 
+        // 12-13 (QW, owner feedback): Charge both projected triangles including transparent padding and overlap. Reserve space for contact after travel. 建议
+        Matrix4x4 clip;
+        float area, wakeArea;
+        internal void BeginSkills(Camera camera)
+        {
+            clip = camera.projectionMatrix * camera.worldToCameraMatrix;
+            area = wakeArea = 0;
+        }
+
+        // 12-13 (QW, owner feedback): Twice the projected triangle area divided by eight gives its fraction of the viewport. 建议
+        float ScreenArea(Vector3 a, Vector3 b, Vector3 c, Vector3 d)
+        {
+            Vector2 p = clip.MultiplyPoint(a);
+            Vector2 ab = (Vector2)clip.MultiplyPoint(b) - p, ac = (Vector2)clip.MultiplyPoint(c) - p;
+            Vector2 ad = (Vector2)clip.MultiplyPoint(d) - p;
+            return (Mathf.Abs(ab.x * ac.y - ab.y * ac.x) + Mathf.Abs(ac.x * ad.y - ac.y * ad.x)) * .125f;
+        }
+
+        // 12-13 (QW, owner feedback): In close-ups fit an oversized burst or decal before dropping it. Recheck perspective and never separate strip joins. 建议
+        bool FitsSkill(ref Vector3 a, ref Vector3 b, ref Vector3 c, ref Vector3 d, bool wake, bool air)
+        {
+            float cost = ScreenArea(a, b, c, d);
+            float room = .075f - area;
+            if (wake) room = Mathf.Min(room, .022f - wakeArea);
+            else
+            {
+                // 12-13 (QW, owner feedback): A full allowance can fit even a very near first strike. Only drop a mark if earlier ink is crowding it. 建议
+                float limit = air ? .028f : .044f;
+                float cap = Mathf.Min(room, limit);
+                if (cost > cap)
+                {
+                    if (room < limit && cap < .2f * cost) return false;
+                    float scale = .97f * Mathf.Sqrt(cap / cost);
+                    var mid = (a + c) * .5f;
+                    a = Vector3.LerpUnclamped(mid, a, scale); b = Vector3.LerpUnclamped(mid, b, scale);
+                    c = Vector3.LerpUnclamped(mid, c, scale); d = Vector3.LerpUnclamped(mid, d, scale);
+                    cost = ScreenArea(a, b, c, d);
+                }
+            }
+            if (!(cost > 0 && cost <= room)) return false;
+            area += cost;
+            if (wake) wakeArea += cost;
+            return true;
+        }
+
+        // 12-13 (QW, owner feedback): Sample inside the clear gutters of the packed 1024 by 512 sheet. Y counts down from the source top. 建议
+        static Rect SkillUV(Brush shape)
+        {
+            int i = (int)shape - (int)Brush.Ember;
+            if ((int)shape < (int)Brush.Wake)
+                return new Rect(96 * (i % 8) + 6, 96 * (i / 8) + 6, 84, 84);
+            if ((int)shape < (int)Brush.Seal)
+                return new Rect(774, 42 * ((int)shape - (int)Brush.Wake) + 5, 244, 32);
+            i = (int)shape - (int)Brush.Seal;
+            return new Rect(774 + 84 * (i % 3), 262 + 84 * (i / 3), 72, 72);
+        }
+
         // 12-12 (QS, review round 10): Keep 14 clear texels per 128 px effect cell, leaving 8.27% after the UV inset. Flat decals skip the air fade. 建议
         internal void Strip(Brush shape, Vector3 a, Vector3 b, Vector3 c, Vector3 d, Color left, Color right, float u0 = 0, float u1 = 1, bool air = false)
         {
             if (count >= verts.Length) return;
+            // 12-13 (QW, owner feedback): Use the existing vertex stream and ground fade, without changing impact or garden UVs. 建议
+            if ((int)shape >= (int)Brush.Ember)
+            {
+                bool wake = (int)shape >= (int)Brush.Wake && (int)shape < (int)Brush.Seal;
+                // 12-13 (QW, owner feedback): Do not charge a dried mark to the remaining budget. 建议
+                if (Mathf.Max(left.a, right.a) < .01f || !FitsSkill(ref a, ref b, ref c, ref d, wake, air)) return;
+                var rect = SkillUV(shape);
+                Write(a, b, c, d, left, right, (rect.x + u0 * rect.width) / 1024, (rect.x + u1 * rect.width) / 1024,
+                    1 - rect.yMax / 512, 1 - rect.y / 512, new Color32((byte)(air ? 255 : 0), 0, 0, 0));
+                return;
+            }
             // 12-12 (QT, precision round): Address the nine padded gouache stamps in the same fixed vertex format. 建议
             int tile = (int)shape - (int)Brush.Pearl;
             int cols = tile >= 0 ? 3 : 8, rows = tile >= 0 ? 3 : 4;
@@ -104,12 +176,19 @@ namespace Lingmu.World
             float bottom = (y + .032f) / rows, top = (y + .968f) / rows;
             // 12-12 (QR, review round 9): Keep thin solid strips on a single white texel even under extreme foreshortening. 建议
             if (shape == Brush.Solid) { l = r = (x + .5f) / 8; bottom = top = (y + .5f) / 4; }
-            Color32 from = linear ? left.linear : left;
-            Color32 to = left == right ? from : (Color32)(linear ? right.linear : right);
             // 12-13 (QU, review round 10): Reuse the dust bit in the impact atlas only for flying gusts. Pull and rail UVs stay fixed. 建议
             var masks = new Color32((byte)(air ? 255 : 0), (byte)(shape is Brush.Petal or Brush.DryRing ? 255 : 0),
                 (byte)(shape == Brush.Puff || (air && shape == Brush.Gust) ? 255 : 0),
                 (byte)(shape == Brush.SunPool ? 255 : shape == Brush.FogBank ? 128 : 0));
+            // 12-13 (QW, owner feedback): All sheets share the same colour conversion and quad winding.
+            Write(a, b, c, d, left, right, l, r, bottom, top, masks);
+        }
+
+        // 12-13 (QW, owner feedback): Share the packed upload instead of allocating renderers per skill.
+        void Write(Vector3 a, Vector3 b, Vector3 c, Vector3 d, Color left, Color right, float l, float r, float bottom, float top, Color32 masks)
+        {
+            Color32 from = linear ? left.linear : left;
+            Color32 to = left == right ? from : (Color32)(linear ? right.linear : right);
             verts[count++] = new Vertex { point = a - origin, color = from, uv = new Vector2(l, bottom), masks = masks };
             verts[count++] = new Vertex { point = b - origin, color = from, uv = new Vector2(l, top), masks = masks };
             verts[count++] = new Vertex { point = c - origin, color = to, uv = new Vector2(r, top), masks = masks };

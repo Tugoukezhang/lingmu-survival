@@ -32,7 +32,8 @@ Shader "Lingmu/GaleInk"
             #pragma vertex vert
             #pragma fragment frag
             // 12-12 (QT, precision round): Keep the lamp texture-free and independent of the ink sheet.
-            #pragma multi_compile_local _ GALE_STROKE GALE_FLASH GALE_VEIL GALE_LAMP
+            // 12-13 (QW, owner feedback): Reuse this single ink pass for the mixed-size skill atlas.
+            #pragma multi_compile_local _ GALE_STROKE GALE_FLASH GALE_VEIL GALE_LAMP GALE_SKILL
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
 
             // 12-12 (QS, review round 10): Preserve the existing property blocks for pulses, contact and wreath breakup. 建议
@@ -137,7 +138,13 @@ Shader "Lingmu/GaleInk"
                 float3 world = TransformObjectToWorld(p);
                 o.pos = TransformWorldToHClip(world);
                 // 12-12 (QT, precision round): Mask mip bleed at the new cell boundary without trimming the brush hairs. 建议
-                #if defined(GALE_STROKE)
+                // 12-13 (QW, owner feedback): Feather only the clear gutter of each packed region at coarse mips. Keep the stroke continuous across joins. 建议
+                #if defined(GALE_SKILL)
+                    float2 px = saturate(float2(o.uv.x, 1.0 - o.uv.y)) * float2(1024, 512);
+                    float2 cell = px.x < 768 ? px / 96.0 :
+                        (px.y < 256 ? (px - float2(768, 0)) / float2(256, 42) : (px - float2(768, 256)) / 84.0);
+                    o.card.xy = (frac(cell) - .5) * (px.x >= 768 && px.y < 256 ? float2(.81, 1.04) : float2(.90, .90));
+                #elif defined(GALE_STROKE)
                     o.card.xy = (frac(o.uv * 3) - .5) * .84;
                     // 12-13 (QU, review round 10): Keep the unscrolled edge mask and move only the dash grain along its length. 建议
                     if (v.masks.b > .5h)

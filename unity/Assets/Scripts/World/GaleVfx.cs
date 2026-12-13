@@ -7,18 +7,75 @@ namespace Lingmu.World
 {
     internal sealed partial class GaleFx
     {
-        // 12-12 (QT, precision round): A single soft underwash follows the strength band. Leave the launch end of the dotted path clear. 建议
+        // 12-13 (QW, owner feedback): Each element supplies a glyph, a painted path, four impact frames and an open footprint. 建议
+        static int ElementIndex(Pet p) => (p.tail.moveElement ?? p.element) switch
+        {
+            "火" => 0, "水" => 1, "光" => 2, "暗" => 3, "森" => 4, _ => 5
+        };
+        static Brush Glyph(Pet p) => (Brush)((int)Brush.Ember + ElementIndex(p));
+        static Brush Seal(Pet p) => (Brush)((int)Brush.Seal + ElementIndex(p));
+
+        // 12-13 (QW, owner feedback): WildActs selects the first damaging move. Bind its element once, including tackles by fire and water pets. 建议
+        bool movesBound;
+        void BindWildMoves(System.Collections.Generic.List<Pet> pets)
+        {
+            movesBound = true;
+            if (!battle || battle.State == null) return;
+            var foes = battle.State.foes;
+            int index = 0;
+            foreach (var pet in pets)
+            {
+                if (!pet.foe || pet.boss || index >= foes.Count) continue;
+                var mon = foes[index++].mon;
+                if (mon.species != pet.species || mon.skills == null) continue;
+                pet.tail.moveElement = Elements.Normal;
+                foreach (var id in mon.skills)
+                {
+                    var skill = GameData.Skill(id);
+                    if (skill.power <= 0) continue;
+                    pet.tail.moveElement = skill.element;
+                    break;
+                }
+            }
+        }
+
+        // 12-13 (QW, owner feedback): Keep the strength underwash. Gather a pair of marks at the flanks without drawing across the guide. 建议
+        const float ChargeTime = .36f;
         void Gather(Pet pet)
         {
-            float diameter = 2 * Mathf.Lerp(.8f, 1.4f, pet.pull);
-            paint.Stamp(Brush.Haze, Ground(pet.jelly.position), Vector3.right * diameter, Vector3.forward * diameter,
-                Alpha(Milk, .25f + .14f * pet.pull));
+            if (pet.tail.chargeAt < 0) pet.tail.chargeAt = Time.unscaledTime;
+            float age = Time.unscaledTime - pet.tail.chargeAt;
+            float k = Mathf.SmoothStep(0, 1, age / ChargeTime);
+            var at = Ground(pet.jelly.position);
+            if (pet.pull > 0)
+            {
+                float diameter = 2 * Mathf.Lerp(.8f, 1.4f, pet.pull);
+                paint.Stamp(Brush.Haze, at, Vector3.right * diameter, Vector3.forward * diameter, Alpha(Milk, .25f + .14f * pet.pull));
+            }
+            float h = pet.DisplayHeight;
+            float breath = reduced ? 0 : .025f * Mathf.Sin(age * 6);
+            var axis = Radial(.52f * k) * (h * (1.02f + .29f * k + breath));
+            skills.Stamp(Seal(pet), at, axis, Vector3.Cross(axis, Up), Alpha(Color.white, .32f + .38f * k));
+            int count = Detail == 0 ? 1 : 2;
+            for (int i = 0; i < count; i++)
+            {
+                float side = i == 0 ? -1 : 1;
+                var spot = at + right * (side * h * (.79f - .14f * k)) + Up * (h * (.14f + .22f * k + breath));
+                float size = h * (.20f + .14f * k) * (i == 0 ? 1 : .73f);
+                skills.Stamp(Glyph(pet), spot, right * size, up * size, Alpha(Color.white, .62f + .36f * k), true);
+                accents++;
+            }
         }
 
         // 12-12 (QT, precision round): Leave the launch kick to the sweeping paws. The eye follows only once the runner moves. 建议
         internal void Launch(Pet p, Vector3 forward)
         {
             var feet = Ground(p.jelly.position);
+            // 12-13 (QW, owner feedback): A tap or test shot may skip aim. Finish its seal at the launch point without delaying movement. 建议
+            float held = p.tail.chargeAt < 0 ? 0 : Time.unscaledTime - p.tail.chargeAt;
+            p.tail.chargeAt = -1;
+            Emit(Seal(p), feet, default, p.DisplayHeight * 1.23f, Mathf.Max(.16f, ChargeTime - held),
+                Alpha(Color.white, .65f), spin: 1.6f, angle: .52f, end: p.DisplayHeight * 1.61f, flat: true);
             var tint = Color.Lerp(Color.white, Tint(p), .18f);
             var across = Vector3.Cross(Up, forward);
             for (int side = -1; side <= 1; side += 2)
@@ -46,7 +103,8 @@ namespace Lingmu.World
         const float ContactTime = .065f, SweepTime = .18f;
         internal float ContactUntil { get; private set; }
         enum Weight { Graze, Hit, Crit, Combo }
-        readonly (Pet hitter, Pet target, Pet partner, Weight tier)[] bonks = new (Pet, Pet, Pet, Weight)[12];
+        // 12-13 (QW, owner feedback): Retain this contact's read-only result until the visible gap is resolved, including same-frame relays. 建议
+        readonly (Pet hitter, Pet target, Pet partner, Weight tier, GaleHit data)[] bonks = new (Pet, Pet, Pet, Weight, GaleHit)[12];
         int pending;
         // 12-12 (QT, precision round): Drive the reaction, flash and paint from the same visual weight. 建议
         static float Power(Weight tier) => .68f + .18f * (int)tier;
@@ -60,7 +118,8 @@ namespace Lingmu.World
             if (pass) target.relayFrom = hitter;
             if (tier == Weight.Combo) comboUntil = Time.unscaledTime + .45f;
             // 12-13 (QV, review round 11): A settled friend's tap keeps its squash without replaying the successful strike.
-            if (!settled && pending < bonks.Length) bonks[pending++] = (hitter, target, partner, tier);
+            // 12-13 (QW, owner feedback): Do not infer a skill from the final shot state or from a settled tap.
+            if (!settled && pending < bonks.Length) bonks[pending++] = (hitter, target, partner, tier, hit);
             // 12-12 (QT, precision round): Use the same measured speed threshold for guardian and ordinary contacts.
             float power = Power(tier);
             target.struckBy = hitter;
@@ -80,7 +139,8 @@ namespace Lingmu.World
         }
 
         // 12-12 (QT, precision round): Start the four layers at the actual gap. Even the slow guardian puff ends inside the beat. 建议
-        void Burst(Camera cam, (Pet hitter, Pet target, Pet partner, Weight tier) hit)
+        // 12-13 (QW, owner feedback): Attach elemental paint to the same projected contact as the ivory sweep.
+        void Burst(Camera cam, (Pet hitter, Pet target, Pet partner, Weight tier, GaleHit data) hit)
         {
             // 12-12 (QT, precision round): Keep the white core at the visible edge while the spray falls back into the scene.
             var at = GaleArena.Contact(cam, hit.hitter, hit.target, out var core);
@@ -108,6 +168,140 @@ namespace Lingmu.World
             }
             // 12-13 (QV, review round 11): Use the resolved paws for the dust ring, independent of the floating contact plane.
             Fan(at, core, b - a, power, count, ring, boss, hit.target, head, strong);
+            // 12-13 (QW, owner feedback): A pass celebrates the receiver and its live silk. Only a real body strike spends a skill. 建议
+            if (hit.data.kind == "mate")
+                Rise(hit.target, Glyph(hit.target), Brush.Glint);
+            else if (!hit.data.blocked)
+                SkillHit(hit.hitter, hit.target, hit.data, core, head, hit.tier);
+        }
+
+        // 12-13 (QW, owner feedback): The six four-frame banks end before the trail strips. 建议
+        static bool IsFilm(Brush brush) => (int)brush >= (int)Brush.Film && (int)brush < (int)Brush.Wake;
+
+        // 12-13 (QW, owner feedback): A queued flipbook uses one quad. Airborne bits can follow their owner, while footprints stay at contact. 建议
+        void DrawSkill(in Fleck f, float age, float k)
+        {
+            if (k >= 1) return;
+            var brush = f.brush;
+            bool film = IsFilm(brush);
+            var at = f.start + f.velocity * age - Up * (.5f * f.gravity * age * age);
+            if (f.from != null)
+            {
+                if (!f.from.jelly || !f.from.holder.gameObject.activeInHierarchy) return;
+                at += f.from.jelly.position;
+            }
+            if (film) brush = (Brush)((int)brush + Mathf.Min(3, (int)(k * 4)));
+            float ease = 1 - (1 - k) * (1 - k);
+            float size = Mathf.Lerp(f.size, f.end, f.end < f.size ? k * k : ease);
+            float fade = 1 - Mathf.SmoothStep(0, 1, (k - (film ? .74f : .49f)) / (film ? .26f : .51f));
+            float angle = f.angle + f.spin * age;
+            var vertical = f.flat ? alongTurf : up;
+            var x = right * Mathf.Cos(angle) + vertical * Mathf.Sin(angle);
+            var y = vertical * Mathf.Cos(angle) - right * Mathf.Sin(angle);
+            skills.Stamp(brush, at, x * size, y * size, Alpha(f.tint, fade), !f.flat);
+        }
+
+        // 12-13 (QW, owner feedback): Visit only the participant's learned skills. A first note can hide a second, evolved power bonus. 建议
+        static string Signature(Mon mon, string note)
+        {
+            if (mon?.skills == null || string.IsNullOrEmpty(note)) return null;
+            // 12-13 (QW, owner feedback): A learned healing song can occupy the first slot even on a full-health elemental boost. 建议
+            string first = null, power = null;
+            foreach (var key in mon.skills)
+            {
+                var skill = GameData.Skill(key);
+                if (skill.name == note) first = key;
+                if (skill.power < 70 || (!string.IsNullOrEmpty(skill.element) && skill.element != mon.element)) continue;
+                if (skill.evolution) return key;
+                power ??= key;
+            }
+            return power ?? first;
+        }
+
+        // 12-13 (QW, owner feedback): Use the replay slot, never the wild turn's precomputed next shooter or remaining HP. 建议
+        void SkillHit(Pet source, Pet target, GaleHit hit, Vector3 core, float head, Weight tier)
+        {
+            bool incoming = source.foe;
+            if (incoming && hit.vigor == 0 && !hit.bondSaved) return;
+            var party = battle ? battle.State?.b.me : null;
+            int slot = incoming ? hit.index : hit.by >= 0 ? hit.by : (party?.active ?? -1);
+            var mon = party != null && slot >= 0 && slot < party.mons.Count ? party.mons[slot] : null;
+            string id = Signature(mon, hit.skillNote);
+            bool strong = tier is Weight.Crit or Weight.Combo;
+            float scale = tier == Weight.Graze ? .78f : strong ? 1.22f : 1;
+            float size = head * 1.58f * scale;
+            var film = (Brush)((int)Brush.Film + 4 * ElementIndex(source));
+            var spot = core - up * (.28f * head);
+            Emit(film, spot, up * .36f, size, strong ? .32f : .28f, Color.white, end: size * 1.09f);
+            float width = (target.boss ? 2 * Gale.BossR : target.DisplayHeight) * scale;
+            Emit(Seal(source), Ground(target.jelly.position), default, width * .86f, .34f,
+                Alpha(Color.white, .71f), spin: 1.4f, end: width * 1.42f, flat: true, delay: .045f);
+            Bits(source, spot, id, scale, strong);
+
+            // 12-13 (QW, owner feedback): Stat passives mitigate only an actual incoming charge. A bond save is a separate gold cue. 建议
+            if (incoming)
+            {
+                // 12-13 (QW, owner feedback): The last exhausted partner can differ from the shooter after an automatic swap.
+                lastTired = target;
+                if (hit.bondSaved) Rise(target, Brush.Glint, Brush.Guard);
+                else if (mon?.skills != null)
+                {
+                    var learned = mon.skills;
+                    // 12-13 (QW, owner feedback): The cradle's defensive beat restores no vigor.
+                    if (learned.Contains("cradle")) Rise(target, Brush.Guard, Brush.Glint);
+                    else if (learned.Contains("frostmist")) Rise(target, Brush.Frost, Brush.Down);
+                    else if (learned.Contains("puff")) Rise(target, Brush.Down, Brush.Breeze);
+                    else if (learned.Contains("shell")) Rise(target, Brush.Guard, Brush.Acorn);
+                }
+            }
+            else if (hit.heal > 0) Rise(source, Brush.Mend, id == "cradle" ? Brush.Glint : Brush.Note);
+            else if (hit.rail || hit.orb > 0) Rise(source, Brush.Glint, hit.rail ? Brush.Breeze : Glyph(source));
+        }
+
+        // 12-13 (QW, owner feedback): Shape and direction distinguish skills sharing a colour. Keep the arc outside the white centre. 建议
+        void Bits(Pet source, Vector3 spot, string id, float scale, bool strong)
+        {
+            var mark = id switch
+            {
+                "acornrain" => Brush.Acorn, "vortex" => Brush.Vortex, "foxlantern" => Brush.Lantern,
+                "eclipse" or "darkmoon" => Brush.Moon, "starfall" => Brush.Glint, _ => Glyph(source)
+            };
+            bool fall = id is "acornrain" or "starfall" or "darkmoon";
+            bool fork = id is "blaze" or "splash";
+            int count = Detail == 0 || (!strong && !fork && Detail == 1) ? 1 : 2;
+            for (int i = 0; i < count; i++)
+            {
+                float side = i == 0 ? -1 : 1;
+                float width = (id == null ? .32f : .48f) * scale * (i == 0 ? 1 : .67f);
+                var offset = right * (side * (fall ? .47f : .18f)) + up * (fall ? .88f : .04f);
+                var velocity = right * (side * (fall ? .46f : fork ? 2.45f : 1.69f));
+                velocity += up * (fall ? -1.9f : id == "splash" ? 2.38f : 1.42f);
+                float spin = id == "vortex" ? 12 : id == "blaze" ? -3 * side : side;
+                Emit(i == 0 ? mark : Glyph(source), spot + offset, velocity, width, .39f, Color.white,
+                    gravity: id == "splash" ? 10 : fall ? 4 : 1, spin: spin, end: width * .54f, delay: .05f + .047f * i);
+            }
+        }
+
+        // 12-13 (QW, owner feedback): Lift the two signs beside the moving recipient and retire them with it. Keep the leading sign on low tier. 建议
+        void Rise(Pet pet, Brush main, Brush echo)
+        {
+            float h = pet.DisplayHeight;
+            if (main == Brush.Mend)
+                Emit(Brush.HealSeal, Ground(pet.jelly.position), default, h, .46f, Alpha(Color.white, .62f), end: h * 1.48f, flat: true);
+            int count = Detail == 0 ? 1 : 2;
+            for (int i = 0; i < count; i++)
+            {
+                float side = i == 0 ? -1 : 1;
+                var offset = right * (side * .54f * h) + Up * (.32f * h) + front * .24f;
+                Emit(i == 0 ? main : echo, offset, up * 1.42f + right * (side * .18f), i == 0 ? .52f : .37f,
+                    .55f, Color.white, spin: side * .5f, end: .27f, delay: .04f + i * .08f, from: pet);
+            }
+        }
+
+        // 12-13 (QW, owner feedback): BurstOrb has the exact recipient and amount. A full-health pickup must never imply a heal. 建议
+        internal void OrbHeal(Pet pet, int amount)
+        {
+            if (amount > 0) Rise(pet, Brush.Mend, Brush.Glint);
         }
 
         // 12-13 (QV, review round 11): Share the existing painted sheet and pool. Only a pet contact needs a ground stamp and crescent.
@@ -322,21 +516,54 @@ namespace Lingmu.World
             Scatter(brush, vineBase + Up * .54f, 14, .36f, 1.82f, Color.white);
             // 12-12 (QS, review round 10): Release hearts just after the leaves so each shape reads. 建议
             Scatter(Brush.Heart, vineBase + Up * .74f, 6, .37f, 1.25f, Color.white, .09f);
+            // 12-13 (QW, owner feedback): Only celebrate a capture when the net has visibly closed.
+            ResultMarks(true);
         }
 
-        // 12-12 (QR, review round 9): Fog cast has a distinct low violet shock wave and a ring of rising spiral clouds, with no damage cue. 建议
+        // 12-13 (QW, owner feedback): WildActs computes loss before the charge. Wait for the visible outro and leave fleeing silent.
+        bool resultShown, fogVisible;
+        Pet lastTired;
+        void Outro()
+        {
+            if (resultShown || !battle || battle.Phase != "done") return;
+            string result = battle.State?.b.over;
+            if (result is "win" or "lose") ResultMarks(result == "win");
+        }
+
+        // 12-13 (QW, owner feedback): Gold rises beside the winner. On loss, two to four feathers settle at the vacated spot before the card. 建议
+        void ResultMarks(bool won)
+        {
+            if (resultShown || !shooterRing || !shooterRing.parent) return;
+            resultShown = true;
+            var place = !won && lastTired != null && lastTired.holder ? lastTired.holder : shooterRing.parent;
+            var at = Ground(place.position);
+            if (won) Emit(Brush.JoySeal, at, default, 1.42f, .43f, Alpha(Color.white, .77f), spin: .84f, end: 2.65f, flat: true);
+            for (int i = 0; i < 2 + Detail; i++)
+            {
+                float side = (i % 2 == 0 ? -1 : 1);
+                var pos = at + right * (side * (won ? .79f : .31f)) + Up * (.51f + i * .13f);
+                var speed = right * (side * .66f) + Up * (won ? 2.35f : -1.07f);
+                Emit(won ? Brush.Glint : Brush.Down, pos, speed, .47f - i * .047f, won ? .46f : .31f,
+                    Color.white, gravity: 2, spin: side * 1.8f, end: .17f, delay: .021f * i);
+            }
+        }
+
+        // 12-13 (QW, owner feedback): Fill the existing guardian gesture with a gathering seal and a slower unfurling wave. Cleared fog stays gone. 建议
         internal void Cast(Pet p)
         {
-            // 12-13 (QV, review round 11): Only the guardian's live pressure wave can raise ambient wind during the cast. 建议
             skillUntil = Time.unscaledTime + .85f;
             var at = Ground(p.jelly.position);
-            Ring(at, Mist, 6.3f, .85f);
-            // 12-12 (QS, review round 10): Follow a single pressure wave with eight soft wisps. 建议
-            for (int i = 0; i < 8; i++)
+            var seal = fogVisible ? Brush.FogSeal : Brush.JoySeal;
+            Emit(seal, at, default, 3.7f, .42f, Alpha(Color.white, .74f), spin: -1.25f, end: 2.65f, flat: true);
+            // 12-13 (QW, owner feedback): Finish the inward wash before the outward wave spends its area. 建议
+            Emit(seal, at, default, 2.65f, .74f, Alpha(Color.white, .74f), spin: .86f, end: 4.1f, flat: true, delay: .42f);
+            int count = 4 + 2 * Detail;
+            for (int i = 0; i < count; i++)
             {
-                var dir = Radial(Tau * i / 8);
-                Emit(Brush.Mist, at + dir * 1.1f, dir * 1.95f + Up * 1.5f, .91f, .96f,
-                    Color.Lerp(Mist, Milk, i % 2), 1.7f, 2.5f, i, 1.84f, delay: .11f);
+                var dir = Radial(Tau * i / count);
+                var travel = dir * 1.41f + Vector3.Cross(dir, Up) * .83f + Up * 1.26f;
+                Emit(fogVisible ? Brush.CloudCurl : Brush.Breeze, at + dir * 1.27f, travel, .55f, .71f,
+                    Alpha(Color.white, .82f), gravity: .94f, spin: .8f, end: .78f, delay: .34f + .08f * (i % 2));
             }
             // 12-12 (QT, precision round): Carry the cast on the guardian's body only. Save the camera for a strong contact. 建议
             GaleArena.Bump(p, default, .32f);

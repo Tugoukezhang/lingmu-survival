@@ -990,6 +990,8 @@ namespace Lingmu.UI
             GameAudio.Pickup();
             // 12-12 (QQ, Antigravity round 8 #8): 拾取恢复量从拾取者头顶外侧升起。
             if (take.heal > 0) ShowPetText(pet, .3f, $"活力 +{take.heal}", Grass, 3.4f);
+            // 12-13 (QW, owner feedback): Show the mend effect only when the orb really restores vigour.
+            arena.fx.OrbHeal(pet, take.heal);
         }
 
         // ---------- playing a shot back ----------
