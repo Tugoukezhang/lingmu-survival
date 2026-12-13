@@ -25,14 +25,17 @@ namespace Lingmu.UI
             return c;
         }
 
-        public static readonly Color HudGlass = new Color(1, 252f / 255, 245f / 255, .28f);
+        // 12-13 (QW, owner feedback): 雾面玻璃沿用燕麦色，避免晴天透出冷白。 建议
+        public static readonly Color HudGlass = Hex("F2E7D1", .28f);
         // 12-12 (QT, precision round): Use the paper palette directly, including the actual modal and floating type contrasts. 建议
         public static readonly Color WoodDark = Hex("4A372B"), WoodMid = Hex("6B5140"),
-            Cream = Hex("FBF5E6"), CreamDark = Hex("F2E7D1"), Grass = Hex("95BF73"),
+            // 12-13 (QW, owner feedback): 主纸面压低亮度，给高光留余量。 建议
+            Cream = Hex("F9F2DF"), CreamDark = Hex("F2E7D1"), Grass = Hex("95BF73"),
             GrassDark = Hex("507341"), Yellow = Hex("F6C856"), Ink = WoodDark,
             Red = Hex("E88B7A"), Orange = Hex("F2B449"), Sky = Hex("84BBD0");
         public static readonly Color Edge = Hex("694C38"), Picked = Hex("FDF0C4");
-        internal static readonly Color Milk = Hex("FFFDF7"), Muted = Hex("7D6757"), Rule = Hex("D9C8B0"),
+        // 12-13 (QW, owner feedback): 卡片用浅麦纸，反白字仍独立用 Ivory。 建议
+        internal static readonly Color Milk = Hex("F6EEDB"), Muted = Hex("7D6757"), Rule = Hex("D9C8B0"),
             Ivory = Hex("FFFDF5"), Scrim = Hex("3E2F26", .45f), FloatInk = Hex("4A372B", .72f),
             SeaTint = Hex("DCEEF4"), LeafTint = Hex("E2F0D4"), RoseTint = Hex("FCE5DF"),
             DisabledInk = Hex("9B8D7E"), SelectedEdge = Hex("EEA93A");
@@ -167,7 +170,8 @@ namespace Lingmu.UI
         {
             float pad = drop + blur;
             // 12-13 (QW, owner feedback): 摇杆也用中空圆影，避免四角在浅石板上露出来。
-            bool circle = face.sprite.name is "disc" or "medal" or "joy disc";
+            // 12-13 (QW, owner feedback): 圆形按键和凹槽共用圆投影。 建议
+            bool circle = face.sprite.name is "disc" or "medal" or "joy disc" or "button disc" or "tinted well";
             if (circle) r = 64 - pad;
             var sh = Panel(face.transform, "soft shadow", Hex("3E2F26", opacity), ShadowShape(r, drop, blur, pad), false);
             // 12-12 (QT, precision round): Scale a round halo proportionally. A stretched corner leaves visible square patches on large medals. 建议
@@ -219,18 +223,30 @@ namespace Lingmu.UI
         public static Sprite BtnGreen => KeyFace(Grass);
         public static Sprite BtnCream => KeyFace(CreamDark);
         public static Sprite BtnRed => KeyFace(Red);
-        public static Sprite HudFrost => Surface("frost cream", 63, Cream, Finish.Stroke, Milk, 4, capsule: true);
+        // 12-13 (QW, owner feedback): 工具底用暖边，压住场景的亮部。 建议
+        public static Sprite HudFrost => Surface("frost cream", 63, Cream, Finish.Stroke, rim, 2, capsule: true);
         public static Sprite DarkGlass => Surface("hud cream", Corner, Cream, Finish.Stroke, rim, Stroke);
         // 12-12 (QT, precision round): Reserve a rounder top edge for the raised speaker tab. 建议
-        public static Sprite SpeechCard => Surface("speech", 46, Cream, Finish.Raised, rim, 2.5f, lip: 4, baseInk: Rule);
+        // 12-13 (QW, owner feedback): 对话、委托、提示和引语分开缓存，复用切片与纸纹。 建议
+        public static Sprite SpeechCard => Surface("speech", 36, Milk, Finish.Raised, rim, 2, lip: 4, baseInk: Hex("CFB698"));
+        internal static Sprite NameTab => Surface("speaker tab", 26, Hex("F4CC78"), Finish.Raised, Hex("AF7843"), 2, lip: 3, baseInk: Hex("D19D56"));
+        internal static Sprite RequestCard => Card("request", Hex("F3E3C7"));
+        internal static Sprite QuoteCard => Surface("quote", Corner, Hex("F7EBD5"), Finish.Inset, seam, Stroke, baseInk: Rule);
+        internal static Sprite TipCard => Surface("tip card", Corner, Hex("624938", .93f), Finish.Stroke, Hex("987960"), 1.5f);
+        // 12-13 (QW, owner feedback): 避免世界对象 WorldTag 和名签纸面同名。 建议
+        internal static Sprite WorldTagCard => Surface("world tag", Corner, Color.white, Finish.Stroke, Hex("D2BD9E"), 2);
+        internal static Sprite TrackedCard => Card("tracked", Hex("E1EBCF"));
         public static Sprite HeaderRibbon => Kit6("header_ribbon_honey") ?? Kit5("nameplate") ?? SubCardSprite;
         public static Sprite BarTrack => Surface("bar track", 11.5f, empty, Finish.Inset, Hex("BFA88F"), 1.5f, true, baseInk: Hex("C4B59A"));
         public static Sprite BarFill => Surface("bar fill", 9, Color.white, capsule: true);
         public static Sprite SignTag => Surface("map sign", 14, Cream, Finish.Stroke, rim, Stroke);
         internal static Sprite MiniRing => Surface("map bezel", 64, Color.clear, Finish.Stroke, WoodMid, 2, whole: true);
         internal static Sprite JoyDisc => Surface("joy disc", 64, Hex("FBF5E6", .28f), Finish.Stroke, Cream, 1.6f, whole: true);
-        internal static Sprite GoalWash => Card("toast", Cream);
-        internal static Sprite Disc => Surface("medal", 64, Color.white, Finish.Stroke, Milk, 3, whole: true);
+        // 12-13 (QW, owner feedback): 将小标、分类凹槽和交互圆键分层，图标不再叠白盘。 建议
+        internal static Sprite GoalWash => Card("toast", Hex("F1E3C9"));
+        internal static Sprite Disc => Surface("medal", 64, CreamDark, Finish.Stroke, rim, 2, whole: true);
+        static Sprite ButtonDisc => Surface("button disc", 64, Hex("F3E3C7"), Finish.Raised, Hex("A58666"), 2.5f, whole: true, lip: 4, baseInk: Hex("B99876"));
+        static Sprite TintedWell => Surface("tinted well", 64, Color.white, Finish.Inset, Hex("D4BEA5"), 2, whole: true, baseInk: Hex("E2CFB3"));
         internal static Sprite Awning => Surface("shop scallop", 61, Color.white, Finish.Awning, lip: 7, baseInk: Hex("E0C9B8"));
 
         static Sprite Field(string key, Func<float, float, Color> pixel, float ppu = 100)
@@ -329,7 +345,8 @@ namespace Lingmu.UI
         // 12-12 (QT, precision round): A badge sits over the edge, with no input surface of its own. 建议
         internal static void SelectionMark(Transform parent, float size = 44)
         {
-            KitGlyph(parent, "selection", Kit6("badge_check_yellow") ?? Kit("tick")).TopR(-3, -3, size, size);
+            // 12-13 (QW, owner feedback): 选中勾留在格子边界内，滚动首行也能完整显示。 建议
+            KitGlyph(parent, "selection", Kit6("badge_check_yellow") ?? Kit("tick")).TopR(3, 3, size, size);
         }
 
         // 12-12 (QT, precision round): Limit grain to the paper, not the text. Inverse grey in alpha gives dst × (1 − .045 × (1 − grey)). 建议
@@ -347,12 +364,11 @@ namespace Lingmu.UI
             t.Fit();
         }
 
-        // 12-12 (QT, precision round): A cream rim separates the tinted pedestal from both paper and floating text. 建议
+        // 12-13 (QW, owner feedback): 用可染色单层凹槽代替双盘，浅边也随类别变色。 建议
         internal static RectTransform Medal(Transform p, string name, float size, Color tint)
         {
-            var baseDisc = Panel(p, name, Milk, FlatCircle, false, true);
+            var baseDisc = Panel(p, name, Color.Lerp(tint, CreamDark, .18f), TintedWell, false, true);
             baseDisc.rectTransform.sizeDelta = Vector2.one * size;
-            Panel(baseDisc.transform, "tint", tint, FlatCircle, false).rectTransform.Fill(2 * Unit);
             return baseDisc.rectTransform;
         }
 
@@ -382,13 +398,34 @@ namespace Lingmu.UI
         }
 
         // 12-12 (QR, review round 9): Fit interactive content within the usable landscape area while keeping the dimmer full bleed. Both canvases use Expand. 建议
-        internal static void FitSafe(RectTransform content)
+        // 12-13 (QW, owner feedback): 让编辑器实测刘海时使用和设备一致的布局路径。 建议
+        #if UNITY_EDITOR
+        public static UnityEngine.Rect? AuditSafeArea;
+        #endif
+        internal static UnityEngine.Rect SafeArea
+        {
+            get
+            {
+        #if UNITY_EDITOR
+                if (AuditSafeArea.HasValue) return AuditSafeArea.Value;
+        #endif
+                return Screen.safeArea;
+            }
+        }
+
+        // 12-13 (QW, owner feedback): 长通知多出来的行高单独从安全区顶部扣除。 建议
+        internal static void FitSafe(RectTransform content, float topInset = 0)
         {
             float w = Mathf.Max(1, Screen.width), h = Mathf.Max(1, Screen.height);
-            var a = Screen.safeArea;
+            // 12-13 (QW, owner feedback): 所有弹层读取同一安全区。 建议
+            var a = SafeArea;
             if (a.width <= 0 || a.height <= 0) a = new UnityEngine.Rect(0, 0, w, h);
-            var size = a.size / Mathf.Min(w / 1920, h / 1080);
-            float fit = Mathf.Min(1, Mathf.Min(size.x / 1720, size.y / 1040));
+            // 12-13 (QW, owner feedback): 先按设备比例换算，再计算缩放，保持单行通知时布局稳定。 建议
+            float scale = Mathf.Min(w / 1920, h / 1080);
+            a.yMax -= Mathf.Min(a.height * .25f, topInset * scale);
+            var size = a.size / scale;
+            // 12-13 (QW, owner feedback): 保证窄安全区也给面板上方留出一行通知。 建议
+            float fit = Mathf.Min(1, Mathf.Min(size.x / 1720, size.y / 1080));
             content.anchorMin = content.anchorMax = new Vector2(a.center.x / w, a.center.y / h);
             content.anchoredPosition = Vector2.zero;
             content.sizeDelta = size / fit;
@@ -430,7 +467,15 @@ namespace Lingmu.UI
         internal static Image KitGlyph(Transform p, string n, Sprite s)
         {
             var im = Rect(n, p).gameObject.AddComponent<Image>();
+            // 12-13 (QW, owner feedback): 裸放的小图标只加向下的薄影，保留原画轮廓。 建议
             im.sprite = s; im.enabled = s; im.raycastTarget = false; im.preserveAspect = true;
+            if (s && (s.name.StartsWith("hud_", StringComparison.Ordinal) || s.name.StartsWith("act_", StringComparison.Ordinal)
+                || s.name is "heart" or "sparkle" or "orn_sprout" or "orn_cloud"))
+            {
+                var shade = im.gameObject.AddComponent<Shadow>();
+                shade.effectColor = new Color(.24f, .16f, .10f, .21f);
+                shade.effectDistance = new Vector2(0, -1.6f);
+            }
             return im;
         }
         public static Image KitImage(Transform parent, string name, float size)
@@ -452,10 +497,17 @@ namespace Lingmu.UI
             {
                 // 12-12 (QT, precision round): Match the bubble's shadow to its rim and inset the grain from the corners. 建议
                 case "panel": Cast(im, SheetCorner, 8, 18, .18f); Paper(im.transform, inset: 12); break;
-                case "speech": Cast(im, 46, 6, 10, .18f); Paper(im.transform, inset: 18); break;
+                // 12-13 (QW, owner feedback): 姓名签投影与纸面圆角对齐，提示条用轻投影。 建议
+                case "speech": Cast(im, 36, 6, 10, .18f); Paper(im.transform, inset: 16); break;
+                case "speaker tab": Cast(im, 26, 3, 6, .16f); break;
+                case "tip card": case "world tag": Cast(im, Corner, 2, 4, .14f); break;
+                case "quote": Paper(im.transform, inset: 8); break;
                 // 12-13 (QW, owner feedback): 细暗环随摇杆一起淡出，中心保留原透光度。 建议
+                // 12-13 (QW, owner feedback): 使用环形外投影，避免底部阴影覆盖交互图案。 建议
+                case "medal": Cast(im, 0, 4, 8, .15f); break;
                 case "joy disc": Cast(im, 0, 1, 5, .82f); break;
-                case "paper": case "milk card": case "toast":
+                // 12-13 (QW, owner feedback): 任务和当前指引复用卡片纸纹。 建议
+                case "paper": case "milk card": case "toast": case "tracked": case "request":
                     Cast(im, Corner, 3, 8, .10f); Paper(im.transform, inset: 8); break;
                 case "empty":
                     var cloud = KitGlyph(im.transform, "watermark", Kit6("orn_cloud"));
@@ -543,10 +595,12 @@ namespace Lingmu.UI
         {
             var hit = Panel(parent, name, Color.clear, FlatSmall);
             var cell = right ? hit.TopR(x, y, pitch, pitch) : hit.TopL(x, y, pitch, pitch);
-            var disc = Medal(cell, "disc", Target, Cream).Middle(0, 0, Target, Target);
+            // 12-13 (QW, owner feedback): 放大圆键图案，标题和图案在各自的行内。 建议
+            float diameter = Mathf.Min(pitch - GridStep, 13 * GridStep);
+            var disc = Panel(cell, "disc", Color.white, ButtonDisc, false, true).Middle(0, 0, diameter, diameter);
             KitClick(hit, click, disc.GetComponent<Image>());
-            KitGlyph(disc, "icon", sprite).Middle(0, 1.5f * GridStep, 5.5f * GridStep, 5.5f * GridStep);
-            Single(Label(cell, caption, FsMin, WoodDark, true)).Middle(0, -2.5f * GridStep, Target, 4 * GridStep);
+            KitGlyph(disc, "icon", sprite).Middle(0, 1.8f * GridStep, 7 * GridStep, 7 * GridStep);
+            Single(Label(disc, caption, FsMin, WoodDark, true)).Middle(0, -3.5f * GridStep, diameter - 22, 3.5f * GridStep);
             return cell;
         }
 
@@ -765,7 +819,13 @@ namespace Lingmu.UI
             _ = TabOn; yield return null;
             _ = TabOff; yield return null;
             _ = SpeechCard; yield return null;
-            _ = ShadowShape(46, 6, 10, 16); yield return null;
+            // 12-13 (QW, owner feedback): 预热实际使用的对话纸影和常用切片。 建议
+            _ = ShadowShape(36, 6, 10, 16); yield return null;
+            _ = NameTab; yield return null;
+            _ = RequestCard; yield return null;
+            _ = TrackedCard; yield return null;
+            _ = QuoteCard; yield return null;
+            _ = TipCard; yield return null;
             _ = KeyFace(CreamDark, disabled: true); yield return null;
             _ = KeyShadow(false, true); yield return null;
             _ = KeyShadow(true, false); yield return null;

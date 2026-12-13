@@ -37,18 +37,24 @@ namespace Lingmu.UI
             gameObject.AddComponent<GraphicRaycaster>(); root = Rect("title", transform).Fill();
             var st = GameSession.Store.Load(() => null); saved = st.source != "new" ? st.state : null;
             // 12-12 (QT, precision round): Warm shared cuts over the advice and title frames before opening a card. 建议
+            // 12-13 (QW, owner feedback): 编辑器审计新档时，两种分辨率都从健康提示开始。 建议
+            #if UNITY_EDITOR
+            if (AuditSafeArea.HasValue && saved == null) splashShown = false;
+            #endif
             Show(splashShown ? "title" : "advice");
             StartCoroutine(WarmPaper());
         }
         // 12-12 (QR, review round 9): Respond to changed insets before capture. Keep background art and the advice tap surface full bleed. 建议
         void FitPage()
         {
-            lastSafe = Screen.safeArea; lastScreen = new Vector2Int(Screen.width, Screen.height);
+            // 12-13 (QW, owner feedback): 记录当前设备或审计安全区。 建议
+            lastSafe = SafeArea; lastScreen = new Vector2Int(Screen.width, Screen.height);
             FitSafe(page);
         }
         void Update()
         {
-            if (page && (Screen.safeArea != lastSafe || lastScreen.x != Screen.width || lastScreen.y != Screen.height)) FitPage();
+            // 12-13 (QW, owner feedback): 安全区变化时同步标题页。 建议
+            if (page && (SafeArea != lastSafe || lastScreen.x != Screen.width || lastScreen.y != Screen.height)) FitPage();
         }
         void Show(string step)
         {
@@ -58,7 +64,8 @@ namespace Lingmu.UI
             {
                 var veil = Rect("veil", screen).Fill().gameObject.AddComponent<Image>();
                 // 12-12 (QT, precision round): Set the restart warning on the same modal scrim as the rest of the game. 建议
-                veil.color = step == "confirm" ? Scrim : new Color(.98f, .97f, .93f, step == "advice" ? .9f : .49f);
+                // 12-13 (QW, owner feedback): 开场遮罩使用暖奶油色。 建议
+                veil.color = step == "confirm" ? Scrim : Hex("F2E7D1", step == "advice" ? .9f : .49f);
             }
             page = Rect("safe area", screen); FitPage();
             switch (step)
@@ -129,7 +136,8 @@ namespace Lingmu.UI
             var subBg = Panel(page, "sub pill", Color.white, GoalWash, false).Dock(.5f, .53f, .5f, .5f, 0, 0, 562, 76);
             // 12-13 (QW, owner feedback): 开场、标题与公告使用正文档和共享圆键，主操作居中。 建议
             var sub = Single(Label(subBg, Subtitle, FsSub, WoodDark, true)); sub.characterSpacing = 2;
-            sub.Pad(62, 8, 62, 2);
+            // 12-13 (QW, owner feedback): 字幕避开两端的装饰云。 建议
+            sub.Pad(82, 8, 82, 2);
             // 12-13 (QW, owner feedback): 开场、标题与公告使用正文档和共享圆键，主操作居中。 建议
             var start = saved != null ? Soft("继续游戏", 48 * GridStep, 13 * GridStep, FsHeading, Continue) : Soft("开始游戏", 48 * GridStep, 13 * GridStep, FsHeading, () => Show("choose"));
             // 12-13 (QW, owner feedback): The one main call to action uses the heading face one step larger, so it reads above the subtitle. 建议
@@ -204,18 +212,21 @@ namespace Lingmu.UI
             Button(c, "取消", Cream, WoodDark, FsBody, () => Show("title")).LowL(18 * GridStep, 4 * GridStep, 28 * GridStep, Target);
             Button(c, "重新开始", Red, WoodDark, FsBody, () => Show("choose")).LowR(18 * GridStep, 4 * GridStep, 28 * GridStep, Target);
         }
-        static void StarterArt(RectTransform well, string id, float size, bool happy, float aspect = 1f)
+        // 12-13 (QW, owner feedback): 三只全身图共用脚底锚点和画框，选中时不改变站位。 建议
+        static void StarterArt(RectTransform well, string id, float size, bool happy)
         {
+            // 12-13 (QW, owner feedback): 草垫贴近脚底，留出头顶和呼吸动画空间。 建议
+            size = Mathf.Min(size, well.rect.height - 44, well.rect.width - 24);
             if (FrameArt("pet_turf_pad") is Sprite turf)
-                KitGlyph(well, "turf", turf).Dock(.5f, 0, .5f, 0, 0, 6, size * .88f, size * .48f);
+                KitGlyph(well, "turf", turf).Dock(.5f, 0, .5f, 0, 0, 4, size * .94f, size * .32f);
             else
                 Panel(well, "ground", Hex("778669", .20f), FlatCircle, false).Dock(.5f, 0, .5f, 0, 0, 18, size * .70f, size * .12f);
-            // 12-12 (QR, review round 9): Use the existing opaque painted portraits on the turf, avoiding three live preview cameras and translucent fur. Keep the model fallback. 建议
-            // 12-12 (QT, precision round): Honor the incoming replacement art before the original portrait and model paths. 建议
-            var portrait = Kit6("pet_" + id) ?? Resources.Load<Sprite>("UI/Portraits/portrait_" + id);
+            // 12-13 (QW, owner feedback): 先取绘制好的全身图，避免头像下缘切身和三台预览相机。 建议
+            var portrait = GameUI.Portrait(id);
             if (portrait)
             {
-                float lift = size * .105f;
+                // 12-13 (QW, owner feedback): 立绘底部透明留白计入脚底高度。 建议
+                float lift = 24;
                 Panel(well, "portrait shadow", Hex("674d38", .22f), SoftBlob, false)
                     .Dock(.5f, 0, .5f, .5f, 0, lift + size * .055f, size * .66f, size * .12f);
                 var art = KitGlyph(well, "pet3d", portrait);
@@ -224,7 +235,8 @@ namespace Lingmu.UI
                 if (happy) UiMotion.Pulse(art, .016f, .38f);
                 return;
             }
-            var stage = PetStage.Create(well, "pet3d"); stage.Dock(.5f, 0, .5f, 0, 0, aspect > 1 ? 8 : 24, size * aspect, aspect > 1 ? size * 1.04f : size);
+            // 12-13 (QW, owner feedback): 缺图的模型后备也限制在相同画框内。 建议
+            var stage = PetStage.Create(well, "pet3d"); stage.Dock(.5f, 0, .5f, 0, 0, 24, size, size);
             if (stage.Show("pet_" + id, happy ? -14 : 12)) { if (happy) stage.Act("happy"); }
             else
             {
@@ -250,7 +262,8 @@ namespace Lingmu.UI
                 // 12-12 (QT, precision round): Raise the selected card by twelve reference pixels. Keep the ears free above a pastel gingham stage. 建议
                 var img = Panel(page, "card " + id, Color.white, MilkCard);
                 // 12-13 (QW, owner feedback): 重新开始用珊瑚警示，三张伙伴卡保持等间距，开场字级一致。 建议
-                var c = img.Middle((i - (starters.Count - 1) * .5f) * (54 * GridStep), on ? GridStep : 0, 50 * GridStep, 69 * GridStep);
+                // 12-13 (QW, owner feedback): 选中态仅变边框和角标，三张卡片保持同一地线。 建议
+                var c = img.Middle((i - (starters.Count - 1) * .5f) * (54 * GridStep), 0, 50 * GridStep, 69 * GridStep);
                 KitClick(img, () => { picked = id; Show("choose"); });
                 if (on)
                 {
@@ -258,17 +271,19 @@ namespace Lingmu.UI
                     Panel(c, "paper", Milk, FlatSmall, false).rectTransform.Fill(6);
                 }
                 var tint = sp.element == "森" ? Hex("DCECD2") : sp.element == "水" ? Hex("D8ECF4") : Hex("FCE2DC");
-                var well = Panel(c, "stage well", tint, FlatSmall, false).TopL(14, 14, 454, 304);
+                // 12-13 (QW, owner feedback): 左右边距对称，属性文字和立绘分栏。 建议
+                var well = Panel(c, "stage well", tint, FlatSmall, false).TopL(14, 14, c.rect.width - 28, 304);
                 Paper(well, inset: 6, checks: true);
-                StarterArt(well, id, 310, on, 1.36f);
-                KitImage(well, ElementBadge(sp.element), 48).TopL(8, 10, 48, 48);
-                Chip(well, sp.element + "属性", Milk, 108, 42).TopL(8, 64, 108, 42);
+                StarterArt(well, id, 260, on);
+                KitImage(well, ElementBadge(sp.element), 48).TopL(22, 18, 48, 48);
+                Single(Label(well, sp.element + "属性", FsMin, Ink, true)).TopL(4, 70, 86, 42);
                 if (on)
                 {
-                    var badge = Panel(c, "chosen", Picked, Capsule, false, true).TopR(-8, -22, 154, 56);
-                    KitImage(badge, "orn_cloud", 62).TopL(-14, -6, 62, 56);
-                    Single(Label(badge, "已选伙伴", FsMin, Ink, true)).Pad(20, 0, 4, 0);
-                    KitImage(well, "badge_check_yellow", 48).TopR(4, 28, 48, 48);
+                    // 12-13 (QW, owner feedback): 云和文字各留一栏，勾留在右侧，避开耳尖。 建议
+                    var badge = Panel(c, "chosen", Picked, Capsule, false, true).TopR(20, -24, 190, 52);
+                    KitImage(badge, "orn_cloud", 48).Middle(-59, 0, 48, 42);
+                    Single(Label(badge, "已选伙伴", FsMin, Ink, true)).Pad(64, 0, 12, 0);
+                    KitImage(well, "badge_check_yellow", 48).TopR(22, 32, 48, 48);
                 }
                 // 12-13 (QW, owner feedback): 重新开始用珊瑚警示，三张伙伴卡保持等间距，开场字级一致。 建议
                 Label(c, sp.name, FsHeading, WoodDark, true).TopL(32, 328, 418, 60);
@@ -300,7 +315,8 @@ namespace Lingmu.UI
             var sp = GameData.Species(picked);
             // 12-12 (QR, review round 9): Use the same soft entry for the introduction. 建议
             var c = Framed(page, "intro").Middle(0, 0, 1220, 622); UiMotion.PopIn(c);
-            var well = SubPanel(c, "well", Color.Lerp(ElementColor(sp.element), Color.white, .79f)).TopL(45, 78, 352, 438);
+            // 12-13 (QW, owner feedback): 入队页使用同一类纸色混合。 建议
+            var well = SubPanel(c, "well", Color.Lerp(ElementColor(sp.element), CreamDark, .69f)).TopL(45, 78, 352, 438);
             StarterArt(well, picked, 320, true);
             // 12-13 (QW, owner feedback): 重新开始用珊瑚警示，三张伙伴卡保持等间距，开场字级一致。 建议
             Label(c, $"{sp.name}成为了你的伙伴！", FsTitle, WoodDark, true, TextAlignmentOptions.Left).TopL(46 * GridStep, 6 * GridStep, 76 * GridStep, 8 * GridStep);

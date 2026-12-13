@@ -19,13 +19,16 @@ namespace Lingmu.UI
         {
             var s = session.S;
             // 12-13 (QW, owner feedback): 设置行共用网格，滑杆与分段键右对齐。 建议
+            // 12-13 (QW, owner feedback): 设置标题不穿过存档状态签。 建议
             var b = NewBox("设置", new Vector2(124 * GridStep, 104 * GridStep));
+            ((RectTransform)b.Find("title")).SetSizeWithCurrentAnchors(RectTransform.Axis.Horizontal, 44 * GridStep);
             var when = s.savedAt > 0 ? System.DateTimeOffset.FromUnixTimeMilliseconds(s.savedAt).ToLocalTime().ToString("HH:mm") : "--:--";
             // 12-12 (QT, precision round): Keep saved-at information on a separate, readable capsule in the cocoa cover. 建议
             // 12-13 (QW, owner feedback): 设置行共用网格，滑杆与分段键右对齐。 建议
             var saved = Panel(b, "save stamp", CreamDark, Capsule, false).TopR(14 * GridStep, 2 * GridStep, 52 * GridStep, 6 * GridStep);
-            KitImage(saved, "orn_cloud", 66).TopL(-8, 2, 66, 52);
-            Single(Label(saved, $"进度会自动保存（上次 {when}）", FsSub, Ink, true)).Pad(54, 2, 10, 0);
+            // 12-13 (QW, owner feedback): 存档状态图文分列。 建议
+            KitImage(saved, "orn_cloud", 56).TopL(8, 4, 56, 48);
+            Single(Label(saved, $"进度会自动保存（上次 {when}）", FsSub, Ink, true)).Pad(72, 2, 10, 0);
             // 12-13 (QW, owner feedback): 设置行共用网格，滑杆与分段键右对齐。 建议
             float y = -11 * GridStep;
             int stripe = 0;

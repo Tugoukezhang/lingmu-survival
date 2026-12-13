@@ -91,7 +91,8 @@ namespace Lingmu.Game
         {
             if (fidget is "eat" or "sleep") return true;
             // A resting actor can nibble in place without changing its route, sleep modifier, detection or RNG.
-            landingPose = mode == "calm" && (target - transform.position).sqrMagnitude <= .0039f && PetClips.Play(anim, "eat", .23f);
+            // 12-13 (QW, owner feedback): Let the first nibble read during a brief landing. 建议
+            landingPose = mode == "calm" && (target - transform.position).sqrMagnitude <= .0039f && PetClips.Play(anim, "eat", .15f);
             return landingPose;
         }
 
@@ -104,7 +105,8 @@ namespace Lingmu.Game
             // 12-12 (QR, review round 9): Scale about the planted feet. Leave the collider, notice ring and tag on the logical root.
             pose = PropFx.Child(transform, "pose", Vector3.zero);
             model = ModelLibrary.Place("pet_" + sp, pose, at, h, true, 0).transform;
-            life = PetLife.Add(model.gameObject, sp, transform);
+            // 12-13 (QW, owner feedback): Normalize gaze and turn steps to the actual wild size.
+            life = PetLife.Add(model.gameObject, sp, transform, h);
             // 12-12 (QQ, GPT round 8 #1): Opt in once after placement has built the model and its initial shell slots, never from Update.
             RefreshWildShading();
             anim = model.GetComponentInChildren<Animator>(); blink = model.GetComponentInChildren<Blink>();
@@ -155,7 +157,8 @@ namespace Lingmu.Game
         {
             if (fidget == what) return;
             EndFidget(); fidget = what; target = transform.position;
-            PetClips.Play(anim, what, .23f);
+            // 12-13 (QW, owner feedback): Keep the same transition as a companion using the same clip. 建议
+            PetClips.Play(anim, what, .15f);
             if (blink) blink.Hold = what == "sleep";
             forageAt = Time.time + .24f;
         }
@@ -289,12 +292,14 @@ namespace Lingmu.Game
             // 12-12 (QR, review round 9): Read detection without steering it. Raise ears and follow the player through the body's slower turn. 建议
             bool alert = !busy && (suspicious || mode == "charge");
             tilt = Mathf.Lerp(tilt, suspicious ? 4 + 3 * Mathf.Sin(phase) : 0, 1 - Mathf.Exp(-7 * dt));
-            life.Aim(dt, !moving && !busy && mode == "calm", alert ? p - transform.position : Vector3.zero,
-                alert ? 1 : 0, roll: tilt);
+            // 12-13 (QW, owner feedback): Calm pets can glance at a nearby player. This never changes the detection-facing vector or meter. 建议
+            life.Aim(dt, !paused && !moving && !busy && mode == "calm", p + Vector3.up * (.7f * GameSession.HeroHeight) - transform.position,
+                alert ? 1 : 0, roll: tilt, authored: busy);
             // 12-12 (QR, review round 9): Preload a small crouch as notice fills. The authored sleep and eat already lower the muzzle. 建议
             float crouch = suspicious ? .026f * Mathf.InverseLerp(.88f, 1f, meter) : 0;
             pose.localScale = life.Body(dt, v, curl * .095f, moving && mode != "calm", -crouch);
-            pose.localRotation = Quaternion.Euler(0, 0, turnLean + (life.HasHead ? 0 : tilt));
+            // 12-13 (QW, owner feedback): Bank through a stationary alert turn as well as during the chase. 建议
+            pose.localRotation = Quaternion.Euler(0, 0, turnLean + life.Bank + (life.HasHead ? 0 : tilt));
             if (!anim) pose.localPosition = Vector3.up * (Mathf.Abs(Mathf.Sin(phase)) * (moving ? .077f : .013f));
             // 12-05 review: "?" from the first hint of suspicion (as before P10), the meter feeds the label's bar.
             StateMark = mode != "calm" ? "!" : nap ? "zzz" : meter > .04f && meter < 1 && look.dist <= Stealth.Radius ? "?" : null;

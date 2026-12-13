@@ -181,6 +181,48 @@ MonoBehaviour:
     eyesClosed: {fileID: 2800000, guid: 9ca4a828216057c45a29b278c68db88f, type: 3}
     lod1: {fileID: 4300000, guid: 7bdcb9d92b25a1a4a9b51e5926294909, type: 2}
     lod1Material: {fileID: 2100000, guid: c0c3df05bfd69fb42a1a1c4ea02cdfb0, type: 2}
+  - key: pet_fox_evolved
+    model: {fileID: 919132149155446097, guid: 7a2a221ef811ac94f87913247aa69e14, type: 3}
+    animator: {fileID: 9100000, guid: bf0e8905794811b4d8c9ad4f4c0a3a8e, type: 2}
+    yaw: 0
+    eyesClosed: {fileID: 2800000, guid: cae8535c6e569e244869d2a648dfd35f, type: 3}
+    lod1: {fileID: 0}
+    lod1Material: {fileID: 0}
+  - key: pet_pup_evolved
+    model: {fileID: 919132149155446097, guid: efa3943ee8eb1f3429f02df0bd80ecbc, type: 3}
+    animator: {fileID: 9100000, guid: 0e7fc843175c0ef49b88ac8c5a9aa385, type: 2}
+    yaw: 0
+    eyesClosed: {fileID: 2800000, guid: 2665bd959fe81be4b8dd6f7b9ee83013, type: 3}
+    lod1: {fileID: 0}
+    lod1Material: {fileID: 0}
+  - key: pet_acorn_evolved
+    model: {fileID: 919132149155446097, guid: 4ce4600a3f1319b40ab57836443347e0, type: 3}
+    animator: {fileID: 9100000, guid: bf70d2de89bf586419d0d46195c14dc1, type: 2}
+    yaw: 0
+    eyesClosed: {fileID: 2800000, guid: c9149b350e59b1148b7b809f455dfa05, type: 3}
+    lod1: {fileID: 0}
+    lod1Material: {fileID: 0}
+  - key: pet_shark_evolved
+    model: {fileID: 919132149155446097, guid: efd3b34a2dd05354eb147eeaba0aff01, type: 3}
+    animator: {fileID: 9100000, guid: 2012795cdc6eb16479d6047a6fb135b2, type: 2}
+    yaw: 180
+    eyesClosed: {fileID: 2800000, guid: f7af9ac534d8ecd42918346caf1895b0, type: 3}
+    lod1: {fileID: 0}
+    lod1Material: {fileID: 0}
+  - key: pet_starbear_evolved
+    model: {fileID: 919132149155446097, guid: 0ed762b008ddb92458b6e86c617d2221, type: 3}
+    animator: {fileID: 9100000, guid: 5aa74021752db394ca8228f6263b3866, type: 2}
+    yaw: 180
+    eyesClosed: {fileID: 2800000, guid: 2d0da63536abd8a47b5f1e38d6cd1ffa, type: 3}
+    lod1: {fileID: 0}
+    lod1Material: {fileID: 0}
+  - key: pet_shadecat_evolved
+    model: {fileID: 919132149155446097, guid: ed5dd61333c772c478c248403172ade6, type: 3}
+    animator: {fileID: 9100000, guid: dd3113a6d3b9a6849b5af0a35e325276, type: 2}
+    yaw: 0
+    eyesClosed: {fileID: 2800000, guid: 8620e226b652ea1439af38c16f05eb53, type: 3}
+    lod1: {fileID: 0}
+    lod1Material: {fileID: 0}
   - key: boss_guardian
     model: {fileID: 919132149155446097, guid: c54b73ed02495254dad456c9ce7d2342, type: 3}
     animator: {fileID: 9100000, guid: 4b38db43d57ef374cb9ce9a044cbf395, type: 2}

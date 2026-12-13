@@ -45,8 +45,14 @@ namespace Lingmu.UI
 
         public static bool HasModel(string key) => key != null && ModelLibrary.Get && ModelLibrary.Get.Find(key)?.model;
 
-        // the 3D model's key for a pet, or null when its look has no model yet (evolved and human forms are 2D only)
-        public static string KeyFor(string species, bool evolved, string form) => evolved || form == "human" ? null : "pet_" + species;
+        // 12-13 (QW, owner feedback): Keep the art fallback for people and missing grown skins. Never show a juvenile as the reveal.
+        public static string KeyFor(string species, bool evolved, string form)
+        {
+            if (form == "human") return null;
+            string key = "pet_" + species;
+            if (!evolved) return key;
+            return HasModel(key + "_evolved") ? key + "_evolved" : null;
+        }
 
         public bool Show(string petKey, float turn)
         {

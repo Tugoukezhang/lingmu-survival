@@ -176,10 +176,12 @@ namespace Lingmu.UI
             var name = Single(Label(r, ShortName(id), FsMin, WoodDark, true));
             name.Dock(.5f, 0, .5f, 0, 0, 59, seeds ? 270 : 188, 38);
             // 12-13 (QW, owner feedback): 商品价格收成浅色小签，余额不足用浅红底和深红字。 建议
-            var priceTag = Panel(r, "price", affordable ? CreamDark : RoseTint, Capsule, false)
+            // 12-13 (QW, owner feedback): 区分图案区和价签，持有不足保留警示色。 建议
+            var priceTag = Panel(r, "price", affordable ? WoodMid : RoseTint, Capsule, false)
                 .Dock(.5f, 0, .5f, 0, 0, GridStep, 15 * GridStep, 5 * GridStep);
             string digits = price.ToString();
-            var amount = Single(Label(priceTag, digits, FsBody, affordable ? Ink : Hex("994736"), true));
+            // 12-13 (QW, owner feedback): 深底价签用反白数字。 建议
+            var amount = Single(Label(priceTag, digits, FsBody, affordable ? Ivory : Hex("994736"), true));
             float run = Mathf.Min(9 * GridStep, amount.GetPreferredValues(digits).x + GridStep);
             Clover(priceTag, 36).Middle(-run * .5f, 0, 36, 36);
             amount.Middle(18, 0, run, 44);
@@ -219,25 +221,23 @@ namespace Lingmu.UI
             if (def == null) return card;
             // 12-12 (QT, precision round): Pull the preview medallion over the seam. Keep the existing description and item data. 建议
             bool store = openPanel is "seeds" or "shop";
-            // 12-12 (QT, precision round): Allow products and recipes to share the overhanging preview without reducing the description area. 建议
-            bool raised = store || openPanel is "craft" or "ship";
-            float well = store ? (openPanel == "seeds" ? 170 : 194) : compact ? (openPanel == "craft" ? 126 : 150) : 168;
+            // 12-13 (QW, owner feedback): 配方和出货的预览与标题并排，给材料、说明留足行高，商店小图放回卡内。 建议
+            bool side = compact && !store;
+            float well = side ? 126 : store ? 158 : 168;
             float width = DetailSize.x - 56;
-            var w = Medal(card, "well", well, SeaTint).Dock(.5f, 1, .5f, 1, 0, raised ? 18 : -16, well, well);
-            KitGlyph(w, "art", Icon(id)).rectTransform.Fill(well * .14f);
+            var w = Medal(card, "well", well, TabColor(TabOf(id)));
+            if (side) w.TopL(24, 16, well, well);
+            else w.Dock(.5f, 1, .5f, 1, 0, -16, well, well);
+            KitGlyph(w, "art", Icon(id)).rectTransform.Fill(well * .11f);
             if (store)
             {
                 KitImage(card, "deco_sprout_twin", 48).TopL(102, 78, 48, 38);
                 KitImage(card, "orn_cloud", 54).TopR(94, 64, 54, 42);
             }
-            // 12-12 (QT, precision round): Align the description to the lower edge of the raised disc. 建议
-            float y = well + (raised ? -12 : 24);
-            // 12-13 (QW, owner feedback): 分类共用分段键，六个页签与五列物品共用同一列宽。 建议
-            Single(Label(card, def.name, FsHeading, WoodDark, true)).Dock(.5f, 1, .5f, 1, 0, -y, width, 48);
-            y += 52;
-            Chip(card, def.tag ?? "", TabColor(TabOf(id)), 128, 40).Dock(.5f, 1, .5f, 1, 0, -y, 128, 40);
-            y += 52;
-            // 12-13 (QW, owner feedback): The 30-unit rule art is centred on its y. Clear the chip above it and the text below it. 建议
+            float x = side ? 72 : 0, y = side ? 30 : well + 24;
+            Single(Label(card, def.name, FsHeading, WoodDark, true)).Dock(.5f, 1, .5f, 1, x, -y, width - 2 * x, 48);
+            Chip(card, def.tag ?? "", TabColor(TabOf(id)), 128, 40).Dock(.5f, 1, .5f, 1, x, -y - 52, 128, 40);
+            y = side ? 146 : y + 104;
             if (!store) { y += 16; DashedLine(card, -y, width); y += 27; }
             else y += 8;
             // 12-13 (QW, owner feedback): 让使用提示以句号收尾，和下一行物品描述分开。
@@ -260,10 +260,12 @@ namespace Lingmu.UI
             if (!compact) card.sizeDelta = new Vector2(DetailSize.x, Mathf.Min(DetailSize.y, GridCeil(y + h + footer)));
             if (quoteShown)
             {
-                var q = Panel(card, "quip box", Milk, FlatSmall, false).Dock(.5f, 1, .5f, 1, 0, -y - h - quoteGap, width, quoteHeight);
+                // 12-13 (QW, owner feedback): 引语用内凹纸条，与物品说明分层。 建议
+                var q = Panel(card, "quip box", Color.white, QuoteCard, false).Dock(.5f, 1, .5f, 1, 0, -y - h - quoteGap, width, quoteHeight);
                 var quote = Label(q, "「" + def.quip + "」", FsMin, Muted, false, TextAlignmentOptions.Left);
                 // 12-13 (QW, owner feedback): 分类共用分段键，六个页签与五列物品共用同一列宽。 建议
-                quote.Pad(1.5f * GridStep, 4, 1.5f * GridStep, 4);
+                // 12-13 (QW, owner feedback): 给引语两边留出完整纸边。 建议
+                quote.Pad(2 * GridStep, 4, 2 * GridStep, 4);
             }
             return card;
         }
@@ -298,7 +300,8 @@ namespace Lingmu.UI
             // 12-12 (QT, precision round): Hold the same high-contrast balance over the awning and on plain sheets. 建议
             // 12-13 (QW, owner feedback): 数量控件对齐底部操作，减、加和最多保持独立触区。 建议
             var c = Panel(box, "clover chip", WoodMid, Capsule, false, true).TopR(14 * GridStep, 2 * GridStep, 24 * GridStep, 6 * GridStep);
-            Clover(c, 54).TopL(6, 5, 54, 54);
+            // 12-13 (QW, owner feedback): 货币角标完整留在色条内。 建议
+            Clover(c, 50).TopL(6, 4, 50, 50);
             // 12-13 (QW, owner feedback): 数量控件对齐底部操作，减、加和最多保持独立触区。 建议
             Single(Label(c, session.S.clover.ToString(), FsBody, Ivory, true, TextAlignmentOptions.Right)).Pad(66, 0, 22, 0);
         }
@@ -398,7 +401,8 @@ namespace Lingmu.UI
                 // 12-13 (QW, owner feedback): 统一双栏间隔，容纳背包四排、仓库三排及出货明细。 建议
                 var shelf = Panel(b, "shelf " + key, Color.white, chest ? SubCard : MilkCard, false).TopL(x - GridStep, 22 * GridStep, 77 * GridStep, 58 * GridStep);
                 if (chest) Paper(shelf, inset: 12, checks: true);
-                var seal = Medal(shelf, "column seal", 72, chest ? Picked : SeaTint).TopL(14, -4, 72, 72);
+                // 12-13 (QW, owner feedback): 仓库印章回到卡片内。 建议
+                var seal = Medal(shelf, "column seal", 72, chest ? Picked : SeaTint).TopL(14, 2, 72, 72);
                 KitImage(seal, chest ? "act_chest" : "hud_bag", 60).rectTransform.Fill(7);
                 Single(Label(shelf, head, FsBody, WoodDark, true, TextAlignmentOptions.Left)).TopL(98, 6, 276, 52);
                 Single(Label(shelf, tip, FsMin, Muted, false, TextAlignmentOptions.Right)).TopR(18, 8, 344, 48);
@@ -452,12 +456,14 @@ namespace Lingmu.UI
             // 12-13 (QW, owner feedback): 统一双栏间隔，容纳背包四排、仓库三排及出货明细。 建议
             var tray = SubPanel(b, "box").LowL(4 * GridStep, 4 * GridStep, 96 * GridStep, 28 * GridStep);
             KitGlyph(tray, "fold", Kit5("deco_corner_fold")).TopR(2, 2, 46, 46);
-            KitImage(tray, "act_ship", 78).TopL(8, -8, 78, 78);
+            // 12-13 (QW, owner feedback): 出货箱小图不压纸边。 建议
+            KitImage(tray, "act_ship", 78).TopL(12, 4, 66, 66);
             Single(Label(tray, $"已装箱 {shipping.Sum(st => st.count)} 件 · 明早到账", FsSub, Ink, true, TextAlignmentOptions.Left)).TopL(94, 16, 398, 54);
             var due = Panel(tray, "credit", LeafTint, Capsule, false).TopL(498, 14, 202, 56);
             Clover(due, 48).TopL(6, 4, 48, 48);
             Single(Label(due, "+" + Farm.ShippingValue(s), FsBody, GrassDark, true)).Pad(56, 0, 10, 0);
-            if (shipping.Count > 0) Label(tray, "点一格取回", FsMin, Muted).TopR(26, 20, 166, 46);
+            // 12-13 (QW, owner feedback): 取回提示让出右侧折角。 建议
+            if (shipping.Count > 0) Label(tray, "点一格取回", FsMin, Muted).TopR(52, 20, 156, 46);
             DashedLine(tray, -85, 824);
             // 12-12 (QR, review round 9): Avoid clipping enlarged horizontal targets. 建议
             // 12-12 (QT, precision round): Keep shipped stack badges below the divider. 建议

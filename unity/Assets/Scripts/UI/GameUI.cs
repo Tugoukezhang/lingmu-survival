@@ -152,7 +152,8 @@ namespace Lingmu.UI
             var status = Panel(hudRoot, "status", Color.white, GoalWash, true).TopL(21 * GridStep, 4 * GridStep, 44 * GridStep, 13 * GridStep);
             statusRt = status;
             miniRoot.SetAsLastSibling();
-            KitClick(status.GetComponent<Image>(), () => { peekUntil = Time.unscaledTime + 3; UpdateBarLabels(); });
+            // 12-13 (QW, owner feedback): 查看数值时按游戏帧计时，慢速截图不会跳过提示。 建议
+            KitClick(status.GetComponent<Image>(), () => { peekUntil = Time.time + 3; UpdateBarLabels(); });
             // 12-13 (QW, owner feedback): 压缩状态和菜单，按安全区网格留出世界视野。 建议
             phaseIcon = KitImage(status, "sun", 5 * GridStep); phaseIcon.TopL(5 * GridStep, GridStep, 5 * GridStep, 5 * GridStep);
             // 12-13 (QW, owner feedback): 正文字体等宽数字避免时间跳动。
@@ -167,8 +168,9 @@ namespace Lingmu.UI
             hungerBar = MakeBar(status, "hunger", Orange); hungerBar.root.TopL(29 * GridStep, 8 * GridStep, 12 * GridStep, 2 * GridStep);
             foreach (var bar in new[] { hpBar, hungerBar })
             {
-                var peek = Panel(bar.root, "reading", Color.white, DarkGlass, false).Dock(.5f, 0, .5f, 1, 0, -6, 128, 38);
-                bar.value.rectTransform.SetParent(peek, false); bar.value.rectTransform.Fill(); bar.value.color = WoodDark;
+                // 12-13 (QW, owner feedback): 仪表读数用高对比短提示，不和明亮场景混在一起。 建议
+                var peek = Panel(bar.root, "reading", Color.white, TipCard, false).Dock(.5f, 0, .5f, 1, 0, -6, 128, 38);
+                bar.value.rectTransform.SetParent(peek, false); bar.value.rectTransform.Fill(); bar.value.color = Ivory;
             }
             // 12-12 (QT, precision round): Hold a separate strip for dream and tap-to-peek values. 建议
             // 12-13 (QW, owner feedback): 压缩状态和菜单，按安全区网格留出世界视野。 建议
@@ -176,9 +178,10 @@ namespace Lingmu.UI
             dreamText = dreamChip.GetComponentInChildren<TextMeshProUGUI>(); dreamChip.gameObject.SetActive(false);
 
             // 12-12 (QT, precision round): A translucent cocoa ground holds up against clouds and a backlit forest. 建议
-            goalCard = Panel(hudRoot, "goal", FloatInk, Capsule, true).TopL(65, 235, 536, 88);
-            Panel(goalCard, "marker wash", Picked, FlatCircle, false).Dock(0, .5f, .5f, .5f, 21, 0, 68, 68);
-            KitImage(goalCard, "badge_exclaim_circle", 80).Dock(0, .5f, .5f, .5f, 21, 0, 80, 80);
+            // 12-13 (QW, owner feedback): 追踪标记自带轮廓，移除多余圆底。 建议
+            // 12-13 (QW, owner feedback): 提示徽记保持在纸片内，避开文字。 建议
+            goalCard = Panel(hudRoot, "goal", Color.white, TipCard, true).TopL(65, 235, 536, 88);
+            KitImage(goalCard, "badge_exclaim_circle", 68).Dock(0, .5f, .5f, .5f, 40, 0, 68, 68);
             goalText = Label(goalCard, "", FsSub, Ivory, true, TextAlignmentOptions.Left);
             // 12-13 (QW, owner feedback): 压缩状态和菜单，按安全区网格留出世界视野。 建议
             goalText.Pad(8 * GridStep, GridStep * .5f, 2 * GridStep, GridStep * .5f);
@@ -204,7 +207,8 @@ namespace Lingmu.UI
             // 12-12 (QT, precision round): The coin is inset in its own translucent counter. 建议
             // 12-13 (QW, owner feedback): 压缩状态和菜单，按安全区网格留出世界视野。 建议
             var clover = Panel(hudRoot, "clover", Hex("6B5140", .82f), Capsule, false).TopR(6 * GridStep, 18 * GridStep, 20 * GridStep, 6 * GridStep);
-            cloverIcon = Clover(clover, 54).TopL(5, 4, 54, 54);
+            // 12-13 (QW, owner feedback): 货币留出上下内距。 建议
+            cloverIcon = Clover(clover, 50).TopL(6, 4, 50, 50);
             // 12-13 (QW, owner feedback): 压缩状态和菜单，按安全区网格留出世界视野。 建议
             cloverText = Single(Label(clover, "", FsBody, Ivory, true, TextAlignmentOptions.Right)); cloverText.Pad(62, 0, 21, 0);
             // 12-12 (QT, precision round): Anchor the expanded sticker row to More with a contrasting paper inset. 建议
@@ -240,6 +244,7 @@ namespace Lingmu.UI
             joyKnobGroup.alpha = .38f;
 
             // 12-12 (QT, precision round): Keep the hold listener on the original button and all illustrations non-raycastable. 建议
+            // 12-13 (QW, owner feedback): 交互盘和菜单使用一致的暖色下沿投影。 建议
             actionBtn = Button(hudRoot, "互动", Color.white, WoodDark, KeyType, ClickAction, Disc);
             actionHold = actionBtn.gameObject.AddComponent<HoldButton>(); actionHold.Down = OnActionDown;
             // 12-13 (QW, owner feedback): 压缩状态和菜单，按安全区网格留出世界视野。 建议
@@ -247,10 +252,11 @@ namespace Lingmu.UI
             actionText = actionBtn.GetComponentInChildren<TextMeshProUGUI>();
             actionPlate = Panel(actionBtn.transform, "action disc", Sky, FlatCircle, false);
             actionPlate.rectTransform.Fill(10); actionPlate.transform.SetAsFirstSibling();
-            actionIcon = KitImage(actionBtn.transform, "act_pick", 84); actionIcon.Middle(0, 23, 84, 84);
-            // 12-13 (QW, owner feedback): 压缩状态和菜单，按安全区网格留出世界视野。 建议
-            actionHint = Panel(actionBtn.transform, "action detail", FloatInk, Capsule, false).Dock(1, 1, 1, 0, GridStep, 3 * GridStep, 23 * GridStep, 5 * GridStep);
-            actionHintText = Single(Label(actionHint, "", FsMin, Ivory, true)); actionHintText.Pad(14, 0, 14, 0);
+            // 12-13 (QW, owner feedback): 图标和动词的矩形分离。 建议
+            actionIcon = KitImage(actionBtn.transform, "act_pick", 84); actionIcon.Middle(0, 29, 84, 84);
+            // 12-13 (QW, owner feedback): 工具提示压暗衬底并保留左右内距。 建议
+            actionHint = Panel(actionBtn.transform, "action detail", Color.white, TipCard, false).Dock(1, 1, 1, 0, GridStep, 3 * GridStep, 23 * GridStep, 5 * GridStep);
+            actionHintText = Single(Label(actionHint, "", FsMin, Ivory, true)); actionHintText.Pad(18, 0, 18, 0);
             // 12-12 (QT, precision round): The rod operates on pointer down. Keep the hint and moving water clear of the hit surface. 建议
             actionHint.gameObject.SetActive(false); actionBtn.gameObject.SetActive(false);
             biteRing = Panel(actionBtn.transform, "ripple", SeaTint, GroundRing, false).Middle(0, 0, 244, 244);
@@ -268,19 +274,22 @@ namespace Lingmu.UI
             battleView = BattleOutcomeView.Create(transform);
             battleView.Closed = () => { openPanel = null; SetHud(true); RefreshHud(); };
             galeView = GaleView.Create(transform);
-            toastRoot = Rect("toasts", transform).Dock(.5f, 1, .5f, 1, 0, -22, 660, 112);
+            // 12-13 (QW, owner feedback): 通知从安全区顶端起排，不覆盖面板顶沿。 建议
+            toastRoot = Rect("toasts", transform).Dock(.5f, 1, .5f, 1, 0, -6, 660, 112);
             ApplySafeArea();
         }
 
         void ApplySafeArea()
         {
             float w = Mathf.Max(1, Screen.width), h = Mathf.Max(1, Screen.height);
-            lastScreen = new Vector2Int(Screen.width, Screen.height); lastSafe = Screen.safeArea;
+            // 12-13 (QW, owner feedback): 读取与版面测试一致的设备安全区。 建议
+            lastScreen = new Vector2Int(Screen.width, Screen.height); lastSafe = SafeArea;
             var a = lastSafe.width > 0 && lastSafe.height > 0 ? lastSafe : new UnityEngine.Rect(0, 0, w, h);
             safe.anchorMin = new Vector2(a.xMin / w, a.yMin / h); safe.anchorMax = new Vector2(a.xMax / w, a.yMax / h);
             safe.offsetMin = safe.offsetMax = Vector2.zero;
             // 12-12 (QR, review round 9): Re-fit open panels on inset and orientation changes. 建议
-            if (modalSafe) FitSafe(modalSafe);
+            // 12-13 (QW, owner feedback): 横屏尺寸变化时重新预留多行通知的空间。 建议
+            FitModal();
             // 12-12 (QT, precision round): Follow safe-area changes in an open battle or settlement too.
             if (galeView && galeView.isActiveAndEnabled) galeView.Refit();
             if (battleView && battleView.isActiveAndEnabled) battleView.Refit();
@@ -293,7 +302,8 @@ namespace Lingmu.UI
         void Update()
         {
             if (!canvas) return;
-            if (Screen.safeArea != lastSafe || lastScreen.x != Screen.width || lastScreen.y != Screen.height) ApplySafeArea();
+            // 12-13 (QW, owner feedback): 在捕获前更新安全区布局。 建议
+            if (SafeArea != lastSafe || lastScreen.x != Screen.width || lastScreen.y != Screen.height) ApplySafeArea();
             ReadJoystick(); ReadKeys(); UpdateHold();
             if (openPanel == "map" && session.Area is ExpeditionArea mapIsland) UpdateMapClouds(mapIsland);
             if (openPanel == null)
@@ -328,8 +338,9 @@ namespace Lingmu.UI
                 RefreshClock(); UpdateBarLabels(); RefreshGoal(); CheckFog(); CheckNightBeam();
             }
             UpdateFlying();
-            cloverIcon.localRotation = Quaternion.Euler(0, 0, Time.unscaledTime < wiggleUntil ?
-                Mathf.Sin((wiggleUntil - Time.unscaledTime) * 27) * 5 : 0);
+            // 12-13 (QW, owner feedback): 金币变化的摇动按游戏帧播放。 建议
+            cloverIcon.localRotation = Quaternion.Euler(0, 0, Time.time < wiggleUntil ?
+                Mathf.Sin((wiggleUntil - Time.time) * 27) * 5 : 0);
             // 12-12 (QR, review round 9): Size the objective before coroutine screenshots and label avoidance. 建议
             // 12-12 (QT, precision round): Let dusk controls and the more tray keep their tap area during a bite. 建议
             if (biteAlert.gameObject.activeInHierarchy)
@@ -378,7 +389,8 @@ namespace Lingmu.UI
             {
                 float scale = Mathf.Max(.001f, canvas.scaleFactor);
                 stick = Vector2.ClampMagnitude((pos - joyOrigin) / (scale * JoyRadius), 1);
-                joyBase.anchoredPosition = (joyOrigin - Screen.safeArea.min) / scale;
+                // 12-13 (QW, owner feedback): 摇杆和控制层使用相同坐标原点。 建议
+                joyBase.anchoredPosition = (joyOrigin - SafeArea.min) / scale;
             }
             else joyBase.anchoredPosition = joyRest;
             joyKnob.anchoredPosition = stick * JoyRadius; PlayerMover.Stick = stick;
@@ -555,8 +567,9 @@ namespace Lingmu.UI
         void UpdateBarLabels()
         {
             var p = session.S.player;
-            hpBar.value.transform.parent.gameObject.SetActive(Time.unscaledTime < peekUntil || p.hp < p.hpMax * .25f);
-            hungerBar.value.transform.parent.gameObject.SetActive(Time.unscaledTime < peekUntil || p.hunger < p.hungerMax * .25f);
+            // 12-13 (QW, owner feedback): 生命和饥饿值共用查看时间。 建议
+            hpBar.value.transform.parent.gameObject.SetActive(Time.time < peekUntil || p.hp < p.hpMax * .25f);
+            hungerBar.value.transform.parent.gameObject.SetActive(Time.time < peekUntil || p.hunger < p.hungerMax * .25f);
         }
         void RefreshHud()
         {
@@ -564,10 +577,26 @@ namespace Lingmu.UI
             SetBar(hpBar, s.player.hp / (float)Mathf.Max(1, s.player.hpMax), $"{s.player.hp}/{s.player.hpMax}");
             SetBar(hungerBar, s.player.hunger / (float)Mathf.Max(1, s.player.hungerMax), $"{s.player.hunger}/{s.player.hungerMax}");
             cloverText.text = s.clover.ToString();
-            if (lastClover >= 0 && s.clover > lastClover) wiggleUntil = Time.unscaledTime + .35f;
+            // 12-13 (QW, owner feedback): 余额变化采用与 HUD 动画一致的游戏时间。 建议
+            if (lastClover >= 0 && s.clover > lastClover) wiggleUntil = Time.time + .35f;
             lastClover = s.clover; UpdateBarLabels();
             partyDot.SetActive(s.pets.Any(p => Attention(s, p))); RefreshGoal();
             if (openPanel != null && !(openPanel is "report" or "battle" or "ending" or "endingPhoto")) Fill(openPanel);
+        }
+
+        // 12-13 (QW, owner feedback): 短通知使用面板原有顶距，长通知才为额外的行让位。 建议
+        void FitModal()
+        {
+            if (!modalSafe) return;
+            // 12-13 (QW, owner feedback): 按当前面板高度计算顶端留白，设置页比伙伴页更高，多行提示出现时同步避让。 建议
+            float extra = 0;
+            if (toasts.Count > 0)
+            {
+                float height = box && box.parent == modalSafe && box.name == "panel" ? box.rect.height : 98 * GridStep;
+                float gap = Mathf.Max(0, safe.rect.height - height) * .5f;
+                extra = Mathf.Max(0, toasts[0].r.rect.height + 12 - gap);
+            }
+            FitSafe(modalSafe, extra * 1.1f);
         }
 
         void ShowToast(string text)
@@ -578,33 +607,39 @@ namespace Lingmu.UI
             toastRoot.SetAsLastSibling();
             // 12-12 (QT, precision round): Separate the reward seal from the paper and highlight friendship gains without altering toast copy. 建议
             bool bond = text.Contains("好感 +");
-            var r = Panel(toastRoot, "toast", Color.white, GoalWash, false).rectTransform;
-            var stamp = Medal(r, "medallion", 82, bond ? RoseTint : Picked).Dock(0, .5f, .5f, .5f, 20, 0, 82, 82);
-            KitImage(stamp, bond ? "heart" : text.Contains("四叶草") ? "clover" : "orn_sprout", 60).rectTransform.Fill(9);
+            // 12-13 (QW, owner feedback): 图标完全收进短纸签，按实际文本宽度和行高测量。 建议
+            var r = Panel(toastRoot, "toast", Color.white, bond ? RequestCard : GoalWash, false).rectTransform;
+            var stamp = Rect("medallion", r).Dock(0, .5f, 0, .5f, 14, 0, 42, 42);
+            KitImage(stamp, bond ? "heart" : text.Contains("四叶草") ? "clover" : "orn_sprout", 42).rectTransform.Fill();
             var t = Label(r, text, FsSub, bond ? Hex("925414") : WoodDark, true); t.richText = false;
-            t.Pad(76, 8, 28, 4);
-            // 12-13 (QW, owner feedback): 按文本实宽和行高计算提示条，保留至少一行。 建议
-            float preferred = GridCeil(t.GetPreferredValues(text).x + 12 * GridStep);
-            float w = Mathf.Clamp(preferred, 19 * GridStep, Mathf.Max(19 * GridStep, Mathf.Min(96 * GridStep, safe.rect.width - 8 * GridStep)));
-            float h = GridCeil(t.GetPreferredValues(text, w - 104, 0).y + 2 * GridStep);
-            r.Dock(.5f, 1, .5f, 1, 0, -GridStep, w, Mathf.Max(8 * GridStep, h));
+            t.Pad(66, 6, 22, 4);
+            float preferred = GridCeil(t.GetPreferredValues(text).x + 96);
+            float w = Mathf.Clamp(preferred, 19 * GridStep, Mathf.Min(96 * GridStep, safe.rect.width - 8 * GridStep));
+            float h = Mathf.Max(54, Mathf.Ceil(t.GetPreferredValues(text, w - 88, 0).y + 12));
+            r.Dock(.5f, 1, .5f, 1, 0, 0, w, h);
             var g = r.gameObject.AddComponent<CanvasGroup>(); g.alpha = 0; g.interactable = g.blocksRaycasts = false;
-            toasts.Add((r, g, Time.unscaledTime + ToastLife));
+            // 12-13 (QW, owner feedback): 按游戏帧计时，慢速截屏不跳过提示。 建议
+            toasts.Add((r, g, Time.time + ToastLife));
+            FitModal();
         }
         void RemoveToast(int i)
         {
             var r = toasts[i].r; toasts.RemoveAt(i);
+            // 12-13 (QW, owner feedback): 移除提示后同步还原面板区域。 建议
             if (r) { r.gameObject.SetActive(false); Destroy(r.gameObject); }
+            FitModal();
         }
         void TickToasts()
         {
             for (int i = toasts.Count - 1; i >= 0; i--)
-                if (Time.unscaledTime >= toasts[i].until) RemoveToast(i);
+                // 12-13 (QW, owner feedback): 生命周期与淡入淡出使用同一时钟。 建议
+                if (Time.time >= toasts[i].until) RemoveToast(i);
             for (int i = 0; i < toasts.Count; i++)
             {
                 var (r, g, until) = toasts[i];
                 // 12-12 (QR, review round 9): Fit between the clock or fog warning and menu, falling below the row when a long message cannot fit. 建议
-                float left = until - Time.unscaledTime, enter = Mathf.Clamp01((ToastLife - left) / .16f), exit = Mathf.Clamp01(left / .18f);
+                // 12-13 (QW, owner feedback): 淡出与慢速帧同步。 建议
+                float left = until - Time.time, enter = Mathf.Clamp01((ToastLife - left) / .16f), exit = Mathf.Clamp01(left / .18f);
                 g.alpha = Mathf.SmoothStep(0, 1, Mathf.Min(enter, exit));
                 r.localScale = Vector3.one * Mathf.Lerp(.96f, 1, g.alpha);
                 float x = 0, y = 0;
@@ -627,7 +662,8 @@ namespace Lingmu.UI
                 }
                 // 12-12 (QT, precision round): Avoid stacking the fishing instruction underneath an incoming reward. 建议
                 if (hudRoot.gameObject.activeSelf && biteAlert.gameObject.activeSelf && y < 0) y = Mathf.Min(moreTray.gameObject.activeSelf ? -404 : -326, y);
-                r.anchoredPosition = new Vector2(x, y - (1 - enter) * 8 + (1 - exit) * 6);
+                // 12-13 (QW, owner feedback): 入场只在 HUD 上滑动，弹窗通知固定在预留行。 建议
+                r.anchoredPosition = new Vector2(x, y - (hudRoot.gameObject.activeSelf ? (1 - enter) * 8 : 0));
             }
         }
 
@@ -695,7 +731,9 @@ namespace Lingmu.UI
             RetireBox(); dim.color = Scrim;
             // 12-13 (QW, owner feedback): 统一弹窗边距、标题与列表纵向节奏。 建议
             size = new Vector2(GridCeil(size.x), GridCeil(size.y));
+            // 12-13 (QW, owner feedback): 通知还在显示时，切换页面也重新计算留白。 建议
             box = Framed(modalSafe, "panel").Middle(0, 0, size.x, size.y);
+            if (toasts.Count > 0) FitModal();
             bool store = openPanel is "shop" or "seeds";
             if (store)
             {

@@ -165,7 +165,8 @@ namespace Lingmu.UI
                 var main = button.GetComponentInChildren<TMP_Text>();
                 if (main)
                 {
-                    var rt = main.rectTransform; rt.anchorMin = new Vector2(0, .40f); rt.anchorMax = Vector2.one;
+                    // 12-13 (QW, owner feedback): 营火禁用说明独占底行。 建议
+                    var rt = main.rectTransform; rt.anchorMin = new Vector2(0, .50f); rt.anchorMax = Vector2.one;
                     rt.offsetMin = rt.offsetMax = Vector2.zero; main.color = Muted;
                 }
                 // 12-12 (QT, precision round): Leave padding on the narrower tent action. 建议
@@ -237,7 +238,8 @@ namespace Lingmu.UI
             {
                 Clover(bonus, 52).Place(new Vector2(1, 0.5f), new Vector2(1, 0.5f), new Vector2(-330, 0), new Vector2(52, 52));
                 // 12-12 (QR, review round 9): Match the individual reward ink and weight. 建议
-                Label(bonus, $"+{Daily.AllBonus}", FsBody, goldDistance, true, TextAlignmentOptions.Left).rectTransform.Place(new Vector2(1, 0.5f), new Vector2(1, 0.5f), new Vector2(-210, 0), new Vector2(110, 56));
+                // 12-13 (QW, owner feedback): 奖励数值和种子图标之间留白。 建议
+                Label(bonus, $"+{Daily.AllBonus}", FsBody, goldDistance, true, TextAlignmentOptions.Left).rectTransform.Place(new Vector2(1, 0.5f), new Vector2(1, 0.5f), new Vector2(-210, 0), new Vector2(98, 56));
                 var seed = Rect("seed", bonus).Place(new Vector2(1, 0.5f), new Vector2(1, 0.5f), new Vector2(-150, 0), new Vector2(64, 64)).gameObject.AddComponent<Image>(); seed.sprite = Icon("item_seed_carrot"); seed.preserveAspect = true; seed.raycastTarget = false;
                 Label(bonus, "种子", FsSub, WoodDark, true, TextAlignmentOptions.Left).rectTransform.Place(new Vector2(1, 0.5f), new Vector2(1, 0.5f), new Vector2(-30, 0), new Vector2(110, 50));
             }
@@ -298,7 +300,8 @@ namespace Lingmu.UI
             }
             // 12-12 (QT, precision round): Present the actual balance on a leaf-green stamp. 建议
             var cl = Panel(b, "clover", LeafTint, Capsule, false).TopL(88, 650, 478, 98);
-            var coin = Medal(cl, "stamp", 106, Picked).TopL(-8, -4, 106, 106);
+            // 12-13 (QW, owner feedback): 日记余额小图留在条内，避免冒出两边。 建议
+            var coin = Medal(cl, "stamp", 90, Picked).TopL(4, 4, 90, 90);
             Clover(coin, 88).Fill(9);
             Label(cl, "四叶草余额", FsMin, Note, true).TopL(100, 24, 156, 52);
             // 12-13 (QW, owner feedback): 每日任务等高分行，数量移到进度条右侧，日记按行高排版。 建议
@@ -369,7 +372,8 @@ namespace Lingmu.UI
             var stitch = KitGlyph(linePlate, "stitches", Kit5("deco_rule_dots"));
             stitch.preserveAspect = false; stitch.Middle(0, -31, 882, 20);
             // 12-13 (QW, owner feedback): 庆祝动效沿用全屏背景，立绘和操作移入安全区。 建议
-            Single(Label(linePlate, line, FsSub, Ivory, true)).Pad(82, 10, 82, 0);
+            // 12-13 (QW, owner feedback): 奖励文案留出底部缝线和两侧星星的位置。 建议
+            Single(Label(linePlate, line, FsSub, Ivory, true)).Pad(82, 38, 82, 4);
             KitImage(linePlate, "badge_star_gold", 54).Middle(-498, 0, 54, 54);
             KitImage(linePlate, "badge_star_gold", 54).Middle(498, 0, 54, 54);
             // 12-12 (QR, review round 9): Let the celebration clear with the shared fade and release input immediately. 建议

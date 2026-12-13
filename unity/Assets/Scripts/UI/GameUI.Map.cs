@@ -375,8 +375,8 @@ namespace Lingmu.UI
             if (cardRight) card.LowR(48, 32, 530, cardH); else card.LowL(48, 32, 530, cardH);
             Panel(card, "binding", Red, Capsule, false).TopL(10, 20, 14, cardH - 42);
             var body = card;
-            var seal = Medal(body, "task", 74, SeaTint).TopL(20, -12, 74, 74);
-            KitImage(seal, "badge_exclaim_circle", 62).rectTransform.Fill(7);
+            // 12-13 (QW, owner feedback): 任务提示移入卡内，不让圆底压到下一行。 建议
+            KitImage(body, "badge_exclaim_circle", 52).TopL(40, 6, 52, 52);
             Label(body, "下一步", FsSub, WoodMid, true, TextAlignmentOptions.Left).TopL(108, 10, 242, 48);
             KitGlyph(body, "fold", Kit5("deco_corner_fold")).TopR(3, 3, 54, 54);
             var next = Label(body, goal != null ? goalText.text : "在岛上自由探索", FsBody, WoodDark, true, TextAlignmentOptions.Left);
@@ -592,8 +592,9 @@ namespace Lingmu.UI
             {
                 // 12-12 (QR, review round 9): Keep the place button beside the instructions so it never covers the last line. Space edit tools by thumb pitch. 建议
                 // 12-12 (QT, precision round): Put the placement hint over the room instead of squeezing the main action against the instructions. 建议
-                var bubble = Panel(scr, "placement hint", FloatInk, Capsule, false).LowR(702, 76, 576, 100);
-                var cloud = KitImage(bubble, "orn_cloud", 82); cloud.TopL(-14, 10, 82, 78);
+                // 12-13 (QW, owner feedback): 布置提示使用同款深色纸签，左云不越界。 建议
+                var bubble = Panel(scr, "placement hint", Color.white, TipCard, false).LowR(702, 76, 576, 100);
+                var cloud = KitImage(bubble, "orn_cloud", 82); cloud.TopL(10, 14, 60, 72);
                 UiMotion.Bob(cloud, 3, .55f);
                 Label(bubble, room != null ? "放在面前的格子上；放不下时换个位置再试。" : "进小屋后才能摆放", FsMin, Ivory, true).Pad(78, 4, 20, 4);
                 var put = Button(info, "放在面前", Yellow, WoodDark, FsTitle, () => room?.PlaceInFront(pick));
@@ -614,7 +615,8 @@ namespace Lingmu.UI
                 var bt = Button(strip, label, CreamDark, Ink, FsMin, act);
                 bt.TopL(10, 16 + i * 152, 146, 132);
                 KitImage(bt.transform, icon, 52).Middle(0, 24, 52, 52);
-                bt.GetComponentInChildren<TextMeshProUGUI>().Pad(6, 8, 6, 62);
+                // 12-13 (QW, owner feedback): 布置按钮的图标结束后才显示说明。 建议
+                bt.GetComponentInChildren<TextMeshProUGUI>().Pad(6, 8, 6, 72);
                 bt.interactable = room != null;
             }
         }

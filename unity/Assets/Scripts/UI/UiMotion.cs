@@ -178,9 +178,10 @@ namespace Lingmu.UI
             Fit();
             if (!face) return;
             // 12-13 (QW, owner feedback): 默认用有细边的奶油纸，深底与浅色文字一起切换。
-            bool dark = choice && (on || down);
+            // 12-13 (QW, owner feedback): 对话用暖可可选项，按下有压边，已选改为嫩芽色。 建议
+            bool dark = choice && !on && !disabled;
             face.sprite = choice && !disabled
-                ? dark ? UiKit.KeyFace(UiKit.WoodMid, down, tab: true) : UiKit.SignTag
+                ? UiKit.KeyFace(UiKit.WoodMid, down, on, tab: true)
                 : UiKit.KeyFace(normal, down, on, disabled, tab);
             shade.enabled = !disabled;
             // 12-12 (QT, precision round): Pressing softens the halo without shifting the hollow shadow across the face. 建议

@@ -26,6 +26,13 @@ namespace Lingmu.World
             "pet_shark"     => (-.002f, .679f, -.050f, .280f, .114f, .047f),
             "pet_starbear"  => (.004f, .631f, -.015f, .220f, .075f, .034f),
             "pet_shadecat"  => (.002f, .574f,  .345f, .215f, .078f, .035f),
+            // 12-13 (QW, owner feedback): Reproject the original head landmarks into the grown evolved meshes' bind bounds. 建议
+            "pet_fox_evolved"      => ( .1393f, .5751f,  .2015f, .2043f, .0697f, .0317f),
+            "pet_pup_evolved"      => ( .1280f, .6342f,  .1741f, .2163f, .0748f, .0354f),
+            "pet_acorn_evolved"    => ( .0001f, .4928f,  .2324f, .2228f, .0995f, .0284f),
+            "pet_shark_evolved"    => (-.0279f, .6499f, -.1286f, .2173f, .0885f, .0365f),
+            "pet_starbear_evolved" => (-.0015f, .5878f,  .0254f, .1654f, .0564f, .0256f),
+            "pet_shadecat_evolved" => ( .0003f, .5844f,  .3788f, .1926f, .0699f, .0314f),
             "boss_guardian" => (    0, .697f,  .020f, .180f, .067f, .029f),
             _ => default
         };
@@ -41,7 +48,8 @@ namespace Lingmu.World
             if (closed) m.SetTexture("_PetClosed", closed);
             // 12-12 (QT, precision round): Keep the blink gate even if a mesh lacks bind coordinates. Only the face projection needs them. 建议
             var size = mesh.bounds.size;
-            float front = Mathf.Sign(h.depth);
+            // 12-13 (QW, owner feedback): The grown bear's cape moves its head centre across the mid line; it still faces -Z. 建议
+            float front = key == "pet_starbear_evolved" ? -1f : Mathf.Sign(h.depth);
             bool bind = mesh.HasVertexAttribute(UnityEngine.Rendering.VertexAttribute.TexCoord2) && size.y > 0 && size.z > 0;
             m.SetVector("_EyeLine", new Vector4(h.gap / h.radius, bind && h.iris > 0 ? h.radius / h.iris : 0, front, closed ? 1 : 0));
             if (!bind) return;
@@ -51,6 +59,8 @@ namespace Lingmu.World
             // 12-12 (QT, precision round): Bell and lens dots in the eye plane, measured in body heights then converted to head radii. 建议
             if (key == "pet_fox") m.SetVector("_Fitting", new Vector4(0, .352f - h.y, .011f, .014f) / h.radius);
             if (key == "pet_acorn") m.SetVector("_Fitting", new Vector4(.113f, .748f - h.y, .036f, .012f) / h.radius);
+            // 12-13 (QW, owner feedback): Keep the two small highlights on the evolved hedgehog's original goggles. 建议
+            if (key == "pet_acorn_evolved") m.SetVector("_Fitting", new Vector4(.0893f, .6737f - h.y, .0284f, .0095f) / h.radius);
         }
 
         public static void Apply(GameObject root, string key)
@@ -85,9 +95,17 @@ namespace Lingmu.World
                         t.SetFloat("_Ambient", hero || pet ? .46f : .40f);
                         t.SetFloat("_TopLift", hero || pet ? .20f : .12f);
                         // 12-12 (QT, precision round): Local paint corrections belong to their own atlases, including the smooth sailor with no shell slots. 建议
-                        t.SetVector("_Finish", new Vector4(key == "pet_shark" ? 1 : 0, key == "pet_shadecat" ? 1 : 0,
-                            key == "hero" ? 1 : 0, key == "pet_acorn" ? 1 : 0));
+                        // 12-13 (QW, owner feedback): Evolved atlases are repaints of the base atlas on the same UVs; share its paint corrections.
+                        string paint = key.EndsWith("_evolved", System.StringComparison.Ordinal) ? key.Substring(0, key.Length - "_evolved".Length) : key;
+                        t.SetVector("_Finish", new Vector4(paint == "pet_shark" ? 1 : 0, paint == "pet_shadecat" ? 1 : 0,
+                            paint == "hero" ? 1 : 0, paint == "pet_acorn" ? 1 : 0));
                         SetFace(t, r, key);
+                        // 12-13 (QW, owner feedback): Bind the opt-in glow mask only for a matching evolution texture. 建议
+                        if (tex && key.EndsWith("_evolved", System.StringComparison.Ordinal) && t.HasProperty("_EvoMask"))
+                        {
+                            var glow = Resources.Load<Texture2D>("Plush/Emission/" + tex.name + "_mask");
+                            if (glow) { t.SetTexture("_EvoMask", glow); t.SetFloat("_EvoGain", .55f); }
+                        }
                         made[(tex, key)] = t;
                     }
                     mats[i] = t;

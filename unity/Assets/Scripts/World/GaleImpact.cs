@@ -1,4 +1,4 @@
-// 12-12 (QT, precision round): Pooled contact paint uses the separated pose and wall time even during the short visual hold.
+// 12-13 (QW, owner feedback): Pooled accents follow the separated contact and replay clock.
 using System.Collections.Generic;
 using UnityEngine;
 using Pet = Lingmu.World.GaleArena.PetView;
@@ -7,10 +7,8 @@ namespace Lingmu.World
 {
     internal sealed partial class GaleFx
     {
-        // 12-12 (QT, precision round): Preserve the inexpensive spare slot for single-submesh coats only. 建议
-        readonly List<Material> slots = new List<Material>(12);
+        // 12-13 (QW, owner feedback): Light the existing coat instead of prewarming a duplicate mesh for a white overlay.
         readonly MaterialPropertyBlock flashBlock = new MaterialPropertyBlock();
-        static readonly int HitFlash = Shader.PropertyToID("_HitFlash");
 
         // 12-13 (QU, review round 10): A tail or a wing can dominate the bounds. Sample the actual head joint, with a fitted fallback. 建议
         readonly Dictionary<Pet, Transform> heads = new Dictionary<Pet, Transform>();
@@ -21,33 +19,17 @@ namespace Lingmu.World
         // 12-13 (QU, review round 10): Use the arena's half-height head estimate at each pet's own depth. 建议
         static float HeadSpan(Pet p, float depth) => .5f * p.DisplayHeight / Mathf.Max(.01f, depth);
 
-        // 12-13 (QU, review round 10): Leave one smaller head between faces. Feed only lateral recoil to the existing rim/rock solver. 建议
-        internal void SpaceContact(Camera cam, Pet a, Pet b)
+        // 12-13 (QW, owner feedback): Project the torso, leaning halfway toward the live head across the lane.
+        // A tail or the extra clearance of a resting ring must not define where two moving bodies meet. 建议
+        internal Vector3 BodyPixel(Camera cam, Pet pet, out float height)
         {
-            if (!cam || !a.jelly || !b.jelly) return;
-            var first = cam.WorldToScreenPoint(HeadPoint(a));
-            var second = cam.WorldToScreenPoint(HeadPoint(b));
-            if (first.z <= 0 || second.z <= 0) return;
-            float focal = cam.pixelHeight * .5f * cam.projectionMatrix.m11;
-            float required = 2 * focal * Mathf.Min(HeadSpan(a, first.z), HeadSpan(b, second.z));
-            Vector2 gap = first - second;
-            if (gap.sqrMagnitude >= required * required) return;
-            // 12-13 (QW, owner feedback): Keep the receiver planted. Only a relay shares the lateral correction when the hitter can move.
-            bool moveA = !a.locked && !a.boss, moveB = !b.locked && !b.boss && (!moveA || a.foe == b.foe);
-            float pixels = Mathf.Sqrt(required * required - gap.y * gap.y) - Mathf.Abs(gap.x);
-            var side = cam.transform.right * (Mathf.Sign(gap.x) * pixels / focal * (moveA && moveB ? .5f : 1));
-            // 12-13 (QU, review round 10): The heart and a second contact can read the pose before PlacePets rebuilds it from setback.
-            if (moveA) Shift(a, side * first.z);
-            if (moveB) Shift(b, -side * second.z);
-
-            static void Shift(Pet pet, Vector3 step)
-            {
-                pet.setback += step;
-                pet.jelly.position += step;
-            }
+            var pixel = cam.WorldToScreenPoint(pet.Torso);
+            pixel.x = Mathf.Lerp(pixel.x, cam.WorldToScreenPoint(HeadPoint(pet)).x, .5f);
+            height = .5f * cam.pixelHeight * cam.projectionMatrix.m11 * pet.DisplayHeight / Mathf.Max(.01f, pixel.z);
+            return pixel;
         }
 
-        // 12-12 (QT, precision round): Unity draws extra material slots on the last submesh only. Prewarm an aligned pass for split meshes. 建议
+        // 12-13 (QW, owner feedback): Cache all original surfaces once. Split materials share the same coat signal.
         internal void PrepareFlash(Pet pet)
         {
             // 12-13 (QU, review round 10): Cache rig anchors once at spawn, including the guardian's hanging lantern.
@@ -60,100 +42,7 @@ namespace Lingmu.World
                     if (pet.boss && bone.name == "Lantern") pendant = bone;
                 }
             pet.surfaces = pet.model.GetComponentsInChildren<Renderer>(true);
-            for (int i = 0; i < pet.surfaces.Length; i++)
-            {
-                var r = pet.surfaces[i];
-                var mesh = r is SkinnedMeshRenderer skin ? skin.sharedMesh :
-                    r is MeshRenderer && r.TryGetComponent<MeshFilter>(out var filter) ? filter.sharedMesh : null;
-                if (!mesh) continue;
-                if (mesh.subMeshCount > 1)
-                {
-                    pet.flashLayers ??= new Renderer[pet.surfaces.Length];
-                    pet.flashLayers[i] = SplitFlash(r, mesh);
-                    continue;
-                }
-                r.GetSharedMaterials(slots);
-                if (slots.Count == slots.Capacity) slots.Capacity = slots.Count + 1;
-            }
         }
-
-        // 12-12 (QT, precision round): Share the live skeleton or rigid mesh, with one slot per submesh and no cloned materials. 建议
-        Renderer SplitFlash(Renderer source, Mesh mesh)
-        {
-            var layer = new GameObject("gale contact light") { layer = source.gameObject.layer };
-            layer.transform.SetParent(source.transform, false);
-            Renderer overlay;
-            if (source is SkinnedMeshRenderer skin)
-            {
-                var coat = layer.AddComponent<SkinnedMeshRenderer>();
-                coat.sharedMesh = mesh;
-                coat.bones = skin.bones;
-                coat.rootBone = skin.rootBone;
-                coat.quality = skin.quality;
-                coat.localBounds = skin.localBounds;
-                overlay = coat;
-            }
-            else
-            {
-                layer.AddComponent<MeshFilter>().sharedMesh = mesh;
-                overlay = layer.AddComponent<MeshRenderer>();
-            }
-            overlay.enabled = false;
-            overlay.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
-            overlay.receiveShadows = false;
-            overlay.lightProbeUsage = UnityEngine.Rendering.LightProbeUsage.Off;
-            overlay.reflectionProbeUsage = UnityEngine.Rendering.ReflectionProbeUsage.Off;
-            slots.Clear();
-            for (int i = 0; i < mesh.subMeshCount; i++) slots.Add(white);
-            overlay.SetSharedMaterials(slots);
-            return overlay;
-        }
-
-        // 12-13 (QV, review round 11): Keep the depth-matched overlay on the struck coat for both displayed frames. 建议
-        void Flash(Pet pet, float strength)
-        {
-            pet.flashFrame = strength > 0 ? Time.frameCount : -1;
-            flashBlock.SetFloat(HitFlash, Mathf.Min(.35f, strength));
-            // 12-12 (QT, precision round): A renderer-wide block reaches every matching slot. Sync facial blend shapes before exposure. 建议
-            for (int i = 0; i < pet.surfaces.Length; i++)
-            {
-                var r = pet.surfaces[i];
-                if (!r || !(r is SkinnedMeshRenderer || r is MeshRenderer)) continue;
-                var overlay = pet.flashLayers?[i];
-                if (overlay)
-                {
-                    overlay.enabled = strength > 0 && r.enabled && !r.forceRenderingOff && r.gameObject.activeInHierarchy;
-                    if (!overlay.enabled) continue;
-                    if (overlay is SkinnedMeshRenderer coat && r is SkinnedMeshRenderer skin)
-                        for (int j = 0; j < coat.sharedMesh.blendShapeCount; j++)
-                            coat.SetBlendShapeWeight(j, skin.GetBlendShapeWeight(j));
-                    overlay.SetPropertyBlock(flashBlock);
-                    continue;
-                }
-                r.GetSharedMaterials(slots);
-                int last = slots.Count - 1;
-                if (last < 0) continue;
-                if (strength > 0)
-                {
-                    if (slots[last] != white)
-                    {
-                        slots.Add(white);
-                        r.SetSharedMaterials(slots);
-                        last++;
-                    }
-                    r.SetPropertyBlock(flashBlock, last);
-                }
-                else if (slots[last] == white)
-                {
-                    r.SetPropertyBlock(null, last);
-                    slots.RemoveAt(last);
-                    r.SetSharedMaterials(slots);
-                }
-            }
-        }
-
-        // 12-13 (QW, owner feedback): Read the view's live replay speed directly (no reflection, IL2CPP-safe).
-        internal System.Func<float> BindPoseSpeed() => battle ? () => battle.Speed : null;
 
         // 12-13 (QW, owner feedback): Peak on contact, keep one more pose, then cross neutral once in a seven-frame return. 建议
         internal static float Kick(float age)
@@ -165,8 +54,7 @@ namespace Lingmu.World
         // 12-13 (QW, owner feedback): Rebuild the struck pose from the baseline, including on a second redraw during the pair hold. 建议
         internal void ContactPose(Pet p)
         {
-            // 12-13 (QV, review round 11): Repeated PlacePets calls in a capture frame must not consume another frame. 建议
-            if (p.flashFrame >= 0 && Time.frameCount - p.flashFrame >= 2) Flash(p, 0);
+            // 12-13 (QW, owner feedback): The shared beat expires the tint once in Advance.
             if (p.struckBy == null || !p.jelly) return;
             // 12-13 (QW, owner feedback): Tilt around the axis perpendicular to the actual contact normal, without introducing any yaw. 建议
             if (p.struckBy.foe != p.foe)
@@ -181,10 +69,9 @@ namespace Lingmu.World
                 if (p.hitAge >= 8) p.struckBy = null;
                 return;
             }
-            // 12-13 (QV, review round 11): Release the compression with the pair, then keep the existing rebound curve.
-            // 12-13 (QW, owner feedback): Match both hold lengths. A settled tap keeps the unheld pulse. 建议
-            float release = Mathf.Max(p.hitAt + ContactTime, p.holdUntil);
-            float u = Mathf.Clamp01((Time.unscaledTime - release) / .10f);
+            // 12-13 (QW, owner feedback): Start the partner's rebound on the same beat as its animator. 建议
+            // 12-13 (QW, owner feedback): Unwind the hand-off pose with the press. 建议
+            float u = Mathf.Clamp01((Beat - p.holdUntil) / GaleArena.ContactEase);
             float squash = u < .5f ? Mathf.SmoothStep(1, -.40f, u * 2) : Mathf.SmoothStep(-.40f, 0, u * 2 - 1);
             float y = 1 - p.press * squash, width = 1 / Mathf.Sqrt(y);
             p.jelly.localScale = Vector3.Scale(p.springScale, new Vector3(width, y, width));
@@ -196,14 +83,16 @@ namespace Lingmu.World
         void DrawImpact(in Fleck f, float time, float k)
         {
             float open = 1 - (1 - k) * (1 - k);
-            float span = Mathf.Lerp(f.size, f.end, open);
+            // 12-13 (QW, owner feedback): Re-evaluate on draw as the team lens can open during a single fan. 建议
+            float span = Mathf.Lerp(f.size, f.end, open) * Framing(f.start);
             switch (f.brush)
             {
                 case Brush.Pearl:
-                    // 12-13 (QU, review round 10): Two peak frames even on a same-frame redraw, then a shrinking honey afterglow. 建议
-                    bool peak = Time.frameCount - f.frame < 2;
-                    float size = f.size * (peak ? 1 : 1 - .42f * k);
-                    impact.Stamp(f.brush, f.start, right * size, up * size, peak ? Color.white : Alpha(Honey, 1 - k), true);
+                    // 12-13 (QW, owner feedback): The small core fades from the element tint, with no white frame at double speed. 建议
+                    bool peak = time < 2f / 30;
+                    // 12-13 (QW, owner feedback): Keep the coloured point legible at the same distance as its sweep. 建议
+                    float size = f.size * Framing(f.start) * (peak ? 1 : 1 - .42f * k);
+                    impact.Stamp(f.brush, f.start, right * size, up * size, peak ? f.tint : Alpha(f.tint, 1 - k), true);
                     break;
                 case Brush.Violet:
                     // 12-13 (QU, review round 10): Fade the violet underpaint without enlarging it over the face.
@@ -261,7 +150,8 @@ namespace Lingmu.World
             float light = Mathf.Lerp(.82f + .18f * Mathf.Cos(turn), 1, tip);
             var tint = new Color(1, light, light, 1 - land * land);
             // 12-12 (QT, precision round): Ramp individual flecks into the fan rather than exposing the whole cluster at birth. 建议
-            float size = f.size * Mathf.SmoothStep(.31f, 1, t / .05f);
+            // 12-13 (QW, owner feedback): Keep the star tips visible in a wide relay without spawning extra shards. 建议
+            float size = f.size * Framing(f.start) * Mathf.SmoothStep(.31f, 1, t / .05f);
             impact.Stamp(f.brush, at, face * (size * (1 + .27f * press)),
                 cross * (size * (1 - .56f * press)), tint);
         }
@@ -277,7 +167,8 @@ namespace Lingmu.World
                 if (f.brush != Brush.GoldSilk) continue;
                 if ((f.from == a && f.to == b) || (f.from == b && f.to == a))
                 {
-                    f.born = Time.unscaledTime;
+                    // 12-13 (QW, owner feedback): Slow capture readback must not consume the partner link.
+                    f.born = clock;
                     return;
                 }
             }
@@ -292,7 +183,9 @@ namespace Lingmu.World
             var end = b.jelly.position + Up * (b.DisplayHeight * .37f);
             var arc = Vector3.Cross(end - start, front).normalized;
             if (Vector3.Dot(arc, up) < 0) arc = -arc;
-            float bend = Mathf.Min(.9f, .28f * (end - start).magnitude) * (1 + .26f * Mathf.Sin(k * Mathf.PI));
+            // 12-13 (QW, owner feedback): Lift the ribbon over both heads even while the pair is pressed together. 建议
+            float gain = Framing((start + end) * .5f);
+            float bend = Mathf.Clamp(.28f * (end - start).magnitude, .72f, .90f) * gain * (1 + .26f * Mathf.Sin(k * Mathf.PI));
             Color tint = Alpha(Color.white, 1 - Mathf.SmoothStep(0, 1, (k - .58f) / .42f));
             var prev = start;
             var edge = Vector3.zero;
@@ -300,7 +193,8 @@ namespace Lingmu.World
             {
                 float u = i / 8f, wave = 4 * u * (1 - u);
                 var point = Vector3.Lerp(start, end, u) + arc * (wave * bend);
-                var next = arc * (.16f * wave);
+                // 12-13 (QW, owner feedback): Share the arc's distance correction with its width. 建议
+                var next = arc * (.16f * gain * wave);
                 impact.Strip(Brush.GoldSilk, prev - edge, prev + edge, point + next, point - next,
                     tint, tint, u - .125f, u, true);
                 prev = point;

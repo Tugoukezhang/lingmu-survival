@@ -16,6 +16,12 @@ namespace Lingmu.World
             ("happy", new[] { "happy", "cheer", "laugh_01" }),
             ("sleep", new[] { "sleep", "sit" }),
             ("eat", new[] { "eat", "sit" }),
+            // 12-13 (QW, owner feedback): Idle gestures exit on their own. The tired loop needs an explicit release from battle.
+            ("listen", new[] { "listen" }),
+            ("stretch", new[] { "stretch" }),
+            ("sit", new[] { "sit" }),
+            ("dizzy", new[] { "dizzy_idle" }),
+            ("victory", new[] { "happy", "cheer" }),
         };
 
         // 12-13 (QW, owner feedback): Share the foreleg map between the bracing pose and the turning steps. 建议
@@ -46,11 +52,12 @@ namespace Lingmu.World
             // 11-28 (2nd round, owner: "步频过快，像开了 2 倍速"): Antigravity remade every walk / run with long, slow strides
             // (walk loop 0.8 s, run loop 0.5 s with a flight phase), measured every frame by Claude (tools/blender/pet_qa.py)
             ["fox"] = (.912f, 5.63f),
-            ["pup"] = (1.013f, 5.325f),
-            ["acorn"] = (.895f, 4.841f),   // 12-04 re-skinned hedgehog (rig v4: walk 3.7x -> 1.9x stretch), measured by pet_qa
-            ["shadecat"] = (1.077f, 4.776f),
+            // 12-13 (QW, owner feedback): Shorter contact windows reach the existing catch-up speed without exceeding the playback cap. 建议
+            ["pup"] = (1.013f, 5.55f),
+            ["acorn"] = (.895f, 5.55f),
+            ["shadecat"] = (1.077f, 5.55f),
             ["shark"] = (.977f, 5.814f),       // two-legged
-            ["starbear"] = (1.392f, 3.664f),
+            ["starbear"] = (1.392f, 4.62f),
             ["human"] = (.49f, 1.33f),     // the human forms use the same kind of clips as the hero (PlayerMover walkRef / runRef)
         };
         // 11-28 owner: pets "步频过快，像开了 2 倍速". Following the hero (2.4 m/s) the old short-stride runs played at up to
@@ -73,15 +80,40 @@ namespace Lingmu.World
         internal static readonly int MoveId = Animator.StringToHash("Move");
         internal static readonly int SpeedId = Animator.StringToHash("Speed");
         internal const float Stopped = .04f;
+        // 12-13 (QW, owner feedback): Ratios of the authored cycle lengths. Unity blends normalized phases, not velocities. 建议
+        static (float idle, float run) Periods(string rig) => rig switch
+        {
+            "fox" => (90f / 22, 12f / 22),
+            "pup" => (81f / 20, 12f / 20),
+            "acorn" => (78f / 18, 10f / 18),
+            "shark" => (84f / 18, 10f / 18),
+            "starbear" => (102f / 16, 14f / 16),
+            _ => (93f / 20, 12f / 20)
+        };
+
+        // 12-13 (QW, owner feedback): Ease into and out of contact. Match the distance of the blend actually being played, including slow approaches. 建议
         internal static void Travel(Animator an, string rig, float v, float height, bool acting)
         {
-            var (param, rate) = GroundStride(rig, v, height);
-            // 12-12 (QR, review round 9): End the stride on the stopped frame, otherwise ease across the gap between walk and run. 建议
-            an.SetFloat(SpeedId, param == 0 ? 0 : Mathf.MoveTowards(an.GetFloat(SpeedId), param, 12 * Time.deltaTime));
-            an.speed = acting ? 1 : rate;
+            if (rig == "human" || height <= 0 || !Ground.TryGetValue(rig ?? "", out var g))
+            {
+                var (param, rate) = GroundStride(rig, v, height);
+                an.SetFloat(SpeedId, Mathf.MoveTowards(an.GetFloat(SpeedId), param, 12 * Time.deltaTime));
+                an.speed = acting ? 1 : rate;
+                return;
+            }
+            var (idle, run) = Periods(rig);
+            float speed = v <= Stopped ? 0 : v / height;
+            float wanted = speed < g.walk ? idle * speed / (idle * speed + g.walk - speed)
+                : speed >= g.run ? 2 : 1 + (speed - g.walk) / (speed - g.walk + run * (g.run - speed));
+            float mix = Mathf.MoveTowards(an.GetFloat(SpeedId), wanted, 12 * Time.deltaTime);
+            an.SetFloat(SpeedId, mix);
+            float support = mix <= 1 ? mix * g.walk / Mathf.Lerp(idle, 1, mix)
+                : Mathf.Lerp(g.walk, run * g.run, mix - 1) / Mathf.Lerp(1, run, mix - 1);
+            an.speed = acting || speed == 0 || support == 0 || an.IsInTransition(0)
+                ? 1 : Mathf.Clamp(speed / support, .75f, MaxPlayback);
         }
 
-        // 12-13 (QW, owner feedback): Both field and Gale travel use the same support phase on the P rigs.
+        // 12-13 (QW, owner feedback): Gale keeps its existing pose policy while sharing the measured cycle lengths.
         internal static (float param, float rate) GroundStride(string rig, float v, float height)
         {
             if (v <= Stopped || height <= 0) return (0, 1);
@@ -91,13 +123,7 @@ namespace Lingmu.World
             if (speed >= g.run) return (2, Mathf.Min(speed / g.run, MaxPlayback));
 
             // 12-13 (QW, owner feedback): Blend distance and duration separately. Avoid holding the low weights where the two stances diverge. 建议
-            float ratio = rig switch
-            {
-                "fox" => 12f / 22f,
-                "pup" or "shadecat" => 12f / 20f,
-                "starbear" => 14f / 16f,
-                _ => 10f / 18f
-            };
+            float ratio = Periods(rig).run;
             float mix = Mathf.Max(.65f, (speed - g.walk) / (speed - g.walk + ratio * (g.run - speed)));
             float reference = Mathf.Lerp(g.walk, ratio * g.run, mix) / Mathf.Lerp(1, ratio, mix);
             return (1 + mix, speed / reference);

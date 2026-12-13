@@ -20,7 +20,9 @@ Shader "Lingmu/FurShell"
         // 12-13 (QW, owner feedback): Keep the guardian and people on their original lighting even when they use masks. 建议
         [HideInInspector] _PetCoat ("Pet light", Float) = 0
         // 12-13 (QW, owner feedback): Only the struck renderer opts into this short warm pulse. 建议
+        // 12-13 (QW, owner feedback): Default to the old apricot hue. Zero strength leaves non-arena pets untouched. 建议
         [HideInInspector] _GaleHit ("Gale contact light", Range(0, 1)) = 0
+        [HideInInspector] _GaleHitTint ("Gale element light", Vector) = (1, 0.51, 0.18, 1)
         _Shell ("Shell (0 root .. 1 tip)", Range(0, 1)) = 0.5
         _FurLength ("Fur length (m, World/Fur.cs sets it from the model height)", Float) = 0.01
         _Density ("Locks per model height", Float) = 80
@@ -109,7 +111,9 @@ Shader "Lingmu/FurShell"
                 // 12-12 (QT, precision round): Keep finish controls on the shared material.
                 half4 _Finish;
                 // 12-13 (QW, owner feedback): Keep the material layout consistent for every pass.
+                // 12-13 (QW, owner feedback): Keep contact colour in the existing material buffer.
                 half _GaleHit;
+                half4 _GaleHitTint;
             CBUFFER_END
 
             // 12-12 (QT, precision round): UV3 holds bind-pose object coordinates. Limit the sphere to the muzzle and cheeks, fading out towards the fringe, ears and collar. 建议
@@ -347,11 +351,11 @@ Shader "Lingmu/FurShell"
                 half contour = 1.0h - smoothstep(0.0h, clamp(2.0h * fwidth(grazing), 0.08h, 0.45h), grazing);
                 // 12-13 (QW, owner feedback): Fade the same inward contour as the body. 建议
                 col *= 1.0h - (0.20h - 0.10h * _PetCoat) * contour * _OutlineFogKeep;
-                // 12-13 (QW, owner feedback): Preserve dark features and coverage. The grazing fibres take most of the apricot light. 建议
+                // 12-13 (QW, owner feedback): Colour only the grazing rim. Keep face-on pigment and coverage intact. 建议
                 UNITY_BRANCH if (_GaleHit > 0.0h)
                 {
-                    half warm = saturate(_GaleHit) * (0.11h + 0.64h * fres * fres);
-                    col += saturate(1.0h - col) * half3(1.0h, 0.51h, 0.18h) * warm;
+                    half hitEdge = (1.0h - smoothstep(0.06h, 0.32h, grazing)) * saturate(_GaleHit);
+                    col = lerp(col, saturate(_GaleHitTint.rgb), 0.84h * hitEdge);
                 }
                 return half4(col, saturate(a));
             }

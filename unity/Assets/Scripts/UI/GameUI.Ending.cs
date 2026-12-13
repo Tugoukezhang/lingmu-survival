@@ -159,7 +159,8 @@ namespace Lingmu.UI
             var tab = Panel(endingSafe, "title slip", Color.white, GoalWash, false).Middle(0, 11 * GridStep, 78 * GridStep, Target);
             KitImage(tab, "orn_cloud", 152).Middle(-344, 0, 152, 110);
             KitImage(tab, "orn_cloud", 152).Middle(344, 0, 152, 110);
-            Single(Label(tab, chapter.title, FsTitle, WoodDark, true)).Pad(84, 4, 84, 0);
+            // 12-13 (QW, owner feedback): 章名避开两端云朵。 建议
+            Single(Label(tab, chapter.title, FsTitle, WoodDark, true)).Pad(118, 4, 118, 0);
             KitGlyph(endingSafe, "upper rule", Kit5("deco_rule_wave")).Middle(0, 14, 552, 48);
             Label(endingSafe, chapter.teaser, FsBody, WoodDark).Middle(0, -66, 1280, 90);
             KitGlyph(endingSafe, "lower rule", Kit5("deco_rule_wave")).Middle(0, -142, 552, 48);

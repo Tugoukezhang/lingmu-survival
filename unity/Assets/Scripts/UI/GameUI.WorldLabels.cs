@@ -56,7 +56,8 @@ namespace Lingmu.UI
         {
             // 12-12 (QT, precision round): Cache the speech paper, medal and pointer with the pooled world label. 建议
             public Image plate, icon, tail;
-            public RectTransform speech, nameTint, seal;
+            // 12-13 (QW, owner feedback): 物件图标直接使用标签底色，移除多余底座节点。 建议
+            public RectTransform speech, nameTint;
             public RectTransform meter;
             public TextMeshProUGUI text;
             public CanvasGroup group;
@@ -95,6 +96,8 @@ namespace Lingmu.UI
         RectTransform labelLayer, labelMenu, labelCoins, labelNorth;
         TextMeshProUGUI labelRuler;
         UnityEngine.Rect labelSafe;
+        // 12-13 (QW, owner feedback): 复用深色纸底，避免绑定时重复解析色值。 建议
+        static readonly Color LabelPaper = Hex("594130", .90f);
         Color labelAlarmColor;
         float nextSpots, labelHudPad;
 
@@ -110,17 +113,19 @@ namespace Lingmu.UI
             for (int i = 0; i < labelSlots.Length; i++)
             {
                 var v = labelSlots[i] = new LabelSlot();
-                v.plate = Panel(labelLayer, "world label", Cream, Capsule, false);
-                v.plate.Dock(0, 0, .5f, .5f, 0, 0, 160, 44);
+                // 12-13 (QW, owner feedback): 加深被动标签并加边影，亮窗和暗景都能分开。 建议
+                // 12-13 (QW, owner feedback): 使用统一的世界名签。 建议
+                v.plate = Panel(labelLayer, "world label", CreamDark, WorldTagCard, false);
+                v.plate.Dock(0, 0, .5f, .5f, 0, 0, 160, 50);
                 // 12-12 (QT, precision round): A cream speech bubble replaces only the resident's backing. Keep the pooled hit and the original caption. 建议
                 v.tail = Panel(v.plate.transform, "tail", FloatInk, Direction, false);
                 v.tail.Dock(.5f, 0, .5f, .5f, 0, -4, 26, 12).localRotation = Quaternion.Euler(0, 0, 180);
                 v.speech = Panel(v.plate.transform, "speech", Color.white, GoalWash, false).rectTransform.Fill();
                 Tail(v.speech, 46, Cream, WoodMid);
                 v.nameTint = Panel(v.speech, "name tint", Picked, Capsule, false).rectTransform;
-                v.seal = Medal(v.plate.transform, "seal", 42, Milk).Dock(0, .5f, .5f, .5f, 21, 0, 42, 42);
+                // 12-13 (QW, owner feedback): 图标和文本共用同一张标签，留足左边距。 建议
                 v.icon = KitImage(v.plate.transform, "quest_mark", 36);
-                v.icon.Dock(0, .5f, .5f, .5f, 21, 0, 36, 36);
+                v.icon.Dock(0, .5f, .5f, .5f, 30, 0, 36, 36);
                 v.text = Single(Label(v.plate.transform, "", FsMin, WoodDark, true));
                 v.text.richText = false;
                 v.meter = Panel(v.plate.transform, "notice", WoodMid, Capsule, false).LowL(12, 2, 0, 4);
@@ -362,7 +367,8 @@ namespace Lingmu.UI
                 if (orbit && orbit.HidesAnchor(item.anchor)) continue;
                 var look = MeasureLabel(item);
                 // 12-12 (QT, precision round): Reserve the taller paper in the existing collision solve. 建议
-                var size = new Vector2(Mathf.Min(look.width, Mathf.Max(1, labelLayer.rect.width - 24)), item.spot?.kind == "npc" ? 56 : item.active ? 48 : 40);
+                // 12-13 (QW, owner feedback): 实测占位按新高度避让，标签不挤出图标。 建议
+                var size = new Vector2(Mathf.Min(look.width, Mathf.Max(1, labelLayer.rect.width - 24)), item.spot?.kind == "npc" ? 56 : item.active ? 54 : 50);
                 if (!TryLabelRect(item, size, head, out var rect)) continue;
                 LabelSlot slot = null;
                 foreach (var v in labelSlots)
@@ -546,6 +552,8 @@ namespace Lingmu.UI
             var p = item.screen;
             // 12-13 (QV, review round 11): Leave six screen pixels below the ten-unit pointer, independent of camera zoom. 建议
             bool prop = !name && PropSpot(item.spot);
+            // 12-13 (QW, owner feedback): 信箱名向窗边让开，尾尖仍指向物件锚点。 建议
+            if (item.spot?.kind == "mail") p.x += Mathf.Max(0, (size.x - size.y) * .5f);
             p.y += size.y * .5f + (name ? 0 : prop ? 10 + labelHudPad : 9);
             rect = new UnityEngine.Rect(p - size * .5f, size);
             // QO: a plain place label (priority 3) keeps 14 units clear of the labels already placed, or yields, so two chips
@@ -586,7 +594,8 @@ namespace Lingmu.UI
             string mood = wild ? wild.StateMark : item.actor?.Words;
             // 12-05 (review): test exact widths without rebinding a visible slot or rebuilding unchanged strings.
             // 12-12 (QT, precision round): Give recognised places their landmark stamp even when not selected. Keep wild mood marks readable. 建议
-            bool rich = wild, icon = !wild && (item.active || s?.kind != null && MapKinds.ContainsKey(s.kind)), withSpot = s != null;
+            // 12-13 (QW, owner feedback): 为信箱补独立图标，不往地图新增地点。 建议
+            bool rich = wild, icon = !wild && (item.active || s?.kind == "mail" || s?.kind != null && MapKinds.ContainsKey(s.kind)), withSpot = s != null;
             for (int i = 0; i < labelLooks.Count; i++)
             {
                 var cached = labelLooks[i];
@@ -601,7 +610,8 @@ namespace Lingmu.UI
             labelRuler.richText = rich;
             // 12-13 (QW, owner feedback): 状态符号使用小字档，实测字宽后再确定标牌宽度。 建议
             var look = new LabelLook { raw = raw, mood = mood, caption = caption, rich = rich, icon = icon, withSpot = withSpot,
-                width = Mathf.Clamp(GridCeil(labelRuler.GetPreferredValues(caption).x + (icon ? 7 * GridStep : 3 * GridStep)), 8 * GridStep, 54 * GridStep), frame = Time.frameCount };
+                // 12-13 (QW, owner feedback): 预留左图和双侧内距。 建议
+                width = Mathf.Clamp(GridCeil(labelRuler.GetPreferredValues(caption).x + (icon ? 8 * GridStep : 4 * GridStep)), 8 * GridStep, 54 * GridStep), frame = Time.frameCount };
             labelLooks.Add(look); return look;
         }
 
@@ -617,19 +627,21 @@ namespace Lingmu.UI
                 // 12-12 (QT, precision round): Reuse map pictograms in the same icon gutter without changing the string that the tests read. 建议
                 bool resident = s?.kind == "npc";
                 v.speech.gameObject.SetActive(resident);
-                v.seal.gameObject.SetActive(icon);
+                // 12-13 (QW, owner feedback): 邮箱取信封图，标签隐藏时不留孤立底座。 建议
                 v.icon.enabled = icon;
-                if (icon) v.icon.sprite = s?.kind != null && MapKinds.TryGetValue(s.kind, out var kind)
+                if (icon) v.icon.sprite = s?.kind == "mail" ? Kit("hud_mail") ?? Icon("item_letter")
+                    : s?.kind != null && MapKinds.TryGetValue(s.kind, out var kind)
                     ? Kit(kind.icon) : Kit(ActionIcon(s?.verb ?? "")) ?? Kit("quest_mark");
                 if (resident)
                 {
                     int stop = look.caption.IndexOf(" ·", System.StringComparison.Ordinal);
                     float width = (stop > 0 ? stop : look.caption.Length) * FsMin * TextScale + 12;
-                    v.nameTint.Dock(0, .5f, 0, .5f, icon ? 40 : 6, 0, Mathf.Min(rect.width - (icon ? 46 : 12), width), 38);
+                    // 12-13 (QW, owner feedback): 姓名浅色签和文字避开图标列。 建议
+                    v.nameTint.Dock(0, .5f, 0, .5f, icon ? 50 : 12, 0, Mathf.Min(rect.width - (icon ? 62 : 24), width), 38);
                 }
-                v.text.text = look.caption; v.text.Pad(icon ? 46 : 12, 0, 12, 0);
-                // 12-12 (QT, precision round): Preserve the active Picked colour contract. Other labels float on cocoa at 72%. 建议
-                v.plate.color = item.active ? Picked : FloatInk;
+                v.text.text = look.caption; v.text.Pad(icon ? 56 : 18, 2, 18, 2);
+                // 12-13 (QW, owner feedback): 普通名签用深色衬底，交互中的标签保持暖黄。 建议
+                v.plate.color = item.active ? Picked : LabelPaper;
                 // 12-12 (QT, precision round): Resident text stays dark on paper even before interaction. 建议
                 v.text.color = resident || item.active ? WoodDark : Ivory;
                 // 12-12 (QT, precision round): Do not draw a second pointer below speech. 建议

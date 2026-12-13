@@ -82,8 +82,11 @@ namespace Lingmu.World
             // 12-12 (QR, review round 9): ModelLibrary sets the same key before Add in every scene, including GaleArena.
             string key = gameObject.name;
             string species = key.StartsWith("pet_", System.StringComparison.Ordinal) ? key.Substring("pet_".Length) : key;
+            // 12-13 (QW, owner feedback): Evolved skins inherit the same weighted ears and tail instead of the generic numbered-bone fallback.
+            species = PetLife.BaseRig(species);
             // 12-13 (QW, owner feedback): Damp the long heavy plumes and allow the pup a lighter, shorter rebound. 建议
-            animator = GetComponent<Animator>();
+            // 12-13 (QW, owner feedback): Match PetLife even when an evolved mesh wraps the Animator in a child object.
+            animator = GetComponentInChildren<Animator>();
             (stiffness, damping, inertia, limit) = species switch
             {
                 "fox" => (.19f, .30f, .34f, 17f),
@@ -108,7 +111,8 @@ namespace Lingmu.World
                 bool secondary = id == left || id == right || id == tail || (species switch
                 {
                     // 12-12 (QR, review round 9): Fox 24–26 carry a forepaw, pup 15 the nose and cat 6–7 the neck and skull. 建议
-                    "fox" => id is "bone_20" or "bone_22",
+                    // 12-13 (QW, owner feedback): PetLife now supplies both ear roots. The bell follows separately. 建议
+                    "fox" => id == "bone_22",
                     "pup" => id is "bone_19" or "bone_20" or "bone_30" or "bone_34" or "bone_35" ||
                              id.EndsWith("Tail_0", System.StringComparison.Ordinal),
                     "shadecat" => id is "bone_42" or "bone_43",
@@ -307,7 +311,8 @@ namespace Lingmu.World
                     if (ang > 180f) ang -= 360f;
                     // 12-13 (QW, owner feedback): Limit over-swing per rig and restore the keyed pose on culling or disable.
                     if (Mathf.Abs(ang) > limit) delta = Quaternion.AngleAxis(Mathf.Sign(ang) * limit, ax);
-                    Turn(b, delta);
+                    // 12-13 (QW, owner feedback): Preserve the keyed ear and bell lead on field pets. The solver only supplies residual inertia. 建议
+                    Turn(b, arena == null && life ? Quaternion.Slerp(Quaternion.identity, delta, .47f) : delta);
                 }
             }
         }

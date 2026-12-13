@@ -79,6 +79,67 @@ namespace Lingmu.UI
         bool usedWind, usedBank, usedOrb, sawOrb, usedCombo, fast;
         // 12-13 (QW, owner feedback): GaleFx reads the live replay speed for pet poses. 建议
         internal float Speed => fast ? 2f : 1f;
+
+        // 12-13 (QW, owner feedback): Preload the short layers when an arena opens. Keep the last six in burst atlas order. 建议
+        enum Cue { Tick, Lift, Launch, Wind, Rock, Rim, Tap, Pop, Thump, Tail, Link, Finish, Fire, Water, Light, Dark, Leaf, Air }
+        static readonly string[] Layers = {
+            "Sfx/gale_tick", "Sfx/gale_lift", "Sfx/gale_launch", "Sfx/gale_wind", "Sfx/gale_rock", "Sfx/gale_rim",
+            "Sfx/gale_tap", "Sfx/gale_pop", "Sfx/gale_thump", "Sfx/gale_tail", "Sfx/gale_link", "Sfx/gale_finish",
+            "Sfx/gale_fire", "Sfx/gale_water", "Sfx/gale_light", "Sfx/gale_dark", "Sfx/gale_leaf", "Sfx/gale_air"
+        };
+        static readonly float[] LinkPitch = { .667f, .749f, .840f, 1, 1.122f, 1.335f };
+        // 12-13 (QW, owner feedback): Same-frame relays need headroom in the shared mix. 建议
+        int links, pullStep, soundFrame = -1, voicesThisFrame;
+        float nextTick;
+        void Sound(Cue cue, float volume, float pitch = 1) => GameAudio.Layer(Layers[(int)cue], volume, Speed * pitch);
+
+        // 12-13 (QW, owner feedback): Four detents. Hysteresis and a short gap suppress chatter when a thumb trembles. 建议
+        void Tension(float power)
+        {
+            int step = Mathf.Clamp(Mathf.FloorToInt(power * 4 + .04f), 0, 4);
+            if (step <= pullStep)
+            {
+                if (power < pullStep * .25f - .055f) pullStep = step;
+                return;
+            }
+            pullStep = step;
+            if (arena.fx.Beat < nextTick) return;
+            nextTick = arena.fx.Beat + .065f;
+            Sound(Cue.Tick, .19f + .025f * step, .79f + .105f * step);
+            Haptics.Pulse(10, 32 + step * 8, Speed);
+        }
+
+        // 12-13 (QW, owner feedback): Use a separate attack, element and after-ring. Scale the attack by tier, not calm gained. 建议
+        // 12-13 (QW, owner feedback): Count the relay at the active card, independent of which pet receives it.
+        void ContactCue(GaleArena.PetView hitter, GaleFx.Weight tier, bool link)
+        {
+            var feel = GaleFx.Feel[(int)tier];
+            float weight = Mathf.InverseLerp(.04f, .19f, feel.kick);
+            var body = tier == GaleFx.Weight.Graze ? Cue.Tap :
+                tier is GaleFx.Weight.Hit or GaleFx.Weight.Combo ? Cue.Pop : Cue.Thump;
+            // 12-13 (QW, owner feedback): Duck the additional contacts, retaining the note for every link. 建议
+            if (Time.frameCount != soundFrame) { soundFrame = Time.frameCount; voicesThisFrame = 0; }
+            float mix = 1f / (1 + 1.5f * voicesThisFrame++);
+            float gain = (link ? .82f : 1) * mix;
+            Sound(body, gain * (.36f + .29f * weight), 1.1f - .20f * weight);
+            Sound((Cue)((int)Cue.Fire + GaleFx.ElementIndex(hitter)), gain * (.18f + .14f * weight));
+            Sound(Cue.Tail, gain * (.10f + .14f * weight), .91f + .22f * weight);
+            Haptics.Pulse(feel.ms, feel.amplitude, Speed, tier == GaleFx.Weight.Crit);
+            if (!link) return;
+            links++;
+            // 12-13 (QW, owner feedback): Ascend a pentatonic octave without masking simultaneous hand-offs. 建议
+            Sound(Cue.Link, .38f * mix, LinkPitch[Mathf.Min(links, LinkPitch.Length) - 1]);
+            // 12-13 (QW, owner feedback): A chain has a stable HUD slot and no world-space owner. 建议
+            ShowPop(null, default, null, GaleFx.Feel[(int)GaleFx.Weight.Combo].text, 0, link: links);
+        }
+
+        // 12-13 (QW, owner feedback): The finish arpeggio and major tick enter together after the contact hold. 建议
+        internal void FinishCue()
+        {
+            Sound(Cue.Finish, .53f);
+            Haptics.Pulse(32, 200, Speed, true);
+        }
+
         WaitForSeconds Wait(float sec) => new WaitForSeconds(sec / Speed);
 
         public bool Busy => phase is "moving" or "wild" or "done";
@@ -163,7 +224,8 @@ namespace Lingmu.UI
             // 12-12 (QT, precision round): A stationary compass surrounds the original screen-space wind arrow. 建议
             // 12-13 (QW, owner feedback): 敌我读数对齐，切换、倍速留出完整触区。 建议
             windCard = Panel(root, "wind", Color.white, MilkCard, false).TopR(6 * GridStep, 5 * GridStep, 30 * GridStep, Target);
-            var dial = Medal(windCard, "compass", 128, SeaTint).TopL(-10, -12, 128, 128);
+            // 12-13 (QW, owner feedback): 风向盘完整放在信息卡内。 建议
+            var dial = Medal(windCard, "compass", 96, SeaTint).TopL(12, 5, 96, 96);
             Panel(dial, "ticks", Hex("5F95AB"), CompassTicks, false).rectTransform.Fill(4);
             var arrow = Rect("arrow", dial).Middle(0, 0, 78, 78);
             windArrow = Panel(arrow, "shaft", Hex("457F99"), Capsule, false);
@@ -174,7 +236,8 @@ namespace Lingmu.UI
             // 12-13 (QW, owner feedback): 敌我读数对齐，切换、倍速留出完整触区。 建议
             speedBtn = Button(root, "2倍速", WoodMid, Ivory, KeyType, ToggleSpeed); speedBtn.TopR(6 * GridStep, 19 * GridStep, 19 * GridStep, 8 * GridStep);
             speedText = speedBtn.GetComponentInChildren<TextMeshProUGUI>();
-            var hintBox = Panel(root, "hint", FloatInk, Capsule, false).rectTransform;
+            // 12-13 (QW, owner feedback): 战斗提示仅换纸签底图，反馈和时序保持原样。 建议
+            var hintBox = Panel(root, "hint", Color.white, TipCard, false).rectTransform;
             hint = Label(hintBox, "", FsSub, Ivory, true); hint.Pad(38, 4, 38, 4);
 
             // 12-12 (QT, precision round): Pull and release remain field gestures. This gold action zone passes all touches straight through. 建议
@@ -269,7 +332,10 @@ namespace Lingmu.UI
 
         void ToggleSpeed()
         {
+            // 12-13 (QW, owner feedback): Scale the short tails already playing, too.
+            float previous = Speed;
             fast = !fast;
+            GameAudio.RetimeLayers(Speed / previous);
             Refresh();
         }
 
@@ -371,7 +437,9 @@ namespace Lingmu.UI
             // 12-13 (QW, owner feedback): 按安全区剩余宽度放瞄准提示，避开底部两组按钮。 建议
             foeCard.SetSizeWithCurrentAnchors(RectTransform.Axis.Vertical, g.Boss ? BossCardHeight : 16 * GridStep);
             foeName.TopL(14 * GridStep, 1.5f * GridStep, room - (switching ? 31 : 17) * GridStep, 5 * GridStep);
+            // 12-13 (QW, owner feedback): 两列显示时姓名矩形止于羁绊槽之前。 建议
             bool beside = meName.preferredWidth < 212;
+            meName.rectTransform.SetSizeWithCurrentAnchors(RectTransform.Axis.Horizontal, beside ? 218 : 390);
             // 12-13 (QW, owner feedback): 按安全区剩余宽度放瞄准提示，避开底部两组按钮。 建议
             meCard.SetSizeWithCurrentAnchors(RectTransform.Axis.Vertical, beside ? 16 * GridStep : 21 * GridStep);
             if (beside) bond.TopR(18, 14, 176, 50);
@@ -445,7 +513,11 @@ namespace Lingmu.UI
         // ---------- start and end ----------
         public void Show(GameSession s, BattleState b, BattleOutcomeView result)
         {
+            // 12-13 (QW, owner feedback): Reset only local feedback when reusing the battle view. 建议
             session = s; outcome = result; StopAllCoroutines();
+            GameAudio.PrepareLayers(Layers);
+            links = pullStep = 0;
+            nextTick = 0;
             int seed = Gale.Seed(b.foe.mons[0].uid, s.S.day);
             g = Gale.IsBossBattle(b) ? Gale.CreateBoss(b, seed) : Gale.Create(b, seed);
             ClearOrbViews();
@@ -473,14 +545,18 @@ namespace Lingmu.UI
             {
                 var pet = g.team[i];
                 // 12-12 (QR, review round 9): Read the actual combatant's element once, including the partners that can relay. 建议
-                var view = pet.r <= 0 ? null : arena.Spawn(b.me.mons[i].species, pet.p, pet == g.me ? new GV(0, 1) : g.Foe.body.p - pet.p);
+                // 12-13 (QW, owner feedback): Keep the combat species for motion; evolved party members show their evolved model.
+                var mon = b.me.mons[i];
+                var view = pet.r <= 0 ? null : arena.Spawn(mon.species, pet.p, pet == g.me ? new GV(0, 1) : g.Foe.body.p - pet.p,
+                    skinKey: PetStage.KeyFor(mon.species, mon.src?.evolved == true, mon.form));
                 if (view != null) view.element = b.me.mons[i].element;
                 teamViews.Add(view);
             }
             foeViews.Clear();
             foreach (var foe in g.foes)
             {
-                var v = arena.Spawn(foe.mon.species, foe.body.p, g.me.p - foe.body.p, g.Boss);
+                var v = arena.Spawn(foe.mon.species, foe.body.p, g.me.p - foe.body.p, g.Boss,
+                    g.Boss ? null : PetStage.KeyFor(foe.mon.species, foe.mon.src?.evolved == true, foe.mon.form));
                 // 12-12 (QQ, Antigravity round 8 #8): 标出野生侧，模型朝镜头右边错开。
                 // 12-12 (QR, review round 9): Wild actions use the same element vocabulary as the player. 建议
                 v.foe = true; v.element = foe.mon.element;
@@ -653,6 +729,8 @@ namespace Lingmu.UI
         {
             if (g == null) return;
             StopAllCoroutines(); ClearOrbViews();
+            // 12-13 (QW, owner feedback): A cancelled contact must not leave its tail ringing on the island.
+            GameAudio.StopLayers();
             if (arena) Destroy(arena.gameObject);
             arena = null; teamViews.Clear(); foeViews.Clear(); WindField.Clear(); Backdrop.KeepClear = null;
             if (cam)
@@ -687,18 +765,24 @@ namespace Lingmu.UI
         IEnumerator Outro(float wait)
         {
             var over = g.b.over;
-            if (over is "win" or "caught") { GaleArena.Act(meView, "happy"); GaleArena.Bump(meView, Vector3.zero, -.14f, .4f); GaleArena.Twirl(meView); }
+            // 12-13 (QW, owner feedback): Win and catch share a short local slow motion before the existing result. 建议
+            if (over is "win" or "caught")
+            {
+                arena.fx.Finish(meView);
+                GaleArena.Act(meView, "happy"); GaleArena.Bump(meView, Vector3.zero, -.14f, .4f); GaleArena.Twirl(meView);
+            }
             if (g.Boss && over == "win")
             {
                 // 12-05 review: the writer's calm-down beat. The third boss_calm line is the guardian's own thanks; the town
                 // ceremony gives it to the guardian's bubble. 建议：每句 2.2 秒。
                 GaleArena.Act(foeViews[0], "calm");
                 Say(Lighthouse.Text.boss_calm[0]);
-                yield return new WaitForSecondsRealtime(1.5f);
+                // 12-13 (QW, owner feedback): Let victory follow the replay speed and the captured game frames. 建议
+                yield return Wait(1.5f);
                 GaleArena.Act(foeViews[0], "sit_tame");
-                yield return new WaitForSecondsRealtime(.7f);
+                yield return Wait(.7f);
                 Say(Lighthouse.Text.boss_calm[1]);
-                yield return new WaitForSecondsRealtime(2.2f);
+                yield return Wait(2.2f);
                 Say("");
             }
             else yield return Wait(wait);
@@ -826,7 +910,9 @@ namespace Lingmu.UI
                     // 12-12 (QR, review round 9): Only newly befriended pets celebrate, even when the whole group settles together. 建议
                     var pet = foeViews[i];
                     if (pet.revealedCalm >= Gale.CalmMax) continue;
-                    arena.fx.Celebrate(pet, meView);
+                    // 12-13 (QW, owner feedback): Quick calm shares one finish cue even when several pets settle together.
+                arena.fx.Finish(pet);
+                arena.fx.Celebrate(pet, meView);
                     ShowPetText(pet, .25f, "安心 +满", Yellow, 3.9f, true);
                 }
             Refresh();
@@ -838,6 +924,8 @@ namespace Lingmu.UI
         {
             if (g == null || !arena) return;
             // 12-12 (QR, review round 9): Drive pooled text, heart flights and orb animation before the capture coroutine. 建议
+            // 12-13 (QW, owner feedback): The arena and HUD lock to the same frame even during slow readback.
+            arena.fx.Tick();
             if (feedbackLayer.gameObject.activeInHierarchy) Feedback();
             FloatOrbs();
             for (int i = 0; i < g.foes.Count && i < foeViews.Count; i++)
@@ -884,7 +972,8 @@ namespace Lingmu.UI
             var pull = anchor - pos;   // pull back from where you pressed; pull back near origin to cancel
             float cancelDist = Screen.height * .055f;
             if (pull.magnitude >= cancelDist) Aim(ScreenToField(pull), Mathf.Clamp01(pull.magnitude / (Screen.height * .26f)));
-            else { aimOk = false; arena.HideAim(); }
+            // 12-13 (QW, owner feedback): Pulling back to cancel releases every detent. 建议
+            else { aimOk = false; pullStep = 0; arena.HideAim(); }
             if (ptr.press.wasReleasedThisFrame || !ptr.press.isPressed)
             {
                 dragging = false;
@@ -912,6 +1001,8 @@ namespace Lingmu.UI
         {
             if (g == null || g.b.over != null || (phase != "aim" && phase != "rail") || g.bond != Gale.BondMax) return;
             phase = phase == "rail" ? "aim" : "rail";
+            // 12-13 (QW, owner feedback): Switching input modes releases any partial detent. 建议
+            pullStep = 0;
             dragging = aimOk = false; stroke.Clear(); arena.HideAim();
             Say(phase == "rail" ? "从伙伴脚下开始画" : TipLine()); Refresh();
         }
@@ -941,8 +1032,9 @@ namespace Lingmu.UI
             RememberCalm();
             var shot = Gale.RideRail(g, stroke);
             if (shot == null) { Say("从伙伴脚下开始画"); return; }
+            // 12-13 (QW, owner feedback): A drawn rail gets a wind call even if it never touches a pet. 建议
             phase = "moving"; Refresh();
-            StartCoroutine(MyShot(shot));
+            StartCoroutine(MyShot(shot, 1, true));
         }
 
         // public so the tests can aim without a finger
@@ -955,6 +1047,8 @@ namespace Lingmu.UI
             if (aimOk && aimPower == power && aimDir.x == dir.x && aimDir.y == dir.y &&
                 previewTurn == g.turn && previewWind.x == wind.x && previewWind.y == wind.y) return;
             aimDir = dir; aimPower = power; aimOk = true; previewWind = wind; previewTurn = g.turn;
+            // 12-13 (QW, owner feedback): Only the presentation samples detents. The full precision goes to preview.
+            Tension(power);
             var shot = Gale.Preview(g, aimDir, power);
             // 12-12 (QR, review round 9): Feed the preview value to the crouch and guide without changing the predicted shot. 建议
             arena.ShowAim(g, shot, teamViews, foeViews, arena.W(g.me.p - aimDir * (.55f + power * 1.25f)), power);
@@ -968,7 +1062,8 @@ namespace Lingmu.UI
             var shot = Gale.Shoot(g, dir, power);
             if (shot == null) { phase = "aim"; return; }
             Refresh();
-            StartCoroutine(MyShot(shot));
+            // 12-13 (QW, owner feedback): Use the released force, including a direct Fire without Aim.
+            StartCoroutine(MyShot(shot, Mathf.Clamp01(power)));
         }
 
         void RememberCalm()
@@ -1039,19 +1134,23 @@ namespace Lingmu.UI
         }
 
         // ---------- playing a shot back ----------
-        IEnumerator MyShot(GaleShot shot)
+        // 12-13 (QW, owner feedback): One release gesture sets the launch fan, breath, tick and chain origin. 建议
+        IEnumerator MyShot(GaleShot shot, float power, bool rail = false)
         {
-            // 12-12 (QS, review round 10): Both a successful release and a rail leave aim before the first replay sample.
             Say("");
-            GameAudio.Play("swish");
+            links = pullStep = 0;
+            foreach (var pop in pops) if (pop.link > 0) pop.label.gameObject.SetActive(false);
             if (shot.path.Count > 1)
             {
                 var launch = shot.path[Mathf.Min(3, shot.path.Count - 1)] - shot.path[0];
-                arena.LaunchFx(meView, launch);
+                arena.LaunchFx(meView, launch, power);
+                Sound(power < .55f ? Cue.Lift : Cue.Launch, .27f + .39f * power, .88f + .23f * power);
+                Haptics.Pulse(Mathf.RoundToInt(11 + 7 * power), Mathf.RoundToInt(60 + 57 * power), Speed);
                 // 12-12 (QR, review round 9): Spring out of the crouch instead of squashing again on release. 建议
                 GaleArena.Bump(meView, arena.Dir(launch), -.13f);
             }
-            yield return Replay(shot, meView, foeViews, true);
+            // 12-13 (QW, owner feedback): Carry the route only to select its travelling wind sound.
+            yield return Replay(shot, meView, foeViews, true, rail);
             // 12-12 (QS, review round 10): Retire a relay-only note before pickup tips or the wild turn.
             if (hint.text == "伙伴接力中") Say("");
             SyncOrbs();
@@ -1060,7 +1159,8 @@ namespace Lingmu.UI
             FocusFirstActive();
             Refresh();
             if (g.Boss && shot.hits.Any(h => h.blocked || (h.kind == "fogbreak" && arena.FogCount == 0)))
-                yield return new WaitForSecondsRealtime(1.6f);
+                // 12-13 (QW, owner feedback): Hold the fog-break hint in game time so capture readback cannot consume it. 建议
+                yield return Wait(1.6f);
             // 12-12 (QR, review round 9): Use only visible lights to decide when to show the existing first-bank hint. 建议
             else if (!g.Boss && !sawOrb && orbCount > 0)
             {
@@ -1084,11 +1184,20 @@ namespace Lingmu.UI
             yield return WildTurn();
         }
 
-        IEnumerator Replay(GaleShot shot, GaleArena.PetView mover, List<GaleArena.PetView> others, bool mine)
+        // 12-13 (QW, owner feedback): Do not infer a rail from the post-shot bond.
+        IEnumerator Replay(GaleShot shot, GaleArena.PetView mover, List<GaleArena.PetView> others, bool mine, bool rail = false)
         {
             float t = 0, hold = 0, nextStar = 0; int next = 0, nextTake = 0; int n = shot.path.Count;
             // 12-12 (QR, review round 9): A charging wild pet kicks up its own wind and carries its own element. 建议
-            if (!mine && n > 1) arena.LaunchFx(mover, shot.path[1] - shot.path[0]);
+            // 12-13 (QW, owner feedback): A wild charge has its own softer breath and no player release vibration. 建议
+            bool gust = false;
+            // 12-13 (QW, owner feedback): WildActs and the boss can already have chosen next turn's wind. Use the recorded stage direction.
+            var shotWind = arena.fx.wind.normalized;
+            if (!mine && n > 1)
+            {
+                arena.LaunchFx(mover, shot.path[1] - shot.path[0], Gale.ChargeSpeed / Gale.MaxLaunch);
+                Sound(Cue.Lift, .39f);
+            }
             arena.Trail(mover, true, Color.white);
             // 12-04 (WP-2C): one fast frame can cross both a pickup and the bump it helps.
             // 12-12 (QR, review round 9): Stable chronological order for the two possible takes, without changing the rule-owned list. 建议
@@ -1110,11 +1219,27 @@ namespace Lingmu.UI
             }
             while (true)
             {
-                float dt = Time.deltaTime * Speed;
-                if (hold > 0) { hold -= dt; yield return null; continue; }
+                // 12-13 (QW, owner feedback): Slow only the playback of recorded samples during a finish.
+                float dt = arena.fx.Delta;
+                // 12-13 (QW, owner feedback): A slow aim readback predates Fire. Show at most one launch tick on entry,
+                // then play the recorded samples normally with no catch-up debt. 建议
+                if (mine && !rail && t == 0) dt = Mathf.Min(dt, arena.fx.Rate / 30f);
+                // 12-13 (QW, owner feedback): Carry a fractional ricochet pause through a fast frame without spending a whole extra frame. 建议
+                if (hold > 0)
+                {
+                    float paused = Mathf.Min(dt, hold);
+                    dt -= paused; hold -= paused;
+                    if (dt <= 0) { yield return null; continue; }
+                }
                 t += dt;
                 int i = Mathf.Min(n - 1, (int)(t / Gale.Dt)); int j = Mathf.Max(0, i - 2);
                 var v = (shot.path[i] - shot.path[j]) * (1f / Mathf.Max(Gale.Dt, (i - j) * Gale.Dt));
+                // 12-13 (QW, owner feedback): Let launch air clear before sounding the first rail or tailwind segment. 建议
+                if (!gust && t >= .10f && (rail || (v.Len >= Gale.WindFade && Vector3.Dot(arena.Dir(v), shotWind) > .3f)))
+                {
+                    gust = true;
+                    Sound(Cue.Wind, rail ? .42f : .28f);
+                }
                 arena.Move(mover, shot.path[i], v.Len, v);
                 void Slide(GaleArena.PetView pet, List<GV> path, bool partner)
                 {
@@ -1140,12 +1265,12 @@ namespace Lingmu.UI
                 TakesThrough(t);
                 // 12-12 (QR, review round 9): Resolve this replay sample and any new flash before a capture can see the moved holders.
                 arena.PlacePets(cam);
-                // 12-13 (QV, review round 11): Hold the resolved sample in real time at either replay speed, even on the last contact. 建议
+                // 12-13 (QW, owner feedback): Share the pair deadline with the camera and coat, including the last sample.
                 bool done = i >= n - 1 && next == shot.hits.Count && nextTake == takeCount;
-                if (Time.unscaledTime < arena.fx.ContactUntil)
+                if (arena.fx.Beat < arena.fx.ContactUntil)
                 {
                     hold = 0;
-                    while (Time.unscaledTime < arena.fx.ContactUntil) yield return null;
+                    while (arena.fx.Beat < arena.fx.ContactUntil) yield return null;
                 }
                 else if (!done) yield return null;
                 if (done) break;
@@ -1196,20 +1321,19 @@ namespace Lingmu.UI
             if (h.kind == "mate")
             {
                 var mate = teamViews[h.index];
-                // 12-13 (QU, review round 10): Separate the hand-off silhouettes before either pose is held.
-                arena.fx.SpaceContact(cam, hitter, mate);
+                // 12-13 (QW, owner feedback): Resolve the two visible bodies together in PlacePets after sampling.
                 GaleArena.Bump(hitter, along, .14f + .12f * hard);
                 // 12-12 (QT, precision round): Preserve the hand-off hop and twirl, and let the short visual pulse own compression. 建议
                 GaleArena.Bump(mate, along, 0, .28f); GaleArena.Twirl(mate);
                 // 12-12 (QS, review round 10): Show the relay only after contact and never overwrite an earlier hit multiplier.
                 if (string.IsNullOrEmpty(hint.text)) Say("伙伴接力中");
                 // 12-12 (QT, precision round): Only connect the two partners that actually touched on this sample.
-                arena.fx.Bonk(hitter, mate, h, along, mate);
+                // 12-13 (QW, owner feedback): Count the real hand-off once, before subsequent assisted hits.
+                var relay = arena.fx.Bonk(hitter, mate, h, along, mate);
+                // 12-13 (QW, owner feedback): The hand-off advances the card counter once.
+                ContactCue(hitter, relay, true);
                 // 12-12 (QR, review round 9): The new runner inherits the motion but keeps its own elemental wake. 建议
                 if (!mate.tail.live) arena.Trail(mate, true, Color.white);
-                ShowPetText(mate, .2f, "连携！", new Color(.79f, 1, .91f), 3.8f);
-                GameAudio.Play("happy", .45f);
-                // 12-12 (QT, precision round): The four pooled layers replace the separate long star fan and relay wave. 建议
                 return 0;
             }
             if (h.kind != "body")
@@ -1224,27 +1348,32 @@ namespace Lingmu.UI
                     GaleArena.Bump(hitter, along, .15f + .24f * k, .06f + .13f * k);
                     if (h.speed >= 4f) GaleArena.Twirl(hitter);
                     arena.Bank(h, k);
-                    GameAudio.Play("hit_weak", .22f + .2f * k);
+                    // 12-13 (QW, owner feedback): Hollow wood on the rim, lower resonant stone on a rock. 建议
+                    Sound(h.kind == "rock" ? Cue.Rock : Cue.Rim, .22f + .20f * k, .91f + .16f * k);
                     return .025f * k;
                 }
                 return 0;
             }
             var other = others[h.index];
-            // 12-13 (QU, review round 10): Include blocked touches without triggering a successful hit effect.
-            arena.fx.SpaceContact(cam, hitter, other);
+            // 12-13 (QW, owner feedback): Remove the early sideways separation, including a blocked touch.
             GaleArena.Bump(hitter, along, .16f + .16f * hard);
             // 12-12 (QR, review round 9): A shielded bump rolls off in violet mist, never a false gain or a new turn. 建议
             // 12-12 (QT, precision round): Keep the shield response and hop, without ringing a second spring after the contact pulse. 建议
             GaleArena.Bump(other, along, h.blocked ? .20f + .18f * hard : 0, .09f + .14f * hard);
             if (h.blocked)
             {
-                if (other.boss) arena.Soothe(other, Speed);
+                // 12-13 (QW, owner feedback): A blocked hit uses the same pose clock, without a reward.
+                if (other.boss) arena.Soothe(other);
                 arena.fx.Scatter(Brush.Mist, arena.W(h.at, .72f), 6, .72f, 1.64f, new Color(.8f, .72f, .95f));
                 Say("浓雾挡住了，先驱散它"); GameAudio.Play("hit_weak", .5f); return .04f;
             }
             // 12-12 (QT, precision round): Read only this replay hit. A shielded touch never starts a successful impact.
             var partner = h.combo && h.calm > 0 ? hitter.relayFrom ?? mover : null;
-            arena.fx.Bonk(hitter, other, h, along, partner);
+            // 12-13 (QW, owner feedback): Share the tier with sound, fingers, numbers and hearts. No false bonus on a settled tap. 建议
+            var tier = arena.fx.Bonk(hitter, other, h, along, partner);
+            float delay = GaleFx.Reveal(tier);
+            // 12-13 (QW, owner feedback): Keep the same assisted-hit predicate for the anchored counter. 建议
+            if (!mine || h.calm > 0) ContactCue(hitter, tier, partner != null);
             if (mine)
             {
                 // 12-12 (QQ, Antigravity round 8 #8): 让安心反馈对准被撞宠物的可见头顶。
@@ -1254,20 +1383,20 @@ namespace Lingmu.UI
                     targetIdx = h.index;
                     int gained = Mathf.Min(h.calm, Gale.CalmMax - other.revealedCalm);
                     other.revealedCalm += gained;
-                    arena.Soothe(other, Speed);
-                    // 12-12 (QR, review round 9): Fire only on contact, including relay hits. Full calm reuses the number's space for the friend message. 建议
-                    // 12-13 (QW, owner feedback): Reserve the flight immediately but let the elemental contact read first.
-                    SendHeart(top, other.revealedCalm, true);
+                    // 12-13 (QW, owner feedback): Reserve the flight now, reveal it after the element accent.
+                    arena.Soothe(other);
+                    SendHeart(top, other.revealedCalm, delay);
                     // 12-12 (QT, precision round): The skin and the four layers already started with this contact. 建议
                     // 12-12 (QR, review round 9): Celebrate intermediate friends at contact. Only the last revealed one waits for the circle, keeping its immediate gain. 建议
                     bool celebrateHere = h.calmed && others.Exists(p => p.holder.gameObject.activeSelf && p.revealedCalm < Gale.CalmMax);
                     if (celebrateHere) arena.fx.Celebrate(other, hitter);
-                    // 12-13 (QW, owner feedback): Separate the calm number from the first impact frames. 建议
-                    ShowPetText(other, .1f, $"安心 +{gained}", new Color(1, .74f, .79f), 3.65f, celebrateHere, GaleFx.FeedbackDelay);
+                    // 12-13 (QW, owner feedback): The visible gain still stops at the calm cap.
+                    ImpactNumber(other, tier, gained, true, celebrateHere);
                     // Keep the animal's face clear; optional arithmetic fits on the existing hint strip.
                     // 12-12 (QR, review round 9): Reuse the multiplier list across all contacts. 建议
                     notes.Clear();
-                    if (h.combo) { notes.Add($"连携 ×{Gale.ComboBonus:0.00}"); usedCombo = true; }
+                    // 12-13 (QW, owner feedback): Keep the fixed bonus distinct from the growing link count. 建议
+                    if (h.combo) { notes.Add($"伙伴加成 ×{Gale.ComboBonus:0.00}"); usedCombo = true; }
                     if (h.rail) notes.Add($"风轨 ×{Gale.RailBonus:0.0}");
                     if (h.eff != 1) notes.Add($"{(h.eff > 1 ? "克制" : "微弱")} ×{h.eff:0.00}");
                     if (h.banks > 0) { notes.Add($"反弹 ×{1 + Gale.BankBonus * Mathf.Min(h.banks, Gale.BankCap):0.0}"); usedBank = true; }
@@ -1276,8 +1405,6 @@ namespace Lingmu.UI
                     Say(string.Join("　", notes));
                     // 12-12 (QQ, Antigravity round 8 #8): 技能回血飘字跟随出手的宠物。
                     if (h.heal > 0) ShowPetText(hitter, .3f, $"{h.skillNote} +{h.heal}", Grass, 3.4f);
-                    GameAudio.Play("happy", .55f);
-                    if (h.calmed || h.eff > 1.05f) GameAudio.Play("sparkle", .55f);
                     Refresh();
                     // 12-13 (QV, review round 11): Bonk owns both the pose and replay hold. Do not stack a second calm pause. 建议
                     return 0;
@@ -1288,15 +1415,16 @@ namespace Lingmu.UI
                 return 0;
             }
             // a wild pet's charge reached my pet
-            GaleArena.Act(other, "hit"); GameAudio.Play("hit");
+            // 12-13 (QW, owner feedback): The tiered impact already supplied the attack.
+            GaleArena.Act(other, "hit");
             GaleArena.Dizzy(other, h.bondSaved ? 1.6f : .6f + .7f * hard);   // 建议: seconds of woozy sway
             // 12-12 (QT, precision round): The same contact dispatch above selects star flecks for a wild charge.
             // 12-12 (QQ, Antigravity round 8 #8): 挡下冲撞和损失活力的提示都避开脸。
-            // 12-13 (QW, owner feedback): Use the same beat for a charge's damage or bond save. 建议
-            if (h.bondSaved) ShowPetText(other, .25f, "羁绊撑住了！", Yellow, 3.6f, delay: GaleFx.FeedbackDelay);
-            else if (h.vigor > 0) ShowPetText(other, .2f, $"活力 -{h.vigor}", new Color(1, .62f, .5f), 3.2f, delay: GaleFx.FeedbackDelay);
+            // 12-13 (QW, owner feedback): A saved bond and a vitality loss share the same reveal delay. 建议
+            if (h.bondSaved) ShowPetText(other, .25f, "羁绊撑住了！", Yellow, 3.6f, delay: delay);
+            else if (h.vigor > 0) ImpactNumber(other, tier, h.vigor, false, false);
             Refresh();
-            // 12-13 (QV, review round 11): Use the same real-time hold for incoming charges. 建议
+            // 12-13 (QW, owner feedback): The pair deadline also owns incoming charge timing.
             return 0;
         }
 
@@ -1307,8 +1435,9 @@ namespace Lingmu.UI
             public GaleArena.PetView pet;
             public Vector2 start;
             public float born, side, top;
-            // 12-13 (QW, owner feedback): Keep a displayed-frame floor for low frame rates.
-            public int reveal;
+            // 12-13 (QW, owner feedback): One recycled label carries the current chain. Each gain has its own bounce.
+            public int link;
+            public float peak, margin;
             // 12-12 (QR, review round 9): Distinguish a gain awaiting its title from the title that is already bouncing. 建议
             public bool friend, cheering;
         }
@@ -1320,8 +1449,8 @@ namespace Lingmu.UI
             public int target;
             public float progress;
             // 12-13 (QW, owner feedback): Keep the original arrival deadline even if speed changes during the delay.
-            public float ready, hidden;
-            public int reveal;
+            // 12-13 (QW, owner feedback): Both endpoints use the same beat as the floating value.
+            public float born, ready;
         }
 
         // 12-12 (QR, review round 9): Convert through the actual canvas, including the camera-backed test canvas. 建议
@@ -1340,52 +1469,84 @@ namespace Lingmu.UI
         // 12-12 (QR, review round 9): Use the same title for a final landing, a snack and an earlier friend in a group. 建议
         const string FriendTitle = "交到朋友啦！";
 
-        // 12-12 (QR, review round 9): Give simultaneous gains separate lanes and recycle the oldest optional label under exceptional load. 建议
-        void ShowPop(GaleArena.PetView pet, Vector3 at, string words, Color color, float size, bool friend = false, float delay = 0)
+        // 12-13 (QW, owner feedback): A large tiered gain is separate from ordinary hints and snack labels. 建议
+        void ImpactNumber(GaleArena.PetView pet, GaleFx.Weight tier, int value, bool calm, bool friend)
         {
-            var p = pops[0]; var start = HudPoint(at);
+            var feel = GaleFx.Feel[(int)tier];
+            var tint = calm ? feel.text : Color.Lerp(feel.text, new Color(1, .57f, .43f), .56f);
+            ShowPop(pet, pet.Head + Vector3.up * .1f, calm ? "安心 +{0}" : "活力 -{0}", tint,
+                feel.size, friend, GaleFx.Reveal(tier), value: value);
+        }
+
+        // 12-13 (QW, owner feedback): Update the previous link in place. Keep simultaneous gains in separate slots. 建议
+        void ShowPop(GaleArena.PetView pet, Vector3 at, string words, Color color, float size, bool friend = false,
+            float delay = 0, int link = 0, int value = 0)
+        {
+            // 12-13 (QW, owner feedback): Never sample a moving camera for the card counter. 建议
+            var p = pops[0]; var start = link > 0 ? Vector2.zero : HudPoint(at);
             foreach (var other in pops)
             {
-                if (!other.label.gameObject.activeSelf) { p = other; break; }
-                if (other.born < p.born) p = other;
+                if (other.label.gameObject.activeSelf && ((link > 0 && other.link > 0) ||
+                    (words == FriendTitle && other.pet == pet && other.link == 0))) { p = other; break; }
+                if (!other.label.gameObject.activeSelf || (p.label.gameObject.activeSelf && other.born < p.born)) p = other;
             }
-            // 12-12 (QR, review round 9): At double speed the gain may still be on screen. Reuse its slot and re-anchor at the settled friend. 建议
-            if (words == FriendTitle)
-                foreach (var other in pops)
-                    if (other.pet == pet && other.label.gameObject.activeSelf) { p = other; break; }
+            p.link = link;
             p.cheering = words == FriendTitle;
             p.pet = pet; p.side = start.x < 0 ? -1 : 1;
-            p.start = start + (p.cheering ? Vector2.up * 66 : new Vector2(p.side * 54, 43));
-            foreach (var other in pops)
-                if (other != p && other.label.gameObject.activeSelf && (other.start - p.start).sqrMagnitude < 145 * 145)
-                    p.start.x += p.side * 135;
-            // 12-13 (QW, owner feedback): The label and heart must agree regardless of the two Update methods' order. 建议
-            p.top = p.start.y; p.born = Time.time + delay; p.friend = friend;
-            p.reveal = delay == GaleFx.FeedbackDelay ? Time.frameCount + 4 : 0;
-            // 12-13 (QW, owner feedback): 战斗标签和飘字套用字阶，保留原效果调用和时机。 建议
-            p.label.text = words; p.label.color = color;
-            p.label.fontSizeMax = (size >= 4 ? FsTitle : FsHeading) * TextScale;
+            // 12-13 (QW, owner feedback): Only world numbers need a side lane or a stagger. 建议
+            if (value > 0) p.side = start.x > feedbackLayer.rect.xMax - 360 ? -1 : 1;
+            if (link == 0)
+            {
+                p.start = start + (p.cheering ? Vector2.up * 66 : new Vector2(p.side * 78, 55));
+                foreach (var other in pops)
+                    if (other != p && other.label.gameObject.activeSelf && (other.start - p.start).sqrMagnitude < 145 * 145)
+                        p.start.x += p.side * 135;
+            }
+            // 12-13 (QW, owner feedback): Reuse TMP numeric buffers. Cap growth before the counter reaches the side controls. 建议
+            p.top = p.start.y; p.born = arena.fx.Beat + delay; p.friend = friend;
+            float font = size >= 4 ? FsTitle : FsHeading;
+            p.peak = 1.23f;
+            if (link > 0)
+            {
+                p.label.SetText("连携 ×{0}", (float)link);
+                font = Mathf.Min(46, 30 + 3 * link);
+                p.peak = Mathf.Min(1.42f, 1.20f + .04f * link);
+            }
+            else if (value > 0)
+            {
+                p.label.SetText(words, (float)value);
+                font = size;
+                p.peak = Mathf.Lerp(1.14f, 1.40f, Mathf.InverseLerp(28, 44, size));
+            }
+            else p.label.text = words;
+            p.label.color = color;
+            p.label.fontSizeMax = font * TextScale;
+            p.margin = Mathf.Max(185, 3.2f * p.label.fontSizeMax * p.peak);
             p.label.gameObject.SetActive(true);
             FloatPop(p);
         }
 
-        // 12-12 (QR, review round 9): Ease up to 135%, settle, drift and fade. Clamp below the top controls and slide clear of faces at the cap. 建议
+        // 12-13 (QW, owner feedback): Drift clear of the head and clamp to the safe HUD below the top controls.
         void FloatPop(Pop p)
         {
-            // 12-13 (QW, owner feedback): No number during the first four displayed contact frames. 建议
-            float age = Time.time - p.born;
-            if (age < 0 || Time.frameCount < p.reveal) { p.label.alpha = 0; return; }
+            // 12-13 (QW, owner feedback): A small tolerance keeps exact 30 Hz boundaries from slipping a frame. 建议
+            float age = arena.fx.Beat - p.born;
+            if (age < -.0001f) { p.label.alpha = 0; return; }
             if (p.friend && age >= .61f)
             {
                 // 12-12 (QR, review round 9): Give the title its own bounce after the number, also on quick calm and feeding. 建议
                 // 12-13 (QW, owner feedback): 战斗标签和飘字套用字阶，保留原效果调用和时机。 建议
                 p.label.text = FriendTitle; p.label.color = Yellow; p.label.fontSizeMax = FsTitle * TextScale;
                 // 12-13 (QW, owner feedback): Restart the title in the label's time domain. 建议
-                p.born = Time.time; p.friend = false; p.cheering = true; age = 0;
+                // 12-13 (QW, owner feedback): Reuse the same slot on the live clock. 建议
+                p.born = arena.fx.Beat; p.friend = false; p.cheering = true; age = 0;
             }
             if (age >= 1.25f) { p.label.gameObject.SetActive(false); p.pet = null; return; }
             float rise = 1 - Mathf.Pow(1 - age / 1.25f, 2);
-            float scale = age < .08f ? Mathf.Lerp(.86f, 1.35f, age / .08f) : Mathf.SmoothStep(1.35f, 1, (age - .08f) / .16f);
+            // 12-13 (QW, owner feedback): Peak in two frames, dip, then land once. No repeating pulse. 建议
+            float scale = age < .067f ? Mathf.SmoothStep(.72f, p.peak, age / .067f) :
+                age < .18f ? Mathf.SmoothStep(p.peak, .95f, (age - .067f) / .113f) :
+                Mathf.SmoothStep(.95f, 1, (age - .18f) / .105f);
             // 12-12 (QR, review round 9): Overshoot, dip and settle above this pet. Other feedback keeps its current scale and outward drift. 建议
             if (p.cheering)
             {
@@ -1394,22 +1555,36 @@ namespace Lingmu.UI
                     : 1 + .34f * Mathf.Exp(-7.2f * sincePeak) * Mathf.Cos(25 * sincePeak);
             }
             var box = feedbackLayer.rect;
-            var pos = p.start + new Vector2(p.cheering ? 0 : p.side * 70, 82) * rise;
-            if (p.pet != null && p.pet.jelly && p.pet.holder.gameObject.activeSelf)
-                p.top = Mathf.Max(p.top, HudPoint(p.pet.Head).y + 45);
-            pos.y = Mathf.Max(pos.y, p.top);
-            float cap = box.yMax - 203;
-            // 12-12 (QR, review round 9): Ease into the side lane instead of jumping sideways on the first frame at the HUD cap. 建议
-            pos.x += p.side * (Mathf.SmoothStep(0, 108, (pos.y - cap + 88) / 88) + Mathf.Max(0, pos.y - cap));
-            pos.y = Mathf.Min(pos.y, cap);
-            pos.x = Mathf.Clamp(pos.x, box.xMin + 185, box.xMax - 185);
+            // 12-13 (QW, owner feedback): Keep the growing counter centred above the actual card inside FitSafe,
+            // including its taller accessibility layout. Reuse the scale pulse but skip world drift. 建议
+            Vector2 pos;
+            if (p.link > 0)
+            {
+                var card = meCard.rect;
+                pos = feedbackLayer.InverseTransformPoint(meCard.TransformPoint(new Vector3(card.center.x, card.yMax, 0)));
+                pos.y = Mathf.Clamp(pos.y + 64, box.yMin + 64, box.yMax - 64);
+                p.start = pos;
+            }
+            else
+            {
+                pos = p.start + new Vector2(p.cheering ? 0 : p.side * 70, 82) * rise;
+                if (p.pet != null && p.pet.jelly && p.pet.holder.gameObject.activeSelf)
+                    p.top = Mathf.Max(p.top, HudPoint(p.pet.Head).y + 45);
+                pos.y = Mathf.Max(pos.y, p.top);
+                float cap = box.yMax - 203;
+                pos.x += p.side * (Mathf.SmoothStep(0, 108, (pos.y - cap + 88) / 88) + Mathf.Max(0, pos.y - cap));
+                pos.y = Mathf.Min(pos.y, cap);
+            }
+            // 12-13 (QW, owner feedback): Reserve space for the largest digit run, including accessibility text.
+            pos.x = Mathf.Clamp(pos.x, box.xMin + p.margin, box.xMax - p.margin);
             p.label.rectTransform.anchoredPosition = pos;
             p.label.rectTransform.localScale = Vector3.one * scale;
             p.label.alpha = Mathf.Clamp01((1.25f - age) / .36f);
         }
 
         // 12-13 (QW, owner feedback): Snacks still fly immediately. A delayed heart keeps its existing pooled slot.
-        void SendHeart(Vector3 at, int calm, bool contact = false)
+        // 12-13 (QW, owner feedback): Use the tier delay without extending the original flight. 建议
+        void SendHeart(Vector3 at, int calm, float delay = 0)
         {
             var selected = flights[0];
             foreach (var f in flights)
@@ -1422,11 +1597,10 @@ namespace Lingmu.UI
             selected.to = feedbackLayer.InverseTransformPoint(bar.TransformPoint(new Vector3(
                 Mathf.Lerp(bar.rect.xMin, bar.rect.xMax, calm / (float)Gale.CalmMax), bar.rect.center.y)));
             selected.progress = 0; selected.target = targetIdx;
-            // 12-13 (QW, owner feedback): Hide only the image so HeartsFlying retains its exact turn timing. 建议
-            selected.ready = Time.time + (contact ? GaleFx.FeedbackDelay : 0);
-            selected.reveal = contact ? Time.frameCount + 4 : 0;
-            selected.hidden = 0;
-            selected.icon.enabled = !contact;
+            // 12-13 (QW, owner feedback): Reserve the slot before its delayed reveal, including at double speed. 建议
+            selected.born = arena.fx.Beat;
+            selected.ready = selected.born + delay;
+            selected.icon.enabled = delay <= 0;
             selected.icon.rectTransform.anchoredPosition = selected.from;
             selected.icon.rectTransform.localScale = Vector3.one;
             selected.icon.gameObject.SetActive(true);
@@ -1439,24 +1613,28 @@ namespace Lingmu.UI
             return false;
         }
 
-        // 12-12 (QR, review round 9): Heart motion stays on its original replay clock while the impact artwork pauses. 建议
+        // 12-13 (QW, owner feedback): A heart lands on its original beat even when the pet slows down.
         void Feedback()
         {
             foreach (var p in pops) if (p.label.gameObject.activeSelf) FloatPop(p);
             foreach (var f in flights)
             {
                 if (!f.icon.gameObject.activeSelf) continue;
-                f.progress += Time.deltaTime * Speed / .68f;
+                // 12-13 (QW, owner feedback): Derive progress from the contact, independent of Update order. 建议
+                f.progress = (arena.fx.Beat - f.born) / .68f;
                 if (f.progress >= 1)
                 {
                     f.icon.gameObject.SetActive(false);
                     if (phase == "aim" && targetIdx == f.target && g.foes[f.target].Calm) { FocusFirstActive(); Refresh(); }
                     continue;
                 }
-                // 12-13 (QW, owner feedback): Redistribute travel over the remaining replay interval, without extending the wait. 建议
-                if (Time.time < f.ready || Time.frameCount < f.reveal) { f.hidden = f.progress; continue; }
+                // 12-13 (QW, owner feedback): Separate the number and the heart by starting the arc toward the bar immediately. 建议
+                if (arena.fx.Beat + .0001f < f.ready) continue;
+                // 12-13 (QW, owner feedback): Reproject the head once after the punch, then keep the flight independent of the camera. 建议
+                if (!f.icon.enabled && f.target >= 0 && f.target < foeViews.Count)
+                    f.from = HudPoint(foeViews[f.target].Head) + Vector2.up * 12;
                 f.icon.enabled = true;
-                float k = Mathf.SmoothStep(0, 1, Mathf.InverseLerp(f.hidden, 1, f.progress));
+                float k = Mathf.SmoothStep(0, 1, Mathf.InverseLerp(f.ready, f.born + .68f, arena.fx.Beat));
                 f.icon.rectTransform.anchoredPosition = Vector2.Lerp(f.from, f.to, k) + Vector2.up * (Mathf.Sin(Mathf.PI * k) * 65);
                 f.icon.rectTransform.localScale = Vector3.one * Mathf.Lerp(1, .58f, k);
             }
@@ -1478,7 +1656,8 @@ namespace Lingmu.UI
                         // 12-12 (QR, review round 9): The guardian's recorded sit action plays its authored fog cast. 建议
                         GaleArena.Act(fv, "attack"); arena.fx.Cast(fv);
                         arena.PlacePets(cam);
-                        yield return new WaitForSecondsRealtime(1.2f);
+                        // 12-13 (QW, owner feedback): End the cast with the repainted fog at either speed. 建议
+                        yield return Wait(1.2f);
                         GaleArena.BackToMove(fv);
                         break;
                     case "charge":
@@ -1565,7 +1744,8 @@ namespace Lingmu.UI
         IEnumerator HopOff(GaleArena.PetView v, GV from, GV dir)
         {
             var to = from + dir * 4;
-            for (float t = 0; t < .8f; t += Time.deltaTime * Speed)
+            // 12-13 (QW, owner feedback): A farewell hop follows the win slowdown as well as replay speed. 建议
+            for (float t = 0; t < .8f; t += arena.fx.Delta)
             {
                 float k = t / .8f; arena.Move(v, from + (to - from) * k, 5, dir);
                 v.holder.position += Vector3.up * (Mathf.Abs(Mathf.Sin(k * Mathf.PI * 2)) * .4f);
@@ -1658,9 +1838,10 @@ namespace Lingmu.UI
             ClearStroke();
             // 12-12 (QR, review round 9): Circle capture can spend a grass net first. Match the art to the item already spent by the rules. 建议
             bool vine = g.b.used.TryGetValue("item_net_vine", out int used) && used > 0;
-            arena.fx.Catch(fv, .55f / Speed, vine);
+            // 12-13 (QW, owner feedback): The FX clock already applies Speed to the vine. 建议
+            arena.fx.Catch(fv, .55f, vine);
             var start = fv.holder.localScale;
-            for (float t = 0; t < .55f; t += Time.deltaTime * Speed)
+            for (float t = 0; t < .55f; t += arena.fx.Delta)
             { fv.holder.localScale = start * (1 - t / .55f); yield return null; }
             fv.holder.gameObject.SetActive(false);
             // 12-12 (QR, review round 9): Let the last twining leaves fan outward into the existing outro. 建议

@@ -28,6 +28,7 @@ namespace Lingmu.Game
         string species, rig, gesture;
         float height, phase, gestureAge, gestureTime, interest, roll, pitch, hop, breathing, bubbleUntil;
         float lastYaw, lastSpeed, turnLean, surge, travel, idleIn, greetAfter;
+        // 12-13 (QW, owner feedback): Keep a world target while the actor turns or the player moves.
         Vector3 lookAt;
         Vector3 velocity, damp;
         Player.PlayerMover mover;
@@ -75,7 +76,9 @@ namespace Lingmu.Game
             // 12-12 (QR, review round 9): Disabling the old skin restores its bones before deferred destruction.
             if (skin) { skin.SetActive(false); Destroy(skin); }
             Uid = p.uid; species = p.species; evolved = e; human = h;
-            height = h ? 1.04f : (species is "starbear" or "shark" ? .71f : .59f) * (e ? 1.22f : 1);
+            // 12-13 (QW, owner feedback): Per-species evolved display height from the approved design (evo_design.md). 建议
+            float growth = species switch { "pup" or "shadecat" => 1.25f, "acorn" => 1.20f, "shark" => 1.30f, "starbear" => 1.28f, _ => 1.22f };
+            height = h ? 1.04f : (species is "starbear" or "shark" ? .71f : .59f) * (e ? growth : 1);
             pose.localPosition = Vector3.zero; pose.localRotation = Quaternion.identity; pose.localScale = Vector3.one;
             // 12-12 (QR, review round 9): Use the rig actually placed, even when a human skin falls back to the animal. Preserve facing on a swap.
             string key = SkinKey(species, e, h);
@@ -98,7 +101,8 @@ namespace Lingmu.Game
             }
             eyes = skin.GetComponentInChildren<Blink>();
             // 12-12 (QR, review round 9): Stagger idle actions across the yard and clear the previous skin's reaction. 建议
-            life = PetLife.Add(skin, rig, transform);
+            // 12-13 (QW, owner feedback): Scale the gaze and pivot arcs to the actual placed skin, including an evolved companion.
+            life = PetLife.Add(skin, rig, transform, height);
             idleIn = life.Range(3.2f, 6.1f);
             clip = close = hurry = false;
             greetAfter = travel = turnLean = surge = lastSpeed = 0;
@@ -175,7 +179,8 @@ namespace Lingmu.Game
             if (eyes) eyes.Hold = on;
             // 12-12 (QR, review round 9): Sleep owns the entire pose, including both eyes, until the regular wake path.
             gesture = null; clip = false;
-            if (on) { PetClips.Play(anim, "sleep", .32f); Mark("zZ", new Color(.83f, .88f, 1), 10000); }
+            // 12-13 (QW, owner feedback): Ease onto the cushion with the same short blend as other care poses. 建议
+            if (on) { PetClips.Play(anim, "sleep", .15f); Mark("zZ", new Color(.83f, .88f, 1), 10000); }
             else { MoveClip(); Mark(null, Color.white, 0); }
         }
         // 12-12 (QR, review round 9): Allow a quicker return to planted feet when travel interrupts a seated or sniffing pose. 建议
@@ -192,10 +197,11 @@ namespace Lingmu.Game
         public void Look(Vector3 target, float dt)
         {
             // 12-12 (QR, review round 9): Let the head find the signal before the slower body turn finishes. 建议
-            Interest(); lookAt = target; Face(target, dt, 5);
+            // 12-13 (QW, owner feedback): Keep the real point even when only the head should turn. 建议
+            Attend(target); Face(target, dt, 5);
         }
-        // 12-12 (QR, review round 9): With no explicit target just prick the ears in the direction of travel.
-        public void Interest() { interest = 1; lookAt = transform.position + transform.forward; }
+        // 12-13 (QW, owner feedback): A loot landing can catch the companion's eye without redirecting its feet. 建议
+        internal void Attend(Vector3 target) { interest = 1; lookAt = target; }
 
         public void Gesture(string act, float seconds = 1.1f)
         {
@@ -225,12 +231,10 @@ namespace Lingmu.Game
                 close = true;
                 if (gesture != "work") Gesture("hop");
             }
-            if (!still || gesture != null || interest > 0 || (idleIn -= dt) > 0) return;
+            // 12-13 (QW, owner feedback): Let PetLife schedule all short gestures. A restful sit or sniff only occupies a longer pause. 建议
+            if (!still || gesture != null || interest > 0 || life.Occupied || (idleIn -= dt) > 0) return;
             idleIn = life.Range(5.5f, 10f);
-            float choice = life.Range(0, 1);
-            if (choice < .35f) Gesture("tilt");
-            else if (choice < .65f) Gesture("stretch", 1.65f);
-            else if (rig is "shark" or "starbear") Gesture("sit", 2.8f);
+            if (rig is "shark" or "starbear") Gesture("sit", 2.8f);
             else Gesture("sniff", 1.5f);
         }
 
@@ -253,7 +257,9 @@ namespace Lingmu.Game
                         if (gesture != "love") clip = PetClips.Play(anim, "happy", .12f);
                         if (clip) gestureTime = Mathf.Max(gestureTime, rig is "shark" or "starbear" ? 1.4f : 1.2f);
                     }
-                    else if (gesture is "sniff" or "work" or "sit") clip = PetClips.Play(anim, "eat", .18f);
+                    // 12-13 (QW, owner feedback): Sitting no longer shares the feeding take on the two upright pets. 建议
+                    else if (gesture is "sniff" or "work" or "sit")
+                        clip = PetClips.Play(anim, gesture == "sit" ? "sit" : "eat", .15f);
                 }
                 gestureAge += dt;
                 float u = Mathf.Clamp01(gestureAge / gestureTime);
@@ -310,14 +316,18 @@ namespace Lingmu.Game
             turnLean = Mathf.Lerp(turnLean, Mathf.Clamp(-yawRate * .035f, -9, 9) * moving01, k);
             surge = Mathf.Lerp(surge, asleep ? 0 : Mathf.Clamp(accel * .9f, -7, 7), 1 - Mathf.Exp(-8 * dt));
             interest = Mathf.MoveTowards(interest, 0, dt * 1.4f);
-            float focus = asleep || clip ? 0 : gesture == "tilt" ? 1 : interest;
-            life.Aim(dt, still && gesture == null && !asleep, interest > 0 ? lookAt - transform.position : hero, focus, joy, pitch, roll);
+            // 12-13 (QW, owner feedback): Follow a real working tool when present. Aim at the player's chest during a quiet glance. 建议
+            bool free = !asleep && !clip && gesture == null;
+            if (free && mover && mover.Acting && hero.sqrMagnitude < 9 && mover.TryWorkingTip(out var tip)) Attend(tip);
+            var toward = interest > 0 ? lookAt - transform.position : hero + Vector3.up * (GameSession.HeroHeight * .7f);
+            life.Aim(dt, still && free && !session.Clock.Paused, toward, free ? interest : 0, joy, pitch, roll, asleep || clip);
 
             // 12-12 (QR, review round 9): Apply absolute offsets at the feet. Use body tilt only when the rig has no head. 建议
             phase += dt * (7 + Speed * 2);
             pose.localPosition = Vector3.up * (hop + (anim ? 0 : .035f * Mathf.Abs(Mathf.Sin(phase)) * Mathf.Min(1, Speed)));
             pose.localScale = life.Body(dt, v, breathing * .15f, run, stretch);
-            pose.localRotation = Quaternion.Euler(surge * .6f + (life.HasHead ? 0 : pitch), 0, turnLean + (life.HasHead ? 0 : roll));
+            // 12-13 (QW, owner feedback): Keep a gentle bank on a planted turn even when linear speed is zero. 建议
+            pose.localRotation = Quaternion.Euler(surge * .6f + (life.HasHead ? 0 : pitch), 0, turnLean + life.Bank + (life.HasHead ? 0 : roll));
         }
     }
 
@@ -343,7 +353,15 @@ namespace Lingmu.Game
         {
             session = g; mover = g.player.GetComponent<Player.PlayerMover>(); lastHero = g.player.position;
             session.Changed += Dirty;
+            // 12-13 (QW, owner feedback): Listen to an existing landing event instead of polling interactables or changing the action.
+            session.ItemGained += NoticePickup;
             Sync();
+        }
+        // 12-13 (QW, owner feedback): Only a nearby pickup is relevant. Bed rest and combat own their poses. 建议
+        void NoticePickup(string item, Vector3 point, int count)
+        {
+            if (Actor && !Actor.Asleep && session.Battle == null && (point - Actor.transform.position).sqrMagnitude < 12.25f)
+                Actor.Attend(point);
         }
         void Dirty() => dirty = true;
         void Sync()
@@ -546,11 +564,14 @@ namespace Lingmu.Game
             // 12-12 (QR, review round 9): Let the actor schedule quiet gestures around expedition signals.
             if (lookUntil > Time.time && signal != null)
             {
-                if (Actor.Speed < .8f) Actor.Look(interestAt, dt); else Actor.Interest();
+                // 12-13 (QW, owner feedback): Keep looking at the expedition signal during travel. 建议
+                if (Actor.Speed < .8f) Actor.Look(interestAt, dt); else Actor.Attend(interestAt);
             }
         }
         void OnDestroy()
         {
+            // 12-13 (QW, owner feedback): Release the action listener with the follower.
+            if (session) session.ItemGained -= NoticePickup;
             if (session) session.Changed -= Dirty;
             if (Actor) Destroy(Actor.gameObject);
         }

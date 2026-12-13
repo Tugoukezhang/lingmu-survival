@@ -57,17 +57,17 @@ namespace Lingmu.UI
         {
             if (!feedRoot) return;
             GameAudio.Pickup();
-            bagPunch = Time.unscaledTime;
-            float now = Time.unscaledTime;
+            // 12-13 (QW, owner feedback): 慢速截图下拾取与背包反馈共用游戏帧时间。 建议
+            bagPunch = Time.time;
+            float now = Time.time;
             var row = feed.Find(f => f.id == itemId && f.until - now > .3f);
             if (row != null) { row.n += n; row.until = now + FeedLife; row.punch = now; SetFeedText(row); return; }
             while (feed.Count >= FeedMax) RemoveFeed(0);
             row = new FeedRow { id = itemId, n = n, born = now, until = now + FeedLife, punch = -9 };
             // 12-12 (QT, precision round): Use the same rimmed seal and smoke pill as the HUD, with a non-interactive counter. 建议
-            var r = Panel(feedRoot, "pickup " + itemId, FloatInk, Capsule, false).rectTransform;
-            // 12-13 (QW, owner feedback): 拾取小条按文字实际宽度对齐网格，给摇杆留出间隔。 建议
-            var seal = Medal(r, "item seal", 6 * GridStep, Picked).Dock(0, .5f, .5f, .5f, 2 * GridStep, 0, 6 * GridStep, 6 * GridStep);
-            KitGlyph(seal, "icon", Icon(itemId)).rectTransform.Fill(8);
+            // 12-13 (QW, owner feedback): 拾取提示共用短纸签，小图标直接落在深底上。 建议
+            var r = Panel(feedRoot, "pickup " + itemId, Color.white, TipCard, false).rectTransform;
+            KitGlyph(r, "icon", Icon(itemId)).Dock(0, .5f, 0, .5f, 12, 0, 40, 40);
             row.label = Single(Label(r, "", FsMin, Ivory, true, TextAlignmentOptions.Left));
             // 12-13 (QW, owner feedback): 拾取小条按文字实际宽度对齐网格，给摇杆留出间隔。 建议
             row.label.richText = true; row.label.Pad(6 * GridStep, 0, 2 * GridStep, 0);
@@ -116,7 +116,8 @@ namespace Lingmu.UI
         void UpdateFeed()
         {
             if (!feedRoot) return;
-            float now = Time.unscaledTime;
+            // 12-13 (QW, owner feedback): 拾取行按游戏帧淡出。 建议
+            float now = Time.time;
             for (int i = feed.Count - 1; i >= 0; i--)
                 if (now >= feed[i].until || !feed[i].r) RemoveFeed(i);
             feedRoot.gameObject.SetActive(openPanel == null);
@@ -128,7 +129,8 @@ namespace Lingmu.UI
                 float enter = Mathf.Clamp01((now - f.born) / .18f), exit = Mathf.Clamp01((f.until - now) / .35f);
                 f.g.alpha = Mathf.SmoothStep(0, 1, Mathf.Min(enter, exit));
                 var want = origin + new Vector2(-36 * (1 - Mathf.SmoothStep(0, 1, enter)), FeedStep * fromBottom);
-                f.r.anchoredPosition = Vector2.Lerp(f.r.anchoredPosition, want, 1 - Mathf.Exp(-22 * Time.unscaledDeltaTime));
+                // 12-13 (QW, owner feedback): 拾取移位与生命周期同步。 建议
+                f.r.anchoredPosition = Vector2.Lerp(f.r.anchoredPosition, want, 1 - Mathf.Exp(-22 * Time.deltaTime));
                 float p = (now - f.punch) / .2f;
                 f.r.localScale = Vector3.one * (p >= 0 && p < 1 ? 1 + .1f * Mathf.Sin(Mathf.PI * p) : 1);
             }

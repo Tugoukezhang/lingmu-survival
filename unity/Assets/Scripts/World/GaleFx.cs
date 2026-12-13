@@ -29,7 +29,7 @@ namespace Lingmu.World
         readonly List<Object> owned;
         // 12-12 (QT, precision round): The pulse and the sheet are shared by every contact in this arena.
         internal readonly Material strokeInk;
-        readonly Material white;
+        // 12-13 (QW, owner feedback): Only the flecks use this sheet. The coat now handles its own lighting.
         readonly GaleBrush impact;
         // 12-13 (QW, owner feedback): One arena-owned batch for all live skills. Read learned passives and the displayed outro only. 建议
         readonly GaleBrush skills;
@@ -60,7 +60,22 @@ namespace Lingmu.World
         Vector3 trioOffset;
         float trioZoom = 1;
         bool rowFramed;
-        float pushStart = -1;
+        // 12-13 (QW, owner feedback): The beat follows replay speed. Only movement and paint ease for a finish. 建议
+        internal float Beat { get; private set; }
+        internal float Delta { get; private set; }
+        internal float Rate { get; private set; } = 1;
+        int ticked = -1;
+        float finishAt = -1, kickAt = -1, kickLife, kickZoom;
+        // 12-13 (QW, owner feedback): Delay the flourish itself until the pair thaws so it cannot bury the first burst.
+        Pet finishPet;
+        bool kickPending;
+        Vector3 impulse;
+        // 12-13 (QW, owner feedback): Keep the resolved contact fixed through the shake. A metre spans at least
+        // one eighth of the view height in the close-up. Compensate smaller projections up to the brush limits. 建议
+        Vector3? kickPoint;
+        float frameSlope;
+        float Framing(Vector3 at) => Mathf.Clamp(Vector3.Dot(lastEye - at, front) * frameSlope, 1, 1.60f);
+        const float FinishTime = .40f;
         bool reduced;
 
         // 12-12 (QR, review round 9): Ballistic sprites, expanding washes and flat circles all use the same bounded store. 建议
@@ -71,8 +86,7 @@ namespace Lingmu.World
             public Color tint;
             public float born, life, size, end, angle, spin, gravity;
             public bool flat;
-            // 12-12 (QT, precision round): The frame token survives a repeated Draw and the silk follows both moving pets.
-            public int frame;
+            // 12-13 (QW, owner feedback): A common birth time suffices for both silk and core paint.
             public Pet from, to;
         }
 
@@ -104,12 +118,7 @@ namespace Lingmu.World
             burstInk.SetTexture("_BaseMap", Resources.Load<Texture2D>("Gale/GaleBursts"));
             owned.Add(burstInk);
             bursts = new GaleBrush(root, "gale bursts", burstInk, owned, NormalLimit, 3);
-            white = new Material(ink) { name = "Gale pet flash" };
-            white.EnableKeyword("GALE_FLASH");
-            // 12-13 (QV, review round 11): A white mix keeps highlights below clipping when the target is already sunlit.
-            white.SetFloat("_DstBlend", (float)UnityEngine.Rendering.BlendMode.OneMinusSrcAlpha);
-            white.SetFloat("_DepthTest", (float)UnityEngine.Rendering.CompareFunction.Equal);
-            owned.Add(white);
+            // 12-13 (QW, owner feedback): No extra overlay material or pass is needed.
             ReadMotion();
         }
 
@@ -182,17 +191,43 @@ namespace Lingmu.World
         static Vector3 Radial(float a) => new Vector3(Mathf.Cos(a), 0, Mathf.Sin(a));
         static Color Alpha(Color c, float a) { c.a *= Mathf.Clamp01(a); return c; }
         Vector3 Ground(Vector3 at) { at.y = centre.y + .095f; return at; }
-        // 12-13 (QW, owner feedback): Open the calm and damage cues after the third 30 Hz interval at either replay speed. 建议
-        internal const float FeedbackDelay = .11f;
+        // 12-13 (QW, owner feedback): Age the silk, painted burst and trail only on the game's clock, including fixed captures.
+        float Age(in Fleck f) => clock - f.born;
 
-        // 12-13 (QW, owner feedback): Replay doubles travel only. Fixed-step captures must not age paint during readback.
-        // Link refreshes GoldSilk directly in GaleImpact with the unscaled timestamp.
-        float Now(Brush brush) => brush == Brush.GoldSilk ? Time.unscaledTime : clock;
-        float Age(in Fleck f)
+        // 12-13 (QW, owner feedback): View and arena can Update in either order. Advance once, never on a same-frame redraw. 建议
+        internal void Tick()
         {
-            // 12-13 (QW, owner feedback): Even a hitch cannot consume the four main exposures between displayed frames. 建议
-            float age = Now(f.brush) - f.born;
-            return IsFilm(f.brush) ? Mathf.Min(age, (Time.frameCount - f.frame) / 30f) : age;
+            if (ticked == Time.frameCount) return;
+            ticked = Time.frameCount;
+            float speed = battle ? battle.Speed : 1;
+            float step = Time.deltaTime * speed;
+            float progress = (Beat - finishAt) / FinishTime;
+            float motion = progress < 0 || progress >= 1 ? 1 : Mathf.SmoothStep(.42f, 1, (progress - .45f) / .55f);
+            Rate = speed * motion;
+            Delta = step * motion;
+            Beat += step;
+            clock += Delta;
+            // 12-13 (QW, owner feedback): Reserve one shared cue after the longest same-frame hold. Victory already has its own seal. 建议
+            if (finishPet == null) return;
+            finishAt = Mathf.Max(finishAt, ContactUntil);
+            if (Beat < finishAt) return;
+            var pet = finishPet;
+            finishPet = null;
+            if (battle) battle.FinishCue();
+            if (resultShown || (battle && battle.Phase == "done") || !pet.jelly || !pet.holder.gameObject.activeInHierarchy) return;
+            float size = pet.DisplayHeight;
+            Emit(Brush.JoySeal, Ground(pet.jelly.position), default, size, .43f, Alpha(Honey, .88f),
+                spin: 1.2f, end: size * 1.86f, flat: true);
+            Rise(pet, Brush.Glint, Brush.Blossom);
+        }
+
+        // 12-13 (QW, owner feedback): Multiple friends can settle together. Do not restart the slow motion for each one.
+        internal void Finish(Pet pet)
+        {
+            // 12-13 (QW, owner feedback): An immediate final result can take over a pending friendship flourish.
+            if (Beat - finishAt < FinishTime && (!battle || battle.Phase != "done")) return;
+            finishAt = Mathf.Max(Beat, ContactUntil);
+            finishPet = pet;
         }
 
         // 12-12 (QT, precision round): Compact once per Update in paint order. A second Draw in the same frame cannot age the core. 建议
@@ -202,7 +237,6 @@ namespace Lingmu.World
             for (int i = 0; i < live; i++)
             {
                 ref var f = ref pool[i];
-                // 12-13 (QU, review round 10): DrawImpact handles the two peak frames. Keep the same slot until its warm fade ends.
                 if (Age(f) >= f.life) continue;
                 if (i != keep) pool[keep] = f;
                 keep++;
@@ -235,11 +269,11 @@ namespace Lingmu.World
             float gravity = 0, float spin = 0, float angle = 0, float end = 0, bool flat = false, float delay = 0,
             Pet from = null, Pet to = null)
         {
-            // 12-12 (QT, precision round): Append in visual order so violet ink always sits behind the white centre. 建议
             Trim(Limit - 1);
+            // 12-13 (QW, owner feedback): A refreshed link uses this same time origin.
             pool[live++] = new Fleck { brush = brush, start = start, velocity = velocity, size = size,
-                life = life, tint = tint, born = Now(brush) + delay, gravity = gravity, spin = spin, angle = angle, end = end,
-                flat = flat, frame = Time.frameCount, from = from, to = to };
+                life = life, tint = tint, born = clock + delay, gravity = gravity, spin = spin, angle = angle, end = end,
+                flat = flat, from = from, to = to };
         }
 
         // 12-12 (QS, review round 10): Space out the secondary beat without a coroutine or another pool. 建议
@@ -296,16 +330,85 @@ namespace Lingmu.World
 #else
             reduced = false;
 #endif
-            // 12-12 (QT, precision round): Clear a pending push immediately on a reduced-motion preference change. 建议
-            if (reduced) pushStart = -1;
+            // 12-13 (QW, owner feedback): Discard any pending kick when the OS switches to reduced motion. 建议
+            if (reduced) { kickAt = -1; kickPending = false; }
         }
 
-        // 12-12 (QT, precision round): Only a measured fast impact may push in. Unrated UI cues and overlapping pushes never snap the eye. 建议
-        const float PushTime = .24f;
-        internal void Shake(float amp, Vector3 direction, float speed = 0)
+        // 12-13 (QW, owner feedback): Keep a single winning impulse and its focus when several contacts coincide. 建议
+        internal void Shake(float amp, Vector3 direction, float zoom = 0, float life = .18f, Vector3? point = null)
         {
-            if (!reduced && speed >= 7.2f && amp >= .06f && direction.sqrMagnitude > 0 && Time.unscaledTime - pushStart >= PushTime)
-                pushStart = Time.unscaledTime;
+            if (reduced) return;
+            float left = kickPending ? 1 : kickAt < 0 ? 0 : Mathf.Clamp01(1 - (Beat - kickAt) / kickLife);
+            if (amp < impulse.magnitude * left * left) return;
+            impulse = Vector3.ProjectOnPlane(direction, front).normalized * amp;
+            kickLife = life;
+            // 12-13 (QW, owner feedback): Clear the previous focus on an unanchored kick.
+            kickZoom = zoom;
+            kickPoint = point;
+            kickPending = true;
+        }
+
+        // 12-13 (QW, owner feedback): Add a single damped kick to the resolved solo, party or guardian framing. 建议
+        void Punch(Camera cam, List<Pet> pets)
+        {
+            if (reduced) return;
+            if (kickPending) { kickAt = Beat; kickPending = false; }
+            float t = Beat - kickAt;
+            float left = kickAt < 0 ? 0 : Mathf.Clamp01(1 - t / kickLife);
+            float finish = Mathf.Clamp01((Beat - finishAt) / FinishTime);
+            if (left <= 0 && (finish <= 0 || finish >= 1)) return;
+            // 12-13 (QW, owner feedback): Measure at the current trio lens, so a pulled-back camera keeps a similar
+            // pixel kick. Bias normal and stronger punches toward the seam before clamping the combined move. 建议
+            float lens = Mathf.Tan(.5f * cam.fieldOfView * Mathf.Deg2Rad);
+            frameSlope = .25f * lens;
+            float wide = kickPoint.HasValue ? Framing(kickPoint.Value) : 1;
+            float punch = kickZoom * left * left * wide;
+            float zoom = Mathf.Max(punch, .048f * Mathf.Sin(Mathf.PI * finish));
+            var step = impulse * (wide * left * left * Mathf.Cos(Tau * 6 * t));
+            if (wide > 1 && kickZoom >= Feel[(int)Weight.Hit].zoom && kickPoint.HasValue)
+                step += Vector3.ProjectOnPlane(kickPoint.Value - lastEye, front) *
+                    (Mathf.InverseLerp(1, 1.35f, wide) * punch / (1 + zoom));
+            float amount = 1;
+            var safe = Screen.safeArea;
+            var offset = new Vector2(Vector3.Dot(step, right) / cam.aspect, Vector3.Dot(step, up)) * (.5f * (1 + zoom) / lens);
+
+            // 12-13 (QW, owner feedback): Bound the additional displacement of every head, paw and wing against the safe area and HUD. 建议
+            foreach (var p in pets)
+            {
+                if (!p.jelly || !p.holder.gameObject.activeInHierarchy) continue;
+                var feet = cam.WorldToViewportPoint(p.jelly.position);
+                var head = cam.WorldToViewportPoint(p.Head);
+                if (head.z <= 0 || feet.z <= 0) return;
+                float half = (p.boss ? GaleArena.GuardianSpan * .5f : Mathf.Max(p.radius, p.Footprint)) /
+                    (2 * lens * cam.aspect * Mathf.Min(feet.z, head.z));
+                float lo = Mathf.Min(head.x, feet.x) - half, hi = Mathf.Max(head.x, feet.x) + half;
+                float xMin = safe.xMin / Screen.width + .025f, xMax = safe.xMax / Screen.width - .025f;
+                var move = (new Vector2(head.x, head.y) - Vector2.one * .5f) * zoom - offset / head.z;
+                var footMove = (new Vector2(feet.x, feet.y) - Vector2.one * .5f) * zoom - offset / feet.z;
+                // 12-13 (QW, owner feedback): A horizontal kick can cross into a corner card even with no vertical motion. Test the swept width. 建议
+                float leftEdge = half * zoom - Mathf.Min(move.x, footMove.x);
+                float rightEdge = half * zoom + Mathf.Max(move.x, footMove.x);
+                LimitMove(lo - xMin, leftEdge, ref amount);
+                LimitMove(xMax - hi, rightEdge, ref amount);
+                lo -= Mathf.Max(0, leftEdge);
+                hi += Mathf.Max(0, rightEdge);
+                float yMin = safe.yMin / Screen.height + (lo < .35f || hi > .88f ? .18f : .05f);
+                float yMax = safe.yMax / Screen.height - (hi > .8f ? .245f : lo < .34f ? .18f : .12f);
+                if (feet.y < yMin || head.y > yMax) return;
+                LimitMove(feet.y - yMin, -footMove.y, ref amount);
+                LimitMove(yMax - head.y, move.y, ref amount);
+                if (amount <= 0) return;
+            }
+            float gain = 1 + zoom * amount;
+            cam.fieldOfView = 2 * Mathf.Atan(lens / gain) * Mathf.Rad2Deg;
+            lastEye += step * (amount * (1 + zoom) / gain);
+            cam.transform.position = lastEye;
+        }
+
+        // 12-13 (QW, owner feedback): Tight framing can only reduce a shake, never move the original camera away from the action. 建议
+        static void LimitMove(float room, float travel, ref float amount)
+        {
+            if (travel > 0) amount = Mathf.Min(amount, room / travel);
         }
 
         // 12-13 (QV, review round 11): Bound the three projected bodies independently of tail animation. 建议
@@ -322,8 +425,8 @@ namespace Lingmu.World
             bool focus = !reduced && (party || (moving && visible == 3));
             if (!focus && trioBlend <= 0) return false;
             if (moving || !party || reduced) rowFramed = false;
-            if (rowFramed && trioBlend >= 1) return true;
-            if (focus && !rowFramed && Time.unscaledTime >= ContactUntil)
+            // 12-13 (QW, owner feedback): Even a cached row must restore its original lens before the next impulse.
+            if (focus && !rowFramed && Beat >= ContactUntil)
             {
                 // 12-13 (QV, review round 11): Measure each body at its own depth. Keep any extra opponents inside the vertical fit. 建议
                 float left = float.MaxValue, rightEdge = float.MinValue, low = float.MaxValue, high = float.MinValue;
@@ -332,7 +435,10 @@ namespace Lingmu.World
                 {
                     if (!p.jelly || !p.holder.gameObject.activeInHierarchy) continue;
                     float half = .5f * p.DisplayHeight;
-                    var delta = p.jelly.position + Up * half - baseEye;
+                    // 12-13 (QW, owner feedback): A brief lunge must not cause another zoom when the trio starts tracking again. 建议
+                    var feet = moving && p.holdUntil > 0 && Beat < p.holdUntil + GaleArena.ContactEase
+                        ? p.planted + p.setback : p.jelly.position;
+                    var delta = feet + Up * half - baseEye;
                     float z = Mathf.Max(.01f, Vector3.Dot(delta, -front));
                     float y = Vector3.Dot(delta, up);
                     low = Mathf.Min(low, (y - half) / z);
@@ -371,8 +477,9 @@ namespace Lingmu.World
                 trioOffset = (right * dx + up * dy) * (depth / 3);
             }
             // 12-13 (QV, review round 11): Ease in after release, freeze through contact, then return to the full rim for aiming. 建议
-            if (!focus || Time.unscaledTime >= ContactUntil)
-                trioBlend = Mathf.MoveTowards(trioBlend, focus ? 1 : 0, Time.unscaledDeltaTime / .15f);
+            // 12-13 (QW, owner feedback): Freeze tracking for the contact, then resume in replay time.
+            if (!focus || Beat >= ContactUntil)
+                trioBlend = Mathf.MoveTowards(trioBlend, focus ? 1 : 0, Delta / .15f);
             float mix = Mathf.SmoothStep(0, 1, trioBlend);
             cam.fieldOfView = 2 * Mathf.Atan(baseLens / Mathf.Lerp(1, trioZoom, mix)) * Mathf.Rad2Deg;
             cam.transform.position = lastEye = baseEye + trioOffset * mix;
@@ -384,13 +491,12 @@ namespace Lingmu.World
         internal void Advance(Camera cam, List<Pet> pets)
         {
             // 12-12 (QT, precision round): The held pair no longer pauses unrelated trails and field animation. Keep wind phase continuous across turns. 建议
-            clock += Time.deltaTime;
-            windTravel += Mathf.Lerp(1.5f, 4.5f, strength) * Time.deltaTime;
-            // 12-12 (QT, precision round): Return expired slots even if there is no active camera.
+            // 12-13 (QW, owner feedback): Keep the coat accent on the beat even while the finishing motion slows. 建议
+            Tick();
+            windTravel += Mathf.Lerp(1.5f, 4.5f, strength) * Delta;
             Expire();
-            // 12-13 (QW, owner feedback): Clear even a hidden or swapped model. A same-frame redraw never spends another flash frame. 建议
             foreach (var pet in pets)
-                if (pet.tail.flashUntil > 0 && Time.frameCount >= pet.tail.flashUntil) WarmHit(pet, 0);
+                if (pet.tail.flashUntil > 0 && Beat + .0001f >= pet.tail.flashUntil) WarmHit(pet, 0);
             if (!cam) return;
             var eye = cam.transform;
             right = eye.right; up = eye.up; front = -eye.forward;
@@ -400,22 +506,22 @@ namespace Lingmu.World
             foreach (var p in pets)
                 if (p.tail.live && p.jelly && p.holder.gameObject.activeInHierarchy && (runner == null || p.gait > runner.gait)) runner = p;
             // 12-13 (QV, review round 11): Keep the guardian and smaller encounters on their existing follow path.
-            if (guardian == null && FrameTrio(cam, pets, runner != null)) return;
-            var goal = Vector3.zero;
-            if (!reduced && runner != null)
+            // 12-13 (QW, owner feedback): Respect the existing trio framing and never accumulate punch zoom across frames. 建议
+            if (guardian != null || !FrameTrio(cam, pets, runner != null))
             {
-                var track = Vector3.ProjectOnPlane(runner.jelly.position - centre, front);
-                goal = Vector3.ClampMagnitude(track * .055f, .18f) * Mathf.InverseLerp(.6f, 5f, runner.gait);
+                var goal = Vector3.zero;
+                if (!reduced && runner != null)
+                {
+                    var track = Vector3.ProjectOnPlane(runner.jelly.position - centre, front);
+                    goal = Vector3.ClampMagnitude(track * .055f, .18f) * Mathf.InverseLerp(.6f, 5f, runner.gait);
+                }
+                follow = Vector3.MoveTowards(Vector3.Lerp(follow, goal, 1 - Mathf.Exp(-10 * Delta)), goal, Delta * .45f);
+                eye.position = lastEye = baseEye + follow;
+                cam.fieldOfView = 2 * Mathf.Atan(baseLens) * Mathf.Rad2Deg;
             }
-            float dt = Time.unscaledDeltaTime;
-            follow = Vector3.MoveTowards(Vector3.Lerp(follow, goal, 1 - Mathf.Exp(-10 * dt)), goal, dt * .45f);
-            float t = Mathf.Clamp01((Time.unscaledTime - pushStart) / PushTime);
-            float push = reduced || t >= 1 ? 0 : .18f * Mathf.Pow(Mathf.Sin(t * Mathf.PI), 2);
-            lastEye = baseEye + follow - front * push;
-            eye.position = lastEye;
+            Punch(cam, pets);
         }
 
-        // 12-12 (QS, review round 10): Tilt low cards toward the turf. Bound both rolled axes and ease out a returning fleck instead of pinning it. 建议
         void Card(Brush b, Vector3 at, float size, Color tint, float roll = 0)
         {
             float height = at.y - centre.y;
@@ -532,7 +638,8 @@ namespace Lingmu.World
         internal void Draw(List<Pet> pets, Camera cam, int fogCount)
         {
             right = cam.transform.right; up = cam.transform.up; front = -cam.transform.forward;
-            // 12-12 (QS, review round 10): Resolve the camera and active ring once for this pose, including coroutine repaints.
+            // 12-13 (QW, owner feedback): Use the final lens for in-flight stamps, including same-frame coroutine redraws. 建议
+            frameSlope = .25f / cam.projectionMatrix.m11;
             alongTurf = Vector3.ProjectOnPlane(-front, Up).normalized;
             var shooter = shooterRing && shooterRing.gameObject.activeSelf ? shooterRing.parent : null;
             // 12-12 (QT, precision round): Include the independent ambient marks in the budget on each redraw.
@@ -654,6 +761,8 @@ namespace Lingmu.World
         // 12-13 (QV, review round 11): Sample visible joints after separation, even in still air when only a runner's wake remains. 建议
         void Wind(List<Pet> pets, Camera cam)
         {
+            // 12-13 (QW, owner feedback): Emphasize the same wind strokes as the fastest visible runner picks up speed. 建议
+            float rush = 0;
             faces.Clear();
             float focal = .5f * cam.pixelHeight * cam.projectionMatrix.m11;
             // 12-13 (QV, review round 11): Allow for the greater projected width of a world-space strip near a viewport corner. 建议
@@ -664,12 +773,15 @@ namespace Lingmu.World
                 var head = cam.WorldToScreenPoint(HeadPoint(p));
                 // 12-13 (QW, owner feedback): Refresh the runner's exclusion even on a same-frame camera repaint. 建议
                 p.tail.faceIndex = head.z > 0 ? faces.Count : -1;
+                // 12-13 (QW, owner feedback): Leave faces clear and settle the wind during a held impact. 建议
+                if (!reduced && p.tail.live && !p.locked) rush = Mathf.Max(rush, Mathf.Clamp01(p.gait / Gale.MaxLaunch));
                 if (head.z <= 0) continue;
                 head.z = .42f * p.DisplayHeight * focal / head.z;
                 faces.Add(head);
             }
             // 12-13 (QV, review round 11): A few long, quiet strokes leave space for the hit. Only a recorded skill raises their ceiling. 建议
-            float alpha = Mathf.Lerp(.10f, .16f, strength);
+            // 12-13 (QW, owner feedback): No new quads, only the existing speed-line opacity changes. 建议
+            float alpha = Mathf.Lerp(.10f, .16f, strength) + .12f * rush;
             // 12-13 (QW, owner feedback): Use the same fixed-step exposure clock for wind accents. 建议
             windAlpha = Mathf.Lerp(alpha, .35f, Mathf.SmoothStep(0, 1, (skillUntil - clock) / SweepTime));
             float speed = wind.magnitude;
@@ -737,7 +849,8 @@ namespace Lingmu.World
             // 12-13 (QW, owner feedback): Timestamp each pet independently of the shared launch pose. 建议
             internal float chargeAt = -1;
             // 12-13 (QW, owner feedback): Per-pet exposure and affection deadlines survive a restarted trail.
-            internal int flashUntil;
+            // 12-13 (QW, owner feedback): Expire on the replay beat, independent of rendering frequency.
+            internal float flashUntil;
             internal float calmAt;
             // 12-13 (QW, owner feedback): Wild tackles carry a neutral stroke and still shed the charging animal's own element.
             internal string moveElement;
@@ -775,7 +888,9 @@ namespace Lingmu.World
                     if (tail.count != 0 && clock >= tail.next && p.gait > Gale.StopSpeed)
                     {
                         Element(p, head, delta.normalized, tail.emitted++);
-                        tail.next = clock + (Detail == 0 ? .14f : Detail == 1 ? .10f : .08f);
+                        // 12-13 (QW, owner feedback): Thin the flecks at low speed, retaining the existing maximum cadence. 建议
+                    tail.next = clock + (Detail == 0 ? .14f : Detail == 1 ? .10f : .08f) *
+                        Mathf.Lerp(1.85f, 1, Mathf.Clamp01(p.gait / Gale.MaxLaunch));
                     }
                     tail.points[end] = head; tail.times[end] = clock;
                     if (tail.count < n) tail.count++;
@@ -785,7 +900,9 @@ namespace Lingmu.World
             if (tail.count < 2) return;
             // 12-13 (QW, owner feedback): Walk backwards over resolved positions. Cap projected length, including the last partial segment at double speed. 建议
             int newest = (tail.first + tail.count - 1) % n;
-            float h = p.DisplayHeight, reach = .83f * h;
+            // 12-13 (QW, owner feedback): Fast flight stretches a longer, brighter wake in the same mesh and budget. 建议
+            float rush = Mathf.InverseLerp(Gale.StopSpeed, Gale.MaxLaunch, p.gait);
+            float h = p.DisplayHeight, reach = (.58f + .59f * rush) * h;
             float focal = cam.pixelHeight * .5f * cam.projectionMatrix.m11;
             float fade = 1 - Mathf.SmoothStep(0, 1, (clock - tail.times[newest] - .05f) / .09f);
             var low = Up * (p.height * .21f);
@@ -793,6 +910,8 @@ namespace Lingmu.World
             var lastScreen = cam.WorldToScreenPoint(last);
             var edge = Vector3.zero;
             var wake = (Brush)((int)Brush.Wake + ElementIndex(p));
+            // 12-13 (QW, owner feedback): Let the ribbon settle with the feet instead of a full-strength streak at rest. 建议
+            fade *= .55f + .45f * rush;
             Color lastInk = Alpha(Color.white, fade);
             float u = 1;
             for (int i = 1; i < tail.count && u > 0; i++)

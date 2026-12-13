@@ -8,23 +8,44 @@ namespace Lingmu.World
     [DefaultExecutionOrder(60)]
     public sealed class PetLife : MonoBehaviour
     {
-        // 12-12 (QR, review round 9): Save only written rotations so an unkeyed bone never accumulates our offset.
+        // 12-13 (QW, owner feedback): Restore only joints touched by a gaze, step or flick.
         struct Bone
         {
             public Transform joint;
             Quaternion original;
             bool applied;
+            // 12-13 (QW, owner feedback): Cache the animated joint origin too, so the next frame cannot accumulate a turning step.
+            Vector3 origin;
 
             public void Turn(Quaternion delta)
             {
                 original = joint.localRotation;
+                origin = joint.localPosition;
                 joint.rotation = delta * joint.rotation;
                 applied = true;
             }
 
+            // 12-13 (QW, owner feedback): Lift the whole weighted limb without changing its knee flexion or saving a pivot twice.
+            public void Lift(float up)
+            {
+                if (!joint || up <= 0) return;
+                if (!applied)
+                {
+                    original = joint.localRotation;
+                    origin = joint.localPosition;
+                    applied = true;
+                }
+                joint.position += Vector3.up * up;
+            }
+
             public void Restore()
             {
-                if (applied && joint) joint.localRotation = original;
+                // 12-13 (QW, owner feedback): Restore before the next Animator sample, including culled and disabled poses.
+                if (applied && joint)
+                {
+                    joint.localPosition = origin;
+                    joint.localRotation = original;
+                }
                 applied = false;
             }
         }
@@ -42,6 +63,25 @@ namespace Lingmu.World
         float swish, swivel, lastYaw, turnPhase;
         bool onTwo;
         Bone stepL, stepR;
+        // 12-13 (QW, owner feedback): Only living field pets are potential glance targets. Search on a gesture, never every frame. 建议
+        static readonly System.Collections.Generic.List<PetLife> nearby = new(8);
+        PetLife friend;
+        Bone backL, backR;
+        float height, gazePitch, lead, settle;
+        // 12-13 (QW, owner feedback): The shark has a shorter support phase. The other five rigs share the same centre.
+        float midStep, runContact;
+        int previous = -1;
+        bool ambient;
+        static readonly int listenId = Animator.StringToHash("listen"), stretchId = Animator.StringToHash("stretch");
+        internal float Bank => -4 * swivel;
+        internal bool Occupied => ambient || lookTime > 0 || swish > 0;
+        // 12-13 (QW, owner feedback): A skin swap keeps the P rig. Never infer secondary joints from the evolved model's suffix. 建议
+        internal static string BaseRig(string species)
+        {
+            if (species.EndsWith("_evolved", System.StringComparison.Ordinal)) return species.Substring(0, species.Length - "_evolved".Length);
+            if (species.EndsWith("_evo", System.StringComparison.Ordinal)) return species.Substring(0, species.Length - "_evo".Length);
+            return species.EndsWith("2", System.StringComparison.Ordinal) ? species.Substring(0, species.Length - 1) : species;
+        }
         Animator animator;
         SpringBones springs;
         int sampled;
@@ -52,7 +92,8 @@ namespace Lingmu.World
         // 12-12 (QR, review round 9): Share the skinned roots with SpringBones without adding idle animation to arena pets. 建议
         internal static (string skull, string l, string r, string brush) Joints(string species) => species switch
         {
-            "fox" => ("Head_1", "bone_19", null, "bone_1"),
+            // 12-13 (QW, owner feedback): The second fox tuft has a small but real skin cluster. 建议
+            "fox" => ("Head_1", "bone_19", "bone_20", "bone_1"),
             "pup" => ("Head_1", "bone_18", "bone_21", "bone_29"),
             "shadecat" => ("bone_7", "bone_12", "bone_17", "bone_34"),
             "acorn" => ("Head", "Ear1.L", "Ear1.R", "Tail1"),
@@ -60,18 +101,36 @@ namespace Lingmu.World
         };
 
         // 12-12 (QR, review round 9): Bind the same head, ears and tail as before, once per skin.
-        internal static PetLife Add(GameObject model, string species, Transform owner)
+        // 12-13 (QW, owner feedback): Measure pivot lifts and gaze targets in the visible pet's own scale. 建议
+        internal static PetLife Add(GameObject model, string species, Transform owner, float height = 1)
         {
             var life = model.AddComponent<PetLife>();
+            // 12-13 (QW, owner feedback): Preview keys can still carry the appearance suffix.
+            species = BaseRig(species);
             life.facing = owner ? owner : model.transform;
             life.random = new Core.Mulberry32(model.GetInstanceID());
             // 12-13 (QW, owner feedback): Cache turning paws at spawn. The two upright pets step with their hind legs.
             life.lastYaw = life.facing.eulerAngles.y;
-            life.animator = model.GetComponent<Animator>();
+            // 12-13 (QW, owner feedback): Resolve a nested Animator once and keep all procedural offsets in its late pass.
+            life.animator = model.GetComponentInChildren<Animator>();
+            life.height = height;
+            if (owner && life.isActiveAndEnabled) nearby.Add(life);
             life.springs = model.GetComponent<SpringBones>();
             if (life.springs) life.springs.life = life;
             life.onTwo = species is "shark" or "starbear";
+            // 12-13 (QW, owner feedback): Contact half-widths from the measured stance windows in qwa2_motion.py. 建议
+            life.midStep = species == "shark" ? .22f : .255f;
+            life.runContact = species switch { "fox" => .095f, "pup" => .091f, "shark" => .09f, _ => .083f };
             var (frontL, frontR) = life.onTwo ? ("Left_UpperLeg", "Right_UpperLeg") : PetClips.Forelegs(species);
+            // 12-13 (QW, owner feedback): The fox and shadecat have one numbered hip each. Pair the rear step with the opposite shoulder. 建议
+            var (hindL, hindR) = species switch
+            {
+                "fox" => ("0_Left_Limb_0", "bone_6"),
+                "pup" => ("1_Left_Limb_0", "1_Right_Limb_0"),
+                "acorn" => ("Thigh.L", "Thigh.R"),
+                "shadecat" => ("bone_35", "0_Left_Limb_0"),
+                _ => ((string)null, (string)null)
+            };
             var (skull, l, r, brush) = Joints(species);
             foreach (var t in model.GetComponentsInChildren<Transform>(true))
             {
@@ -83,6 +142,9 @@ namespace Lingmu.World
                 // 12-13 (QW, owner feedback): Some importers strip the Tripo prefix.
                 else if (frontL != null && name.EndsWith(frontL, System.StringComparison.Ordinal)) life.stepL.joint = t;
                 else if (frontR != null && name.EndsWith(frontR, System.StringComparison.Ordinal)) life.stepR.joint = t;
+                // 12-13 (QW, owner feedback): Only cache the named leg roots, never a tail or head helper.
+                else if (hindL != null && name.EndsWith(hindL, System.StringComparison.Ordinal)) life.backL.joint = t;
+                else if (hindR != null && name.EndsWith(hindR, System.StringComparison.Ordinal)) life.backR.joint = t;
             }
             // 12-12 (QR, review round 9): A slow heavy brush for the cat, a quicker wave for the pup. Stagger the first idle. 建议
             life.shortTail = species == "acorn";
@@ -92,8 +154,8 @@ namespace Lingmu.World
             life.tempo = 2 * Mathf.PI / seconds;
             life.swing = species switch { "pup" => 7f, "acorn" => 6f, "shadecat" => 3.5f, _ => 5f };
             life.phase = life.Range(0, 2 * Mathf.PI);
-            // 12-13 (QW, owner feedback): Choose just one idle gesture after the first breath. 建议
-            life.nextLook = life.Range(1.5f, 4f);
+            // 12-13 (QW, owner feedback): Stagger the first gesture even on pets spawned together. 建议
+            life.nextLook = life.Range(.65f, 1.9f);
             if (!owner)
             {
                 life.preview = model.GetComponentInChildren<Animator>();
@@ -106,11 +168,17 @@ namespace Lingmu.World
         internal Vector3 Body(float dt, float speed, float curl, bool hurry, float stretch = 0)
         {
             bool step = hurry || speed > (moving ? PetClips.Stopped : .12f);
-            if (step != moving || (hurry && !running)) pulse = 0;
+            // 12-13 (QW, owner feedback): Preserve a short stop wobble while suppressing chatter around zero speed. 建议
+            if (step != moving || (hurry && !running))
+            {
+                settle = step ? 1 : Mathf.Clamp01(speed + (running ? 1 : .66f));
+                pulse = 0;
+            }
             moving = step; running = hurry;
             pulse += dt;
-            float u = pulse / (moving ? .24f : .34f);
-            float squash = u < 1 ? .045f * Mathf.Sin(u * 2 * Mathf.PI) * (1 - u) : 0;
+            // 12-13 (QW, owner feedback): Compress first, extend on push-off, then settle over two smaller lobes. 建议
+            float u = pulse / (moving ? .26f : .41f);
+            float squash = u < 1 ? settle * (moving ? .064f : .079f) * Mathf.Sin(u * 3 * Mathf.PI) * (1-u) * (1-u) : 0;
             phase += dt * Mathf.Lerp(tempo, 2f, curl * 10);
             // 12-13 (QW, owner feedback): The chest already carries the large inhale. Keep the outer scale restrained. 建议
             float breath = Mathf.Sin(phase) * Mathf.Lerp(.008f, .003f, speed);
@@ -118,49 +186,102 @@ namespace Lingmu.World
             return new Vector3(width, 1 + breath - curl - squash + stretch, width);
         }
 
-        // 12-12 (QR, review round 9): Brief glances return to centre. A nearby player or a live alert takes priority. 建议
-        internal void Aim(float dt, bool idle, Vector3 toward, float alert, float joy = 0, float pitch = 0, float roll = 0)
+        // 12-13 (QW, owner feedback): Pick another active pet in front of us without a scene query or a per-frame allocation. 建议
+        PetLife Neighbour()
+        {
+            PetLife best = null;
+            float distance = 3.2f * 3.2f;
+            foreach (var other in nearby)
+            {
+                if (other == this || !other || !other.isActiveAndEnabled || !other.facing) continue;
+                var d = other.facing.position - facing.position;
+                if (d.sqrMagnitude >= distance || Vector3.Dot(facing.forward, d) < 0) continue;
+                distance = d.sqrMagnitude;
+                best = other;
+            }
+            return best;
+        }
+
+        // 12-13 (QW, owner feedback): Let an action or alert interrupt a listen or bow, without cancelling the incoming care clip. 建议
+        bool Acting(bool interrupted)
+        {
+            if (!ambient || !animator || !animator.isInitialized) return false;
+            int pose = (animator.IsInTransition(0) ? animator.GetNextAnimatorStateInfo(0)
+                : animator.GetCurrentAnimatorStateInfo(0)).shortNameHash;
+            ambient = pose == listenId || pose == stretchId;
+            if (ambient && interrupted)
+            {
+                animator.CrossFadeInFixedTime(PetClips.MoveId, .10f, 0, 0);
+                ambient = false;
+            }
+            return ambient;
+        }
+
+        // 12-13 (QW, owner feedback): Draw once from the remaining gestures. Keep the preview's manual speed and clip selection intact. 建议
+        void ChooseIdle(Vector3 toward)
+        {
+            int count = preview || !animator ? 2 : 4;
+            int pick = (int)(random.Next() * (previous < 0 ? count : count - 1));
+            if (previous >= 0 && pick >= previous) pick++;
+            previous = pick;
+            nextLook = Range(1.35f, 1.95f);
+            if (pick >= 2 && PetClips.Play(animator, pick == 2 ? "listen" : "stretch", .15f))
+            {
+                ambient = true;
+                return;
+            }
+            if (pick == 1)
+            {
+                swish = flick = 1;
+                flickLeft = !right.joint || (left.joint && random.Next() < .5);
+                return;
+            }
+            friend = !preview && random.Next() < .55 ? Neighbour() : null;
+            watch = friend || (toward.sqrMagnitude > .01f && toward.sqrMagnitude < 10);
+            glance = Range(12, 26) * (random.Next() < .5 ? 1 : -1);
+            lookTime = Range(.64f, 1.18f);
+        }
+
+        // 12-13 (QW, owner feedback): Smooth both gaze axes while the body catches up. Painted irises cannot be rotated independently. 建议
+        internal void Aim(float dt, bool idle, Vector3 toward, float alert, float joy = 0, float pitch = 0, float roll = 0,
+            bool authored = false)
         {
             sampled = Time.frameCount;
             float k = 1 - Mathf.Exp(-9 * dt);
             calm = Mathf.Lerp(calm, idle ? 1 : 0, k);
             attention = Mathf.Lerp(attention, alert, k);
-            // 12-13 (QW, owner feedback): Choose quiet breathing, a glance or one ear-and-tail flourish. Notice always wins. 建议
+            // 12-13 (QW, owner feedback): Step through pivots in short alternating arcs. Suppress any stored turn when a pet is put to bed. 建议
             float now = facing.eulerAngles.y;
             float step = Mathf.DeltaAngle(lastYaw, now);
             lastYaw = now;
             float pivot = idle && dt > 0 ? Mathf.Clamp(step / (dt * 140), -1, 1) : 0;
             swivel = Mathf.Lerp(swivel, pivot, k);
-            turnPhase += Mathf.Abs(step) * Mathf.Deg2Rad * 6;
-            if (!idle || alert > 0) lookTime = swish = flick = 0;
-            else if ((nextLook -= dt) <= 0)
-            {
-                float pick = Range(0, 1);
-                if (pick < .36f)
-                {
-                    watch = toward.sqrMagnitude > .01f && toward.sqrMagnitude < 9 && random.Next() < .65;
-                    glance = Range(-23, 23);
-                    lookTime = Range(.75f, 1.65f);
-                }
-                else if (pick < .67f)
-                {
-                    swish = flick = 1;
-                    flickLeft = !right.joint || (left.joint && random.Next() < .5);
-                }
-                nextLook = Range(2.8f, 5.6f);
-            }
+            turnPhase = Mathf.Repeat(turnPhase + Mathf.Min(Mathf.Abs(step) * .079f, dt * 22), 2 * Mathf.PI);
+            // 12-13 (QW, owner feedback): A new care clip can be queued before GetNextAnimatorStateInfo sees it. Never interrupt that crossfade. 建议
+            if (authored) ambient = false;
+            lead = Mathf.Lerp(lead, authored ? 0 : Mathf.Clamp(step * 1.45f, -13, 13), k);
+            bool interrupt = !idle || alert > 0 || Mathf.Abs(swivel) > .2f;
+            if (Acting(interrupt) || interrupt) lookTime = swish = flick = 0;
+            else if ((nextLook -= dt) <= 0) ChooseIdle(toward);
             lookTime -= dt;
-            float turn = lookTime > 0 ? glance : 0;
+            // 12-13 (QW, owner feedback): Head first on turns, with a limited nod toward the hand, a neighbouring face or a harvest point. 建议
+            float turn = lookTime > 0 ? glance : lead, elevation = 0;
             if (alert > 0 || (lookTime > 0 && watch))
             {
+                if (alert <= 0 && friend && friend.isActiveAndEnabled && friend.facing)
+                    toward = friend.facing.position + Vector3.up * (.7f * friend.height) - facing.position;
                 var d = facing.InverseTransformDirection(toward);
                 turn = Mathf.Clamp(Mathf.Atan2(d.x, Mathf.Max(.15f, d.z)) * Mathf.Rad2Deg, -32, 32);
+                elevation = Mathf.Clamp(Mathf.Atan2(.7f * height - d.y, Mathf.Max(.4f, new Vector2(d.x,d.z).magnitude))
+                    * Mathf.Rad2Deg, -13, 16);
             }
+            gazePitch = Mathf.Lerp(gazePitch, elevation, k);
             yaw = Mathf.Lerp(yaw, turn, alert > 0 ? Mathf.Min(1, 18 * dt) : k);
             // 12-13 (QW, owner feedback): Lift the chin into a stroke. On rigs without separate ears, glance sideways instead. 建议
             swish = Mathf.Max(0, swish - dt * 1.3f);
             flick = Mathf.Max(0, flick - dt * 4.5f);
-            nod = pitch - 7 * attention - 6 * joy;
+            // 12-13 (QW, owner feedback): Bound the overlay independently of the authored neck pitch. 建议
+            nod = Mathf.Clamp(pitch + gazePitch - 3 * attention - 6 * joy, -19, 17);
             tilt = roll + 3 * attention + 7 * joy + (onTwo ? 6 * Mathf.Sin(swish * Mathf.PI) : 0);
             wag = joy;
         }
@@ -169,11 +290,21 @@ namespace Lingmu.World
         void Restore()
         {
             // 12-13 (QW, owner feedback): Release the last pivot even when a requested gesture is cancelled.
-            head.Restore(); left.Restore(); right.Restore(); tail.Restore(); stepL.Restore(); stepR.Restore();
+            head.Restore(); left.Restore(); right.Restore(); tail.Restore();
+            stepL.Restore(); stepR.Restore(); backL.Restore(); backR.Restore();
+        }
+
+        // 12-13 (QW, owner feedback): Remove disabled skins immediately. OnEnable precedes Add's field assignment at initial creation.
+        void OnEnable()
+        {
+            if (facing && facing != transform && !nearby.Contains(this)) nearby.Add(this);
         }
 
         void OnDisable()
         {
+            // 12-13 (QW, owner feedback): Do not hold a scene or a swapped-out companion through the gaze registry.
+            nearby.Remove(this);
+            friend = null;
             Restore();
             if (preview) transform.localScale = previewScale;
         }
@@ -203,6 +334,42 @@ namespace Lingmu.World
             if (animator && (!springs || !springs.isActiveAndEnabled)) ApplyPose();
         }
 
+        // 12-13 (QW, owner feedback): Lift diagonal pairs on a turn. Put the planted leg back before sampling a new stride. 建议
+        void Step(ref Bone leg, float lift, float side, Quaternion axes)
+        {
+            if (!leg.joint || lift <= 0) return;
+            float sweep = side * swivel * lift;
+            leg.Turn(Quaternion.AngleAxis(9 * sweep, axes * Vector3.right));
+            leg.joint.position += Vector3.up * (.041f * height * lift * Mathf.Abs(swivel));
+        }
+
+        // 12-13 (QW, owner feedback): Two individually clean arcs can drag when blended. Clear only the outgoing swing and leave the shared plant alone. 建议
+        void Swing(ref Bone leg, float phase, float contact, float heightGain)
+        {
+            float distance = Mathf.Abs(Mathf.Repeat(phase + .5f, 1) - .5f);
+            float t = Mathf.Clamp01((distance - contact) / .085f);
+            leg.Lift(heightGain * t * t * (3 - 2 * t));
+        }
+
+        // 12-13 (QW, owner feedback): Read the actual normalized phase after evaluation. Both end clips already have full clearance. 建议
+        void ClearSwing()
+        {
+            if (!stepL.joint || !animator || !animator.isInitialized || preview || animator.IsInTransition(0)) return;
+            var state = animator.GetCurrentAnimatorStateInfo(0);
+            if (state.shortNameHash != MoveId) return;
+            float speed = animator.GetFloat(PetClips.SpeedId);
+            float u = speed <= 1 ? speed : speed - 1;
+            if (u <= 0 || u >= 1) return;
+            float lift = height * (speed < 1 ? .048f : .037f) * 4 * u * (1 - u);
+            float phase = state.normalizedTime - midStep;
+            float contact = speed < 1 ? midStep - .021f : runContact;
+            Swing(ref stepL, onTwo ? phase - .5f : phase, contact, lift);
+            Swing(ref stepR, onTwo ? phase : phase - .5f, contact, lift);
+            if (onTwo) return;
+            Swing(ref backL, phase - .57f, contact, lift);
+            Swing(ref backR, phase - .07f, contact, lift);
+        }
+
         internal void ApplyPose()
         {
             if (sampled != Time.frameCount || (GameSession.I && GameSession.I.Battle != null)) return;
@@ -210,11 +377,15 @@ namespace Lingmu.World
             var axes = facing.rotation;
             if (Mathf.Abs(swivel) > .02f)
             {
-                float lift = 12 * Mathf.Abs(swivel);
+                // 12-13 (QW, owner feedback): Give the outside and inside feet opposite sweep directions. 建议
                 float cycle = Mathf.Sin(turnPhase);
-                if (stepL.joint) stepL.Turn(Quaternion.AngleAxis(-lift * Mathf.Max(0, cycle), axes * Vector3.right));
-                if (stepR.joint) stepR.Turn(Quaternion.AngleAxis(-lift * Mathf.Max(0, -cycle), axes * Vector3.right));
+                Step(ref stepL, cycle, -1, axes);
+                Step(ref backR, cycle, 1, axes);
+                Step(ref stepR, -cycle, 1, axes);
+                Step(ref backL, -cycle, -1, axes);
             }
+            // 12-13 (QW, owner feedback): The gait correction belongs to the late bone pass, never the mover's root.
+            ClearSwing();
             if (head.joint && Mathf.Abs(yaw) + Mathf.Abs(nod) + Mathf.Abs(tilt) > .05f)
                 head.Turn(axes * Quaternion.Euler(nod, yaw, tilt) * Quaternion.Inverse(axes));
 

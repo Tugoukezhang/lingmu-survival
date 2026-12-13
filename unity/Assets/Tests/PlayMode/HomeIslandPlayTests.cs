@@ -1042,6 +1042,26 @@ public class HomeIslandPlayTests
         yield return new WaitForSeconds(0.3f); Shot("pets_close");
         cam.transform.position = basePos + new Vector3(3.6f, 0.75f, -1.5f); cam.transform.LookAt(basePos + new Vector3(3.6f, 0.36f, 0));
         yield return new WaitForSeconds(0.3f); Shot("pets_close_b");
+        // 12-13 (QW, owner feedback: "进化后还是原本的宠物"): the six evolved skins in the same spots and light, grown per design.
+        foreach (var pg in lineup) pg.SetActive(false);
+        var grown = new System.Collections.Generic.List<GameObject>();
+        float[] growth = { 1.22f, 1.25f, 1.20f, 1.30f, 1.28f, 1.25f };
+        for (int k = 0; k < six.Length; k++)
+        {
+            var eg = ModelLibrary.Place(six[k] + "_evolved", null, basePos + new Vector3(k * 0.9f, 0, 0),
+                (six[k] == "pet_shark" || six[k] == "pet_starbear" ? 0.75f : 0.65f) * growth[k], true, 180);
+            Assert.IsFalse(eg.name.StartsWith("missing"), "进化模型 " + six[k]);
+            grown.Add(eg);
+        }
+        cam.transform.position = basePos + new Vector3(2.25f, 1.1f, -3.6f); cam.transform.LookAt(basePos + new Vector3(2.25f, 0.4f, 0));
+        yield return new WaitForSeconds(0.6f); Shot("evo_lineup");
+        cam.transform.position = basePos + new Vector3(0.45f, 0.7f, -1.5f); cam.transform.LookAt(basePos + new Vector3(0.45f, 0.36f, 0));
+        yield return new WaitForSeconds(0.3f); Shot("evo_close");
+        cam.transform.position = basePos + new Vector3(3.6f, 0.85f, -1.65f); cam.transform.LookAt(basePos + new Vector3(3.6f, 0.42f, 0));
+        yield return new WaitForSeconds(0.3f); Shot("evo_close_b");
+        foreach (var eg in grown) Object.Destroy(eg);
+        foreach (var pg in lineup) pg.SetActive(true);
+        yield return null;
         // the fox's own clips as the game's Animator plays them (11-28: in the editor its legs and neck looked frozen, so
         // the clips are judged here, in play mode): from its left side, sleep / eat / walk
         var foxAnim = lineup[0].GetComponentInChildren<Animator>();
@@ -1371,11 +1391,15 @@ public class HomeIslandPlayTests
         var jellies = Object.FindObjectsByType<Transform>(FindObjectsSortMode.None).Where(t => t.name == "jelly").ToArray();
         Assert.GreaterOrEqual(jellies.Length, 4, "三只伙伴和野生宠物都有弹簧身体");
         float squished = 0;
-        for (float t = 0; t < .45f; t += Time.deltaTime)
+        // 12-13 (QW, owner feedback): Lock 1/30 s steps for a combo review strip (ui_gale_combo_02..24): link counter, impact frame, zoom punch.
+        Time.captureDeltaTime = 1 / 30f;
+        for (int f = 1; f <= 24; f++)
         {
             foreach (var j in jellies) if (j) squished = Mathf.Max(squished, (j.localScale - Vector3.one).magnitude);
             yield return null;
+            if (f % 2 == 0) Shot($"gale_combo_{f:00}");
         }
+        Time.captureDeltaTime = 0;
         Assert.Greater(squished, .05f, "出手和碰撞时身体被压扁、拉长");
         Shot("gale_team_combo");
         for (int i = 0; i < 40 && gale.Phase == "moving"; i++) yield return new WaitForSeconds(0.1f);

@@ -243,19 +243,25 @@ namespace Lingmu.Game
             if (!face || props.transform.Find("sign words")) return;
             var words = new GameObject("sign words").transform; words.SetParent(props.transform, true);
             words.rotation = face.rotation;
-            // 12-13 (QW, owner feedback): Centre the text on the actual face. Fit its sprout inside the free left margin. 建议
-            words.position = face.position - face.forward * .017f;
+            // 12-13 (QW, owner feedback): 按面板局部轴分开芽标和字面，并抬离木板防止前后穿插。 建议
+            words.position = face.position + face.rotation * new Vector3(.043f, 0, -.028f);
             var sprout = props.transform.Find("sign sprout");
             if (sprout)
             {
-                sprout.position = face.position + face.rotation * new Vector3(-.23f, 0, -.023f);
+                sprout.position = face.position + face.rotation * new Vector3(-.222f, 0, -.028f);
                 sprout.localScale = new Vector3(.064f, .063f, .035f);
             }
             var text = words.gameObject.AddComponent<TMPro.TextMeshPro>();
+            // 12-13 (QW, owner feedback): TMP swaps the Transform for a RectTransform; the old reference is destroyed.
+            words = text.transform;
             text.font = Lingmu.UI.UiKit.Bold; text.text = "待开垦"; text.fontSize = 1.25f; text.fontStyle = TMPro.FontStyles.Bold;
             text.color = Lingmu.UI.UiKit.WoodDark; text.alignment = TMPro.TextAlignmentOptions.Center;
             text.textWrappingMode = TMPro.TextWrappingModes.NoWrap;
-            text.rectTransform.sizeDelta = new Vector2(.40f, .24f);
+            // 12-13 (QW, owner feedback): 用实际 TMP 字形宽高限制物理牌面尺寸，字号和字库保持原样。 建议
+            var extent = text.GetPreferredValues(text.text);
+            text.rectTransform.sizeDelta = extent + new Vector2(.04f, .03f);
+            // 12-13 (QW, owner feedback): 保留父节点缩放补偿，按实测字宽和字高适配牌面。 建议
+            words.localScale *= Mathf.Min(1, .39f / Mathf.Max(.01f, extent.x), .18f / Mathf.Max(.01f, extent.y));
             // The baked post (Ø.095, centred on the board) stood ~1 cm proud of the cream face and hid the first
             // character; set it back behind the board (its back is +z) so it holds the sign from behind.
             var post = props.transform.Find("sign post");

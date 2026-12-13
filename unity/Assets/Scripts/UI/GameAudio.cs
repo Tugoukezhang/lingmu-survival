@@ -81,6 +81,58 @@ namespace Lingmu.UI
             s.PlayOneShot(c, volume * Prefs.Sfx);
         }
 
+        // 12-13 (QW, owner feedback): Prewarm separate voices for overlapping impact layers. Never bend another sound's pitch. 建议
+        AudioSource[] layers;
+        int nextLayer;
+        internal static void PrepareLayers(string[] paths)
+        {
+            if (!Application.isPlaying) return;
+            var g = I;
+            if (g.layers == null)
+            {
+                g.layers = new AudioSource[12];
+                for (int i = 0; i < g.layers.Length; i++)
+                {
+                    var voice = g.gameObject.AddComponent<AudioSource>();
+                    voice.playOnAwake = false;
+                    g.layers[i] = voice;
+                }
+            }
+            foreach (var path in paths) Clip(path);
+        }
+
+        // 12-13 (QW, owner feedback): Reuse idle voices before stealing the oldest slot in a crowded relay. 建议
+        internal static void Layer(string path, float volume, float pitch)
+        {
+            if (!Application.isPlaying || !inst || inst.layers == null) return;
+            var clip = Clip(path);
+            var gain = volume * Prefs.Sfx;
+            if (!clip || gain <= 0) return;
+            var g = inst;
+            for (int i = 0; i < g.layers.Length && g.layers[g.nextLayer].isPlaying; i++)
+                g.nextLayer = (g.nextLayer + 1) % g.layers.Length;
+            var voice = g.layers[g.nextLayer];
+            g.nextLayer = (g.nextLayer + 1) % g.layers.Length;
+            voice.clip = clip;
+            voice.pitch = pitch * Random.Range(.96f, 1.04f);
+            voice.volume = gain;
+            voice.Play();
+        }
+
+        // 12-13 (QW, owner feedback): Mid-shot speed toggles affect only the arena voices. Leave music and UI sounds alone.
+        internal static void RetimeLayers(float ratio)
+        {
+            if (!inst || inst.layers == null) return;
+            foreach (var voice in inst.layers) if (voice.isPlaying) voice.pitch *= ratio;
+        }
+
+        // 12-13 (QW, owner feedback): Retire a cancelled arena's tails without touching music or the outcome jingle.
+        internal static void StopLayers()
+        {
+            if (!inst || inst.layers == null) return;
+            foreach (var voice in inst.layers) if (voice && voice.isPlaying) voice.Stop();
+        }
+
         // docs/28 #7 (Luma Island study): a quick run of pickups climbs a major scale, so a good haul sounds like one.
         // Notes take turns on their own sources: changing a source's pitch would bend a note that is still ringing.
         static readonly float[] Scale = { 1f, 1.1225f, 1.2599f, 1.3348f, 1.4983f, 1.6818f, 1.8877f, 2f };

@@ -307,7 +307,10 @@ public static class SceneKit
         AnimationClip Find(params string[] keys) => clips.FirstOrDefault(c => keys.Any(k => c.name.ToLowerInvariant().Contains(k)));
         var walk = Find("walk") ?? Find("run", "跑") ?? clips[0];
         var run = Find("run", "跑");
-        var idle = Find("idle", "breath", "look");
+        // 12-13 (QW, owner feedback): Keep dizzy_idle and look_around out of the pet's default Move slot regardless of FBX subasset order. 建议
+        var idle = folder.StartsWith(Chars + "P0", System.StringComparison.Ordinal)
+            ? clips.FirstOrDefault(c => c.name == "idle") ?? Find("idle", "breath", "look")
+            : Find("idle", "breath", "look");
         ctrl.AddParameter("Speed", AnimatorControllerParameterType.Float);
         var state = ctrl.CreateBlendTreeInController("Move", out var tree);
         state.iKOnFeet = true;
@@ -452,6 +455,10 @@ public static class SceneKit
         // the shark and the star bear on a humanoid rig with the website's presets (box_01 / cast_a_spell / hit_to_body_01 / defeat_02 …)
         ("pet_fox", Chars + "P00_fox", true), ("pet_pup", Chars + "P02_pup", true), ("pet_acorn", Chars + "P03_acorn", true),
         ("pet_shark", Chars + "P04_shark", true), ("pet_starbear", Chars + "P05_starbear", true), ("pet_shadecat", Chars + "P06_shadecat", true),
+        // 12-13 (QW, owner feedback): Register the six grown skins after their base rigs so they can share the refreshed controllers.
+        ("pet_fox_evolved", Chars + "P00_fox_evo", true), ("pet_pup_evolved", Chars + "P02_pup_evo", true),
+        ("pet_acorn_evolved", Chars + "P03_acorn_evo", true), ("pet_shark_evolved", Chars + "P04_shark_evo", true),
+        ("pet_starbear_evolved", Chars + "P05_starbear_evo", true), ("pet_shadecat_evolved", Chars + "P06_shadecat_evo", true),
         ("boss_guardian", Chars + "B01_fog_guardian", true), ("lighthouse", Props + "A03_lighthouse", false),
         ("npc_granny", Chars + "B01_npc_granny", true), ("npc_ali", Chars + "B02_npc_ali", true), ("npc_lumi", Chars + "B03_npc_lumi", true), ("npc_innkeeper", Chars + "B11_npc_innkeeper", true),
         ("player", Chars + "A01_player_rig", true),
@@ -496,7 +503,9 @@ public static class SceneKit
             Mesh far = null; Material farPaint = null;
             // 12-13 (QT, H1): the hero and the four townsfolk got 2,400-triangle far meshes too (art/lod1, tools/blender/h1_people.py)
             if (key.StartsWith("pet_") || key is "hero" or "npc_granny" or "npc_ali" or "npc_lumi" or "npc_innkeeper") far = Lod1(folder, model, out farPaint);
-            lib.entries.Add(new ModelLibrary.Entry { key = key, model = model, animator = animated ? Locomotion(folder) : null, yaw = TurnAround.Contains(key) ? 180 : 0, eyesClosed = EyesClosed(folder),
+            // 12-13 (QW, owner feedback): Reuse the base clip objects and import turn, including the two backwards bipeds. Keep the grown blink atlas.
+            var source = key.EndsWith("_evolved", System.StringComparison.Ordinal) ? lib.Find(key.Substring(0, key.Length - "_evolved".Length)) : null;
+            lib.entries.Add(new ModelLibrary.Entry { key = key, model = model, animator = source?.animator ?? (animated ? Locomotion(folder) : null), yaw = source?.yaw ?? (TurnAround.Contains(key) ? 180 : 0), eyesClosed = EyesClosed(folder),
                 lod1 = far, lod1Material = farPaint });
         }
         EditorUtility.SetDirty(lib);

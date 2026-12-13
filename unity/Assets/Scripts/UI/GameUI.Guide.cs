@@ -146,7 +146,8 @@ namespace Lingmu.UI
                 ring.transform.position = at;
                 ring.transform.localScale = Vector3.one * size;
             }
-            if (duskActions.gameObject.activeSelf && Time.unscaledTime > stripUntil) nightStrip.gameObject.SetActive(false);
+            // 12-13 (QW, owner feedback): 黄昏提示和截图同步计时。 建议
+            if (duskActions.gameObject.activeSelf && Time.time > stripUntil) nightStrip.gameObject.SetActive(false);
             UpdateSeedPicker();
         }
         void PlaceMarker(Camera cam, Vector3 world)
@@ -269,7 +270,8 @@ namespace Lingmu.UI
             if (s.clock < Mathf.Min(19 * 60, GameTime.NightStart - 30 - walk)) return;
             warnedDay = s.day;
             nightText.text = "薄暮 · 20:00 起雾"; duskActions.gameObject.SetActive(true);
-            nightStrip.gameObject.SetActive(true); stripUntil = Time.unscaledTime + 14;
+            // 12-13 (QW, owner feedback): 起雾提示使用游戏帧。 建议
+            nightStrip.gameObject.SetActive(true); stripUntil = Time.time + 14;
         }
 
         void FillGoals()
@@ -293,7 +295,9 @@ namespace Lingmu.UI
                 bool on = cur != null && cur.id == g.id;
                 // 12-12 (QT, precision round): Give the tracked goal a paper tab and the other entries oatmeal backing. 建议
                 // 12-13 (QW, owner feedback): 将指引、地点和操作分列，长内容可换行，选中行单独强调。 建议
+                // 12-13 (QW, owner feedback): 跟踪中的任务用浅叶纸标识。 建议
                 var row = ListRow(list, "goal", 16 * GridStep, on);
+                if (on) row.GetComponent<Image>().sprite = TrackedCard;
                 if (on) Panel(row, "active tab", Grass, Capsule, false).TopL(GridStep, 3 * GridStep, GridStep * .5f, 10 * GridStep);
                 Chip(row, Goals.LineNames[g.line], g.line == "daily" ? SeaTint : g.line == "town" ? LeafTint : Picked)
                     .TopL(2 * GridStep, 5 * GridStep, 12 * GridStep, 6 * GridStep);
@@ -314,7 +318,13 @@ namespace Lingmu.UI
                 }
                 // 12-12 (QT, precision round): Separate the current destination from the action buttons. 建议
                 // 12-13 (QW, owner feedback): 将指引、地点和操作分列，长内容可换行，选中行单独强调。 建议
-                else if (on) Chip(row, "正在指路", LeafTint, 177, 56).TopR(2 * GridStep, 5 * GridStep, 20 * GridStep, 6 * GridStep);
+                // 12-13 (QW, owner feedback): 进行中与可指路同尺寸同基线，进行中不响应点击。 建议
+                else if (on)
+                {
+                    var active = Panel(row, "tracking", Color.white, KeyFace(Grass), false)
+                        .TopR(2 * GridStep, 2.5f * GridStep, 20 * GridStep, Target);
+                    Single(Label(active, "正在指路", FsSub, WoodDark, true)).Pad(14, 6, 14, 2);
+                }
                 else
                 {
                     string id = g.id;
@@ -348,7 +358,8 @@ namespace Lingmu.UI
             UpdateFeed();
             if (bagPunch >= 0)
             {
-                float t = (Time.unscaledTime - bagPunch) / .23f;
+                // 12-13 (QW, owner feedback): 背包反馈与拾取提示共用计时。 建议
+                float t = (Time.time - bagPunch) / .23f;
                 // 12-12 (QR, review round 9): Pulse only the bag graphic so a pickup cannot fight its press scale. 建议
                 bagCell.Find("disc").localScale = Vector3.one * Mathf.Lerp(1.09f, 1, t);
                 if (t >= 1) bagPunch = -9;

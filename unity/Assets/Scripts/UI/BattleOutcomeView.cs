@@ -135,9 +135,11 @@ namespace Lingmu.UI
                 var first = Row(firstH, Picked, 584);
                 // 12-12 (QT, precision round): Distinguish the daily seal from regular experience rows. 建议
                 Paper(first, inset: 10, checks: true);
-                KitImage(first, "badge_first_win_seal", 96).Middle(-232, 0, 96, 96);
+                // 12-13 (QW, owner feedback): 首胜印章上下都留出纸边。 建议
+                KitImage(first, "badge_first_win_seal", 78).Middle(-232, 0, 78, 78);
                 // 12-13 (QW, owner feedback): 奖励行按实际条数累加高度，长列表保留固定操作。 建议
-                Label(first, "今日首胜：经验 ×2！", FsBody, Ink, true).Pad(94, 4, 24, 0);
+                // 12-13 (QW, owner feedback): 首胜文案避开纪念章。 建议
+                Label(first, "今日首胜：经验 ×2！", FsBody, Ink, true).Pad(120, 4, 24, 0);
             }
             int index = 0;
             foreach (var (uid, name, amount) in summary.exp)
@@ -146,15 +148,16 @@ namespace Lingmu.UI
                 var row = Row(expH, Milk); var pet = s.Pet(uid);
                 if (pet != null)
                 {
-                    var art = Resources.Load<Sprite>("Icons/Pets/pet_" + pet.species + (pet.evolved ? "_evo" : ""))
-                        ?? Resources.Load<Sprite>("Icons/Pets/pet_" + pet.species);
-                    // 12-12 (QT, precision round): Separate portrait, XP, level-up seal and value from the animated fill. 建议
-                    Portrait(row, Kit6("pet_" + pet.species + (pet.evolved ? "_evo" : "")) ?? art);
+                    // 12-13 (QW, owner feedback): 优先使用全身立绘，仅在缺图时加载备用图标。 建议
+                    Portrait(row, GameUI.Portrait(pet.species, pet.evolved, pet.form)
+                        ?? Resources.Load<Sprite>("Icons/Pets/pet_" + pet.species + (pet.evolved ? "_evo" : ""))
+                        ?? Resources.Load<Sprite>("Icons/Pets/pet_" + pet.species));
                 }
                 // 12-12 (QT, precision round): Round the XP caption up to the director's minimum. 建议
                 // 12-13 (QW, owner feedback): 奖励行按实际条数累加高度，长列表保留固定操作。 建议
                 Single(Label(row, $"{name}  {SmallRun($"经验 +{amount}")}", FsBody, Ink, true, TextAlignmentOptions.Left))
-                    .TopL(18 * GridStep, 1.5f * GridStep, 60 * GridStep, 5 * GridStep);
+                    // 12-13 (QW, owner feedback): 经验文字右侧留出升级角标。 建议
+                    .TopL(18 * GridStep, 1.5f * GridStep, 58 * GridStep, 5 * GridStep);
                 var up = summary.levelUps.FirstOrDefault(u => u.uid == uid);
                 if (up.uid != null) Chip(row, $"升级！Lv.{up.level}", Picked, 196, 44).TopR(26, 14, 196, 44);
                 // 12-12 (QT, F5 wiring): each levelled pet gets its own burst on its portrait
@@ -179,7 +182,8 @@ namespace Lingmu.UI
                 KitImage(row, "orn_cloud", 112).TopR(32, 26, 112, 76);
                 KitImage(row, "badge_star_gold", 54).TopR(22, 8, 54, 54);
                 var caught = s.Pet(summary.caught.uid) ?? s.pets.LastOrDefault(p => PetMath.DisplayName(p) == summary.caught.name);
-                if (caught != null) Portrait(row, Kit6("pet_" + caught.species) ?? Resources.Load<Sprite>("Icons/Pets/pet_" + caught.species));
+                // 12-13 (QW, owner feedback): 捕获结果和图鉴共用全身图。 建议
+                if (caught != null) Portrait(row, GameUI.Portrait(caught.species) ?? Resources.Load<Sprite>("Icons/Pets/pet_" + caught.species));
                 Label(row, summary.caught.joined ? $"{summary.caught.name} 加入了队伍（好感 {summary.caught.affection}）" :
                     // 12-12 (QT, precision round): Leave a safe gutter for the new companion's sticker. 建议
                     $"{summary.caught.name} 去家园等你了", FsBody, Ink, true, TextAlignmentOptions.Left).Pad(174, 4, 154, 0);
@@ -191,7 +195,8 @@ namespace Lingmu.UI
                 Stamp(row, "icon_currency_clover_pile", Picked);
                 KitImage(row, "deco_rule_wave_dots", 144).TopR(42, 26, 144, 48);
                 // 12-13 (QW, owner feedback): 奖励行按实际条数累加高度，长列表保留固定操作。 建议
-                Label(row, $"四叶草 +{summary.clover}", FsBody, Ink, true, TextAlignmentOptions.Left).Pad(174, 4, 24, 0);
+                // 12-13 (QW, owner feedback): 奖励文案与装饰线分开。 建议
+                Label(row, $"四叶草 +{summary.clover}", FsBody, Ink, true, TextAlignmentOptions.Left).Pad(174, 4, 196, 0);
             }
             if (session.EndingReward != null)
             {

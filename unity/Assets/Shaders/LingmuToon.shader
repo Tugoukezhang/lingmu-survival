@@ -40,10 +40,15 @@ Shader "Lingmu/Toon"
         // 12-13 (QW, owner feedback): Keep the guardian and people on their original lighting even when they use masks. 建议
         [HideInInspector] _PetCoat ("Pet light", Float) = 0
         // 12-13 (QW, owner feedback): Only the struck renderer opts into this short warm pulse. 建议
+        // 12-13 (QW, owner feedback): Default to the old apricot hue. Zero strength leaves non-arena pets untouched. 建议
         [HideInInspector] _GaleHit ("Gale contact light", Range(0, 1)) = 0
+        [HideInInspector] _GaleHitTint ("Gale element light", Vector) = (1, 0.51, 0.18, 1)
         // 12-12 (QS, review round 10): Pack hardware opposite the ear and lid signal to keep the same texture budget.
         _FurMask ("Pet mask (pile, iris, metal / ear or lid, value)", 2D) = "black" {}
         _PetClosed ("Closed eye reference", 2D) = "black" {}
+        // 12-13 (QW, owner feedback): Opt-in self-lit paint for evolved pets' glow parts (lanterns, crowns, gems). Black/zero = off.
+        _EvoMask ("Evolution glow mask", 2D) = "black" {}
+        [HideInInspector] _EvoGain ("Evolution glow", Range(0, 1)) = 0
         // 12-12 (QT, precision round): Head centre and radius in UV3 units. Eye line stores half spacing, inverse iris size, forward sign and closed-atlas availability. 建议
         _HeadSphere ("Head sphere (bind space)", Vector) = (0, 0, 0, 0)
         _EyeLine ("Iris placement", Vector) = (0, 0, 0, 0)
@@ -61,6 +66,7 @@ Shader "Lingmu/Toon"
             // 12-12 (QR, review round 9): Use the body's filtering for both versions of the same eye. 建议
             TEXTURE2D(_FurMask); SAMPLER(sampler_FurMask);
             TEXTURE2D(_PetClosed);
+            TEXTURE2D(_EvoMask);
             CBUFFER_START(UnityPerMaterial)
                 float4 _BaseMap_ST;
                 half4 _BaseColor, _ShadowTint, _DeepTint, _Subsurface, _RimColor, _OutlineColor, _EmissiveRim;
@@ -79,7 +85,11 @@ Shader "Lingmu/Toon"
                 // 12-12 (QT, precision round): Keep finish controls on the shared material.
                 half4 _Finish, _Fitting;
                 // 12-13 (QW, owner feedback): Keep the material layout consistent for every pass.
+                // 12-13 (QW, owner feedback): Keep contact colour in the existing material buffer.
                 half _GaleHit;
+                half4 _GaleHitTint;
+                // 12-13 (QW, owner feedback): Evolution glow strength; zero for every other material.
+                half _EvoGain;
             CBUFFER_END
         ENDHLSL
 
@@ -421,6 +431,9 @@ Shader "Lingmu/Toon"
                 // 12-13 (QW, owner feedback): Respect the QV cream-fur cap at the roots too, preserving the actor key and the unmasked sky lift. 建议
                 col += _LingmuNightTone.rgb * ((value + lift) * (.23h - .09h * _PetCoat * pile) * skyFill * (1.0h - iris));
                 col *= 1.0h - 0.14h * i.fogDorsal.y * _Dorsal;
+                // 12-13 (QW, owner feedback): Evolved glow parts climb back to their own unshaded paint (no bloom, never brighter than the paint). 建议
+                UNITY_BRANCH if (_EvoGain > 0.0h)
+                    col += saturate(base.rgb - col) * saturate(_EvoGain * SAMPLE_TEXTURE2D(_EvoMask, sampler_BaseMap, i.uv.xy).r);
                 col = lerp(MixFog(col, i.fogDorsal.x), col, _FogKeep);
                 // 12-12 (QR, review round 9): Keep the ±8% cue through fog, warming only the front by 1–2% 建议
                 half front = i.fogDorsal.z;
@@ -430,11 +443,11 @@ Shader "Lingmu/Toon"
                 half contour = 1.0h - smoothstep(0.0h, clamp(2.0h * fwidth(grazing), 0.08h, 0.45h), grazing);
                 // 12-13 (QW, owner feedback): Retain the arena's inward separation without a dark stripe under the fluff. 建议
                 col *= 1.0h - (0.20h - 0.10h * _PetCoat) * contour * _OutlineFogKeep;
-                // 12-13 (QW, owner feedback): Preserve dark features and coverage. The grazing fibres take most of the apricot light. 建议
+                // 12-13 (QW, owner feedback): Colour only the grazing rim. Keep face-on pigment and coverage intact. 建议
                 UNITY_BRANCH if (_GaleHit > 0.0h)
                 {
-                    half warm = saturate(_GaleHit) * (0.11h + 0.64h * fres * fres) * (1.0h - iris);
-                    col += saturate(1.0h - col) * half3(1.0h, 0.51h, 0.18h) * warm;
+                    half hitEdge = (1.0h - smoothstep(0.06h, 0.32h, grazing)) * saturate(_GaleHit) * (1.0h - iris);
+                    col = lerp(col, saturate(_GaleHitTint.rgb), 0.84h * hitEdge);
                 }
                 return half4(col, 1);
             }

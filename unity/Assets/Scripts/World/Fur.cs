@@ -71,7 +71,8 @@ namespace Lingmu.World
 
         public static void Apply(GameObject root, string key)
         {
-            var look = For(key);
+            // 12-13 (QW, owner feedback): Evolved skins keep their base pile profile (the shark keeps zero shells).
+            var look = For(key.EndsWith("_evolved", System.StringComparison.Ordinal) ? key.Substring(0, key.Length - "_evolved".Length) : key);
             if (!root || look == null) return;
             var l = look.Value;
             int n = Application.isMobilePlatform ? l.phoneShells : l.shells;

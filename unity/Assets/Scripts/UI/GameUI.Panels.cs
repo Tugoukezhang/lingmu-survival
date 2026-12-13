@@ -33,14 +33,16 @@ namespace Lingmu.UI
             farmWait.gameObject.AddComponent<CanvasGroup>().blocksRaycasts = false;
             farmWait.Place(button.anchorMin, button.pivot, button.anchoredPosition, button.sizeDelta);
             Panel(farmWait, "rest", SeaTint, FlatCircle, false).rectTransform.Fill(10);
+            // 12-13 (QW, owner feedback): 已浇水图标避开下方动词，角勾挂在右侧。 建议
             var can = KitImage(farmWait, "act_water", 84);
-            can.Middle(0, 23, 84, 84); can.color = new Color(1, 1, 1, .48f);
-            KitImage(farmWait, "badge_check_yellow", 42).Middle(34, 0, 42, 42);
+            can.Middle(0, 29, 84, 84); can.color = new Color(1, 1, 1, .48f);
+            KitImage(farmWait, "badge_check_yellow", 42).Middle(42, 15, 42, 42);
             // 12-13 (QW, owner feedback): 田地说明在按钮上方独立占行，等待态跟随相同锚点。 建议
             Single(Label(farmWait, spot.verb, KeyType, Muted, true)).Pad(1.5f * GridStep, 2.5f * GridStep, 1.5f * GridStep, 11 * GridStep);
-            var detail = Panel(farmWait, "plot detail", Cream, Capsule, false).Dock(1, 1, 1, 0, GridStep, 3 * GridStep, 23 * GridStep, 5 * GridStep);
-            farmWaitDetail = Single(Label(detail, "", FsMin, WoodDark, true));
-            farmWaitDetail.Pad(14, 0, 14, 0);
+            // 12-13 (QW, owner feedback): 等待状态使用同一高对比提示纸签。 建议
+            var detail = Panel(farmWait, "plot detail", Color.white, TipCard, false).Dock(1, 1, 1, 0, GridStep, 3 * GridStep, 23 * GridStep, 5 * GridStep);
+            farmWaitDetail = Single(Label(detail, "", FsMin, Ivory, true));
+            farmWaitDetail.Pad(18, 0, 18, 0);
         }
 
         // 12-13 (QV, review round 11): The next tile may become actionable while the previous pour is still playing. Keep the tap truthful. 建议
@@ -86,7 +88,8 @@ namespace Lingmu.UI
                 hand == "tool_hoe" && farmVerb != "开垦" ? "act_hoe" : null;
             if (tool != null && !farmTool)
             {
-                var seal = Medal(button, "finishing tool", 64, Milk).TopL(0, 0, 64, 64);
+                // 12-13 (QW, owner feedback): 农具角标改为淡叶色。 建议
+                var seal = Medal(button, "finishing tool", 64, LeafTint).TopL(0, 0, 64, 64);
                 farmTool = KitImage(seal, tool, 52); farmTool.rectTransform.Fill(6);
             }
             if (farmTool)
@@ -120,7 +123,8 @@ namespace Lingmu.UI
 
             // 12-13 (QV, review round 11): Preserve the normal top lane. Check the protruding seal, the control and all four tile corners in HUD space. 建议
             var toast = FlyBounds(paper);
-            toast.xMin -= 22; toast.yMin -= 4;
+            // 12-13 (QW, owner feedback): 图标已收进纸签，用实际边界判断避让。 建议
+            toast.yMin -= 4;
             var control = ControlBounds(disc, hint, labelHudPad);
             float bottom = toast.Overlaps(control) ? control.yMax : toast.yMin;
             float half = Lingmu.World.HomeIslandLayout.TileSize * .5f;
