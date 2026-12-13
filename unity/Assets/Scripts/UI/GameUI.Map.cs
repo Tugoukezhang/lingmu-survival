@@ -221,11 +221,18 @@ namespace Lingmu.UI
             var mapGoal = ChartGoal(charted ? ex : null);
             Vector2? destination = mapGoal.HasValue ? Uv(mapGoal.Value) : (Vector2?)null;
             var meUv = session.player ? Uv(session.player.position) : new Vector2(.5f, .5f);
+            // 12-13 (QW, owner feedback): 目标落在可见地名上就共用一张签，屏外和迷雾边界仍走原指引。 建议
+            bool Visible(Vector2 p) => p.x >= .03f && p.x <= .97f && p.y >= .04f && p.y <= .95f;
+            Spot goalSign = null;
             var spotsProjected = new List<(Spot sp, Vector2 uv)>();
             foreach (var sp in charted ? ex.ChartSpots() : session.Area.MapSpots())
             {
                 if (sp.kind == "expand" && session.S.world?.expanded == true) continue;
-                spotsProjected.Add((sp, Uv(sp.pos)));
+                // 12-13 (QW, owner feedback): 只匹配实际目标，不揭示雾里未探索的地点。
+                var uv = Uv(sp.pos);
+                if (Visible(uv) && mapGoal.HasValue && mapGoal == goalAt && sp.pos == mapGoal.Value
+                    && MapKinds.TryGetValue(sp.kind, out var mark) && mark.sign) goalSign = sp;
+                spotsProjected.Add((sp, uv));
             }
             var ocean = isHouse ? null : MapImage(scr, "map sea");
             var paper = MapImage(scr, "island chart");
@@ -281,7 +288,8 @@ namespace Lingmu.UI
             float goalOffset = 0;
             bool cardRight = destination.HasValue && destination.Value.x * w < 632 && destination.Value.y * h < 450;
             taken.Add(new UnityEngine.Rect(cardRight ? w - 604 : 24, 18, 580, 410));
-            if (destination.HasValue)
+            // 12-13 (QW, owner feedback): 合并后的目标签参与地名避让，不再额外占用飞艇旁的一块区域。
+            if (destination.HasValue && goalSign == null)
             {
                 var uv = destination.Value;
                 destination = new Vector2(Mathf.Clamp(uv.x, 68 / w, 1 - 100 / w), Mathf.Clamp(uv.y, 64 / h, 1 - 100 / h));
@@ -299,20 +307,40 @@ namespace Lingmu.UI
             taken.Add(new UnityEngine.Rect(w - 154, h - 150, 154, 150));
             // 12-13 (QW, owner feedback): Reserve real sticker areas as well as the points at their doors.
             chart.ReserveLandmarks(taken, center, new Vector2(w, h), scale * zoom);
+            // 12-13 (QW, owner feedback): 按家园道路交汇点留白，缩放和拖动后仍以同一地块为准。 建议
+            var home = session.Area as HomeArea;
+            if (home)
+            {
+                var spawn = home.Layout.Spawn;
+                var junction = Vector2.Scale(Uv(HomeIslandLayout.TileToWorld(spawn.x, spawn.y)), new Vector2(w, h));
+                var clearance = new Vector2(5.5f, 4) * (scale * zoom);
+                taken.Add(new UnityEngine.Rect(junction - clearance * .5f, clearance));
+            }
             var islandCenter = spotsProjected.Count > 0
                 ? new Vector2(spotsProjected.Average(x => x.uv.x) * w, spotsProjected.Average(x => x.uv.y) * h)
                 : new Vector2(w * .52f, h * .50f);
             foreach (var (sp, uv) in spotsProjected)
                 if (MapKinds.TryGetValue(sp.kind, out var mk) && mk.sign)
                     taken.Add(new UnityEngine.Rect(uv.x * w - 16, uv.y * h - 16, 32, 32));
+            // 12-13 (QW, owner feedback): 后续地名和引线一起参与避让，引线仍能从自身地标内出发。
+            int firstSign = taken.Count;
             foreach (var (sp, uv) in spotsProjected)
             {
-                if (uv.x < .03f || uv.x > .97f || uv.y < .04f || uv.y > .95f) continue;
+                // 12-13 (QW, owner feedback): 家园入口沿用交互提示中的小屋名称，室内出口仍显示门。
+                if (!Visible(uv)) continue;
                 if (!MapKinds.TryGetValue(sp.kind, out var kind)) continue;
+                if (home && sp.kind == "door" && !string.IsNullOrEmpty(sp.label))
+                {
+                    int split = sp.label.IndexOf(" ·", StringComparison.Ordinal);
+                    kind.label = split > 0 ? sp.label.Substring(0, split) : sp.label;
+                }
                 // 12-13 (QW, owner feedback): A rebuilt crossing must not read as a broken one.
                 if (sp.kind == "north" && session.S.world?.bridge == true) kind = ("act_build", "星光之桥", true);
                 if (!legend.Any(l => l.label == kind.label)) legend.Add((kind.icon, kind.label));
-                if (kind.sign && signed.Add(kind.label)) Sign(marks, uv, kind.icon, kind.label, taken, islandCenter, w, h);
+                // 12-13 (QW, owner feedback): 任务徽记和标签共用碰撞框与引线。
+                if (kind.sign && signed.Add(kind.label))
+                    Sign(marks, uv, kind.icon, kind.label, taken, firstSign, islandCenter,
+                        home ? sp.kind : null, scale * zoom, sp == goalSign);
                 else if (!pins.Any(p => p.icon == kind.icon && Vector2.Scale(p.uv - uv, new Vector2(w, h)).sqrMagnitude < 42 * 42))
                 { pins.Add((uv, kind.icon)); Pin(marks, uv, kind.icon); }
             }
@@ -323,11 +351,13 @@ namespace Lingmu.UI
                 var you = Panel(marks, "you", Yellow, UiKit.Pointer, false).Dock(meUv.x, meUv.y, .5f, .5f, 0, 18, 46, 46);
                 // 12-13 (QW, owner feedback): North is up on both maps. 建议
                 you.localEulerAngles = new Vector3(0, 0, mover ? Mathf.Atan2(mover.Facing.z, mover.Facing.x) * Mathf.Rad2Deg : 90);
-                var here = Panel(marks, "chip here", WoodMid, Capsule, false, true).Dock(meUv.x, meUv.y, .5f, 0, 0, 48, 156, 48);
-                Single(Label(here, "你在这里", FsMin, Ivory, true)).Pad(8, 0, 8, 0);
+                // 12-13 (QW, owner feedback): 位置签使用浅蓝衬底，暖黄留给任务地点。
+                var here = Panel(marks, "chip here", SeaTint, Capsule, false, true).Dock(meUv.x, meUv.y, .5f, 0, 0, 48, 156, 48);
+                Single(Label(here, "你在这里", FsMin, Ink, true)).Pad(8, 0, 8, 0);
             }
 
-            if (destination.HasValue)
+            // 12-13 (QW, owner feedback): 无地名的目标保留独立指针。
+            if (destination.HasValue && goalSign == null)
             {
                 var uv = destination.Value;
                 // 12-12 (QT, precision round): The same offset reserves space and positions the connector. 建议
@@ -386,38 +416,63 @@ namespace Lingmu.UI
             poppedFor = openPanel;
         }
 
-        void Sign(RectTransform parent, Vector2 uv, string icon, string label, List<UnityEngine.Rect> taken, Vector2 islandCenter, float w, float h)
+        // 12-13 (QW, owner feedback): 普通地点用小纸签，任务地点在签内放感叹号，避开地标本体。 建议
+        void Sign(RectTransform parent, Vector2 uv, string icon, string label, List<UnityEngine.Rect> taken,
+            int firstSign, Vector2 islandCenter, string homeKind, float tile, bool target)
         {
-            // 11-29 M-14: radial outward + vertical leader search lets dense island labels spill cleanly into open sea margins.
-            // 12-12 (QT, precision round): Include the white die-cut and action symbol in the label collision width. 建议
-            // 12-13 (QW, owner feedback): Use the blank wooden plaque on the Village page, retaining the action seal and leader. 建议
-            var chip = Rect("sign " + label, parent);
-            var board = MapImage(chip, "ink");
-            board.texture = chart.Village; board.color = Hex("BCAC9F");
-            board.uvRect = new UnityEngine.Rect(389f / 512, 39f / 512, 118f / 512, 50f / 512);
-            board.rectTransform.Fill(-4);
-            var t = Single(Label(chip, label, FsMin, Ivory, true, TextAlignmentOptions.Left)); t.Pad(52, 0, 14, 0);
-            float width = Mathf.Max(106, t.GetPreferredValues(label).x + 72);
-            const float signH = 52f, pad = 10f;
+            float w = parent.rect.width, h = parent.rect.height;
+            var chip = Panel(parent, "sign " + label, target ? Picked : Color.white, target ? FlatRound : SignTag, false).rectTransform;
+            float right = target ? 52 : 12;
+            var t = Single(Label(chip, label, FsMin, Ink, true, TextAlignmentOptions.Left));
+            t.Pad(44, 0, right, 0);
+            float width = Mathf.Max(96, GridCeil(t.GetPreferredValues(label).x + 44 + right));
+            const float signH = 48, pad = 12;
+            if (target) KitGlyph(chip, "map goal", Kit6("map_pin_goal") ?? Kit("badge_exclaim_circle")).TopR(6, 2, 40, 44);
             var at = new Vector2(uv.x * w, uv.y * h);
             var outDir = (at - islandCenter).sqrMagnitude > 4f ? (at - islandCenter).normalized : Vector2.up;
             float outAngle = Mathf.Atan2(outDir.y, outDir.x);
 
+            // 12-13 (QW, owner feedback): 签边内缩到圆角以内，用同一段引线做避让和显示。 建议
+            Vector2 End(UnityEngine.Rect r) => new Vector2(Mathf.Clamp(at.x, r.xMin + 8, r.xMax - 8),
+                Mathf.Clamp(at.y, r.yMin + 8, r.yMax - 8));
+            UnityEngine.Rect Stem(Vector2 p) => new UnityEngine.Rect(Vector2.Min(at, p), Vector2.Max(at, p) - Vector2.Min(at, p));
             UnityEngine.Rect best = default; float score = float.MaxValue;
+            bool clear = false;
             void TryCandidate(Vector2 center, float extraCost)
             {
                 float x = Mathf.Clamp(center.x - width * .5f, 20f, w - width - 20f);
-                float y = Mathf.Clamp(center.y - signH * .5f, 20f, h - signH - 20f);
+                // 12-13 (QW, owner feedback): 码头等南岸标注远离屏幕下缘。 建议
+                float y = Mathf.Clamp(center.y - signH * .5f, 5 * GridStep, h - signH - 20f);
                 var r = new UnityEngine.Rect(x, y, width, signH);
                 var padded = new UnityEngine.Rect(x - pad, y - pad, width + pad * 2f, signH + pad * 2f);
-                // 12-12 (QT, precision round): Avoid creating a predicate for each trial position in crowded maps. 建议
+                // 12-13 (QW, owner feedback): 避开已排好的签和引线，先保住地名可读，再选短引线。 建议
+                var stem = Stem(End(r));
                 int overlaps = 0;
-                foreach (var other in taken) if (other.Overlaps(padded)) overlaps++;
+                bool crossing = false;
+                for (int i = 0; i < taken.Count; i++)
+                {
+                    if (taken[i].Overlaps(padded)) overlaps++;
+                    if (i >= firstSign && taken[i].Overlaps(stem)) crossing = true;
+                }
                 float dist = Vector2.Distance(r.center, at);
-                float cost = overlaps * 5000f + dist + extraCost;
-                if (cost < score) { best = r; score = cost; }
+                float cost = overlaps * 5000f + (crossing ? 1800 : 0) + dist + extraCost;
+                if (cost < score) { best = r; score = cost; clear = overlaps == 0 && !crossing; }
             }
 
+            // 12-13 (QW, owner feedback): 小屋和营火向西、仓库向东，码头向西南让开船与玩家，受阻再径向找空位。 建议
+            float side = width * .5f + pad;
+            Vector2 preferred = homeKind switch
+            {
+                "door" => new Vector2(-side - 2.4f * tile, .5f * tile),
+                "campfire" => new Vector2(-side - 1.35f * tile, 0),
+                "storage" => new Vector2(side + 1.2f * tile, .25f * tile),
+                // 12-13 (QW, owner feedback): 田边两处签向外错开，给仓库留出右侧草地。 建议
+                "ship" => new Vector2(side + 1.55f * tile, .4f * tile),
+                "seeds" => new Vector2(side + 1.55f * tile, -.4f * tile),
+                "dock" => new Vector2(-side - Mathf.Max(96, 2.5f * tile), -1.6f * tile),
+                _ => Vector2.zero
+            };
+            if (preferred != Vector2.zero) TryCandidate(at + preferred, -240);
             foreach (float lift in new[] { 34f, -34f, 74f, -74f })
                 TryCandidate(at + new Vector2(0f, lift), 0f);
             foreach (float radius in new[] { 68f, 118f, 170f, 224f, 280f, 340f })
@@ -432,13 +487,17 @@ namespace Lingmu.UI
                 }
             }
 
+            // 12-13 (QW, owner feedback): 拖到边缘无空位时只留原地标，不留下孤点或引线，任务签始终保留。
+            if (!clear && !target) { chip.gameObject.SetActive(false); return; }
             taken.Add(best);
             var delta = best.center - at;
             chip.Dock(uv.x, uv.y, .5f, .5f, delta.x, delta.y, width, signH);
-            // 12-12 (QT, precision round): Use the requested landmark icon, reserving the painted dock sticker for airships. 建议
-            var seal = Panel(chip, "dot", Picked, FlatCircle, false).Dock(0, .5f, .5f, .5f, 26, 0, 42, 42);
-            KitGlyph(seal, "landmark", icon == "act_airship" ? Kit6("map_pin_dock") ?? Kit(icon) : Kit(icon)).rectTransform.Fill(icon == "act_airship" ? -4 : 2);
-            var end = new Vector2(Mathf.Clamp(at.x, best.xMin, best.xMax), Mathf.Clamp(at.y, best.yMin, best.yMax));
+            // 12-13 (QW, owner feedback): 图标收进签内，去掉木牌和重复的图标底。 建议
+            KitGlyph(chip, "landmark", icon == "act_airship" ? Kit6("map_pin_dock") ?? Kit(icon) : Kit(icon))
+                .Dock(0, .5f, 0, .5f, 5, 0, 36, 36);
+            // 12-13 (QW, owner feedback): 保留已使用的引线路径，下一张签不能压住它。
+            var end = End(best);
+            taken.Add(Stem(end));
             var d = end - at;
             if (d.magnitude > 20f)
             {

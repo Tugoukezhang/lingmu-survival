@@ -22,7 +22,11 @@ namespace Lingmu.World
         const float Step = 1 / 60f;
         float acc;
         // 12-13 (QW, owner feedback): Sample visual impulses on the animated skeleton. The replay alone moves the holder. 建议
-        internal GaleArena.PetView arena;
+        // 12-13 (QW, owner feedback): Only arena models need lower-leg anchors. Restore their local translations before the next sample.
+        GaleArena.PetView arena;
+        Transform[] braces;
+        Vector3[] beforeBrace;
+        bool braced;
         internal PetLife life;
         Animator animator;
         float limit = 18;
@@ -36,6 +40,13 @@ namespace Lingmu.World
         }
         void Undo()
         {
+            // 12-13 (QW, owner feedback): Unwind even when a clip is culled or a held pose is sampled twice. 建议
+            if (braced)
+            {
+                for (int i = 0; i < braces.Length; i++)
+                    if (braces[i]) braces[i].localPosition = beforeBrace[i];
+                braced = false;
+            }
             for (int i = restore.Count - 1; i >= 0; --i)
             {
                 var entry = restore[i];
@@ -135,17 +146,75 @@ namespace Lingmu.World
 
         static int Depth(Transform t) { int d = 0; while (t.parent) { d++; t = t.parent; } return d; }
 
+        // 12-13 (QW, owner feedback): Use the first joint carrying sole weights. Some Tripo legs begin with a numbered bone. 建议
+        internal void BindArena(GaleArena.PetView pet)
+        {
+            arena = pet;
+            animator = pet.anim;
+            if (!pet.skin) return;
+            braces = new Transform[4];
+            beforeBrace = new Vector3[braces.Length];
+            int count = 0;
+            foreach (var bone in pet.skin.bones)
+            {
+                if (!bone) continue;
+                string id = bone.name;
+                if (pet.boss)
+                {
+                    if (id == "Head") skull = bone;
+                    if (id == "Ear1.L") earL = bone;
+                    if (id == "Ear1.R") earR = bone;
+                    if (id == "Tail1") brush = bone;
+                    continue;
+                }
+                if (pet.species == "fox" && id == "bone_20") earR = bone;
+                bool Ends(string suffix) => id.EndsWith(suffix, System.StringComparison.Ordinal);
+                bool support = pet.species switch
+                {
+                    "fox" => id == "bone_24" || Ends("0_Right_Limb_1") || Ends("0_Left_Limb_1") || Ends("1_Right_Limb_0"),
+                    "shadecat" => Ends("1_Right_Limb_1") || Ends("1_Left_Limb_1") || Ends("0_Right_Limb_0") || Ends("0_Left_Limb_1"),
+                    "pup" => Ends("_Limb_1"),
+                    "acorn" => id is "LowerArm.L" or "LowerArm.R" or "Shin.L" or "Shin.R",
+                    "shark" or "starbear" => Ends("_LowerLeg"),
+                    _ => false
+                };
+                if (support && count < braces.Length) braces[count++] = bone;
+            }
+        }
+
+        // 12-13 (QW, owner feedback): Undo the visual push and tilt below each knee, leaving the replay and the ring at the planted feet. 建议
+        void Brace(GaleArena.PetView p)
+        {
+            if (p.boss || braces == null || p.recoil == 0 || p.hop > 0) return;
+            var back = p.holder.rotation * Quaternion.Inverse(p.jelly.rotation);
+            var pivot = p.jelly.position + p.push;
+            var feet = p.jelly.position;
+            feet.y = p.holder.position.y;
+            for (int i = 0; i < braces.Length; i++)
+            {
+                var leg = braces[i];
+                if (!leg) continue;
+                beforeBrace[i] = leg.localPosition;
+                var planted = feet + back * (leg.position - pivot);
+                Turn(leg, back);
+                leg.position = planted;
+            }
+            braced = true;
+        }
+
         // 12-13 (QW, owner feedback): Clear additive offsets before sampling. A locked model holds its exact offsets without integrating again. 建议
         void Update()
         {
             Undo();
-            if (!animator) Animate();
+            // 12-13 (QW, owner feedback): Arena joints are always a late pass, including a temporarily missing Animator.
+            if (!animator && arena == null) Animate();
         }
 
         // 12-13 (QW, owner feedback): The Animator writes bone transforms after OnAnimatorMove, so animated rigs add their offsets in LateUpdate. Defining OnAnimatorMove would also take over root motion.
         void LateUpdate()
         {
-            if (animator) Animate();
+            // 12-13 (QW, owner feedback): Sample the final animated pose for both the winged guardian and the ordinary pets.
+            if (animator || arena != null) Animate();
         }
 
         void Animate()
@@ -158,8 +227,9 @@ namespace Lingmu.World
                 var forward = axes * Vector3.forward;
                 float dash = Mathf.SmoothStep(0, 1, (p.drive - 3) / 6);
                 float brake = p.brake, bow = p.crouch;
-                Turn(skull, Quaternion.AngleAxis(8 * p.recoil * p.knock.y - 6 * dash + 7 * bow + 5 * brake, right)
-                    * Quaternion.AngleAxis(-10 * p.recoil * p.knock.x, forward));
+                // 12-13 (QW, owner feedback): Look with the skull, never the feet. The impact is already directed by the visual root. 建议
+                float nod = 2.5f * p.idle * Mathf.Sin(p.phase) - 6 * dash + 4 * bow + 5 * brake - 5 * p.flinch;
+                Turn(skull, Quaternion.AngleAxis(p.glance * p.idle, Vector3.up) * Quaternion.AngleAxis(nod, right));
                 var stream = Quaternion.AngleAxis(-12 * dash - 6 * bow + 8 * brake, right);
                 Turn(earL, stream);
                 Turn(earR, stream);
@@ -167,6 +237,31 @@ namespace Lingmu.World
                     * Quaternion.AngleAxis(-.7f * p.bank + 9 * brake, forward));
                 Turn(foreL, Quaternion.AngleAxis(12 * dash - 9 * brake + 5 * bow, right));
                 Turn(foreR, Quaternion.AngleAxis(8 * dash - 12 * brake + 5 * bow, right));
+                // 12-13 (QW, owner feedback): Do not let a stored spring tip cancel the keyed follow-through during impact. 建议
+                if (p.hitAge < 10)
+                {
+                    foreach (var n in nodes) n.started = false;
+                    lastRoot = transform.position;
+                    acc = 0;
+                }
+                else if (nodes.Count > 0) Integrate();
+                float ears = p.idle * Mathf.Sin(p.phase - GaleArena.BreathRate * (4f / 30)) - p.flinch;
+                float tail = p.idle * Mathf.Sin(p.phase - GaleArena.BreathRate * (6f / 30));
+                // 12-13 (QW, owner feedback): The idle pose has no hit normal. Always supply a valid rotation axis.
+                var axis = p.knock == Vector3.zero ? right : Vector3.Cross(Vector3.up, p.knock);
+                float first = GaleFx.Kick(p.hitAge - 1), second = GaleFx.Kick(p.hitAge - 2);
+                var flick = Quaternion.AngleAxis(12 * first, axis) * Quaternion.AngleAxis(8 * ears, right);
+                Turn(earL, flick);
+                Turn(earR, flick);
+                Turn(brush, Quaternion.AngleAxis(-11 * second, axis) * Quaternion.AngleAxis(9 * tail, Vector3.up));
+                // 12-13 (QW, owner feedback): The two upright rigs have no separate ear or tail bones. Let the arms trail instead. 建议
+                if (!earL && !brush)
+                {
+                    Turn(foreL, Quaternion.AngleAxis(7 * ears + 10 * first, right));
+                    Turn(foreR, Quaternion.AngleAxis(-6 * tail + 8 * second, right));
+                }
+                Brace(p);
+                return;
             }
             // 12-13 (QW, owner feedback): Write the field gesture last, then restore it first on the next Update.
             if (nodes.Count > 0) Integrate();

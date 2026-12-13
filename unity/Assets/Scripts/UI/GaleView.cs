@@ -77,7 +77,8 @@ namespace Lingmu.UI
         readonly List<GV> railPath = new List<GV>();
         bool railCapped, sawFullBond;
         bool usedWind, usedBank, usedOrb, sawOrb, usedCombo, fast;
-        float Speed => fast ? 2f : 1f;
+        // 12-13 (QW, owner feedback): GaleFx reads the live replay speed for pet poses. 建议
+        internal float Speed => fast ? 2f : 1f;
         WaitForSeconds Wait(float sec) => new WaitForSeconds(sec / Speed);
 
         public bool Busy => phase is "moving" or "wild" or "done";
@@ -143,14 +144,16 @@ namespace Lingmu.UI
             // 12-13 (QW, owner feedback): 敌我读数对齐，切换、倍速留出完整触区。 建议
             meCard.LowL(6 * GridStep, 3 * GridStep, 58 * GridStep, 16 * GridStep);
             meName = Single(Label(meCard, "", FsBody, WoodDark, true, TextAlignmentOptions.Left)); meName.TopL(132, 15, 390, 48);
-            Single(Label(meCard, "活力", FsMin, Muted, true, TextAlignmentOptions.Left)).LowL(132, 20, 64, 48);
+            // 12-13 (QW, owner feedback): 活力说明跟随相邻数值的深墨色。
+            Single(Label(meCard, "活力", FsMin, WoodDark, true, TextAlignmentOptions.Left)).LowL(132, 20, 64, 48);
             // 12-13 (QW, owner feedback): 敌我读数对齐，切换、倍速留出完整触区。 建议
             vigorBar = MakeBar(meCard, "vigor", Grass); vigorBar.root.LowL(20.5f * GridStep, 3.5f * GridStep, 21 * GridStep, 2 * GridStep);
             vigorBar.value.gameObject.SetActive(false);
             // 12-13 (QW, owner feedback): 敌我读数对齐，切换、倍速留出完整触区。 建议
             vigorText = Single(Label(meCard, "", FsMin, WoodDark, true, TextAlignmentOptions.Left)); vigorText.LowL(43 * GridStep, 2 * GridStep, 14 * GridStep, 5 * GridStep);
             bond = Panel(meCard, "bond", Color.white, SlotFilled, false).rectTransform;
-            Single(Label(bond, "羁绊", FsMin, Muted, true)).LowL(6, 0, 62, 50);
+            // 12-13 (QW, owner feedback): 压暗浅槽上的羁绊文字，不动字号与战斗反馈。
+            Single(Label(bond, "羁绊", FsMin, WoodDark, true)).LowL(6, 0, 62, 50);
             for (int i = 0; i < bondPips.Length; i++)
             {
                 var socket = Panel(bond, "socket", Milk, FlatCircle, false).LowL(72 + i * 32, 11, 28, 28);

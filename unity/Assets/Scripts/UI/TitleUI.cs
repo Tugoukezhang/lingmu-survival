@@ -153,10 +153,12 @@ namespace Lingmu.UI
             }
             // 12-12 (QT, precision round): Keep badges and the optional restart key clear of the top inset. 建议
             // 12-13 (QW, owner feedback): 开场、标题与公告使用正文档和共享圆键，主操作居中。 建议
-            float y0 = (saved != null ? 17 : 3) * GridStep;
+            // 12-13 (QW, owner feedback): 按真实触区分开公告、音乐和存档入口，普通屏沿用原间距。 建议
+            float badgePitch = Mathf.Max(15 * GridStep, UiPress.TapSize(page));
+            float y0 = saved != null ? 2 * GridStep + badgePitch : 3 * GridStep;
             SideBadge("hud_mail", "公告", y0, ShowNotice);
-            // 12-13 (QW, owner feedback): 开场、标题与公告使用正文档和共享圆键，主操作居中。 建议
-            SideBadge("hud_settings", Prefs.Music > 0 ? "音乐" : "静音", y0 + 15 * GridStep, () =>
+            // 12-13 (QW, owner feedback): 音符与静音图标共用同一触区。
+            SideBadge("hud_settings", Prefs.Music > 0 ? "音乐" : "静音", y0 + badgePitch, () =>
             {
                 Prefs.Music = Prefs.Music > 0 ? 0 : .7f; Prefs.Sfx = Prefs.Music > 0 ? .8f : 0;
                 GameAudio.Refresh(); Show("title");

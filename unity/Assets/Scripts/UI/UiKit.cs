@@ -166,7 +166,8 @@ namespace Lingmu.UI
         static Image Cast(Image face, float r, float drop, float blur, float opacity)
         {
             float pad = drop + blur;
-            bool circle = face.sprite.name is "disc" or "medal";
+            // 12-13 (QW, owner feedback): 摇杆也用中空圆影，避免四角在浅石板上露出来。
+            bool circle = face.sprite.name is "disc" or "medal" or "joy disc";
             if (circle) r = 64 - pad;
             var sh = Panel(face.transform, "soft shadow", Hex("3E2F26", opacity), ShadowShape(r, drop, blur, pad), false);
             // 12-12 (QT, precision round): Scale a round halo proportionally. A stretched corner leaves visible square patches on large medals. 建议
@@ -452,6 +453,8 @@ namespace Lingmu.UI
                 // 12-12 (QT, precision round): Match the bubble's shadow to its rim and inset the grain from the corners. 建议
                 case "panel": Cast(im, SheetCorner, 8, 18, .18f); Paper(im.transform, inset: 12); break;
                 case "speech": Cast(im, 46, 6, 10, .18f); Paper(im.transform, inset: 18); break;
+                // 12-13 (QW, owner feedback): 细暗环随摇杆一起淡出，中心保留原透光度。 建议
+                case "joy disc": Cast(im, 0, 1, 5, .82f); break;
                 case "paper": case "milk card": case "toast":
                     Cast(im, Corner, 3, 8, .10f); Paper(im.transform, inset: 8); break;
                 case "empty":
@@ -635,18 +638,21 @@ namespace Lingmu.UI
             b.GetComponent<UiPress>().Bind(face, shade, label, bg, tab, selected);
         }
 
-        public static Button Button(Transform parent, string text, Color bg, Color fg, float size, Action onClick, Sprite sprite = null)
+        // 12-13 (QW, owner feedback): 选项卡和步进器复用分段键的小圆角与按压反馈。
+        public static Button Button(Transform parent, string text, Color bg, Color fg, float size, Action onClick, Sprite sprite = null, bool tab = false)
         {
             // 12-12 (QT, precision round): Standard action labels are 24 px bold. Preserve custom icon buttons and rich captions. 建议
             bool key = bg.a >= .9f && (!sprite || sprite == Capsule || sprite == HudFrost || sprite == FlatRound || sprite == FlatSmall);
-            var im = Panel(parent, "button " + text, key ? Color.white : bg, key ? KeyFace(bg) : sprite);
+            // 12-13 (QW, owner feedback): 初始外形与后续按压态一致。
+            var im = Panel(parent, "button " + text, key ? Color.white : bg, key ? KeyFace(bg, tab: tab) : sprite);
             var b = KitClick(im, onClick);
             // 12-13 (QW, owner feedback): 控件保留一行自适应空间，多行说明仅在显式换行处折行。 建议
             var ink = Same(bg, WoodMid) ? Ivory : Same(bg, Yellow) || Same(bg, Grass) ? Hex("453022") : fg == Muted ? Muted : WoodDark;
             float type = key ? Mathf.Min(size, FsHeading) : size;
             var l = Single(Label(im.transform, text, type, key ? ink : Readable(bg, fg == Color.white ? WoodDark : fg), true));
             l.name = "label"; l.Pad(key ? 10 : 6, key ? 6 : 2, key ? 10 : 6, 2);
-            if (key) Dress(b, im, l, bg);
+            // 12-13 (QW, owner feedback): 让阴影和禁用态使用同一圆角。
+            if (key) Dress(b, im, l, bg, tab);
             return b;
         }
         public static void SetLabel(this Button b, string text) => b.GetComponentInChildren<TextMeshProUGUI>(true).text = text;
@@ -897,7 +903,10 @@ namespace Lingmu.UI
             if (name is "hp" or "hunger" or "exp" or "calm" or "vigor" or "经验" or "好感" or "caught" or "fuel")
             {
                 bar.tip = KitGlyph(f.transform, "tip", Kit6("badge_star_gold"));
-                bar.tip.Dock(1, .5f, .5f, .5f, -3, 0, 2 * GridStep, 2 * GridStep);
+                // 12-13 (QW, owner feedback): 窄条内高扣去上下描边，星尖退进填充区，低值仍随填充隐藏。 建议
+                bool slim = name is "hp" or "hunger" or "calm" or "vigor";
+                float size = (slim ? 1.25f : 2) * GridStep;
+                bar.tip.Dock(1, .5f, .5f, .5f, slim ? -.75f * GridStep : -3, 0, size, size);
             }
             return bar;
         }

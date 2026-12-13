@@ -128,8 +128,8 @@ namespace Lingmu.UI
             // 12-13 (QV, review round 11): Keep navigation neutral so the active page owns the honey key.
             // 12-13 (QW, owner feedback): 收拢立绘和头部，保证草垫、属性和页签之间的留白。 建议
             var dex = IconPill(b, $"图鉴 {Growth.DexCount(s)}/{GameData.Pets.Count}", Kit("hud_dex"), Cream, true, () => Open("dex"), 30 * GridStep);
+            // 12-13 (QW, owner feedback): 左侧爪印已随飘带生成，撤掉原通栏的云饰。
             dex.TopR(14 * GridStep, GridStep, 30 * GridStep, 8 * GridStep);
-            KitImage(b, "orn_cloud", 88).TopL(15 * GridStep, 2 * GridStep, 8 * GridStep, 6 * GridStep);
 
             // 12-13 (QW, owner feedback): 收拢立绘和头部，保证草垫、属性和页签之间的留白。 建议
             const float inset = 3 * GridStep, rosterWidth = 45 * GridStep;
@@ -235,8 +235,7 @@ namespace Lingmu.UI
             var row = Cell(list, "row " + uid, Color.white, sel, () => { if (selectedPet != uid) pendingBook = null; selectedPet = uid; Fill("party"); }).rectTransform;
             row.sizeDelta = new Vector2(0, 182);
             Panel(row, "paper", Color.white, MilkCard, false).rectTransform.Fill(sel ? 6 : 2);
-            // 12-13 (QV, review round 11): Repeat the selected tab's leaf accent beside the existing thin outline.
-            if (sel) Panel(row, "spine", Grass, Capsule, false).TopL(6, 12, 14, 156);
+            // 12-13 (QW, owner feedback): 金框标记选中，皇冠标记领队，去掉重复的绿边。
             // 12-13 (QU, review round 10): Fit four-character names beside the crown and move shiny off the five-star line. 建议
             var portrait = Medal(row, "portrait", 124, Color.Lerp(ElementColor(sp.element), Milk, .68f)).TopL(22, 26, 124, 124);
             Art(portrait, PetSprite(p), Vector2.one * .5f, Vector2.one * .5f, Vector2.zero, Vector2.one * 120);
@@ -299,7 +298,8 @@ namespace Lingmu.UI
             var (fed, petted) = PetCare.CaredToday(s, pet);
             bool inP = s.party.Contains(pet.uid), home = s.player.area == "home";
             var uid = pet.uid;
-            var tip = Label(area, (petted ? "" : "摸摸：好感 +2。") + (fed ? "喂食、打工都会给一点经验" : "每天喂一次涨好感，还能加经验"), FsMin, Muted, false, TextAlignmentOptions.Left);
+            // 12-13 (QW, owner feedback): 在原字号下加深照顾说明。
+            var tip = Label(area, (petted ? "" : "摸摸：好感 +2。") + (fed ? "喂食、打工都会给一点经验" : "每天喂一次涨好感，还能加经验"), FsMin, WoodMid, false, TextAlignmentOptions.Left);
             // 12-13 (QV, review round 11): Keep gaps between the keys only. Both outer keys align with the facts and stats. 建议
             // 12-13 (QW, owner feedback): 属性共用短条，右侧偏好单独成卡，等分底部操作。 建议
             tip.LowL(0, 14 * GridStep, area.rect.width, 5 * GridStep);

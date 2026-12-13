@@ -1435,7 +1435,7 @@ public class HomeIslandPlayTests
                     {
                         yield return null;
                         if (f == 10) Shot("gale_hit");
-                        else if (f % 2 == 0) Shot($"gale_fx_{f:00}");
+                        Shot($"gale_fx_{f:00}");
                     }
                     Time.captureDeltaTime = 0;
                 }
@@ -1972,7 +1972,9 @@ public class HomeIslandPlayTests
         Click("更多"); yield return null;
         Assert.IsTrue(GameObject.Find("button 伙伴")); Click("更多");
         Click("背包"); yield return new WaitForSeconds(.3f);
-        Assert.LessOrEqual(ui.GetComponentsInChildren<RectTransform>().Count(r => r.name == "slot"), 4);
+        // 12-13 (QW, owner feedback): The 全部 page shows every free slot of the real capacity.
+        Assert.AreEqual(System.Math.Max(0, Crafting.BagSlots(s.S) - s.S.inventory.Count),
+            ui.GetComponentsInChildren<RectTransform>().Count(r => r.name == "slot"));
         Shot("bag_v2"); ui.Close(); Click("地图"); yield return null;
         Assert.IsTrue(GameObject.Find("map goal"));
         ui.Close();

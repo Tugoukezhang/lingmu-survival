@@ -116,29 +116,31 @@ namespace Lingmu.UI
                 ("gift", $"送礼（剩 {Town.GiftsLeft(s, npc)} 次）"), ("quest", "委托")
             };
             if (n.shop) acts.Add(("shop", "杂货铺")); acts.Add(("bye", "再见"));
+            // 12-13 (QW, owner feedback): 高密度屏按真实触区拉开相邻选项，上缘仍留在安全区。 建议
+            float pitch = Mathf.Clamp(UiPress.TapSize(modalSafe), 16 * GridStep, 17 * GridStep);
             for (int i = 0; i < acts.Count; i++)
             {
                 var (key, label) = acts[i]; bool on = npcTab == key;
-                // 12-12 (QT, precision round): Place each branch on cocoa, using the selected colour only for the open gift sheet. 建议
-                // 12-13 (QW, owner feedback): 对话底纸让出场景高度，名牌、好感和正文分层排列。 建议
-                var bt = Button(scr, label, on ? Yellow : WoodMid, Ivory, KeyType, () =>
+                // 12-13 (QW, owner feedback): 普通分支使用浅纸卡片，深色只表示当前分支或按下。
+                var bt = Button(scr, label, Cream, Ink, KeyType, () =>
                 {
                     if (key == "bye") { Close(); return; }
                     if (key == "shop") { Open("shop"); return; }
                     npcTab = npcTab == key ? "talk" : key; selectedGift = null; questPage = null; Fill(openPanel);
-                });
+                }, tab: true);
 
-                // 12-13 (QW, owner feedback): 对齐选项并隔开相邻触区。 建议
-                bt.LowR(6 * GridStep, (40 + (acts.Count - 1 - i) * 16) * GridStep, 37 * GridStep, Target);
+                // 12-13 (QW, owner feedback): 最后一张卡与对白的间隔固定。 建议
+                bt.LowR(6 * GridStep, 40 * GridStep + (acts.Count - 1 - i) * pitch, 37 * GridStep, Target);
                 // 12-13 (QV, review round 11): The first option reaches furthest towards the speaker.
                 if (i == 0) focus.choices = (RectTransform)bt.transform;
-                Tail((RectTransform)bt.transform, 48, on ? Yellow : WoodMid, Edge);
+                // 12-13 (QW, owner feedback): 去掉尾巴，图标左距为参考屏的 16 像素，文字按同一列起排。 建议
                 var ico = KitImage(bt.transform, key switch { "gift" => "heart", "quest" => "hud_quest", "shop" => "hud_shop", _ => "act_door" }, 54);
-                ico.Dock(0, .5f, 0, .5f, 20, 3, 54, 54);
-                // 12-13 (QW, owner feedback): 对话底纸让出场景高度，名牌、好感和正文分层排列。 建议
-                bt.GetComponentInChildren<TextMeshProUGUI>().Pad(8 * GridStep, GridStep, 2 * GridStep, 0);
-                bt.GetComponent<UiPress>().Icon(ico);
-                if (key == "bye") bt.gameObject.AddComponent<CanvasGroup>().alpha = .78f;
+                ico.Dock(0, .5f, 0, .5f, 2 * GridStep, 0, 54, 54);
+                var caption = bt.GetComponentInChildren<TextMeshProUGUI>();
+                caption.alignment = TextAlignmentOptions.Left;
+                caption.Pad(9 * GridStep, 0, 2 * GridStep, 0);
+                var press = bt.GetComponent<UiPress>();
+                press.Icon(ico); press.Choice(on);
                 // 12-13 (QW, owner feedback): 对话底纸让出场景高度，名牌、好感和正文分层排列。 建议
                 if (key == "quest" && ready) Badge(bt.transform, GridStep, GridStep);
             }

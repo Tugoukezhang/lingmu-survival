@@ -181,6 +181,8 @@ public class LingmuModelImport : AssetPostprocessor
             var a = ui.GetPlatformTextureSettings("Android");
             a.overridden = true; a.maxTextureSize = title ? 2048 : 512;
             a.format = isKit5 ? TextureImporterFormat.RGBA32 : title ? TextureImporterFormat.ASTC_6x6 : TextureImporterFormat.ASTC_4x4;
+            // 12-13 (QW, owner feedback): The home map paper is one 1024 painting shown near full screen. Keep its mipmaps for zooming. 建议
+            if (assetPath == "Assets/Resources/UI/Map/HomePaper.png") { ui.maxTextureSize = 1024; a.maxTextureSize = 1024; }
             ui.SetPlatformTextureSettings(a);
             // GPT button art (btn_pill*: watercolour capsules, 512 px wide): 9-sliced so the round ends keep their shape at any width
             if (System.IO.Path.GetFileName(assetPath).StartsWith("btn_pill"))

@@ -78,16 +78,22 @@ namespace Lingmu.UI
             Village = Resources.Load<Texture2D>("UI/Map/Village");
             paint = new Material(template) { name = "Map ink" };
             paint.SetTexture("_MainTex", coverage);
-            paint.SetTexture("_PaperTex", Resources.Load<Texture2D>("UI/Map/Paper"));
+            // 12-13 (QW, owner feedback): 家园单独用细笔触整张草地，小镇铺地和远征水岸继续用原色板。
+            bool home = area is HomeArea;
+            paint.SetTexture("_PaperTex", Resources.Load<Texture2D>(home ? "UI/Map/HomePaper" : "UI/Map/Paper"));
             // 12-13 (QW, owner feedback): Span the initial phone view with one cloud painting, leaving mirroring for overscroll. 建议
             SkyBounds = new Rect(-15, -6, w + 25, h + 11);
-            paint.SetVector("_SkyBounds", new Vector4(SkyBounds.x, SkyBounds.y, SkyBounds.width, SkyBounds.height));
+            // 12-13 (QW, owner feedback): 家园陆地落在 paperUV 的首个 15 格内，避开镜像折线。围绕遮罩左上角 (-1,-1) 等比换算，保持地形与云海对齐。 建议
+            float k = home ? 15f / w : 1;
+            Vector4 PaperBounds(Rect r) => new Vector4((r.x + 1) * k - 1, (r.y + 1) * k - 1, r.width * k, r.height * k);
+            paint.SetVector("_SkyBounds", PaperBounds(SkyBounds));
             paint.SetTexture("_Sea", Sea);
             paint.SetTexture("_Icons", Resources.Load<Texture2D>("UI/Map/Landmarks"));
             paint.SetTexture("_Village", Village);
             paint.SetTexture("_Banks", Resources.Load<Texture2D>("UI/Map/Banks"));
-            paint.SetVector("_Grid", new Vector4(w, h, area is TownArea ? 1 : 0, area is HouseArea ? 1 : 0));
-            paint.SetVector("_Bounds", new Vector4(Bounds.xMin, Bounds.yMin, Bounds.width, Bounds.height));
+            // 12-13 (QW, owner feedback): 着色器用 (p + 1) / (grid + 2) 取遮罩，连同两边补格一起缩放。 建议
+            paint.SetVector("_Grid", new Vector4((w + 2) * k - 2, (h + 2) * k - 2, area is TownArea ? 1 : 0, area is HouseArea ? 1 : 0));
+            paint.SetVector("_Bounds", PaperBounds(Bounds));
             mesh = new Mesh { name = "Chart quads" };
             draw = new CommandBuffer { name = "Paint island chart" };
             game.Changed += Invalidate;
@@ -311,7 +317,7 @@ namespace Lingmu.UI
             _ => 0
         };
 
-        // 12-13 (QW, owner feedback): Leave the painted landmarks visible when fitting the existing wooden names. 建议
+        // 12-13 (QW, owner feedback): 给新纸签预留整艘飞艇与栈桥，其余地标维持原有间距。 建议
         internal void ReserveLandmarks(List<Rect> taken, Vector2 center, Vector2 viewport, float pixels)
         {
             foreach (var (ink, r) in last)
@@ -320,7 +326,8 @@ namespace Lingmu.UI
                     or Ink.Hedge or Ink.Lamp or Ink.Islet) continue;
                 var delta = r.center - center;
                 var at = viewport * .5f + new Vector2(delta.x, -delta.y) * pixels;
-                var size = r.size * (.83f * pixels);
+                // 12-13 (QW, owner feedback): 保护船头和码头边缘，任务签也不能压住。 建议
+                var size = r.size * ((ink is Ink.Ship or Ink.Dock ? 1 : .83f) * pixels);
                 taken.Add(new Rect(at - size * .5f, size));
             }
         }

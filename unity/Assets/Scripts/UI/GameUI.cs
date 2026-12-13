@@ -704,14 +704,16 @@ namespace Lingmu.UI
                 for (int i = 0; i < n; i++)
                     Panel(box, "canopy", i % 2 == 0 ? Hex("EEAA98") : Milk, Awning, false).TopL(28 + i * w, 1, w, 68);
             }
-            if (openPanel is "party" or "dex" or "settings") KitHeading(box, title, size.x);
+            // 12-13 (QW, owner feedback): 伙伴页沿用背包的浅纸和短飘带，给图鉴入口留白。
+            if (openPanel is "dex" or "settings") KitHeading(box, title, size.x);
             else
             {
                 bool centre = openPanel is "confirm" or "leave";
                 string icon = store ? "hud_shop" : openPanel switch
                 {
                     // 12-12 (QT, precision round): Give each remaining sheet its own existing action seal. 建议
-                    "bag" => "hud_bag", "goals" => "hud_quest", "daily" => "hud_daily", "craft" => "hud_craft",
+                    // 12-13 (QW, owner feedback): 飘带用菜单里的伙伴爪印。
+                    "party" => "hud_pets", "bag" => "hud_bag", "goals" => "hud_quest", "daily" => "hud_daily", "craft" => "hud_craft",
                     "storage" => "act_chest", "ship" => "act_ship", "camp" => "act_fire", "works" => "act_build",
                     "report" => "hud_daily",
                     "confirm" or "leave" => "badge_exclaim_circle", _ => "orn_sprout"

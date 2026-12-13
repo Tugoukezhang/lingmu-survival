@@ -131,6 +131,9 @@ namespace Lingmu.UI
             selected = on; Paint();
         }
         internal void Icon(Image art) { glyph = art; Paint(); }
+        // 12-13 (QW, owner feedback): 对话卡只在按住或打开分支时反色，移出也恢复。
+        bool choice;
+        internal void Choice(bool current) { choice = true; selected = current; Paint(); }
         protected override void OnEnable()
         {
             base.OnEnable();
@@ -174,13 +177,18 @@ namespace Lingmu.UI
             r.localScale = Vector3.one * s;
             Fit();
             if (!face) return;
-            face.sprite = UiKit.KeyFace(normal, down, on, disabled, tab);
+            // 12-13 (QW, owner feedback): 默认用有细边的奶油纸，深底与浅色文字一起切换。
+            bool dark = choice && (on || down);
+            face.sprite = choice && !disabled
+                ? dark ? UiKit.KeyFace(UiKit.WoodMid, down, tab: true) : UiKit.SignTag
+                : UiKit.KeyFace(normal, down, on, disabled, tab);
             shade.enabled = !disabled;
             // 12-12 (QT, precision round): Pressing softens the halo without shifting the hollow shadow across the face. 建议
             shade.sprite = UiKit.KeyShadow(tab, down);
             // 12-13 (QW, owner feedback): 按下时回弹，选中状态不再挤占相邻触区。 建议
             var tint = shade.color; tint.a = down ? .06f : .12f; shade.color = tint;
-            label.color = disabled ? UiKit.DisabledInk : on && tab ? UiKit.WoodDark : ink;
+            // 12-13 (QW, owner feedback): 深底文字反白，保留其它页签的选中态。
+            label.color = disabled ? UiKit.DisabledInk : dark ? UiKit.Ivory : on && tab ? UiKit.WoodDark : ink;
             if (glyph) glyph.color = new Color(1, 1, 1, disabled ? .55f : 1);
         }
         public void OnPointerDown(PointerEventData e)

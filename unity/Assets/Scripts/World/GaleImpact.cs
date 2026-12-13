@@ -32,7 +32,8 @@ namespace Lingmu.World
             float required = 2 * focal * Mathf.Min(HeadSpan(a, first.z), HeadSpan(b, second.z));
             Vector2 gap = first - second;
             if (gap.sqrMagnitude >= required * required) return;
-            bool moveA = !a.locked && !a.boss, moveB = !b.locked && !b.boss;
+            // 12-13 (QW, owner feedback): Keep the receiver planted. Only a relay shares the lateral correction when the hitter can move.
+            bool moveA = !a.locked && !a.boss, moveB = !b.locked && !b.boss && (!moveA || a.foe == b.foe);
             float pixels = Mathf.Sqrt(required * required - gap.y * gap.y) - Mathf.Abs(gap.x);
             var side = cam.transform.right * (Mathf.Sign(gap.x) * pixels / focal * (moveA && moveB ? .5f : 1));
             // 12-13 (QU, review round 10): The heart and a second contact can read the pose before PlacePets rebuilds it from setback.
@@ -151,12 +152,35 @@ namespace Lingmu.World
             }
         }
 
-        // 12-12 (QT, precision round): Compute from the unmodified spring scale, never multiply a second time on coroutine redraw. 建议
+        // 12-13 (QW, owner feedback): Read the view's live replay speed directly (no reflection, IL2CPP-safe).
+        internal System.Func<float> BindPoseSpeed() => battle ? () => battle.Speed : null;
+
+        // 12-13 (QW, owner feedback): Peak on contact, keep one more pose, then cross neutral once in a seven-frame return. 建议
+        internal static float Kick(float age)
+        {
+            if (age < 0 || age >= 8) return 0;
+            return age < 6 ? Mathf.SmoothStep(1, -.16f, (age - 1) / 5) : Mathf.SmoothStep(-.16f, 0, (age - 6) / 2);
+        }
+
+        // 12-13 (QW, owner feedback): Rebuild the struck pose from the baseline, including on a second redraw during the pair hold. 建议
         internal void ContactPose(Pet p)
         {
             // 12-13 (QV, review round 11): Repeated PlacePets calls in a capture frame must not consume another frame. 建议
             if (p.flashFrame >= 0 && Time.frameCount - p.flashFrame >= 2) Flash(p, 0);
             if (p.struckBy == null || !p.jelly) return;
+            // 12-13 (QW, owner feedback): Tilt around the axis perpendicular to the actual contact normal, without introducing any yaw. 建议
+            if (p.struckBy.foe != p.foe)
+            {
+                p.recoil = Kick(p.hitAge);
+                p.push = p.knock * (p.DisplayHeight * (p.boss ? .014f : .032f) * p.recoil);
+                var tilt = Quaternion.AngleAxis((p.boss ? 8 : 11) * p.recoil, Vector3.Cross(Vector3.up, p.knock));
+                p.jelly.rotation = tilt * p.holder.rotation * p.unpressed;
+                float height = 1 - .35f * p.press * p.recoil;
+                p.jelly.localScale = Vector3.Scale(p.springScale, new Vector3(1, height, 1));
+                p.model.localPosition = p.fitted + p.jelly.InverseTransformVector(p.push);
+                if (p.hitAge >= 8) p.struckBy = null;
+                return;
+            }
             // 12-13 (QV, review round 11): Release the compression with the pair, then keep the existing rebound curve.
             // 12-13 (QW, owner feedback): Match both hold lengths. A settled tap keeps the unheld pulse. 建议
             float release = Mathf.Max(p.hitAt + ContactTime, p.holdUntil);
@@ -164,21 +188,8 @@ namespace Lingmu.World
             float squash = u < .5f ? Mathf.SmoothStep(1, -.40f, u * 2) : Mathf.SmoothStep(-.40f, 0, u * 2 - 1);
             float y = 1 - p.press * squash, width = 1 / Mathf.Sqrt(y);
             p.jelly.localScale = Vector3.Scale(p.springScale, new Vector3(width, y, width));
-            // 12-13 (QW, owner feedback): Recoil away from the hitter in the receiver's local frame. Leave the held skeleton still. 建议
-            if (!p.boss && !p.locked)
-            {
-                if (p.struckBy.holder && Time.unscaledTime <= release)
-                {
-                    var d = p.holder.InverseTransformDirection(p.holder.position - p.struckBy.holder.position);
-                    p.knock = new Vector2(d.x, d.z).normalized;
-                }
-                p.recoil = squash * Mathf.Clamp01(p.press * 6);
-                var angles = p.unpressed.eulerAngles;
-                float pitch = Mathf.DeltaAngle(0, angles.x) + 7 * p.knock.y * p.recoil;
-                float roll = Mathf.DeltaAngle(0, angles.z) - 7 * p.knock.x * p.recoil;
-                p.jelly.localRotation = Quaternion.Euler(Mathf.Clamp(pitch, -18, 18), angles.y, Mathf.Clamp(roll, -18, 18));
-            }
-            if (u >= 1) { p.recoil = 0; p.struckBy = null; }
+            // 12-13 (QW, owner feedback): Passing the turn to a teammate keeps its own squash, never a second body recoil. 建议
+            if (u >= 1) p.struckBy = null;
         }
 
         // 12-12 (QT, precision round): Thicken and open the imprint before its broken ends dry. Only the two core frames stay opaque. 建议
