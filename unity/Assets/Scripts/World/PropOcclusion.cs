@@ -76,8 +76,8 @@ namespace Lingmu.World
             public Section section;
             public List<Material> solid;
             public Material[] cut;
-            public ShadowCastingMode shadows, trunkShadows;
-            public bool tree, hidden;
+            public ShadowCastingMode shadows;
+            public bool tree, crown, glass, hidden;
             public Hold hold;
 
             public void ShowCut(bool on)
@@ -96,15 +96,13 @@ namespace Lingmu.World
                     if (on) renderer.sharedMaterials = cut;
                     else renderer.SetSharedMaterials(solid);
                 }
-                else if (shadows == ShadowCastingMode.Off) renderer.forceRenderingOff = on;
+                // 12-13 (QV, review round 11): A crown that stepped aside left its full ground shadow, a dark blob with nothing
+                // above it (worst at night). Vegetation now leaves with its shadow; roofs keep theirs over the cut house.
+                else if (shadows == ShadowCastingMode.Off || crown) renderer.forceRenderingOff = on;
                 else renderer.shadowCastingMode = on ? ShadowCastingMode.ShadowsOnly : shadows;
                 // 12-13 (QU merge review): A bare trunk shows the branch stubs that sit inside the crown and reads as a dead tree.
-                // The whole tree steps aside together and keeps its ground shadow. 建议
-                if (trunk)
-                {
-                    if (trunkShadows == ShadowCastingMode.Off) trunk.forceRenderingOff = on;
-                    else trunk.shadowCastingMode = on ? ShadowCastingMode.ShadowsOnly : trunkShadows;
-                }
+                // The whole tree steps aside together. 建议
+                if (trunk) trunk.forceRenderingOff = on;
             }
         }
 
@@ -150,22 +148,27 @@ namespace Lingmu.World
             var root = GameObject.Find("Props");
             if (!root || root.scene != scene) return;
             var groups = new Dictionary<Transform, Section>();
+            var pending = new List<(Part part, Transform structure)>();
             var shader = Resources.Load<Shader>("LingmuPropFade");
             foreach (var r in root.GetComponentsInChildren<MeshRenderer>(true))
             {
                 var m = r.sharedMaterial;
-                if (!m || m.renderQueue > (int)RenderQueue.GeometryLast || r.transform == root.transform ||
+                if (!m || r.transform == root.transform ||
                     r.forceRenderingOff || r.shadowCastingMode == ShadowCastingMode.ShadowsOnly ||
                     r.name == "contact shadow" || r.GetComponentInParent<Animator>() || r.GetComponentInParent<FxEmitter>() ||
                     r.GetComponentInParent<Game.WorldTag>()) continue;
                 var owner = r.transform;
                 while (owner.parent != root.transform) owner = owner.parent;
                 if (owner.name is "airship" or "C05_airship" or "C13_dock" or "dock") continue;
+                // 12-13 (QV, review round 11): The lab's glowing crystals are transparent and stayed behind as floating shards
+                // over the cut walls. Transparent pieces of a building now leave with it; free-standing ones are still ignored.
+                bool glass = m.renderQueue > (int)RenderQueue.GeometryLast;
+                if (glass && Structure(owner, r.transform) == null) continue;
                 // 12-13 (QU merge review): The crown part owns its trunk. A second part on the same renderer would restore it alone.
                 if (r.name != "crown" && r.transform.Find("crown")) continue;
                 string paint = m.shader.name;
-                bool crown = r.name == "crown" && (paint is "Lingmu/Leaves" or "Lingmu/SightlineLeaves");
-                bool foliage = crown || paint == "Lingmu/Foliage";
+                bool crown = !glass && r.name == "crown" && (paint is "Lingmu/Leaves" or "Lingmu/SightlineLeaves");
+                bool foliage = crown || !glass && paint == "Lingmu/Foliage";
                 var structure = foliage ? null : Structure(owner, r.transform);
                 var b = r.bounds;
                 if (!structure && !foliage)
@@ -180,13 +183,14 @@ namespace Lingmu.World
                 }
 
                 // 12-13 (QU, review round 10): Open the crown with its supporting wood. 12-13 (merge review): the trunk now goes with it. 建议
-                var part = new Part { renderer = r, shadows = r.shadowCastingMode };
+                var part = new Part { renderer = r, shadows = r.shadowCastingMode, crown = foliage, glass = glass };
                 if (crown)
                 {
                     part.tree = m.GetFloat("_Bush") < .5f;
                     part.trunk = r.transform.parent.GetComponent<MeshRenderer>();
-                    if (part.trunk) part.trunkShadows = part.trunk.shadowCastingMode;
                 }
+                // 12-13 (QV, review round 11): Glow shards must not widen the building's sight box or move its sill.
+                if (glass) { pending.Add((part, structure)); continue; }
                 if (structure)
                 {
                     if (!groups.TryGetValue(structure, out var group))
@@ -200,11 +204,19 @@ namespace Lingmu.World
                 }
                 parts.Add(part);
             }
+            // 12-13 (QV, review round 11): A transparent piece wholly below the sill stays; one reaching above it leaves whole.
+            foreach (var (part, structure) in pending)
+            {
+                if (!groups.TryGetValue(structure, out var group) || part.renderer.bounds.max.y <= group.CutY) continue;
+                part.section = group;
+                sections.Add(part.renderer, part);
+                parts.Add(part);
+            }
             // 12-13 (QU, review round 10): Only pieces crossing the cut need a replacement. Pure roof parts use ShadowsOnly. 建议
             if (!shader) return;
             foreach (var part in parts)
             {
-                if (part.section == null || part.renderer.bounds.min.y >= part.section.CutY) continue;
+                if (part.section == null || part.glass || part.renderer.bounds.min.y >= part.section.CutY) continue;
                 part.solid = new List<Material>();
                 part.renderer.GetSharedMaterials(part.solid);
                 part.cut = new Material[part.solid.Count];
@@ -230,6 +242,9 @@ namespace Lingmu.World
                 if (source.HasProperty("_Color")) copy.SetColor("_BaseColor", source.GetColor("_Color"));
             }
             copy.SetFloat("_LingmuCutY", height);
+            // 12-13 (QV, review round 11): Single-sided walls left an empty shell once the roof went. The cut copy draws its
+            // inner faces as a dim interior (LingmuPropFade back-face branch), like a dollhouse section. 建议
+            copy.SetFloat("_Cull", 0);
         }
 
         // 12-13 (QU, review round 10): The head and chest rays sweep the same clearance through collider-free render bounds. 建议
@@ -326,6 +341,11 @@ namespace Lingmu.World
                 float reach = back.magnitude;
                 back.Normalize();
                 bool field = ByField(feet), lift = false;
+                // 12-13 (QV, review round 11): The tree or rock the hero is about to work stays in view; an axe swung at an
+                // empty spot read as a bug. 建议
+                var session = Game.GameSession.I;
+                var spot = session && session.Area != null ? session.CurrentSpot() : null;
+                var work = spot != null ? session.Area.ViewOf(spot) : null;
                 foreach (var part in parts)
                 {
                     var r = part.renderer;
@@ -347,6 +367,7 @@ namespace Lingmu.World
                             var frame = b; frame.Expand(2 * Radius);
                             if (frame.Contains(chest)) hit = false;
                         }
+                        if (hit && work && r.transform.IsChildOf(work.transform)) hit = false;
                     }
                     part.hold.Sample(hit, now, instant);
                 }

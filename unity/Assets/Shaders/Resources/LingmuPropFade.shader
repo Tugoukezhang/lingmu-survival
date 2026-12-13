@@ -68,10 +68,11 @@ Shader "Lingmu/Prop Fade"
                 InputData input;
                 InitializeInputData(i, s.normalTS, input);
                 InitializeBakedGIData(i, input);
+                // 12-13 (QV, review round 11): Every cut wall shows a dim warm interior on its inner face, not the ground behind it.
+                if (!IS_FRONT_VFACE(front, true, false))
+                    return half4(MixFog(s.albedo * half3(.30,.23,.17) + half3(.035,.022,.012), input.fogCoord), 1);
                 if (_Role == 3.0h)
                 {
-                    if (!IS_FRONT_VFACE(front, true, false))
-                        return half4(MixFog(s.albedo * half3(.30,.23,.17) + half3(.035,.022,.012), input.fogCoord), 1);
                     float y = (input.positionWS.y - _Foot.y) * _InvSize.y;
                     if (_LingmuLamplight > 0 && y > .18 && y < .56)
                     {
