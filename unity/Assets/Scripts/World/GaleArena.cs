@@ -61,6 +61,10 @@ namespace Lingmu.World
             // 12-12 (QT, precision round): Store the desired rate separately from a per-contact animator hold. Preserve the live feet on release. 建议
             internal float playback = 1, holdUntil, gait, drive, crouch, windUp, coat, radius, clearance;
             internal bool locked, charging;
+            // 12-13 (QW, owner feedback): Separate braking, inertia and facing from the recorded trajectory.
+            internal float bank, brake, recoil;
+            internal Vector2 knock;
+            internal Quaternion unpressed = Quaternion.identity;
             internal Vector3 planted;
             // 12-12 (QT, precision round): Keep a level support sample plus the eight principal lean directions. 建议
             internal Quaternion facing = Quaternion.identity;
@@ -682,6 +686,8 @@ namespace Lingmu.World
             v.model = model; v.jelly = jelly;
             v.skin = model.GetComponentInChildren<SkinnedMeshRenderer>();
             v.anim = model.GetComponentInChildren<Animator>();
+            // 12-13 (QW, owner feedback): Use the placed rig for travel accents. Leave the guardian and fallback boss alone.
+            if (!boss && model.TryGetComponent<SpringBones>(out var soft)) soft.arena = v;
             // 12-12 (QT, precision round): Measure the fitted rest mesh once before animation, LOD overlays or the first recoil.
             v.modelScale = model.localScale;
             if (v.skin && v.skin.sharedMesh && !boss) MeasurePet(v);
@@ -807,16 +813,28 @@ namespace Lingmu.World
             // 12-12 (QT, precision round): Replay and input can request a turn twice in one frame. Apply it only once before seating the paws. 建议
             if (v.holder.localRotation != v.facing)
                 v.holder.localRotation = Quaternion.Slerp(v.holder.localRotation, v.facing, 1 - Mathf.Exp(-14 * dt));
-            v.drive = Mathf.MoveTowards(v.drive, v.gait, dt * 96);
+            // 12-13 (QW, owner feedback): Bank towards the turn, then plant the forepaws on abrupt stops or slow deceleration. 建议
+            float yaw = Mathf.DeltaAngle(v.holder.localEulerAngles.y, v.facing.eulerAngles.y);
+            float bank = Mathf.Clamp(-yaw * .38f, -14, 14) * Mathf.InverseLerp(.4f, 4, v.gait);
+            v.bank = Mathf.Lerp(v.bank, bank, 1 - Mathf.Exp(-15 * dt));
+            float prior = v.drive;
+            v.drive = Mathf.MoveTowards(prior, v.gait, dt * 96);
+            v.brake = Mathf.MoveTowards(v.brake, 0, dt / .24f);
+            if (prior > v.drive && v.drive < 1.4f && prior >= 1.4f)
+                v.brake = Mathf.Clamp01(.55f + (prior - v.drive) * .18f);
             if (v.speedParam && v.reaction <= 0)
             {
-                var (param, rate) = PetClips.Stride(v.species, Mathf.Min(v.drive, 6f), v.DisplayHeight);
-                float value = Mathf.MoveTowards(v.anim.GetFloat(PetClips.SpeedId), param, dt * 18);
+                // 12-13 (QW, owner feedback): Match the field's contact speed without changing the replay velocity. 建议
+                var (param, rate) = PetClips.GroundStride(v.species, Mathf.Min(v.drive, 6f), v.DisplayHeight);
+                float value = Mathf.MoveTowards(v.anim.GetFloat(PetClips.SpeedId), param, dt * 12);
                 v.anim.SetFloat(PetClips.SpeedId, value);
-                v.playback = v.anim.speed = rate;
+                // 12-13 (QW, owner feedback): An emote keeps its own tempo while the travel tree prepares for the return. 建议
+                var state = v.anim.IsInTransition(0) ? v.anim.GetNextAnimatorStateInfo(0) : v.anim.GetCurrentAnimatorStateInfo(0);
+                v.playback = v.anim.speed = state.shortNameHash == PetClips.MoveId ? rate : 1;
             }
             v.stretch = Mathf.MoveTowards(v.stretch, Mathf.Clamp01(v.drive / 12f) * .16f, dt * 1.9f);
-            v.lean = Mathf.MoveTowards(v.lean, Mathf.Clamp01(v.drive / 8f) * 7f, dt * 90);
+            // 12-13 (QW, owner feedback): Lean into the velocity, easing out of the dash as the supporting paw arrives. 建议
+            v.lean = Mathf.MoveTowards(v.lean, Mathf.SmoothStep(0, 15, v.drive / 9), dt * 135);
         }
 
         // ---- QB-3 / QB-4: the soft body ----
@@ -864,10 +882,13 @@ namespace Lingmu.World
             // a squeeze along one axis bulges the other two by half as much, so the body keeps its volume
             var scale = new Vector3(1 - j.x + .5f * (j.y + j.z) - st * .45f, 1 - j.y + .5f * (j.x + j.z) - st * .3f, 1 - j.z + .5f * (j.x + j.y) + st);
             // 12-12 (QT, precision round): Wind up during real input or the wild charge, and unfold into the moving stride. 建议
-            v.windUp = Mathf.MoveTowards(v.windUp, v.charging ? 1 : 0, dt / (v.charging ? .15f : .09f));
+            // 12-13 (QW, owner feedback): Six phone frames of anticipation while dragging. Never delay the release event. 建议
+            v.windUp = Mathf.MoveTowards(v.windUp, v.charging ? 1 : 0, dt / (v.charging ? .20f : .10f));
             v.crouch = Mathf.SmoothStep(0, 1, v.windUp);
             scale = Vector3.Scale(scale, new Vector3(1 + .16f * v.crouch, 1 - .19f * v.crouch, 1 - .10f * v.crouch));
             // 12-12 (QT, precision round): The short contact pulse always works from the current unpulsed scale. 建议
+            // 12-13 (QW, owner feedback): Let the brace share the same unpulsed baseline as a contact. 建议
+            scale = Vector3.Scale(scale, new Vector3(1 + .04f * v.brake, 1 - .08f * v.brake, 1 + .04f * v.brake));
             v.springScale = v.jelly.localScale = Vector3.Max(scale, Vector3.one * .55f);
 
             if (v.hop > 0 || v.hopVel > 0)
@@ -877,7 +898,8 @@ namespace Lingmu.World
                 if (v.hop <= 0) { if (v.hopVel < -.6f) v.squishVel.y += -v.hopVel * .55f; v.hop = 0; v.hopVel = 0; }   // lands with a squish
             }
             // 12-12 (QT, precision round): Align the lean with the same eased compression as the paws. 建议
-            float yaw = 0, roll = 0, pitch = v.lean - 11f * v.crouch;
+            // 12-13 (QW, owner feedback): Show the change of weight before projecting the silhouette or testing toe clearance. 建议
+            float yaw = 0, roll = v.bank, pitch = v.lean - 13 * v.crouch - 8 * v.brake;
             v.twirlCool -= dt;
             if (v.twirl > 0)
             {
@@ -892,7 +914,8 @@ namespace Lingmu.World
                 roll += Mathf.Sin(a) * 10 * fade; pitch += Mathf.Cos(a) * 5 * fade;   // 建议: a woozy circle, degrees
             }
             // 12-12 (QR, review round 9): Finish the pose before projecting the bounds.
-            v.jelly.localRotation = Quaternion.Euler(pitch, yaw, roll);
+            // 12-13 (QW, owner feedback): Cap compound leans and retain an absolute reference for repeated coroutine samples. 建议
+            v.unpressed = v.jelly.localRotation = Quaternion.Euler(Mathf.Clamp(pitch, -18, 18), yaw, Mathf.Clamp(roll, -16, 16));
         }
 
         // 12-12 (QR, review round 9): Replay may move holders again after Update. Always start from the current feet, never the last pose.
@@ -1165,7 +1188,8 @@ namespace Lingmu.World
             v.pose++; v.reaction = 0; v.playback = 1;
             v.charging = act == "attack" && !v.boss;
             if (v.boss) PetClips.Guardian(v.anim, act switch { "hit" => "hurt", "attack" => "fog_cast", _ => act }, fade: .12f, held: v.locked);
-            else if (v.anim) PetClips.Play(v.anim, act, .12f, v.locked);
+            // 12-13 (QW, owner feedback): Get the recoil on screen before the brief relaxation transition. 建议
+            else if (v.anim) PetClips.Play(v.anim, act, act == "hit" ? .08f : .12f, v.locked);
         }
 
         // 12-12 (QT, precision round): Let the happy take start on the actual full-calm hit, even if the final circle comes much later.

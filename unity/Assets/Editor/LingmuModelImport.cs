@@ -397,7 +397,9 @@ public class LingmuModelImport : AssetPostprocessor
                 if (take != null && (c.firstFrame != take.firstFrame || c.lastFrame != take.lastFrame)) { c.firstFrame = take.firstFrame; c.lastFrame = take.lastFrame; changed = true; }
                 var shortName = c.takeName.Split('|').Last().Replace(".001", "").Replace("_Armature", "");
                 foreach (var (key, name) in PromptClips) if (shortName.Contains(key)) shortName = name;
-                bool loop = Looping.Any(k => shortName.ToLowerInvariant().Contains(k));
+                // 12-13 (QW, owner feedback): "eat" also matches defeat takes. A defeat is a one-shot fall.
+                string lower = shortName.ToLowerInvariant();
+                bool loop = !lower.Contains("defeat") && Looping.Any(k => lower.Contains(k));
                 if (c.name != shortName || c.loopTime != loop) { c.name = shortName; c.loopTime = loop; changed = true; }
                 // humanoid clips: the body's turn and its up-and-down go into the pose, as authored. Left as root motion they
                 // were thrown away (root motion is off): crouching to hoe kept the hips up and lifted both feet off the

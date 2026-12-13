@@ -7,6 +7,8 @@ using UnityEngine;
 
 namespace Lingmu.World
 {
+    // 12-13 (QW, owner feedback): Unwind PetLife's saved pose before restoring the spring's underlying bones. 建议
+    [DefaultExecutionOrder(61)]
     public class SpringBones : MonoBehaviour
     {
         public float stiffness = 0.16f;     // pull back towards the animated pose each step (0..1)
@@ -19,6 +21,33 @@ namespace Lingmu.World
         Vector3 lastRoot; float scale = 1;
         const float Step = 1 / 60f;
         float acc;
+        // 12-13 (QW, owner feedback): Sample visual impulses on the animated skeleton. The replay alone moves the holder. 建议
+        internal GaleArena.PetView arena;
+        internal PetLife life;
+        Animator animator;
+        float limit = 18;
+        Transform skull, brush, earL, earR, foreL, foreR;
+        readonly List<(Transform bone, Quaternion local)> restore = new List<(Transform, Quaternion)>(16);
+        void Turn(Transform bone, Quaternion delta)
+        {
+            if (!bone) return;
+            restore.Add((bone, bone.localRotation));
+            bone.rotation = delta * bone.rotation;
+        }
+        void Undo()
+        {
+            for (int i = restore.Count - 1; i >= 0; --i)
+            {
+                var entry = restore[i];
+                if (entry.bone) entry.bone.localRotation = entry.local;
+            }
+            restore.Clear();
+        }
+        void OnDisable()
+        {
+            Undo();
+            foreach (var n in nodes) n.started = false;
+        }
 
         public static SpringBones Add(GameObject model)
         {
@@ -42,11 +71,29 @@ namespace Lingmu.World
             // 12-12 (QR, review round 9): ModelLibrary sets the same key before Add in every scene, including GaleArena.
             string key = gameObject.name;
             string species = key.StartsWith("pet_", System.StringComparison.Ordinal) ? key.Substring("pet_".Length) : key;
-            var (_, left, right, tail) = PetLife.Joints(species);
+            // 12-13 (QW, owner feedback): Damp the long heavy plumes and allow the pup a lighter, shorter rebound. 建议
+            animator = GetComponent<Animator>();
+            (stiffness, damping, inertia, limit) = species switch
+            {
+                "fox" => (.19f, .30f, .34f, 17f),
+                "pup" => (.22f, .27f, .39f, 19f),
+                "acorn" => (.26f, .36f, .22f, 12f),
+                "shadecat" => (.17f, .35f, .26f, 14f),
+                _ => (stiffness, damping, inertia, limit)
+            };
+            var (head, left, right, tail) = PetLife.Joints(species);
+            var (frontL, frontR) = PetClips.Forelegs(species);
             foreach (var t in all)
             {
                 // 12-12 (QR, review round 9): Keep weighted tips and ornaments beyond the shared roots. Skip empty leaves. 建议
                 string id = t.name;
+                // 12-13 (QW, owner feedback): Cache the actual weighted contact joints, including the fox's unusual right leg.
+                if (id.EndsWith(head, System.StringComparison.Ordinal)) skull = t;
+                if (id == left) earL = t;
+                if (id == right) earR = t;
+                if (id == tail) brush = t;
+                if (frontL != null && id.EndsWith(frontL, System.StringComparison.Ordinal)) foreL = t;
+                if (frontR != null && id.EndsWith(frontR, System.StringComparison.Ordinal)) foreR = t;
                 bool secondary = id == left || id == right || id == tail || (species switch
                 {
                     // 12-12 (QR, review round 9): Fox 24–26 carry a forepaw, pup 15 the nose and cat 6–7 the neck and skull. 建议
@@ -88,13 +135,57 @@ namespace Lingmu.World
 
         static int Depth(Transform t) { int d = 0; while (t.parent) { d++; t = t.parent; } return d; }
 
+        // 12-13 (QW, owner feedback): Clear additive offsets before sampling. A locked model holds its exact offsets without integrating again. 建议
+        void Update()
+        {
+            Undo();
+            if (!animator) Animate();
+        }
+
+        // 12-13 (QW, owner feedback): The Animator writes bone transforms after OnAnimatorMove, so animated rigs add their offsets in LateUpdate. Defining OnAnimatorMove would also take over root motion.
         void LateUpdate()
         {
-            if (nodes.Count == 0) return;
+            if (animator) Animate();
+        }
+
+        void Animate()
+        {
+            var p = arena;
+            if (p != null)
+            {
+                var axes = p.holder.rotation;
+                var right = axes * Vector3.right;
+                var forward = axes * Vector3.forward;
+                float dash = Mathf.SmoothStep(0, 1, (p.drive - 3) / 6);
+                float brake = p.brake, bow = p.crouch;
+                Turn(skull, Quaternion.AngleAxis(8 * p.recoil * p.knock.y - 6 * dash + 7 * bow + 5 * brake, right)
+                    * Quaternion.AngleAxis(-10 * p.recoil * p.knock.x, forward));
+                var stream = Quaternion.AngleAxis(-12 * dash - 6 * bow + 8 * brake, right);
+                Turn(earL, stream);
+                Turn(earR, stream);
+                Turn(brush, Quaternion.AngleAxis(-11 * dash + 12 * brake, right)
+                    * Quaternion.AngleAxis(-.7f * p.bank + 9 * brake, forward));
+                Turn(foreL, Quaternion.AngleAxis(12 * dash - 9 * brake + 5 * bow, right));
+                Turn(foreR, Quaternion.AngleAxis(8 * dash - 12 * brake + 5 * bow, right));
+            }
+            // 12-13 (QW, owner feedback): Write the field gesture last, then restore it first on the next Update.
+            if (nodes.Count > 0) Integrate();
+            if (life && life.isActiveAndEnabled) life.ApplyPose();
+        }
+
+        void Integrate()
+        {
             // the body's own movement this frame, partly kept by the tips (they lag)
             var move = transform.position - lastRoot; lastRoot = transform.position;
-            if (move.sqrMagnitude > 4) move = Vector3.zero;          // teleported
-            acc = Mathf.Min(acc + Time.deltaTime, Step * 4);
+            // 12-13 (QW, owner feedback): Freeze on the actual hold and re-seed world tips on teleports. 建议
+            bool held = arena != null && arena.locked;
+            if (move.sqrMagnitude > 4)
+            {
+                move = Vector3.zero;
+                foreach (var node in nodes) node.started = false;
+            }
+            // 12-13 (QW, owner feedback): Never accumulate a second spring step during hit-stop. 建议
+            acc = held ? 0 : Mathf.Min(acc + Time.deltaTime, Step * 4);
             int steps = 0;
             while (acc >= Step) { acc -= Step; steps++; }
             foreach (var n in nodes)
@@ -119,8 +210,9 @@ namespace Lingmu.World
                     var delta = Quaternion.FromToRotation(from, to);
                     delta.ToAngleAxis(out float ang, out var ax);
                     if (ang > 180f) ang -= 360f;
-                    if (Mathf.Abs(ang) > 24f) delta = Quaternion.AngleAxis(Mathf.Sign(ang) * 24f, ax);
-                    b.rotation = delta * b.rotation;
+                    // 12-13 (QW, owner feedback): Limit over-swing per rig and restore the keyed pose on culling or disable.
+                    if (Mathf.Abs(ang) > limit) delta = Quaternion.AngleAxis(Mathf.Sign(ang) * limit, ax);
+                    Turn(b, delta);
                 }
             }
         }

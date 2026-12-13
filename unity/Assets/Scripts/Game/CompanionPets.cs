@@ -179,7 +179,8 @@ namespace Lingmu.Game
             else { MoveClip(); Mark(null, Color.white, 0); }
         }
         // 12-12 (QR, review round 9): Allow a quicker return to planted feet when travel interrupts a seated or sniffing pose. 建议
-        void MoveClip(float fade = .20f)
+        // 12-13 (QW, owner feedback): Resume a travelling pose before the next stride. 建议
+        void MoveClip(float fade = .12f)
         {
             if (anim && anim.runtimeAnimatorController && anim.HasState(0, Animator.StringToHash("Move")))
                 anim.CrossFadeInFixedTime("Move", fade, 0);
@@ -248,7 +249,8 @@ namespace Lingmu.Game
                     // 12-12 (QR, review round 9): Keep the landing interruptible for the length of the authored cheer or happy clip. 建议
                     if (happy)
                     {
-                        clip = PetClips.Play(anim, "happy", .15f);
+                        // 12-13 (QW, owner feedback): Stay on the ground for stroking. Let the greeting keep the hop. 建议
+                        if (gesture != "love") clip = PetClips.Play(anim, "happy", .12f);
                         if (clip) gestureTime = Mathf.Max(gestureTime, rig is "shark" or "starbear" ? 1.4f : 1.2f);
                     }
                     else if (gesture is "sniff" or "work" or "sit") clip = PetClips.Play(anim, "eat", .18f);
@@ -260,7 +262,9 @@ namespace Lingmu.Game
                 if (happy)
                 {
                     joy = bell;
-                    if (!clip)
+                    // 12-13 (QW, owner feedback): Lean into the petting hand and settle back onto the same footprints. 建议
+                    if (gesture == "love") { lean = -5 * bell; tilt = 4 * bell; stretch = .018f * bell; }
+                    else if (!clip)
                     {
                         float flight = Mathf.Clamp01((u - .08f) / .42f);
                         lift = height * .12f * 4 * flight * (1 - flight);

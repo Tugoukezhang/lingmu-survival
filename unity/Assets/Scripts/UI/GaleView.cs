@@ -114,17 +114,21 @@ namespace Lingmu.UI
                 return card;
             }
             foeCard = Combatant("foe card", Red, RoseTint, out foeBadge);
-            foeCard.TopL(54, 30, 566, 150);
+            // 12-13 (QW, owner feedback): 敌我读数对齐，切换、倍速留出完整触区。 建议
+            foeCard.TopL(6 * GridStep, 3 * GridStep, 59 * GridStep, 16 * GridStep);
             foeName = Single(Label(foeCard, "", FsBody, WoodDark, true, TextAlignmentOptions.Left));
             foeSwitchBtn = Button(foeCard, "1/2", CreamDark, WoodDark, KeyType, CycleTarget);
-            foeSwitchBtn.TopR(16, 12, 116, 60);
+            // 12-13 (QW, owner feedback): 敌我读数对齐，切换、倍速留出完整触区。 建议
+            foeSwitchBtn.TopR(2 * GridStep, GridStep, 13 * GridStep, 7 * GridStep);
             foeSwitchText = Single(foeSwitchBtn.GetComponentInChildren<TextMeshProUGUI>());
             foeSwitchBtn.gameObject.SetActive(false);
             KitImage(foeCard, "heart", 36).LowL(126, 26, 36, 36);
-            calmBar = MakeBar(foeCard, "calm", Red); calmBar.root.LowL(172, 29, 226, 30);
+            // 12-13 (QW, owner feedback): 敌我读数对齐，切换、倍速留出完整触区。 建议
+            calmBar = MakeBar(foeCard, "calm", Red); calmBar.root.LowL(18 * GridStep, 3.5f * GridStep, 23 * GridStep, 2 * GridStep);
             calmBar.value.gameObject.SetActive(false);
             calmText = Single(Label(foeCard, "", FsMin, WoodDark, true, TextAlignmentOptions.Left));
-            calmText.LowL(416, 20, 146, 48);
+            // 12-13 (QW, owner feedback): 敌我读数对齐，切换、倍速留出完整触区。 建议
+            calmText.LowL(43 * GridStep, 2 * GridStep, 15 * GridStep, 5 * GridStep);
             // 12-13 (QU, review round 10): Recessed sockets stay visible as the lavender fills break. Keep the heart destination intact. 建议
             shieldRow = Rect("fog shields", foeCard).LowL(132, 68, 412, 48);
             for (int i = 0; i < shields.Length; i++)
@@ -136,12 +140,15 @@ namespace Lingmu.UI
             shieldText = Single(Label(shieldRow, "", FsMin, WoodDark, true, TextAlignmentOptions.Left));
             shieldText.LowL(284, 0, 128, 48);
             meCard = Combatant("me card", Yellow, Picked, out meBadge);
-            meCard.LowL(54, 30, 560, 150);
+            // 12-13 (QW, owner feedback): 敌我读数对齐，切换、倍速留出完整触区。 建议
+            meCard.LowL(6 * GridStep, 3 * GridStep, 58 * GridStep, 16 * GridStep);
             meName = Single(Label(meCard, "", FsBody, WoodDark, true, TextAlignmentOptions.Left)); meName.TopL(132, 15, 390, 48);
             Single(Label(meCard, "活力", FsMin, Muted, true, TextAlignmentOptions.Left)).LowL(132, 20, 64, 48);
-            vigorBar = MakeBar(meCard, "vigor", Grass); vigorBar.root.LowL(196, 29, 206, 30);
+            // 12-13 (QW, owner feedback): 敌我读数对齐，切换、倍速留出完整触区。 建议
+            vigorBar = MakeBar(meCard, "vigor", Grass); vigorBar.root.LowL(20.5f * GridStep, 3.5f * GridStep, 21 * GridStep, 2 * GridStep);
             vigorBar.value.gameObject.SetActive(false);
-            vigorText = Single(Label(meCard, "", FsMin, WoodDark, true, TextAlignmentOptions.Left)); vigorText.LowL(420, 20, 132, 48);
+            // 12-13 (QW, owner feedback): 敌我读数对齐，切换、倍速留出完整触区。 建议
+            vigorText = Single(Label(meCard, "", FsMin, WoodDark, true, TextAlignmentOptions.Left)); vigorText.LowL(43 * GridStep, 2 * GridStep, 14 * GridStep, 5 * GridStep);
             bond = Panel(meCard, "bond", Color.white, SlotFilled, false).rectTransform;
             Single(Label(bond, "羁绊", FsMin, Muted, true)).LowL(6, 0, 62, 50);
             for (int i = 0; i < bondPips.Length; i++)
@@ -151,7 +158,8 @@ namespace Lingmu.UI
                 bondPips[i].rectTransform.Fill(3);
             }
             // 12-12 (QT, precision round): A stationary compass surrounds the original screen-space wind arrow. 建议
-            windCard = Panel(root, "wind", Color.white, MilkCard, false).TopR(54, 42, 292, 104);
+            // 12-13 (QW, owner feedback): 敌我读数对齐，切换、倍速留出完整触区。 建议
+            windCard = Panel(root, "wind", Color.white, MilkCard, false).TopR(6 * GridStep, 5 * GridStep, 30 * GridStep, Target);
             var dial = Medal(windCard, "compass", 128, SeaTint).TopL(-10, -12, 128, 128);
             Panel(dial, "ticks", Hex("5F95AB"), CompassTicks, false).rectTransform.Fill(4);
             var arrow = Rect("arrow", dial).Middle(0, 0, 78, 78);
@@ -160,20 +168,24 @@ namespace Lingmu.UI
             Panel(arrow, "head", Hex("457F99"), Direction, false).Middle(24, 0, 40, 38).localRotation = Quaternion.Euler(0, 0, -90);
             Panel(arrow, "hub", Milk, FlatCircle, false).Middle(0, 0, 8, 8);
             windText = Single(Label(windCard, "", FsSub, WoodDark, true)); windText.Pad(124, 4, 12, 0);
-            speedBtn = Button(root, "2倍速", WoodMid, Ivory, KeyType, ToggleSpeed); speedBtn.TopR(54, 176, 182, 68);
+            // 12-13 (QW, owner feedback): 敌我读数对齐，切换、倍速留出完整触区。 建议
+            speedBtn = Button(root, "2倍速", WoodMid, Ivory, KeyType, ToggleSpeed); speedBtn.TopR(6 * GridStep, 19 * GridStep, 19 * GridStep, 8 * GridStep);
             speedText = speedBtn.GetComponentInChildren<TextMeshProUGUI>();
             var hintBox = Panel(root, "hint", FloatInk, Capsule, false).rectTransform;
             hint = Label(hintBox, "", FsSub, Ivory, true); hint.Pad(38, 4, 38, 4);
 
             // 12-12 (QT, precision round): Pull and release remain field gestures. This gold action zone passes all touches straight through. 建议
-            launch = Panel(root, "launch gesture", Color.white, BtnYellow, false, true).rectTransform;
+            // 12-13 (QW, owner feedback): 藤网、喂食、离开分级，食物栏避开风轨和安抚。 建议
+            launch = Panel(root, "launch gesture", Color.white, BtnCream, false, true).rectTransform;
             KitImage(launch, "icon_wind_gale", 86).Dock(0, .5f, 0, .5f, 22, 3, 86, 86);
-            launchText = Single(Label(launch, "后拉瞄准", 34, WoodDark, true)); launchText.Pad(112, 8, 26, 0);
+            // 12-13 (QW, owner feedback): 藤网、喂食、离开分级，食物栏避开风轨和安抚。 建议
+            launchText = Single(Label(launch, "后拉瞄准", FsBody, WoodDark, true)); launchText.Pad(112, 8, 26, 0);
             powerMeter = MakeBar(launch, "power", Sky);
             powerMeter.root.Pad(118, 22, 36, 84);
             powerMeter.root.gameObject.SetActive(false);
-            fleeBtn = Button(root, "溜走", CreamDark, Muted, KeyType, Flee); fleeBtn.LowR(54, 48, 136, 92);
-            letGoBtn = Button(root, "让它回去", CreamDark, WoodDark, KeyType, LetGo); letGoBtn.LowR(214, 40, 232, Target);
+            // 12-13 (QW, owner feedback): 藤网、喂食、离开分级，食物栏避开风轨和安抚。 建议
+            fleeBtn = Button(root, "溜走", Cream, Muted, FsSub, Flee); fleeBtn.LowR(6 * GridStep, 5 * GridStep, 14 * GridStep, Target);
+            letGoBtn = Button(root, "让它回去", CreamDark, WoodDark, KeyType, LetGo); letGoBtn.LowR(22 * GridStep, 5 * GridStep, 24 * GridStep, Target);
             letGoBtn.gameObject.SetActive(false);
             TextMeshProUGUI ItemLabel(Button button, string icon)
             {
@@ -184,21 +196,26 @@ namespace Lingmu.UI
                 caption.Pad(76, 6, 12, 2);
                 return caption;
             }
-            snackBtn = Button(root, "喂零食", CreamDark, WoodDark, KeyType, ToggleSnacks); snackBtn.LowR(212, 38, 254, 116);
+            // 12-13 (QW, owner feedback): 藤网、喂食、离开分级，食物栏避开风轨和安抚。 建议
+            snackBtn = Button(root, "喂零食", Grass, WoodDark, KeyType, ToggleSnacks); snackBtn.LowR(22 * GridStep, 4 * GridStep, 27 * GridStep, 13 * GridStep);
             snackText = ItemLabel(snackBtn, "item_berry");
-            netBtn = Button(root, "藤网", CreamDark, WoodDark, KeyType, UseVineNet); netBtn.LowR(486, 38, 240, 116);
+            // 12-13 (QW, owner feedback): 藤网、喂食、离开分级，食物栏避开风轨和安抚。 建议
+            netBtn = Button(root, "藤网", Yellow, WoodDark, FsHeading, UseVineNet); netBtn.LowR(51 * GridStep, 3 * GridStep, 27 * GridStep, 15 * GridStep);
             netText = ItemLabel(netBtn, "item_net_vine");
             railBtn = Button(root, "风轨", CreamDark, WoodDark, KeyType, ToggleRail);
             railText = railBtn.GetComponentInChildren<TextMeshProUGUI>();
-            quickBtn = Button(root, "一键安抚", CreamDark, WoodDark, KeyType, DoQuickCalm); quickBtn.LowR(54, 182, 212, Target);
+            // 12-13 (QW, owner feedback): 藤网、喂食、离开分级，食物栏避开风轨和安抚。 建议
+            quickBtn = Button(root, "一键安抚", CreamDark, WoodDark, KeyType, DoQuickCalm); quickBtn.LowR(6 * GridStep, 20 * GridStep, 22 * GridStep, Target);
             snackPanel = Panel(root, "snack panel", Color.white, SubCardSprite, false, true).rectTransform;
-            snackPanel.LowR(54, 178, 836, 128);
+            // 12-13 (QW, owner feedback): 藤网、喂食、离开分级，食物栏避开风轨和安抚。 建议
+            snackPanel.LowR(6 * GridStep, 20 * GridStep, 90 * GridStep, 14 * GridStep);
             snackPanel.gameObject.SetActive(false);
             for (int i = 0; i < foods.Length; i++)
             {
                 int slot = i;
                 foods[i] = Button(snackPanel, "零食", Cream, WoodDark, FsMin, () => UseSnack(foodIds[slot]));
-                foods[i].LowL(16 + i * 204, 12, 192, Target);
+                // 12-13 (QW, owner feedback): 藤网、喂食、离开分级，食物栏避开风轨和安抚。 建议
+                foods[i].LowL((2 + i * 22) * GridStep, 1.5f * GridStep, 20 * GridStep, Target);
             }
             feedbackLayer = Rect("calm feedback", root).Fill();
             var outline = Resources.Load<Material>("Materials/FloatTextBold");
@@ -208,7 +225,8 @@ namespace Lingmu.UI
                 heart.name = "calm heart"; heart.raycastTarget = false; heart.Middle(0, 0, 42, 42);
                 heart.gameObject.SetActive(false);
                 flights[i] = new Flight { icon = heart };
-                var text = Single(Label(feedbackLayer, "", 38, Color.white, true));
+                // 12-13 (QW, owner feedback): 战斗标签和飘字套用字阶，保留原效果调用和时机。 建议
+                var text = Single(Label(feedbackLayer, "", FsTitle, Color.white, true));
                 if (outline) text.fontSharedMaterial = outline;
                 text.Middle(0, 0, 540, 74); text.gameObject.SetActive(false);
                 pops[i] = new Pop { label = text };
@@ -257,7 +275,9 @@ namespace Lingmu.UI
             if (g == null) return;
             var foe = CurrentFoe(); var m = foe.mon; var pet = g.Pet;
             // 12-12 (QT, precision round): Match the reference minimum on the level and temperament. 建议
-            foeName.text = $"{m.name}  <size=27>Lv.{m.level} · {(g.Boss ? "灯塔破雾" : foe.temper == "bold" ? "好斗" : "胆小")}</size>";
+            // 12-13 (QW, owner feedback): 战斗标签和飘字套用字阶，保留原效果调用和时机。 建议
+            string temper = g.Boss ? "灯塔破雾" : foe.temper == "bold" ? "好斗" : "胆小";
+            foeName.text = $"{m.name}  {SmallRun($"Lv.{m.level} · {temper}")}";
             foeBadge.sprite = Kit(ElementBadge(m.element)); foeBadge.enabled = foeBadge.sprite;
             foeSwitchBtn.gameObject.SetActive(g.foes.Count(f => !f.fled) > 1);
             // 12-04: "1/2 切换" wrapped onto two lines inside the 84 px chip; the arrow says "switch" on one line
@@ -273,7 +293,8 @@ namespace Lingmu.UI
             }
             // 12-12 (QT, precision round): Switch the actual matte fill without multiplying two pigments.
             calmBar.Tint(calm == Gale.CalmMax ? Yellow : Red);
-            meName.text = $"{pet.name}  <size=27>Lv.{pet.level}</size>";
+            // 12-13 (QW, owner feedback): 战斗标签和飘字套用字阶，保留原效果调用和时机。 建议
+            meName.text = $"{pet.name}  {SmallRun($"Lv.{pet.level}")}";
             // 12-12 (QQ, Antigravity round 8 #8): 换目标或换伙伴时，按当前字号重新留白。
             LayoutCards();
             meBadge.sprite = Kit(ElementBadge(pet.element)); meBadge.enabled = meBadge.sprite;
@@ -303,7 +324,8 @@ namespace Lingmu.UI
                 string foodId = known ? GameData.Species(m.species).food : null;
                 string food = string.IsNullOrEmpty(foodId) ? null : GameData.Item(foodId)?.name;
                 // 12-12 (QT, precision round): Keep favourite food legible under the unchanged action caption. 建议
-                snackText.text = food == null ? "喂零食" : $"喂零食\n<size=92%>最爱·{food}</size>";
+                // 12-13 (QW, owner feedback): 战斗标签和飘字套用字阶，保留原效果调用和时机。 建议
+                snackText.text = food == null ? "喂零食" : $"喂零食\n{SmallRun("最爱·" + food)}";
             }
 
             int vines = Inventory.CountOf(g.b.inventory, "item_net_vine");
@@ -314,7 +336,8 @@ namespace Lingmu.UI
             {
                 railText.text = drawingRail ? "取消" : "风轨";
                 // 12-12 (QT, precision round): Extra utilities share a second row, above the item controls. 建议
-                railBtn.LowR(292, 182, 158, Target);
+                // 12-13 (QW, owner feedback): 藤网、喂食、离开分级，食物栏避开风轨和安抚。 建议
+                railBtn.LowR(30 * GridStep, 20 * GridStep, 17 * GridStep, Target);
             }
             netBtn.gameObject.SetActive(aimPhase && !g.Boss && vines > 0);
             if (netBtn.gameObject.activeSelf)
@@ -323,7 +346,8 @@ namespace Lingmu.UI
                 int percent = Gale.VineNetPercent(g, foe);
                 string odds = percent > 0 ? "能收服" : foe == null ? "" : $"安心 {Mathf.Min(foe.calm, Gale.CalmFriendly)}/{Gale.CalmFriendly}";
                 // 12-12 (QT, precision round): Respect the body minimum for the existing calm requirement. 建议
-                netText.text = $"藤网×{vines}\n<size=92%>{odds}</size>";
+                // 12-13 (QW, owner feedback): 战斗标签和飘字套用字阶，保留原效果调用和时机。 建议
+                netText.text = $"藤网×{vines}\n{SmallRun(odds)}";
                 // 12-12 (QT, precision round): Indicate readiness in the ink only. The net remains secondary.
                 netText.color = percent > 0 ? GrassDark : WoodDark;
             }
@@ -337,16 +361,20 @@ namespace Lingmu.UI
         void LayoutCards()
         {
             bool switching = foeSwitchBtn.gameObject.activeSelf;
-            float room = Mathf.Max(566, 132 + Mathf.Ceil(foeName.preferredWidth) + (switching ? 152 : 24));
+            // 12-13 (QW, owner feedback): 按安全区剩余宽度放瞄准提示，避开底部两组按钮。 建议
+            float room = Mathf.Max(59 * GridStep, GridCeil(foeName.preferredWidth + (switching ? 31 : 17) * GridStep));
             foeCard.SetSizeWithCurrentAnchors(RectTransform.Axis.Horizontal, room);
             // 12-13 (QU, review round 10): Reserve the middle row only for the guardian, including when the HUD is reused. 建议
-            foeCard.SetSizeWithCurrentAnchors(RectTransform.Axis.Vertical, g.Boss ? BossCardHeight : 150);
-            foeName.TopL(132, 15, room - (switching ? 284 : 156), 48);
+            // 12-13 (QW, owner feedback): 按安全区剩余宽度放瞄准提示，避开底部两组按钮。 建议
+            foeCard.SetSizeWithCurrentAnchors(RectTransform.Axis.Vertical, g.Boss ? BossCardHeight : 16 * GridStep);
+            foeName.TopL(14 * GridStep, 1.5f * GridStep, room - (switching ? 31 : 17) * GridStep, 5 * GridStep);
             bool beside = meName.preferredWidth < 212;
-            meCard.SetSizeWithCurrentAnchors(RectTransform.Axis.Vertical, beside ? 150 : 202);
+            // 12-13 (QW, owner feedback): 按安全区剩余宽度放瞄准提示，避开底部两组按钮。 建议
+            meCard.SetSizeWithCurrentAnchors(RectTransform.Axis.Vertical, beside ? 16 * GridStep : 21 * GridStep);
             if (beside) bond.TopR(18, 14, 176, 50);
             else bond.LowL(132, 70, 176, 50);
-            launch.Dock(.5f, 0, .5f, 0, -56, 30, 334, 130);
+            // 12-13 (QW, owner feedback): 按安全区剩余宽度放瞄准提示，避开底部两组按钮。 建议
+            FitLaunch();
             FitHint();
         }
 
@@ -354,10 +382,20 @@ namespace Lingmu.UI
         internal void Refit()
         {
             FitSafe(hud);
+            // 12-13 (QW, owner feedback): 按安全区剩余宽度放瞄准提示，避开底部两组按钮。 建议
+            FitLaunch();
             FitHint();
         }
 
         // 12-12 (QT, precision round): A long ambush instruction can use two or three lines without reducing type. 建议
+        // 12-13 (QW, owner feedback): 按安全区剩余宽度放瞄准提示，避开底部两组按钮。 建议
+        void FitLaunch()
+        {
+            const float left = 66 * GridStep, right = 80 * GridStep;
+            float centre = (hud.rect.width + left - right) * .5f;
+            launch.Dock(0, 0, .5f, 0, centre, 4 * GridStep, Mathf.Min(34 * GridStep, hud.rect.width - left - right), 14 * GridStep);
+        }
+
         void FitHint()
         {
             var box = (RectTransform)hint.transform.parent;
@@ -714,7 +752,10 @@ namespace Lingmu.UI
             if (foe.Calm) return;
             if (foe.snacked) { Say($"已经喂过{foe.mon.name}零食了"); return; }
             bool show = !snackPanel.gameObject.activeSelf;
+            // 12-13 (QW, owner feedback): 藤网、喂食、离开分级，食物栏避开风轨和安抚。 建议
             snackPanel.gameObject.SetActive(show);
+            if (show) snackPanel.anchoredPosition = new Vector2(-6 * GridStep,
+                (quickBtn.gameObject.activeSelf || railBtn.gameObject.activeSelf ? 33 : 20) * GridStep);
             if (!show) return;
             // 12-12 (QR, review round 9): Rebind the same four choices instead of destroying and recreating the menu. 建议
             var choices = g.b.inventory.Where(st => st.count > 0 && PetCare.IsPetFood(st.id))
@@ -1308,7 +1349,9 @@ namespace Lingmu.UI
                 if (other != p && other.label.gameObject.activeSelf && (other.start - p.start).sqrMagnitude < 145 * 145)
                     p.start.x += p.side * 135;
             p.top = p.start.y; p.born = arena.fx.Clock + delay; p.friend = friend;
-            p.label.text = words; p.label.color = color; p.label.fontSize = size * 10;
+            // 12-13 (QW, owner feedback): 战斗标签和飘字套用字阶，保留原效果调用和时机。 建议
+            p.label.text = words; p.label.color = color;
+            p.label.fontSizeMax = (size >= 4 ? FsTitle : FsHeading) * TextScale;
             p.label.gameObject.SetActive(true);
             FloatPop(p);
         }
@@ -1321,7 +1364,8 @@ namespace Lingmu.UI
             if (p.friend && age >= .61f)
             {
                 // 12-12 (QR, review round 9): Give the title its own bounce after the number, also on quick calm and feeding. 建议
-                p.label.text = FriendTitle; p.label.color = Yellow; p.label.fontSize = 43;
+                // 12-13 (QW, owner feedback): 战斗标签和飘字套用字阶，保留原效果调用和时机。 建议
+                p.label.text = FriendTitle; p.label.color = Yellow; p.label.fontSizeMax = FsTitle * TextScale;
                 p.born = arena.fx.Clock; p.friend = false; p.cheering = true; age = 0;
             }
             if (age >= 1.25f) { p.label.gameObject.SetActive(false); p.pet = null; return; }

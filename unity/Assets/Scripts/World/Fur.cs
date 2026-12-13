@@ -15,11 +15,12 @@ namespace Lingmu.World
         static Look? For(string key) => key switch
         {
             "pet_shark" => new Look(),
-            "pet_fox" => new Look { shells = 8, phoneShells = 4, length = .016f, density = 88, comb = .22f, inner = .035f },
-            "pet_pup" => new Look { shells = 8, phoneShells = 4, length = .017f, density = 88, comb = .26f, inner = .040f },
-            "pet_acorn" => new Look { shells = 8, phoneShells = 4, length = .014f, density = 94, comb = .15f, inner = .025f },
-            "pet_starbear" => new Look { shells = 8, phoneShells = 4, length = .016f, density = 88, comb = .20f, inner = .040f },
-            "pet_shadecat" => new Look { shells = 8, phoneShells = 4, length = .016f, density = 88, comb = .24f, inner = .030f },
+            // 12-13 (QW, owner feedback): Give the tapered edge room at battle scale without adding layers or hiding face paint. 建议
+            "pet_fox" => new Look { shells = 8, phoneShells = 4, length = .021f, density = 88, comb = .22f, inner = .035f },
+            "pet_pup" => new Look { shells = 8, phoneShells = 4, length = .022f, density = 88, comb = .26f, inner = .040f },
+            "pet_acorn" => new Look { shells = 8, phoneShells = 4, length = .017f, density = 94, comb = .15f, inner = .025f },
+            "pet_starbear" => new Look { shells = 8, phoneShells = 4, length = .021f, density = 88, comb = .20f, inner = .040f },
+            "pet_shadecat" => new Look { shells = 8, phoneShells = 4, length = .021f, density = 88, comb = .24f, inner = .030f },
             "boss_guardian" => new Look { shells = 12, phoneShells = 6, length = .011f, density = 112, comb = .25f, inner = .040f },
             // 12-12 (QR, review round 9): Preserve the original fallback for pets without a species profile. 建议
             _ when key.StartsWith("pet_") => new Look { shells = 8, phoneShells = 4, length = .026f, density = 80, comb = .35f, inner = .08f },
@@ -32,7 +33,8 @@ namespace Lingmu.World
 
         // 12-12 (QR, review round 9): Match the actual atlas, including P-series UVs. Toon caches by texture and key, before Blink takes its copies. 建议
         // 12-12 (QT, precision round): Toon now owns the rim and the closed-eye reference on the shared body.
-        static Texture Plush(Material body)
+        // 12-13 (QW, owner feedback): Mask setup must not overwrite the pet profile if an LOD shares its material.
+        static Texture Plush(Material body, bool pet)
         {
             if (!body.HasProperty("_Plush")) return null;
             if (body.GetFloat("_Plush") > 0) return body.GetTexture("_FurMask");
@@ -41,6 +43,8 @@ namespace Lingmu.World
             if (!mask) return null;
             body.SetTexture("_FurMask", mask);
             body.SetFloat("_Plush", 1f);
+            // 12-13 (QW, owner feedback): Keep the original mask defaults only on the guardian.
+            if (pet) return mask;
             // 12-12 (QT, precision round): Leave the per-role light settings intact when installing pile.
             // 12-12 (QS, review round 10): Broaden the light transition across small tufts and let the welded shape carry it. 建议
             body.SetFloat("_Volume", .90f);
@@ -49,6 +53,20 @@ namespace Lingmu.World
             body.SetColor("_ShadowTint", new Color(.81f, .82f, .97f));
             body.SetColor("_DeepTint", new Color(.69f, .66f, .87f));
             return mask;
+        }
+
+        // 12-13 (QW, owner feedback): Both pet LODs get a rounder light mass and lilac shade. The guardian also has a packed mask, so gate by role. 建议
+        static void PetCoat(Material body)
+        {
+            if (!body.HasProperty("_PetCoat") || body.GetFloat("_PetCoat") > 0) return;
+            body.SetFloat("_PetCoat", 1f);
+            body.SetFloat("_Volume", .90f);
+            body.SetFloat("_Soft", .36f);
+            body.SetFloat("_Brush", .04f);
+            body.SetColor("_ShadowTint", new Color(.86f, .825f, .94f));
+            body.SetColor("_DeepTint", new Color(.75f, .695f, .85f));
+            body.SetFloat("_OutlineWidth", 0f);
+            body.SetShaderPassEnabled("SRPDefaultUnlit", false);
         }
 
         public static void Apply(GameObject root, string key)
@@ -61,16 +79,22 @@ namespace Lingmu.World
             if (n > 0 && !template) template = Resources.Load<Material>("Materials/FurShell");
             // 12-12 (QQ, GPT round 8 #1): Avoid refreshing wild property blocks when no shell slots are actually rebuilt.
             bool rebuilt = false;
+            // 12-13 (QW, owner feedback): The guardian has its own lighting, even when the mask is present.
+            bool pet = key.StartsWith("pet_", System.StringComparison.Ordinal);
             foreach (var r in root.GetComponentsInChildren<SkinnedMeshRenderer>(true))
             {
-                // the far LOD carries its own baked atlas and is seen too small for fur
-                if (r.name == "far" || !r.sharedMesh || r.sharedMesh.subMeshCount != 1) continue;
+                // 12-13 (QW, owner feedback): The far mesh keeps its own atlas, with no shell, eye or bind-space dependency. 建议
+                if (!r.sharedMesh || r.sharedMesh.subMeshCount != 1) continue;
                 var mats = r.sharedMaterials;
                 if (mats.Length != 1 || !mats[0] || !mats[0].HasProperty(BaseMap)) continue;
                 var body = mats[0];
+                // 12-13 (QW, owner feedback): Both LODs and the smooth sailor need the profile before any shell early-out.
+                if (pet) PetCoat(body);
+                if (r.name == "far") continue;
                 // 12-12 (QR, review round 9): Share one packed atlas between the body and all its layers. 建议
                 // 12-12 (QT, precision round): UV3 uses mesh depth as its unit. Correct it once and size the coat from the rest mesh, independent of the animation bounds. 建议
-                var mask = Plush(body);
+                // 12-13 (QW, owner feedback): Give each masked role its own palette.
+                var mask = Plush(body, pet);
                 if (n == 0 || !template) continue;
                 var size = r.sharedMesh.bounds.size;
                 var coat = l;
@@ -111,7 +135,8 @@ namespace Lingmu.World
                 if (body.HasProperty(p)) m.SetVector(p, body.GetVector(p));
             foreach (var p in new[] { "_ShadowTint", "_DeepTint", "_BaseColor", "_RimColor", "_EmissiveRim", "_Subsurface" })
                 if (body.HasProperty(p)) m.SetColor(p, body.GetColor(p));
-            foreach (var p in new[] { "_Step", "_Soft", "_Ambient", "_TopLift", "_Rim", "_LitRim", "_SkyRim", "_AlwaysRim" })
+            // 12-13 (QW, owner feedback): Match the owner's light ramp on every cached layer.
+            foreach (var p in new[] { "_PetCoat", "_Step", "_Soft", "_Ambient", "_TopLift", "_Rim", "_LitRim", "_SkyRim", "_AlwaysRim" })
                 if (body.HasProperty(p)) m.SetFloat(p, body.GetFloat(p));
             // after the opaque world and the sky, before particles; innermost first so the shells stack outward
             m.renderQueue = 2510 + i;

@@ -158,11 +158,27 @@ namespace Lingmu.World
             if (p.flashFrame >= 0 && Time.frameCount - p.flashFrame >= 2) Flash(p, 0);
             if (p.struckBy == null || !p.jelly) return;
             // 12-13 (QV, review round 11): Release the compression with the pair, then keep the existing rebound curve.
-            float u = Mathf.Clamp01((Time.unscaledTime - p.hitAt - ContactTime) / .10f);
+            // 12-13 (QW, owner feedback): Match both hold lengths. A settled tap keeps the unheld pulse. 建议
+            float release = Mathf.Max(p.hitAt + ContactTime, p.holdUntil);
+            float u = Mathf.Clamp01((Time.unscaledTime - release) / .10f);
             float squash = u < .5f ? Mathf.SmoothStep(1, -.40f, u * 2) : Mathf.SmoothStep(-.40f, 0, u * 2 - 1);
             float y = 1 - p.press * squash, width = 1 / Mathf.Sqrt(y);
             p.jelly.localScale = Vector3.Scale(p.springScale, new Vector3(width, y, width));
-            if (u >= 1) p.struckBy = null;
+            // 12-13 (QW, owner feedback): Recoil away from the hitter in the receiver's local frame. Leave the held skeleton still. 建议
+            if (!p.boss && !p.locked)
+            {
+                if (p.struckBy.holder && Time.unscaledTime <= release)
+                {
+                    var d = p.holder.InverseTransformDirection(p.holder.position - p.struckBy.holder.position);
+                    p.knock = new Vector2(d.x, d.z).normalized;
+                }
+                p.recoil = squash * Mathf.Clamp01(p.press * 6);
+                var angles = p.unpressed.eulerAngles;
+                float pitch = Mathf.DeltaAngle(0, angles.x) + 7 * p.knock.y * p.recoil;
+                float roll = Mathf.DeltaAngle(0, angles.z) - 7 * p.knock.x * p.recoil;
+                p.jelly.localRotation = Quaternion.Euler(Mathf.Clamp(pitch, -18, 18), angles.y, Mathf.Clamp(roll, -18, 18));
+            }
+            if (u >= 1) { p.recoil = 0; p.struckBy = null; }
         }
 
         // 12-12 (QT, precision round): Thicken and open the imprint before its broken ends dry. Only the two core frames stay opaque. 建议

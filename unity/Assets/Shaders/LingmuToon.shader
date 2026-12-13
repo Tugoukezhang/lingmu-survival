@@ -37,6 +37,8 @@ Shader "Lingmu/Toon"
         _OutlineFogKeep ("Unfogged outline retained", Range(0, 1)) = 0
         // 12-12 (QR, review round 9): Only tagged pet atlases have pile, iris, ear thickness and a local value correction. 建议
         _Plush ("Pet paint", Range(0, 1)) = 0
+        // 12-13 (QW, owner feedback): Keep the guardian and people on their original lighting even when they use masks. 建议
+        [HideInInspector] _PetCoat ("Pet light", Float) = 0
         // 12-12 (QS, review round 10): Pack hardware opposite the ear and lid signal to keep the same texture budget.
         _FurMask ("Pet mask (pile, iris, metal / ear or lid, value)", 2D) = "black" {}
         _PetClosed ("Closed eye reference", 2D) = "black" {}
@@ -68,6 +70,8 @@ Shader "Lingmu/Toon"
                 half _OutlineFogKeep;
                 // 12-12 (QR, review round 9): Keep a common material layout across all passes.
                 half _Plush;
+                // 12-13 (QW, owner feedback): Material switch shared by every pass.
+                half _PetCoat;
                 // 12-12 (QT, precision round): Retain precision across differently scaled character meshes.
                 float4 _HeadSphere, _EyeLine;
                 // 12-12 (QT, precision round): Keep finish controls on the shared material.
@@ -110,10 +114,20 @@ Shader "Lingmu/Toon"
                 faceXY = 0;
                 if (_HeadSphere.w <= 0.0) return 0.0h;
                 float3 q = (bind - _HeadSphere.xyz) / _HeadSphere.w;
+                // 12-13 (QW, owner feedback): At the sphere centre a radial direction is undefined. Keep the valid welded normal. 建议
+                if (_PetCoat > 0.0h && dot(q, q) < 1e-6) return 0.0h;
                 faceXY = float2(-q.x * _EyeLine.z, -q.z);
                 half face = smoothstep(0.22, 0.54, q.y * _EyeLine.z) * (1.0 - smoothstep(1.0, 1.65, dot(q, q)));
                 face *= smoothstep(-0.44, -0.10, q.z) * (1.0 - smoothstep(0.47, 0.83, q.z));
-                volume = lerp(volume, TransformObjectToWorldNormal(q), face * 0.88h);
+                // 12-13 (QW, owner feedback): Soften adjacent tufts over the cranium without turning recessed folds or distant tips outward. 建议
+                float3 radial = TransformObjectToWorldNormal(q);
+                half blend = face * 0.88h;
+                UNITY_BRANCH if (_PetCoat > 0.0h)
+                {
+                    half crown = 1.0h - smoothstep(1.0, 2.15, dot(q, q));
+                    blend = max(blend, 0.32h * crown * smoothstep(-0.60h, 0.15h, dot(volume, radial)));
+                }
+                volume = lerp(volume, radial, blend);
                 return face;
             }
 
@@ -128,6 +142,16 @@ Shader "Lingmu/Toon"
             half3 ToonTone(half ndl, half side, half shadow, half face, half pile)
             {
                 half shade = smoothstep(_Step - _Soft, _Step + _Soft, ndl);
+                // 12-13 (QW, owner feedback): A round wrap and a broad peach shoulder avoid a bright crease at the terminator. 建议
+                UNITY_BRANCH if (_PetCoat > 0.0h)
+                {
+                    half diffuse = lerp(shade, saturate((side + 0.58h) / 1.58h), 0.60h * pile);
+                    half light = diffuse * lerp(0.60h, 1.0h, lerp(shadow, 1.0h, face * 0.90h));
+                    half fold = saturate(-side) * (1.0h - face) * 0.55h;
+                    half3 violet = lerp(_ShadowTint.rgb, _DeepTint.rgb, fold);
+                    half warmth = shade * (1.0h - shade) * 0.26h * shadow * (1.0h - 0.60h * face);
+                    return lerp(violet, half3(1.02h, 1.0h, 0.98h), light) + _Subsurface.rgb * warmth;
+                }
                 half wrap = saturate((side + 0.38h) / 1.38h);
                 shade = lerp(shade, wrap, 0.52h * pile);
                 half lit = shade * lerp(0.45h, 1.0h, lerp(shadow, 1.0h, face * 0.90h));
@@ -148,6 +172,18 @@ Shader "Lingmu/Toon"
             // 12-12 (QT, precision round): A single matte edge. LitRim controls the pale tint. Legacy guardian accents stay inside the same light mask. 建议
             half3 CoatEdge(half3 pigment, half3 sunCol, half side, half grazing, half up, half shadow, half night, half pile)
             {
+                // 12-13 (QW, owner feedback): A matte fibre lobe wraps into shadow. Its energy tracks the sun and actual night sky. 建议
+                UNITY_BRANCH if (_PetCoat > 0.0h)
+                {
+                    half band = smoothstep(0.34h, 0.98h, grazing);
+                    half scatter = saturate(0.60h + 0.40h * side) * (0.48h + 0.52h * shadow);
+                    half3 wool = lerp(pigment, 1.0h, _LitRim + 0.14h);
+                    half3 fibre = sunCol * lerp(_RimColor.rgb, half3(0.86h, 0.93h, 1.0h), night);
+                    half keyEdge = band * _Rim * saturate(side + 0.22h) * shadow;
+                    half skyEdge = night * _SkyRim * band * saturate(up + 0.65h);
+                    return wool * (fibre * (keyEdge + grazing * grazing * pile * scatter)
+                        + half3(0.53h, 0.69h, 0.94h) * skyEdge);
+                }
                 half edge = smoothstep(0.46h, 0.90h, grazing);
                 half key = smoothstep(0.0h, 0.52h, side) * shadow;
                 // 12-12 (QT, precision round): Keep the moon's blue key and cap the arena's stronger override inside the same band. 建议
@@ -178,7 +214,8 @@ Shader "Lingmu/Toon"
                 o.fogDorsal.w = FaceVolume(v.bind, o.volWS, o.uv.zw);
                 // 12-12 (QQ, GPT round 8 #1): Follow the pet's own up so the painted back turns with it; feather from 0.30 建议 to 0.85 建议
                 o.fogDorsal.x = ComputeFogFactor(o.positionCS.z);
-                o.fogDorsal.y = smoothstep(0.30h, 0.85h, TransformObjectToWorldNormal(v.normalOS).y);   // world up: pets stand upright, and their FBX meshes may keep Blender axes (12-12 review)
+                // 12-13 (QW, owner feedback): Use the welded shape for sky and dorsal fill too, with the existing zero-tangent fallback. 建议
+                o.fogDorsal.y = smoothstep(0.30h, 0.85h, lerp(o.normalWS.y, o.volWS.y, _PetCoat));
                 // 12-12 (QR, review round 9): Sample the same unexpanded vertex for the body and every fur layer.
                 o.fogDorsal.z = clamp(dot(float4(v.positionOS.xyz, 1.0), _WildAxis), -1.0, 1.0);
                 return o;
@@ -187,7 +224,8 @@ Shader "Lingmu/Toon"
             half4 frag(Varyings i) : SV_Target
             {
                 // 12-12 (QR, review round 9): Bias only pet paint slightly finer to limit bleed from neighbouring islands. 建议
-                half bias = -0.35h * _Plush;
+                // 12-13 (QW, owner feedback): Retain the importer's sharpening but ease the second bias on noisy pigment. 建议
+                half bias = lerp(-0.35h, -0.10h, _PetCoat) * _Plush;
                 // 12-12 (QT, precision round): Compare identical UVs and mip levels. Either a Blink atlas swap or a manual blink shuts the highlight. 建议
                 half4 paint = SAMPLE_TEXTURE2D_BIAS(_BaseMap, sampler_BaseMap, i.uv.xy, bias);
                 half openEye = 1.0h - _Blink;
@@ -207,7 +245,8 @@ Shader "Lingmu/Toon"
                 {
                     half4 mask = SAMPLE_TEXTURE2D_BIAS(_FurMask, sampler_FurMask, i.uv.xy, -0.45h);
                     iris = openEye * smoothstep(0.08h, 0.32h, mask.g);
-                    glint = openEye * smoothstep(0.37h, 0.78h, mask.g);
+                    // 12-13 (QW, owner feedback): Leave the iris plateau (97/255) dark while recovering downsampled pin lights. 建议
+                    glint = openEye * smoothstep(0.37h + 0.03h * _PetCoat, 0.78h - 0.10h * _PetCoat, mask.g);
                     base.rgb *= 0.60h + 0.80h * mask.a;
                     // 12-12 (QS, review round 10): Blue is neutral at 85/255, lower for metal and higher for ear or lid. Leave room for ASTC error. 建议
                     coat = smoothstep(0.05h, 0.55h, mask.r);
@@ -255,6 +294,15 @@ Shader "Lingmu/Toon"
                 // (texture minus its blur), so the terminator breaks along the brushwork instead of a smooth CG gradient.
                 // 12-12 (QT, precision round): Let the sphere suppress sharp nose normals, without smoothing clothes and accessories. 建议
                 half3 near = SAMPLE_TEXTURE2D_BIAS(_BaseMap, sampler_BaseMap, i.uv.xy, 1.5).rgb * _BaseColor.rgb;
+                // 12-13 (QW, owner feedback): Reuse the brush tap only for small colour differences within pile. Preserve seams, hardware, lids and ink. 建议
+                UNITY_BRANCH if (_PetCoat > 0.0h)
+                {
+                    half3 delta = near - paint.rgb * _BaseColor.rgb;
+                    half peak = max(abs(delta.r), max(abs(delta.g), abs(delta.b)));
+                    half clean = 1.0h - smoothstep(0.025h, 0.11h, peak);
+                    base.rgb = max(0.0h, base.rgb + delta * (0.52h * clean * pile));
+                    base.rgb *= 1.0h + 0.06h * pile * saturate(-i.uv.w * 0.72h);
+                }
                 // 12-12 (QT, precision round): Soften only the blue cap's bright seams against the existing blurred tap. Warm peach skin, sparing brown hair and yellow cloth. 建议
                 half cap = 0.0h, skin = 0.0h;
                 UNITY_BRANCH if (_Finish.z > 0.0h)
@@ -273,8 +321,10 @@ Shader "Lingmu/Toon"
                 Light sun = GetMainLight(TransformWorldToShadowCoord(i.positionWS), i.positionWS, half4(1, 1, 1, 1));
                 half side = dot(nl, sun.direction);
                 half ndl = side * 0.5h + 0.5h + stroke * _Brush;
-                half shadow = smoothstep(0.28h, 0.72h, sun.shadowAttenuation);
-                half night = smoothstep(0.42h, 0.96h, _LingmuLamplight);
+                // 12-13 (QW, owner feedback): Feather the sampled shadow and follow the real night clock even in daytime rain. 建议
+                half shoulder = 0.22h + 0.16h * _PetCoat;
+                half shadow = smoothstep(0.5h - shoulder, 0.5h + shoulder, sun.shadowAttenuation);
+                half night = lerp(smoothstep(0.42h, 0.96h, _LingmuLamplight), _LingmuNightTone.w, _PetCoat);
                 half3 tone = ToonTone(ndl, side, shadow, face, pile);
                 half3 sunCol = sun.color / max(1.0, max(sun.color.r, max(sun.color.g, sun.color.b)) * 0.90);
                 // 12-12 (QT, precision round): Replace the narrow fabric terminator with a broad matte ramp. Tint skin shadows toward #D9A48E before scene lighting. 建议
@@ -298,11 +348,13 @@ Shader "Lingmu/Toon"
 
                 // Very gentle cavity accent so fur clumps read softly without darkening painted eyes or seams
                 half dip = max(0, -stroke);
-                col *= 1 - saturate(dip * 1.6) * _Cavity * 0.25;
+                // 12-13 (QW, owner feedback): Only shaded pile gets a small ambient crease, bounded by the existing stroke clamp. 建议
+                col *= 1 - saturate(dip * 1.6) * _Cavity * (0.25h + 1.5h * _PetCoat * pile);
 
                 // 12-12 (QT, precision round): Keep the grazing band inside each colour's headroom. Cloth gets the key edge without velvet. 建议
                 half fres = 1.0h - saturate(abs(dot(nl, v)));
-                half3 edge = CoatEdge(base.rgb, sunCol, side, fres, nl.y, shadow, night, pile * 0.32h);
+                // 12-13 (QW, owner feedback): Let fibres catch more sky than fabric while leaving eye and lens reflections separate. 建议
+                half3 edge = CoatEdge(base.rgb, sunCol, side, fres, nl.y, shadow, night, pile * (0.32h + 0.14h * _PetCoat));
                 col += saturate(1.0h - col) * edge * (1.0h - iris) * (1.0h - metalMask);
                 UNITY_BRANCH if (_Plush > 0.0h)
                 {
@@ -362,7 +414,8 @@ Shader "Lingmu/Toon"
                     col += base.rgb * LingmuShopWash(i.positionWS);
                 }
                 // 12-13 (QV, review round 11): Reuse the vertex up mask for a 0.3 EV sky lift away from pools. Keep iris ink intact. 建议
-                col += _LingmuNightTone.rgb * ((value + lift) * .23h * skyFill * (1.0h - iris));
+                // 12-13 (QW, owner feedback): Respect the QV cream-fur cap at the roots too, preserving the actor key and the unmasked sky lift. 建议
+                col += _LingmuNightTone.rgb * ((value + lift) * (.23h - .09h * _PetCoat * pile) * skyFill * (1.0h - iris));
                 col *= 1.0h - 0.14h * i.fogDorsal.y * _Dorsal;
                 col = lerp(MixFog(col, i.fogDorsal.x), col, _FogKeep);
                 // 12-12 (QR, review round 9): Keep the ±8% cue through fog, warming only the front by 1–2% 建议
@@ -371,7 +424,8 @@ Shader "Lingmu/Toon"
                 // 12-12 (QR, review round 9): Feather roughly one pixel inward on rounded edges, capped at 20% shade on wild coats 建议
                 half grazing = abs(dot(nl, v));
                 half contour = 1.0h - smoothstep(0.0h, clamp(2.0h * fwidth(grazing), 0.08h, 0.45h), grazing);
-                col *= 1.0h - 0.20h * contour * _OutlineFogKeep;
+                // 12-13 (QW, owner feedback): Retain the arena's inward separation without a dark stripe under the fluff. 建议
+                col *= 1.0h - (0.20h - 0.10h * _PetCoat) * contour * _OutlineFogKeep;
                 return half4(col, 1);
             }
             ENDHLSL

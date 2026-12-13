@@ -49,7 +49,8 @@ namespace Lingmu.UI
         // 12-12 (QR, review round 9): Keep an inset workspace separate from the edge-to-edge dimmer. 建议
         RectTransform joyBase, joyKnob, toastRoot, modal, modalSafe, box;
         // 12-12 (QR, review round 9): Space adjacent targets for a 320 dp landscape height. 建议
-        const float MenuPitch = 152;
+        // 12-13 (QW, owner feedback): 小圆片保留独立触区，在 320 dp 屏高下也能并排点按。 建议
+        const float MenuPitch = 16 * GridStep;
         Vector2 joyRest, joyOrigin;
         readonly List<(RectTransform r, CanvasGroup g, float until)> toasts = new List<(RectTransform, CanvasGroup, float)>();
         readonly List<RaycastResult> uiHits = new List<RaycastResult>();
@@ -142,32 +143,36 @@ namespace Lingmu.UI
             miniGoal = Rect("mini goal", miniRoot).Middle(0, 0, 26, 26);
             KitImage(miniGoal, "quest_mark", 26).rectTransform.Fill(); miniGoal.gameObject.SetActive(false);
             miniMe = Panel(miniRoot, "mini me", Yellow, UiKit.Pointer, false).Middle(0, 0, 30, 30);
-            var north = Panel(miniRoot, "north", WoodDark, FlatCircle, false).Dock(.5f, 1, .5f, .5f, 0, -3, 27, 27);
-            var nl = Label(north, "N", FsMin, Cream, true); nl.enableAutoSizing = true; nl.fontSizeMin = 16; nl.fontSizeMax = 20; nl.rectTransform.Fill();
+            // 12-13 (QW, owner feedback): 压缩状态和菜单，按安全区网格留出世界视野。 建议
+            var north = Panel(miniRoot, "north", WoodDark, FlatCircle, false).Dock(.5f, 1, .5f, .5f, 0, -GridStep, 4 * GridStep, 4 * GridStep);
+            Single(Label(north, "N", FsMin, Cream, true)).rectTransform.Fill();
 
             // 12-12 (QT, precision round): Seat both meters beneath the same clock baseline. Leave the middle of the sky open. 建议
-            var status = Panel(hudRoot, "status", Color.white, GoalWash, true).TopL(204, 42, 434, 136);
+            // 12-13 (QW, owner feedback): 压缩状态和菜单，按安全区网格留出世界视野。 建议
+            var status = Panel(hudRoot, "status", Color.white, GoalWash, true).TopL(21 * GridStep, 4 * GridStep, 44 * GridStep, 13 * GridStep);
             statusRt = status;
             miniRoot.SetAsLastSibling();
             KitClick(status.GetComponent<Image>(), () => { peekUntil = Time.unscaledTime + 3; UpdateBarLabels(); });
-            phaseIcon = KitImage(status, "sun", 48); phaseIcon.TopL(42, 10, 48, 48);
-            clockText = Single(Label(status, "", 34, WoodDark, true, TextAlignmentOptions.Left)); clockText.TopL(100, 10, 114, 48);
-            dayText = Single(Label(status, "", FsSub, Ink, true)); dayText.TopL(214, 10, 118, 48);
-            Panel(status, "rule", Rule, FlatSmall, false).TopL(334, 19, 2, 30);
-            phaseText = Single(Label(status, "", FsMin, Muted, true)); phaseText.TopL(342, 10, 78, 48);
-            Panel(status, "row rule", Rule, FlatSmall, false).TopL(44, 64, 366, 2);
-            KitImage(status, "heart", 40).TopL(44, 79, 40, 40);
-            hpBar = MakeBar(status, "hp", Red); hpBar.root.TopL(90, 84, 122, 30);
-            KitGlyph(status, "food", Icon("item_berry")).TopL(234, 78, 42, 42);
-            hungerBar = MakeBar(status, "hunger", Orange); hungerBar.root.TopL(282, 84, 124, 30);
-            KitImage(status, "deco_sprout_twin", 44).TopR(46, -26, 44, 32);
+            // 12-13 (QW, owner feedback): 压缩状态和菜单，按安全区网格留出世界视野。 建议
+            phaseIcon = KitImage(status, "sun", 5 * GridStep); phaseIcon.TopL(5 * GridStep, GridStep, 5 * GridStep, 5 * GridStep);
+            // 12-13 (QW, owner feedback): 正文字体等宽数字避免时间跳动。
+            clockText = Single(Label(status, "", FsHeading, WoodDark, false, TextAlignmentOptions.Left));
+            clockText.TopL(11 * GridStep, GridStep, 11 * GridStep, 5 * GridStep);
+            dayText = Single(Label(status, "", FsSub, Ink, true)); dayText.TopL(22 * GridStep, GridStep, 12 * GridStep, 5 * GridStep);
+            Panel(status, "rule", Rule, FlatSmall, false).TopL(34 * GridStep, 2 * GridStep, 2, 3 * GridStep);
+            phaseText = Single(Label(status, "", FsMin, Muted, true)); phaseText.TopL(35 * GridStep, GridStep, 8 * GridStep, 5 * GridStep);
+            KitImage(status, "heart", 4 * GridStep).TopL(5 * GridStep, 7 * GridStep, 4 * GridStep, 4 * GridStep);
+            hpBar = MakeBar(status, "hp", Red); hpBar.root.TopL(10 * GridStep, 8 * GridStep, 12 * GridStep, 2 * GridStep);
+            KitGlyph(status, "food", Icon("item_berry")).TopL(24 * GridStep, 7 * GridStep, 4 * GridStep, 4 * GridStep);
+            hungerBar = MakeBar(status, "hunger", Orange); hungerBar.root.TopL(29 * GridStep, 8 * GridStep, 12 * GridStep, 2 * GridStep);
             foreach (var bar in new[] { hpBar, hungerBar })
             {
                 var peek = Panel(bar.root, "reading", Color.white, DarkGlass, false).Dock(.5f, 0, .5f, 1, 0, -6, 128, 38);
                 bar.value.rectTransform.SetParent(peek, false); bar.value.rectTransform.Fill(); bar.value.color = WoodDark;
             }
             // 12-12 (QT, precision round): Hold a separate strip for dream and tap-to-peek values. 建议
-            dreamChip = Chip(status, "好梦", Cream, 238, 38).TopL(0, 178, 238, 38);
+            // 12-13 (QW, owner feedback): 压缩状态和菜单，按安全区网格留出世界视野。 建议
+            dreamChip = Chip(status, "好梦", Cream, 26 * GridStep, 4 * GridStep).TopL(0, 16 * GridStep, 26 * GridStep, 4 * GridStep);
             dreamText = dreamChip.GetComponentInChildren<TextMeshProUGUI>(); dreamChip.gameObject.SetActive(false);
 
             // 12-12 (QT, precision round): A translucent cocoa ground holds up against clouds and a backlit forest. 建议
@@ -175,7 +180,8 @@ namespace Lingmu.UI
             Panel(goalCard, "marker wash", Picked, FlatCircle, false).Dock(0, .5f, .5f, .5f, 21, 0, 68, 68);
             KitImage(goalCard, "badge_exclaim_circle", 80).Dock(0, .5f, .5f, .5f, 21, 0, 80, 80);
             goalText = Label(goalCard, "", FsSub, Ivory, true, TextAlignmentOptions.Left);
-            goalText.Pad(76, 5, 24, 5); goalText.lineSpacing = -5;
+            // 12-13 (QW, owner feedback): 压缩状态和菜单，按安全区网格留出世界视野。 建议
+            goalText.Pad(8 * GridStep, GridStep * .5f, 2 * GridStep, GridStep * .5f);
             // a guide line must never end in "…" (11-27 review): shrink a little and wrap to a second line first
             // (TMP's auto-size counts an ellipsis as "fits", so the overflow mode must be Overflow for it to shrink at all)
             goalText.overflowMode = TextOverflowModes.Overflow;
@@ -184,7 +190,8 @@ namespace Lingmu.UI
             goalText.fontSizeMax = FsSub * TextScale; goalText.fontSizeMin = FsMin;
 
             // 12-12 (QT, precision round): Keep the full invisible thumb pads while reducing painted sky coverage. 建议
-            var tray = Rect("menu", hudRoot).TopR(36, 12, MenuPitch * 3, MenuPitch);
+            // 12-13 (QW, owner feedback): 压缩状态和菜单，按安全区网格留出世界视野。 建议
+            var tray = Rect("menu", hudRoot).TopR(4 * GridStep, 2 * GridStep, MenuPitch * 3, MenuPitch);
             MenuCell(tray, "hud_map", "地图", () => Open("map"), 0);
             bagCell = MenuCell(tray, "hud_bag", "背包", () => Open("bag"), 1);
             MenuCell(tray, "hud_more", "更多", () =>
@@ -195,24 +202,29 @@ namespace Lingmu.UI
                 else { moreTray.gameObject.SetActive(true); UiMotion.PopIn(moreTray); }
             }, 2);
             // 12-12 (QT, precision round): The coin is inset in its own translucent counter. 建议
-            var clover = Panel(hudRoot, "clover", Hex("6B5140", .82f), Capsule, false).TopR(54, 160, 202, 62);
+            // 12-13 (QW, owner feedback): 压缩状态和菜单，按安全区网格留出世界视野。 建议
+            var clover = Panel(hudRoot, "clover", Hex("6B5140", .82f), Capsule, false).TopR(6 * GridStep, 18 * GridStep, 20 * GridStep, 6 * GridStep);
             cloverIcon = Clover(clover, 54).TopL(5, 4, 54, 54);
-            cloverText = Single(Label(clover, "", 32, Ivory, true, TextAlignmentOptions.Right)); cloverText.Pad(62, 0, 21, 0);
+            // 12-13 (QW, owner feedback): 压缩状态和菜单，按安全区网格留出世界视野。 建议
+            cloverText = Single(Label(clover, "", FsBody, Ivory, true, TextAlignmentOptions.Right)); cloverText.Pad(62, 0, 21, 0);
             // 12-12 (QT, precision round): Anchor the expanded sticker row to More with a contrasting paper inset. 建议
-            moreTray = Panel(hudRoot, "more", Color.white, PanelFrame).TopR(36, 236, MenuPitch * 5, MenuPitch);
+            // 12-13 (QW, owner feedback): 压缩状态和菜单，按安全区网格留出世界视野。 建议
+            moreTray = Panel(hudRoot, "more", Color.white, PanelFrame).TopR(4 * GridStep, 26 * GridStep, MenuPitch * 5, MenuPitch);
             Panel(moreTray, "menu inset", CreamDark, FlatSmall, false).rectTransform.Fill(10);
             Panel(moreTray, "menu pointer", Cream, Direction, false).TopR(55, -13, 42, 22);
             MenuCell(moreTray, "hud_quest", "任务", () => Open("daily"), 0);
             var pets = MenuCell(moreTray, "hud_pets", "伙伴", () => OpenParty("care"), 1);
             // 12-12 (QT, precision round): A tiny cream rim keeps the coral alert legible. 建议
-            partyDot = KitImage(pets, "dot_red_sticker", 26).TopR(12, 16, 26, 26).gameObject;
+            // 12-13 (QW, owner feedback): 压缩状态和菜单，按安全区网格留出世界视野。 建议
+            partyDot = Badge(pets, GridStep, 2 * GridStep).gameObject;
             MenuCell(moreTray, "hud_craft", "制作", () => Open("craft"), 2);
             MenuCell(moreTray, "hud_dex", "图鉴", () => Open("dex"), 3);
             MenuCell(moreTray, "hud_settings", "设置", () => Open("settings"), 4);
             moreTray.gameObject.SetActive(false);
 
             // 12-12 (QT, precision round): Non-intercepting compass marks and a painted cloud move with the existing analogue input. 建议
-            joyRest = new Vector2(224, 205);
+            // 12-13 (QW, owner feedback): 压缩状态和菜单，按安全区网格留出世界视野。 建议
+            joyRest = new Vector2(23 * GridStep, 21 * GridStep);
             joyBase = Panel(hudRoot, "joystick", Color.white, JoyDisc, false).Dock(0, 0, .5f, .5f, joyRest.x, joyRest.y, 254, 254);
             Panel(joyBase, "ticks", Milk, CompassTicks, false).rectTransform.Fill(-4);
             for (int i = 0; i < 4; i++)
@@ -230,12 +242,14 @@ namespace Lingmu.UI
             // 12-12 (QT, precision round): Keep the hold listener on the original button and all illustrations non-raycastable. 建议
             actionBtn = Button(hudRoot, "互动", Color.white, WoodDark, KeyType, ClickAction, Disc);
             actionHold = actionBtn.gameObject.AddComponent<HoldButton>(); actionHold.Down = OnActionDown;
-            actionBtn.Dock(1, 0, .5f, .5f, -162, 152, 186, 186);
+            // 12-13 (QW, owner feedback): 压缩状态和菜单，按安全区网格留出世界视野。 建议
+            actionBtn.Dock(1, 0, .5f, .5f, -17 * GridStep, 16 * GridStep, 19 * GridStep, 19 * GridStep);
             actionText = actionBtn.GetComponentInChildren<TextMeshProUGUI>();
             actionPlate = Panel(actionBtn.transform, "action disc", Sky, FlatCircle, false);
             actionPlate.rectTransform.Fill(10); actionPlate.transform.SetAsFirstSibling();
             actionIcon = KitImage(actionBtn.transform, "act_pick", 84); actionIcon.Middle(0, 23, 84, 84);
-            actionHint = Panel(actionBtn.transform, "action detail", FloatInk, Capsule, false).Dock(1, 1, 1, 0, 12, 10, 220, 46);
+            // 12-13 (QW, owner feedback): 压缩状态和菜单，按安全区网格留出世界视野。 建议
+            actionHint = Panel(actionBtn.transform, "action detail", FloatInk, Capsule, false).Dock(1, 1, 1, 0, GridStep, 3 * GridStep, 23 * GridStep, 5 * GridStep);
             actionHintText = Single(Label(actionHint, "", FsMin, Ivory, true)); actionHintText.Pad(14, 0, 14, 0);
             // 12-12 (QT, precision round): The rod operates on pointer down. Keep the hint and moving water clear of the hit surface. 建议
             actionHint.gameObject.SetActive(false); actionBtn.gameObject.SetActive(false);
@@ -270,7 +284,9 @@ namespace Lingmu.UI
             // 12-12 (QT, precision round): Follow safe-area changes in an open battle or settlement too.
             if (galeView && galeView.isActiveAndEnabled) galeView.Refit();
             if (battleView && battleView.isActiveAndEnabled) battleView.Refit();
-            if (endingSafe) { endingSafe.anchorMin = safe.anchorMin; endingSafe.anchorMax = safe.anchorMax; }
+            // 12-13 (QW, owner feedback): 刘海方向改变时同时重排章末与庆祝层。
+            if (endingSafe) FitSafe(endingSafe);
+            if (celebration && celebration.Find("safe") is RectTransform content) FitSafe(content);
             if (toastRoot) toastRoot.anchorMin = toastRoot.anchorMax = new Vector2(a.center.x / w, a.yMax / h);
         }
 
@@ -378,7 +394,8 @@ namespace Lingmu.UI
             if (miniRoot && miniRoot.gameObject.activeSelf == indoor)
             {
                 miniRoot.gameObject.SetActive(!indoor);
-                if (statusRt) statusRt.anchoredPosition = new Vector2(indoor ? 28 : 204, statusRt.anchoredPosition.y);
+                // 12-13 (QW, owner feedback): 压缩状态和菜单，按安全区网格留出世界视野。 建议
+                if (statusRt) statusRt.anchoredPosition = new Vector2(indoor ? 3 * GridStep : 21 * GridStep, statusRt.anchoredPosition.y);
             }
             if (indoor || !session.player || !miniRt) return;
             if (!miniCam)
@@ -479,17 +496,8 @@ namespace Lingmu.UI
         }
         RectTransform MenuCell(RectTransform tray, string icon, string caption, Action act, int i)
         {
-            var hit = Panel(tray, "button " + caption, Color.clear, FlatSmall);
-            // 12-12 (QT, precision round): Give the three light keys a round silhouette and leave clear gaps between them. 建议
-            var cell = hit.TopL(i * MenuPitch, 0, MenuPitch, MenuPitch);
-            var disc = Panel(cell, "disc", Milk, FlatCircle, false, true);
-            disc.Middle(0, 0, 118, 118);
-            Panel(disc.transform, "paper", Cream, FlatCircle, false).rectTransform.Fill(4);
-            KitClick(hit, act, disc);
-            KitImage(disc.transform, icon, 62).Middle(0, 19, 62, 62);
-            var pill = Rect("tag", cell).Middle(0, -29, 98, 38);
-            Single(Label(pill, caption, KeyType, WoodDark, true)).rectTransform.Fill();
-            return cell;
+            // 12-13 (QW, owner feedback): 压缩状态和菜单，按安全区网格留出世界视野。 建议
+            return RoundKey(tray, "button " + caption, Kit(icon), caption, act, i * MenuPitch, 0, MenuPitch);
         }
         void ShowVerb(string verb)
         {
@@ -507,7 +515,8 @@ namespace Lingmu.UI
                 if (!string.IsNullOrEmpty(hint))
                 {
                     actionHintText.text = hint;
-                    actionHint.sizeDelta = new Vector2(Mathf.Clamp(actionHintText.GetPreferredValues(hint).x + 34, 100, 540), 42);
+                    // 12-13 (QW, owner feedback): 压缩状态和菜单，按安全区网格留出世界视野。 建议
+                    actionHint.sizeDelta = new Vector2(Mathf.Clamp(GridCeil(actionHintText.GetPreferredValues(hint).x + 4 * GridStep), 11 * GridStep, 56 * GridStep), 5 * GridStep);
                 }
             }
             if (shownVerb == verb && shownKind == spot.kind) return;
@@ -520,7 +529,8 @@ namespace Lingmu.UI
             // 12-12 (QT, precision round): Theme only the inner disc and preserve variable verb text. 建议
             actionPlate.color = spot.kind == "fish" || verb.Contains("睡") ? Sky :
                 verb.Contains("砍") || verb.Contains("敲") ? Hex("EAB477") : Hex("BBD99E");
-            actionText.Pad(15, s ? 27 : 10, 15, s ? 108 : 10);
+            // 12-13 (QW, owner feedback): 压缩状态和菜单，按安全区网格留出世界视野。 建议
+            actionText.Pad(1.5f * GridStep, s ? 2.5f * GridStep : GridStep, 1.5f * GridStep, s ? 11 * GridStep : GridStep);
         }
         static string ActionDetail(Spot s)
         {
@@ -573,10 +583,11 @@ namespace Lingmu.UI
             KitImage(stamp, bond ? "heart" : text.Contains("四叶草") ? "clover" : "orn_sprout", 60).rectTransform.Fill(9);
             var t = Label(r, text, FsSub, bond ? Hex("925414") : WoodDark, true); t.richText = false;
             t.Pad(76, 8, 28, 4);
-            float preferred = t.GetPreferredValues(text).x + 112;
-            float w = Mathf.Clamp(preferred, 176, Mathf.Max(176, Mathf.Min(920, safe.rect.width - 80)));
-            t.overflowMode = TextOverflowModes.Ellipsis;
-            r.Dock(.5f, 1, .5f, 1, 0, -6, w, preferred > w ? 116 : 76);
+            // 12-13 (QW, owner feedback): 按文本实宽和行高计算提示条，保留至少一行。 建议
+            float preferred = GridCeil(t.GetPreferredValues(text).x + 12 * GridStep);
+            float w = Mathf.Clamp(preferred, 19 * GridStep, Mathf.Max(19 * GridStep, Mathf.Min(96 * GridStep, safe.rect.width - 8 * GridStep)));
+            float h = GridCeil(t.GetPreferredValues(text, w - 104, 0).y + 2 * GridStep);
+            r.Dock(.5f, 1, .5f, 1, 0, -GridStep, w, Mathf.Max(8 * GridStep, h));
             var g = r.gameObject.AddComponent<CanvasGroup>(); g.alpha = 0; g.interactable = g.blocksRaycasts = false;
             toasts.Add((r, g, Time.unscaledTime + ToastLife));
         }
@@ -682,6 +693,8 @@ namespace Lingmu.UI
         {
             // 12-12 (QT, precision round): Use one full-bleed dimmer, a separate sheet and one break-out heading. Keep legacy tab headers clear. 建议
             RetireBox(); dim.color = Scrim;
+            // 12-13 (QW, owner feedback): 统一弹窗边距、标题与列表纵向节奏。 建议
+            size = new Vector2(GridCeil(size.x), GridCeil(size.y));
             box = Framed(modalSafe, "panel").Middle(0, 0, size.x, size.y);
             bool store = openPanel is "shop" or "seeds";
             if (store)
@@ -704,14 +717,16 @@ namespace Lingmu.UI
                     "confirm" or "leave" => "badge_exclaim_circle", _ => "orn_sprout"
                 };
                 // 12-12 (QT, precision round): Use the resident portrait on the workbench with the hammer as fallback. 建议
-                var header = Ribbon(box, title, icon, Mathf.Clamp(238 + title.Length * 46, 404, size.x - 238), centre);
+                // 12-13 (QW, owner feedback): 统一弹窗边距、标题与列表纵向节奏。 建议
+                var header = Ribbon(box, title, icon, Mathf.Clamp(GridCeil(23 * GridStep + title.Length * FsTitle), 40 * GridStep, size.x - 24 * GridStep), centre);
                 if (openPanel == "works" && header.Find("emblem/icon") is RectTransform stamp)
                 {
                     var img = stamp.GetComponent<Image>();
                     img.sprite = Kit6("npc_ali") ?? Resources.Load<Sprite>("Icons/Npcs/npc_ali") ?? img.sprite;
                 }
             }
-            if (openPanel != "report") CloseButton(box, Close, 106).TopR(8, -4, 106, 106);
+            // 12-13 (QW, owner feedback): 统一弹窗边距、标题与列表纵向节奏。 建议
+            if (openPanel != "report") CloseButton(box, Close, Target).TopR(GridStep, 0, Target, Target);
             if (poppedFor != openPanel) { UiMotion.PopIn(box); poppedFor = openPanel; }
             return box;
         }
@@ -742,13 +757,15 @@ namespace Lingmu.UI
         }
         RectTransform List(RectTransform b, float top = 100)
         {
-            var view = Rect("list", b).Pad(40, 36, 40, top);
+            // 12-13 (QW, owner feedback): 统一弹窗边距、标题与列表纵向节奏。 建议
+            var view = Rect("list", b).Pad(4 * GridStep, 4 * GridStep, 4 * GridStep, top);
             view.gameObject.AddComponent<RectMask2D>(); view.gameObject.AddComponent<Image>().color = Color.clear;
             var content = Rect("content", view);
             content.anchorMin = new Vector2(0, 1); content.anchorMax = Vector2.one; content.pivot = new Vector2(.5f, 1);
             content.offsetMin = content.offsetMax = Vector2.zero;
             var vl = content.gameObject.AddComponent<VerticalLayoutGroup>();
-            vl.spacing = 12; vl.childControlHeight = false; vl.childControlWidth = true; vl.childForceExpandHeight = false;
+            // 12-13 (QW, owner feedback): 统一弹窗边距、标题与列表纵向节奏。 建议
+            vl.spacing = GridStep; vl.childControlHeight = false; vl.childControlWidth = true; vl.childForceExpandHeight = false;
             content.gameObject.AddComponent<ContentSizeFitter>().verticalFit = ContentSizeFitter.FitMode.PreferredSize;
             var sr = view.gameObject.AddComponent<ScrollRect>();
             sr.viewport = view; sr.content = content; sr.horizontal = false; sr.movementType = ScrollRect.MovementType.Clamped; sr.scrollSensitivity = 40;
@@ -771,15 +788,16 @@ namespace Lingmu.UI
 
         void Row(RectTransform list, string icon, string name, string detail, Progress.Cost cost, string button, bool enabled, Action onClick)
         {
-            var r = Panel(list, "row", Color.white, enabled ? MilkCard : SubCard, false).rectTransform;
-            r.sizeDelta = new Vector2(0, 176);
-            var pad = Medal(r, "tool", 120, enabled ? Picked : SeaTint).TopL(18, 26, 120, 120);
+            // 12-13 (QW, owner feedback): 统一弹窗边距、标题与列表纵向节奏。 建议
+            var r = ListRow(list, "row", 18 * GridStep, enabled);
+            var pad = Medal(r, "tool", 12 * GridStep, enabled ? Picked : SeaTint).TopL(2 * GridStep, 3 * GridStep, 12 * GridStep, 12 * GridStep);
             KitGlyph(pad, "icon", Icon(icon)).rectTransform.Fill(12);
             Single(Label(r, name, FsBody, WoodDark, true, TextAlignmentOptions.Left)).TopL(158, 18, 930, 58);
             if (cost != null) WorkCosts(Rect("materials", r).TopL(152, 88, 952, 58), cost, 952);
             else Label(r, detail, FsMin, Muted, false, TextAlignmentOptions.Left).TopL(158, 88, 930, 58);
             if (button == null) return;
-            var bt = Button(r, button, button == "去看看" ? Yellow : Grass, WoodDark, FsTitle, onClick);
+            // 12-13 (QW, owner feedback): 统一弹窗边距、标题与列表纵向节奏。 建议
+            var bt = Button(r, button, button == "去看看" ? Yellow : Grass, WoodDark, FsBody, onClick);
             bt.Dock(1, .5f, 1, .5f, -22, 2, 224, Target); bt.interactable = enabled;
         }
         static string Name(string id) => GameData.Item(id)?.name ?? id;

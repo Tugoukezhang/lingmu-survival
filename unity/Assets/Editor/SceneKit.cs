@@ -323,7 +323,16 @@ public static class SceneKit
         {
             if (c == walk || c == run || c == idle || sm.states.Any(s => s.state.name == c.name)) continue;
             var st = sm.AddState(c.name); st.motion = c; st.iKOnFeet = true;   // humanoids keep their feet planted
-            if (!c.isLooping) { var back = st.AddTransition(state); back.hasExitTime = true; back.exitTime = 0.95f; back.duration = 0.2f; }
+            if (!c.isLooping)
+            {
+                var back = st.AddTransition(state); back.hasExitTime = true; back.exitTime = 0.95f; back.duration = 0.2f;
+                // 12-13 (QW, owner feedback): Pet return fades last the same number of seconds for very short and long actions. 建议
+                if (folder.StartsWith(Chars + "P0", System.StringComparison.Ordinal))
+                {
+                    back.hasFixedDuration = true;
+                    back.duration = .12f;
+                }
+            }
         }
         return ctrl;
     }

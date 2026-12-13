@@ -595,11 +595,13 @@ namespace Lingmu.UI
             }
             int split = raw.IndexOf(" ·", System.StringComparison.Ordinal);
             string caption = split < 0 ? raw : raw.Substring(0, split);
-            if (wild && mood != null) caption += " <size=80%>" + mood + "</size>"; // 建议：状态符号为名字字号的 80%
+            // 12-13 (QW, owner feedback): 状态符号使用小字档，实测字宽后再确定标牌宽度。 建议
+            if (wild && mood != null) caption += " " + SmallRun(mood);
             else if (!wild && s != null && !string.IsNullOrEmpty(mood) && !mood.StartsWith("Lv.")) caption += " · " + mood;
             labelRuler.richText = rich;
+            // 12-13 (QW, owner feedback): 状态符号使用小字档，实测字宽后再确定标牌宽度。 建议
             var look = new LabelLook { raw = raw, mood = mood, caption = caption, rich = rich, icon = icon, withSpot = withSpot,
-                width = Mathf.Clamp(labelRuler.GetPreferredValues(caption).x + (icon ? 64 : 32), 68, 520), frame = Time.frameCount };
+                width = Mathf.Clamp(GridCeil(labelRuler.GetPreferredValues(caption).x + (icon ? 7 * GridStep : 3 * GridStep)), 8 * GridStep, 54 * GridStep), frame = Time.frameCount };
             labelLooks.Add(look); return look;
         }
 

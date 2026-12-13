@@ -36,8 +36,9 @@ namespace Lingmu.UI
             var can = KitImage(farmWait, "act_water", 84);
             can.Middle(0, 23, 84, 84); can.color = new Color(1, 1, 1, .48f);
             KitImage(farmWait, "badge_check_yellow", 42).Middle(34, 0, 42, 42);
-            Single(Label(farmWait, spot.verb, KeyType, Muted, true)).Pad(15, 27, 15, 108);
-            var detail = Panel(farmWait, "plot detail", Cream, Capsule, false).Dock(1, 1, 1, 0, 12, 24, 220, 42);
+            // 12-13 (QW, owner feedback): 田地说明在按钮上方独立占行，等待态跟随相同锚点。 建议
+            Single(Label(farmWait, spot.verb, KeyType, Muted, true)).Pad(1.5f * GridStep, 2.5f * GridStep, 1.5f * GridStep, 11 * GridStep);
+            var detail = Panel(farmWait, "plot detail", Cream, Capsule, false).Dock(1, 1, 1, 0, GridStep, 3 * GridStep, 23 * GridStep, 5 * GridStep);
             farmWaitDetail = Single(Label(detail, "", FsMin, WoodDark, true));
             farmWaitDetail.Pad(14, 0, 14, 0);
         }
@@ -50,7 +51,8 @@ namespace Lingmu.UI
                 if (farmVerb == null) return;
                 if (farmWait) farmWait.gameObject.SetActive(false);
                 if (farmTool) farmTool.transform.parent.gameObject.SetActive(false);
-                actionHint.anchoredPosition = new Vector2(12, 10);
+                // 12-13 (QW, owner feedback): 田地说明在按钮上方独立占行，等待态跟随相同锚点。 建议
+                actionHint.anchoredPosition = new Vector2(GridStep, 3 * GridStep);
                 farmVerb = farmDetail = null;
                 return;
             }
@@ -63,14 +65,16 @@ namespace Lingmu.UI
                 farmDetail = spot.label;
                 string detail = ActionDetail(spot);
                 farmWaitDetail.text = detail;
+                // 12-13 (QW, owner feedback): 田地说明在按钮上方独立占行，等待态跟随相同锚点。 建议
                 ((RectTransform)farmWaitDetail.transform.parent).sizeDelta =
-                    new Vector2(Mathf.Clamp(farmWaitDetail.GetPreferredValues(detail).x + 34, 100, 540), 42);
+                    new Vector2(Mathf.Clamp(GridCeil(farmWaitDetail.GetPreferredValues(detail).x + 4 * GridStep), 11 * GridStep, 56 * GridStep), 5 * GridStep);
             }
             if (farmVerb != spot.verb)
             {
                 // 12-13 (QV, review round 11): ShowVerb owns the current tile icon and verb. Give water, harvest and ready tools distinct papers. 建议
                 farmVerb = spot.verb;
-                actionHint.anchoredPosition = new Vector2(12, 24);
+                // 12-13 (QW, owner feedback): 田地说明在按钮上方独立占行，等待态跟随相同锚点。 建议
+                actionHint.anchoredPosition = new Vector2(GridStep, 3 * GridStep);
                 if (!wait) actionPlate.color = farmVerb switch
                 {
                     "浇水" => Sky, "收获" => Picked, _ => Hex("BBD99E")
@@ -196,8 +200,9 @@ namespace Lingmu.UI
         {
             var s = session.S;
             // 12-12 (QT, precision round): Reserve one uninterrupted row for up to four live costs and preserve the bridge preview even with missing stock. 建议
-            var b = NewBox("阿栗的工作台", new Vector2(1480, 728));
-            var list = List(b, 110);
+            // 12-13 (QW, owner feedback): 工作台统一列表边距和材料行，开工键独占底行。 建议
+            var b = NewBox("阿栗的工作台", new Vector2(156 * GridStep, 76 * GridStep));
+            var list = List(b, 12 * GridStep);
             bool bridge = s.world?.bridge ?? false;
             Row(list, "item_wood", "修好小镇的桥", bridge ? "已经修好了，每天去桥头祈愿吧" : null, bridge ? null : Progress.BridgeCost, bridge ? null : "去看看", !bridge, () => Open("repair"));
             foreach (var up in ToolUpgrades.All)
@@ -220,15 +225,18 @@ namespace Lingmu.UI
         {
             var s = session.S;
             // 12-12 (QT, precision round): Carry the same supply chips into the project page, preserving conditions and callback. 建议
-            var b = NewBox(title, new Vector2(1140, 488));
+            // 12-13 (QW, owner feedback): 工作台统一列表边距和材料行，开工键独占底行。 建议
+            var b = NewBox(title, new Vector2(120 * GridStep, 52 * GridStep));
             var miss = Progress.MissingFor(s, cost);
-            var plan = SubPanel(b, "plan").TopL(38, 114, 1064, done ? 298 : 188);
-            Label(plan, done ? "已经完成了！" : about, FsBody, Ink, true).TopL(24, done ? 100 : 18, 1016, 64);
-            if (!done) WorkCosts(Rect("materials", plan).TopL(32, 98, 1000, 56), cost, 1000);
+            // 12-13 (QW, owner feedback): 工作台统一列表边距和材料行，开工键独占底行。 建议
+            var plan = SubPanel(b, "plan").TopL(4 * GridStep, 12 * GridStep, 112 * GridStep, done ? 36 * GridStep : 21 * GridStep);
+            Label(plan, done ? "已经完成了！" : about, FsBody, Ink, true).TopL(3 * GridStep, done ? 14 * GridStep : 2 * GridStep, 106 * GridStep, 7 * GridStep);
+            if (!done) WorkCosts(Rect("materials", plan).TopL(4 * GridStep, 11 * GridStep, 104 * GridStep, 6 * GridStep), cost, 104 * GridStep);
             if (done) return;
             // 12-12 (QT, precision round): Use the standard action type and touch height. 建议
-            var go = Button(b, "开工", Yellow, WoodDark, FsTitle, () => { var r = act(); session.Say(r.ok ? "完成了！" : r.reason == "ali" ? "要先完成阿栗的「工坊的木料」，他才肯帮忙" : r.reason == "away" ? "要在家园才能扩建" : "材料还不够"); session.AfterAction(); });
-            ((RectTransform)go.transform).Place(new Vector2(0.5f, 0), new Vector2(0.5f, 0), new Vector2(0, 40), new Vector2(352, Target));
+            // 12-13 (QW, owner feedback): 工作台统一列表边距和材料行，开工键独占底行。 建议
+            var go = Button(b, "开工", Yellow, WoodDark, FsHeading, () => { var r = act(); session.Say(r.ok ? "完成了！" : r.reason == "ali" ? "要先完成阿栗的「工坊的木料」，他才肯帮忙" : r.reason == "away" ? "要在家园才能扩建" : "材料还不够"); session.AfterAction(); });
+            ((RectTransform)go.transform).Place(new Vector2(0.5f, 0), new Vector2(0.5f, 0), new Vector2(0, 4 * GridStep), new Vector2(36 * GridStep, Target));
             go.interactable = miss.Count == 0;
         }
 

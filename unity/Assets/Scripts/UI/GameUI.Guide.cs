@@ -35,14 +35,18 @@ namespace Lingmu.UI
             rg.transform.rotation = Quaternion.Euler(90, 0, 0); rg.SetActive(false);
 
             // 12-12 (QT, precision round): Keep dusk copy on cocoa, with more width for the five-character return action. 建议
-            nightStrip = Panel(statusRt, "fog strip", FloatInk, Capsule, false).Dock(1, 1, 0, 1, 8, 0, 344, 46);
+            // 12-13 (QW, owner feedback): 给任务条留出展开读数的高度，追踪印章不再挤压正文。 建议
+            nightStrip = Panel(statusRt, "fog strip", FloatInk, Capsule, false).Dock(1, 1, 0, 1, GridStep, 0, 36 * GridStep, 5 * GridStep);
             nightText = Single(Label(nightStrip, "", FsMin, Ivory, true)); nightText.Pad(8, 0, 8, 0);
-            duskActions = Rect("dusk actions", nightStrip).Dock(0, 0, 0, 1, 0, -6, 344, Target);
-            var go = Button(duskActions, "指路回飞艇", Picked, WoodDark, FsMin, () =>
+            // 12-13 (QW, owner feedback): 给任务条留出展开读数的高度，追踪印章不再挤压正文。 建议
+            duskActions = Rect("dusk actions", nightStrip).Dock(0, 0, 0, 1, 0, -GridStep, 36 * GridStep, Target);
+            var go = Button(duskActions, "指路回飞艇", Grass, WoodDark, FsSub, () =>
             { followShip = true; nightStrip.gameObject.SetActive(false); RefreshGoal(); }, Capsule);
-            go.TopL(0, 0, 186, Target);
+            // 12-13 (QW, owner feedback): 给任务条留出展开读数的高度，追踪印章不再挤压正文。 建议
+            go.TopL(0, 0, 20 * GridStep, Target);
+            // 12-13 (QW, owner feedback): 给任务条留出展开读数的高度，追踪印章不再挤压正文。 建议
             Button(duskActions, "扎营", Cream, WoodDark, FsMin, () =>
-            { nightStrip.gameObject.SetActive(false); CampHere(); }, Capsule).TopR(0, 0, 138, Target);
+            { nightStrip.gameObject.SetActive(false); CampHere(); }, Capsule).TopR(0, 0, 14 * GridStep, Target);
             nightStrip.gameObject.SetActive(false);
             if (session.S.player.area != "expedition") followShip = false;
             HomeArea.SeedPickRequested = OnSeedPickRequested;
@@ -101,14 +105,16 @@ namespace Lingmu.UI
         void FitGoalCard()
         {
             // 12-12 (QT, precision round): Refit when the dream strip appears or expires, even if the quest stays the same. 建议
+            // 12-13 (QW, owner feedback): 给任务条留出展开读数的高度，追踪印章不再挤压正文。 建议
             if (!goalCard || (goalText.text == goalFitted && goalScale == TextScale &&
-                (goalCard.anchoredPosition.y < -250) == dreamChip.gameObject.activeSelf)) return;
+                (goalCard.anchoredPosition.y < -26 * GridStep) == dreamChip.gameObject.activeSelf)) return;
             goalFitted = goalText.text; goalScale = TextScale;
             goalText.enableAutoSizing = true; goalText.fontSizeMin = FsMin; goalText.fontSizeMax = FsSub * goalScale;
             float line = string.IsNullOrEmpty(goalFitted) ? 0 : goalText.GetPreferredValues(goalFitted, 9999, 96).x;
             // 12-12 (QT, precision round): Keep the floating seal clear of conditional status readings. 建议
-            goalCard.sizeDelta = new Vector2(Mathf.Clamp(line + 112, 262, 536), line > 424 ? 116 : 88);
-            goalCard.anchoredPosition = new Vector2(65, dreamChip.gameObject.activeSelf ? -274 : -235);
+            // 12-13 (QW, owner feedback): 给任务条留出展开读数的高度，追踪印章不再挤压正文。 建议
+            goalCard.sizeDelta = new Vector2(Mathf.Clamp(GridCeil(line + 11 * GridStep), 26 * GridStep, 56 * GridStep), line > 45 * GridStep ? 12 * GridStep : 9 * GridStep);
+            goalCard.anchoredPosition = new Vector2(7 * GridStep, dreamChip.gameObject.activeSelf ? -28 * GridStep : -24 * GridStep);
         }
 
         // 12-12 (QS, review round 10): Project only the quest marker in Update, after the orbit and control layout.
@@ -273,8 +279,9 @@ namespace Lingmu.UI
             if (cur != null && !all.Exists(g => g.id == cur.id)) all.Insert(0, cur);
             bool photo = s.world?.endingPhotoJpeg != null;
             // 12-12 (QR, review round 9): Size the goals sheet for the new two-line rows. 建议
-            var b = NewBox("现在可以做", new Vector2(1180, Mathf.Min(916, 194 + Mathf.Max(1, all.Count) * 158 + (photo ? TouchMin : 0))));
-            var list = List(b, 108);
+            // 12-13 (QW, owner feedback): 将指引、地点和操作分列，长内容可换行，选中行单独强调。 建议
+            var b = NewBox("现在可以做", new Vector2(124 * GridStep, Mathf.Min(96 * GridStep, 18 * GridStep + Mathf.Max(1, all.Count) * 17 * GridStep + (photo ? TouchMin : 0))));
+            var list = List(b, 12 * GridStep);
             if (photo)
             {
                 var link = Button(list, EndingLines.Text.photo_card.title, Cream, WoodDark, FsBody, () => Open("endingPhoto"), FlatSmall);
@@ -285,31 +292,36 @@ namespace Lingmu.UI
             {
                 bool on = cur != null && cur.id == g.id;
                 // 12-12 (QT, precision round): Give the tracked goal a paper tab and the other entries oatmeal backing. 建议
-                var row = Panel(list, "goal", Color.white, on ? MilkCard : SubCard, false).rectTransform;
-                if (on) Panel(row, "active tab", Yellow, Capsule, false).TopL(8, 28, 7, 90);
-                // 12-12 (QR, review round 9): Separate action rows and centre category chips. 建议
-                row.sizeDelta = new Vector2(0, 146);
-                Chip(row, Goals.LineNames[g.line], g.line == "daily" ? Sky : g.line == "town" ? Hex("d1dfc4") : Picked, 112, 50).TopL(20, 48, 112, 50);
+                // 12-13 (QW, owner feedback): 将指引、地点和操作分列，长内容可换行，选中行单独强调。 建议
+                var row = ListRow(list, "goal", 16 * GridStep, on);
+                if (on) Panel(row, "active tab", Grass, Capsule, false).TopL(GridStep, 3 * GridStep, GridStep * .5f, 10 * GridStep);
+                Chip(row, Goals.LineNames[g.line], g.line == "daily" ? SeaTint : g.line == "town" ? LeafTint : Picked)
+                    .TopL(2 * GridStep, 5 * GridStep, 12 * GridStep, 6 * GridStep);
                 var instruction = g.id == "guide:return" ? "坐飞艇回家，或在营火边过夜" : g.text.Replace("点右上「", "从「更多」打开「");
                 // 12-12 (QR, review round 9): Emphasise the tracked step and keep the location on its own baseline. 建议
-                Label(row, instruction + (g.have >= 0 ? $"（{g.have}/{g.need}）" : ""), FsSub, Ink, on, TextAlignmentOptions.Left).Pad(150, 52, 228, 8);
+                // 12-13 (QW, owner feedback): 将指引、地点和操作分列，长内容可换行，选中行单独强调。 建议
+                Label(row, instruction + (g.have >= 0 ? $"（{g.have}/{g.need}）" : ""), FsSub, Ink, on, TextAlignmentOptions.Left).Pad(16 * GridStep, 6 * GridStep, 24 * GridStep, GridStep);
                 string where = g.area == null ? "在面板里做" : g.area == session.Area?.Id ? "就在这个岛" : "在" + Goals.AreaName(g.area);
-                Label(row, where, FsMin, Muted, false, TextAlignmentOptions.Left).LowL(150, 10, 420, 40);
+                // 12-13 (QW, owner feedback): 将指引、地点和操作分列，长内容可换行，选中行单独强调。 建议
+                Label(row, where, FsMin, Muted, false, TextAlignmentOptions.Left).LowL(16 * GridStep, GridStep, 44 * GridStep, 4 * GridStep);
                 if (g.area == null)
                 {
                     var captured = g;
                     // 12-12 (QR, review round 9): Align the current state with the full-size track buttons. 建议
                     // 12-12 (QT, precision round): Only the tracked action receives the honey accent.
-                    Button(row, "看看", on ? Yellow : CreamDark, WoodDark, FsSub, () => OpenGoalPanel(captured)).TopR(16, 29, 184, TouchMin);
+                    // 12-13 (QW, owner feedback): 将指引、地点和操作分列，长内容可换行，选中行单独强调。 建议
+                    Button(row, "看看", on ? Yellow : CreamDark, WoodDark, FsSub, () => OpenGoalPanel(captured)).TopR(2 * GridStep, 2.5f * GridStep, 20 * GridStep, Target);
                 }
                 // 12-12 (QT, precision round): Separate the current destination from the action buttons. 建议
-                else if (on) Chip(row, "正在指路", LeafTint, 177, 56).TopR(18, 45, 177, 56);
+                // 12-13 (QW, owner feedback): 将指引、地点和操作分列，长内容可换行，选中行单独强调。 建议
+                else if (on) Chip(row, "正在指路", LeafTint, 177, 56).TopR(2 * GridStep, 5 * GridStep, 20 * GridStep, 6 * GridStep);
                 else
                 {
                     string id = g.id;
                     // 12-12 (QT, precision round): Keep alternative destinations secondary.
+                    // 12-13 (QW, owner feedback): 将指引、地点和操作分列，长内容可换行，选中行单独强调。 建议
                     Button(row, "指路", CreamDark, WoodDark, FsSub,
-                        () => { followGoal = id; followShip = false; Close(); RefreshGoal(); }).TopR(16, 29, 184, TouchMin);
+                        () => { followGoal = id; followShip = false; Close(); RefreshGoal(); }).TopR(2 * GridStep, 2.5f * GridStep, 20 * GridStep, Target);
                 }
             }
         }

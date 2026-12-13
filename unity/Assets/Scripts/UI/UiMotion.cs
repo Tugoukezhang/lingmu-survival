@@ -165,9 +165,10 @@ namespace Lingmu.UI
             if (disabled) down = false;
             bool on = selected && !disabled;
             var r = hit.rectTransform;
-            s = down ? .95f : on ? 1.03f : 1;
+            // 12-13 (QW, owner feedback): 按下时回弹，选中状态不再挤占相邻触区。 建议
+            s = down ? .97f : 1;
             var shift = r.rect.center * (1 - s);
-            shift.y += (down ? -3 : on && tab ? 6 : 0) * UiKit.Unit;
+            if (down) shift.y -= 2 * UiKit.Unit;
             r.anchoredPosition += shift - displacement;
             displacement = shift;
             r.localScale = Vector3.one * s;
@@ -177,7 +178,8 @@ namespace Lingmu.UI
             shade.enabled = !disabled;
             // 12-12 (QT, precision round): Pressing softens the halo without shifting the hollow shadow across the face. 建议
             shade.sprite = UiKit.KeyShadow(tab, down);
-            var tint = shade.color; tint.a = down ? .08f : .16f; shade.color = tint;
+            // 12-13 (QW, owner feedback): 按下时回弹，选中状态不再挤占相邻触区。 建议
+            var tint = shade.color; tint.a = down ? .06f : .12f; shade.color = tint;
             label.color = disabled ? UiKit.DisabledInk : on && tab ? UiKit.WoodDark : ink;
             if (glyph) glyph.color = new Color(1, 1, 1, disabled ? .55f : 1);
         }

@@ -85,12 +85,14 @@ namespace Lingmu.UI
         void BuildAdvice()
         {
             splashShown = true;
-            Label(page, "健康游戏忠告", 44, WoodDark, true).Middle(0, 148, 1180, 70);
-            var t = Label(page, "抵制不良游戏，拒绝盗版游戏。注意自我保护，谨防受骗上当。\n适度游戏益脑，沉迷游戏伤身。合理安排时间，享受健康生活。", 34, Ink);
-            t.Middle(0, 12, 1380, 158); t.lineSpacing = 20;
+            // 12-13 (QW, owner feedback): 开场、标题与公告使用正文档和共享圆键，主操作居中。 建议
+            Label(page, "健康游戏忠告", FsTitle, WoodDark, true).Middle(0, 148, 1180, 70);
+            var t = Label(page, "抵制不良游戏，拒绝盗版游戏。注意自我保护，谨防受骗上当。\n适度游戏益脑，沉迷游戏伤身。合理安排时间，享受健康生活。", FsBody, Ink);
+            t.Middle(0, GridStep, 136 * GridStep, 14 * GridStep);
             Label(page, "适龄提示：本游戏适合 12 岁及以上玩家", FsMin, Muted).Middle(0, -118, 1000, 46);
             // 12-12 (QR, review round 9): Let a tap on the veil reach the original advice action. 建议
-            var skip = screen.gameObject.AddComponent<Button>(); skip.transition = Selectable.Transition.None;
+            // 12-13 (QW, owner feedback): 开场、标题与公告使用正文档和共享圆键，主操作居中。 建议
+            var skip = TapSurface(screen);
             skip.onClick.AddListener(() => Show("title"));
             var shown = page; StartCoroutine(After(2.5f, () => { if (page == shown) Show("title"); }));
         }
@@ -99,7 +101,8 @@ namespace Lingmu.UI
         Button Soft(string text, float w, float h, float size, Action click, string art = "btn_pill")
         {
             var b = Button(page, text, art == "btn_pill" ? Yellow : CreamDark, WoodDark, size, click);
-            b.GetComponentInChildren<TextMeshProUGUI>().characterSpacing = 5;
+            // 12-13 (QW, owner feedback): 开场、标题与公告使用正文档和共享圆键，主操作居中。 建议
+            b.GetComponentInChildren<TextMeshProUGUI>().characterSpacing = 2;
             ((RectTransform)b.transform).sizeDelta = new Vector2(w, h); return b;
         }
         void BuildTitle()
@@ -117,16 +120,22 @@ namespace Lingmu.UI
             if (logo) UiMotion.Bob(logo, 4, .38f);
             else
             {
-                var t = Label(page, GameName, 146, Milk, true); t.characterSpacing = 20; FineEdge(t); t.Dock(.5f, .75f, .5f, .5f, 0, 0, 700, 210);
-                var en = Label(page, EnglishName, FsBody, Milk); en.characterSpacing = 8; FineEdge(en); en.Dock(.5f, .64f, .5f, .5f, 0, 0, 500, 50);
+                // 12-13 (QW, owner feedback): 开场、标题与公告使用正文档和共享圆键，主操作居中。 建议
+                var t = Label(page, GameName, FsDisplay, Milk, true); t.characterSpacing = 4; FineEdge(t); t.Dock(.5f, .75f, .5f, .5f, 0, 0, 700, 210);
+                var en = Label(page, EnglishName, FsBody, Milk); en.characterSpacing = 2; FineEdge(en); en.Dock(.5f, .64f, .5f, .5f, 0, 0, 500, 50);
             }
             // 12-12 (QR, review round 9): Use a softer subtitle plate and a wider call to action with balanced padding. 建议
             // 12-12 (QT, precision round): Use cloud tips on the main key and a paper banner under the illustrated logo. 建议
             var subBg = Panel(page, "sub pill", Color.white, GoalWash, false).Dock(.5f, .53f, .5f, .5f, 0, 0, 562, 76);
-            var sub = Single(Label(subBg, Subtitle, FsSub, WoodDark, true)); sub.characterSpacing = 6;
+            // 12-13 (QW, owner feedback): 开场、标题与公告使用正文档和共享圆键，主操作居中。 建议
+            var sub = Single(Label(subBg, Subtitle, FsSub, WoodDark, true)); sub.characterSpacing = 2;
             sub.Pad(62, 8, 62, 2);
-            var start = saved != null ? Soft("继续游戏", 468, 126, FsTitle, Continue) : Soft("开始游戏", 468, 126, FsTitle, () => Show("choose"));
-            start.Dock(.5f, 0, .5f, 0, 0, 126, 468, 126);
+            // 12-13 (QW, owner feedback): 开场、标题与公告使用正文档和共享圆键，主操作居中。 建议
+            var start = saved != null ? Soft("继续游戏", 48 * GridStep, 13 * GridStep, FsHeading, Continue) : Soft("开始游戏", 48 * GridStep, 13 * GridStep, FsHeading, () => Show("choose"));
+            // 12-13 (QW, owner feedback): The one main call to action uses the heading face one step larger, so it reads above the subtitle. 建议
+            var cta = start.GetComponentInChildren<TextMeshProUGUI>();
+            cta.font = Bold; cta.fontSize = cta.fontSizeMin = FsTitle; cta.fontSizeMax = FsTitle * TextScale;
+            start.Dock(.5f, 0, .5f, 0, 0, 14 * GridStep, 48 * GridStep, 13 * GridStep);
             var holder = Wrap(start.transform); UiMotion.Pulse(holder, .012f, .55f);
             for (int side = -1; side <= 1; side += 2)
             {
@@ -137,27 +146,25 @@ namespace Lingmu.UI
 
             void SideBadge(string icon, string label, float y, Action act)
             {
-                var hit = Panel(page, "button " + label, Color.clear, FlatSmall);
-                // 12-12 (QT, precision round): Leave sky between the two rounded utility medals and enlarge their symbols. 建议
-                hit.TopR(46, y, 148, 148);
-                var disc = Medal(hit.transform, "disc", 132, Cream).Middle(0, 0, 132, 132);
-                KitClick(hit, act, disc.GetComponent<Image>());
-                var glyph = KitImage(hit.transform, icon, 60);
-                if (icon == "hud_settings") glyph.sprite = Kit5(Prefs.Music > 0 ? "icon_music" : "icon_music_off") ?? glyph.sprite;
-                glyph.Middle(0, 20, 60, 60);
-                Single(Label(hit.transform, label, FsMin, WoodDark, true)).Middle(0, -30, 108, 40);
+                // 12-13 (QW, owner feedback): 开场、标题与公告使用正文档和共享圆键，主操作居中。 建议
+                var sprite = Kit(icon);
+                if (icon == "hud_settings") sprite = Kit5(Prefs.Music > 0 ? "icon_music" : "icon_music_off") ?? sprite;
+                RoundKey(page, "button " + label, sprite, label, act, 5 * GridStep, y, 14 * GridStep, true);
             }
             // 12-12 (QT, precision round): Keep badges and the optional restart key clear of the top inset. 建议
-            float y0 = saved != null ? 174 : 28;
+            // 12-13 (QW, owner feedback): 开场、标题与公告使用正文档和共享圆键，主操作居中。 建议
+            float y0 = (saved != null ? 17 : 3) * GridStep;
             SideBadge("hud_mail", "公告", y0, ShowNotice);
-            SideBadge("hud_settings", Prefs.Music > 0 ? "音乐" : "静音", y0 + 152, () =>
+            // 12-13 (QW, owner feedback): 开场、标题与公告使用正文档和共享圆键，主操作居中。 建议
+            SideBadge("hud_settings", Prefs.Music > 0 ? "音乐" : "静音", y0 + 15 * GridStep, () =>
             {
                 Prefs.Music = Prefs.Music > 0 ? 0 : .7f; Prefs.Sfx = Prefs.Music > 0 ? .8f : 0;
                 GameAudio.Refresh(); Show("title");
             });
             // 12-12 (QR, review round 9): Keep the age badge and returning-player action safely inside their hit bounds. 建议
             // 12-12 (QT, precision round): Keep the smaller age stamp within the left inset with its extended tap target. 建议
-            var age = Button(page, "12+", Color.white, WoodDark, 32, ShowAge, Kit5("badge_12plus_frame") ?? SubCardSprite); age.LowL(64, 74, 96, 82);
+            // 12-13 (QW, owner feedback): 开场、标题与公告使用正文档和共享圆键，主操作居中。 建议
+            var age = Button(page, "12+", Color.white, WoodDark, FsBody, ShowAge, Kit5("badge_12plus_frame") ?? SubCardSprite); age.LowL(6 * GridStep, 8 * GridStep, Target, Target);
             var al = Label(page, "适龄提示", FsMin, Milk, true); al.LowL(44, 30, 138, 40); FineEdge(al);
             if (saved != null) Soft("新的开始", 208, 100, FsMin, () => Show("confirm"), "secondary").TopR(46, 32, 208, Target);
         }
@@ -168,12 +175,14 @@ namespace Lingmu.UI
             // 12-12 (QR, review round 9): Share a non-blocking exit for the close key and backdrop. Allow the notice to wrap at large type. 建议
             // 12-12 (QT, precision round): Use the common modal contrast for age and announcement notes. 建议
             var dim = Rect("note dim", screen).Fill(); dim.gameObject.AddComponent<Image>().color = Scrim;
-            var b = dim.gameObject.AddComponent<Button>(); b.transition = Selectable.Transition.None;
-            var c = Framed(dim, "note").Middle(0, 0, 1024, 652);
+            // 12-13 (QW, owner feedback): 开场、标题与公告使用正文档和共享圆键，主操作居中。 建议
+            var b = TapSurface(dim);
+            var c = Framed(dim, "note").Middle(0, 0, 108 * GridStep, 68 * GridStep);
             void Dismiss() => UiMotion.PopOut(dim, c, true);
             b.onClick.AddListener(Dismiss);
-            KitHeading(c, title, 1024); Label(c, body, FsBody, Ink, false, TextAlignmentOptions.TopLeft).Pad(56, 46, 56, 110);
-            CloseButton(c, Dismiss, 96).TopR(20, 10, 96, 96); UiMotion.PopIn(c);
+            // 12-13 (QW, owner feedback): 开场、标题与公告使用正文档和共享圆键，主操作居中。 建议
+            KitHeading(c, title, c.rect.width); Label(c, body, FsBody, Ink, false, TextAlignmentOptions.TopLeft).Pad(6 * GridStep, 5 * GridStep, 6 * GridStep, 12 * GridStep);
+            CloseButton(c, Dismiss, Target).TopR(GridStep, 0, Target, Target); UiMotion.PopIn(c);
         }
         static RectTransform Wrap(Transform button)
         {
@@ -185,11 +194,13 @@ namespace Lingmu.UI
         void BuildConfirm()
         {
             // 12-12 (QR, review round 9): Use the same transition for the restart confirmation. 建议
-            var c = Framed(page, "confirm").Middle(0, 0, 920, 420); UiMotion.PopIn(c);
-            Label(c, $"现在的存档（第 {saved?.day} 天）会被清除，\n确定要重新开始吗？", 38, Ink).Pad(48, 142, 48, 28);
+            // 12-13 (QW, owner feedback): 重新开始用珊瑚警示，三张伙伴卡保持等间距，开场字级一致。 建议
+            var c = Framed(page, "confirm").Middle(0, 0, 96 * GridStep, 44 * GridStep); UiMotion.PopIn(c);
+            Label(c, $"现在的存档（第 {saved?.day} 天）会被清除，\n确定要重新开始吗？", FsBody, Ink).Pad(48, 142, 48, 28);
             // 12-12 (QT, precision round): Match confirm sizing without changing the reset flow. 建议
-            Button(c, "取消", Cream, WoodDark, 36, () => Show("title")).LowL(176, 44, 264, Target);
-            Button(c, "重新开始", Red, WoodDark, 36, () => Show("choose")).LowR(176, 44, 264, Target);
+            // 12-13 (QW, owner feedback): 重新开始用珊瑚警示，三张伙伴卡保持等间距，开场字级一致。 建议
+            Button(c, "取消", Cream, WoodDark, FsBody, () => Show("title")).LowL(18 * GridStep, 4 * GridStep, 28 * GridStep, Target);
+            Button(c, "重新开始", Red, WoodDark, FsBody, () => Show("choose")).LowR(18 * GridStep, 4 * GridStep, 28 * GridStep, Target);
         }
         static void StarterArt(RectTransform well, string id, float size, bool happy, float aspect = 1f)
         {
@@ -236,7 +247,8 @@ namespace Lingmu.UI
                 var id = starters[i]; var sp = GameData.Species(id); bool on = picked == id;
                 // 12-12 (QT, precision round): Raise the selected card by twelve reference pixels. Keep the ears free above a pastel gingham stage. 建议
                 var img = Panel(page, "card " + id, Color.white, MilkCard);
-                var c = img.Middle((i - (starters.Count - 1) * .5f) * 520, on ? 14.4f : 0, 482, 664);
+                // 12-13 (QW, owner feedback): 重新开始用珊瑚警示，三张伙伴卡保持等间距，开场字级一致。 建议
+                var c = img.Middle((i - (starters.Count - 1) * .5f) * (54 * GridStep), on ? GridStep : 0, 50 * GridStep, 69 * GridStep);
                 KitClick(img, () => { picked = id; Show("choose"); });
                 if (on)
                 {
@@ -256,7 +268,8 @@ namespace Lingmu.UI
                     Single(Label(badge, "已选伙伴", FsMin, Ink, true)).Pad(20, 0, 4, 0);
                     KitImage(well, "badge_check_yellow", 48).TopR(4, 28, 48, 48);
                 }
-                Label(c, sp.name, FsTitle, WoodDark, true).TopL(32, 328, 418, 60);
+                // 12-13 (QW, owner feedback): 重新开始用珊瑚警示，三张伙伴卡保持等间距，开场字级一致。 建议
+                Label(c, sp.name, FsHeading, WoodDark, true).TopL(32, 328, 418, 60);
                 Label(c, Traits.GetValueOrDefault(id, ""), FsSub, Ink).TopL(32, 390, 418, 46);
                 var strong = GameData.Elements.Where(e => Elements.Multiplier(sp.element, e) > 1);
                 var weak = GameData.Elements.Where(e => Elements.Multiplier(e, sp.element) > 1);
@@ -274,9 +287,11 @@ namespace Lingmu.UI
                 if (picked != null && !on) Panel(c, "shade", Hex("3E2F26", .10f), FlatSmall, false).rectTransform.Fill(3);
             }
             // 12-12 (QT, precision round): Emphasise the sole confirm action. 建议
-            var go = Button(page, "就选它", picked != null ? Yellow : CreamDark, WoodDark, FsTitle, () => { if (picked != null) Show("intro"); });
+            // 12-13 (QW, owner feedback): 重新开始用珊瑚警示，三张伙伴卡保持等间距，开场字级一致。 建议
+            var go = Button(page, "就选它", picked != null ? Yellow : CreamDark, WoodDark, FsHeading, () => { if (picked != null) Show("intro"); });
             // 12-12 (QR, review round 9): Match the title action and keep its thumb pad below the cards. 建议
-            go.Dock(.5f, 0, .5f, 0, 0, 40, 386, 108); go.interactable = picked != null;
+            // 12-13 (QW, owner feedback): 重新开始用珊瑚警示，三张伙伴卡保持等间距，开场字级一致。 建议
+            go.Dock(.5f, 0, .5f, 0, 0, 4 * GridStep, 40 * GridStep, 12 * GridStep); go.interactable = picked != null;
         }
         void BuildIntro()
         {
@@ -285,11 +300,13 @@ namespace Lingmu.UI
             var c = Framed(page, "intro").Middle(0, 0, 1220, 622); UiMotion.PopIn(c);
             var well = SubPanel(c, "well", Color.Lerp(ElementColor(sp.element), Color.white, .79f)).TopL(45, 78, 352, 438);
             StarterArt(well, picked, 320, true);
-            Label(c, $"{sp.name}成为了你的伙伴！", 44, WoodDark, true, TextAlignmentOptions.Left).TopL(444, 59, 720, 74);
-            Label(c, "飞艇把你们送到了云海上的一座小浮岛。\n从今天起，这里就是你们的家。\n\n坐飞艇去远方的岛屿探险，\n带上帐篷和木材，也能在岛上过夜。", 34,
-                Ink, false, TextAlignmentOptions.TopLeft).TopL(444, 154, 720, 300);
+            // 12-13 (QW, owner feedback): 重新开始用珊瑚警示，三张伙伴卡保持等间距，开场字级一致。 建议
+            Label(c, $"{sp.name}成为了你的伙伴！", FsTitle, WoodDark, true, TextAlignmentOptions.Left).TopL(46 * GridStep, 6 * GridStep, 76 * GridStep, 8 * GridStep);
+            Label(c, "飞艇把你们送到了云海上的一座小浮岛。\n从今天起，这里就是你们的家。\n\n坐飞艇去远方的岛屿探险，\n带上帐篷和木材，也能在岛上过夜。", FsBody,
+                Ink, false, TextAlignmentOptions.TopLeft).TopL(46 * GridStep, 15 * GridStep, 76 * GridStep, 31 * GridStep);
             // 12-12 (QT, precision round): Match the starter confirmation on the introductory page. 建议
-            Button(c, "开始冒险", Yellow, WoodDark, FsTitle, StartNew).LowL(444, 49, 386, 110);
+            // 12-13 (QW, owner feedback): 重新开始用珊瑚警示，三张伙伴卡保持等间距，开场字级一致。 建议
+            Button(c, "开始冒险", Yellow, WoodDark, FsHeading, StartNew).LowL(46 * GridStep, 5 * GridStep, 40 * GridStep, Target);
         }
         void StartNew()
         {

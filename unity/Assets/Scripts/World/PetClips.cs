@@ -18,6 +18,17 @@ namespace Lingmu.World
             ("eat", new[] { "eat", "sit" }),
         };
 
+        // 12-13 (QW, owner feedback): Share the foreleg map between the bracing pose and the turning steps. 建议
+        internal static (string left, string right) Forelegs(string rig) => rig switch
+        {
+            "fox" => ("0_Right_Limb_0", "Spine_2"),
+            "pup" => ("0_Left_Limb_0", "0_Right_Limb_0"),
+            "acorn" => ("UpperArm.L", "UpperArm.R"),
+            "shadecat" => ("1_Right_Limb_0", "1_Left_Limb_0"),
+            "shark" or "starbear" => ("Left_UpperArm", "Right_UpperArm"),
+            _ => (null, null)
+        };
+
         public static string State(Animator an, string act)
         {
             if (!an || !an.runtimeAnimatorController) return null;
@@ -58,6 +69,8 @@ namespace Lingmu.World
         }
 
         // 12-12 (QR, review round 9): Follow the accepted step. Limit pose jumps on gait changes without filtering speed twice. 建议
+        // 12-13 (QW, owner feedback): Compare state hashes during travel without allocating per frame.
+        internal static readonly int MoveId = Animator.StringToHash("Move");
         internal static readonly int SpeedId = Animator.StringToHash("Speed");
         internal const float Stopped = .04f;
         internal static void Travel(Animator an, string rig, float v, float height, bool acting)
@@ -68,8 +81,8 @@ namespace Lingmu.World
             an.speed = acting ? 1 : rate;
         }
 
-        // 12-12 (QR, review round 9): Idle/walk blends lose the planted paw. Slow the actual walk until the feet stop. GaleArena retains Stride. 建议
-        static (float param, float rate) GroundStride(string rig, float v, float height)
+        // 12-13 (QW, owner feedback): Both field and Gale travel use the same support phase on the P rigs.
+        internal static (float param, float rate) GroundStride(string rig, float v, float height)
         {
             if (v <= Stopped || height <= 0) return (0, 1);
             if (rig == "human" || !Ground.TryGetValue(rig ?? "", out var g)) return Stride(rig, v, height);
@@ -77,21 +90,17 @@ namespace Lingmu.World
             if (speed <= g.walk * MaxPlayback) return (1, speed / g.walk);
             if (speed >= g.run) return (2, Mathf.Min(speed / g.run, MaxPlayback));
 
-            // 12-12 (QR, review round 9): FBX contact samples at 30 fps, four phases. Entry weight, heights/s there and at 80% run. 建议
-            (float start, float low, float high) = rig switch
+            // 12-13 (QW, owner feedback): Blend distance and duration separately. Avoid holding the low weights where the two stances diverge. 建议
+            float ratio = rig switch
             {
-                "fox" => (.60f, 2.17f, 3.42f),
-                "pup" => (.60f, 1.92f, 3.36f),
-                "acorn" => (.40f, 1.30f, 3.31f),
-                "shark" => (.50f, 2.83f, 4.43f),
-                "starbear" => (.65f, 1.93f, 2.54f),
-                _ => (.50f, 1.57f, 3.29f)
+                "fox" => 12f / 22f,
+                "pup" or "shadecat" => 12f / 20f,
+                "starbear" => 14f / 16f,
+                _ => 10f / 18f
             };
-            // 12-12 (QR, review round 9): Slow the first usable bound across the contact gap, then interpolate between measured speeds. 建议
-            if (speed < low) return (1 + start, speed / low);
-            float mix = speed < high ? Mathf.Lerp(start, .8f, (speed - low) / (high - low))
-                : Mathf.Lerp(.8f, 1, (speed - high) / (g.run - high));
-            return (1 + mix, 1);
+            float mix = Mathf.Max(.65f, (speed - g.walk) / (speed - g.walk + ratio * (g.run - speed)));
+            float reference = Mathf.Lerp(g.walk, ratio * g.run, mix) / Mathf.Lerp(1, ratio, mix);
+            return (1 + mix, speed / reference);
         }
 
         // The guardian's controller exposes the eight authored takes directly. The star bear uses its own equivalents.
@@ -122,7 +131,8 @@ namespace Lingmu.World
             if (s == null) return false;
             // 12-12 (QT, precision round): Never thaw a locked pair when a second contact requests a new clip. 建议
             an.speed = held ? 0 : 1;
-            an.CrossFadeInFixedTime(s, fade, 0, 0);
+            // 12-13 (QW, owner feedback): Keep action entry inside the short pose blend even when called by older field gestures. 建议
+            an.CrossFadeInFixedTime(s, Mathf.Clamp(fade, .08f, .15f), 0, 0);
             return true;
         }
     }

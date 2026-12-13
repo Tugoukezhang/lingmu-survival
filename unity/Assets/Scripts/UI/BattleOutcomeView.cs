@@ -81,12 +81,15 @@ namespace Lingmu.UI
             GameAudio.Play(over == "win" || over == "caught" ? "win" : over == "lose" ? "lose" : "flee");
             if (summary.levelUps.Count > 0) GameAudio.Play("levelup", .8f);
             // 12-12 (QT, precision round): Measure only rows the settlement actually awarded. Long parties scroll above a fixed footer. 建议
-            const float firstH = 102, expH = 164, coinsH = 124, catchH = 148, noteH = 118, sheetW = 1096;
+            // 12-13 (QW, owner feedback): 奖励行按实际条数累加高度，长列表保留固定操作。 建议
+            const float firstH = 11 * GridStep, expH = 17 * GridStep, coinsH = 13 * GridStep, catchH = 16 * GridStep,
+                noteH = 13 * GridStep, sheetW = 114 * GridStep;
             float bodyH = summary.exp.Count * expH + (summary.firstWin ? firstH : 0) + (summary.clover > 0 ? coinsH : 0)
                 + (summary.caught != null ? catchH : 0) + (over == "lose" ? noteH : 0);
             if (session.EndingReward != null) bodyH += noteH;
             Refit();
-            result = Framed(safe, "result").Middle(0, -18, sheetW, Mathf.Clamp(bodyH + 244, 398, 918));
+            // 12-13 (QW, owner feedback): 奖励行按实际条数累加高度，长列表保留固定操作。 建议
+            result = Framed(safe, "result").Middle(0, -2 * GridStep, sheetW, Mathf.Clamp(bodyH + 26 * GridStep, 42 * GridStep, 96 * GridStep));
             UiMotion.PopIn(result);
             string title = over switch { "win" => "胜利！", "caught" => "抓到啦！", "flee" => "溜走了", _ => "伙伴们累倒了" };
             var band = Ribbon(result, title, null, 552, true);
@@ -99,14 +102,17 @@ namespace Lingmu.UI
             // 12-12 (QT, precision round): Small painted clouds bracket the crown, clear of the measured list and labels. 建议
             KitImage(result, "orn_cloud", 92).TopL(72, 20, 92, 64);
             KitImage(result, "orn_cloud", 92).TopR(72, 20, 92, 64);
-            var content = ScrollContent(result, "summary", 96, 148);
+            // 12-13 (QW, owner feedback): 奖励行按实际条数累加高度，长列表保留固定操作。 建议
+            var content = ScrollContent(result, "summary", 10 * GridStep, 16 * GridStep);
             content.sizeDelta = new Vector2(0, bodyH);
             float y = 0;
-            RectTransform Row(float h, Color tint, float width = 1008)
+            // 12-13 (QW, owner feedback): 奖励行按实际条数累加高度，长列表保留固定操作。 建议
+            RectTransform Row(float h, Color tint, float width = 104 * GridStep)
             {
                 // 12-12 (QT, precision round): An oatmeal edge separates every award from the cream sheet.
+                // 12-13 (QW, owner feedback): 奖励行按实际条数累加高度，长列表保留固定操作。 建议
                 var row = Panel(content, "row", Color.white, SubCard, false)
-                    .Dock(.5f, 1, .5f, 1, 0, -y - 6, width, h - 18);
+                    .Dock(.5f, 1, .5f, 1, 0, -y - GridStep, width, h - 2 * GridStep);
                 if (tint != Milk) Panel(row, "wash", tint, FlatSmall, false).Pad(5, 8, 5, 5);
                 y += h;
                 return row;
@@ -130,7 +136,8 @@ namespace Lingmu.UI
                 // 12-12 (QT, precision round): Distinguish the daily seal from regular experience rows. 建议
                 Paper(first, inset: 10, checks: true);
                 KitImage(first, "badge_first_win_seal", 96).Middle(-232, 0, 96, 96);
-                Label(first, "今日首胜：经验 ×2！", 33, Ink, true).Pad(94, 4, 24, 0);
+                // 12-13 (QW, owner feedback): 奖励行按实际条数累加高度，长列表保留固定操作。 建议
+                Label(first, "今日首胜：经验 ×2！", FsBody, Ink, true).Pad(94, 4, 24, 0);
             }
             int index = 0;
             foreach (var (uid, name, amount) in summary.exp)
@@ -145,13 +152,16 @@ namespace Lingmu.UI
                     Portrait(row, Kit6("pet_" + pet.species + (pet.evolved ? "_evo" : "")) ?? art);
                 }
                 // 12-12 (QT, precision round): Round the XP caption up to the director's minimum. 建议
-                Label(row, $"{name}  <size=27>经验 +{amount}</size>", 33, Ink, true, TextAlignmentOptions.Left).TopL(174, 16, 594, 52);
+                // 12-13 (QW, owner feedback): 奖励行按实际条数累加高度，长列表保留固定操作。 建议
+                Single(Label(row, $"{name}  {SmallRun($"经验 +{amount}")}", FsBody, Ink, true, TextAlignmentOptions.Left))
+                    .TopL(18 * GridStep, 1.5f * GridStep, 60 * GridStep, 5 * GridStep);
                 var up = summary.levelUps.FirstOrDefault(u => u.uid == uid);
                 if (up.uid != null) Chip(row, $"升级！Lv.{up.level}", Picked, 196, 44).TopR(26, 14, 196, 44);
                 // 12-12 (QT, F5 wiring): each levelled pet gets its own burst on its portrait
                 if (up.uid != null && row.Find("art") is RectTransform portraitArt) Lingmu.World.GameplayFx.Celebrate(portraitArt);
-                var bar = MakeBar(row, "exp", Sky); bar.root.TopL(174, 85, 598, 32);
-                bar.value.rectTransform.SetParent(row, false); bar.value.TopR(24, 76, 174, 50);
+                // 12-13 (QW, owner feedback): 奖励行按实际条数累加高度，长列表保留固定操作。 建议
+                var bar = MakeBar(row, "exp", Sky); bar.root.TopL(18 * GridStep, 9 * GridStep, 62 * GridStep, 2 * GridStep);
+                bar.value.rectTransform.SetParent(row, false); bar.value.TopR(3 * GridStep, 7.5f * GridStep, 18 * GridStep, 5 * GridStep);
                 if (pet != null)
                 {
                     int next = Mathf.Max(1, PetMath.ExpToNext(pet.level)); bool max = pet.level >= PetMath.MaxLevel;
@@ -180,7 +190,8 @@ namespace Lingmu.UI
                 // 12-12 (QT, precision round): Balance the pile against a low-contrast sprout on the unoccupied side. 建议
                 Stamp(row, "icon_currency_clover_pile", Picked);
                 KitImage(row, "deco_rule_wave_dots", 144).TopR(42, 26, 144, 48);
-                Label(row, $"四叶草 +{summary.clover}", 34, Ink, true, TextAlignmentOptions.Left).Pad(174, 4, 24, 0);
+                // 12-13 (QW, owner feedback): 奖励行按实际条数累加高度，长列表保留固定操作。 建议
+                Label(row, $"四叶草 +{summary.clover}", FsBody, Ink, true, TextAlignmentOptions.Left).Pad(174, 4, 24, 0);
             }
             if (session.EndingReward != null)
             {
@@ -194,13 +205,12 @@ namespace Lingmu.UI
                 Stamp(row, "heart", RoseTint);
                 Label(row, "野生宠物跑开了。回家让伙伴们休息一下吧", FsSub, Ink).Pad(144, 4, 26, 0);
             }
-            Button(result, "继续", Yellow, WoodDark, FsTitle, () =>   // 12-13 (QT, G3 review): primary key label at title size 建议
+            // 12-13 (QW, owner feedback): 奖励行按实际条数累加高度，长列表保留固定操作。 建议
+            Button(result, "继续", Yellow, WoodDark, FsHeading, () =>
             {
                 gameObject.SetActive(false); var after = outcomeAfter; outcomeAfter = null;
                 after?.Invoke(); session.CloseBattleResult(); Closed?.Invoke();
-            })
-                // 12-12 (QT, precision round): Keep the only primary independent from the scrolling content. 建议
-                .Dock(.5f, 0, .5f, 0, 0, 22, 440, 112);
+            }).Dock(.5f, 0, .5f, 0, 0, 2 * GridStep, 46 * GridStep, 12 * GridStep);
         }
     }
 }

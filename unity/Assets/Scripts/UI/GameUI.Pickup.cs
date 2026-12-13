@@ -17,7 +17,8 @@ namespace Lingmu.UI
     public partial class GameUI
     {
         // 12-12 (QT, precision round): Leave clearance around the overhanging pickup seal. 建议
-        const float FeedLife = 2.6f, FeedRowH = 60, FeedStep = 74, FeedX = 54;
+        // 12-13 (QW, owner feedback): 拾取小条按文字实际宽度对齐网格，给摇杆留出间隔。 建议
+        const float FeedLife = 2.6f, FeedRowH = 6 * GridStep, FeedStep = 8 * GridStep, FeedX = 6 * GridStep;
         const int FeedMax = 4, DropsPerGain = 3;
         RectTransform feedRoot;
         class FeedRow { public string id; public int n; public RectTransform r; public TextMeshProUGUI label; public CanvasGroup g; public float born, until, punch; }
@@ -64,10 +65,12 @@ namespace Lingmu.UI
             row = new FeedRow { id = itemId, n = n, born = now, until = now + FeedLife, punch = -9 };
             // 12-12 (QT, precision round): Use the same rimmed seal and smoke pill as the HUD, with a non-interactive counter. 建议
             var r = Panel(feedRoot, "pickup " + itemId, FloatInk, Capsule, false).rectTransform;
-            var seal = Medal(r, "item seal", 66, Picked).Dock(0, .5f, .5f, .5f, 18, 0, 66, 66);
+            // 12-13 (QW, owner feedback): 拾取小条按文字实际宽度对齐网格，给摇杆留出间隔。 建议
+            var seal = Medal(r, "item seal", 6 * GridStep, Picked).Dock(0, .5f, .5f, .5f, 2 * GridStep, 0, 6 * GridStep, 6 * GridStep);
             KitGlyph(seal, "icon", Icon(itemId)).rectTransform.Fill(8);
             row.label = Single(Label(r, "", FsMin, Ivory, true, TextAlignmentOptions.Left));
-            row.label.richText = true; row.label.Pad(60, 0, 18, 0);
+            // 12-13 (QW, owner feedback): 拾取小条按文字实际宽度对齐网格，给摇杆留出间隔。 建议
+            row.label.richText = true; row.label.Pad(6 * GridStep, 0, 2 * GridStep, 0);
             row.r = r;
             row.g = r.gameObject.AddComponent<CanvasGroup>(); row.g.alpha = 0; row.g.interactable = row.g.blocksRaycasts = false;
             feed.Add(row);
@@ -83,7 +86,8 @@ namespace Lingmu.UI
             // 12-05 (review): a bare count after the gain read as "木材 +1 1"; say what it is
             string text = $"{name} +{row.n}" + (have > 0 ? $"  <color=#{ColorUtility.ToHtmlStringRGB(feedCount)}>共 {have}</color>" : "");
             row.label.text = text;
-            float w = Mathf.Clamp(row.label.GetPreferredValues(text).x + 80, 176, 448);
+            // 12-13 (QW, owner feedback): 拾取小条按文字实际宽度对齐网格，给摇杆留出间隔。 建议
+            float w = Mathf.Clamp(GridCeil(row.label.GetPreferredValues(text).x + 9 * GridStep), 18 * GridStep, 48 * GridStep);
             row.r.sizeDelta = new Vector2(w, FeedRowH);
         }
 

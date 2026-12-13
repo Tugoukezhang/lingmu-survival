@@ -35,8 +35,10 @@ namespace Lingmu.UI
             var scr = NewScreen();
             if (npcTab != "talk") dim.color = Scrim;
             // 12-13 (QU, review round 10): Reserve the same left edge during errands so a covered pet never peeks out on a page switch. 建议
-            float portraitW = npcTab == "gift" ? Mathf.Clamp(scr.rect.width - 1370, 312, 510) : 550;
-            var area = Rect("portrait area", scr).LowL(32, 0, portraitW, portraitW * 1.58f);
+            // 12-13 (QW, owner feedback): 送礼时按面板左侧余宽收拢立绘，窄安全区也留出间隙。 建议
+            float portraitW = 54 * GridStep;
+            if (npcTab == "gift") portraitW = Mathf.Min(portraitW, scr.rect.width - GiftRight - GiftWidth - 6 * GridStep);
+            var area = Rect("portrait area", scr).LowL(4 * GridStep, 0, portraitW, portraitW * 1.58f);
             var focus = area.gameObject.AddComponent<TalkFocus>();
             talkResidents ??= FindObjectsByType<NpcIdle>(FindObjectsSortMode.None);
             if (npcTab == "quest")
@@ -52,16 +54,20 @@ namespace Lingmu.UI
             art.rectTransform.Fill(); UiMotion.Bob(art, 3, .35f);
             if (npcTab == "talk")
             {
-                var note = Panel(scr, "note", Color.white, SpeechCard).LowR(58, 42, Mathf.Clamp(scr.rect.width - 594, 1110, 1360), 288);
+                // 12-13 (QW, owner feedback): 对话底纸让出场景高度，名牌、好感和正文分层排列。 建议
+                var note = Panel(scr, "note", Color.white, SpeechCard).LowR(6 * GridStep, 5 * GridStep, Mathf.Min(scr.rect.width - 64 * GridStep, 140 * GridStep), 27 * GridStep);
                 if (first) UiMotion.PopIn(note);
-                var plate = Panel(note, "name", Color.white, BtnYellow, false, true).TopL(34, -44, 288, 86);
+                // 12-13 (QW, owner feedback): 对话底纸让出场景高度，名牌、好感和正文分层排列。 建议
+                var plate = Panel(note, "name", Color.white, BtnYellow, false, true).TopL(4 * GridStep, -4 * GridStep, 28 * GridStep, 8 * GridStep);
                 // 12-13 (QV, review round 11): Include the raised nameplate in the protected dialogue area.
                 focus.cardTop = plate;
                 KitImage(plate, "orn_cloud", 60).TopL(12, 13, 60, 56);
-                Single(Label(plate, n.name, FsTitle, WoodDark, true)).Pad(68, 6, 16, 0);
-                Chip(note, n.role, LeafTint, 190, 50).TopL(334, 8, 190, 50);
+                // 12-13 (QW, owner feedback): 对话底纸让出场景高度，名牌、好感和正文分层排列。 建议
+                Single(Label(plate, n.name, FsHeading, WoodDark, true)).Pad(68, 6, 16, 0);
+                Chip(note, n.role, LeafTint, 190, 50).TopL(34 * GridStep, GridStep, 20 * GridStep, 5 * GridStep);
                 int f = Town.FriendOf(s, npc), hearts = Town.Hearts(f);
-                var row = Panel(note, "hearts", CreamDark, Capsule, false).TopL(540, 8, 408, 50);
+                // 12-13 (QW, owner feedback): 对话底纸让出场景高度，名牌、好感和正文分层排列。 建议
+                var row = Panel(note, "hearts", CreamDark, Capsule, false).TopL(56 * GridStep, GridStep, 43 * GridStep, 5 * GridStep);
                 // 12-13 (QU, review round 10): Keep the maximum value on the same line as the pulsing heart. 建议
                 Single(Label(row, $"好感 {f}/100", FsMin, Ink, true, TextAlignmentOptions.Right)).TopL(8, 1, 172, 48);
                 for (int i = 0; i < 5; i++)
@@ -75,14 +81,17 @@ namespace Lingmu.UI
                         pendingTalkGain = 0;
                     }
                 }
-                Label(note, "”", 84, Rule, true).TopR(30, 20, 76, 86);
+                // 12-13 (QW, owner feedback): 对话底纸让出场景高度，名牌、好感和正文分层排列。 建议
+                Label(note, "”", FsDisplay, Rule, true).TopR(3 * GridStep, GridStep, 6 * GridStep, 6 * GridStep);
                 KitImage(note, "deco_rule_wave_dots", 200).LowL(62, 12, 200, 36);
                 string line = talkNpc == npc ? talkLine : "";
-                var text = Label(note, "「" + line + "」", 35, Ink, false, TextAlignmentOptions.TopLeft);
-                text.Pad(50, 36, 92, 86); text.lineSpacing = 3;
-                text.enableAutoSizing = true; text.fontSizeMin = FsMin; text.fontSizeMax = 35 * TextScale;
+                // 12-13 (QW, owner feedback): 对话底纸让出场景高度，名牌、好感和正文分层排列。 建议
+                var text = Label(note, "「" + line + "」", FsBody, Ink, false, TextAlignmentOptions.TopLeft);
+                text.Pad(5 * GridStep, 5 * GridStep, 9 * GridStep, 8 * GridStep); text.lineSpacing = 22;
+                text.enableAutoSizing = true; text.fontSizeMin = FsMin; text.fontSizeMax = FsBody * TextScale;
                 if (first || typedFor != line) { typedFor = line; StartCoroutine(TypeOut(text)); }
-                var skip = note.gameObject.AddComponent<Button>(); skip.transition = Selectable.Transition.None;
+                // 12-13 (QW, owner feedback): 对话底纸让出场景高度，名牌、好感和正文分层排列。 建议
+                var skip = TapSurface(note);
                 skip.onClick.AddListener(() => text.maxVisibleCharacters = int.MaxValue);
                 var more = KitImage(note, "badge_star_gold", 62); more.LowR(32, 18, 62, 62); UiMotion.Bob(more, 4, .55f);
             }
@@ -92,7 +101,8 @@ namespace Lingmu.UI
                 || errand != null && !errand.done && Inventory.CountOf(s.inventory, errand.item) >= errand.n;
             if (npcTab == "talk" && errand != null && !errand.done)
             {
-                var slip = Framed(scr, "request slip", false).Dock(.5f, 1, .5f, 1, 22, -120, 502, 144);
+                // 12-13 (QW, owner feedback): 对话底纸让出场景高度，名牌、好感和正文分层排列。 建议
+                var slip = Framed(scr, "request slip", false).Dock(.5f, 1, .5f, 1, 0, -10 * GridStep, 52 * GridStep, 15 * GridStep);
                 // 12-13 (QV, review round 11): The optional request defines the upper edge of the stage.
                 focus.request = slip;
                 var token = Medal(slip, "sample", 126, Picked).TopL(10, 8, 126, 126);
@@ -110,23 +120,27 @@ namespace Lingmu.UI
             {
                 var (key, label) = acts[i]; bool on = npcTab == key;
                 // 12-12 (QT, precision round): Place each branch on cocoa, using the selected colour only for the open gift sheet. 建议
-                var bt = Button(scr, label, on ? Yellow : WoodMid, Ivory, key == "gift" ? KeyType : 35, () =>
+                // 12-13 (QW, owner feedback): 对话底纸让出场景高度，名牌、好感和正文分层排列。 建议
+                var bt = Button(scr, label, on ? Yellow : WoodMid, Ivory, KeyType, () =>
                 {
                     if (key == "bye") { Close(); return; }
                     if (key == "shop") { Open("shop"); return; }
                     npcTab = npcTab == key ? "talk" : key; selectedGift = null; questPage = null; Fill(openPanel);
                 });
-                // 12-12 (QT, precision round): Stagger the bubbles by their tails. Keep the exit operational at lower visual weight. 建议
-                bt.LowR(i % 2 == 0 ? 66 : 48, 398 + (acts.Count - 1 - i) * 150, 356, 116);
+
+                // 12-13 (QW, owner feedback): 对齐选项并隔开相邻触区。 建议
+                bt.LowR(6 * GridStep, (40 + (acts.Count - 1 - i) * 16) * GridStep, 37 * GridStep, Target);
                 // 12-13 (QV, review round 11): The first option reaches furthest towards the speaker.
                 if (i == 0) focus.choices = (RectTransform)bt.transform;
                 Tail((RectTransform)bt.transform, 48, on ? Yellow : WoodMid, Edge);
                 var ico = KitImage(bt.transform, key switch { "gift" => "heart", "quest" => "hud_quest", "shop" => "hud_shop", _ => "act_door" }, 54);
                 ico.Dock(0, .5f, 0, .5f, 20, 3, 54, 54);
-                bt.GetComponentInChildren<TextMeshProUGUI>().Pad(78, 8, 14, 0);
+                // 12-13 (QW, owner feedback): 对话底纸让出场景高度，名牌、好感和正文分层排列。 建议
+                bt.GetComponentInChildren<TextMeshProUGUI>().Pad(8 * GridStep, GridStep, 2 * GridStep, 0);
                 bt.GetComponent<UiPress>().Icon(ico);
                 if (key == "bye") bt.gameObject.AddComponent<CanvasGroup>().alpha = .78f;
-                if (key == "quest" && ready) KitImage(bt.transform, "dot_red_sticker", 36).TopR(2, -6, 36, 36);
+                // 12-13 (QW, owner feedback): 对话底纸让出场景高度，名牌、好感和正文分层排列。 建议
+                if (key == "quest" && ready) Badge(bt.transform, GridStep, GridStep);
             }
             if (npcTab == "gift") GiftBox(scr, s, npc, n);
             // 12-13 (QV, review round 11): All safe-area anchors exist before the first projection.
@@ -141,10 +155,13 @@ namespace Lingmu.UI
             for (float k = 0; t && t.isActiveAndEnabled && t.maxVisibleCharacters < total; k += Time.unscaledDeltaTime)
             { t.maxVisibleCharacters = Mathf.Max(t.maxVisibleCharacters, Mathf.FloorToInt(k * 32)); yield return null; }
         }
+        // 12-13 (QW, owner feedback): 送礼面板和立绘共用右侧预留宽度。 建议
+        const float GiftRight = 46 * GridStep, GiftWidth = 95 * GridStep;
         RectTransform SubBox(RectTransform scr, string title)
         {
             // 12-12 (QT, precision round): Center the gift page in the gap between character and choices. 建议
-            var r = Panel(scr, "sub", Color.white, PanelFrame).Dock(1, .5f, 1, .5f, -438, 20, 912, 700);
+            // 12-13 (QW, owner feedback): 送礼与委托使用一致的外边距，奖励和提交操作分区。 建议
+            var r = Panel(scr, "sub", Color.white, PanelFrame).Dock(1, .5f, 1, .5f, -GiftRight, 2 * GridStep, GiftWidth, 73 * GridStep);
             if (subFor != npcTab) UiMotion.PopIn(r);
             Ribbon(r, title, "heart", 640, false);
             CloseButton(r, () => { npcTab = "talk"; Fill(openPanel); }, Target).TopR(8, 0, Target, Target);
@@ -154,7 +171,8 @@ namespace Lingmu.UI
         {
             var bx = SubBox(scr, $"送{n.name}一件礼物");
             // 12-12 (QT, precision round): Group the preference stickers above the gift scroll. 建议
-            Panel(bx, "preferences", CreamDark, Capsule, false).TopL(26, 86, 860, 72);
+            // 12-13 (QW, owner feedback): 送礼与委托使用一致的外边距，奖励和提交操作分区。 建议
+            Panel(bx, "preferences", CreamDark, Capsule, false).TopL(3 * GridStep, 10 * GridStep, 89 * GridStep, 7 * GridStep);
             float x = 40;
             void Likes(string word, Color c, IEnumerable<string> ids)
             {
@@ -173,7 +191,8 @@ namespace Lingmu.UI
             var items = s.inventory.Where(st => !(GameData.Item(st.id)?.tool ?? true)).ToList();
             if (!items.Any(st => st.id == selectedGift)) selectedGift = null;
             // 12-12 (QR, review round 9): Keep the gift list below the close hit area and show two full thumb rows. 建议
-            var grid = SlotGrid(bx, "gift", new Vector2(34, -164), new Vector2(844, 348), Vector2.one * 148, 16, 5);
+            // 12-13 (QW, owner feedback): 送礼与委托使用一致的外边距，奖励和提交操作分区。 建议
+            var grid = SlotGrid(bx, "gift", new Vector2(4 * GridStep, -19 * GridStep), new Vector2(87 * GridStep, 35 * GridStep), Vector2.one * (16 * GridStep), GridStep, 5);
             foreach (var st in items)
             {
                 var id = st.id; string taste = Town.GiftTaste(npc, id);
@@ -189,9 +208,11 @@ namespace Lingmu.UI
             if (items.Count == 0) Hint(bx, "背包里没有能送的东西", Vector2.one * .5f, Vector2.zero, new Vector2(640, 60));
             string status = !can ? (today ? "今天已经送过了，明天再来吧" : "这周已经送了 2 次") : selectedGift == null ? "选一件礼物" : GiftLine(npc, selectedGift);
             // 12-12 (QR, review round 9): Allow a two-line gift explanation at the larger text setting. 建议
-            Label(bx, status, FsSub, Ink, false, TextAlignmentOptions.Left).LowL(38, 24, 542, 100);
-            // 12-12 (QT, precision round): Keep the gift action at title size. 建议
-            var give = Button(bx, "送给" + n.name, Yellow, Ink, FsTitle, () =>
+            // 12-13 (QW, owner feedback): 送礼与委托使用一致的外边距，奖励和提交操作分区。 建议
+            Label(bx, status, FsSub, Ink, false, TextAlignmentOptions.Left).LowL(4 * GridStep, 3 * GridStep, 55 * GridStep, Target);
+
+            // 12-13 (QW, owner feedback): 送礼与委托使用一致的外边距，奖励和提交操作分区。 建议
+            var give = Button(bx, "送给" + n.name, Yellow, Ink, FsHeading, () =>
             {
                 if (selectedGift == null) return;
                 var r = Town.Gift(s, npc, selectedGift);
@@ -202,14 +223,16 @@ namespace Lingmu.UI
                 selectedGift = null; session.AfterAction();
             });
             // 12-12 (QT, precision round): Keep a full thumb target and space for long names. 建议
-            give.LowR(38, 30, 286, Target); give.interactable = can && selectedGift != null;
+            // 12-13 (QW, owner feedback): 送礼与委托使用一致的外边距，奖励和提交操作分区。 建议
+            give.LowR(4 * GridStep, 3 * GridStep, 30 * GridStep, Target); give.interactable = can && selectedGift != null;
         }
         static string GiftLine(string npc, string id) => $"送出{Name(id)}：" + (Town.GiftTaste(npc, id) switch
         { "love" => "最喜欢！好感 +10", "like" => "喜欢，好感 +5", "dislike" => "不太喜欢，好感 −3", _ => "好感 +2" });
 
         void QuestBox(RectTransform scr, GameState s, string npc, NpcDef n)
         {
-            var bx = Framed(scr, "errand panel").Middle(0, 0, 1050, 640);
+            // 12-13 (QW, owner feedback): 送礼与委托使用一致的外边距，奖励和提交操作分区。 建议
+            var bx = Framed(scr, "errand panel").Middle(0, 0, 110 * GridStep, 67 * GridStep);
             if (subFor != npcTab) UiMotion.PopIn(bx);
             // 12-12 (QT, precision round): Pin the resident and folded note to a single commission page. 建议
             var portrait = Kit6("npc_" + npc) ?? Resources.Load<Sprite>("Icons/Npcs/npc_" + npc) ?? Resources.Load<Sprite>("UI/Portraits/npc_" + npc);
@@ -226,7 +249,8 @@ namespace Lingmu.UI
             if (locked != null) pages.Add("locked");
             int index = Mathf.Max(0, pages.IndexOf(questPage));
             // 12-12 (QT, precision round): The request paper owns the fold and blank states as well as active tasks. 建议
-            var card = Panel(bx, "current task", Color.white, MilkCard, false).TopL(32, 112, 986, 352);
+            // 12-13 (QW, owner feedback): 送礼与委托使用一致的外边距，奖励和提交操作分区。 建议
+            var card = Panel(bx, "current task", Color.white, MilkCard, false).TopL(4 * GridStep, 12 * GridStep, 102 * GridStep, 37 * GridStep);
             KitGlyph(card, "fold", Kit5("deco_corner_fold")).TopR(4, 4, 46, 46);
             questPage = pages.Count > 0 ? pages[index] : null;
             if (questPage == "daily") ErrandCard(card, s, npc, n);
@@ -253,13 +277,15 @@ namespace Lingmu.UI
         // 12-12 (QT, precision round): Use a single dotted divider and a separate green reward strip on both kinds of commission. 建议
         static void RewardSlip(RectTransform c, string text)
         {
-            KitGlyph(c, "reward rule", Kit5("deco_rule_dots")).TopL(32, 219, 620, 36);
-            var strip = Panel(c, "reward strip", LeafTint, FlatSmall, false).LowL(22, 16, 942, 88);
+            // 12-13 (QW, owner feedback): 送礼与委托使用一致的外边距，奖励和提交操作分区。 建议
+            KitGlyph(c, "reward rule", Kit5("deco_rule_dots")).TopL(3 * GridStep, 23 * GridStep, 65 * GridStep, 3 * GridStep);
+            var strip = Panel(c, "reward strip", LeafTint, FlatSmall, false).LowL(2 * GridStep, 2 * GridStep, 98 * GridStep, 9 * GridStep);
             KitImage(strip, "clover", 56).TopL(12, 16, 56, 56);
             KitImage(strip, "heart", 44).TopR(14, 22, 44, 44);
             var caption = Label(strip, text, FsSub, GrassDark, true, TextAlignmentOptions.Left);
             caption.Pad(80, 2, 66, 2); caption.enableAutoSizing = true;
-            caption.fontSizeMin = FsMin; caption.fontSizeMax = FsSub;
+            // 12-13 (QW, owner feedback): 奖励条随大字设置缩放。
+            caption.fontSizeMin = FsMin; caption.fontSizeMax = FsSub * TextScale;
         }
 
         void ErrandCard(RectTransform list, GameState s, string npc, NpcDef n)
@@ -272,15 +298,18 @@ namespace Lingmu.UI
             var token = Medal(c, "sample", 82, SeaTint).TopL(22, 4, 82, 82);
             KitGlyph(token, "request", Icon(e.item)).rectTransform.Fill(9);
             Single(Label(c, $"{Name(e.item)} ×{e.n}", FsBody, WoodDark, true, TextAlignmentOptions.Left)).TopL(122, 14, 570, 64);
+            // 12-13 (QW, owner feedback): 送礼与委托使用一致的外边距，奖励和提交操作分区。 建议
             Label(c, e.done ? TownLines.Pick(s, $"errands.{npc}.done", "谢谢你！明天还会有新的小委托。", npc.Length) : ErrandAsk(npc, e),
-                FsSub, Ink, false, TextAlignmentOptions.Left).TopL(36, 88, 668, 96);
+                FsSub, Ink, false, TextAlignmentOptions.Left).TopL(4 * GridStep, 9 * GridStep, 68 * GridStep, 9 * GridStep);
             // 12-12 (QT, precision round): Keep the count clear of the sprout divider. 建议
-            Label(c, e.done ? "今日已交付" : $"背包里有 {have} 件", FsSub, Ink, true, TextAlignmentOptions.Left).TopL(36, 174, 584, 48);
+            // 12-13 (QW, owner feedback): 送礼与委托使用一致的外边距，奖励和提交操作分区。 建议
+            Label(c, e.done ? "今日已交付" : $"背包里有 {have} 件", FsSub, Ink, true, TextAlignmentOptions.Left).TopL(4 * GridStep, 18 * GridStep, 60 * GridStep, 5 * GridStep);
             string status = e.done ? "已完成" : have >= e.n ? "可以交付" : $"还差 {e.n - have} 件";
             // 12-12 (QT, precision round): Stack amount and delivery tightly over the reward. 建议
             Chip(c, status, e.done || have >= e.n ? Hex("dae9cd") : Hex("f6ddd3"), 202, 48).TopR(34, 44, 202, 48);
             RewardSlip(c, $"奖励　四叶草 +{e.clover}　好感 +{e.friend}");
-            var bt = Button(c, e.done ? "明天再来" : "交付", e.done ? CreamDark : Yellow, Ink, FsTitle, () =>
+            // 12-13 (QW, owner feedback): 送礼与委托使用一致的外边距，奖励和提交操作分区。 建议
+            var bt = Button(c, e.done ? "明天再来" : "交付", e.done ? CreamDark : Yellow, Ink, FsHeading, () =>
             {
                 var r = Errands.Fulfil(s, npc);
                 string thanks = TownLines.Pick(s, $"errands.{npc}.thanks", "太好了，帮大忙了！", npc.Length);
@@ -290,7 +319,8 @@ namespace Lingmu.UI
                 session.AfterAction();
             });
             // 12-12 (QT, precision round): Align the request action with the story action. 建议
-            bt.Dock(1, .5f, 1, .5f, -34, 12, 202, Target); bt.interactable = !e.done && have >= e.n;
+            // 12-13 (QW, owner feedback): 送礼与委托使用一致的外边距，奖励和提交操作分区。 建议
+            bt.Dock(1, .5f, 1, .5f, -3 * GridStep, 2 * GridStep, 22 * GridStep, Target); bt.interactable = !e.done && have >= e.n;
         }
         void QuestCard(RectTransform list, GameState s, QuestDef q, bool active, NpcDef n)
         {
@@ -299,7 +329,8 @@ namespace Lingmu.UI
             // 12-12 (QR, review round 9): Align the story request with the daily card and leave two full lines for long requests. 建议
             KitImage(c, active ? "quest_mark" : "sparkle", 44).TopL(32, 20, 44, 44);
             Single(Label(c, (active ? "进行中 · " : "新委托 · ") + q.title, FsBody, WoodDark, true, TextAlignmentOptions.Left)).TopL(88, 16, 608, 52);
-            Label(c, q.ask, FsMin, Ink, false, TextAlignmentOptions.Left).TopL(36, 72, 674, 88);
+            // 12-13 (QW, owner feedback): 送礼与委托使用一致的外边距，奖励和提交操作分区。 建议
+            Label(c, q.ask, FsMin, Ink, false, TextAlignmentOptions.Left).TopL(4 * GridStep, 7.5f * GridStep, 68 * GridStep, 10 * GridStep);
             float x = 36;
             foreach (var kv in q.need)
             {
@@ -339,7 +370,8 @@ namespace Lingmu.UI
                 Chip(c, reason, Hex("f6ddd3"), 250, 48).TopR(10, 44, 250, 48);
             }
             // 12-12 (QT, precision round): Keep one large action for an available story. 建议
-            var bt = Button(c, active ? "交委托" : "接受", active ? Yellow : Grass, active ? Ink : Color.white, FsTitle, () =>
+            // 12-13 (QW, owner feedback): 送礼与委托使用一致的外边距，奖励和提交操作分区。 建议
+            var bt = Button(c, active ? "交委托" : "接受", active ? Yellow : Grass, active ? Ink : Color.white, FsHeading, () =>
             {
                 if (active)
                 {
@@ -352,7 +384,8 @@ namespace Lingmu.UI
                 session.AfterAction();
             });
             // 12-12 (QT, precision round): Match the daily request target. 建议
-            bt.Dock(1, .5f, 1, .5f, -34, 12, 202, Target); bt.interactable = ready;
+            // 12-13 (QW, owner feedback): 送礼与委托使用一致的外边距，奖励和提交操作分区。 建议
+            bt.Dock(1, .5f, 1, .5f, -3 * GridStep, 2 * GridStep, 22 * GridStep, Target); bt.interactable = ready;
         }
     }
 

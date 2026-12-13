@@ -18,59 +18,53 @@ namespace Lingmu.UI
         void FillSettings()
         {
             var s = session.S;
-            var b = NewBox("设置", new Vector2(1180, 1016));
+            // 12-13 (QW, owner feedback): 设置行共用网格，滑杆与分段键右对齐。 建议
+            var b = NewBox("设置", new Vector2(124 * GridStep, 104 * GridStep));
             var when = s.savedAt > 0 ? System.DateTimeOffset.FromUnixTimeMilliseconds(s.savedAt).ToLocalTime().ToString("HH:mm") : "--:--";
             // 12-12 (QT, precision round): Keep saved-at information on a separate, readable capsule in the cocoa cover. 建议
-            var saved = Panel(b, "save stamp", CreamDark, Capsule, false).TopR(138, 18, 524, 60);
+            // 12-13 (QW, owner feedback): 设置行共用网格，滑杆与分段键右对齐。 建议
+            var saved = Panel(b, "save stamp", CreamDark, Capsule, false).TopR(14 * GridStep, 2 * GridStep, 52 * GridStep, 6 * GridStep);
             KitImage(saved, "orn_cloud", 66).TopL(-8, 2, 66, 52);
             Single(Label(saved, $"进度会自动保存（上次 {when}）", FsSub, Ink, true)).Pad(54, 2, 10, 0);
-            float y = -114;
+            // 12-13 (QW, owner feedback): 设置行共用网格，滑杆与分段键右对齐。 建议
+            float y = -11 * GridStep;
             int stripe = 0;
             RectTransform Row(string label)
             {
                 // 12-12 (QT, precision round): Alternate milk and oat leaves with related feature seals. 建议
-                var row = Panel(b, "row " + label, Color.white, stripe++ % 2 == 0 ? SubCard : MilkCard, false)
-                    .Dock(.5f, 1, .5f, 1, 0, y, 1080, 124);
-                var seal = Medal(row, "option", 82, label is "音乐" or "音效" ? LeafTint : SeaTint).TopL(20, 18, 82, 82);
+                // 12-13 (QW, owner feedback): 设置行共用网格，滑杆与分段键右对齐。 建议
+                var row = ListRow(b, "row " + label, 13 * GridStep, stripe++ % 2 != 0);
+                row.Dock(.5f, 1, .5f, 1, 0, y, 116 * GridStep, 13 * GridStep);
+                var seal = Medal(row, "option", 9 * GridStep, label is "音乐" or "音效" ? LeafTint : SeaTint)
+                    .TopL(2 * GridStep, 2 * GridStep, 9 * GridStep, 9 * GridStep);
                 KitGlyph(seal, "icon", label switch {
                     "字号" => Kit("hud_dex"), "画质" => Kit("hud_camera"), "帧率" => Kit("icon_wind_gale"),
                     "音乐" => Kit5("icon_music"), _ => Kit("hud_settings")
                 }).rectTransform.Fill(10);
-                Label(row, label, FsBody, WoodDark, true, TextAlignmentOptions.Left).TopL(122, 27, 220, 62);
-                y -= 146;
+                // 12-13 (QW, owner feedback): 设置行共用网格，滑杆与分段键右对齐。 建议
+                Label(row, label, FsBody, WoodDark, true, TextAlignmentOptions.Left).TopL(13 * GridStep, 3 * GridStep, 22 * GridStep, 7 * GridStep);
+                y -= 16 * GridStep;
                 return row;
             }
             void Choice(RectTransform row, string[] options, int current, System.Action<int> pick)
             {
                 // 12-12 (QT, precision round): Anchor the two explicit selections in the same recessed switch as the drawer. 建议
-                Panel(row, "well", Color.white, SlotFilled, false).TopR(36, 6, 556, 110);
+                // 12-13 (QW, owner feedback): 设置行共用网格，滑杆与分段键右对齐。 建议
+                Panel(row, "well", Color.white, SlotFilled, false).TopR(3 * GridStep, GridStep, 60 * GridStep, Target);
                 for (int i = 0; i < options.Length; i++)
                 {
                     int k = i;
-                    Segment(row, "button " + options[i], options[i], i == current, () => { pick(k); Fill("settings"); }, 488 + i * 278, 6, 278, 110);
+                    // 12-13 (QW, owner feedback): 设置行共用网格，滑杆与分段键右对齐。 建议
+                    Segment(row, "button " + options[i], options[i], i == current, () => { pick(k); Fill("settings"); }, (53 + i * 30) * GridStep, GridStep, 30 * GridStep, Target);
                 }
             }
             void Volume(RectTransform row, float value, System.Action<float> set)
             {
-                // 12-12 (QR, review round 9): Let a finger grab the full slider height without inflating the painted track. Leave space beside minus. 建议
-                var trackImage = Panel(row, "slider", Color.white, BarTrack, true);
-                // 12-12 (QT, precision round): Draw a 14-pixel groove without reducing the drag target. 建议
-                const float height = 14 * Unit;
-                var track = trackImage.Dock(1, .5f, 1, .5f, -160, 0, 340, height);
-                float pad = (height - UiPress.TapSize(modalSafe)) * .5f;
-                trackImage.raycastPadding = new Vector4(0, pad, 0, pad);
-                var fillArea = Rect("fill area", track).Fill(3);
-                var fillImg = Panel(fillArea, "fill", Grass, BarFill, false); fillImg.rectTransform.Fill();
-                var handleArea = Rect("handle area", track).Fill();
-                var knobImg = Panel(handleArea, "knob", Color.white, Kit5("slider_knob_cloud") ?? Kit5("slider_knob") ?? FlatCircle, false);
-                // 12-12 (QT, precision round): Make the cloud easy to see under a fingertip. 建议
-                knobImg.rectTransform.sizeDelta = new Vector2(76, 62);
-                track.gameObject.AddComponent<VolumeGrip>().handle = knobImg.rectTransform;
-                var sl = track.gameObject.AddComponent<Slider>();
-                sl.fillRect = fillImg.rectTransform; sl.handleRect = knobImg.rectTransform; sl.targetGraphic = knobImg;
-                sl.minValue = 0f; sl.maxValue = 1f; sl.value = value;
+                // 12-13 (QW, owner feedback): 设置行共用网格，滑杆与分段键右对齐。 建议
+                var sl = SliderRow(row, value);
                 var pct = Single(Label(row, Mathf.RoundToInt(value * 100) + "%", FsSub, WoodDark, true, TextAlignmentOptions.Right));
-                pct.rectTransform.Place(new Vector2(1, 0.5f), new Vector2(1, 0.5f), new Vector2(-24, 0), new Vector2(90, 44));
+                // 12-13 (QW, owner feedback): 设置行共用网格，滑杆与分段键右对齐。 建议
+                pct.Dock(1, .5f, 1, .5f, -3 * GridStep, 0, 10 * GridStep, 5 * GridStep);
                 // 12-12 (QT, precision round): Refresh percentage only on a new step; leave value persistence with the existing callback. 建议
                 int percent = Mathf.RoundToInt(value * 100);
                 sl.onValueChanged.AddListener(v =>
@@ -80,13 +74,18 @@ namespace Lingmu.UI
                     if (next == percent) return;
                     percent = next; pct.SetText("{0}%", (float)next); set(q);
                 });
-                // 12-12 (QR, review round 9): Share the stepper's matte minus and avoid the oversized painted rim. 建议
-                // 12-12 (QT, precision round): Continue from the value the thumb shows after a drag. 建议
-                var minus = Button(row, "−", Milk, WoodDark, FsTitle, () => { set(Mathf.Max(0, Mathf.Round(sl.value * 10 - 1) / 10)); Fill("settings"); }, HudFrost);
-                // 12-12 (QT, precision round): Leave room for the cloud even when volume is zero. 建议
-                minus.Dock(1, .5f, 1, .5f, -562, 0, Target, Target);
+                // 12-13 (QW, owner feedback): 设置行共用网格，滑杆与分段键右对齐。 建议
+                var minus = StepKey(row, "−", () => { set(Mathf.Max(0, Mathf.Round(sl.value * 10 - 1) / 10)); Fill("settings"); });
+                minus.Dock(1, .5f, 1, .5f, -59 * GridStep, 0, Target, Target);
             }
-            Choice(Row("字号"), new[] { "标准", "大" }, Prefs.LargeText ? 1 : 0, k => { Prefs.LargeText = k == 1; ApplyTextScale(transform); });
+            // 12-13 (QW, owner feedback): 切换字号时重算浮标宽度，避免沿用小字时的短底板。 建议
+            Choice(Row("字号"), new[] { "标准", "大" }, Prefs.LargeText ? 1 : 0, k =>
+            {
+                float previous = TextScale;
+                Prefs.LargeText = k == 1;
+                ApplyTextScale(transform, previous);
+                labelLooks.Clear();
+            });
             Choice(Row("画质"), new[] { "流畅", "精美" }, Prefs.Quality, k => Prefs.Quality = k);
             Choice(Row("帧率"), new[] { "省电 30", "流畅 60" }, Prefs.Fps60 ? 1 : 0, k => Prefs.Fps60 = k == 1);
             Volume(Row("音乐"), Prefs.Music, v => { Prefs.Music = v; GameAudio.Refresh(); });
@@ -96,18 +95,31 @@ namespace Lingmu.UI
             if (guideLeft)
             {
                 bool off = Guide.State(s).off;
-                var g = Button(b, off ? "打开新手目标" : "关闭新手目标", Cream, WoodDark, FsBody, () => { Guide.SetOff(s, !off); session.Save(); RefreshHud(); Fill("settings"); });
-                // 12-12 (QT, precision round): Match both footer hit areas and the single primary label. 建议
-                ((RectTransform)g.transform).Place(new Vector2(0.5f, 0), new Vector2(1, 0), new Vector2(-14, 40), new Vector2(360, 110));
+                // 12-13 (QW, owner feedback): 目标开关显示当前状态，离开页面保持次要。 建议
+                var g = ToggleKey(b, off ? "打开新手目标" : "关闭新手目标", !off,
+                    () => { Guide.SetOff(s, !off); session.Save(); RefreshHud(); Fill("settings"); });
+                g.Dock(.5f, 0, 1, 0, -GridStep, 1.5f * GridStep, 38 * GridStep, Target);
             }
-            var title = Button(b, "回到标题页", Yellow, WoodDark, FsTitle, () => { session.ReturnToTitle(); Close(); });
-            ((RectTransform)title.transform).Place(new Vector2(0.5f, 0), new Vector2(guideLeft ? 0 : 0.5f, 0), new Vector2(guideLeft ? 14 : 0, 40), new Vector2(360, 110));
+            // 12-13 (QW, owner feedback): 设置行共用网格，滑杆与分段键右对齐。 建议
+            var title = Button(b, "回到标题页", CreamDark, WoodDark, FsBody, () => { session.ReturnToTitle(); Close(); });
+            title.Dock(.5f, 0, guideLeft ? 0 : .5f, 0, guideLeft ? GridStep : 0, 1.5f * GridStep, 38 * GridStep, Target);
         }
     }
     // 12-12 (QT, precision round): Respond to pointer events without a per-frame slider polling loop. 建议
-    internal sealed class VolumeGrip : MonoBehaviour, UnityEngine.EventSystems.IPointerDownHandler, UnityEngine.EventSystems.IPointerUpHandler
+    // 12-13 (QW, owner feedback): 轨道只占两格，手指可在滑块边缘按下，安全区变动时重算。 建议
+    internal sealed class VolumeGrip : UnityEngine.EventSystems.UIBehaviour, UnityEngine.EventSystems.IPointerDownHandler, UnityEngine.EventSystems.IPointerUpHandler
     {
+        // 12-13 (QW, owner feedback): 轨道只占两格，手指可在滑块边缘按下，安全区变动时重算。 建议
         internal RectTransform handle;
+        protected override void OnEnable() { base.OnEnable(); Fit(); }
+        protected override void OnRectTransformDimensionsChange() { base.OnRectTransformDimensionsChange(); Fit(); }
+        void Fit()
+        {
+            var track = GetComponent<Image>();
+            if (!track || !transform.parent) return;
+            float y = Mathf.Min(0, (track.rectTransform.rect.height - UiPress.TapSize(transform.parent)) * .5f);
+            track.raycastPadding = new Vector4(-4 * GridStep, y, -4 * GridStep, y);
+        }
         public void OnPointerDown(UnityEngine.EventSystems.PointerEventData e) => handle.localScale = Vector3.one * 1.12f;
         public void OnPointerUp(UnityEngine.EventSystems.PointerEventData e) => handle.localScale = Vector3.one;
     }

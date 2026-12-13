@@ -147,7 +147,8 @@ namespace Lingmu.Game
             landingPose = false;
             if (blink) blink.Hold = false;
             if (anim && anim.runtimeAnimatorController && anim.HasState(0, Animator.StringToHash("Move")))
-                anim.CrossFadeInFixedTime("Move", .22f, 0);
+                // 12-13 (QW, owner feedback): Clear a fidget quickly when notice takes over. 建议
+                anim.CrossFadeInFixedTime("Move", .12f, 0);
             fidget = null;
         }
         void BeginFidget(string what)

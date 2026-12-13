@@ -17,7 +17,9 @@ namespace Lingmu.UI
         readonly Dictionary<string, float> scrollAt = new Dictionary<string, float>();
         readonly List<(ScrollRect sr, string key, bool horizontal)> scrollPending = new List<(ScrollRect, string, bool)>();
         // 12-12 (QR, review round 9): Leave a full thumb row between the header and stock, with a separate footer for quantity controls. 建议
-        static readonly Vector2 ItemBox = new Vector2(1600, 936), DetailAt = new Vector2(-36, -108), DetailSize = new Vector2(578, 788);
+        // 12-13 (QW, owner feedback): 分类共用分段键，六个页签与五列物品共用同一列宽。 建议
+        static readonly Vector2 ItemBox = new Vector2(168 * GridStep, 98 * GridStep), DetailAt = new Vector2(-4 * GridStep, -12 * GridStep),
+            DetailSize = new Vector2(60 * GridStep, 82 * GridStep);
         // 12-12 (QR, review round 9): Use the category's own wash for the tab, without loading a second skin. 建议
         static readonly (string key, string label, string icon)[] ItemTabs =
         {
@@ -59,19 +61,12 @@ namespace Lingmu.UI
                 if (key != "all" && !have.Contains(key)) continue;
                 var k = key;
                 bool on = key == itemTab;
-                var hit = Panel(parent, "tab " + label, Color.clear, FlatSmall);
-                // 12-12 (QT, precision round): Raise the selected ear above the row without moving the tap target. 建议
-                hit.TopL(x, -pos.y, 152, 112);
-                var tile = Panel(hit.transform, "face", Color.white, on ? TabOn : TabOff, false);
-                tile.Middle(0, 0, 140, 78);
-                var button = KitClick(hit, () => { if (itemTab != k) { itemTab = k; qty = 1; Fill(openPanel); } }, tile);
-                var im = KitGlyph(tile.transform, "icon", Kit(icon) ?? Icon(icon));
-                im.Middle(-38, 1, 42, 42);
-                var caption = Single(Label(tile.transform, label, KeyType, on ? WoodDark : Muted, true));
-                caption.Middle(im.enabled ? 24 : 0, 1, 78, 44);
-                Dress(button, tile, caption, CreamDark, true, on);
-                if (on) KitImage(tile.transform, "deco_sprout_twin", 32).TopR(6, -16, 32, 24);
-                x += 152;
+                // 12-13 (QW, owner feedback): 分类共用分段键，六个页签与五列物品共用同一列宽。 建议
+                Segment(parent, "tab " + label, label, on, () =>
+                {
+                    if (itemTab != k) { itemTab = k; qty = 1; Fill(openPanel); }
+                }, x, -pos.y, 16 * GridStep, Target, Kit(icon) ?? Icon(icon));
+                x += 16 * GridStep;
             }
         }
         RectTransform SlotGrid(RectTransform parent, string key, Vector2 pos, Vector2 size, Vector2 cell, float gap, int cols, bool horizontal = false)
@@ -158,7 +153,8 @@ namespace Lingmu.UI
             {
                 string value = count.ToString();
                 // 12-12 (QT, precision round): A cocoa count stays readable over pale items. 建议
-                var badge = Panel(cell, "count", WoodMid, Capsule, false).LowR(6, 6, 24 + 18 * value.Length, 36);
+                // 12-13 (QW, owner feedback): 分类共用分段键，六个页签与五列物品共用同一列宽。 建议
+                var badge = Panel(cell, "count", WoodMid, Capsule, false).LowR(GridStep, GridStep, GridCeil(2 * GridStep + FsMin * value.Length), 4 * GridStep);
                 Single(Label(badge, value, FsMin, Ivory, true)).rectTransform.Fill();
             }
             return cell;
@@ -182,7 +178,8 @@ namespace Lingmu.UI
             string digits = price.ToString();
             float half = 22 + digits.Length * 9;
             Clover(priceTag, 36).Middle(-half + 18, 0, 36, 36);
-            Single(Label(priceTag, digits, 31, affordable ? Ivory : Hex("FFBDAE"), true, TextAlignmentOptions.Left))
+            // 12-13 (QW, owner feedback): 分类共用分段键，六个页签与五列物品共用同一列宽。 建议
+            Single(Label(priceTag, digits, FsBody, affordable ? Ivory : Hex("FFBDAE"), true, TextAlignmentOptions.Left))
                 .Dock(.5f, .5f, 0, .5f, -half + 44, 0, 106, 44);
             if (seeds)
             {
@@ -197,7 +194,8 @@ namespace Lingmu.UI
         {
             // Unified single big panel with internal right detail sub-card (no 16px scene gap or corner-riding close button)
             // 12-12 (QR, review round 9): Align the column rule with the detail sheet. 建议
-            Panel(b, "split rule", Rule, FlatSmall, false).TopL(962, -DetailAt.y, 2, DetailSize.y);
+            // 12-13 (QW, owner feedback): 分类共用分段键，六个页签与五列物品共用同一列宽。 建议
+            Panel(b, "split rule", Rule, FlatSmall, false).TopL(102 * GridStep, -DetailAt.y, 2, DetailSize.y);
         }
         static void DashedLine(RectTransform parent, float y, float width)
         {
@@ -207,8 +205,9 @@ namespace Lingmu.UI
             divider.Dock(.5f, 1, .5f, .5f, 0, y, width, 30);
         }
         // 12-12 (QT, precision round): The seed counter is a narrower two-column stall with the same purchasing controls. 建议
+        // 12-13 (QW, owner feedback): 种子详情给长说明和数量操作各留一行。 建议
         RectTransform ItemDetailSurface(RectTransform p) => SubPanel(p, "detail", Color.white, false).rectTransform
-            .Place(Vector2.one, Vector2.one, DetailAt, openPanel == "seeds" ? new Vector2(578, 738) : DetailSize);
+            .Place(Vector2.one, Vector2.one, DetailAt, openPanel == "seeds" ? new Vector2(DetailSize.x, 79 * GridStep) : DetailSize);
 
         RectTransform DetailCard(RectTransform parent, string id, string extra, bool compact = false, string useHint = null)
         {
@@ -230,26 +229,31 @@ namespace Lingmu.UI
             }
             // 12-12 (QT, precision round): Align the description to the lower edge of the raised disc. 建议
             float y = well + (raised ? -12 : 24);
-            Single(Label(card, def.name, 34, WoodDark, true)).Dock(.5f, 1, .5f, 1, 0, -y, width, 48);
+            // 12-13 (QW, owner feedback): 分类共用分段键，六个页签与五列物品共用同一列宽。 建议
+            Single(Label(card, def.name, FsHeading, WoodDark, true)).Dock(.5f, 1, .5f, 1, 0, -y, width, 48);
             y += 52;
             Chip(card, def.tag ?? "", TabColor(TabOf(id)), 128, 40).Dock(.5f, 1, .5f, 1, 0, -y, 128, 40);
             y += 52;
-            if (!store) DashedLine(card, -y, width);
-            y += 8;
+            // 12-13 (QW, owner feedback): The 30-unit rule art is centred on its y. Clear the chip above it and the text below it. 建议
+            if (!store) { y += 16; DashedLine(card, -y, width); y += 27; }
+            else y += 8;
             string text = (useHint == null ? "" : useHint.Replace("\n", "，") + "\n") + (def.desc ?? "") + (string.IsNullOrWhiteSpace(extra) ? "" : "\n" + extra);
             // 12-12 (QR, review round 9): Fit real copy above the controls and give a two-line aside its own space, including at large type. 建议
             var desc = Label(card, text, FsSub, Ink, false, TextAlignmentOptions.TopLeft);
             // 12-12 (QT, precision round): Reserve a full four-line block for the longest skill book. 建议
-            float end = store ? card.sizeDelta.y - 320 : !compact ? 558 : openPanel == "craft" ? 400 : 448;
-            if (store) { desc.alignment = TextAlignmentOptions.Top; desc.overflowMode = TextOverflowModes.Ellipsis; }
-            float h = Mathf.Clamp(desc.GetPreferredValues(text, width, 0).y + 8, 44, end - y);
+            // 12-13 (QW, owner feedback): 为总价、材料和计数器保留独立空间，背包另留引言框。 建议
+            float end = !compact ? 57 * GridStep : openPanel == "craft" ? 38 * GridStep : card.sizeDelta.y - 37 * GridStep;
+            // 12-13 (QW, owner feedback): 分类共用分段键，六个页签与五列物品共用同一列宽。 建议
+            if (store) desc.alignment = TextAlignmentOptions.Top;
+            float h = Mathf.Clamp(GridCeil(desc.GetPreferredValues(text, width, 0).y + GridStep), 5 * GridStep, end - y);
             desc.Dock(.5f, 1, .5f, 1, 0, -y, width, h);
             desc.enableAutoSizing = true; desc.fontSizeMin = FsMin; desc.fontSizeMax = FsSub * TextScale;
             if (!compact && !string.IsNullOrEmpty(def.quip))
             {
                 var q = Panel(card, "quip box", Milk, FlatSmall, false).Dock(.5f, 1, .5f, 1, 0, -y - h - 12, width, 86);
                 var quote = Label(q, "「" + def.quip + "」", FsMin, Muted, false, TextAlignmentOptions.Left);
-                quote.Pad(14, 4, 14, 4); quote.overflowMode = TextOverflowModes.Ellipsis;
+                // 12-13 (QW, owner feedback): 分类共用分段键，六个页签与五列物品共用同一列宽。 建议
+                quote.Pad(1.5f * GridStep, 4, 1.5f * GridStep, 4);
             }
             return card;
         }
@@ -258,17 +262,20 @@ namespace Lingmu.UI
             max = Mathf.Max(1, max); qty = Mathf.Clamp(qty, 1, max);
             // 12-12 (QT, precision round): Independent thumb targets flank an inset readout. Keep the shortcut quiet. 建议
             // 12-12 (QT, precision round): Use full circular quantity targets for crafting and shipping too. 建议
+            // 12-13 (QW, owner feedback): 数量控件对齐底部操作，减、加和最多保持独立触区。 建议
             float tap = Target;
-            var row = Rect("stepper", parent).Dock(.5f, 0, .5f, 0, pos.x, pos.y, 534, tap);
+            var row = Rect("stepper", parent).Dock(.5f, 0, .5f, 0, pos.x, pos.y, 56 * GridStep, tap);
             void Change(int n) { qty = Mathf.Clamp(n, 1, max); Fill(openPanel); }
-            var minus = Button(row, "−", Milk, WoodDark, FsTitle, () => Change(qty - 1), HudFrost);
+            // 12-13 (QW, owner feedback): 数量控件对齐底部操作，减、加和最多保持独立触区。 建议
+            var minus = StepKey(row, "−", () => Change(qty - 1));
             minus.LowL(0, 0, tap, tap); minus.interactable = qty > 1;
-            var value = Panel(row, "amount", Color.white, SlotFilled, false).Middle(-99, 0, 102, 78);
-            Label(value, qty.ToString(), 38, WoodDark, true).rectTransform.Fill();
-            var plus = Button(row, "+", Milk, WoodDark, FsTitle, () => Change(qty + 1), HudFrost);
-            plus.LowL(230, 0, tap, tap); plus.interactable = qty < max;
-            var most = Button(row, $"最多 {max}", CreamDark, Ink, FsMin, () => Change(max));
-            most.LowR(0, 0, 164, tap); most.interactable = qty < max;
+            // 12-13 (QW, owner feedback): 数量控件对齐底部操作，减、加和最多保持独立触区。 建议
+            var value = Panel(row, "amount", Color.white, SlotFilled, false).Middle(-10 * GridStep, 0, 10 * GridStep, 8 * GridStep);
+            Single(Label(value, qty.ToString(), FsHeading, WoodDark, true)).rectTransform.Fill();
+            var plus = StepKey(row, "+", () => Change(qty + 1));
+            plus.LowL(25 * GridStep, 0, tap, tap); plus.interactable = qty < max;
+            var most = Button(row, $"最多 {max}", Cream, Ink, FsSub, () => Change(max));
+            most.LowR(0, 0, 17 * GridStep, tap); most.interactable = qty < max;
         }
         void CloverLine(RectTransform parent, Vector2 pos, string label, string value, Color valueColor)
         {
@@ -280,9 +287,11 @@ namespace Lingmu.UI
         void CloverChip(RectTransform box)
         {
             // 12-12 (QT, precision round): Hold the same high-contrast balance over the awning and on plain sheets. 建议
-            var c = Panel(box, "clover chip", WoodMid, Capsule, false, true).TopR(132, 4, 232, 64);
+            // 12-13 (QW, owner feedback): 数量控件对齐底部操作，减、加和最多保持独立触区。 建议
+            var c = Panel(box, "clover chip", WoodMid, Capsule, false, true).TopR(14 * GridStep, 2 * GridStep, 24 * GridStep, 6 * GridStep);
             Clover(c, 54).TopL(6, 5, 54, 54);
-            Single(Label(c, session.S.clover.ToString(), 32, Ivory, true, TextAlignmentOptions.Right)).Pad(66, 0, 22, 0);
+            // 12-13 (QW, owner feedback): 数量控件对齐底部操作，减、加和最多保持独立触区。 建议
+            Single(Label(c, session.S.clover.ToString(), FsBody, Ivory, true, TextAlignmentOptions.Right)).Pad(66, 0, 22, 0);
         }
         Button MainButton(RectTransform card, string label, Action act)
         {
@@ -290,9 +299,11 @@ namespace Lingmu.UI
             // 12-13 (QT, G3 review): Give the purchase the widest, only saturated action. Its label at body size filled only
             // ~29% of the 110-unit key (the styleframes read ~45%), so primary keys use the title size. 建议
             bool store = openPanel is "shop" or "seeds";
-            var b = Button(card, label, use ? Grass : Yellow, WoodDark, store ? FsTitle + 4 : FsTitle, act);
+            // 12-13 (QW, owner feedback): 数量控件对齐底部操作，减、加和最多保持独立触区。 建议
+            var b = Button(card, label, use ? Grass : Yellow, WoodDark, FsHeading, act);
             // 12-12 (QT, precision round): Keep all primary labels clear of the lower lip. 建议
-            b.Dock(.5f, 0, .5f, 0, 0, 20, store ? 456 : 390, 110);
+            // 12-13 (QW, owner feedback): 数量控件对齐底部操作，减、加和最多保持独立触区。 建议
+            b.Dock(.5f, 0, .5f, 0, 0, 2 * GridStep, (store ? 48 : 42) * GridStep, 12 * GridStep);
             return b;
         }
         void Hint(RectTransform parent, string text, Vector2 anchor, Vector2 pos, Vector2 size)
@@ -303,11 +314,13 @@ namespace Lingmu.UI
         {
             var s = session.S; int slots = Crafting.BagSlots(s);
             var b = NewBox($"背包   {s.inventory.Count}/{slots}", ItemBox); SplitCards(b);
-            ItemTabsRow(b, new Vector2(40, -89), s.inventory.Select(st => st.id));
+            // 12-13 (QW, owner feedback): 统一双栏间隔，容纳背包四排、仓库三排及出货明细。 建议
+            ItemTabsRow(b, new Vector2(4 * GridStep, -10 * GridStep), s.inventory.Select(st => st.id));
             var shown = s.inventory.Where(st => itemTab == "all" || TabOf(st.id) == itemTab).ToList();
             if (!shown.Any(st => st.id == selectedItem)) selectedItem = shown.FirstOrDefault()?.id;
             // 12-12 (QR, review round 9): Centre the five-column grid under the filters with four fully visible rows. 建议
-            var grid = SlotGrid(b, "bag", new Vector2(58, -222), new Vector2(864, 668), Vector2.one * 154, 16, 5);
+            // 12-13 (QW, owner feedback): 统一双栏间隔，容纳背包四排、仓库三排及出货明细。 建议
+            var grid = SlotGrid(b, "bag", new Vector2(4 * GridStep, -23 * GridStep), new Vector2(96 * GridStep, 71 * GridStep), Vector2.one * (16 * GridStep), 2 * GridStep, 5);
             foreach (var st in shown)
             {
                 var id = st.id;
@@ -364,18 +377,21 @@ namespace Lingmu.UI
             var s = session.S; int slots = Crafting.BagSlots(s);
             var store = s.storage ?? new List<ItemStack>();
             var b = NewBox("仓库", ItemBox);
-            ItemTabsRow(b, new Vector2(40, -88), s.inventory.Concat(store).Select(st => st.id));
+            // 12-13 (QW, owner feedback): 统一双栏间隔，容纳背包四排、仓库三排及出货明细。 建议
+            ItemTabsRow(b, new Vector2(4 * GridStep, -10 * GridStep), s.inventory.Concat(store).Select(st => st.id));
             void Column(float x, string head, string tip, List<ItemStack> list, int cap, string key, Action<string> move)
             {
                 // 12-12 (QT, precision round): Separate canvas and chest shelves. Five 132-unit cells plus gutters fit each scroller. 建议
                 bool chest = key == "chest";
-                var shelf = Panel(b, "shelf " + key, Color.white, chest ? SubCard : MilkCard, false).TopL(x - 10, 218, 740, 550);
+                // 12-13 (QW, owner feedback): 统一双栏间隔，容纳背包四排、仓库三排及出货明细。 建议
+                var shelf = Panel(b, "shelf " + key, Color.white, chest ? SubCard : MilkCard, false).TopL(x - GridStep, 22 * GridStep, 77 * GridStep, 58 * GridStep);
                 if (chest) Paper(shelf, inset: 12, checks: true);
                 var seal = Medal(shelf, "column seal", 72, chest ? Picked : SeaTint).TopL(14, -4, 72, 72);
                 KitImage(seal, chest ? "act_chest" : "hud_bag", 60).rectTransform.Fill(7);
                 Single(Label(shelf, head, FsBody, WoodDark, true, TextAlignmentOptions.Left)).TopL(98, 6, 276, 52);
                 Single(Label(shelf, tip, FsMin, Muted, false, TextAlignmentOptions.Right)).TopR(18, 8, 344, 48);
-                var grid = SlotGrid(b, key, new Vector2(x, -298), new Vector2(720, 450), Vector2.one * 132, 12, 5);
+                // 12-13 (QW, owner feedback): 统一双栏间隔，容纳背包四排、仓库三排及出货明细。 建议
+                var grid = SlotGrid(b, key, new Vector2(x, -30 * GridStep), new Vector2(75 * GridStep, 48 * GridStep), Vector2.one * (14 * GridStep), GridStep, 5);
                 foreach (var st in list)
                 {
                     var id = st.id;
@@ -384,16 +400,19 @@ namespace Lingmu.UI
                 if (itemTab == "all") for (int i = list.Count; i < cap; i++) Slot(grid, null, 0, false, null);
             }
             // 12-12 (QT, precision round): Put bulk actions under their source columns and keep the tool exception on a separate strip. 建议
-            Column(46, $"背包  {s.inventory.Count}/{slots}", "点一格，整堆存入 →", s.inventory, slots, "bag", id => session.Deposit(id));
-            Column(834, $"仓库  {store.Count} 种", "← 点一格，整堆取回", store, Mathf.Max(20, (store.Count + 4) / 5 * 5), "chest", id => session.Withdraw(id));
-            var swap = Medal(b, "divider", 76, Picked).Middle(0, -24, 76, 76);
-            Label(swap, "→", 32, WoodMid, true).Middle(0, 12, 58, 32);
-            Label(swap, "←", 32, WoodMid, true).Middle(0, -12, 58, 32);
+            // 12-13 (QW, owner feedback): 统一双栏间隔，容纳背包四排、仓库三排及出货明细。 建议
+            Column(4 * GridStep, $"背包  {s.inventory.Count}/{slots}", "点一格，整堆存入 →", s.inventory, slots, "bag", id => session.Deposit(id));
+            Column(89 * GridStep, $"仓库  {store.Count} 种", "← 点一格，整堆取回", store, Mathf.Max(20, (store.Count + 4) / 5 * 5), "chest", id => session.Withdraw(id));
+            var swap = Medal(b, "divider", 6 * GridStep, Picked).Middle(0, -2 * GridStep, 6 * GridStep, 6 * GridStep);
+            Label(swap, "→", FsSub, WoodMid, true).Middle(0, 1.25f * GridStep, 6 * GridStep, 3 * GridStep);
+            Label(swap, "←", FsSub, WoodMid, true).Middle(0, -1.25f * GridStep, 6 * GridStep, 3 * GridStep);
             var put = IconPill(b, "全部存入", Kit("act_chest"), Yellow, true, () => session.DepositAll(), 366);
-            put.LowL(222, 32, 366, 110);
+            // 12-13 (QW, owner feedback): 统一双栏间隔，容纳背包四排、仓库三排及出货明细。 建议
+            put.LowL(23 * GridStep, 3 * GridStep, 38 * GridStep, Target);
             var take = IconPill(b, "全部取回", Kit("hud_bag"), Grass, true, () => session.WithdrawAll(), 366);
-            take.LowR(222, 32, 366, 110);
-            Chip(b, "工具和食物会留在身上", CreamDark, 380, 56).LowL(610, 60, 380, 56);
+            // 12-13 (QW, owner feedback): 统一双栏间隔，容纳背包四排、仓库三排及出货明细。 建议
+            take.LowR(23 * GridStep, 3 * GridStep, 38 * GridStep, Target);
+            Chip(b, "工具和食物会留在身上", CreamDark, 380, 56).LowL(64 * GridStep, 6 * GridStep, 40 * GridStep, 5 * GridStep);
             put.interactable = s.inventory.Count != 0; take.interactable = store.Count != 0;
         }
 
@@ -404,10 +423,12 @@ namespace Lingmu.UI
             var sell = s.inventory.Where(st => Farm.Shippable(st.id)).ToList();
             if (!sell.Any(st => st.id == selectedShip)) { selectedShip = sell.FirstOrDefault()?.id; qty = 1; }
             // 12-12 (QT, precision round): Provide a four by three tray with independent vertical overflow for additional stock. 建议
-            Label(b, "背包里能卖的", FsBody, WoodDark, true, TextAlignmentOptions.Left).TopL(52, 100, 540, 48);
-            var counter = SubPanel(b, "packing shelf").TopL(38, 156, 908, 450);
+            // 12-13 (QW, owner feedback): 统一双栏间隔，容纳背包四排、仓库三排及出货明细。 建议
+            Label(b, "背包里能卖的", FsBody, WoodDark, true, TextAlignmentOptions.Left).TopL(5 * GridStep, 11 * GridStep, 56 * GridStep, 5 * GridStep);
+            var counter = SubPanel(b, "packing shelf").TopL(4 * GridStep, 17 * GridStep, 96 * GridStep, 46 * GridStep);
             Paper(counter, true, 10);
-            var grid = SlotGrid(b, "sell", new Vector2(48, -170), new Vector2(888, 424), new Vector2(208, 132), 12, 4);
+            // 12-13 (QW, owner feedback): 统一双栏间隔，容纳背包四排、仓库三排及出货明细。 建议
+            var grid = SlotGrid(b, "sell", new Vector2(5 * GridStep, -18 * GridStep), new Vector2(94 * GridStep, 44 * GridStep), new Vector2(22 * GridStep, 14 * GridStep), GridStep, 4);
             foreach (var st in sell)
             {
                 var id = st.id;
@@ -416,7 +437,8 @@ namespace Lingmu.UI
             // 12-12 (QT, precision round): Fill unused cells visually without changing inventory, then separate tomorrow's credit from removable stacks. 建议
             for (int i = sell.Count; i < 12; i++) Slot(grid, null, 0, false, null);
             if (sell.Count == 0) Chip(b, "作物、浆果、鱼和雾晶都能出货", Milk, 560, 68).TopL(212, 344, 560, 68);
-            var tray = SubPanel(b, "box").LowL(38, 38, 908, 266);
+            // 12-13 (QW, owner feedback): 统一双栏间隔，容纳背包四排、仓库三排及出货明细。 建议
+            var tray = SubPanel(b, "box").LowL(4 * GridStep, 4 * GridStep, 96 * GridStep, 28 * GridStep);
             KitGlyph(tray, "fold", Kit5("deco_corner_fold")).TopR(2, 2, 46, 46);
             KitImage(tray, "act_ship", 78).TopL(8, -8, 78, 78);
             Single(Label(tray, $"已装箱 {shipping.Sum(st => st.count)} 件 · 明早到账", FsSub, Ink, true, TextAlignmentOptions.Left)).TopL(94, 16, 398, 54);
@@ -427,7 +449,8 @@ namespace Lingmu.UI
             DashedLine(tray, -85, 824);
             // 12-12 (QR, review round 9): Avoid clipping enlarged horizontal targets. 建议
             // 12-12 (QT, precision round): Keep shipped stack badges below the divider. 建议
-            var row = SlotGrid(tray, "box", new Vector2(18, -98), new Vector2(864, 154), Vector2.one * 118, 12, 1, true);
+            // 12-13 (QW, owner feedback): 统一双栏间隔，容纳背包四排、仓库三排及出货明细。 建议
+            var row = SlotGrid(tray, "box", new Vector2(2 * GridStep, -10 * GridStep), new Vector2(92 * GridStep, 16 * GridStep), Vector2.one * (14 * GridStep), GridStep, 1, true);
             foreach (var st in shipping) { var id = st.id; Slot(row, id, st.count, false, () => session.Unship(id)); }
             if (shipping.Count == 0) Hint(tray, "放进去的东西，明早 6 点换成四叶草", Vector2.one * .5f, new Vector2(0, -18), new Vector2(822, 60));
             if (selectedShip == null)
@@ -438,8 +461,9 @@ namespace Lingmu.UI
             var card = DetailCard(b, sel, $"背包里有 {have}", true);
             // 12-12 (QR, review round 9): Separate quantity, total and primary action. 建议
             // 12-12 (QT, precision round): Reserve a full-height quantity row above the delivery action. 建议
-            Stepper(card, new Vector2(0, 156), have);
-            CloverLine(card, new Vector2(0, 274), $"放入 {qty} 个，值", "+" + each * qty, GrassDark);
+            // 12-13 (QW, owner feedback): 统一双栏间隔，容纳背包四排、仓库三排及出货明细。 建议
+            Stepper(card, new Vector2(0, 18 * GridStep), have);
+            CloverLine(card, new Vector2(0, 31 * GridStep), $"放入 {qty} 个，值", "+" + each * qty, GrassDark);
             MainButton(card, $"放入 {qty} 个", () => { int n = qty; qty = 1; session.Ship(sel, n); });
         }
 
@@ -451,13 +475,15 @@ namespace Lingmu.UI
             var s = session.S;
             var recipes = GameData.Recipes.Where(r => Crafting.Unlocked(s, r.id)).ToList();
             var b = NewBox("制作", ItemBox); SplitCards(b);
-            ItemTabsRow(b, new Vector2(40, -89), recipes.Select(r => r.@out));
+            // 12-13 (QW, owner feedback): 制作和商店共用主栏边界，材料、价格和种子货架互不遮盖。 建议
+            ItemTabsRow(b, new Vector2(4 * GridStep, -10 * GridStep), recipes.Select(r => r.@out));
             var shown = recipes.Where(r => itemTab == "all" || TabOf(r.@out) == itemTab)
                 .OrderByDescending(r => Makeable(s, r) > 0 && Crafting.StationOk(s, r.id)).ToList();
             if (!shown.Any(r => r.id == selectedRecipe)) { selectedRecipe = shown.FirstOrDefault()?.id; qty = 1; }
             // 12-12 (QR, review round 9): Align recipe and shop grids under the shared filters. 建议
             // 12-12 (QT, precision round): Leave enough width for five columns and inset paper shadows. 建议
-            var grid = SlotGrid(b, "craft", new Vector2(44, -222), new Vector2(900, 666), new Vector2(164, 208), 14, 5);
+            // 12-13 (QW, owner feedback): 制作和商店共用主栏边界，材料、价格和种子货架互不遮盖。 建议
+            var grid = SlotGrid(b, "craft", new Vector2(4 * GridStep, -23 * GridStep), new Vector2(96 * GridStep, 71 * GridStep), new Vector2(17 * GridStep, 22 * GridStep), 2 * GridStep, 5);
             foreach (var r in shown)
             {
                 var id = r.id; bool here = Crafting.StationOk(s, id), can = Makeable(s, r) > 0;
@@ -490,9 +516,11 @@ namespace Lingmu.UI
             var card = DetailCard(b, sel.@out, (sel.n > 1 ? $"一次做 {sel.n} 个　" : "") + (sel.station == "workbench" ? "在家园工作台制作" : ""), true);
             // 12-12 (QR, review round 9): Reserve a clear band above the quantity row for cost samples. 建议
             // 12-12 (QT, precision round): Stop the quantity target before the cost rail. 建议
-            Stepper(card, new Vector2(0, 150), Math.Min(20, most));
+            // 12-13 (QW, owner feedback): 制作和商店共用主栏边界，材料、价格和种子货架互不遮盖。 建议
+            Stepper(card, new Vector2(0, 18 * GridStep), Math.Min(20, most));
             var mats = sel.cost.ToList();
-            var materials = SlotGrid(card, "materials", new Vector2(36, -406), new Vector2(506, 110), new Vector2(117, 102), 10, 1, true);
+            // 12-13 (QW, owner feedback): 制作和商店共用主栏边界，材料、价格和种子货架互不遮盖。 建议
+            var materials = SlotGrid(card, "materials", new Vector2(3 * GridStep, -39 * GridStep), new Vector2(54 * GridStep, 11 * GridStep), new Vector2(12 * GridStep, 11 * GridStep), GridStep, 1, true);
             foreach (var kv in mats)
             {
                 int have = Inventory.CountOf(s.inventory, kv.Key), use = kv.Value * qty;
@@ -517,20 +545,24 @@ namespace Lingmu.UI
                 : Town.Stock(s).Select(e => (id: e.id, price: e.price, crop: (string)null)).ToList();
             var today = seeds ? new HashSet<string>() : new HashSet<string>(stock.Skip(GameData.Shop.Count).Select(e => e.id));
             // 12-12 (QT, precision round): Replace the nearly empty seed shelf with a 1120 px counter. 建议
-            var b = NewBox(seeds ? "种子摊" : "杂货铺", seeds ? new Vector2(1344, 886) : ItemBox);
+            // 12-13 (QW, owner feedback): 制作和商店共用主栏边界，材料、价格和种子货架互不遮盖。 建议
+            var b = NewBox(seeds ? "种子摊" : "杂货铺", seeds ? new Vector2(140 * GridStep, 93 * GridStep) : ItemBox);
             CloverChip(b);
-            if (!seeds) ItemTabsRow(b, new Vector2(40, -89), stock.Select(e => e.id));
+            // 12-13 (QW, owner feedback): 制作和商店共用主栏边界，材料、价格和种子货架互不遮盖。 建议
+            if (!seeds) ItemTabsRow(b, new Vector2(4 * GridStep, -10 * GridStep), stock.Select(e => e.id));
             var shown = stock.Where(e => seeds || itemTab == "all" || TabOf(e.id) == itemTab).ToList();
             if (!shown.Any(e => e.id == selectedShop)) { selectedShop = shown.FirstOrDefault().id; qty = 1; }
             // 12-12 (QT, precision round): Oat under milk keeps the shelf above the eight percent luminance step without changing either paper. 建议
             var shelf = Panel(b, "shelf", CreamDark, FlatSmall, false);
-            if (seeds) shelf.TopL(28, 96, 678, 758);
-            else shelf.TopL(28, 200, 934, 706);
+            // 12-13 (QW, owner feedback): 制作和商店共用主栏边界，材料、价格和种子货架互不遮盖。 建议
+            if (seeds) shelf.TopL(3 * GridStep, 11 * GridStep, 71 * GridStep, 79 * GridStep);
+            else shelf.TopL(3 * GridStep, 22 * GridStep, 98 * GridStep, 73 * GridStep);
             Paper(shelf.transform, inset: 8);
             // 12-12 (QT, precision round): Four broad cards per shelf, or two larger seed packets. Keep scrolling for daily stock. 建议
+            // 12-13 (QW, owner feedback): 制作和商店共用主栏边界，材料、价格和种子货架互不遮盖。 建议
             var grid = seeds
-                ? SlotGrid(b, "shop", new Vector2(36, -102), new Vector2(662, 752), new Vector2(312, 234), 16, 2)
-                : SlotGrid(b, "shop", new Vector2(36, -206), new Vector2(918, 700), new Vector2(210, 210), 16, 4);
+                ? SlotGrid(b, "shop", new Vector2(4 * GridStep, -11 * GridStep), new Vector2(69 * GridStep, 79 * GridStep), new Vector2(33 * GridStep, 25 * GridStep), GridStep, 2)
+                : SlotGrid(b, "shop", new Vector2(4 * GridStep, -22 * GridStep), new Vector2(96 * GridStep, 73 * GridStep), new Vector2(22 * GridStep, 22 * GridStep), 2 * GridStep, 4);
             foreach (var e in shown)
             {
                 var id = e.id;
@@ -543,10 +575,12 @@ namespace Lingmu.UI
             if (have > 0) extra += (extra.Length > 0 ? "　" : "") + $"背包里有 {have}";
             var card = DetailCard(b, sel.id, extra, true);
             // 12-12 (QT, precision round): Separate the two rows even with the 44 dp desktop fallback. 建议
-            Stepper(card, new Vector2(0, 156), Mathf.Min(99, s.clover / Mathf.Max(1, sel.price)));
+            // 12-13 (QW, owner feedback): 制作和商店共用主栏边界，材料、价格和种子货架互不遮盖。 建议
+            Stepper(card, new Vector2(0, 18 * GridStep), Mathf.Min(99, s.clover / Mathf.Max(1, sel.price)));
             int cost = qty * sel.price;
             // 12-12 (QT, precision round): Total sits just above the quantity dial. 建议
-            CloverLine(card, new Vector2(0, 268), "共", cost.ToString(), cost <= s.clover ? Ink : Hex("A34836"));
+            // 12-13 (QW, owner feedback): 制作和商店共用主栏边界，材料、价格和种子货架互不遮盖。 建议
+            CloverLine(card, new Vector2(0, 31 * GridStep), "共", cost.ToString(), cost <= s.clover ? Ink : Hex("A34836"));
             var buy = MainButton(card, cost <= s.clover ? $"买 {qty} 个" : $"还差 {cost - s.clover}",
                 () => { int n = qty; qty = 1; if (seeds) session.BuySeed(sel.crop, n); else session.Buy(sel.id, n); });
             buy.interactable = cost <= s.clover;
@@ -567,13 +601,17 @@ namespace Lingmu.UI
             seedPlotPos = plot.pos;
             var ordered = seeds.OrderByDescending(st => st.id == HomeArea.LastSeed).ToList();
             // 12-12 (QR, review round 9): Leave room for the close key and the longest last-used crop name beside its check. 建议
-            float cellW = Mathf.Max(216, UiPress.TapSize(hudRoot)), gap = 12, pad = 22;
+            // 12-13 (QW, owner feedback): 制作和商店共用主栏边界，材料、价格和种子货架互不遮盖。 建议
+            float cellW = Mathf.Max(23 * GridStep, UiPress.TapSize(hudRoot)), gap = 2 * GridStep, pad = 2 * GridStep;
             float width = Mathf.Max(340, pad * 2 + ordered.Count * cellW + (ordered.Count - 1) * gap);
-            seedPicker.Dock(.5f, 0, .5f, 0, 0, 56, width, cellW + 146);
+            // 12-13 (QW, owner feedback): 制作和商店共用主栏边界，材料、价格和种子货架互不遮盖。 建议
+            seedPicker.Dock(.5f, 0, .5f, 0, 0, 6 * GridStep, width, cellW + 15 * GridStep);
             seedPicker.gameObject.SetActive(true);
             Label(seedPicker, "选要播的种子", FsSub, WoodDark, true, TextAlignmentOptions.Left).TopL(28, 26, 240, 58);
-            var xBtn = Button(seedPicker, "×", CreamDark, WoodDark, FsBody, HideSeedPicker);
-            xBtn.TopR(22, 14, TouchMin, TouchMin);
+            // 12-13 (QW, owner feedback): 制作和商店共用主栏边界，材料、价格和种子货架互不遮盖。 建议
+            var xBtn = CloseButton(seedPicker, HideSeedPicker);
+            xBtn.name = "button ×";
+            xBtn.TopR(2 * GridStep, GridStep, Target, Target);
             for (int i = 0; i < ordered.Count; i++)
             {
                 var st = ordered[i]; string seedId = st.id;

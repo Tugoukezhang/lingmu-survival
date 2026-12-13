@@ -63,10 +63,12 @@ namespace Lingmu.UI
             ReleaseEndingPrint(); RetireBox();
             endingTap = tap; dim.color = background;
             box = Panel(modal, name, Color.clear, FlatSmall).rectTransform.Fill();
-            var touch = box.gameObject.AddComponent<Button>(); touch.transition = Selectable.Transition.None;
+            // 12-13 (QW, owner feedback): 字幕和章末操作跟随安全区，照片题签回到次标题档。 建议
+            var touch = TapSurface(box);
             touch.onClick.AddListener(() => tap());
             endingSafe = Rect("safe", box).Fill();
-            endingSafe.anchorMin = safe.anchorMin; endingSafe.anchorMax = safe.anchorMax;
+            // 12-13 (QW, owner feedback): 字幕和章末操作跟随安全区，照片题签回到次标题档。 建议
+            FitSafe(endingSafe);
             modal.SetAsLastSibling();
         }
 
@@ -76,10 +78,11 @@ namespace Lingmu.UI
             Open("ending");
             EndingPage("ending captions", Color.clear, skip);
             // 12-12 (QT, precision round): Give the voiced lines a contrast-safe plate and resident replies a separate cream speech tail. 建议
+            // 12-13 (QW, owner feedback): 字幕和章末操作跟随安全区，照片题签回到次标题档。 建议
             captionPlate = Panel(endingSafe, "caption", FloatInk, Capsule, false)
-                .Dock(.5f, 0, .5f, 0, 0, 42, Mathf.Min(1160, safe.rect.width - 80), 106);
+                .Dock(.5f, 0, .5f, 0, 0, 5 * GridStep, Mathf.Min(120 * GridStep, endingSafe.rect.width - 8 * GridStep), 12 * GridStep);
             captionText = Label(captionPlate, "", FsBody, Ivory); captionText.Pad(38, 4, 38, 4);
-            speakerPlate = Panel(endingSafe, "resident bubble", Color.white, GoalWash, false).Middle(0, 0, 660, 108);
+            speakerPlate = Panel(endingSafe, "resident bubble", Color.white, GoalWash, false).Middle(0, 0, 68 * GridStep, 12 * GridStep);
             Tail(speakerPlate, 120, Cream, WoodMid);
             speakerText = Label(speakerPlate, "", FsSub, WoodDark); speakerText.Pad(24, 8, 24, 6);
             speakerPlate.gameObject.SetActive(false);
@@ -106,7 +109,8 @@ namespace Lingmu.UI
         void StoryExit(string title, Action next)
         {
             var key = Button(endingSafe, title, FloatInk, Ivory, FsSub, next, Capsule);
-            key.TopR(52, 32, 206, 84);
+            // 12-13 (QW, owner feedback): 字幕和章末操作跟随安全区，照片题签回到次标题档。 建议
+            key.TopR(6 * GridStep, 4 * GridStep, 22 * GridStep, Target);
             key.GetComponentInChildren<TextMeshProUGUI>().color = Ivory;
         }
 
@@ -130,7 +134,8 @@ namespace Lingmu.UI
             }
             Panel(card, "rule", Rule, FlatSmall, false).LowL(82, 74, 838, 2);
             KitImage(card, "orn_cloud", 92).LowR(16, 10, 92, 64);
-            Label(card, copy.title, FsTitle, WoodDark, true).LowL(24, 77, 960, 50);
+            // 12-13 (QW, owner feedback): 字幕和章末操作跟随安全区，照片题签回到次标题档。 建议
+            Label(card, copy.title, FsHeading, WoodDark, true).LowL(24, 77, 960, 50);
             Label(card, EndingLines.Pick(copy.lines, w.endingPhotoDay).Replace("{day}", w.endingPhotoDay.ToString()), FsSub, WoodDark)
                 .LowL(64, 10, 830, 64);
             StoryExit(journal ? "回到手记" : "跳过", next);
@@ -150,14 +155,16 @@ namespace Lingmu.UI
             var leaves = KitGlyph(box, "leaves", Resources.Load<Sprite>("UI/Title/title_leaves"));
             leaves.preserveAspect = false; leaves.rectTransform.Fill(); leaves.color = new Color(1, 1, 1, .52f);
             endingSafe.SetAsLastSibling();
-            var tab = Panel(endingSafe, "title slip", Color.white, GoalWash, false).Middle(0, 106, 750, 104);
+            // 12-13 (QW, owner feedback): 字幕和章末操作跟随安全区，照片题签回到次标题档。 建议
+            var tab = Panel(endingSafe, "title slip", Color.white, GoalWash, false).Middle(0, 11 * GridStep, 78 * GridStep, Target);
             KitImage(tab, "orn_cloud", 152).Middle(-344, 0, 152, 110);
             KitImage(tab, "orn_cloud", 152).Middle(344, 0, 152, 110);
             Single(Label(tab, chapter.title, FsTitle, WoodDark, true)).Pad(84, 4, 84, 0);
             KitGlyph(endingSafe, "upper rule", Kit5("deco_rule_wave")).Middle(0, 14, 552, 48);
             Label(endingSafe, chapter.teaser, FsBody, WoodDark).Middle(0, -66, 1280, 90);
             KitGlyph(endingSafe, "lower rule", Kit5("deco_rule_wave")).Middle(0, -142, 552, 48);
-            Button(endingSafe, "回到小镇", Yellow, WoodDark, FsTitle, close).Middle(0, -266, 396, 112);
+            // 12-13 (QW, owner feedback): 字幕和章末操作跟随安全区，照片题签回到次标题档。 建议
+            Button(endingSafe, "回到小镇", Yellow, WoodDark, FsHeading, close).Middle(0, -27 * GridStep, 42 * GridStep, 12 * GridStep);
         }
 
         internal void CloseEnding()
