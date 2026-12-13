@@ -38,11 +38,13 @@ namespace Lingmu.World
         {
             var spot = Ground(at) + Up * .55f + front * .22f;
             var toward = new Vector2(-Vector3.Dot(right, normal), -Vector3.Dot(up, normal));
-            // 12-12 (QT, precision round): The fan alone marks the rebound without moving the camera. 建议
-            Fan(spot, spot, toward, .53f + .24f * hard, 4, Color.white, false, false);
+            // 12-13 (QV, review round 11): Banks retain the smaller spark fan without a pet slash.
+            Fan(spot, spot, toward, .53f + .24f * hard, 4, Color.white, false);
         }
 
-        // 12-12 (QT, precision round): Speed and affinity select the artwork only. A relay remembers the actual passing partner. 建议
+        // 12-13 (QV, review round 11): A single unscaled deadline gives both pets two frozen frames at 30 Hz, including at double speed. 建议
+        const float ContactTime = .065f, SweepTime = .18f;
+        internal float ContactUntil { get; private set; }
         enum Weight { Graze, Hit, Crit, Combo }
         readonly (Pet hitter, Pet target, Pet partner, Weight tier)[] bonks = new (Pet, Pet, Pet, Weight)[12];
         int pending;
@@ -57,17 +59,24 @@ namespace Lingmu.World
                 hit.speed >= 7.2f || hit.eff > 1 ? Weight.Crit : Weight.Hit;
             if (pass) target.relayFrom = hitter;
             if (tier == Weight.Combo) comboUntil = Time.unscaledTime + .45f;
-            if (pending < bonks.Length) bonks[pending++] = (hitter, target, partner, tier);
+            // 12-13 (QV, review round 11): A settled friend's tap keeps its squash without replaying the successful strike.
+            if (!settled && pending < bonks.Length) bonks[pending++] = (hitter, target, partner, tier);
             // 12-12 (QT, precision round): Use the same measured speed threshold for guardian and ordinary contacts.
             float power = Power(tier);
             target.struckBy = hitter;
             target.hitAt = Time.unscaledTime;
             // 12-12 (QT, precision round): Keep the camera still on light touches. Freeze only the contacting pair, including a relay. 建议
             target.press = power * (target.boss ? .083f : .165f);
-            // 12-13 (QU, review round 10): Retain the coat colour under the much smaller white contact. 建议
-            Flash(target, .055f * power);
+            // 12-13 (QV, review round 11): Mix white into the receiver only. A settled friend does not start a new hit-stop. 建议
+            if (!settled)
+            {
+                Flash(target, .28f * power);
+                // 12-13 (QV merge review): A crit or combo keeps the old calm-hit weight (0.1 s). Ordinary hits stay at 65 ms. 建议
+                float stop = tier is Weight.Crit or Weight.Combo ? .10f : ContactTime;
+                ContactUntil = hitter.holdUntil = target.holdUntil = target.hitAt + stop;
+                if (hit.rail || !string.IsNullOrEmpty(hit.skillNote)) skillUntil = target.hitAt + SweepTime;
+            }
             if (tier == Weight.Crit || tier == Weight.Combo) Shake(.06f, -normal, hit.speed);
-            if (!settled) hitter.holdUntil = target.holdUntil = target.hitAt + .05f;
         }
 
         // 12-12 (QT, precision round): Start the four layers at the actual gap. Even the slow guardian puff ends inside the beat. 建议
@@ -76,13 +85,14 @@ namespace Lingmu.World
             // 12-12 (QT, precision round): Keep the white core at the visible edge while the spray falls back into the scene.
             var at = GaleArena.Contact(cam, hit.hitter, hit.target, out var core);
             bool boss = hit.hitter.boss || hit.target.boss;
-            bool petals = !hit.hitter.foe && !boss;
+            // 12-13 (QV, review round 11): Budget actual star chips after quality scaling. Preserve more space for the large crescent. 建议
             int tier = (int)hit.tier;
             float power = Power(hit.tier);
-            int count = hit.tier == Weight.Combo ? 12 : 4 + tier * 3;
+            bool strong = hit.tier is Weight.Crit or Weight.Combo;
+            int count = DeviceTier.ReduceParticles || hit.tier == Weight.Graze ? 6 : strong ? 10 : 8;
             var ring = boss ? new Color(.90f, .81f, 1) : tier >= (int)Weight.Crit ? new Color(1, .87f, .58f) : Color.white;
             if (hit.partner != null) Link(hit.partner, hit.hitter);
-            // 12-13 (QU, review round 10): Compensate for the closer flash plane; stronger hits get a crescent, never a larger white centre. 建议
+            // 12-13 (QV, review round 11): Size all slashes against the nearer contact plane, keeping the small core clear of both faces.
             var a = cam.WorldToScreenPoint(HeadPoint(hit.hitter));
             var b = cam.WorldToScreenPoint(HeadPoint(hit.target));
             float depth = cam.WorldToScreenPoint(core).z;
@@ -96,24 +106,34 @@ namespace Lingmu.World
                 gap.z = cam.WorldToScreenPoint(at).z;
                 at = cam.ScreenToWorldPoint(gap);
             }
-            Fan(at, core, b - a, power, count, ring, boss, petals, head, hit.tier is Weight.Crit or Weight.Combo);
+            // 12-13 (QV, review round 11): Use the resolved paws for the dust ring, independent of the floating contact plane.
+            Fan(at, core, b - a, power, count, ring, boss, hit.target, head, strong);
         }
 
-        // 12-13 (QU, review round 10): Keep a small, late puff below the gap. Trade a single shard for the strong stroke. 建议
-        void Fan(Vector3 at, Vector3 core, Vector2 toward, float power, int count, Color ring, bool boss, bool petals,
+        // 12-13 (QV, review round 11): Share the existing painted sheet and pool. Only a pet contact needs a ground stamp and crescent.
+        void Fan(Vector3 at, Vector3 core, Vector2 toward, float power, int count, Color ring, bool boss, Pet target = null,
             float head = GaleArena.PetHeight * .5f, bool strong = false)
         {
-            if (DeviceTier.ReduceParticles) count = (count + 1) / 2;
+            // 12-13 (QV, review round 11): Keep the original reduced bank fan without halving the contact budget again. 建议
+            if (target == null && DeviceTier.ReduceParticles) count = (count + 1) / 2;
             Emit(Brush.MilkCloud, at - Up * .34f, wind * .24f + Up * .28f,
                 .19f, .24f, Alpha(Milk, .32f), end: .59f * power, delay: .075f);
-            Emit(Brush.DryRing, at, default, head * .54f, .225f, Alpha(ring, .72f), spin: .54f,
+            // 12-13 (QV, review round 11): Open one broken dust ring under the receiver instead of over its face. 建议
+            if (target != null)
+            {
+                float width = target.boss ? 2 * Gale.BossR : target.DisplayHeight;
+                Emit(Brush.DryRing, Ground(target.jelly.position), default, width * .83f, .225f,
+                    Alpha(Color.Lerp(Milk, ring, .28f), .72f), spin: .54f, angle: R(0, Tau), end: width * (strong ? 2.12f : 1.78f), flat: true);
+            }
+            else Emit(Brush.DryRing, at, default, head * .54f, .225f, Alpha(ring, .72f), spin: .54f,
                 angle: R(0, Tau), end: head * 2.35f * power);
             if (boss) Emit(Brush.Violet, core, default, head * .72f, .16f, Alpha(Color.white, .64f));
-            if (strong)
+            // 12-13 (QV, review round 11): Show the existing ivory crescent immediately, with a longer edge on crits and relays. 建议
+            if (target != null)
             {
-                var axis = (right * toward.x + up * toward.y).normalized;
-                Emit(Brush.Sweep, core, axis, head, .15f, Milk, end: head * 1.65f);
-                count--;
+                var axis = toward.sqrMagnitude > 0 ? (right * toward.x + up * toward.y).normalized : right;
+                float size = head * (strong ? 2.12f : 1.68f);
+                Emit(Brush.Sweep, core, axis, size, SweepTime, Color.white, end: size * 1.38f);
             }
             Emit(Brush.Pearl, core, default, .35f * head, .16f, Color.white);
 
@@ -128,10 +148,10 @@ namespace Lingmu.World
                 var speed = dir * (R(3.2f, 5.3f) * power) + Up * lift;
                 // 12-12 (QT, precision round): Solve gravity from the individual flight duration so the last squash completes on turf. 建议
                 float gravity = 2 * (pos.y - centre.y - .12f + lift * time) / (time * time);
-                // 12-12 (QT, precision round): Let the disc lead before the first tumbling marks. Finish by 443 ms. 建议
+                // 12-13 (QV, review round 11): Expose sparks throughout the stop, keeping the original delayed bank and ballistic landing. 建议
                 float size = (i % 3 == 0 ? .34f : .24f) * R(.88f, 1.12f) * Mathf.Sqrt(power);
-                Emit(petals ? Brush.Blossom : Brush.StarChip, pos, speed, size, time + LandTime, Color.white,
-                    gravity, R(9, 17) * (i % 2 == 0 ? 1 : -1), a + R(-.85f, .85f), delay: R(.039f, .052f));
+                Emit(Brush.StarChip, pos, speed, size, time + LandTime, Color.white,
+                    gravity, R(9, 17) * (i % 2 == 0 ? 1 : -1), a + R(-.85f, .85f), delay: target != null ? 0 : R(.039f, .052f));
             }
         }
 
@@ -307,6 +327,8 @@ namespace Lingmu.World
         // 12-12 (QR, review round 9): Fog cast has a distinct low violet shock wave and a ring of rising spiral clouds, with no damage cue. 建议
         internal void Cast(Pet p)
         {
+            // 12-13 (QV, review round 11): Only the guardian's live pressure wave can raise ambient wind during the cast. 建议
+            skillUntil = Time.unscaledTime + .85f;
             var at = Ground(p.jelly.position);
             Ring(at, Mist, 6.3f, .85f);
             // 12-12 (QS, review round 10): Follow a single pressure wave with eight soft wisps. 建议

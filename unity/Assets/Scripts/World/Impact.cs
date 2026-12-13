@@ -95,7 +95,9 @@ namespace Lingmu.World
                 case "dirt":
                     PropFx.Bits(at, "drop", new Color(.47f, .31f, .20f), new Color(.70f, .51f, .30f), 17, 1.31f, .92f, .074f, .58f, radius); break;
                 case "water":
-                    PropFx.Bits(at, "drop", PropFx.Blue, Color.white, 9, .64f, .52f, .049f, .34f, radius); break;
+                    // 12-13 (QV, review round 11): Keep isolated water contacts as translucent and small as the pooled splash. 建议
+                    PropFx.Bits(at, "drop", new Color(.70f, .93f, 1, .38f), new Color(.97f, 1, 1, .58f),
+                        5, .56f, .52f, .047f, .27f, radius); break;
                 case "leaves":
                     PropFx.Bits(at, "leaf", PropFx.Green, new Color(.83f, .87f, .39f), 10, .49f, .13f, .11f, 1.4f, radius); break;
                 default:
@@ -106,32 +108,11 @@ namespace Lingmu.World
 
     public class WaterArc : MonoBehaviour
     {
-        ParticleSystem ps;
-        Vector3 source, bed;
-        float age; int emitted;
-        bool splashed;
+        // 12-13 (QV, review round 11): Legacy callers use the same plot trajectory and timed splash without a second white emitter.
         public void Init(Vector3 from, Vector3 to)
         {
-            source = from; bed = to; transform.position = from;
-            ps = PropFx.Emitter(transform, "drop", .88f);
-        }
-        void Update()
-        {
-            age += Time.deltaTime;
-            int goal = Mathf.Min(32, 1 + Mathf.FloorToInt(age * 103));
-            while (emitted < goal)
-            {
-                float u = emitted++ / 31f;
-                var j = Random.insideUnitCircle * .14f;
-                var end = bed + new Vector3(j.x + .16f * (u - .5f), 0, j.y);
-                var start = source + Vector3.up * (.035f * Mathf.Sin(u * Mathf.PI));
-                float flight = .31f + Random.value * .12f;
-                var vel = (end - start) / flight - Physics.gravity * (.44f * flight);
-                PropFx.Emit(ps, start, vel, Color.Lerp(PropFx.Blue, Color.white, Random.value),
-                    Random.Range(.028f, .064f), flight);
-            }
-            if (!splashed && age >= .36f) { splashed = true; Impact.Puff(bed, "water", .18f); }
-            if (age >= .83f) Destroy(gameObject);
+            GameplayFx.Water(from, to);
+            Destroy(gameObject);
         }
     }
 

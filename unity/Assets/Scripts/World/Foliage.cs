@@ -113,6 +113,10 @@ namespace Lingmu.World
             }
         }
 
+        // 12-13 (QV, review round 11): Share the actual lower branch sockets with the broadleaf skirt. 建议
+        internal const int LowBoughs = 3;
+        internal static readonly Vector3 LowFork = new Vector3(.016f, .285f, -.065f);
+
         // 12-12 (QT, precision round): One shared renderer carries 310 wood triangles, the root tufts and a pair of mushrooms. 建议
         internal static Mesh BuildWood(bool pine, Quaternion upright, System.Func<int, Vector3> dome)
         {
@@ -163,7 +167,8 @@ namespace Lingmu.World
             // 12-12 (QT, precision round): Flare below the turf and follow the six lower shoulders into their painted domes. 建议
             float girth = pine ? .76f : 1;
             var foot = up * ground;
-            var fork = new Vector3(.016f, pine ? .185f : .285f, pine ? 0 : -.065f);
+            // 12-13 (QV, review round 11): Use the same joint as the notch without moving the pine. 建议
+            var fork = pine ? new Vector3(.016f, .185f, 0) : LowFork;
             var neck = new Vector3(-.009f, pine ? .345f : .47f, -.014f);
             var leader = pine ? up * .84f : dome(7) - up * .072f;
             Shoot(new[] { foot - up * .035f, foot + up * .008f, foot + new Vector3(-.012f, .074f, -.014f),
@@ -173,7 +178,8 @@ namespace Lingmu.World
                   10, default, true);
             for (int j = 0; j < 6; ++j)
             {
-                bool low = j < (pine ? 4 : 3);
+                // 12-13 (QV, review round 11): Keep the low dome indices in sync with the branch paths. 建议
+                bool low = j < (pine ? 4 : LowBoughs);
                 var start = low ? fork : neck;
                 // 12-12 (QT, precision round): Match the spread used by the pine's lower and middle tiers. 建议
                 var end = dome(pine && !low ? 8 + (j - 4) * 2 : j);

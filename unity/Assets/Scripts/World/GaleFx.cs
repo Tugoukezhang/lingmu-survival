@@ -16,8 +16,11 @@ namespace Lingmu.World
         static readonly Vector3 Up = Vector3.up;
         static readonly Color Milk = new Color(1, .975f, .88f);
         static readonly Color Honey = new Color(1, .82f, .53f);
-        // 12-13 (QU, review round 10): Only the lens is fixed. The visible beam ends on the live guardian pose.
+        // 12-13 (QV, review round 11): Reuse the battle fan and its private material for the sole visible beam.
         Vector3 lamp;
+        MeshRenderer beam;
+        Material beamInk;
+        Pet guardian;
         static readonly Color Mist = new Color(.69f, .61f, .85f);
         readonly GaleBrush paint;
         // 12-12 (QS, review round 10): Bind the prewarmed arena renderers once and release their materials with the existing mesh list.
@@ -45,6 +48,11 @@ namespace Lingmu.World
         int live, accents;
         // 12-12 (QT, precision round): Keep an absolute rest frame so small tracking offsets never accumulate. 建议
         Vector3 baseEye, lastEye, follow;
+        // 12-13 (QV, review round 11): Use a stable base lens independent of the travelling body's speed. 建议
+        float baseLens, trioBlend;
+        Vector3 trioOffset;
+        float trioZoom = 1;
+        bool rowFramed;
         float pushStart = -1;
         bool reduced;
 
@@ -78,7 +86,8 @@ namespace Lingmu.World
             impact = new GaleBrush(root, "gale contacts", strokeInk, owned, ComboLimit + 128, 2);
             white = new Material(ink) { name = "Gale pet flash" };
             white.EnableKeyword("GALE_FLASH");
-            white.SetFloat("_DstBlend", (float)UnityEngine.Rendering.BlendMode.One);
+            // 12-13 (QV, review round 11): A white mix keeps highlights below clipping when the target is already sunlit.
+            white.SetFloat("_DstBlend", (float)UnityEngine.Rendering.BlendMode.OneMinusSrcAlpha);
             white.SetFloat("_DepthTest", (float)UnityEngine.Rendering.CompareFunction.Equal);
             owned.Add(white);
             ReadMotion();
@@ -101,12 +110,25 @@ namespace Lingmu.World
                     float back = local.y * cam.projectionMatrix.m11 / .80f - local.z;
                     if (back > 0) eye.position -= eye.forward * back;
                 }
+                // 12-13 (QV, review round 11): Measure from the original field camera on every shot, without cumulative zoom. 建议
+                baseLens = Mathf.Tan(.5f * cam.fieldOfView * Mathf.Deg2Rad);
                 baseEye = lastEye = eye.position;
             }
 
-            // 12-13 (QU, review round 10): Keep the rule sector for the faint charging guide and wreath response only.
+            // 12-13 (QV, review round 11): The water ring adds an uncapped highlight. Leave the field edge to the posts and the long gusts.
+            var rim = root.Find("wind ribbon");
+            if (rim) rim.GetComponent<MeshRenderer>().enabled = false;
             var dir = arena.Dir(Gale.BeamDir);
-            if (leadFoe.boss) lamp = arena.W(Gale.BeamApex, arena.LampHeight);
+            // 12-13 (QV, review round 11): The original fan ends at the ground. Its culling bounds must include the raised, moving endpoint. 建议
+            if (leadFoe.boss)
+            {
+                guardian = leadFoe;
+                lamp = arena.W(Gale.BeamApex, arena.LampHeight);
+                beam = root.Find("灯塔光束").GetComponent<MeshRenderer>();
+                beamInk = beam.sharedMaterial;
+                var fan = beam.GetComponent<MeshFilter>().sharedMesh;
+                fan.bounds = new Bounds(beam.transform.InverseTransformPoint(centre), Vector3.one * (Gale.Radius * 3));
+            }
             Material veil = null;
             foreach (Transform child in root)
             {
@@ -260,6 +282,77 @@ namespace Lingmu.World
                 pushStart = Time.unscaledTime;
         }
 
+        // 12-13 (QV, review round 11): Bound the three projected bodies independently of tail animation. 建议
+        bool FrameTrio(Camera cam, List<Pet> pets, bool moving)
+        {
+            int allies = 0, visible = 0;
+            foreach (var p in pets)
+            {
+                if (!p.jelly || !p.holder.gameObject.activeInHierarchy) continue;
+                visible++;
+                if (!p.foe) allies++;
+            }
+            bool party = allies == 3;
+            bool focus = !reduced && (party || (moving && visible == 3));
+            if (!focus && trioBlend <= 0) return false;
+            if (moving || !party || reduced) rowFramed = false;
+            if (rowFramed && trioBlend >= 1) return true;
+            if (focus && !rowFramed && Time.unscaledTime >= ContactUntil)
+            {
+                // 12-13 (QV, review round 11): Measure each body at its own depth. Keep any extra opponents inside the vertical fit. 建议
+                float left = float.MaxValue, rightEdge = float.MinValue, low = float.MaxValue, high = float.MinValue;
+                float depth = 0, extraLeft = float.MaxValue, extraRight = float.MinValue;
+                foreach (var p in pets)
+                {
+                    if (!p.jelly || !p.holder.gameObject.activeInHierarchy) continue;
+                    float half = .5f * p.DisplayHeight;
+                    var delta = p.jelly.position + Up * half - baseEye;
+                    float z = Mathf.Max(.01f, Vector3.Dot(delta, -front));
+                    float y = Vector3.Dot(delta, up);
+                    low = Mathf.Min(low, (y - half) / z);
+                    high = Mathf.Max(high, (y + half) / z);
+                    float x = Vector3.Dot(delta, right);
+                    if (party && p.foe)
+                    {
+                        extraLeft = Mathf.Min(extraLeft, (x - half) / z);
+                        extraRight = Mathf.Max(extraRight, (x + half) / z);
+                        continue;
+                    }
+                    float radius = p.Footprint;
+                    if (p.skin)
+                    {
+                        var axis = p.skin.localToWorldMatrix.transpose.MultiplyVector(right);
+                        radius = Mathf.Clamp(Vector3.Scale(axis, p.skin.localBounds.extents).magnitude, .7f * half, half);
+                    }
+                    left = Mathf.Min(left, (x - radius) / z);
+                    rightEdge = Mathf.Max(rightEdge, (x + radius) / z);
+                    depth += z;
+                }
+                // 12-13 (QV, review round 11): Target 48% across and a third of the viewport, preserving space above and below for the HUD. 建议
+                const float centreX = .48f, span = .33f;
+                float mid = .5f * (left + rightEdge);
+                float lens = Mathf.Max((rightEdge - left) / (2 * span * cam.aspect), (high - low) / 1.36f);
+                if (party)
+                {
+                    float room = Mathf.Max(mid - extraLeft, extraRight - mid);
+                    lens = Mathf.Max(lens, room / (.78f * cam.aspect));
+                    rowFramed = !moving;
+                }
+                lens = Mathf.Clamp(lens, baseLens / 1.65f, baseLens * 1.45f);
+                trioZoom = baseLens / lens;
+                float dx = mid + (1 - 2 * centreX) * lens * cam.aspect;
+                float dy = .5f * (low + high) - .04f * lens;
+                trioOffset = (right * dx + up * dy) * (depth / 3);
+            }
+            // 12-13 (QV, review round 11): Ease in after release, freeze through contact, then return to the full rim for aiming. 建议
+            if (!focus || Time.unscaledTime >= ContactUntil)
+                trioBlend = Mathf.MoveTowards(trioBlend, focus ? 1 : 0, Time.unscaledDeltaTime / .15f);
+            float mix = Mathf.SmoothStep(0, 1, trioBlend);
+            cam.fieldOfView = 2 * Mathf.Atan(baseLens / Mathf.Lerp(1, trioZoom, mix)) * Mathf.Rad2Deg;
+            cam.transform.position = lastEye = baseEye + trioOffset * mix;
+            return true;
+        }
+
         // 12-12 (QR, review round 9): Age once per frame even if a coroutine repaints the just-resolved pose later this frame. 建议
         // 12-12 (QT, precision round): Follow the fastest travelling body, including the receiver of a pass.
         internal void Advance(Camera cam, List<Pet> pets)
@@ -277,6 +370,8 @@ namespace Lingmu.World
             Pet runner = null;
             foreach (var p in pets)
                 if (p.tail.live && p.jelly && p.holder.gameObject.activeInHierarchy && (runner == null || p.gait > runner.gait)) runner = p;
+            // 12-13 (QV, review round 11): Keep the guardian and smaller encounters on their existing follow path.
+            if (guardian == null && FrameTrio(cam, pets, runner != null)) return;
             var goal = Vector3.zero;
             if (!reduced && runner != null)
             {
@@ -305,34 +400,45 @@ namespace Lingmu.World
             paint.Stamp(b, at, right * x + vertical * y, vertical * x - right * y, Alpha(tint, height / .09f), air: true);
         }
 
-        // 12-13 (QU, review round 10): Project the chest ornament onto the near coat along the same sightline, including during entry. 建议
+        // 12-13 (QV, review round 11): Aim the existing additive fan at the live pendant and measure the coat edge along its screen direction. 建议
         void Lamplight(Pet pet, Camera cam)
         {
             float h = pet.DisplayHeight;
             var aim = pendant ? pendant.position : chest ? chest.position : pet.jelly.TransformPoint(Up * (.48f * h));
-            var landing = aim + (cam.transform.position - aim).normalized * (h * (pendant ? .12f : .32f));
-            Vector2 ray = cam.WorldToScreenPoint(landing) - cam.WorldToScreenPoint(lamp);
-            if (ray.sqrMagnitude < 1) return;
+            var axis = aim - lamp;
+            var start = cam.WorldToScreenPoint(lamp);
+            var end = cam.WorldToScreenPoint(aim);
+            Vector2 ray = end - start;
+            beam.enabled = start.z > 0 && end.z > 0 && ray.sqrMagnitude >= 1;
+            if (!beam.enabled) return;
             var along = (right * ray.x + up * ray.y).normalized;
             var side = Vector3.Cross(front, along);
-            // 12-13 (QU, review round 10): Taper the last section into an elongated impression sharing the beam's projected axis. 建议
-            var start = side * .11f;
-            var end = side * (.16f * h);
-            var lip = Vector3.Lerp(lamp, landing, .91f);
-            var glow = new Color(1, .93f, .68f, .63f);
-            paint.Strip(Brush.Ribbon, lamp - start, lamp + start, lip + end, lip - end, Alpha(Milk, .86f), glow, 0, .91f, true);
-            paint.Strip(Brush.Ribbon, lip - end, lip + end, landing + end, landing - end, glow, Alpha(glow, 0), .91f, 1, true);
-            paint.Stamp(Brush.SunPool, landing, along * (.49f * h), side * (.19f * h), Alpha(Milk, .82f), true);
-            // 12-13 (QU, review round 10): Keep the motes inside the moving cone, halving their count on low phones. 建议
+            // 12-13 (QV, review round 11): Project the fitted coat at its own depth so the feather begins before the chest, even side-on. 建议
+            var mid = pet.jelly.position + Up * (.5f * h);
+            float reach = .5f * h;
+            if (pet.skin)
+            {
+                var box = pet.skin.localBounds;
+                var pose = pet.skin.localToWorldMatrix;
+                mid = pose.MultiplyPoint3x4(box.center);
+                reach = Vector3.Scale(pose.transpose.MultiplyVector(along), box.extents).magnitude;
+            }
+            var edge = cam.WorldToScreenPoint(mid - along * reach);
+            float screenT = Mathf.Clamp01(Vector2.Dot(edge - start, ray) / ray.sqrMagnitude);
+            float coatT = screenT * start.z / Mathf.Lerp(end.z, start.z, screenT);
+            float width = .16f * h;
+            beamInk.SetVector("_Lamp", new Vector4(lamp.x, lamp.y, lamp.z, width));
+            beamInk.SetVector("_Beam", new Vector4(axis.x, axis.y, axis.z, coatT * axis.magnitude));
+            // 12-13 (QV, review round 11): Keep motes on the clear part of the same cone and out of the protected coat. 建议
             int motes = DeviceTier.ReduceParticles ? 3 : 6;
             for (int i = 0; i < motes; i++)
             {
                 float t = Mathf.Repeat(.105f * clock + i * .618f, 1);
-                float u = .17f + .74f * t;
+                float u = (.17f + .74f * t) * coatT;
                 float sway = Mathf.Sin(1.4f * clock + i * 2.4f);
-                var at = Vector3.Lerp(lamp, landing, u) + end * (u * sway * .58f);
+                var at = lamp + axis * u + side * (width * u * sway * .58f);
                 float fade = Mathf.Sin(t * Mathf.PI);
-                Card(Brush.Dot, at, .064f + .042f * fade, Alpha(Milk, fade * .85f));
+                Card(Brush.Dot, at, .064f + .042f * fade, Alpha(Milk, fade * .35f));
             }
         }
 
@@ -374,7 +480,9 @@ namespace Lingmu.World
             var shooter = shooterRing && shooterRing.gameObject.activeSelf ? shooterRing.parent : null;
             // 12-12 (QT, precision round): Include the independent ambient marks in the budget on each redraw.
             accents = 0;
-            Wind(pets);
+            // 12-13 (QV, review round 11): Keep the beam and its source together when the last guardian holder disappears.
+            if (beam && (!guardian.holder || !guardian.holder.gameObject.activeInHierarchy)) beam.enabled = false;
+            Wind(pets, cam);
             foreach (var p in pets)
             {
                 if (!p.jelly || !p.holder.gameObject.activeInHierarchy) continue;
@@ -396,7 +504,8 @@ namespace Lingmu.World
                     Lamplight(p, cam);
                 }
                 if (p.foe) Affection(p);
-                Ribbon(p);
+                // 12-13 (QV, review round 11): Use the same face gaps for the travel trail, leaving the aim guide alone.
+                Ribbon(p, cam);
                 if (p.snackUntil > 0) SnackArc(p);
             }
             // 12-12 (QR, review round 9): A fast sample can carry more than one contact, but each burst is submitted only once. 建议
@@ -436,46 +545,71 @@ namespace Lingmu.World
         // 12-12 (QR, review round 9): Reuse the visible guide samples plus the few live pet positions. Never sample the simulated end state. 建议
         internal readonly List<Vector3> windGaps = new List<Vector3>(64);
 
-        // 12-12 (QT, precision round): Six to ten light ribbons follow the actual turn vector. The former perpendicular washes obscured the direction. 建议
-        void Wind(List<Pet> pets)
+        // 12-13 (QV, review round 11): Mask the whole projected segment, including its width, so a raised head or a winged boss is safe between samples. 建议
+        readonly List<Vector3> faces = new List<Vector3>(6);
+        float maxProjection, skillUntil, windAlpha;
+        bool CrossesFace(Vector3 a, Vector3 b, float halfWidth)
         {
+            float z = Mathf.Min(a.z, b.z) - halfWidth;
+            if (z <= 0) return true;
+            float pad = halfWidth * maxProjection / z;
+            Vector2 segment = b - a;
+            float length2 = Mathf.Max(.0001f, segment.sqrMagnitude);
+            foreach (var face in faces)
+            {
+                Vector2 offset = face - a;
+                float t = Mathf.Clamp01(Vector2.Dot(offset, segment) / length2);
+                float radius = face.z + pad;
+                if ((offset - segment * t).sqrMagnitude <= radius * radius) return true;
+            }
+            return false;
+        }
+
+        // 12-13 (QV, review round 11): Sample visible joints after separation, even in still air when only a runner's wake remains. 建议
+        void Wind(List<Pet> pets, Camera cam)
+        {
+            faces.Clear();
+            float focal = .5f * cam.pixelHeight * cam.projectionMatrix.m11;
+            // 12-13 (QV, review round 11): Allow for the greater projected width of a world-space strip near a viewport corner. 建议
+            maxProjection = Mathf.Sqrt(focal * focal + .25f * (cam.pixelWidth * cam.pixelWidth + cam.pixelHeight * cam.pixelHeight));
+            foreach (var p in pets)
+            {
+                if (!p.jelly || !p.holder.gameObject.activeInHierarchy) continue;
+                var head = cam.WorldToScreenPoint(HeadPoint(p));
+                if (head.z <= 0) continue;
+                head.z = .42f * p.DisplayHeight * focal / head.z;
+                faces.Add(head);
+            }
+            // 12-13 (QV, review round 11): A few long, quiet strokes leave space for the hit. Only a recorded skill raises their ceiling. 建议
+            float alpha = Mathf.Lerp(.10f, .16f, strength);
+            windAlpha = Mathf.Lerp(alpha, .35f, Mathf.SmoothStep(0, 1, (skillUntil - Time.unscaledTime) / SweepTime));
             float speed = wind.magnitude;
             if (speed < .001f) return;
-            int guideCount = windGaps.Count;
-            foreach (var p in pets)
-                if (p.jelly && p.holder.gameObject.activeInHierarchy) windGaps.Add(p.jelly.position);
-            // 12-13 (QU, review round 10): Pair strokes on a common moving chord. Odd counts add one short companion to the last group. 建议
-            var dir = wind / speed; var cross = Vector3.Cross(Up, dir);
-            int count = DeviceTier.ReduceParticles ? 6 : 6 + Mathf.RoundToInt(4 * strength);
-            float alpha = Mathf.Lerp(.52f, .72f, strength) * Mathf.Clamp01(speed / Gale.WindMin);
+            var dir = wind / speed;
+            var cross = Vector3.Cross(Up, dir);
+            int count = DeviceTier.ReduceParticles ? 2 : strength > .5f ? 4 : 3;
             accents += count;
-            for (int i = 0; i < count / 2; i++)
+            for (int i = 0; i < count; i++)
             {
                 float side = (Mathf.Repeat(.12f + i * .618f, 1) - .5f) * 8;
                 float span = Mathf.Sqrt(Gale.Radius * Gale.Radius - side * side);
                 float u = Mathf.Repeat(windTravel / (2 * span) + .18f + i * .38197f, 1);
                 var at = centre + dir * ((2 * u - 1) * span) + cross * side + Up * (.26f + .08f * (i % 3));
                 float fade = Mathf.SmoothStep(0, 1, Mathf.Min(u, 1 - u) * 6);
-                float length = 3.55f + 1.05f * strength + .22f * (i % 3);
+                float length = 5.15f + 1.15f * strength + .22f * (i % 3);
                 float bow = (i % 2 == 0 ? 1 : -1) * (.32f + .09f * strength);
-                int group = i == count / 2 - 1 ? count - i * 2 : 2;
-                for (int j = 0; j < group; j++)
-                {
-                    var start = at + cross * (j * .22f) - dir * (j * .34f);
-                    WindStroke(start, dir, cross, length * (1 - .21f * j), .067f + .024f * strength - .009f * j,
-                        bow * (1 - .13f * j), Alpha(Milk, alpha * fade * (1 - .21f * j)), guideCount);
-                }
+                WindStroke(cam, at, dir, cross, length, .067f + .024f * strength, bow, Alpha(Milk, windAlpha * fade));
             }
-            windGaps.RemoveRange(guideCount, windGaps.Count - guideCount);
         }
 
-        // 12-12 (QT, precision round): Taper the trailing edge and mask the guide more narrowly than a body.
-        void WindStroke(Vector3 at, Vector3 along, Vector3 across, float length, float halfWidth, float bow, Color ink, int guideCount)
+        // 12-13 (QV, review round 11): Keep the existing aim gaps independent of the projected head masks.
+        void WindStroke(Camera cam, Vector3 at, Vector3 along, Vector3 across, float length, float halfWidth, float bow, Color ink)
         {
             Vector3 low = default, high = default;
             Color previous = default;
-            // 12-13 (QU, review round 10): Give longer arcs two extra joins and fade before the rim as well as around aim dots. 建议
-            const int segments = 6;
+            // 12-13 (QV, review round 11): Use short joins on the longer strokes, projecting each sample just once. 建议
+            const int segments = 10;
+            Vector3 last = default;
             for (int i = 0; i <= segments; i++)
             {
                 float u = i / (float)segments, arc = 4 * u * (1 - u);
@@ -488,12 +622,16 @@ namespace Lingmu.World
                     var d = windGaps[j] - mid;
                     float a = Vector3.Dot(d, along), b = Vector3.Dot(d, across);
                     float gap = a * a + b * b;
-                    visibility = Mathf.Min(visibility, j < guideCount ? (gap - .10f) / .25f : (gap - .49f) / .76f);
+                    // 12-13 (QV, review round 11): The list now contains guide points only. 建议
+                    visibility = Mathf.Min(visibility, (gap - .10f) / .25f);
                     if (visibility <= 0) break;
                 }
+                // 12-13 (QV, review round 11): Clip even when both ends land outside a face. Keep the original taper. 建议
                 var tint = Alpha(ink, visibility);
-                if (i > 0 && (previous.a > 0 || tint.a > 0))
+                var screen = cam.WorldToScreenPoint(mid);
+                if (i > 0 && (previous.a > 0 || tint.a > 0) && !CrossesFace(last, screen, halfWidth))
                     paint.Strip(Brush.Haze, low, high, mid + edge, mid - edge, previous, tint, u - 1f / segments, u);
+                last = screen;
                 low = mid - edge; high = mid + edge; previous = tint;
             }
         }
@@ -514,7 +652,8 @@ namespace Lingmu.World
         }
 
         // 12-12 (QR, review round 9): Join tapered sections edge to edge. Discard short or stationary samples to avoid billboarding a knot at rest. 建议
-        void Ribbon(Pet p)
+        // 12-13 (QV, review round 11): Check the screen segment even during a fast relay.
+        void Ribbon(Pet p, Camera cam)
         {
             var tail = p.tail;
             // 12-12 (QT, precision round): Let the wake clear the contact before the runner comes to rest. 建议
@@ -553,6 +692,8 @@ namespace Lingmu.World
             if (length < .001f) return;
             var color = Color.Lerp(Honey, Tint(p), .22f);
             var last = tail.points[tail.first];
+            // 12-13 (QV, review round 11): Reuse the preceding projection across joins.
+            var lastScreen = cam.WorldToScreenPoint(last);
             var edge = Vector3.zero;
             Color prev = Alpha(color, 0);
             float u = 0;
@@ -572,8 +713,12 @@ namespace Lingmu.World
                 var normal = Vector3.Cross(front, tangent).normalized;
                 if (Vector3.Dot(normal, edge) < 0) normal = -normal;
                 var next = normal * (p.height * .24f * Mathf.Sqrt(v * f));
-                Color ink = Alpha(color, .96f * f * Mathf.SmoothStep(0, 1, v * 3));
-                impact.Strip(Brush.Gust, last - edge, last + edge, point + next, point - next, prev, ink, u, v, true);
+                // 12-13 (QV, review round 11): Keep the travelling gust under the same wind ceiling and out of the eye line. 建议
+                Color ink = Alpha(color, windAlpha * f * Mathf.SmoothStep(0, 1, v * 3));
+                var screen = cam.WorldToScreenPoint(point);
+                if (!CrossesFace(lastScreen, screen, Mathf.Max(edge.magnitude, next.magnitude)))
+                    impact.Strip(Brush.Gust, last - edge, last + edge, point + next, point - next, prev, ink, u, v, true);
+                lastScreen = screen;
                 last = point; edge = next; prev = ink; u = v;
             }
         }

@@ -103,6 +103,9 @@ Shader "Lingmu/Foliage"
             #pragma multi_compile_fragment _ _LIGHT_COOKIES
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
 
+            // 12-13 (QV, review round 11): Reuse the outdoor night floor, zero in daylight and when unset.
+            half4 _LingmuLightShape;
+
             // 12-12 (QT, precision round): Wood carries a joint mask. The tufts and caps use the same stream for pigment. 建议
             struct Attributes { float4 positionOS : POSITION; float3 normalOS : NORMAL; float2 uv : TEXCOORD0; half4 color : COLOR; UNITY_VERTEX_INPUT_INSTANCE_ID };
             struct Varyings { float4 positionCS : SV_POSITION; float2 uv : TEXCOORD0; float3 positionWS : TEXCOORD1; float3 normalWS : TEXCOORD2; half3 treeInfo : TEXCOORD3; half4 wood : TEXCOORD4; UNITY_VERTEX_INPUT_INSTANCE_ID };
@@ -203,6 +206,12 @@ Shader "Lingmu/Foliage"
                 {
                     half3 shade = half3(0.095h, 0.056h, 0.030h) * (0.8h * grain);
                     col = lerp(col, shade * clamp(light * 1.4h, 0.38h, 1.1h), joint);
+                    // 12-13 (QV, review round 11): Let the grain modulate the soft night floor after contact and joint shade. Exclude tufts and caps. 建议
+                    if (i.wood.r <= 0.0h)
+                    {
+                        half value = dot(col, half3(.2126h, .7152h, .0722h));
+                        col += max(0.0h, .50h * _LingmuLightShape.y * grain - .35h * value);
+                    }
                 }
                 col = MixFog(col, i.treeInfo.x);
                 return half4(col, 1);

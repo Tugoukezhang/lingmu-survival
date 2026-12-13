@@ -471,12 +471,14 @@ namespace Lingmu.UI
         IEnumerator BossIntro()
         {
             var pet = foeViews[0]; var ground = pet.holder.position;
-            // 建议：先悬停半个身高，镜头对准身高 55% 处，取景仰偏比 0.28。
+            // 12-13 (QV, review round 11): Centre the entrance on the whole guardian, including the wings on narrower tablets.
             var high = ground + Vector3.up * pet.height * .5f;
             var banner = hint.transform.parent;
             var battleEye = cam.transform.position; var battleRot = cam.transform.rotation;
-            var focus = high + Vector3.up * (pet.height * .55f);
-            var eye = focus + (pet.holder.forward + Vector3.up * .28f) * (pet.height + GaleArena.GuardianSpan);
+            // 12-13 (QV, review round 11): Reserve roughly a tenth of the limiting dimension at each edge through the initial hover. 建议
+            var focus = high + Vector3.up * (.5f * pet.height);
+            float size = Mathf.Max(pet.height, GaleArena.GuardianSpan / cam.aspect);
+            var eye = focus + (pet.holder.forward + Vector3.up * .28f).normalized * (size * cam.projectionMatrix.m11 / 1.56f);
             var rot = Quaternion.LookRotation(focus - eye);
             pet.holder.position = high; cam.transform.SetPositionAndRotation(eye, rot);
             arena.EntranceFog(high, cam.transform.forward, 0);
@@ -524,8 +526,10 @@ namespace Lingmu.UI
             // Look across the launch lane on wide screens. Fit the complete rim and headroom once before accepting input.
             float wide = Mathf.InverseLerp(1.1f, 1.8f, cam.aspect);
             float pitch = Mathf.Lerp(47, 32, wide) - 5 * Mathf.InverseLerp(1.8f, 2.35f, cam.aspect);
-            // 12-13 (QU, review round 10): Fit the round arena once at zero azimuth, preserving the lighthouse's own angle. 建议
-            var rot = arena.transform.rotation * Quaternion.Euler(pitch, g.Boss ? Mathf.Lerp(-20, -54, wide) : 0, 0);
+            // 12-13 (QV, review round 11): Lower the tower in projection instead of pushing the guardian below the card on wide phones. 建议
+            if (g.Boss) pitch = Mathf.Max(36, pitch);
+            float yawBoss = g.Boss ? Mathf.Lerp(-10, -22, Mathf.InverseLerp(3.2f, 3.8f, foeViews[0].height)) : 0;
+            var rot = arena.transform.rotation * Quaternion.Euler(pitch, yawBoss, 0);
             var forward = rot * Vector3.forward;
             float near = g.Boss ? .55f : Mathf.Lerp(.6f, 1.45f, wide);
             var look = arena.transform.position + Vector3.up * .32f - new Vector3(forward.x, 0, forward.z) * near;
@@ -542,12 +546,18 @@ namespace Lingmu.UI
             for (float d = 7; d < 40; d += .15f)
             {
                 cam.transform.SetPositionAndRotation(look - forward * d, rot);
-                // 12-13 (QU, review round 10): Reframe vertically only where the cap would meet the card. Keep the full-size view on wide phones. 建议
+                // 12-13 (QV, review round 11): Fit the ear line to the top margin and keep the lantern clear of the status card. 建议
                 if (g.Boss)
                 {
+                    var boss = foeViews[0];
+                    var ears = cam.WorldToViewportPoint(boss.holder.position + Vector3.up * boss.height);
                     var cap = cam.WorldToScreenPoint(tower);
-                    if (cap.x < cardRight && cap.y > cardBottom)
-                        cam.transform.position += cam.transform.up * ((cap.y - cardBottom) * 2 * cap.z / (cam.pixelHeight * cam.projectionMatrix.m11));
+                    float shift = (ears.y - .895f) * ears.z;
+                    if (cap.x < cardRight) shift = Mathf.Max(shift, (cap.y - cardBottom) * cap.z / cam.pixelHeight);
+                    // 12-13 (QV, review round 11): Keep the lantern roof inside the left edge on tablets, including the shorter fallback guardian. 建议
+                    float left = Mathf.Min(0, cap.x / cam.pixelWidth - .10f) * cap.z;
+                    cam.transform.position += cam.transform.up * (shift * 2 / cam.projectionMatrix.m11)
+                        + cam.transform.right * (left * 2 / cam.projectionMatrix.m00);
                 }
                 bool fits = true;
                 for (int i = 0; i < 48 && fits; i++)
@@ -555,14 +565,25 @@ namespace Lingmu.UI
                     float a = i / 48f * Mathf.PI * 2;
                     fits = Fits(arena.W(new GV(Mathf.Cos(a), Mathf.Sin(a)) * (g.field.radius + .5f)));
                 }
-                foreach (var pet in foeViews) fits &= Fits(pet.holder.position + Vector3.up * (pet.height + .62f));
+                // 12-13 (QV, review round 11): Check both wings and the feet in the same pass as the rim. Normal opponents retain the old clearance. 建议
+                foreach (var pet in foeViews)
+                {
+                    if (!pet.boss) fits &= Fits(pet.holder.position + Vector3.up * (pet.height + .62f));
+                    else
+                    {
+                        var mid = pet.holder.position + Vector3.up * (.5f * pet.height);
+                        var wing = cam.transform.right * (.5f * GaleArena.GuardianSpan);
+                        fits &= Fits(mid - wing) && Fits(mid + wing) && Fits(pet.holder.position);
+                    }
+                }
                 foreach (var pet in teamViews) if (pet != null) fits &= Fits(pet.holder.position + Vector3.up * (pet.height + .62f));
                 // 12-13 (QU, review round 10): Test the lens and rim together after any vertical shift.
                 if (g.Boss) fits &= Fits(tower);
                 if (fits) break;
             }
             // 12-13 (QU, review round 10): Maximise the closest opposing head pair before the first aim. Never turn the camera during play. 建议
-            if (g.Boss) return;
+            // 12-13 (QV, review round 11): Keep a complete front row broadside. All smaller parties retain the opposing-head search. 建议
+            if (g.Boss || teamViews.Count(p => p != null) == 3) return;
             var pivot = arena.transform.position;
             var offset = cam.transform.position - pivot;
             var best = Quaternion.identity;
@@ -1073,9 +1094,15 @@ namespace Lingmu.UI
                 TakesThrough(t);
                 // 12-12 (QR, review round 9): Resolve this replay sample and any new flash before a capture can see the moved holders.
                 arena.PlacePets(cam);
-                // 12-12 (QR, review round 9): Preserve the replay exit condition even for a pickup on the last sample. 建议
-                if (i >= n - 1 && next == shot.hits.Count && nextTake == takeCount) break;
-                yield return null;
+                // 12-13 (QV, review round 11): Hold the resolved sample in real time at either replay speed, even on the last contact. 建议
+                bool done = i >= n - 1 && next == shot.hits.Count && nextTake == takeCount;
+                if (Time.unscaledTime < arena.fx.ContactUntil)
+                {
+                    hold = 0;
+                    while (Time.unscaledTime < arena.fx.ContactUntil) yield return null;
+                }
+                else if (!done) yield return null;
+                if (done) break;
             }
             arena.Trail(mover, false, Color.white);
             GaleArena.Rest(mover); foreach (var o in others) if (o != null && o.holder.gameObject.activeSelf) GaleArena.Rest(o);
@@ -1204,7 +1231,8 @@ namespace Lingmu.UI
                     GameAudio.Play("happy", .55f);
                     if (h.calmed || h.eff > 1.05f) GameAudio.Play("sparkle", .55f);
                     Refresh();
-                    return h.calmed ? .1f : .07f;   // 建议: a calming hit holds a beat longer
+                    // 12-13 (QV, review round 11): Bonk owns both the pose and replay hold. Do not stack a second calm pause. 建议
+                    return 0;
                 }
                 // 12-12 (QR, review round 9): A settled friend still acknowledges a tap but never shows a second reward. 建议
                 if (other.reaction <= 0) GaleArena.Act(other, "happy");
@@ -1219,7 +1247,8 @@ namespace Lingmu.UI
             if (h.bondSaved) ShowPetText(other, .25f, "羁绊撑住了！", Yellow, 3.6f);
             else if (h.vigor > 0) ShowPetText(other, .2f, $"活力 -{h.vigor}", new Color(1, .62f, .5f), 3.2f);
             Refresh();
-            return .06f;
+            // 12-13 (QV, review round 11): Use the same real-time hold for incoming charges. 建议
+            return 0;
         }
 
         // 12-12 (QR, review round 9): All feedback shares the existing HUD layer. Use screen sizes so distant pets get the same legibility. 建议

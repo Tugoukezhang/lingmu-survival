@@ -19,34 +19,30 @@ namespace Lingmu.World
 
         // 建议：tune in local basin metres, seconds and particles/s, independent of the fitted FBX scale.
         const float Gravity = 9.81f, NozzleY = .11f;
-        const float PlumeAngle = 5f, PlumeRadius = .015f, PlumeSpread = .06f, PlumeRate = 34f, PlumeGravity = 1f;
-        // 12-06 (3rd): the column and the arcs carry the water now; the drops are a light sprinkle along them
-        const float PlumeMinSize = .010f, PlumeMaxSize = .018f, PlumeFadeIn = .08f, PlumeStretch = .02f, StretchLength = 1f;
-        // 建议: the arcs (local basin units: share of the basin radius / of the spout height)
-        const int Arcs = 8, ArcSides = 6, ArcSegments = 16;
-        // 12-12 (QS, review round 10): End just below the surface so the falling stream meets the foam. 建议
-        const float ArcReach = .52f, ArcRise = .10f, ArcTopRadius = .032f, ArcEndRadius = .019f, ArcEndY = -.005f;
+        // 12-13 (QV, review round 11): Let the connected tubes carry the flow. A few fine drops stop at the crown, below the old floating highlights. 建议
+        const float PlumeAngle = 4f, PlumeRadius = .012f, PlumeSpread = .018f, PlumeRate = 12f, PlumeGravity = 1f;
+        const float PlumeMinSize = .009f, PlumeMaxSize = .016f, PlumeFadeIn = .08f, PlumeStretch = .02f, StretchLength = 1f;
+        const int Arcs = 8, ArcSides = 6, ArcSegments = 14;
+        const float ArcReach = .52f, ArcRise = .10f, ArcTopRadius = .024f, ArcEndRadius = .015f, ArcEndY = -.005f;
         const int CoreSides = 10, CoreRings = 8;
-        const float CoreHeight = .82f, CoreBaseRadius = .046f, CoreTipRadius = .024f, CoreBoundsPad = .05f;
-        const float CrownHeight = .92f, CrownRadius = .035f, CrownRate = 16f, CrownGravity = .6f;
-        const float CrownMinLife = .30f, CrownMaxLife = .45f, CrownMinSpeed = .15f, CrownMaxSpeed = .35f;
-        const float CrownMinSize = .05f, CrownMaxSize = .09f, CrownGrowth = 1.3f;
-        // 12-12 (QS, review round 10): Small outward kicks come from the actual landings. 建议
-        const float SplashY = .01f, SplashRate = 40f, SplashScatter = .14f, SplashGravity = 1.3f;
-        const float SplashMinLife = .22f, SplashMaxLife = .40f, SplashMinSpeed = .45f, SplashMaxSpeed = .95f;
-        const float SplashMinSize = .025f, SplashMaxSize = .05f, SplashStretch = .05f;
-        // 12-12 (QS, review round 10): Start a fresh foam lip as each previous ring thins out. 建议
-        const float RingY = .012f, RingRate = 16f, RingMinLife = .70f, RingMaxLife = .88f;
-        const float RingMinSize = .13f, RingMaxSize = .17f, RingFrom = .52f, RingTo = 1.9f, RingPeak = .64f, RingPeakTime = .12f;
-        const float FootY = .015f, FootRate = 6f, FootMinLife = 1f, FootMaxLife = 1.4f;
-        const float FootMinSize = .22f, FootMaxSize = .32f, FootGrowth = 1.6f, FootSpin = .4f; // rad/s
+        const float CoreHeight = .82f, CoreBaseRadius = .043f, CoreTipRadius = .032f, CoreBoundsPad = .05f;
+        const float CrownHeight = .86f, CrownRadius = .028f, CrownRate = 7f, CrownGravity = .6f;
+        const float CrownMinLife = .22f, CrownMaxLife = .32f, CrownMinSpeed = .12f, CrownMaxSpeed = .26f;
+        const float CrownMinSize = .038f, CrownMaxSize = .067f, CrownGrowth = 1.2f;
+        // 12-13 (QV, review round 11): Thin the eight contact rings before the next one arrives and keep their splashes translucent. 建议
+        const float SplashY = .01f, SplashRate = 28f, SplashScatter = .14f, SplashGravity = 1.3f;
+        const float SplashMinLife = .22f, SplashMaxLife = .34f, SplashMinSpeed = .45f, SplashMaxSpeed = .85f;
+        const float SplashMinSize = .022f, SplashMaxSize = .042f, SplashStretch = .05f;
+        const float RingY = .009f, RingRate = 16f, RingMinLife = .52f, RingMaxLife = .65f;
+        const float RingMinSize = .12f, RingMaxSize = .16f, RingFrom = .50f, RingTo = 1.65f, RingPeak = .40f, RingPeakTime = .16f;
         static readonly Vector3 FaceUp = new(-90, 0, 0);
-        static readonly Color PlumeTint = new(.95f, .99f, 1, .75f), CrownTint = new(1, 1, 1, .32f);
-        static readonly Color SplashTint = new(.95f, .99f, 1, .8f), FootTint = new(1, 1, 1, .35f);
+        static readonly Color PlumeTint = new(.84f, .96f, 1, .36f), CrownTint = new(.88f, .98f, 1, .15f);
+        static readonly Color SplashTint = new(.86f, .96f, 1, .48f);
 
         static Material mist, drop, ringMat;
-        Mesh mesh, core, arcs;
-        Material mat;
+        // 12-13 (QV, review round 11): Keep the fitted stone foot with the fountain so disabling it cannot leave a detached ring.
+        Mesh mesh, core, arcs, foot;
+        Material mat, footMat;
         Transform effects;
         float metre;
         // 12-12 (QS, review round 10): Share the seeded arc layout without adding per-stream objects.
@@ -61,6 +57,9 @@ namespace Lingmu.World
         {
             var sand = Resources.Load<Texture2D>("Textures/Water/ShallowSand");
             var light = Resources.Load<Texture2D>("Textures/Water/ShallowCaustics");
+            // 12-13 (QV, review round 11): The island builds its material before play. Bind the shared bank palette independently of the bed.
+            var bank = Resources.Load<Texture2D>("Textures/Water/PondTint");
+            Shader.SetGlobalTexture("_LingmuPondTint", bank ? bank : Texture2D.grayTexture);
             Shader.SetGlobalFloat("_LingmuBedReady", sand && light ? 1 : 0);
             if (!sand || !light) return;
             Shader.SetGlobalTexture("_LingmuSand", sand);
@@ -103,10 +102,9 @@ namespace Lingmu.World
             if (!drop) drop = PropFx.Ink("drop");   // a round drop with a soft rim
             if (!ringMat) ringMat = Resources.Load<Material>("Materials/FxRing");
 
-            var v = Mathf.Sqrt(2f * Gravity * spoutHeight);
-            var life = FlightTime(v);
-            // 12-12 (QS, review round 10): Use the offsets cached by MakeArcs.
-            Plume(v); Crown(); LandingFx(); BaseFoam();
+            // 12-13 (QV, review round 11): Measure from the nozzle, not the waterline. Trade the broad base mist draw for the stone foot. 建议
+            var v = Mathf.Sqrt(2f * Gravity * Mathf.Max(0, CrownHeight * spoutHeight - NozzleY));
+            Plume(v); Crown(); LandingFx(); FountainFoot();
         }
 
         static float FlightTime(float v) => (v + Mathf.Sqrt(v * v + 2f * Gravity * NozzleY)) / Gravity;
@@ -298,14 +296,52 @@ namespace Lingmu.World
             }
         }
 
-        void BaseFoam()
+        // 12-13 (QV, review round 11): Fit the town basin's existing annulus. Keep the imported atlas, terrain and contact-shadow bounds intact. 建议
+        void FountainFoot()
         {
-            var ps = Source("底沫", FootY, FootRate, Between(FootMinLife, FootMaxLife),
-                0, 0, FootMinSize, FootMaxSize, 0, FootTint, mist, ParticleSystemRenderMode.HorizontalBillboard);
-            var main = ps.main; main.startRotation = Between(0, 2f * Mathf.PI);
-            var spin = ps.rotationOverLifetime; spin.z = Between(-FootSpin, FootSpin); spin.enabled = true;
-            Grow(ps, 1, FootGrowth); Alpha(ps, new(1, 0), new(0, 1));
-            ps.Play();
+            if (name != "fountain pool") return;
+            var stone = Resources.Load<Material>("Materials/Stone");
+            var shader = Shader.Find("Lingmu/FountainBase");
+            if (!stone || !shader || !stone.HasTexture("_BaseMap")) return;
+            const float inner = 1.09f, outer = 1.72f;
+            const int blocks = 20, steps = 4;
+            const float turn = 2 * Mathf.PI / blocks;
+            float y = .005f - spoutHeight * (.302f / .37f);
+            var vertices = new List<Vector3>();
+            var uv = new List<Vector4>();
+            var triangles = new List<int>();
+            for (int j = 0; j < blocks; ++j)
+            {
+                // 12-13 (QV, review round 11): Rotate a planar metre frame per stone. The 1024 by 512 swatch needs twice the V scale for 384 texels/m. 建议
+                float offset = Mathf.Repeat(j * .618034f, 1);
+                for (int i = 0; i <= steps; ++i)
+                {
+                    float f = i / (float)steps;
+                    float angle = (j + f) * turn - .013f * 2 * Mathf.PI;
+                    var dir = new Vector3(Mathf.Cos(angle), 0, -Mathf.Sin(angle));
+                    float local = (f - .5f) * turn;
+                    float cut = Mathf.Sin(Mathf.Min(f, 1 - f) * turn);
+                    int k = vertices.Count;
+                    for (int side = 0; side < 2; ++side)
+                    {
+                        float r = side == 0 ? inner : outer;
+                        vertices.Add(dir * r + Vector3.up * y);
+                        uv.Add(new Vector4(offset + .375f * r * Mathf.Sin(local),
+                            .06f + .75f * (r * Mathf.Cos(local) - inner), cut * r, r - inner));
+                    }
+                    if (i == 0) continue;
+                    triangles.Add(k - 2); triangles.Add(k - 1); triangles.Add(k);
+                    triangles.Add(k); triangles.Add(k - 1); triangles.Add(k + 1);
+                }
+            }
+            // 12-13 (QV, review round 11): One opaque receiver under WaterDisc, sharing the existing stone texture. No additional shadow caster. 建议
+            foot = new Mesh { name = "Fountain foot", hideFlags = HideFlags.DontSave };
+            foot.SetVertices(vertices); foot.SetUVs(0, uv); foot.SetTriangles(triangles, 0);
+            foot.RecalculateNormals();
+            footMat = new Material(shader) { name = "Fountain foot", hideFlags = HideFlags.DontSave };
+            footMat.SetTexture("_BaseMap", stone.GetTexture("_BaseMap"));
+            footMat.SetFloat("_CourseWidth", outer - inner);
+            Part("石座", foot, footMat).receiveShadows = true;
         }
 
         static void Grow(ParticleSystem ps, float a, float b)
@@ -328,8 +364,9 @@ namespace Lingmu.World
             if (effects) { effects.gameObject.SetActive(false); Release(effects.gameObject); effects = null; }
             var mf = GetComponent<MeshFilter>(); if (mf && mf.sharedMesh == mesh) mf.sharedMesh = null;
             var mr = GetComponent<MeshRenderer>(); if (mr && mr.sharedMaterial == mat) mr.sharedMaterial = null;
-            Release(core); Release(arcs); Release(mesh); Release(mat);
-            core = arcs = mesh = null; mat = null;
+            // 12-13 (QV, review round 11): Release only the local meshes and materials, leaving the shared stone texture owned by Resources.
+            Release(core); Release(arcs); Release(mesh); Release(mat); Release(foot); Release(footMat);
+            core = arcs = mesh = foot = null; mat = footMat = null;
         }
 
         static void Release(Object o)

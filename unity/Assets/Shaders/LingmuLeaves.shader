@@ -205,8 +205,8 @@ Shader "Lingmu/Leaves"
                 // 12-12 (QT, precision round): Linear pigments compensate the island's Neutral, split tone and yellow-green curve. 建议
                 half dusk = i.fogTint.y, night = i.fogTint.z;
                 half day = 1.0h - dusk - night;
-                // 12-13 (QU, review round 10): Cool the lower daylight paint and temper the green midtone as the stronger lobe contrast exposes more of it. 建议
-                half3 shade = day * half3(0.071h, 0.163h, 0.135h) + dusk * half3(0.060h, 0.121h, 0.116h) + night * half3(0.041h, 0.084h, 0.128h);
+                // 12-13 (QV, review round 11): Cool grey-green under moonlight keeps the lowest leaf paint distinct from the sky. 建议
+                half3 shade = day * half3(0.071h, 0.163h, 0.135h) + dusk * half3(0.060h, 0.121h, 0.116h) + night * half3(0.045h, 0.087h, 0.103h);
                 half3 mid = day * half3(0.146h, 0.377h, 0.112h) + dusk * half3(0.141h, 0.224h, 0.103h) + night * half3(0.069h, 0.145h, 0.178h);
                 half3 top = day * half3(0.378h, 0.660h, 0.117h) + dusk * half3(0.324h, 0.346h, 0.073h) + night * half3(0.115h, 0.237h, 0.359h);
                 half3 col = lerp(lerp(shade, mid, bodyBand), top, capBand);
@@ -221,11 +221,13 @@ Shader "Lingmu/Leaves"
                 // 12-13 (QU, review round 10): A narrow scalar lift preserves the painted hue. Occluded tips stay recessed and moonlit undersides keep a cool floor. 建议
                 half stroke = ink * _TexMix * (1.0h - i.color.b);
                 half tip = smoothstep(0.55h, 0.76h, 0.75h * n.y + 0.25h * facing);
+                // 12-13 (QV, review round 11): Wrap moonlight across the shaded lobe before brushwork, including when AO bottoms out. 建议
+                ao = lerp(ao, 1.0h, night * (1.0h - bodyBand) * (0.55h + 0.12h * n.y + 0.30h * facing));
                 col *= ao * (1.0h + 0.15h * tip * sun.shadowAttenuation * ao);
                 col *= (1.0h + clamp(stroke, -0.16h + 0.06h * night, 0.11h)) * (1.0h - 0.14h * _LingmuWetness * (1.0h - night));
-                // 12-13 (QU, review round 10): Dim only upper paint before protecting the cool floor. 建议
-                col *= 1.0h - _LingmuLightShape.z * bodyBand;
-                col = max(col, shade * (0.54h + 0.26h * night));
+                // 12-13 (QV, review round 11): Keep full night dimming at the cap and half at midtone. The old night clamp erased ink below 0.80. 建议
+                col *= 1.0h - _LingmuLightShape.z * (0.5h * (bodyBand + capBand));
+                col = max(col, shade * 0.54h);
                 return MixFog(col, i.fogTint.x);
             }
 

@@ -32,12 +32,14 @@ Shader "Lingmu/FountainWater"
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
 
+            // 12-13 (QV, review round 11): Use the same dusk clock as the pool without adding a light or another pass.
+            half _LingmuLamplight, _LingmuWetness;
             CBUFFER_START(UnityPerMaterial)
                 half4 _ShallowColor, _HighlightColor;
                 float _ScrollSpeed, _Wobble, _EndFade, _Strokes;
             CBUFFER_END
 
-            // 12-08 (QO): uv1.x hides the surface (the battle's wind ribbon behind edge stones); meshes without uv1 read 0, all shown
+            // 12-13 (QV, review round 11): Only GaleArena supplies an occlusion coordinate. Never trust UV2 on a jet.
             struct Attributes { float4 positionOS : POSITION; float3 normalOS : NORMAL; float2 uv : TEXCOORD0; float2 uv1 : TEXCOORD1; };
             struct Varyings { float4 positionCS : SV_POSITION; float3 uv : TEXCOORD0; float3 positionWS : TEXCOORD1; float3 normalWS : TEXCOORD2; half fog : TEXCOORD3; };
 
@@ -51,18 +53,28 @@ Shader "Lingmu/FountainWater"
             Varyings vert(Attributes v)
             {
                 Varyings o;
-                // 12-06 (质感大修 2, owner: 喷泉 固定的蓝色水柱一下就穿帮)
+                // 12-13 (QV, review round 11): Small coherent swells keep the nozzle and arc feet planted. Preserve the wind ribbon motion. 建议
                 float3 positionOS = v.positionOS.xyz;
-                float wave = sin(positionOS.y * 26.0 - _Time.y * 11.0);
-                float bulge = pow(saturate(sin(positionOS.y * 7.0 - _Time.y * 6.5)), 6.0);
-                positionOS.xz += float2(sin(_Time.y * 3.1), cos(_Time.y * 2.7)) * (0.006 * positionOS.y * _Wobble);
-                // 12-12 (QS, review round 10): Keep the jet foot on its emitter and the narrow tubes open. 建议
-                float motion = lerp(0.55 * saturate(positionOS.y * 5.0), 1.0, saturate(_Strokes));
-                positionOS += v.normalOS * ((0.006 * wave + 0.010 * bulge) * _Wobble * motion);
+                float y = positionOS.y;
+                float2 sway = float2(sin(_Time.y * 3.1), cos(_Time.y * 2.7)) * (.006 * y * _Wobble);
+                if (_Strokes < .5)
+                {
+                    float motion = saturate(y * 5.0);
+                    positionOS.xz += sway * motion;
+                    positionOS += v.normalOS * (.0025 * sin(y * 14.0 - _Time.y * 5.0) * _Wobble * motion);
+                }
+                else
+                {
+                    float wave = sin(y * 26.0 - _Time.y * 11.0);
+                    float bulge = pow(saturate(sin(y * 7.0 - _Time.y * 6.5)), 6.0);
+                    positionOS.xz += sway;
+                    positionOS += v.normalOS * ((.006 * wave + .010 * bulge) * _Wobble);
+                }
                 o.positionWS = TransformObjectToWorld(positionOS);
                 o.positionCS = TransformWorldToHClip(o.positionWS);
                 o.normalWS = TransformObjectToWorldNormal(v.normalOS);
-                o.uv = float3(v.uv, v.uv1.x);
+                // 12-13 (QV, review round 11): A missing channel can alias the primary UV and cut holes in the column. 建议
+                o.uv = float3(v.uv, _Strokes >= .5 ? saturate(v.uv1.x) : 0.0);
                 o.fog = ComputeFogFactor(o.positionCS.z);
                 return o;
             }
@@ -71,24 +83,26 @@ Shader "Lingmu/FountainWater"
             {
                 float t = _Time.y * _ScrollSpeed;
                 float u = i.uv.x, v = i.uv.y;
-                // 12-12 (QS, review round 10): Let soft bands travel down the tubes all the way to the pool.
-                // Preserve the separate wind brush below, including its occlusion and taper. 建议
-                if (_Strokes < 0.5)
+                // 12-13 (QV, review round 11): Both tube faces blend. Give the centre a continuous luminous thread and feather the silhouette. 建议
+                if (_Strokes < .5)
                 {
                     half3 normal = SafeNormalize(i.normalWS);
                     half3 view = SafeNormalize(GetWorldSpaceViewDir(i.positionWS));
-                    Light key = GetMainLight();
-                    half rim = 1.0h - saturate(abs(dot(normal, view)));
-                    half facing = saturate(dot(normal, key.direction) * 0.5h + 0.5h);
-                    float phase = v * 3.2 - t * 0.84 + dot(i.positionWS.xz, float2(0.61, 0.38)) + sin(u * 6.283185) * 0.042;
-                    half band = smoothstep(0.26, 0.44, abs(frac(phase) - 0.5));
-                    half tip = smoothstep(0.84, 0.98, v);
-                    half pearl = saturate(0.06h + rim * 0.18h + band * (0.50h + facing * 0.26h) + tip * 0.45h);
+                    half through = saturate(abs(dot(normal, view)));
+                    half core = smoothstep(.16h, .96h, through);
+                    float phase = v * 2.1 - t * .68 + dot(i.positionWS.xz, float2(.61, .38));
+                    half glint = smoothstep(.35h, .49h, abs(frac(phase) - .5)) * core;
+                    half pearl = .09h + .45h * core + .34h * glint;
                     half3 tint = lerp(_ShallowColor.rgb, _HighlightColor.rgb, pearl);
-                    tint *= saturate(key.color * 0.50h + SampleSH(half3(0, 1, 0)) * 0.62h);
-                    half coverage = lerp(1.0h, 0.55h + 0.45h * smoothstep(0.0, 0.08, v), _EndFade);
-                    half alpha = lerp(_ShallowColor.a, _HighlightColor.a, pearl) * (0.27h + 0.24h * rim + band * 0.26h + tip * 0.12h);
-                    return half4(MixFog(tint, i.fog), alpha * coverage * (1.0h - saturate(i.uv.z)));
+                    // 12-13 (QV, review round 11): Moonlight carries the column between highlights. Rain alone must not trigger the night lift. 建议
+                    half rain = .34h * saturate(_LingmuWetness);
+                    half night = saturate((_LingmuLamplight - rain) / (1.0h - rain));
+                    Light key = GetMainLight();
+                    half3 light = saturate(key.color * .50h + SampleSH(half3(0, 1, 0)) * .62h);
+                    tint *= max(light, half3(.39h, .55h, .73h) * night);
+                    half coverage = lerp(1.0h, .78h + .22h * smoothstep(0.0, .08, v), _EndFade);
+                    half alpha = lerp(_ShallowColor.a, _HighlightColor.a, pearl) * (.105h + .22h * core + .11h * glint);
+                    return half4(MixFog(tint, i.fog), saturate(alpha * coverage));
                 }
 
                 // 12-08 (QP, GPT round 8 #7: "the parallel white arcs read as track lanes rather than wind; one tapered

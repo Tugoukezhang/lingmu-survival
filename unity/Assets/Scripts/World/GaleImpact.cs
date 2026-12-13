@@ -108,7 +108,7 @@ namespace Lingmu.World
             return overlay;
         }
 
-        // 12-12 (QT, precision round): Disable the split overlay on the next frame. Single meshes keep their existing blink stack. 建议
+        // 12-13 (QV, review round 11): Keep the depth-matched overlay on the struck coat for both displayed frames. 建议
         void Flash(Pet pet, float strength)
         {
             pet.flashFrame = strength > 0 ? Time.frameCount : -1;
@@ -154,10 +154,11 @@ namespace Lingmu.World
         // 12-12 (QT, precision round): Compute from the unmodified spring scale, never multiply a second time on coroutine redraw. 建议
         internal void ContactPose(Pet p)
         {
-            if (p.flashFrame >= 0 && p.flashFrame != Time.frameCount) Flash(p, 0);
+            // 12-13 (QV, review round 11): Repeated PlacePets calls in a capture frame must not consume another frame. 建议
+            if (p.flashFrame >= 0 && Time.frameCount - p.flashFrame >= 2) Flash(p, 0);
             if (p.struckBy == null || !p.jelly) return;
-            // 12-12 (QT, precision round): The initial compression holds briefly, then overshoots and settles within the 150 ms pulse. 建议
-            float u = Mathf.Clamp01((Time.unscaledTime - p.hitAt - .05f) / .10f);
+            // 12-13 (QV, review round 11): Release the compression with the pair, then keep the existing rebound curve.
+            float u = Mathf.Clamp01((Time.unscaledTime - p.hitAt - ContactTime) / .10f);
             float squash = u < .5f ? Mathf.SmoothStep(1, -.40f, u * 2) : Mathf.SmoothStep(-.40f, 0, u * 2 - 1);
             float y = 1 - p.press * squash, width = 1 / Mathf.Sqrt(y);
             p.jelly.localScale = Vector3.Scale(p.springScale, new Vector3(width, y, width));
@@ -182,10 +183,12 @@ namespace Lingmu.World
                     impact.Stamp(f.brush, f.start, right * f.size, up * f.size, Alpha(f.tint, 1 - k), true);
                     break;
                 case Brush.DryRing:
+                    // 12-13 (QV, review round 11): Pet hits kick up dust on the turf. Rock rebounds keep their face-on brush mark. 建议
                     float roll = f.angle + f.spin * open;
                     float x = Mathf.Cos(roll), y = Mathf.Sin(roll);
-                    impact.Stamp(f.brush, f.start, (right * x + up * (.78f * y)) * span,
-                        (up * (.78f * x) - right * y) * span, Alpha(f.tint, 1 - k * k), true);
+                    var vertical = f.flat ? alongTurf : up * .78f;
+                    impact.Stamp(f.brush, f.start, (right * x + vertical * y) * span,
+                        (vertical * x - right * y) * span, Alpha(f.tint, 1 - k * k), !f.flat);
                     break;
                 case Brush.MilkCloud:
                     var pos = f.start + f.velocity * time;

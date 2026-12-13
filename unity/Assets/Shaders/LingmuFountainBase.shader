@@ -9,6 +9,8 @@ Shader "Lingmu/FountainBase"
         _BaseColor ("Tint", Color) = (1, 1, 1, 1)
         _ClipY ("Clip above world Y", Float) = 100
         _WaterY ("Basin water surface Y", Float) = -100
+        // 12-13 (QV, review round 11): Only the fitted stone foot has metre distances in UV0.zw. Imported bowls stay on the atlas. 建议
+        [HideInInspector] _CourseWidth ("Foot width", Float) = 0
     }
     SubShader
     {
@@ -21,7 +23,8 @@ Shader "Lingmu/FountainBase"
         CBUFFER_START(UnityPerMaterial)
             float4 _BaseMap_ST;
             half4 _BaseColor;
-            float _ClipY, _WaterY;
+            // 12-13 (QV, review round 11): Gate the extra coordinates per material, including the old FxEmitter bowl.
+            float _ClipY, _WaterY, _CourseWidth;
         CBUFFER_END
         ENDHLSL
 
@@ -37,8 +40,9 @@ Shader "Lingmu/FountainBase"
             #pragma multi_compile_fog
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
 
-            struct Attributes { float4 positionOS : POSITION; float3 normalOS : NORMAL; float2 uv : TEXCOORD0; };
-            struct Varyings { float4 positionCS : SV_POSITION; float2 uv : TEXCOORD0; float3 positionWS : TEXCOORD1; float3 normalWS : TEXCOORD2; half fog : TEXCOORD3; };
+            // 12-13 (QV, review round 11): Keep the stock UV set. Its last pair is used only by the fitted foot mesh. 建议
+            struct Attributes { float4 positionOS : POSITION; float3 normalOS : NORMAL; float4 uv : TEXCOORD0; };
+            struct Varyings { float4 positionCS : SV_POSITION; float4 uv : TEXCOORD0; float3 positionWS : TEXCOORD1; float3 normalWS : TEXCOORD2; half fog : TEXCOORD3; };
 
             Varyings vert(Attributes v)
             {
@@ -46,7 +50,9 @@ Shader "Lingmu/FountainBase"
                 o.positionWS = TransformObjectToWorld(v.positionOS.xyz);
                 o.positionCS = TransformWorldToHClip(o.positionWS);
                 o.normalWS = TransformObjectToWorldNormal(v.normalOS);
-                o.uv = TRANSFORM_TEX(v.uv, _BaseMap);
+                // 12-13 (QV, review round 11): Ignore all unassigned UV components on imported models, even after batching. 建议
+                o.uv.xy = TRANSFORM_TEX(v.uv, _BaseMap);
+                o.uv.zw = _CourseWidth > 0.0 ? clamp(v.uv.zw, 0.0, _CourseWidth) : float2(0, 0);
                 o.fog = ComputeFogFactor(o.positionCS.z);
                 return o;
             }
@@ -54,13 +60,26 @@ Shader "Lingmu/FountainBase"
             half4 frag(Varyings i) : SV_Target
             {
                 clip(_ClipY - i.positionWS.y);
-                half4 c = SAMPLE_TEXTURE2D(_BaseMap, sampler_BaseMap, i.uv) * _BaseColor;
-                // Also discard any sculpted cyan water bumps protruding above the WaterDisc surface
-                half blueWater = c.b - max(c.r, c.g * 0.90h);
-                if (i.positionWS.y > _WaterY && blueWater > 0.04h) discard;
-                // Subtle wet-stone sheen/darkening just below the water line
-                float wet = smoothstep(_ClipY - 0.14, _ClipY - 0.02, i.positionWS.y);
-                c.rgb *= lerp(1.0, 0.84, wet);
+                // 12-13 (QV, review round 11): The whole plinth uses one planar sample. Feather the joints in metres and roll a little light off the inner lip. 建议
+                half4 c = SAMPLE_TEXTURE2D(_BaseMap, sampler_BaseMap, i.uv.xy) * _BaseColor;
+                if (_CourseWidth > 0.0)
+                {
+                    half border = min(i.uv.w, _CourseWidth - i.uv.w);
+                    half seam = min(i.uv.z, border);
+                    half aa = clamp(fwidth(seam) * .5h, .002h, .026h);
+                    half3 face = lerp(half3(.29h, .32h, .28h), half3(.51h, .50h, .40h), saturate((c.r - .10h) * 2.8h));
+                    face = lerp(half3(.54h, .39h, .23h), face, smoothstep(.026h, .052h, border));
+                    c.rgb = lerp(half3(.235h, .205h, .158h), face, smoothstep(.002h, .015h + aa, seam));
+                    c.rgb *= .80h + .20h * smoothstep(0.0, .19, i.uv.w);
+                }
+                else
+                {
+                    // 12-13 (QV, review round 11): Reserve the original cyan cut and wet lip for the sculpted basin. 建议
+                    half blueWater = c.b - max(c.r, c.g * .90h);
+                    if (i.positionWS.y > _WaterY && blueWater > .04h) discard;
+                    float wet = smoothstep(_ClipY - .14, _ClipY - .02, i.positionWS.y);
+                    c.rgb *= lerp(1.0, .84, wet);
+                }
                 half3 n = normalize(i.normalWS);
                 Light sun = GetMainLight(TransformWorldToShadowCoord(i.positionWS), i.positionWS, half4(1, 1, 1, 1));
                 half ndl = saturate(dot(n, sun.direction)) * 0.85 + 0.15;

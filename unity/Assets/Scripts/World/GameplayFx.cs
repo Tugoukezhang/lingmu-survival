@@ -137,18 +137,31 @@ namespace Lingmu.World
             f.Puff(at, Horizontal(dir) * .08f, .54f, Soil);
         }
 
-        // 12-12 (QT, precision round): Fit the complete pour and splash in the same time budget. First splash coincides with first arrival. 建议
+        // 12-13 (QV, review round 11): Impact supplies the can tip and plot centre at +.025 m. Meet the central furrow above it. 建议
         public static void Water(Vector3 from, Vector3 at)
         {
             var f = Get(); if (!f) return;
-            int n = Mobile ? 8 : 13;
+            var soil = at + Vector3.up * .030f;
+            const float flight = .24f, life = .39f, hit = flight / life;
+            // 12-13 (QV, review round 11): The pool fades out at t=1. Solve its parabola at t=hit, then let depth testing hide the tail. 建议
+            float lift = Mathf.Clamp((from.y - soil.y) * .22f, 0, .16f) / (hit * hit);
+            var travel = (soil - from) / hit - Vector3.up * (4 * lift * (1 - hit));
+            int n = Mobile ? 8 : 11;
             for (int i = 0; i < n; ++i)
-                f.Put(Cell.Drop, from, at - from + Around(i * 2.4f) * (.12f * f.Next()),
-                    .12f, .095f + f.Next() * .05f, .27f, Color.white, .18f * i / (n - 1));
-            // 12-12 (QT, precision round): A dusky wash under the ripple reads as wet topsoil without touching plot materials. 建议
-            f.Put(Cell.Haze, at + Vector3.up * .015f, Vector3.zero, 0, .51f, .33f, new Color(.16f, .19f, .18f, .36f), .27f, flat: true);
-            f.Ring(at, .54f, .30f, WaterTint, .27f);
-            f.Spray(at, Mobile ? 4 : 6, .19f, .13f, .27f);
+            {
+                float delay = .19f * i / (n - 1);
+                float size = .044f + .014f * (i * 2 % 3);
+                var tint = i % 3 == 1 ? new Color(.97f, 1, 1, .60f) : new Color(.72f, .94f, 1, .50f);
+                f.Put(Cell.Drop, from, travel, lift, size, life, tint, delay);
+            }
+            // 12-13 (QV, review round 11): Keep the wash above the ridges and inside one plot. Use the drop's painted glint and a single splash spark. 建议
+            f.Put(Cell.Haze, soil + Vector3.up * .024f, Vector3.zero, 0, .49f, .35f,
+                new Color(.014f, .009f, .006f, .29f), flight, flat: true);
+            f.Ring(soil, .34f, .24f, new Color(.69f, .93f, 1, .42f), flight);
+            for (int i = 0; i < (Mobile ? 3 : 5); ++i)
+                f.Put(Cell.Drop, soil, Around(i * 2.4f) * (.10f + .07f * f.Next()), .07f + .06f * f.Next(),
+                    .044f + .014f * (i % 3), .23f, new Color(.81f, .97f, 1, .54f), flight + i * .022f);
+            f.Put(Cell.Star, soil, Vector3.up * .07f, .05f, .063f, .14f, new Color(1, 1, 1, .60f), flight);
         }
 
         // 12-12 (QT, precision round): Each neighbouring plot gets one contact. A wide pour still has a single spout and at most 23 marks. 建议

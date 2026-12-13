@@ -6,7 +6,7 @@ Shader "Lingmu/GaleInk"
         _BaseMap ("Brushes", 2D) = "white" {}
         _BaseColor ("Tint", Color) = (1,1,1,1)
         _GroundY ("Turf height", Float) = 0
-        // 12-12 (QT, precision round): The single-frame skin overlay uses additive blending at the original opaque depth. 建议
+        // 12-13 (QV, review round 11): The two-frame white mix shares the opaque coat's depth without adding light. 建议
         [HideInInspector] _HitFlash ("Contact white", Range(0,.35)) = 0
         [HideInInspector] _DstBlend ("Ink destination", Float) = 10
         [HideInInspector] _DepthTest ("Ink depth", Float) = 4
@@ -22,7 +22,7 @@ Shader "Lingmu/GaleInk"
         Tags { "Queue"="Transparent" "RenderType"="Transparent" "RenderPipeline"="UniversalPipeline" }
         Pass
         {
-            // 12-12 (QT, precision round): Only the one-frame contact and the local lighthouse wash add light.
+            // 12-13 (QV, review round 11): Only the lighthouse fan uses additive blending.
             Blend SrcAlpha [_DstBlend], One OneMinusSrcAlpha
             Cull Off
             ZWrite Off
@@ -57,28 +57,34 @@ Shader "Lingmu/GaleInk"
             {
                 return half4(1, 1, 1, clamp(_HitFlash, 0.0, .35));
             }
-            // 12-13 (QU, review round 10): Show the unchanged charging sector as a faint floor guide. The airborne beam follows the pendant. 建议
+            // 12-13 (QV, review round 11): Reuse the sector's apex and signed rails as one soft cone. The ground guide no longer draws.
             #elif defined(GALE_LAMP)
             struct LampVaryings
             {
                 float4 pos : SV_POSITION;
-                float2 uv : TEXCOORD0;
+                // 12-13 (QV, review round 11): Interpolate the remaining distance to the coat in world metres.
+                float3 beam : TEXCOORD0;
             };
+            // 12-13 (QV, review round 11): The arena supplies the lens, width and endpoint. Keep this pass independent of vertex colour and UV2. 建议
             LampVaryings vert(float3 pos : POSITION, float2 uv : TEXCOORD0)
             {
                 LampVaryings o;
-                pos.y = .055;
-                o.pos = TransformObjectToHClip(pos);
-                o.uv = uv;
+                float d = saturate(uv.y);
+                float rail = clamp(uv.x, -d, d);
+                float3 side = SafeNormalize(cross(_WorldSpaceCameraPos.xyz - _Lamp.xyz, _Beam.xyz));
+                float3 world = _Lamp.xyz + d * _Beam.xyz + side * (_Lamp.w * rail);
+                o.pos = TransformWorldToHClip(world);
+                o.beam = float3(rail, d, _Beam.w - d * length(_Beam.xyz));
                 return o;
             }
+            // 12-13 (QV, review round 11): Cap added light, taper to one fifth over the last 1.5 m and dissolve the tip inside the silhouette. 建议
             half4 frag(LampVaryings i) : SV_Target
             {
-                // 12-13 (QU, review round 10): Feather only the sector boundary so the active turf stays readable without a hot spot. 建议
-                float d = saturate(i.uv.y);
-                float side = saturate(abs(i.uv.x) / max(d, .0001));
-                half feather = smoothstep(.12, .31, d) * (1 - smoothstep(.79, 1, max(side, d)));
-                return half4(_Gold.rgb, .085h * _BaseColor.a * feather);
+                float d = i.beam.y;
+                float side = abs(i.beam.x) / max(d, .0001);
+                float feather = (1 - smoothstep(.10, 1.0, side)) * (1 - smoothstep(.90, 1.0, d));
+                float coat = lerp(.20, 1.0, smoothstep(0.0, 1.5, i.beam.z));
+                return half4(saturate(_Gold.rgb), .16 * saturate(_BaseColor.a) * feather * coat);
             }
             #else
             struct Input

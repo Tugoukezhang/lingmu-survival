@@ -284,17 +284,29 @@ namespace Lingmu.World
                         // 12-12 (QT, precision round): Spend the most cards on the drooping edge and stagger the sparser upper rings. 建议
                         int count = (hub ? 6 : 8) - layer * 2 - Mathf.RoundToInt(open);
                         float reach = layer == 0 ? .72f : layer == 1 ? .68f : .42f;
+                        // 12-13 (QV, review round 11): Centre the missing pair over the low limb. Each form trades a left, even or right opening between boughs. 建议
+                        bool rim = layer == 0 && !hub && j < Foliage.LowBoughs;
+                        float start = phase;
+                        if (rim)
+                        {
+                            var fork = Foliage.LowFork - c;
+                            int bias = (j + (int)form) % 3 - 1;
+                            start = Mathf.Atan2(fork.z, fork.x) + (.32f * bias - .5f) * 2 * Mathf.PI / count;
+                        }
                         for (int i = 0; i < count; ++i)
                         {
-                            float angle = phase + (i + .43f * layer + .21f * R()) * 2 * Mathf.PI / count;
+                            // 12-13 (QV, review round 11): Stagger the flanks and lift their tips clear of the bend. 建议
+                            float jitter = rim ? .42f * (R() - .5f) : .21f * R();
+                            float angle = start + (i + .43f * layer + jitter) * 2 * Mathf.PI / count;
                             var d = new Vector3(Mathf.Cos(angle), 0, Mathf.Sin(angle)) * (reach + .11f * R());
                             d.y = -.40f + layer * .46f + .16f * (R() - .5f);
+                            if (rim && (i == 2 || i == count - 1)) d.y += .20f;
                             var p = c + d * radius;
                             // 12-12 (QT, precision round): A full lower fan spans about four 12–18 cm lobes. Smaller shoulders limit overdraw. 建议
                             float width = (.55f + .12f * R()) * (layer == 0 ? 1 : layer == 1 ? .84f : .81f);
                             float sway = hub ? 0 : Mathf.SmoothStep(0, 1, Mathf.InverseLerp(.25f, .76f, (p - crownCentre).magnitude / crownR));
-                            // 12-13 (QU, review round 10): The hidden centre is fill, never a sunlit cap. 建议
-                            Card(p, p - c, width, (R() - .5f) * .56f, 0, sway, j, hub);
+                            // 12-13 (QV, review round 11): Even the omitted pair draws its roll, cell and ink so every higher spray keeps its exact seed. 建议
+                            Card(p, p - c, width, (R() - .5f) * .56f, 0, sway, j, hub, rim ? i : -1);
                         }
                     }
                     continue;
@@ -362,16 +374,18 @@ namespace Lingmu.World
                 Lobe(Vector3.up * (.735f * spec.height), .110f * spec.height, 3, 6);
                 Lobe(Vector3.up * (.842f * spec.height), .053f * spec.height, 3, 6);
             }
-            // 12-13 (QU, review round 10): Bake in the local tangent plane because the four billboard positions coincide before the vertex shader.
-            void Card(Vector3 p, Vector3 normal, float size, float roll, float open, float weight, int owner, bool inner)
+            // 12-13 (QV, review round 11): Only the lowest broadleaf ring passes a slot to prune. 建议
+            void Card(Vector3 p, Vector3 normal, float size, float roll, float open, float weight, int owner, bool inner, int rimSlot = -1)
             {
                 int cell = rnd.Next(4), b0 = pos.Count;
                 var o = new Vector2(cell % 2, cell / 2) * .5f;
                 // 12-12 (QT, precision round): Preserve the bush random sequence when sharing the card emitter. 建议
                 if (!broad && !pine) roll = R() * Mathf.PI * 2;
                 float cs = Mathf.Cos(roll), sn = Mathf.Sin(roll), ink = R();
-                // 12-13 (QU, review round 10): Reuse the ink draw for ±15% length. Counter-scale width so projected area never grows. 建议
+                // 12-13 (QV, review round 11): Leave two slots open and vary the remaining fans by ±25% with the same area compensation. 建议
+                if (rimSlot == 0 || rimSlot == 1) return;
                 float stretch = broad || pine ? (ink - .5f) * .30f : 0;
+                if (rimSlot >= 0) stretch = Mathf.Clamp((ink - .5f) * .82f, -.25f, .25f);
                 var (centre, radius) = clumps[owner];
                 var tangent = Vector3.Cross(p - centre, Vector3.up).normalized;
                 for (int q = 0; q < 4; q++)
