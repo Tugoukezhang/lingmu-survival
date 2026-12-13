@@ -8,11 +8,11 @@ namespace Lingmu.World
 {
     internal sealed partial class GaleFx
     {
-        // 12-12 (QT, precision round): Share a hard transient cap across launches, banks, hits and trailing accents. 建议
-        const int NormalLimit = 64, ComboLimit = 120;
+        // 12-13 (QX, battle 2.0): Bound loose mesh particles separately from Shuriken on each tier, even in long relays. 建议
+        const int ComboLimit = 120;
         float comboUntil;
-        // 12-13 (QW, owner feedback): Screenshot encoding must not close a relay's particle reserve.
-        int Limit => clock < comboUntil ? ComboLimit : NormalLimit;
+        int Limit => clock < comboUntil ? (Detail == 0 ? 48 : Detail == 1 ? 88 : ComboLimit)
+            : (Detail == 0 ? 36 : Detail == 1 ? 64 : 96);
         const float Tau = 2 * Mathf.PI;
         static readonly Vector3 Up = Vector3.up;
         static readonly Color Milk = new Color(1, .975f, .88f);
@@ -33,8 +33,6 @@ namespace Lingmu.World
         readonly GaleBrush impact;
         // 12-13 (QW, owner feedback): One arena-owned batch for all live skills. Read learned passives and the displayed outro only. 建议
         readonly GaleBrush skills;
-        // 12-13 (QW, owner feedback): A single foreground sheet keeps the coloured hit above every pet's white dust.
-        readonly GaleBrush bursts;
         readonly Lingmu.UI.GaleView battle;
         int Detail => reduced || DeviceTier.ReduceParticles ? 0 : DeviceTier.Current == DeviceTier.Level.Mid ? 1 : 2;
         // 12-12 (QT, precision round): GaleArena owns the painted strength band. The effects only need the current shooter.
@@ -55,6 +53,10 @@ namespace Lingmu.World
         int live, accents;
         // 12-12 (QT, precision round): Keep an absolute rest frame so small tracking offsets never accumulate. 建议
         Vector3 baseEye, lastEye, follow;
+        // 12-13 (QX, battle 2.0): Fit the same measured rim and tower as GaleView, without changing the arena or gesture scale. 建议
+        const float LensGain = 1.12f;
+        float rimRadius;
+        Vector3 towerTop;
         // 12-13 (QV, review round 11): Use a stable base lens independent of the travelling body's speed. 建议
         float baseLens, trioBlend;
         Vector3 trioOffset;
@@ -113,13 +115,9 @@ namespace Lingmu.World
             skillInk.SetTexture("_BaseMap", Resources.Load<Texture2D>("Gale/GaleSkills"));
             owned.Add(skillInk);
             skills = new GaleBrush(root, "gale skills", skillInk, owned, ComboLimit + 96, 1);
-            // 12-13 (QW, owner feedback): Use the ordinary unlit, depth-tested ink pass for all close-cropped contact frames. 建议
-            var burstInk = new Material(ink) { name = "Gale bursts" };
-            burstInk.SetTexture("_BaseMap", Resources.Load<Texture2D>("Gale/GaleBursts"));
-            owned.Add(burstInk);
-            bursts = new GaleBrush(root, "gale bursts", burstInk, owned, NormalLimit, 3);
-            // 12-13 (QW, owner feedback): No extra overlay material or pass is needed.
+            // 12-13 (QX, battle 2.0): Prewarm layered effects once, after the platform motion preference is known.
             ReadMotion();
+            PrepareParticles(root);
         }
 
         // 12-12 (QS, review round 10): Retain the original contact, progress, pull and break animations. No hierarchy searches during replay. 建议
@@ -142,6 +140,11 @@ namespace Lingmu.World
                 // 12-13 (QV, review round 11): Measure from the original field camera on every shot, without cumulative zoom. 建议
                 baseLens = Mathf.Tan(.5f * cam.fieldOfView * Mathf.Deg2Rad);
                 baseEye = lastEye = eye.position;
+                // 12-13 (QX, battle 2.0): Include the outer post line in the very first aim frame. The tower retains its authored card clearance. 建议
+                right = eye.right; up = eye.up; front = -eye.forward;
+                rimRadius = (battle ? battle.State.field.radius : Gale.Radius) + .5f;
+                if (!leadFoe.boss) FitLens(cam, null);
+                else towerTop = arena.W(Gale.BeamApex, LighthouseView.ModelHeight);
             }
 
             // 12-13 (QV, review round 11): The water ring adds an uncapped highlight. Leave the field edge to the posts and the long gusts.
@@ -192,21 +195,31 @@ namespace Lingmu.World
         static Color Alpha(Color c, float a) { c.a *= Mathf.Clamp01(a); return c; }
         Vector3 Ground(Vector3 at) { at.y = centre.y + .095f; return at; }
         // 12-13 (QW, owner feedback): Age the silk, painted burst and trail only on the game's clock, including fixed captures.
-        float Age(in Fleck f) => clock - f.born;
+        // 12-13 (QX, battle 2.0): A short key flash uses the unslowed replay beat. All physical layers use motion time.
+        float Age(in Fleck f) => (f.brush == Brush.Flare ? Beat : clock) - f.born;
 
         // 12-13 (QW, owner feedback): View and arena can Update in either order. Advance once, never on a same-frame redraw. 建议
         internal void Tick()
         {
             if (ticked == Time.frameCount) return;
             ticked = Time.frameCount;
-            float speed = battle ? battle.Speed : 1;
+            // 12-13 (QX, battle 2.0): Remember the visible drawing mode before release, including a rail that misses every foe.
+            if (battle && battle.Phase is "rail" or "aim") drawingRail = battle.Phase == "rail";
+            float speed = ReplaySpeed;
             float step = Time.deltaTime * speed;
             float progress = (Beat - finishAt) / FinishTime;
             float motion = progress < 0 || progress >= 1 ? 1 : Mathf.SmoothStep(.42f, 1, (progress - .45f) / .55f);
+            // 12-13 (QX, battle 2.0): Overlapping BREAK and calm slowdowns take the slower rate once, never multiply. 建议
+            float breaking = (Beat - breakAt) / BreakTime;
+            if (breaking >= 0 && breaking < 1)
+                motion = Mathf.Min(motion, Mathf.SmoothStep(.32f, 1, (breaking - .60f) / .40f));
             Rate = speed * motion;
             Delta = step * motion;
             Beat += step;
             clock += Delta;
+            // 12-13 (QX, battle 2.0): Advance replay-owned particles and screen accents before either Update path can repaint them.
+            StepParticles();
+            DrawBreak();
             // 12-13 (QW, owner feedback): Reserve one shared cue after the longest same-frame hold. Victory already has its own seal. 建议
             if (finishPet == null) return;
             finishAt = Mathf.Max(finishAt, ContactUntil);
@@ -252,10 +265,9 @@ namespace Lingmu.World
             int drop = live - budget, keep = 0;
             for (int i = 0; i < live; i++)
             {
-                bool key = pool[i].brush is Brush.Pearl or Brush.Violet or Brush.DryRing or Brush.GoldSilk;
-                // 12-13 (QW, owner feedback): Shed loose trail flecks before a burst or a real heal.
-                // 12-13 (QW, owner feedback): Preserve the matching imprint along with the impact during a relay.
-                key |= IsFilm(pool[i].brush) || IsSeal(pool[i].brush) || pool[i].brush == Brush.Sweep || pool[i].from != null;
+                // 12-13 (QX, battle 2.0): Protect the pulse, shock fronts, capture and links before loose debris.
+                bool key = pool[i].brush is Brush.Flare or Brush.Shock or Brush.Closing or Brush.GoldSilk ||
+                    IsSeal(pool[i].brush) || pool[i].from != null;
                 if (drop > 0 && (!key || keep >= budget)) { drop--; continue; }
                 if (i != keep) pool[keep] = pool[i];
                 keep++;
@@ -272,7 +284,9 @@ namespace Lingmu.World
             Trim(Limit - 1);
             // 12-13 (QW, owner feedback): A refreshed link uses this same time origin.
             pool[live++] = new Fleck { brush = brush, start = start, velocity = velocity, size = size,
-                life = life, tint = tint, born = clock + delay, gravity = gravity, spin = spin, angle = angle, end = end,
+                // 12-13 (QX, battle 2.0): A capture coroutine can emit after the last Draw. Arm its short flash at first submission.
+                life = life, tint = tint, born = brush == Brush.Flare ? float.PositiveInfinity : clock + delay,
+                gravity = gravity, spin = spin, angle = angle, end = end,
                 flat = flat, from = from, to = to };
         }
 
@@ -474,7 +488,8 @@ namespace Lingmu.World
                 trioZoom = baseLens / lens;
                 float dx = mid + (1 - 2 * centreX) * lens * cam.aspect;
                 float dy = .5f * (low + high) - .04f * lens;
-                trioOffset = (right * dx + up * dy) * (depth / 3);
+                // 12-13 (QX, battle 2.0): Keep the director near the island centre so a narrow party does not push the opposite rim off screen. 建议
+                trioOffset = Vector3.ClampMagnitude((right * dx + up * dy) * (depth / 3), .48f);
             }
             // 12-13 (QV, review round 11): Ease in after release, freeze through contact, then return to the full rim for aiming. 建议
             // 12-13 (QW, owner feedback): Freeze tracking for the contact, then resume in replay time.
@@ -520,6 +535,43 @@ namespace Lingmu.World
                 cam.fieldOfView = 2 * Mathf.Atan(baseLens) * Mathf.Rad2Deg;
             }
             Punch(cam, pets);
+            // 12-13 (QX, battle 2.0): Cap the final lens, including follow and kick, never yesterday's accumulated zoom.
+            FitLens(cam, pets);
+        }
+
+        // 12-13 (QX, battle 2.0): The unrolled camera sees a circle. Its vertical extrema are the near/far points and its sides are tangents. 建议
+        void FitLens(Camera cam, List<Pet> pets)
+        {
+            if (rimRadius <= 0) return;
+            float lens = Mathf.Tan(.5f * cam.fieldOfView * Mathf.Deg2Rad) / LensGain;
+            var rel = centre - lastEye;
+            float x = Mathf.Abs(Vector3.Dot(rel, right)), y = Vector3.Dot(rel, up), z = Vector3.Dot(rel, -front);
+            float c = up.y, dy = rimRadius * Mathf.Abs(front.y), dz = rimRadius * c;
+            if (z <= dz) return;
+            float divisor = z * z - dz * dz;
+            float side = (x * z + rimRadius * Mathf.Sqrt(divisor + c * c * x * x)) / divisor;
+            float high = Mathf.Max((dy - y) / (z - dz), (y + dy) / (z + dz));
+            lens = Mathf.Max(lens, Mathf.Max(side / (.95f * cam.aspect), high / .95f));
+
+            // 12-13 (QX, battle 2.0): Reserve space for the currently displayed ears and countdown, never a simulated future position. 建议
+            if (pets != null)
+                foreach (var pet in pets)
+                {
+                    if (!pet.jelly || !pet.holder.gameObject.activeInHierarchy) continue;
+                    var head = pet.Head + Up * (pet.boss ? 0 : .41f) - lastEye;
+                    float depth = Mathf.Max(.01f, Vector3.Dot(head, -front));
+                    float width = pet.boss ? GaleArena.GuardianSpan * .5f : pet.Footprint;
+                    lens = Mathf.Max(lens, (Mathf.Abs(Vector3.Dot(head, right)) + width) / (.91f * cam.aspect * depth));
+                    lens = Mathf.Max(lens, Vector3.Dot(head, up) / (.83f * depth));
+                }
+            if (guardian != null)
+            {
+                var tower = towerTop - lastEye;
+                float depth = Mathf.Max(.01f, Vector3.Dot(tower, -front));
+                lens = Mathf.Max(lens, Mathf.Abs(Vector3.Dot(tower, right)) / (.80f * cam.aspect * depth));
+                lens = Mathf.Max(lens, Vector3.Dot(tower, up) / (.78f * depth));
+            }
+            cam.fieldOfView = 2 * Mathf.Atan(lens) * Mathf.Rad2Deg;
         }
 
         void Card(Brush b, Vector3 at, float size, Color tint, float roll = 0)
@@ -645,16 +697,16 @@ namespace Lingmu.World
             // 12-12 (QT, precision round): Include the independent ambient marks in the budget on each redraw.
             accents = 0;
             // 12-13 (QW, owner feedback): Resolve each contact once and reserve the visible main shape before any trail, decal or loose chip.
-            skills.BeginSkills(cam, impact, bursts);
+            // 12-13 (QX, battle 2.0): Only a currently drawn HDR core can turn on bloom. All scrolling follows the replay clock. 建议
+            if (glow) glow.weight = 0;
+            flowInk.SetFloat(FlowClock, clock);
+            skills.BeginSkills(cam, impact);
             // 12-13 (QW, owner feedback): Bind after all pets have spawned, while the wild list is still in replay order.
             if (!movesBound) BindWildMoves(pets);
             for (int i = 0; i < pending; i++) Burst(cam, bonks[i]);
+            // 12-13 (QX, battle 2.0): No contact movie pass or retained pet references after this draw.
+            if (pending > 0) System.Array.Clear(bonks, 0, pending);
             pending = 0;
-            for (int i = live - 1; i >= 0; i--)
-            {
-                ref var mark = ref pool[i];
-                if (IsFilm(mark.brush)) DrawFilm(cam, mark, Age(mark));
-            }
             Outro();
             // 12-13 (QV, review round 11): Keep the beam and its source together when the last guardian holder disappears.
             if (beam && (!guardian.holder || !guardian.holder.gameObject.activeInHierarchy)) beam.enabled = false;
@@ -682,6 +734,9 @@ namespace Lingmu.World
                     Lamplight(p, cam);
                 }
                 // 12-13 (QW, owner feedback): Give the runner priority over the idle affection wash.
+                // 12-13 (QX, battle 2.0): Update persistent rings and veil after separation, before the screenshot coroutine.
+                DrawShell(p, cam);
+                Travel(p);
                 Ribbon(p, cam);
                 if (p.snackUntil > 0) SnackArc(p);
                 if (p.dizzy > 0 && !p.boss) DizzyStars(p);
@@ -701,11 +756,15 @@ namespace Lingmu.World
             for (int i = 0; i < live; i++)
             {
                 ref var f = ref pool[i];
-                // 12-13 (QW, owner feedback): The two priority passes already submitted these.
-                if (IsFilm(f.brush) || IsSeal(f.brush)) continue;
+                // 12-13 (QX, battle 2.0): Only footprints still use the priority pass.
+                if (IsSeal(f.brush)) continue;
+                // 12-13 (QX, battle 2.0): Start once, even if the same captured frame is redrawn after a contact. 建议
+                if (f.brush == Brush.Flare && float.IsPositiveInfinity(f.born)) f.born = Beat;
                 float t = Age(f);
-                if (t < 0) continue;
+                if (t < 0 || t >= f.life) continue;
+                // 12-13 (QX, battle 2.0): Draw replay mesh particles ahead of the legacy skill index range.
                 float k = t / f.life;
+                if ((int)f.brush >= (int)Brush.Shock) { DrawLayer(f, t, k); continue; }
                 // 12-13 (QW, owner feedback): Keep skill cells out of the existing impact sheet's shard fallback.
                 if ((int)f.brush >= (int)Brush.Ember) { DrawSkill(f, t, k); continue; }
                 if ((int)f.brush >= (int)Brush.Pearl) { DrawImpact(f, t, k); continue; }
@@ -728,8 +787,9 @@ namespace Lingmu.World
             // 12-13 (QW, owner feedback): Flush even an empty frame so no retired glyph or link stays visible.
             skills.Flush();
             impact.Flush();
-            // 12-13 (QW, owner feedback): Retire the foreground renderer on the first empty frame.
-            bursts.Flush();
+            // 12-13 (QX, battle 2.0): Flush empty frames too, so a captured foe cannot leave its last ring on the field.
+            streams.Flush();
+            petals.Flush();
         }
 
         // 12-12 (QR, review round 9): Reuse the visible guide samples plus the few live pet positions. Never sample the simulated end state. 建议
@@ -838,7 +898,7 @@ namespace Lingmu.World
             }
         }
 
-        // 12-12 (QR, review round 9): A 24-sample circular buffer per pet keeps both taper and stamped element wakes on the rendered bounce path. 建议
+        // 12-13 (QX, battle 2.0): Cache the last 24 rendered positions for a continuous ribbon through ricochets. 建议
         internal sealed class Tail
         {
             internal readonly Vector3[] points = new Vector3[24];
@@ -856,6 +916,11 @@ namespace Lingmu.World
             // 12-13 (QW, owner feedback): Wild tackles carry a neutral stroke and still shed the charging animal's own element.
             internal string moveElement;
             internal bool live;
+            // 12-13 (QX, battle 2.0): Per-owner state survives a trail restart and follows holder visibility. 建议
+            internal MeshRenderer shell;
+            internal int left, total, banks;
+            internal float cracked = -1, nextWave;
+            internal bool wasMoving, rail;
 
             internal void Start(Vector3 at, float t)
             {
@@ -868,8 +933,8 @@ namespace Lingmu.World
         void Ribbon(Pet p, Camera cam)
         {
             var tail = p.tail;
-            // 12-13 (QW, owner feedback): Retain the previous four displayed positions at 30 fps, regardless of replay speed. 建议
-            const float life = .14f;
+            // 12-13 (QX, battle 2.0): Reserve a longer path for a deliberate wind ride. 建议
+            float life = tail.rail ? .31f : .20f;
             int n = tail.points.Length;
             while (tail.count > 0 && clock - tail.times[tail.first] >= life)
             {
@@ -890,8 +955,9 @@ namespace Lingmu.World
                     {
                         Element(p, head, delta.normalized, tail.emitted++);
                         // 12-13 (QW, owner feedback): Thin the flecks at low speed, retaining the existing maximum cadence. 建议
-                    tail.next = clock + (Detail == 0 ? .14f : Detail == 1 ? .10f : .08f) *
-                        Mathf.Lerp(1.85f, 1, Mathf.Clamp01(p.gait / Gale.MaxLaunch));
+                        // 12-13 (QX, battle 2.0): Reserve a few extra glitter samples for wind travel. 建议
+                        tail.next = clock + (Detail == 0 ? .14f : Detail == 1 ? .10f : .08f) *
+                            (tail.rail ? .8f : Mathf.Lerp(1.85f, 1, Mathf.Clamp01(p.gait / Gale.MaxLaunch)));
                     }
                     tail.points[end] = head; tail.times[end] = clock;
                     if (tail.count < n) tail.count++;
@@ -903,17 +969,18 @@ namespace Lingmu.World
             int newest = (tail.first + tail.count - 1) % n;
             // 12-13 (QW, owner feedback): Fast flight stretches a longer, brighter wake in the same mesh and budget. 建议
             float rush = Mathf.InverseLerp(Gale.StopSpeed, Gale.MaxLaunch, p.gait);
-            float h = p.DisplayHeight, reach = (.58f + .59f * rush) * h;
-            float focal = cam.pixelHeight * .5f * cam.projectionMatrix.m11;
-            float fade = 1 - Mathf.SmoothStep(0, 1, (clock - tail.times[newest] - .05f) / .09f);
-            var low = Up * (p.height * .21f);
+            // 12-13 (QX, battle 2.0): A speed-shaped mesh carries the elemental wake instead of a stretched atlas image. 建议
+            float h = p.DisplayHeight, reach = (tail.rail ? 1.94f : .59f + 1.01f * rush) * h;
+            float fade = 1 - Mathf.SmoothStep(0, 1, (clock - tail.times[newest] - life * .28f) / (.72f * life));
+            var low = Up * (p.height * .13f);
             var last = tail.points[newest] - low;
             var lastScreen = cam.WorldToScreenPoint(last);
             var edge = Vector3.zero;
-            var wake = (Brush)((int)Brush.Wake + ElementIndex(p));
-            // 12-13 (QW, owner feedback): Let the ribbon settle with the feet instead of a full-strength streak at rest. 建议
-            fade *= .55f + .45f * rush;
-            Color lastInk = Alpha(Color.white, fade);
+            // 12-13 (QX, battle 2.0): A fast mover leaves a wider, brighter stroke with a distinct rail colour. 建议
+            var tint = tail.rail ? Zephyr : PigmentFor(School(p));
+            float width = h * (.092f + .12f * rush + (tail.rail ? .09f : 0));
+            fade *= .59f + .41f * rush;
+            Color lastInk = Alpha(Color.Lerp(tint, Milk, .4f), fade);
             float u = 1;
             for (int i = 1; i < tail.count && u > 0; i++)
             {
@@ -926,57 +993,33 @@ namespace Lingmu.World
                 float v = Mathf.Max(0, u - step);
                 normal.Normalize();
                 if (Vector3.Dot(normal, edge) < 0) normal = -normal;
-                // 12-13 (QW, owner feedback): The painted tail covers at least nine of 32 texels. Keep its quad at least 30 px high at 900p. 建议
+                // 12-13 (QX, battle 2.0): Taper at either natural or length-clipped end and keep adjacent faces unobscured. 建议
                 var screen = cam.WorldToScreenPoint(point);
-                float floor = cam.pixelHeight * (15f / 900) / focal;
-                if (edge == Vector3.zero) edge = normal * Mathf.Max(.18f * h, floor * lastScreen.z);
-                var next = normal * Mathf.Max(h * (.095f + .085f * v), floor * screen.z);
-                var pigment = Alpha(Color.white, fade * (.88f + .12f * v));
-                // 12-13 (QW, owner feedback): Close the cropped stroke with its own soft brush tips over the last few pixels. 建议
+                if (edge == Vector3.zero) edge = normal * width;
+                var next = normal * (width * (.29f + .71f * v));
+                bool tip = v <= 0 || i == tail.count - 1;
+                var pigment = Alpha(tint, tip ? 0 : fade * (.36f + .64f * v));
+                // 12-13 (QX, battle 2.0): Encode ribbon mode and erosion on the strip, preserving face clearance. 建议
                 if (!CrossesFace(screen, lastScreen, Mathf.Max(edge.magnitude, next.magnitude), tail))
-                {
-                    if (v <= 0 || i == tail.count - 1)
-                    {
-                        float trim = Mathf.Min(.35f, .04f / (u - v));
-                        var join = Vector3.Lerp(point, last, trim);
-                        var across = Vector3.Lerp(next, edge, trim);
-                        skills.Strip(wake, point - next, point + next, join + across, join - across,
-                            Alpha(pigment, 0), pigment, .07f, .24f + .71f * v);
-                        point = join;
-                        next = across;
-                    }
-                    skills.Strip(wake, point - next, point + next, last + edge, last - edge,
-                        pigment, lastInk, .24f + .71f * v, .24f + .71f * u);
-                }
+                    streams.Layer(point - next, point + next, last + edge, last - edge, pigment, lastInk,
+                        v, u, new Color32(255, (byte)(86 * (1 - u)), 113, 0));
                 lastInk = pigment;
                 lastScreen = screen;
                 last = point; edge = next; u = v;
             }
         }
 
-        // 12-13 (QW, owner feedback): Vary the silhouette and motion as well as colour, keeping each emission rooted in a real path sample. 建议
+        // 12-13 (QX, battle 2.0): Followers use their own palette. A wind ride sheds a second mint curl. 建议
         void Element(Pet p, Vector3 head, Vector3 forward, int i)
         {
             var side = Vector3.Cross(front, forward).normalized * (i % 2 == 0 ? 1 : -1);
             var at = head + side * (i % 3 == 0 ? .32f : .19f);
             var v = side * .58f - forward * .9f + Up * .64f;
-            bool extra = Detail == 2 || (Detail == 1 && i % 2 == 0);
-            float size = i % 3 == 0 ? .39f : .25f;
-            switch (p.element)
-            {
-                case "火":
-                    Emit(Brush.Ember, at, v + Up * .42f, size, .39f, Color.white, angle: .32f * Mathf.Sin(i));
-                    if (extra) Emit(Brush.Glint, at, v * 1.9f, .14f, .46f, Color.white);
-                    break;
-                case "水":
-                    Emit(Brush.Dew, at, v * 1.5f, size, .42f, Color.white, 6);
-                    if (extra) Emit(Brush.Dew, at, v * 2 + Up * .52f, .17f, .43f, Color.white, 10);
-                    break;
-                case "森": Emit(Brush.LeafTip, at, v, size, .46f, Color.white, 2, 7, i); break;
-                case "光": Emit(Brush.Glint, at, v, size, .40f, Color.white, spin: 2); break;
-                case "暗": Emit(Brush.WispTip, at, v, size * 1.22f, .48f, Color.white, spin: -2); break;
-                default: Emit(Brush.Breeze, at, v, size, .39f, Color.white, spin: 3); break;
-            }
+            var chip = (Brush)((int)Brush.Tongue + School(p));
+            float gravity = chip is Brush.Splash or Brush.Blade ? 4 : 0;
+            Emit(chip, at, v, i % 3 == 0 ? .34f : .22f, .39f, Color.white, gravity, chip == Brush.Blade ? 6 : 1);
+            if (p.tail.rail || Detail == 2 || (Detail == 1 && i % 2 == 0))
+                Emit(p.tail.rail ? Brush.Swirl : Brush.Wish, at, v * 1.74f, p.tail.rail ? .42f : .15f, .42f, Milk);
         }
     }
 }

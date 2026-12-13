@@ -19,7 +19,11 @@ namespace Lingmu.World
         // 12-13 (QW, owner feedback): GaleSkills keeps fire, water, light, dark, forest and neutral in the same order in each bank. 建议
         Ember, Dew, Glint, WispTip, LeafTip, Breeze, Note, Mend,
         Acorn, Frost, Guard, Down, Lantern, Vortex, Moon, CloudCurl,
-        Film, Wake = Film + 24, Seal = Wake + 6, FogSeal = Seal + 6, HealSeal, JoySeal
+        // 12-13 (QX, battle 2.0): Skip the retired contact film. Wake and seal UVs use their own offsets. 建议
+        Wake, Seal = Wake + 6, FogSeal = Seal + 6, HealSeal, JoySeal,
+        // 12-13 (QX, battle 2.0): Keep the legacy sheet addresses intact. Everything from Shock uses the new meshes.
+        Shock, Scuff, Closing, Flare, Tongue, Splash, Wish, Crescent, Blade, Ice, Porcelain, Gravel,
+        Glow, Glimmer, Twinkle, Rose, Nut, Swirl, Love, Sliver
     }
 
     // 12-12 (QS, review round 10): Keep the arena batch, with a separate height mask for airborne ink.
@@ -99,9 +103,10 @@ namespace Lingmu.World
         internal GaleBrush budget;
         Matrix4x4 clip;
         float area, wakeArea;
-        internal void BeginSkills(Camera camera, GaleBrush impact, GaleBrush bursts)
+        // 12-13 (QX, battle 2.0): Retain the area guard for old marks after retiring the contact movie.
+        internal void BeginSkills(Camera camera, GaleBrush impact)
         {
-            budget = impact.budget = bursts.budget = this;
+            budget = impact.budget = this;
             clip = camera.projectionMatrix * camera.worldToCameraMatrix;
             area = wakeArea = 0;
         }
@@ -135,8 +140,8 @@ namespace Lingmu.World
             if (wake) room = Mathf.Min(room, .018f - wakeArea);
             else if (shape != Brush.GoldSilk)
             {
-                // 12-13 (QW, owner feedback): Let the low, wide main shape lead. Leave space for chips and the open ground print. 建议
-                float limit = GaleFx.IsFilm(shape) ? .034f : air ? .014f : .027f;
+                // 12-13 (QX, battle 2.0): Eliminate the former large movie exception. 建议
+                float limit = air ? .014f : .027f;
                 float cap = Mathf.Min(room, limit);
                 if (cost > cap)
                 {
@@ -158,11 +163,7 @@ namespace Lingmu.World
         static Rect SkillUV(Brush shape)
         {
             // 12-13 (QW, owner feedback): The close-cropped contact atlas has four exposure stages per element with clear mip gutters. 建议
-            if (GaleFx.IsFilm(shape))
-            {
-                int cell = (int)shape - (int)Brush.Film;
-                return new Rect(256 * (cell % 4) + 5, 84 * (cell / 4) + 4, 246, 76);
-            }
+            // 12-13 (QX, battle 2.0): Only launch strokes, seals and glyphs use the old skill sheet.
             int i = (int)shape - (int)Brush.Ember;
             if ((int)shape < (int)Brush.Wake)
                 return new Rect(96 * (i % 8) + 6, 96 * (i / 8) + 6, 84, 84);
@@ -184,7 +185,8 @@ namespace Lingmu.World
                 // 12-13 (QW, owner feedback): The contact batch uses the plain ink variant. Its own gutters replace the turf and cell masks. 建议
                 var rect = SkillUV(shape);
                 Write(a, b, c, d, left, right, (rect.x + u0 * rect.width) / 1024, (rect.x + u1 * rect.width) / 1024,
-                    1 - rect.yMax / 512, 1 - rect.y / 512, new Color32((byte)(air && !GaleFx.IsFilm(shape) ? 255 : 0), 0, 0, 0));
+                    // 12-13 (QX, battle 2.0): All remaining airborne glyphs use the same edge treatment. 建议
+                    1 - rect.yMax / 512, 1 - rect.y / 512, new Color32((byte)(air ? 255 : 0), 0, 0, 0));
                 return;
             }
             // 12-12 (QT, precision round): Address the nine padded gouache stamps in the same fixed vertex format. 建议
@@ -205,7 +207,16 @@ namespace Lingmu.World
             Write(a, b, c, d, left, right, l, r, bottom, top, masks);
         }
 
-        // 12-13 (QW, owner feedback): Share the packed upload instead of allocating renderers per skill.
+        // 12-13 (QX, battle 2.0): Skip an entire optional band if its final segment would overflow. 建议
+        internal bool CanFit(int quads) => count + quads * 4 <= verts.Length;
+
+        // 12-13 (QX, battle 2.0): Share the preallocated indexed buffer for thin annuli, continuous silk and pre-cropped particles. 建议
+        internal void Layer(Vector3 a, Vector3 b, Vector3 c, Vector3 d, Color left, Color right,
+            float u0, float u1, Color32 masks, float bottom = 0, float top = 1)
+        {
+            if (count < verts.Length) Write(a, b, c, d, left, right, u0, u1, bottom, top, masks);
+        }
+
         void Write(Vector3 a, Vector3 b, Vector3 c, Vector3 d, Color left, Color right, float l, float r, float bottom, float top, Color32 masks)
         {
             Color32 from = linear ? left.linear : left;

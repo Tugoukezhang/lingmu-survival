@@ -16,9 +16,6 @@ namespace Lingmu.World
         internal Vector3 HeadPoint(Pet pet) => heads.TryGetValue(pet, out var joint) && joint
             ? joint.position : pet.jelly.TransformPoint(Up * (.64f * pet.DisplayHeight));
 
-        // 12-13 (QU, review round 10): Use the arena's half-height head estimate at each pet's own depth. 建议
-        static float HeadSpan(Pet p, float depth) => .5f * p.DisplayHeight / Mathf.Max(.01f, depth);
-
         // 12-13 (QW, owner feedback): Project the torso, leaning halfway toward the live head across the lane.
         // A tail or the extra clearance of a resting ring must not define where two moving bodies meet. 建议
         internal Vector3 BodyPixel(Camera cam, Pet pet, out float height)
@@ -79,55 +76,103 @@ namespace Lingmu.World
             if (u >= 1) p.struckBy = null;
         }
 
-        // 12-12 (QT, precision round): Thicken and open the imprint before its broken ends dry. Only the two core frames stay opaque. 建议
+        // 12-13 (QX, battle 2.0): Old ink still owns the relay thread and the little grounded blossoms.
         void DrawImpact(in Fleck f, float time, float k)
         {
-            float open = 1 - (1 - k) * (1 - k);
-            // 12-13 (QW, owner feedback): Re-evaluate on draw as the team lens can open during a single fan. 建议
-            float span = Mathf.Lerp(f.size, f.end, open) * Framing(f.start);
-            switch (f.brush)
+            if (f.brush == Brush.GoldSilk) Silk(f.from, f.to, k);
+            else Shard(f, time);
+        }
+
+        // 12-13 (QX, battle 2.0): Speed selects physical scale independently of progression, damage multipliers and audio. 建议
+        void Contact(Vector3 at, Vector3 core, Vector3 direction, float speed, Color tint, float heat)
+        {
+            int grade = speed < 3.5f ? 0 : speed < 8 ? 1 : 2;
+            float power = .76f + .23f * grade;
+            float radius = (.94f + .32f * grade) * Framing(at);
+            var warm = Color.Lerp(Honey, tint, .24f);
+            Flash(core, (.58f + .22f * grade) * Framing(core), (.49f + .18f * grade) * (1 + .16f * heat));
+            Shock(at, radius, Color.Lerp(warm, Milk, heat * .46f), .26f + .048f * grade);
+            Emit(Brush.Scuff, Ground(at), default, radius * .47f, .54f, Alpha(Apricot, .34f),
+                angle: R(0, Tau), end: radius * .66f, delay: .052f);
+            int streaks = Mathf.Min(6 + grade * 4, 8 + 3 * Detail);
+            Sparks(core, direction, streaks, power, warm);
+            Puffs(Ground(at), -direction * .41f, 2 + Mathf.Min(Detail, grade), .64f * power, Milk);
+            for (int i = 0; i < 2 + Mathf.Min(Detail, grade); i++)
             {
-                case Brush.Pearl:
-                    // 12-13 (QW, owner feedback): The small core fades from the element tint, with no white frame at double speed. 建议
-                    bool peak = time < 2f / 30;
-                    // 12-13 (QW, owner feedback): Keep the coloured point legible at the same distance as its sweep. 建议
-                    float size = f.size * Framing(f.start) * (peak ? 1 : 1 - .42f * k);
-                    impact.Stamp(f.brush, f.start, right * size, up * size, peak ? f.tint : Alpha(f.tint, 1 - k), true);
-                    break;
-                case Brush.Violet:
-                    // 12-13 (QU, review round 10): Fade the violet underpaint without enlarging it over the face.
-                    impact.Stamp(f.brush, f.start, right * f.size, up * f.size, Alpha(f.tint, 1 - k), true);
-                    break;
-                case Brush.DryRing:
-                    // 12-13 (QV, review round 11): Pet hits kick up dust on the turf. Rock rebounds keep their face-on brush mark. 建议
-                    float roll = f.angle + f.spin * open;
-                    float x = Mathf.Cos(roll), y = Mathf.Sin(roll);
-                    var vertical = f.flat ? alongTurf : up * .78f;
-                    impact.Stamp(f.brush, f.start, (right * x + vertical * y) * span,
-                        (vertical * x - right * y) * span, Alpha(f.tint, 1 - k * k), !f.flat);
-                    break;
-                case Brush.MilkCloud:
-                    var pos = f.start + f.velocity * time;
-                    float opacity = Mathf.SmoothStep(0, 1, k * 5) * (1 - Mathf.SmoothStep(0, 1, k));
-                    impact.Stamp(f.brush, pos, right * span, up * span, Alpha(f.tint, opacity), true);
-                    break;
-                case Brush.Sweep:
-                    // 12-13 (QU, review round 10): Turn the open crescent back towards the runner. Launch sweeps stay on the turf. 建议
-                    if (!f.flat)
-                    {
-                        var axis = f.velocity;
-                        var tip = f.start + axis * (span * (.16f * open - .18f));
-                        impact.Stamp(f.brush, tip, Vector3.Cross(front, axis) * span, -axis * (span * .68f),
-                            Alpha(f.tint, 1 - k * k), true);
+                var axis = Radial(R(0, Tau));
+                var start = Ground(at) + axis * (.46f * power) + Up * .11f;
+                Emit(Brush.Gravel, start, axis * R(1.5f, 3.1f) + Up * R(1.3f, 2.52f),
+                    R(.11f, .19f), .33f, Milk, 13, R(-11, 11), R(0, Tau));
+                var side = (i % 2 == 0 ? -1 : 1) * right;
+                Emit(Brush.Wish, core, (side * R(1.8f, 3.3f) + up * R(-1.65f, 2.81f)) * power,
+                    R(.18f, .32f) * power, .36f, Milk, spin: R(-2, 2), delay: .032f + .014f * i);
+            }
+        }
+
+        // 12-13 (QX, battle 2.0): The wolf shares the water rule with the shark but carries ice shards in the visual language. 建议
+        static int School(Pet pet)
+        {
+            if (pet.species == "pup" || pet.element == "冰") return 5;
+            // 12-13 (QX, battle 2.0): A neutral tackle keeps the species pigment instead of falsely granting a frost effect.
+            return pet.tail.moveElement == Rules.Elements.Normal ? ElementSlot(pet.element) : ElementIndex(pet);
+        }
+        static Color PigmentFor(int school) => school switch
+        {
+            0 => Apricot, 1 => new Color(.41f, .85f, 1), 2 => new Color(1, .88f, .48f), 3 => Lilac,
+            4 => new Color(.71f, .91f, .45f), _ => new Color(.75f, .88f, 1)
+        };
+
+        // 12-13 (QX, battle 2.0): Use the same silhouettes for skill and relay, with a wider, delayed wave only for teammates. 建议
+        void ElementBurst(int school, Vector3 at, float radius, bool relay)
+        {
+            var tint = PigmentFor(school);
+            var brush = (Brush)((int)Brush.Tongue + school);
+            int count = relay ? 5 + 2 * Detail : 3 + Detail;
+            float phase = R(0, Tau);
+            float span = relay ? .51f : .37f;
+            if (relay)
+            {
+                Shock(at, radius, tint, span);
+                Sparks(at, Up, 5 + Detail, .85f, tint);
+            }
+            if (school == 1) Shock(at, radius * .77f, tint, span, .08f);
+            if (school == 3) Emit(Brush.Scuff, Ground(at), default, .41f, span, new Color(.39f, .27f, .57f, .79f), end: radius);
+            for (int i = 0; i < count; i++)
+            {
+                var dir = Radial(phase + Tau * (i + R(-.14f, .14f)) / count);
+                var side = Vector3.Cross(Up, dir);
+                var start = at + dir * (radius * (relay ? .46f : .14f));
+                var speed = dir * (radius * (relay ? 1.14f : 1.91f));
+                float size = (relay ? .48f : .37f) * R(.75f, 1.18f);
+                float gravity = 0, spin = R(-2, 2), tilt = 0;
+                var shape = brush;
+                // 12-13 (QX, battle 2.0): Distinguish rising curls, ballistic drops, glints, orbiting crescents, leaves and a radial frost front. 建议
+                switch (brush)
+                {
+                    case Brush.Tongue:
+                        speed += Up * R(1.3f, 2.5f) + side * .56f; tilt = -.38f * Vector3.Dot(dir, right); break;
+                    case Brush.Splash:
+                        speed += Up * R(1.3f, 3.1f); gravity = 13; size *= .81f; break;
+                    case Brush.Wish:
+                        start += Up * R(.05f, .54f); speed += Up * R(.06f, .98f);
+                        if ((i & 1) != 0) shape = Brush.Twinkle;
                         break;
-                    }
-                    var forward = Vector3.ProjectOnPlane(-f.velocity, Up).normalized;
-                    var across = Vector3.Cross(Up, forward) * f.angle;
-                    impact.Stamp(f.brush, f.start + f.velocity * time, forward * span, across * (span * .56f),
-                        Alpha(f.tint, 1 - k * k));
-                    break;
-                case Brush.GoldSilk: Silk(f.from, f.to, k); break;
-                default: Shard(f, time); break;
+                    case Brush.Crescent:
+                        speed = speed * .62f + side * 1.78f + Up * .98f; spin = -4; tilt = i * 1.17f; break;
+                    case Brush.Blade:
+                        speed += side * .73f + Up * 1.62f; spin = R(4, 9); gravity = 6;
+                        if (relay && i % 3 == 0)
+                        {
+                            shape = Brush.Nut; start += Up * 1.12f; speed = dir * radius - Up * 1.41f; spin = 2;
+                        }
+                        break;
+                    case Brush.Ice:
+                        speed += Up * R(.63f, 1.98f); spin = 0; size *= 1.23f;
+                        tilt = Mathf.Atan2(Vector3.Dot(speed, up), Vector3.Dot(speed, right)) - 1.04f;
+                        break;
+                }
+                Emit(shape, start, speed, size, span, Color.white, gravity, spin, tilt, size * .24f,
+                    delay: .026f + (i % 3) * .027f);
             }
         }
 

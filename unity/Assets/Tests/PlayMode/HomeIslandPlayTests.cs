@@ -1880,6 +1880,50 @@ public class HomeIslandPlayTests
         GaleFrame("boss_v2", gale.GetComponentInParent<Canvas>().rootCanvas);
     }
 
+    // 12-13 (QX, battle 2.0): Drive every battle-2.0 effect hook directly and keep frame strips for review.
+    [UnityTest] public IEnumerator 乘风_特效样张()
+    {
+        var st = SaveRules.NewGameState(starter: "fox"); st.day = 5;
+        var wild = PetMath.CreateStarter("fox", 4, "fx-fox-1");
+        GameSession.UseState(st); yield return Load("HomeIsland");
+        Assert.IsTrue(GameSession.I.StartBattle(new System.Collections.Generic.List<PetInstance> { wild }, null, false));
+        var gale = Object.FindAnyObjectByType<GaleView>();
+        var arena = Object.FindAnyObjectByType<GaleArena>();
+        float deadline = Time.time + 10;
+        while (gale.Phase != "aim" && Time.time < deadline) yield return null;
+        var fx = arena.fx;
+        var dummy = arena.Spawn("acorn", new GV(-1.2f, 1.4f), new GV(1, -1));
+        var mate = arena.Spawn("pup", new GV(1.6f, -1.2f), new GV(-1, 1));
+        Time.captureDeltaTime = 1 / 30f;
+        try
+        {
+            fx.ShellShow(dummy, 3, 3);
+            for (int f = 0; f < 12; f++) yield return null;
+            Shot("fx_shell_idle");
+            var from = arena.W(new GV(-3.2f, 1.4f), .5f);
+            fx.ComboTick(1, dummy.holder.position); fx.ShellCrack(dummy, 1, from); fx.ShellShow(dummy, 2, 3);
+            for (int f = 0; f <= 14; f++) { yield return null; if (f % 2 == 0) Shot($"fx_crack_{f:00}"); }
+            for (int f = 0; f < 10; f++) yield return null;
+            fx.ComboTick(5, dummy.holder.position); fx.ShellCrack(dummy, 2, from); fx.ShellShow(dummy, 0, 3); fx.ShellBreak(dummy);
+            for (int f = 0; f <= 32; f++) { yield return null; if (f % 2 == 0) Shot($"fx_break_{f:00}"); }
+            for (int f = 0; f < 20; f++) yield return null;
+            var bump = arena.W(new GV(1.8f, 1.6f), .3f);
+            fx.Bumper(bump, Vector3.left, 7);
+            fx.WispPop(arena.W(new GV(-1.8f, -1.6f), .4f));
+            fx.BankGlow(mate, 3); fx.TinPop(mate, true);
+            for (int f = 0; f <= 18; f++) { yield return null; if (f % 3 == 0) Shot($"fx_misc_{f:00}"); }
+            fx.BankGlow(mate, 0);
+            foreach (var el in new[] { "fire", "ice", "grass", "water", "light", "dark" })
+            {
+                for (int f = 0; f < 16; f++) yield return null;
+                fx.MateBurst(mate, el, mate.holder.position, 1.4f);
+                for (int f = 0; f < 6; f++) yield return null;
+                Shot($"fx_mate_{el}");
+            }
+        }
+        finally { Time.captureDeltaTime = 0; }
+    }
+
     // 12-13 (QW, owner feedback): A bold wild charge leaves my pet in the authored dizzy take, then the gait returns.
     [UnityTest] public IEnumerator 乘风_被撞晕()
     {

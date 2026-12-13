@@ -2,6 +2,8 @@
 using UnityEngine;
 using UnityEngine.Rendering;
 using UnityEngine.Rendering.Universal;
+// 12-13 (QX, battle 2.0): Apply the main lens policy before the first rendered frame of each scene.
+using UnityEngine.SceneManagement;
 
 namespace Lingmu.World
 {
@@ -27,30 +29,74 @@ namespace Lingmu.World
             return Level.Mid;
         }
 
-        // 12-12 (QT, precision round): Only change the player copy of the mobile pipeline. Keep one shadow cascade on all phones. 建议
+        // 12-13 (QX, battle 2.0): Leave Editor assets alone and let the player choose the HDR/MSAA targets once. 建议
+        static bool Phone => Application.isMobilePlatform && !Application.isEditor;
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.BeforeSceneLoad)]
         static void Init()
         {
-            if (Application.isEditor || !Application.isMobilePlatform) return;
-            Current = Choose(SystemInfo.systemMemorySize, SystemInfo.graphicsDeviceName,
-                SystemInfo.graphicsMemorySize, SystemInfo.graphicsShaderLevel);
-            if (GraphicsSettings.currentRenderPipeline is UniversalRenderPipelineAsset rp)
-            {
-                if (Current == Level.Low)
-                {
-                    rp.mainLightShadowmapResolution = 512;
-                    rp.shadowDistance = 18;
-                    rp.msaaSampleCount = 1;
-                }
-                else if (Current == Level.High) rp.mainLightShadowmapResolution = 2048;
-            }
+            Current = Phone ? Choose(SystemInfo.systemMemorySize, SystemInfo.graphicsDeviceName,
+                SystemInfo.graphicsMemorySize, SystemInfo.graphicsShaderLevel) : Level.High;
+            SceneManager.sceneLoaded -= ApplyCamera;
+            SceneManager.sceneLoaded += ApplyCamera;
+            // 12-13 (QX, battle 2.0): Reapply the tier when saved preferences or the settings panel select a different pipeline.
+            QualitySettings.activeQualityLevelChanged -= ApplyPipeline;
+            QualitySettings.activeQualityLevelChanged += ApplyPipeline;
+            ApplyPipeline(0, QualitySettings.GetQualityLevel());
 
-            // 12-12 (QT, precision round): Override scene bloom and TitleStage's runtime DOF without editing shared profiles. 建议
-            var limits = new GameObject("Mobile post limits").AddComponent<Volume>();
+            // 12-13 (QX, battle 2.0): Suppress the generated scenes' low-threshold bloom, including between battles. 建议
+            var limits = new GameObject("Scene post limits").AddComponent<Volume>();
             Object.DontDestroyOnLoad(limits.gameObject);
-            limits.isGlobal = true; limits.priority = 1;
+            limits.isGlobal = true; limits.priority = 10;
             limits.profile.Add<Bloom>().intensity.Override(0);
             limits.profile.Add<DepthOfField>().mode.Override(DepthOfFieldMode.Off);
+        }
+
+        // 12-13 (QX, battle 2.0): Keep native resolution and the low-tier budget across quality changes without mutating shared Editor assets. 建议
+        static void ApplyPipeline(int previous, int current)
+        {
+            if (!Phone || !(GraphicsSettings.currentRenderPipeline is UniversalRenderPipelineAsset rp)) return;
+            rp.supportsHDR = Current != Level.Low;
+            rp.hdrColorBufferPrecision = HDRColorBufferPrecision._32Bits;
+            rp.msaaSampleCount = Current == Level.High ? 4 : Current == Level.Mid ? 2 : 1;
+            rp.renderScale = 1;
+            rp.mainLightShadowmapResolution = Current == Level.Low ? 512 : 2048;
+            if (Current == Level.Low) rp.shadowDistance = 18;
+        }
+
+        // 12-13 (QX, battle 2.0): Only a live HDR impact can enable the extra pass. URP's soft knee starts at half the linear threshold. 建议
+        internal static Volume CoreBloom(Transform arena)
+        {
+            if (Current == Level.Low) return null;
+            var glow = arena.gameObject.AddComponent<Volume>();
+            glow.isGlobal = true; glow.priority = 11; glow.weight = 0;
+            var bloom = glow.profile.Add<Bloom>();
+            bloom.threshold.Override(2.65f);
+            bloom.intensity.Override(.21f);
+            bloom.scatter.Override(.34f);
+            bloom.clamp.Override(18);
+            bloom.highQualityFiltering.Override(false);
+            bloom.filter.Override(BloomFilterMode.Dual);
+            bloom.downscale.Override(BloomDownscaleMode.Quarter);
+            bloom.maxIterations.Override(3);
+            return glow;
+        }
+
+        // 12-13 (QX, battle 2.0): The battle borrows the main camera. Overlay text resolves afterwards. Skip portrait and minimap targets.
+        static void ApplyCamera(Scene scene, LoadSceneMode mode)
+        {
+            var cam = Camera.main;
+            if (!cam || cam.gameObject.scene != scene || cam.targetTexture) return;
+            var data = cam.GetUniversalAdditionalCameraData();
+            cam.allowHDR = Current != Level.Low;
+            cam.allowMSAA = Phone && Current != Level.Low;
+            data.renderPostProcessing = true;
+            data.antialiasing = !Phone ? AntialiasingMode.SubpixelMorphologicalAntiAliasing :
+                Current == Level.Mid ? AntialiasingMode.FastApproximateAntialiasing : AntialiasingMode.None;
+            data.antialiasingQuality = AntialiasingQuality.High;
+            var sun = RenderSettings.sun;
+            if (Phone && sun && sun.shadows == LightShadows.Soft)
+                sun.GetUniversalAdditionalLightData().softShadowQuality =
+                    Current == Level.High ? SoftShadowQuality.Medium : SoftShadowQuality.Low;
         }
     }
 }
