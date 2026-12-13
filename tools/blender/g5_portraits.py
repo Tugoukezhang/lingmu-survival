@@ -7,9 +7,13 @@ import sys
 
 import bpy
 from mathutils import Vector
+# // 12-13 (QW, owner feedback): Smooth lighting across split UV vertices without moving the pet or its camera.
+import numpy as np
 
 ROOT = Path(__file__).resolve().parents[2]
 CHECK = ROOT / 'art/raw/g5_check'
+# // 12-13 (QW, owner feedback): Keep pet proofs separate from the guardian and resident exports.
+PETS = ROOT / 'art/raw/qwk_check/k2/renders'
 
 # // 12-12 (QT, precision round): Approximate the Toon.Head eye plane in body heights. Frame width, yaw, tilt and eye offsets keep ears and fittings in view. 建议
 VIEWS = {
@@ -21,6 +25,79 @@ VIEWS = {
     'P06_shadecat':     (.002, .574,  .535, .796, 15, 1, .066, .519),
     'B01_fog_guardian': (   0, .697,  .190, .740, 23, 5, .106, .511),
 }
+
+
+# // 12-13 (QW, owner feedback): Weld lighting normals only. Keep sharp folds, limb positions and silhouette intact. 建议
+def pet_normals(mesh):
+    xyz = np.array([v.co[:] for v in mesh.vertices])
+    old = np.array([v.normal[:] for v in mesh.vertices])
+    _, weld = np.unique(np.rint(xyz / (np.ptp(xyz, axis=0).max() * 1e-5)), axis=0, return_inverse=True)
+    weld = weld.ravel()
+    normals = np.zeros((weld.max() + 1, 3))
+    np.add.at(normals, weld, old)
+    def unit(v):
+        return v / np.maximum(np.linalg.norm(v, axis=1, keepdims=True), 1e-6)
+    normals = unit(normals)
+    a, b = weld[np.array([edge.vertices[:] for edge in mesh.edges])].T
+    for _ in range(3):
+        total = normals * 4
+        np.add.at(total, a, normals[b])
+        np.add.at(total, b, normals[a])
+        normals = unit(total)
+    smooth = normals[weld]
+    mixed = unit(old * .10 + smooth * .90)
+    mixed[(old * smooth).sum(1) < .15] = old[(old * smooth).sum(1) < .15]
+    mesh.polygons.foreach_set('use_smooth', np.ones(len(mesh.polygons), dtype=bool))
+    mesh.normals_split_custom_set_from_vertices(mixed.tolist())
+    mesh.update()
+
+
+# // 12-13 (QW, owner feedback): Match the pet wrap, lilac shade, peach terminator and matte grazing fibres in a light UI key. 建议
+def pet_matte(texture, view, right, up):
+    mat = bpy.data.materials.new('Warm Cloud | pet gouache')
+    mat.use_nodes = True
+    tree = mat.node_tree
+    tree.nodes.clear()
+    def node(kind, *inputs, **settings):
+        n = tree.nodes.new('ShaderNode' + kind)
+        for key, value in settings.items():
+            setattr(n, key, value)
+        for slot, value in enumerate(inputs):
+            if isinstance(value, bpy.types.NodeSocket):
+                tree.links.new(value, n.inputs[slot])
+            else:
+                n.inputs[slot].default_value = value
+        return n.outputs
+    def mul(a, b):
+        return node('Math', a, b, operation='MULTIPLY')[0]
+    def mix(mode, fac, a, b):
+        return node('MixRGB', fac, a, b, blend_type=mode)[0]
+
+    paint = node('TexImage', image=bpy.data.images.load(str(texture), check_existing=True))
+    normal = node('NewGeometry')['Normal']
+    side = node('VectorMath', normal, (view - .54 * right + .78 * up).normalized(), operation='DOT_PRODUCT')['Value']
+    wrap = node('MapRange', side, -.58, 1, 0, 1)[0]
+    shade = node('MapRange', side, -.76, .68, 0, 1, interpolation_type='SMOOTHSTEP')[0]
+    light = node('Math', mul(.60, wrap), mul(.40, shade), operation='ADD')[0]
+    tone = mix('MIX', light, (.768, .716, .835, 1), (1.02, 1, .98, 1))
+    warm = mul(shade, node('Math', 1, shade, operation='SUBTRACT')[0])
+    tone = mix('ADD', warm, tone, (.26, .14, .083, 1))
+    dye = node('HueSaturation', .5, .93, 1, 1, paint[0])[0]
+    body = mix('MULTIPLY', 1, dye, tone)
+
+    # // 12-13 (QW, owner feedback): Keep catchlights, fittings and closed lids out of the velvet. Shark skin has no pile. 建议
+    atlas = next((texture.parent / 'Resources/Plush').glob('*_mask.png'))
+    image = bpy.data.images.load(str(atlas), check_existing=True)
+    image.alpha_mode = 'CHANNEL_PACKED'
+    image.colorspace_settings.name = 'Non-Color'
+    pile = node('SeparateColor', node('TexImage', image=image)[0])[0]
+    grazing = node('LayerWeight')['Facing']
+    band = node('MapRange', grazing, .34, .98, 0, 1, interpolation_type='SMOOTHSTEP')[0]
+    fibre = node('Math', .055, mul(.14, pile), operation='ADD')[0]
+    edge = mul(mul(band, fibre), node('MapRange', side, -1, 1, .35, 1)[0])
+    rgb = mix('SCREEN', edge, body, (.95, .84, .79, 1))
+    node('OutputMaterial', node('Emission', rgb)[0])
+    return mat, paint[0].node
 
 
 # // 12-12 (QT, precision round): Evaluate LingmuToon's broad wrapped key against a cool fill, with no glossy lobe. 建议
@@ -113,7 +190,15 @@ def portrait(name):
         camera.location -= view * 1.50 * height
     camera.rotation_euler = (-view).to_track_quat('-Z', 'Y').to_euler()
     mesh.data.materials.clear()
-    mesh.data.materials.append(matte(tex, view, right, up))
+    # // 12-13 (QW, owner feedback): Keep the original bust framing and the separate guardian material.
+    pet = name.startswith('P')
+    if pet:
+        pet_normals(mesh.data)
+        material, paint = pet_matte(tex, view, right, up)
+        mesh.data.materials.append(material)
+        PETS.mkdir(parents=True, exist_ok=True)
+    else:
+        mesh.data.materials.append(matte(tex, view, right, up))
 
     # // 12-12 (QT, precision round): Only primary camera samples are needed for matte wrap. Keep memory bounded between subjects. 建议
     scene.render.engine = 'CYCLES'
@@ -129,16 +214,43 @@ def portrait(name):
     scene.render.image_settings.file_format = 'PNG'
     scene.render.image_settings.color_mode = 'RGBA'
     scene.view_settings.view_transform = 'Standard'
-    scene.render.filepath = str(CHECK / (name + '.png'))
+    # // 12-13 (QW, owner feedback): Use the same idle frame for the sticker, full-body art reference and paired atlas checks. 建议
+    scene.render.filepath = str((PETS if pet else CHECK) / (name + '.png'))
     bpy.ops.render.render(write_still=True)
+    if not pet:
+        return
+    camera.data.type = 'ORTHO'
+    camera.data.clip_end = 8 * height
+    obj = mesh.evaluated_get(bpy.context.evaluated_depsgraph_get())
+    points = [obj.matrix_world @ v.co for v in obj.data.vertices]
+    bounds = np.array([[p.dot(axis) for axis in (right, up, view)] for p in points])
+    cx, cy, cz = (bounds.min(0) + bounds.max(0)) / 2
+    camera.location = right * cx + up * cy + view * (cz + 4 * height)
+    camera.data.ortho_scale = np.ptp(bounds[:, :2], axis=0).max() * 1.12
+    scene.render.resolution_x = scene.render.resolution_y = 640
+    scene.render.filepath = str(PETS / (name + '_full.png'))
+    bpy.ops.render.render(write_still=True)
+
+    # // 12-13 (QW, owner feedback): Compare only the paint at phone scale, keeping camera, pose, lights and sampling fixed. 建议
+    scene.render.resolution_x = scene.render.resolution_y = 128
+    for path in sorted(tex.parent.glob('*.jpg')):
+        old = PETS.parent / 'old' / path.name
+        if not old.exists():
+            continue
+        for version, image_path in [('old', old), ('new', path)]:
+            paint.image = bpy.data.images.load(str(image_path), check_existing=True)
+            scene.render.filepath = str(PETS / (version + '_' + path.stem + '.png'))
+            bpy.ops.render.render(write_still=True)
 
 
 # // 12-12 (QT, precision round): Run sequentially in one background process, optionally rechecking selected cameras.
 # // 12-12 (QT, precision round): Let the resident proofs reuse matte without rendering an unrelated set.
 if __name__ == '__main__':
-    CHECK.mkdir(parents=True, exist_ok=True)
     selected = sys.argv[sys.argv.index('--') + 1:] if '--' in sys.argv else []
     for subject in VIEWS:
         if not selected or subject[:3] in selected:
+            # // 12-13 (QW, owner feedback): A pet-only run must not create unrelated proof directories.
+            if not subject.startswith('P'):
+                CHECK.mkdir(parents=True, exist_ok=True)
             portrait(subject)
             gc.collect()

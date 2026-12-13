@@ -1426,7 +1426,19 @@ public class HomeIslandPlayTests
             if (gale.Phase == "aim")
             {
                 gale.Fire(g.Foe.body.p - g.me.p, 1); shots++;
-                if (!shotHit) { shotHit = true; yield return new WaitForSeconds(0.32f); Shot("gale_hit"); }
+                if (!shotHit)
+                {
+                    shotHit = true;
+                    // 12-13 (QW, owner feedback): Step 1/30 s per frame so slow shot grabs never skip a skill effect phase. Every other frame becomes a review strip.
+                    Time.captureDeltaTime = 1 / 30f;
+                    for (int f = 1; f <= 18; f++)
+                    {
+                        yield return null;
+                        if (f == 10) Shot("gale_hit");
+                        else if (f % 2 == 0) Shot($"gale_fx_{f:00}");
+                    }
+                    Time.captureDeltaTime = 0;
+                }
             }
             yield return new WaitForSeconds(0.25f);
         }

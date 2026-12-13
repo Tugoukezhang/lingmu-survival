@@ -86,7 +86,12 @@ public static class LingmuPetPreview
             var go = (GameObject)PrefabUtility.InstantiatePrefab(e.model, holder.transform);
             holder.transform.rotation = Quaternion.Euler(0, e.yaw, 0);
             bool toon = System.Environment.GetEnvironmentVariable("LINGMU_TOON") == "1";
-            if (toon) Toon.Apply(go, e.key);          // the shading the game puts on characters (World/Toon), to judge the look
+            // 12-13 (QW, owner feedback): Apply the game's pet material and shell stack together in shaded previews.
+            if (toon)
+            {
+                Toon.Apply(go, e.key);
+                Fur.Apply(go, e.key);
+            }
             var clips = AssetDatabase.LoadAllAssetsAtPath(AssetDatabase.GetAssetPath(e.model)).OfType<AnimationClip>().Where(c => !c.name.StartsWith("__preview")).OrderBy(c => c.name).ToList();
             var idle = clips.FirstOrDefault(c => c.name == "idle");
             if (idle) Pose(go, idle, 0, e.animator);

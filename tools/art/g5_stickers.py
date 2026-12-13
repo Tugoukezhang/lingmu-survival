@@ -5,6 +5,9 @@ Reads the pilot kit and original icon set as references. Only the audit sheet us
 from functools import lru_cache
 import json
 from pathlib import Path
+# // 12-13 (QW, owner feedback): Keep the paired pet export independent of the legacy icon and boss batch.
+import shutil
+import sys
 
 import numpy as np
 from PIL import Image, ImageChops, ImageEnhance, ImageFilter, ImageFont
@@ -15,6 +18,8 @@ RES = ROOT / 'unity/Assets/Resources'
 KIT = RES / 'UI/Kit6'
 ICONS = RES / 'Icons/Pets'
 CHECK = ROOT / 'art/raw/g5_check'
+# // 12-13 (QW, owner feedback): Use the same pet render directory as the Blender pass.
+PETS = ROOT / 'art/raw/qwk_check/k2'
 REFERENCE = Path('C:/Users/1/Desktop/lingmu-survival/unity/Assets/Resources')
 PILOT = REFERENCE / 'UI/Kit6'
 OLD = REFERENCE / 'Icons/Pets'
@@ -36,7 +41,72 @@ DETAILS = {
 COCOA = '#704D39'
 MILK = '#FFFDF7'
 DISC = Image.open(RES / 'UI/Kit5/circle_milk.png').getchannel('A')
-GRAIN = Image.open(PILOT / 'paper_grain.png').getchannel('A')
+
+
+# // 12-13 (QW, owner feedback): Fit the painted portrait and the new P-series idle render inside the original outline. 建议
+def fit_pet(layer, original, inset):
+    def trim(image):
+        return image.getchannel('A').point(lambda v: 255 if v >= 128 else 0).getbbox()
+    x, y, r, b = trim(original)
+    size = (r - x - 2 * inset, b - y - 2 * inset)
+    result = Image.new('RGBA', original.size)
+    result.paste(layer.crop(trim(layer)).resize(size, Image.Resampling.LANCZOS), (x + inset, y + inset))
+    return result
+
+
+# // 12-13 (QW, owner feedback): Feather the render into matching paint only. Reject misaligned ink and stronger chroma. 建议
+def inside_pet(original, source, strength, border):
+    def saturation(rgb):
+        return 1 - rgb.min(2) / np.maximum(1, rgb.max(2))
+    a, b = (np.asarray(im.convert('RGB'), dtype=np.float32) for im in (original, source))
+    delta = np.abs(a - b).max(2)
+    agrees = np.clip((68 - delta) / 44, 0, 1)
+    agrees *= np.clip((.085 + saturation(a) - saturation(b)) / .09, 0, 1)
+    alpha = np.asarray(original.getchannel('A'))
+    interior = distance_transform_edt(alpha >= 250)
+    agrees *= np.clip((interior - border) / 2, 0, 1)
+    mask = Image.fromarray(np.rint(255 * strength * agrees).astype('uint8'))
+    feather = np.asarray(mask.filter(ImageFilter.GaussianBlur(1.1)))
+    # // 12-13 (QW, owner feedback): Painted interiors can stop at 253. Use only their RGB and retain the exact imported alpha. 建议
+    safe = (alpha == 255) & (np.asarray(source.getchannel('A')) >= 245) & (interior > border)
+    # // 12-13 (QW, owner feedback): Fade before a warm channel clips or linework diverges from the supplied portrait. 建议
+    limit = np.minimum(np.clip((68 - delta) / 26, 0, 1), np.clip((257 - b.max(2)) / 4, 0, 1))
+    opacity = np.minimum(feather, np.rint(255 * strength * limit))
+    result = Image.composite(source, original, Image.fromarray(np.where(safe, opacity, 0).astype('uint8')))
+    result.putalpha(original.getchannel('A'))
+    return result
+
+
+# // 12-13 (QW, owner feedback): Keep both alpha planes, original badge pixels and margins identical. Stage all pairs before installing. 建议
+def export_pets():
+    stage = PETS / 'new'
+    stage.mkdir(parents=True, exist_ok=True)
+    files = []
+    for key in DETAILS:
+        model = MODELS[key]
+        for folder, prefix, size in [(RES / 'UI/Portraits', 'portrait_', 640), (KIT, 'pet_', 256)]:
+            names = [f'{prefix}{key}{suffix}.png' for suffix in ('', '_evo')]
+            pair = [Image.open(PETS / 'old' / name).convert('RGBA') for name in names]
+            assert all(im.size == (size, size) for im in pair)
+            base, evolved = pair
+            if folder == KIT:
+                bust = Image.open(PETS / 'renders' / (model + '.png')).convert('RGBA')
+                assert bust.size == (1024, 1024)
+                # // 12-13 (QW, owner feedback): Use area-weighted linear downsampling to avoid ringing on the tiny muzzle and lashes. 建议
+                art = inside_pet(base, bust.resize(base.size, Image.Resampling.BILINEAR), .93, 3)
+            else:
+                body = Image.open(PETS / 'renders' / (model + '_full.png')).convert('RGBA')
+                paint = Image.open(PETS / 'input' / (model + '_paint.png')).convert('RGBA')
+                under = inside_pet(base, fit_pet(body, base, 6), .24, 6)
+                art = inside_pet(under, fit_pet(paint, base, 0), .79, 6)
+            badge = np.any(np.asarray(base) != np.asarray(evolved), axis=2)
+            marked_art = Image.composite(evolved, art, Image.fromarray(badge))
+            for name, source, result in zip(names, pair, (art, marked_art)):
+                assert source.getchannel('A').tobytes() == result.getchannel('A').tobytes()
+                result.save(stage / name)
+                files.append(folder / name)
+    for target in files:
+        shutil.copyfile(stage / target.name, target)
 
 
 # // 12-12 (QT, precision round): Keep the kit disc as a crop mask. The UI owns the painted medallion and turf. 建议
@@ -55,13 +125,16 @@ def outline(art, thickness, color):
 
 # // 12-12 (QT, precision round): Diffuse only inside the render, using premultiplied colour and the existing Kit6 paper tooth. 建议
 def bust(key):
-    render = Image.open(CHECK / (MODELS[key] + '.png')).convert('RGBA')
+    # // 12-13 (QW, owner feedback): Pet renders now share the updated material, and only legacy icons need external paper.
+    folder = PETS / 'renders' if key in DETAILS else CHECK
+    render = Image.open(folder / (MODELS[key] + '.png')).convert('RGBA')
     assert render.size == (1024, 1024)
     alpha = render.getchannel('A')
     soft = render.convert('RGBa').filter(ImageFilter.GaussianBlur(2.4)).convert('RGBA')
     paint = Image.blend(render.convert('RGB'), soft.convert('RGB'), .40)
     paint = ImageEnhance.Color(paint).enhance(.96)
-    paper = GRAIN.resize((512, 512), Image.Resampling.BICUBIC)
+    # // 12-13 (QW, owner feedback): Defer the legacy grain read until a legacy export requests it. 建议
+    paper = Image.open(PILOT / 'paper_grain.png').getchannel('A').resize((512, 512), Image.Resampling.BICUBIC)
     grain = np.tile(np.asarray(paper, dtype=np.float32), (2, 2))
     rgb = np.asarray(paint, dtype=np.float32) + ((grain.mean() - grain) * .060)[:, :, None]
     paint = Image.fromarray(np.rint(np.clip(rgb, 0, 255)).astype('uint8'))
@@ -165,7 +238,9 @@ def comparison():
         sheet.paste(tint, (0, top, sheet.width, top + 235))
         cy = top + 117
         label(sheet, model[:3], 53, cy - 24, 22, '#93765A')
-        place(sheet, CHECK / (model + '.png'), columns[0], cy, 209)
+        # // 12-13 (QW, owner feedback): Keep old proof sheets pointing at the correct raw renders. 建议
+        folder = PETS / 'renders' if key in DETAILS else CHECK
+        place(sheet, folder / (model + '.png'), columns[0], cy, 209)
         if key == 'guardian':
             label(sheet, '雾林之主', 53, cy + 17, 27)
             place(sheet, KIT / 'boss_guardian.png', columns[3], cy, 209)
@@ -237,8 +312,13 @@ def phone():
 
 # // 12-12 (QT, precision round): Require all the raw renders before replacing any icons. 建议
 if __name__ == '__main__':
-    for subject in MODELS.values():
-        with Image.open(CHECK / (subject + '.png')) as raw:
+    # // 12-13 (QW, owner feedback): The pet-only batch leaves the boss, human form and item icons alone.
+    if '--pets' in sys.argv:
+        export_pets()
+        sys.exit(0)
+    for key, subject in MODELS.items():
+        folder = PETS / 'renders' if key in DETAILS else CHECK
+        with Image.open(folder / (subject + '.png')) as raw:
             assert raw.size == (1024, 1024) and raw.mode == 'RGBA'
     export()
     comparison()
