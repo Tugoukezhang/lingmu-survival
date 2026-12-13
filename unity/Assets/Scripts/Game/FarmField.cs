@@ -30,13 +30,18 @@ namespace Lingmu.Game
 
         void Start()
         {
-            // 12-13 (QU, review round 10): Keep the town's shared dry material untouched and use the same crumbs across the wet switch. 建议
-            soilDry = new Material(Tpl("SoilDry")) { name = "Dry furrows", hideFlags = HideFlags.DontSave };
-            soilWet = new Material(Tpl("SoilWet")) { name = "Watered furrows", hideFlags = HideFlags.DontSave };
-            var soil = Resources.Load<Texture2D>("Textures/Ground/FarmSoil");
-            if (soil) { soilDry.SetTexture("_BaseMap", soil); soilWet.SetTexture("_BaseMap", soil); }
-            soilDry.SetFloat("_BumpScale", .30f); soilWet.SetFloat("_BumpScale", .20f);
-            // 12-13 (QV, review round 11): Lit's Color property expects sRGB. Preserve the same crumbs, with cooler linear ratios at the wet edge and centre. 建议
+            // 12-13 (QW, owner feedback): Share the island's actual paint, light and splat coordinates across the rolled edge, including the expansion. 建议
+            var home = FindAnyObjectByType<HomeArea>();
+            var L = home.Layout;
+            var land = home.walk.GetComponent<IslandTerrain>();
+            var top = land.transform.Find("Top").GetComponent<MeshRenderer>().sharedMaterial;
+            soilDry = new Material(top) { name = "Dry furrows", hideFlags = HideFlags.DontSave };
+            soilDry.SetFloat("_FieldFurrows", 1);
+            soilDry.SetTextureScale("_BaseMap", new Vector2(1f / land.Cols, 1f / land.Rows));
+            soilDry.SetTextureOffset("_BaseMap", Vector2.up);
+            soilDry.SetFloat("_Smoothness", Tpl("SoilDry").GetFloat("_Smoothness"));
+            soilWet = new Material(soilDry) { name = "Watered furrows", hideFlags = HideFlags.DontSave };
+            // 12-13 (QW, owner feedback): Preserve the tested linear rim and centre ratios on the new colour property. 建议
             soilWet.SetColor("_BaseColor", new Color(.72f, .74f, .76f).gamma);
             var centre = new Material(soilWet) { name = "Damp loam", hideFlags = HideFlags.DontSave };
             centre.SetColor("_BaseColor", new Color(.76f, .78f, .80f).gamma);
@@ -47,8 +52,7 @@ namespace Lingmu.Game
             mpb = new MaterialPropertyBlock();
             // 12-13 (QV, review round 11): Partition the existing triangles once, without another overlaid surface.
             soilMesh = SoilMesh(out wateredMesh);
-            var home = FindAnyObjectByType<HomeArea>();
-            var L = home.Layout;
+            // 12-13 (QW, owner feedback): Both fields use the same shared materials. The shader follows each rotated plot in world space.
             foreach (var r in new[] { L.FarmRect, L.ExpandRect })
                 for (int y = r.y; y < r.y + r.h; y++)
                     for (int x = r.x; x < r.x + r.w; x++)
@@ -58,10 +62,7 @@ namespace Lingmu.Game
                         v.root.rotation = Quaternion.Euler(0, ((x * 7 + y * 13) % 4) * 3f - 4.5f, 0);   // not quite in a grid: hand-dug
                         // 12-13 (QV, review round 11): Swap only the soil indices when watering or drying.
                         v.soil = Part(v.root, "soil", soilMesh, soilDry, out v.soilMesh);
-                        // 12-13 (QU, review round 10): Offset the shared swatch once per plot, without consuming the island random stream. 建议
-                        mpb.Clear();
-                        mpb.SetVector("_BaseMap_ST", new Vector4(1, 1, IslandTerrain.Hash(x, y, L.Seed), IslandTerrain.Hash(y, x, L.Seed)));
-                        v.soil.SetPropertyBlock(mpb);
+                        // 12-13 (QW, owner feedback): Per-plot offsets broke the grain at tile edges. Only the crop needs a property block.
                         v.leaves = Part(v.root, "leaves", null, leafBroad, out v.leafMesh);
                         v.produce = Part(v.root, "produce", null, produceMat, out v.produceMesh);
                         views[Farm.PlotKey(x, y)] = v;
@@ -100,7 +101,7 @@ namespace Lingmu.Game
                 var p = Farm.PlotOf(s, kv.Key); var v = kv.Value;
                 v.soil.gameObject.SetActive(p.tilled);
                 if (!p.tilled) { v.leaves.gameObject.SetActive(false); v.produce.gameObject.SetActive(false); v.shown = "?"; continue; }
-                // 12-13 (QV, review round 11): Keep plot position, UV offset and crop state independent of the rim.
+                // 12-13 (QW, owner feedback): Switching the wet indices preserves the same world-space paint and crop state.
                 var mound = p.watered ? wateredMesh : soilMesh;
                 if (v.soilMesh.sharedMesh != mound)
                 {

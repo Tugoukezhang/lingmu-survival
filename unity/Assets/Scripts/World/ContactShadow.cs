@@ -52,7 +52,9 @@ namespace Lingmu.World
                 if (!island || island.gameObject.scene != gameObject.scene) island = FindAnyObjectByType<IslandTerrain>();
             }
             // 12-12 (QR, review round 9): Measure the planted C41 mesh. The replacement crown's billboard padding reaches below the turf.
-            bool bush = staticProp && Foliage.KindOf(name) == "bush";
+            // 12-13 (QW, owner feedback): Size tree contact from the planted trunk, independent of billboard padding and yaw.
+            string plant = staticProp ? Foliage.KindOf(name) : null;
+            bool bush = plant == "bush", tree = plant is "tree" or "pine";
             // 12-12 (QT, precision round): StoneKit puts the large stone first. Outlying chips must not pull its contact off centre. 建议
             var boulder = staticProp && name == "rock" && transform.childCount > 0 ? transform.GetChild(0) : null;
             var b = new Bounds(); bool found = false;
@@ -83,13 +85,23 @@ namespace Lingmu.World
                     name is "rock" or "crystal" or "thorn" or "C06_fountain" or "C14_lamp" or "C15_campfire_lit" or "lamp" or "campfire" or "lighthouse";
 
                 // 12-13 (QU, review round 10): Use the original wall setback. Fences and the round basin meet the ground at full width.
-                if (weather && (house || fence || name is "C07_tent" or "tent" or "C06_fountain" or "fountain"))
+                // 12-13 (QW, owner feedback): Keep the lab's live footprint so the whole-building cut can lift it off the lawn.
+                if (weather && name is not ("C04_bld_lab" or "bld_lab") && (house || fence || name is "C07_tent" or "tent" or "C06_fountain" or "fountain"))
                     bakedFoot = new Bounds(b.center, b.size * (house ? scaleMult : 1));
 
                 // 12-12 (QT, precision round): C29 starts at the post, not the rail midpoint. Use one soft spot per joint. 建议
                 bool box = crate || house;
                 float spread = house ? 1.36f : boulder ? 1.64f : weather || bush || shaded ? 1.48f : 1;
                 var size = new Vector2(wx, wz) * spread;
+                // 12-13 (QW, owner feedback): One feathered patch at the root replaces the stacked black discs. Match BuildWood's pine girth. 建议
+                if (tree)
+                {
+                    // 12-13 (QW, owner feedback): Undo the round tree's planted offset on stages without a weather height query. 建议
+                    float height = Mathf.Abs(transform.lossyScale.x);
+                    centre = transform.position + Vector3.up * (plant == "pine" ? 0 : .052f * height);
+                    size = Vector2.one * (height * (plant == "pine" ? .38f : .50f));
+                    shaded = true;
+                }
                 if (fence)
                 {
                     centre = transform.position; centre.y = b.min.y;
@@ -108,11 +120,15 @@ namespace Lingmu.World
                 var pet = GetComponentInParent<CompanionActor>();
                 var wild = GetComponentInParent<WildPet>();
                 feet = pet ? pet.transform : wild ? wild.transform : transform;
-                lift = pet || wild || GetComponent<Player.PlayerMover>() ? 0 : b.min.y - feet.position.y;
+                // 12-13 (QW, owner feedback): Standalone lineup pets have no actor parent. Their padded rig bounds can bury the quad.
+                bool paws = pet || wild || name.StartsWith("pet_", System.StringComparison.Ordinal);
+                lift = paws || GetComponent<Player.PlayerMover>() ? 0 : b.min.y - feet.position.y;
                 float shortSide = Mathf.Clamp(Mathf.Min(wx,wz), b.size.y * .32f, b.size.y * .67f);
                 float longSide = Mathf.Clamp(Mathf.Max(wx,wz), shortSide, shortSide * 1.4f);
+                // 12-13 (QW, owner feedback): Tighten the pet footprint without shrinking the player's or residents' shadows. 建议
+                var footprint = new Vector2(shortSide, longSide) * (paws ? .75f : 1f);
                 quad = OutdoorFixture.GroundQuad(transform, "contact shadow", Ground(feet.position + Vector3.up * lift),
-                    new Vector2(shortSide, longSide), Feet()).transform;
+                    footprint, paws ? Paws() : Feet()).transform;
                 // 12-12 (QT, precision round): Spawned actors already have a correctly oriented footprint before the first capture.
                 Update();
             }
@@ -144,7 +160,8 @@ namespace Lingmu.World
                     float v = Mathf.Max(0, Mathf.Abs(dz * right.x - dx * right.z) - rz);
                     float edge = round ? Mathf.Sqrt(dx * dx + dz * dz) - Mathf.Min(rx, rz) : Mathf.Sqrt(u * u + v * v);
                     int i = z * (nx + 1) + x;
-                    uv[i].x = Mathf.Max(uv[i].x, Mathf.SmoothStep(.20f, 0, edge / fade));
+                    // 12-13 (QW, owner feedback): Deepen the baked prop contact without stacking at joints or widening the apron. 建议
+                    uv[i].x = Mathf.Max(uv[i].x, Mathf.SmoothStep(.22f, 0, edge / fade));
                 }
             }
 
@@ -161,6 +178,12 @@ namespace Lingmu.World
             if (street) foreach (Transform plot in street)
                 if (plot.name is "广场北长椅" or "广场南长椅") Stamp(plot.position, .78f, .24f, false, plot.right);
             mesh.uv2 = uv;
+        }
+
+        // 12-13 (QW, owner feedback): Only called on a visibility transition for a single live root or lab footprint.
+        internal void HideWithProp(bool hidden)
+        {
+            if (quad) quad.GetComponent<MeshRenderer>().forceRenderingOff = hidden;
         }
 
         Vector3 Ground(Vector3 p)
@@ -192,7 +215,18 @@ namespace Lingmu.World
 
         // 12-06 (质感大修, GPT review: "the boots and paws lack a dark contact point"): characters get a tight, darker core
         // right under the feet inside the same feathered blob
-        static Material feetShadow;
+        // 12-13 (QW, owner feedback): Share the original falloff. Raise peak opacity by ten percent for paws only. 建议
+        static Material feetShadow, pawShadow;
+        static Material Paws()
+        {
+            if (pawShadow) return pawShadow;
+            pawShadow = new Material(Feet()) { name = "Paw shadow" };
+            var ink = pawShadow.GetColor("_BaseColor");
+            ink.a *= 1.10f;
+            pawShadow.SetColor("_BaseColor", ink);
+            return pawShadow;
+        }
+
         static Material Feet()
         {
             if (feetShadow) return feetShadow;

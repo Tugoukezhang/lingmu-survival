@@ -36,7 +36,9 @@ Shader "Lingmu/IslandTop"
         _SandTile ("Inv Tile Metres (Sand)", Float) = 0.4
         _GrassBump ("Grass Normal Scale", Range(0, 2)) = 0.35
         _SlotGBump ("Soil/Stone Normal Scale", Range(0, 2)) = 0.75
-        _FieldFurrows ("Raked furrows on the soil slot (home farm)", Range(0, 1)) = 0
+        // 12-13 (QW, owner feedback): Only the private till meshes opt in. Other island surfaces retain their original UVs. 建议
+        _FieldFurrows ("Raised farm plot", Range(0, 1)) = 0
+        _Smoothness ("Damp soil sheen", Range(0, 1)) = 0
         _MacroMix ("Macro Meadow Variation", Range(0, 1)) = 0.42
         _MacroTint ("Macro Warm/Cool Tint Strength", Range(0, 0.3)) = 0.09
         _BlendDepth ("Height Blend Depth", Range(0.05, 0.6)) = 0.24
@@ -78,12 +80,19 @@ Shader "Lingmu/IslandTop"
                 half _TickContrast;
                 half _GrassBump;
                 half _SlotGBump;
-                half _FieldFurrows;
+                // 12-13 (QW, owner feedback): Use the same gloss value as the watered rim material.
+                half _FieldFurrows, _Smoothness;
                 half _MacroMix;
                 half _MacroTint;
                 half _BlendDepth;
                 half _Ambient;
             CBUFFER_END
+            // 12-13 (QW, owner feedback): Project the same island UV in every pass, regardless of plot rotation or wet submesh.
+            float2 GroundUV(float2 uv, float3 localPos)
+            {
+                if (_FieldFurrows > 0) uv = TransformObjectToWorld(localPos).xz;
+                return TRANSFORM_TEX(uv, _BaseMap);
+            }
             // 12-13 (QU, review round 10): Match the stone receivers and the selected pool without material instances.
             // 12-13 (QV, review round 11): Read the same outdoor shadow colour as the other ground receivers.
             half4 _LingmuLightShape, _LingmuCastTone, _LingmuPoolTint, _LingmuNightTone;
@@ -167,9 +176,16 @@ Shader "Lingmu/IslandTop"
                 o.normalWS = half3(nrm.normalWS);
                 o.tangentWS = half3(nrm.tangentWS);
                 o.bitangentWS = half3(nrm.bitangentWS);
-                o.uv = TRANSFORM_TEX(v.uv, _BaseMap);
-                // 12-13 (QU, review round 10): Missing secondary UVs leave the surface unchanged.
-                o.fogContact = half2(ComputeFogFactor(o.positionCS.z), saturate(v.contact.x));   // 12-13 (QU merge review): never darker than black
+                // 12-13 (QW, owner feedback): Mounds have no contact UV. Use their rolled height to blend back to level ground. 建议
+                o.uv = GroundUV(v.uv, v.positionOS.xyz);
+                half weight;
+                if (_FieldFurrows > 0)
+                {
+                    weight = smoothstep(.002, .044, v.positionOS.y);
+                    o.normalWS = lerp(half3(0, 1, 0), o.normalWS, weight);
+                }
+                else weight = saturate(v.contact.x);
+                o.fogContact = half2(ComputeFogFactor(o.positionCS.z), weight);
                 return o;
             }
 
@@ -246,21 +262,7 @@ Shader "Lingmu/IslandTop"
                 half slotGW = HeightMask(splat.g, curH, slotGTex.a, _BlendDepth * 0.85h);
                 half fountainCourse = _GroundZones * smoothstep(0.50h, 0.90h, min(splat.g, splat.a));
                 half3 paving = lerp(slotGTex.rgb, baseMap.rgb, fountainCourse);
-                half furrowTilt = 0.0h;
-                // 12-08 (QO, Antigravity round 7 #5: "the field is one flat grey-brown noise sheet with no turned furrows"): on
-                // the home farm the soil is raked: three furrows a metre running east-west like the tilled mounds' rows, wavering
-                // a little, broad light crests and narrower darker troughs, gone by 45 m where they would shimmer 建议
-                if (_FieldFurrows > 0.0h)
-                {
-                    float row = i.positionWS.z * 3.0 + 0.07 * sin(i.positionWS.x * 2.3) + 0.04 * sin(i.positionWS.x * 5.1 + 1.7);
-                    half crest = pow(0.5h + 0.5h * half(cos(row * 6.2831853)), 0.55h);
-                    half rake = _FieldFurrows * (1.0h - smoothstep(25.0h, 45.0h, half(distance(GetCameraPositionWS(), i.positionWS))));
-                    // QP (both round-8 reviews: "the furrows barely read; the pebble flecks are stronger"): deeper troughs, and
-                    // the soil's own flecks calmed toward their local mean on the farm 建议
-                    paving = lerp(paving, SAMPLE_TEXTURE2D_LOD(_SlotGMap, sampler_GrassMap, wxz * _TileScales.w, 4).rgb, 0.45h * rake);
-                    paving *= lerp(1.0h, 0.72h + 0.38h * crest, rake);
-                    furrowTilt = -half(sin(row * 6.2831853)) * 0.55h * rake;
-                }
+                // 12-13 (QW, owner feedback): Use the local row wash and the mound normals instead of a second, blurred rake.
                 albedo = lerp(albedo, paving, slotGW);
                 curH = lerp(curH, slotGTex.a, slotGW);
 
@@ -270,11 +272,24 @@ Shader "Lingmu/IslandTop"
 
                 // Pond water floor & shoreline foam lace encoded in B > 0.5
                 half waterW = saturate((splat.b - 0.5h) * 3.125h);
-                albedo = lerp(albedo, baseMap.rgb, waterW) * _BaseColor.rgb;
+                // 12-13 (QW, owner feedback): Keep pebble strokes visible under water instead of replacing the entire sand layer with silt. 建议
+                half3 bed = lerp(baseMap.rgb, sandTex.rgb * half3(.65h, .80h, .92h), .52h);
+                albedo = lerp(albedo, bed, waterW);
+                // 12-13 (QW, owner feedback): Turn the same clods into damp soil only inside the roll. The edge reveals the real field or expansion grass. 建议
+                half turned = 0.0h;
+                if (_FieldFurrows > 0)
+                {
+                    // 12-13 (QW, owner feedback): Break up the transition without allowing even the lightest clods to tint the outside edge. 建议
+                    half roll = i.fogContact.y;
+                    turned = smoothstep(.04h, .94h, roll + (slotGTex.g - .16h) * 3.4h * roll * (1.0h - roll));
+                    albedo = lerp(albedo, slotGTex.rgb * _BaseColor.rgb * .88h, turned);
+                    slotGW = lerp(slotGW, 1.0h, turned);
+                }
+                else albedo *= _BaseColor.rgb;
 
                 // Blend normals and transform to world space
                 slotGN.xy *= 1.0h - 0.78h * fountainCourse;
-                slotGN.y += furrowTilt;   // QP: the furrows catch the light on one flank (tangent-space v runs along world z)
+                // 12-13 (QW, owner feedback): Blend only the measured bump as the actual mesh already slopes across each ridge.
                 half3 nTS = normalize(lerp(grassN * (1.0h - pathW * 0.5h), slotGN, slotGW));
                 nTS = lerp(nTS, half3(0.0h, 0.0h, 1.0h), saturate(sandW + waterW));
                 half3 nWS = normalize(i.normalWS + i.tangentWS * nTS.x + i.bitangentWS * nTS.y);
@@ -298,7 +313,10 @@ Shader "Lingmu/IslandTop"
                 col += albedo * (sh * _Ambient);
 
                 // 12-13 (QV, review round 11): Apply contact before the night floor to retain texture in overlapping shadows.
-                col *= 1.0h - i.fogContact.y;
+                // 12-13 (QW, owner feedback): Keep contact on terrain only. The daytime wet lip catches a restrained wash of sunlight. 建议
+                if (_FieldFurrows > 0)
+                    col += turned * saturate(_Smoothness - .1h) * .06h * lit * shadow * sunCol;
+                else col *= 1.0h - i.fogContact.y;
                 half value = dot(col, half3(.2126h, .7152h, .0722h));
                 half lift = max(0.0h, _LingmuLightShape.y - .65h * value);
                 // 12-13 (QV, review round 11): Shift dry ground towards indigo at constant luminance. Leave the painted pond bed alone. 建议
@@ -355,7 +373,8 @@ Shader "Lingmu/IslandTop"
                 #else
                 o.positionCS.z = max(o.positionCS.z, UNITY_NEAR_CLIP_VALUE);
                 #endif
-                o.uv = TRANSFORM_TEX(v.uv, _BaseMap);
+                // 12-13 (QW, owner feedback): Match the colour pass in the caster.
+                o.uv = GroundUV(v.uv, v.positionOS.xyz);
                 return o;
             }
             half4 frag(Varyings i) : SV_Target
@@ -380,7 +399,8 @@ Shader "Lingmu/IslandTop"
             {
                 Varyings o;
                 o.positionCS = TransformObjectToHClip(v.positionOS.xyz);
-                o.uv = TRANSFORM_TEX(v.uv, _BaseMap);
+                // 12-13 (QW, owner feedback): Match the colour pass in the depth prepass.
+                o.uv = GroundUV(v.uv, v.positionOS.xyz);
                 return o;
             }
             half4 frag(Varyings i) : SV_Target
@@ -406,7 +426,8 @@ Shader "Lingmu/IslandTop"
                 Varyings o;
                 o.positionCS = TransformObjectToHClip(v.positionOS.xyz);
                 o.normalWS = TransformObjectToWorldNormal(v.normalOS);
-                o.uv = TRANSFORM_TEX(v.uv, _BaseMap);
+                // 12-13 (QW, owner feedback): Match the colour pass in the normal prepass.
+                o.uv = GroundUV(v.uv, v.positionOS.xyz);
                 return o;
             }
             half4 frag(Varyings i) : SV_Target

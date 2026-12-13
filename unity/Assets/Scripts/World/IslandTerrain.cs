@@ -211,15 +211,25 @@ namespace Lingmu.World
             topMat.SetColor("_BaseColor", Color.white); topMat.SetTexture("_BaseMap", ground);
             if (splatMap && topMat.HasProperty("_SplatMap")) topMat.SetTexture("_SplatMap", splatMap);
             if (topMat.HasProperty("_Cutoff")) topMat.SetFloat("_Cutoff", .5f);
-            // 12-13 (QU, review round 10): Bake the rows locally. Disable the island-wide rake and its blurred extra sample. 建议
+            // 12-13 (QW, owner feedback): Only FarmField's private mound copies use the raised-soil branch.
             if (topMat.HasProperty("_FieldFurrows")) topMat.SetFloat("_FieldFurrows", 0);
             if (S.field.HasValue && topMat.HasProperty("_TileScales"))
             {
-                // 12-13 (QU, review round 10): One square metre of crumbs per repeat, independent of the field aspect ratio. 建议
+                // 12-13 (QW, owner feedback): Keep the painted clods legible at the phone's grazing angle, in square world metres. 建议
                 var soil = Resources.Load<Texture2D>("Textures/Ground/FarmSoil");
                 if (soil) topMat.SetTexture("_SlotGMap", soil);
-                var ts = topMat.GetVector("_TileScales"); ts.w = 1f; topMat.SetVector("_TileScales", ts);
+                var ts = topMat.GetVector("_TileScales"); ts.w = 1f / 1.35f; topMat.SetVector("_TileScales", ts);
                 topMat.SetFloat("_SlotGBump", .24f);
+            }
+            // 12-13 (QW, owner feedback): Seat the existing pebble painting on the real expedition bed, visible through the shallow strip. 建议
+            if (expedition != null && topMat.HasProperty("_SandMap"))
+            {
+                var bed = Resources.Load<Texture2D>("Textures/Water/ShallowSand");
+                if (bed)
+                {
+                    topMat.SetTexture("_SandMap", bed);
+                    topMat.SetFloat("_SandTile", .56f);
+                }
             }
             if (preset == "town" && topMat.HasProperty("_PlazaTex"))
             {
@@ -1209,19 +1219,19 @@ namespace Lingmu.World
                         if (fd < .28f)
                         {
                             float mix = 1 - Fade(-.06f, .28f, fd + (fine - .5f) * .038f);
-                            // 12-13 (QU, review round 10): Half-metre rows drift and break up in both axes. Fade contact inwards from the timber. 建议
-                            float row = y * 2f + .36f * (stroke - .5f) + .12f * (fine - .5f);
+                            // 12-13 (QW, owner feedback): Break the long straight bands into short uneven furrows while keeping two crests per tile. 建议
+                            float row = y * 2f + .53f * (stroke - .5f) + .22f * (fine - .5f);
                             float ridge = .5f - .5f * Mathf.Cos(Tau * row);
                             float contact = Fade(0, .065f, -fd) * (1 - Fade(.08f, .26f, -fd + (fine - .5f) * .05f));
-                            // 12-13 (QV, review round 11): Keep the half-metre furrows continuous under distant filtering, with flecks quieter than the ridge. 建议
-                            float relief = Mathf.Lerp(.5f, ridge, .74f + .26f * Fade(.18f, .62f, mid + .3f * (fine - .5f)));
-                            var soil = Color.Lerp(moistSoil, drySoil, .06f + .83f * relief + .11f * fine) * (1 - .22f * contact);
+                            // 12-13 (QW, owner feedback): Let clumps cut across troughs and vary the wash within each row. 建议
+                            float relief = Mathf.Lerp(.5f, ridge, .36f + .64f * Fade(.28f, .72f, stroke + .5f * (fine - .5f)));
+                            var soil = Color.Lerp(moistSoil, drySoil, .62f * relief + .28f * fine + .10f * mid) * (1 - .22f * contact);
                             c = Color.Lerp(c, soil, mix);
                             float soilW = 1 - Fade(-.06f, .24f, fd + (fine - .5f) * .038f);
                             gSlot = Mathf.Max(gSlot, soilW);
                             rPath *= 1 - soilW * .9f;
-                            // 12-13 (QV, review round 11): Show more of the baked row wash inside the logs. Keep the island-wide rake disabled. 建议
-                            meadowW = Mathf.Lerp(meadowW * (1 - soilW), .75f + .07f * (stroke - .5f) + .05f * contact, Fade(0, .08f, -fd));
+                            // 12-13 (QW, owner feedback): Leave most of the world-space pigment visible under the low-resolution wash. 建议
+                            meadowW = Mathf.Lerp(meadowW * (1 - soilW), .64f + .08f * (stroke - .5f) + .08f * contact, Fade(0, .08f, -fd));
                             shoulder *= 1 - soilW;
                             g *= Fade(.11f, .28f, fd);
                         }
@@ -1468,7 +1478,8 @@ x * .21f + 31.7f, y * .21f + 8.3f));
             int breaks = 0;
             while (breaks < bank.Count && left > 0) left -= bank[breaks++].edge.d.magnitude;
             // 12-13 (QU, review round 10): Reuse terrain bins. A cell diagonal beyond the shelf covers all vertices interpolating into it. 建议
-            const float width = .12f * Lingmu.Game.GameSession.HeroHeight;
+            // 12-13 (QW, owner feedback): Fit the whole visible shelf plus the interpolation guard on the quarter-metre grid. 建议
+            const float width = .48f;
             float reach = width + Step * Mathf.Sqrt(2f);
             var pad = Vector2.one * reach;
             var bins = new List<int>[S.cols * S.rows];

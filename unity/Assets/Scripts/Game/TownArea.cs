@@ -32,6 +32,8 @@ namespace Lingmu.Game
         Transform bridgePennant, lighthousePennant;
         readonly List<Spot> spots = new List<Spot>();
         readonly List<Transform> chimes = new List<Transform>(8);
+        // 12-13 (QW, owner feedback): Keep the swinging hinges under Town for sound, but let their roofs own visibility.
+        internal readonly List<(string model, Transform hinge)> EaveChimes = new();
         static readonly ConditionalWeakTable<GameState, Dictionary<string, float>> cooldowns = new();
         int nearChimes = -1, windDay;
         float sway;
@@ -173,7 +175,9 @@ namespace Lingmu.Game
                     // 12-05 (polish): the three models have different overhangs; the lab faces north.
                     float depth = h.npc switch { "granny" => 1.91f, "ali" => 1.36f, _ => side < 0 ? -1.56f : -1.05f };
                     float height = h.npc switch { "granny" => 2.05f, "ali" => 2.78f, _ => 1.91f };
-                    AddChime(HomeIslandLayout.TileToWorld(h.sx + side * 1.05f, h.y + (h.h - 1) * .5f + depth) + Vector3.up * height);
+                    // 12-13 (QW, owner feedback): Register only the eaves. The two street lamps have independent supports.
+                    var hinge = AddChime(HomeIslandLayout.TileToWorld(h.sx + side * 1.05f, h.y + (h.h - 1) * .5f + depth) + Vector3.up * height);
+                    EaveChimes.Add((h.model, hinge));
                 }
             foreach (int side in new[] { -1, 1 })
             {
@@ -185,20 +189,24 @@ namespace Lingmu.Game
             if (bridgeChime) chimes.Add(bridgeChime);
         }
 
-        void AddChime(Vector3 hook)
+        // 12-13 (QW, owner feedback): Return the existing pivot so a cut takes every piece with it.
+        Transform AddChime(Vector3 hook)
         {
             var pivot = PropFx.Child(transform, "风铃", transform.InverseTransformPoint(hook));
             chimes.Add(pivot);
             var brass = new Color(.86f, .67f, .34f);
-            PropFx.Piece(pivot, "吊线", Vector3.down * .25f, new Vector3(.014f, .50f, .014f), PropFx.Cream);
-            PropFx.Piece(pivot, "木盖", Vector3.down * .12f, new Vector3(.30f, .035f, .24f), new Color(.65f, .43f, .25f), PrimitiveType.Cylinder);
+            // 12-13 (QW, owner feedback): Follow the bridge bell's brass rail and row of tubes. Keep the existing cheap cylinders. 建议
+            PropFx.Piece(pivot, "吊线", Vector3.down * .23f, new Vector3(.014f, .46f, .014f), brass);
+            PropFx.Piece(pivot, "铜盖", Vector3.down * .12f, new Vector3(.28f, .045f, .135f), brass, PrimitiveType.Cylinder);
             for (int i = 0; i < 4; i++)
             {
-                float angle = .4f + i * Mathf.PI * .5f, length = .21f + i * .036f;
-                var at = new Vector3(.104f * Mathf.Cos(angle), -.15f - length * .5f, .081f * Mathf.Sin(angle));
+                float length = .21f + i * .036f;
+                var at = new Vector3((i - 1.5f) * .06f, -.15f - length * .5f, 0);
                 PropFx.Piece(pivot, "黄铜管", at, new Vector3(.037f, length * .5f, .037f), brass, PrimitiveType.Cylinder);
             }
-            PropFx.Piece(pivot, "纸签", Vector3.down * .58f, new Vector3(.095f, .22f, .018f), PropFx.Cream);
+            // 12-13 (QW, owner feedback): Match the bridge's warm paper and keep the upper end on the cord. 建议
+            PropFx.Piece(pivot, "纸签", Vector3.down * .52f, new Vector3(.081f, .14f, .012f), new Color(.81f, .46f, .35f));
+            return pivot;
         }
 
         void Update()

@@ -30,6 +30,7 @@ Material:
     m_Ints: []
     m_Floats:
     - _Exposure: 1.04
+    - _FogHorizon: 0
     - _Rotation: 0
     - _SunGlow: 0.62
     m_Colors:

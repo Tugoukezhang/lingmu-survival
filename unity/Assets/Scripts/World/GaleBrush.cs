@@ -94,11 +94,14 @@ namespace Lingmu.World
             count = 0;
         }
 
-        // 12-13 (QW, owner feedback): Charge both projected triangles including transparent padding and overlap. Reserve space for contact after travel. 建议
+        // 12-13 (QW, owner feedback): Count the contact sheet, fragments and travel together, including padding and overlap.
+        // 12-13 (QW, owner feedback): The general sheet opts in only for transient paint after the persistent floor and weather.
+        internal GaleBrush budget;
         Matrix4x4 clip;
         float area, wakeArea;
-        internal void BeginSkills(Camera camera)
+        internal void BeginSkills(Camera camera, GaleBrush impact, GaleBrush bursts)
         {
+            budget = impact.budget = bursts.budget = this;
             clip = camera.projectionMatrix * camera.worldToCameraMatrix;
             area = wakeArea = 0;
         }
@@ -112,16 +115,28 @@ namespace Lingmu.World
             return (Mathf.Abs(ab.x * ac.y - ab.y * ac.x) + Mathf.Abs(ac.x * ad.y - ac.y * ad.x)) * .125f;
         }
 
-        // 12-13 (QW, owner feedback): In close-ups fit an oversized burst or decal before dropping it. Recheck perspective and never separate strip joins. 建议
-        bool FitsSkill(ref Vector3 a, ref Vector3 b, ref Vector3 c, ref Vector3 d, bool wake, bool air)
+        // 12-13 (QW, owner feedback): Reserve both lamp triangles before optional flecks. Shrink their common width in close-ups. 建议
+        const float ScreenLimit = .096f;
+        internal float LampScale(Vector3 start, Vector3 end, Vector3 edge)
+        {
+            float cost = ScreenArea(start, start, end + edge, end - edge) * 2;
+            float scale = Mathf.Clamp01(Mathf.Min(.024f, ScreenLimit - area) / Mathf.Max(cost, .00001f));
+            area += cost * scale;
+            return scale;
+        }
+
+        // 12-13 (QW, owner feedback): Fit oversized stamps in close-ups without splitting a continuous silk or trail. 建议
+        bool FitsSkill(ref Vector3 a, ref Vector3 b, ref Vector3 c, ref Vector3 d, Brush shape, bool air)
         {
             float cost = ScreenArea(a, b, c, d);
-            float room = .075f - area;
-            if (wake) room = Mathf.Min(room, .022f - wakeArea);
-            else
+            float room = ScreenLimit - area;
+            if (room <= 0) return false;
+            bool wake = (int)shape >= (int)Brush.Wake && (int)shape < (int)Brush.Seal;
+            if (wake) room = Mathf.Min(room, .018f - wakeArea);
+            else if (shape != Brush.GoldSilk)
             {
-                // 12-13 (QW, owner feedback): A full allowance can fit even a very near first strike. Only drop a mark if earlier ink is crowding it. 建议
-                float limit = air ? .028f : .044f;
+                // 12-13 (QW, owner feedback): Let the low, wide main shape lead. Leave space for chips and the open ground print. 建议
+                float limit = GaleFx.IsFilm(shape) ? .034f : air ? .014f : .027f;
                 float cap = Mathf.Min(room, limit);
                 if (cost > cap)
                 {
@@ -142,6 +157,12 @@ namespace Lingmu.World
         // 12-13 (QW, owner feedback): Sample inside the clear gutters of the packed 1024 by 512 sheet. Y counts down from the source top. 建议
         static Rect SkillUV(Brush shape)
         {
+            // 12-13 (QW, owner feedback): The close-cropped contact atlas has four exposure stages per element with clear mip gutters. 建议
+            if (GaleFx.IsFilm(shape))
+            {
+                int cell = (int)shape - (int)Brush.Film;
+                return new Rect(256 * (cell % 4) + 5, 84 * (cell / 4) + 4, 246, 76);
+            }
             int i = (int)shape - (int)Brush.Ember;
             if ((int)shape < (int)Brush.Wake)
                 return new Rect(96 * (i % 8) + 6, 96 * (i / 8) + 6, 84, 84);
@@ -155,15 +176,15 @@ namespace Lingmu.World
         internal void Strip(Brush shape, Vector3 a, Vector3 b, Vector3 c, Vector3 d, Color left, Color right, float u0 = 0, float u1 = 1, bool air = false)
         {
             if (count >= verts.Length) return;
-            // 12-13 (QW, owner feedback): Use the existing vertex stream and ground fade, without changing impact or garden UVs. 建议
+            // 12-13 (QW, owner feedback): Only arena FX opt into the meter. Guide, foliage and shared garden stamps stay untouched. 建议
+            if (budget != null && (Mathf.Max(left.a, right.a) < .01f ||
+                !budget.FitsSkill(ref a, ref b, ref c, ref d, shape, air))) return;
             if ((int)shape >= (int)Brush.Ember)
             {
-                bool wake = (int)shape >= (int)Brush.Wake && (int)shape < (int)Brush.Seal;
-                // 12-13 (QW, owner feedback): Do not charge a dried mark to the remaining budget. 建议
-                if (Mathf.Max(left.a, right.a) < .01f || !FitsSkill(ref a, ref b, ref c, ref d, wake, air)) return;
+                // 12-13 (QW, owner feedback): The contact batch uses the plain ink variant. Its own gutters replace the turf and cell masks. 建议
                 var rect = SkillUV(shape);
                 Write(a, b, c, d, left, right, (rect.x + u0 * rect.width) / 1024, (rect.x + u1 * rect.width) / 1024,
-                    1 - rect.yMax / 512, 1 - rect.y / 512, new Color32((byte)(air ? 255 : 0), 0, 0, 0));
+                    1 - rect.yMax / 512, 1 - rect.y / 512, new Color32((byte)(air && !GaleFx.IsFilm(shape) ? 255 : 0), 0, 0, 0));
                 return;
             }
             // 12-12 (QT, precision round): Address the nine padded gouache stamps in the same fixed vertex format. 建议

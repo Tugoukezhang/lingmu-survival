@@ -11,7 +11,8 @@ namespace Lingmu.World
         // 12-12 (QT, precision round): Share a hard transient cap across launches, banks, hits and trailing accents. 建议
         const int NormalLimit = 64, ComboLimit = 120;
         float comboUntil;
-        int Limit => Time.unscaledTime < comboUntil ? ComboLimit : NormalLimit;
+        // 12-13 (QW, owner feedback): Screenshot encoding must not close a relay's particle reserve.
+        int Limit => clock < comboUntil ? ComboLimit : NormalLimit;
         const float Tau = 2 * Mathf.PI;
         static readonly Vector3 Up = Vector3.up;
         static readonly Color Milk = new Color(1, .975f, .88f);
@@ -32,6 +33,8 @@ namespace Lingmu.World
         readonly GaleBrush impact;
         // 12-13 (QW, owner feedback): One arena-owned batch for all live skills. Read learned passives and the displayed outro only. 建议
         readonly GaleBrush skills;
+        // 12-13 (QW, owner feedback): A single foreground sheet keeps the coloured hit above every pet's white dust.
+        readonly GaleBrush bursts;
         readonly Lingmu.UI.GaleView battle;
         int Detail => reduced || DeviceTier.ReduceParticles ? 0 : DeviceTier.Current == DeviceTier.Level.Mid ? 1 : 2;
         // 12-12 (QT, precision round): GaleArena owns the painted strength band. The effects only need the current shooter.
@@ -88,7 +91,7 @@ namespace Lingmu.World
             strokeInk.SetTexture("_BaseMap", Resources.Load<Texture2D>("Gale/GaleImpact"));
             owned.Add(strokeInk);
             impact = new GaleBrush(root, "gale contacts", strokeInk, owned, ComboLimit + 128, 2);
-            // 12-13 (QW, owner feedback): Leave the ivory contact above the pigment. One lookup at construction, never during a hit. 建议
+            // 12-13 (QW, owner feedback): Resolve the replay and immutable sheets once, outside the hit path.
             var view = Object.FindAnyObjectByType<Lingmu.UI.GaleView>();
             if (view && view.State?.seed == seed) battle = view;
             var skillInk = new Material(ink) { name = "Gale skills" };
@@ -96,6 +99,11 @@ namespace Lingmu.World
             skillInk.SetTexture("_BaseMap", Resources.Load<Texture2D>("Gale/GaleSkills"));
             owned.Add(skillInk);
             skills = new GaleBrush(root, "gale skills", skillInk, owned, ComboLimit + 96, 1);
+            // 12-13 (QW, owner feedback): Use the ordinary unlit, depth-tested ink pass for all close-cropped contact frames. 建议
+            var burstInk = new Material(ink) { name = "Gale bursts" };
+            burstInk.SetTexture("_BaseMap", Resources.Load<Texture2D>("Gale/GaleBursts"));
+            owned.Add(burstInk);
+            bursts = new GaleBrush(root, "gale bursts", burstInk, owned, NormalLimit, 3);
             white = new Material(ink) { name = "Gale pet flash" };
             white.EnableKeyword("GALE_FLASH");
             // 12-13 (QV, review round 11): A white mix keeps highlights below clipping when the target is already sunlit.
@@ -174,15 +182,18 @@ namespace Lingmu.World
         static Vector3 Radial(float a) => new Vector3(Mathf.Cos(a), 0, Mathf.Sin(a));
         static Color Alpha(Color c, float a) { c.a *= Mathf.Clamp01(a); return c; }
         Vector3 Ground(Vector3 at) { at.y = centre.y + .095f; return at; }
-        static Color Tint(Pet p) => p.element switch
-        {
-            "火" => new Color(1, .68f, .43f), "水" => new Color(.59f, .86f, .97f),
-            "森" => new Color(.73f, .88f, .52f), "光" => Honey, "暗" => Mist, _ => Milk
-        };
+        // 12-13 (QW, owner feedback): Open the calm and damage cues after the third 30 Hz interval at either replay speed. 建议
+        internal const float FeedbackDelay = .11f;
 
-        // 12-12 (QT, precision round): All contact layers expire in wall time, even if the visual pose is held.
-        float Now(Brush brush) => (int)brush >= (int)Brush.Pearl ? Time.unscaledTime : clock;
-        float Age(in Fleck f) => Now(f.brush) - f.born;
+        // 12-13 (QW, owner feedback): Replay doubles travel only. Fixed-step captures must not age paint during readback.
+        // Link refreshes GoldSilk directly in GaleImpact with the unscaled timestamp.
+        float Now(Brush brush) => brush == Brush.GoldSilk ? Time.unscaledTime : clock;
+        float Age(in Fleck f)
+        {
+            // 12-13 (QW, owner feedback): Even a hitch cannot consume the four main exposures between displayed frames. 建议
+            float age = Now(f.brush) - f.born;
+            return IsFilm(f.brush) ? Mathf.Min(age, (Time.frameCount - f.frame) / 30f) : age;
+        }
 
         // 12-12 (QT, precision round): Compact once per Update in paint order. A second Draw in the same frame cannot age the core. 建议
         void Expire()
@@ -209,7 +220,8 @@ namespace Lingmu.World
             {
                 bool key = pool[i].brush is Brush.Pearl or Brush.Violet or Brush.DryRing or Brush.GoldSilk;
                 // 12-13 (QW, owner feedback): Shed loose trail flecks before a burst or a real heal.
-                key |= IsFilm(pool[i].brush) || pool[i].brush == Brush.Sweep || pool[i].from != null;
+                // 12-13 (QW, owner feedback): Preserve the matching imprint along with the impact during a relay.
+                key |= IsFilm(pool[i].brush) || IsSeal(pool[i].brush) || pool[i].brush == Brush.Sweep || pool[i].from != null;
                 if (drop > 0 && (!key || keep >= budget)) { drop--; continue; }
                 if (i != keep) pool[keep] = pool[i];
                 keep++;
@@ -376,6 +388,9 @@ namespace Lingmu.World
             windTravel += Mathf.Lerp(1.5f, 4.5f, strength) * Time.deltaTime;
             // 12-12 (QT, precision round): Return expired slots even if there is no active camera.
             Expire();
+            // 12-13 (QW, owner feedback): Clear even a hidden or swapped model. A same-frame redraw never spends another flash frame. 建议
+            foreach (var pet in pets)
+                if (pet.tail.flashUntil > 0 && Time.frameCount >= pet.tail.flashUntil) WarmHit(pet, 0);
             if (!cam) return;
             var eye = cam.transform;
             right = eye.right; up = eye.up; front = -eye.forward;
@@ -419,6 +434,12 @@ namespace Lingmu.World
         {
             float h = pet.DisplayHeight;
             var aim = pendant ? pendant.position : chest ? chest.position : pet.jelly.TransformPoint(Up * (.48f * h));
+            // 12-13 (QW, owner feedback): Land on the lamp-facing edge of the live front fog bank. Return to the pendant once it clears. 建议
+            if (fogVisible)
+            {
+                var bank = pet.jelly.position + Up * (.22f * h) + front * .95f;
+                aim = bank + Vector3.ProjectOnPlane(lamp - bank, front).normalized * (.27f * GaleArena.GuardianSpan);
+            }
             var axis = aim - lamp;
             var start = cam.WorldToScreenPoint(lamp);
             var end = cam.WorldToScreenPoint(aim);
@@ -440,9 +461,29 @@ namespace Lingmu.World
             var edge = cam.WorldToScreenPoint(mid - along * reach);
             float screenT = Mathf.Clamp01(Vector2.Dot(edge - start, ray) / ray.sqrMagnitude);
             float coatT = screenT * start.z / Mathf.Lerp(end.z, start.z, screenT);
-            float width = .16f * h;
+            // 12-13 (QW, owner feedback): Reserve both soft cones against the same viewport allowance, including the intro close-up. 建议
+            if (fogVisible) coatT = 1;
+            float width = .24f * h;
+            width *= skills.LampScale(lamp, aim, side * width);
+            if (width <= 0) { beam.enabled = false; return; }
             beamInk.SetVector("_Lamp", new Vector4(lamp.x, lamp.y, lamp.z, width));
             beamInk.SetVector("_Beam", new Vector4(axis.x, axis.y, axis.z, coatT * axis.magnitude));
+            // 12-13 (QW, owner feedback): One cream centre inside the existing additive feather. The two ellipses use the painted fog and gold seals. 建议
+            var edgeWorld = side * width;
+            var tip = lamp + axis * coatT;
+            var rootEdge = edgeWorld * .055f;
+            var tipEdge = edgeWorld * (.66f * coatT);
+            paint.Strip(Brush.Haze, lamp - rootEdge, lamp + rootEdge, tip + tipEdge, tip - tipEdge,
+                Alpha(Milk, .83f), Alpha(Honey, fogVisible ? .63f : .07f), .32f, .73f, true);
+            if (fogVisible)
+            {
+                float phase = reduced ? .35f : Mathf.Repeat(clock * 1.36f, 1);
+                float span = width * (1.15f + .65f * phase);
+                float fade = 1 - Mathf.SmoothStep(0, 1, (phase - .55f) / .45f);
+                skills.Stamp(Brush.FogSeal, tip, side * span, along * (.70f * span), Alpha(Color.white, .92f * fade), true);
+                skills.Stamp((Brush)((int)Brush.Seal + 2), tip, side * (.78f * span), along * (.54f * span),
+                    Alpha(Color.white, .94f - .34f * phase), true);
+            }
             // 12-13 (QV, review round 11): Keep motes on the clear part of the same cone and out of the protected coat. 建议
             int motes = DeviceTier.ReduceParticles ? 3 : 6;
             for (int i = 0; i < motes; i++)
@@ -496,10 +537,17 @@ namespace Lingmu.World
             var shooter = shooterRing && shooterRing.gameObject.activeSelf ? shooterRing.parent : null;
             // 12-12 (QT, precision round): Include the independent ambient marks in the budget on each redraw.
             accents = 0;
-            // 12-13 (QW, owner feedback): A coroutine repaint submits a fresh mesh but never repeats a result.
-            skills.BeginSkills(cam);
+            // 12-13 (QW, owner feedback): Resolve each contact once and reserve the visible main shape before any trail, decal or loose chip.
+            skills.BeginSkills(cam, impact, bursts);
             // 12-13 (QW, owner feedback): Bind after all pets have spawned, while the wild list is still in replay order.
             if (!movesBound) BindWildMoves(pets);
+            for (int i = 0; i < pending; i++) Burst(cam, bonks[i]);
+            pending = 0;
+            for (int i = live - 1; i >= 0; i--)
+            {
+                ref var mark = ref pool[i];
+                if (IsFilm(mark.brush)) DrawFilm(cam, mark, Age(mark));
+            }
             Outro();
             // 12-13 (QV, review round 11): Keep the beam and its source together when the last guardian holder disappears.
             if (beam && (!guardian.holder || !guardian.holder.gameObject.activeInHierarchy)) beam.enabled = false;
@@ -526,35 +574,27 @@ namespace Lingmu.World
                     Shield(p, fogCount);
                     Lamplight(p, cam);
                 }
-                if (p.foe) Affection(p);
-                // 12-13 (QV, review round 11): Use the same face gaps for the travel trail, leaving the aim guide alone.
+                // 12-13 (QW, owner feedback): Give the runner priority over the idle affection wash.
                 Ribbon(p, cam);
                 if (p.snackUntil > 0) SnackArc(p);
             }
-            // 12-12 (QR, review round 9): A fast sample can carry more than one contact, but each burst is submitted only once. 建议
-            for (int i = 0; i < pending; i++)
-            {
-                var b = bonks[i];
-                // 12-12 (QT, precision round): The visible contact, including a relay, is resolved after both models move.
-                Burst(cam, b);
-            }
-            pending = 0;
             if (vineEnd > clock) Vines();
-            // 12-12 (QT, precision round): Budget reserved delays as live, leaving room for the accents already submitted.
+            // 12-13 (QW, owner feedback): Count loose cards and the calm wash with contacts, after the permanent shadows and environment.
+            paint.budget = skills;
             Trim(Mathf.Max(0, Limit - accents));
-            // 12-13 (QW, owner feedback): Give the newest contact first claim on remaining area before older dust and footprint fades. 建议
+            // 12-13 (QW, owner feedback): Protect the latest paw print before the optional airborne flecks.
             for (int i = live - 1; i >= 0; i--)
             {
                 ref var mark = ref pool[i];
-                if (!IsFilm(mark.brush)) continue;
+                if (!IsSeal(mark.brush)) continue;
                 float age = Age(mark);
                 if (age >= 0) DrawSkill(mark, age, age / mark.life);
             }
             for (int i = 0; i < live; i++)
             {
                 ref var f = ref pool[i];
-                // 12-13 (QW, owner feedback): Never submit the same flipbook twice.
-                if (IsFilm(f.brush)) continue;
+                // 12-13 (QW, owner feedback): The two priority passes already submitted these.
+                if (IsFilm(f.brush) || IsSeal(f.brush)) continue;
                 float t = Age(f);
                 if (t < 0) continue;
                 float k = t / f.life;
@@ -572,11 +612,16 @@ namespace Lingmu.World
                     Card(f.brush, at, size, tint, f.angle + t * f.spin);
                 }
             }
-            // 12-12 (QT, precision round): All new stamps use one upload and one shared material. 建议
+            // 12-13 (QW, owner feedback): Give idle hearts the remaining area only. Release the shared sheet before the next camera redraw.
+            foreach (var p in pets)
+                if (p.foe && p.jelly && p.holder.gameObject.activeInHierarchy) Affection(p);
+            paint.budget = null;
             paint.Flush();
             // 12-13 (QW, owner feedback): Flush even an empty frame so no retired glyph or link stays visible.
             skills.Flush();
             impact.Flush();
+            // 12-13 (QW, owner feedback): Retire the foreground renderer on the first empty frame.
+            bursts.Flush();
         }
 
         // 12-12 (QR, review round 9): Reuse the visible guide samples plus the few live pet positions. Never sample the simulated end state. 建议
@@ -585,18 +630,22 @@ namespace Lingmu.World
         // 12-13 (QV, review round 11): Mask the whole projected segment, including its width, so a raised head or a winged boss is safe between samples. 建议
         readonly List<Vector3> faces = new List<Vector3>(6);
         float maxProjection, skillUntil, windAlpha;
-        bool CrossesFace(Vector3 a, Vector3 b, float halfWidth)
+        // 12-13 (QW, owner feedback): The runner's solid mesh naturally occludes its low wake. Keep protecting the other eyes.
+        bool CrossesFace(Vector3 a, Vector3 b, float halfWidth, Tail runner = null)
         {
             float z = Mathf.Min(a.z, b.z) - halfWidth;
             if (z <= 0) return true;
             float pad = halfWidth * maxProjection / z;
             Vector2 segment = b - a;
             float length2 = Mathf.Max(.0001f, segment.sqrMagnitude);
-            foreach (var face in faces)
+            // 12-13 (QW, owner feedback): Retain the generous gap for free wind but trim only the actual face area for a paw trail. 建议
+            for (int i = 0; i < faces.Count; i++)
             {
+                if (runner != null && i == runner.faceIndex) continue;
+                var face = faces[i];
                 Vector2 offset = face - a;
                 float t = Mathf.Clamp01(Vector2.Dot(offset, segment) / length2);
-                float radius = face.z + pad;
+                float radius = face.z * (runner == null ? 1 : .58f) + pad;
                 if ((offset - segment * t).sqrMagnitude <= radius * radius) return true;
             }
             return false;
@@ -613,13 +662,16 @@ namespace Lingmu.World
             {
                 if (!p.jelly || !p.holder.gameObject.activeInHierarchy) continue;
                 var head = cam.WorldToScreenPoint(HeadPoint(p));
+                // 12-13 (QW, owner feedback): Refresh the runner's exclusion even on a same-frame camera repaint. 建议
+                p.tail.faceIndex = head.z > 0 ? faces.Count : -1;
                 if (head.z <= 0) continue;
                 head.z = .42f * p.DisplayHeight * focal / head.z;
                 faces.Add(head);
             }
             // 12-13 (QV, review round 11): A few long, quiet strokes leave space for the hit. Only a recorded skill raises their ceiling. 建议
             float alpha = Mathf.Lerp(.10f, .16f, strength);
-            windAlpha = Mathf.Lerp(alpha, .35f, Mathf.SmoothStep(0, 1, (skillUntil - Time.unscaledTime) / SweepTime));
+            // 12-13 (QW, owner feedback): Use the same fixed-step exposure clock for wind accents. 建议
+            windAlpha = Mathf.Lerp(alpha, .35f, Mathf.SmoothStep(0, 1, (skillUntil - clock) / SweepTime));
             float speed = wind.magnitude;
             if (speed < .001f) return;
             var dir = wind / speed;
@@ -679,9 +731,14 @@ namespace Lingmu.World
             internal readonly Vector3[] points = new Vector3[24];
             internal readonly float[] times = new float[24];
             internal int first, count, emitted;
+            // 12-13 (QW, owner feedback): The face list contains only pets visible in this draw.
+            internal int faceIndex;
             internal float next;
             // 12-13 (QW, owner feedback): Timestamp each pet independently of the shared launch pose. 建议
             internal float chargeAt = -1;
+            // 12-13 (QW, owner feedback): Per-pet exposure and affection deadlines survive a restarted trail.
+            internal int flashUntil;
+            internal float calmAt;
             // 12-13 (QW, owner feedback): Wild tackles carry a neutral stroke and still shed the charging animal's own element.
             internal string moveElement;
             internal bool live;
@@ -697,8 +754,8 @@ namespace Lingmu.World
         void Ribbon(Pet p, Camera cam)
         {
             var tail = p.tail;
-            // 12-12 (QT, precision round): Let the wake clear the contact before the runner comes to rest. 建议
-            const float life = .30f;
+            // 12-13 (QW, owner feedback): Retain the previous four displayed positions at 30 fps, regardless of replay speed. 建议
+            const float life = .14f;
             int n = tail.points.Length;
             while (tail.count > 0 && clock - tail.times[tail.first] >= life)
             {
@@ -726,52 +783,54 @@ namespace Lingmu.World
                 }
             }
             if (tail.count < 2) return;
-            // 12-13 (QU, review round 10): Space UVs by travelled distance through bounces, regardless of sampling rate or hit-stop. 建议
-            float length = 0;
-            for (int i = 1; i < tail.count; i++)
-                length += Vector3.Distance(tail.points[(tail.first + i - 1) % n], tail.points[(tail.first + i) % n]);
-            if (length < .001f) return;
-            var color = Color.Lerp(Honey, Tint(p), .22f);
-            var last = tail.points[tail.first];
-            // 12-13 (QV, review round 11): Reuse the preceding projection across joins.
+            // 12-13 (QW, owner feedback): Walk backwards over resolved positions. Cap projected length, including the last partial segment at double speed. 建议
+            int newest = (tail.first + tail.count - 1) % n;
+            float h = p.DisplayHeight, reach = .83f * h;
+            float focal = cam.pixelHeight * .5f * cam.projectionMatrix.m11;
+            float fade = 1 - Mathf.SmoothStep(0, 1, (clock - tail.times[newest] - .05f) / .09f);
+            var low = Up * (p.height * .21f);
+            var last = tail.points[newest] - low;
             var lastScreen = cam.WorldToScreenPoint(last);
             var edge = Vector3.zero;
-            Color prev = Alpha(color, 0);
-            // 12-13 (QW, owner feedback): Lay the painted filament inside the existing gust, with identical joins and face gaps. 建议
             var wake = (Brush)((int)Brush.Wake + ElementIndex(p));
-            Color lastInk = Alpha(Color.white, 0);
-            float width = p.element == "火" ? .88f : p.element == "水" ? .76f : .67f;
-            float u = 0;
-            for (int i = 1; i < tail.count; i++)
+            Color lastInk = Alpha(Color.white, fade);
+            float u = 1;
+            for (int i = 1; i < tail.count && u > 0; i++)
             {
-                int j = (tail.first + i) % n;
-                var point = tail.points[j];
-                float f = 1 - (clock - tail.times[j]) / life;
-                // 12-13 (QU, review round 10): Round the join in the view plane and leave the last few bristles transparent. 建议
-                float v = Mathf.Min(1, u + Vector3.Distance(point, last) / length);
-                var tangent = point - last;
-                if (i + 1 < tail.count)
-                {
-                    var ahead = tail.points[(j + 1) % n] - point;
-                    if (Vector3.Dot(tangent, ahead) > 0) tangent += ahead;
-                }
-                var normal = Vector3.Cross(front, tangent).normalized;
+                var point = tail.points[(newest - i + n) % n] - low;
+                var delta = last - point;
+                var normal = Vector3.Cross(front, delta);
+                float step = normal.magnitude / reach;
+                if (step < .001f) continue;
+                if (step > u) point = last - delta * (u / step);
+                float v = Mathf.Max(0, u - step);
+                normal.Normalize();
                 if (Vector3.Dot(normal, edge) < 0) normal = -normal;
-                var next = normal * (p.height * .24f * Mathf.Sqrt(v * f));
-                // 12-13 (QV, review round 11): Keep the travelling gust under the same wind ceiling and out of the eye line. 建议
-                Color ink = Alpha(color, windAlpha * f * Mathf.SmoothStep(0, 1, v * 3));
+                // 12-13 (QW, owner feedback): The painted tail covers at least nine of 32 texels. Keep its quad at least 30 px high at 900p. 建议
                 var screen = cam.WorldToScreenPoint(point);
-                // 12-13 (QW, owner feedback): Pigment follows the visible run even in still air, independent of the field-wind brightness. 建议
-                var pigment = Alpha(Color.white, .88f * Mathf.Sqrt(f) * Mathf.SmoothStep(0, 1, v * 4));
-                if (!CrossesFace(lastScreen, screen, Mathf.Max(edge.magnitude, next.magnitude)))
+                float floor = cam.pixelHeight * (15f / 900) / focal;
+                if (edge == Vector3.zero) edge = normal * Mathf.Max(.18f * h, floor * lastScreen.z);
+                var next = normal * Mathf.Max(h * (.095f + .085f * v), floor * screen.z);
+                var pigment = Alpha(Color.white, fade * (.88f + .12f * v));
+                // 12-13 (QW, owner feedback): Close the cropped stroke with its own soft brush tips over the last few pixels. 建议
+                if (!CrossesFace(screen, lastScreen, Mathf.Max(edge.magnitude, next.magnitude), tail))
                 {
-                    impact.Strip(Brush.Gust, last - edge, last + edge, point + next, point - next, prev, ink, u, v, true);
-                    skills.Strip(wake, last - edge * width, last + edge * width, point + next * width, point - next * width,
-                        lastInk, pigment, u, v, true);
+                    if (v <= 0 || i == tail.count - 1)
+                    {
+                        float trim = Mathf.Min(.35f, .04f / (u - v));
+                        var join = Vector3.Lerp(point, last, trim);
+                        var across = Vector3.Lerp(next, edge, trim);
+                        skills.Strip(wake, point - next, point + next, join + across, join - across,
+                            Alpha(pigment, 0), pigment, .07f, .24f + .71f * v);
+                        point = join;
+                        next = across;
+                    }
+                    skills.Strip(wake, point - next, point + next, last + edge, last - edge,
+                        pigment, lastInk, .24f + .71f * v, .24f + .71f * u);
                 }
                 lastInk = pigment;
                 lastScreen = screen;
-                last = point; edge = next; prev = ink; u = v;
+                last = point; edge = next; u = v;
             }
         }
 

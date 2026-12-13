@@ -116,6 +116,8 @@ namespace Lingmu.World
 
         public bool Blocks(Vector3 eye, Vector3 anchor)
         {
+            // 12-13 (QW, owner feedback): A hidden lab no longer blocks rays, but its own telescope must not float in empty space.
+            if (props.HidesTelescope(anchor)) return true;
             var delta = anchor - eye; float length = delta.magnitude - .18f;
             if (length <= 0) return false;
             var ray = new Ray(eye, delta);

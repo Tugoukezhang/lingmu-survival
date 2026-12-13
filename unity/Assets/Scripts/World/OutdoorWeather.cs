@@ -66,11 +66,23 @@ namespace Lingmu.World
                 if (dock) pier = dock.GetComponentInChildren<OutdoorFixture>();
             }
             if (shape != null) paths.AddRange(shape.PathSegments());
+            // 12-13 (QW, owner feedback): Collect waterline contacts in the existing scene visit, with no extra per-frame searches.
+            var waterEdges = pond ? new List<(Vector2 centre, float radiusSq)>() : null;
             foreach (var r in FindObjectsByType<MeshRenderer>(FindObjectsInactive.Include, FindObjectsSortMode.None))
             {
                 if (r.gameObject.scene != gameObject.scene) continue;
                 // 12-12 (QS, review round 10): Only submerged crystals have a foam skirt.
                 if (pond && (r.name == "lily pad" || r.name == "crystal contact foam")) pads.Add(r.transform);
+                // 12-13 (QW, owner feedback): Use the individual washed stones, excluding dry siblings and inland rocks. 建议
+                if (pond && r.name == "pebble" && r.transform.parent && r.transform.parent.name == "shore stones" && r.gameObject.activeInHierarchy)
+                {
+                    var b = r.bounds;
+                    if (b.min.y <= IslandTerrain.PondY && b.max.y >= IslandTerrain.PondY)
+                    {
+                        float radius = .86f * Mathf.Min(b.extents.x, b.extents.z);
+                        waterEdges.Add((new Vector2(b.center.x, b.center.z), radius * radius));
+                    }
+                }
                 if (r.name == "crown") crowns.Add(r);
                 if (shape != null && (r.name == "Stepping stones" || r.name.EndsWith("stepping stone") ||
                     r.name.StartsWith("cedar plank") || r.name == "plank" || (r.sharedMaterial && r.sharedMaterial.name is "Stone" or
@@ -86,7 +98,8 @@ namespace Lingmu.World
                 PaintedTimber.ApplyTo(r);   // 12-08 (QO): flat timber colours get a painted grain
             }
             // 12-12 (QS, review round 10): The expedition owns this runtime mesh. Leave the town disc untouched.
-            if (pond) BakePond(terrain.transform.Find("Water").GetComponent<MeshFilter>().sharedMesh);
+            // 12-13 (QW, owner feedback): Share the existing lily distance channel with the wet cobbles.
+            if (pond) BakePond(terrain.transform.Find("Water").GetComponent<MeshFilter>().sharedMesh, waterEdges);
             var props = GameObject.Find("Props");
             if (props) foreach (Transform prop in props.transform)
                 if (prop.name is "C01_bld_cottage" or "C02_bld_shop_granny" or "C03_bld_workshop" or "C04_bld_lab")
@@ -229,14 +242,15 @@ namespace Lingmu.World
 
         // 12-12 (QS, review round 10): Green stores the inward fraction (zero reserved for the fountain).
         // Blue stores squared distance minus squared rim radius, biased to fit both sides in a byte. 建议
-        void BakePond(Mesh mesh)
+        // 12-13 (QW, owner feedback): Measure in the surface plane so stone height cannot shift the contact ring.
+        void BakePond(Mesh mesh, List<(Vector2 centre, float radiusSq)> waterEdges)
         {
-            var lilies = new List<(Vector3 centre, float radiusSq)>();
             foreach (var pad in pads)
                 if (pad.name == "lily pad" && pad.gameObject.activeInHierarchy)
                 {
                     float radius = .56f * pad.lossyScale.x;
-                    lilies.Add((pad.position, radius * radius));
+                    // 12-13 (QW, owner feedback): Match the stones' world XZ convention.
+                    waterEdges.Add((new Vector2(pad.position.x, pad.position.z), radius * radius));
                 }
             var vertices = mesh.vertices;
             var ink = mesh.colors32;
@@ -250,8 +264,10 @@ namespace Lingmu.World
                 var world = terrain.transform.TransformPoint(v);
                 // 12-12 (QS, review round 10): Share one contact edge where groups of leaves touch. 建议
                 float nearest = .6f;
-                foreach (var (centre, radiusSq) in lilies)
-                    nearest = Mathf.Min(nearest, (world - centre).sqrMagnitude - radiusSq);
+                // 12-13 (QW, owner feedback): One union avoids bright double rings between adjacent stones and leaves.
+                var at = new Vector2(world.x, world.z);
+                foreach (var (centre, radiusSq) in waterEdges)
+                    nearest = Mathf.Min(nearest, (at - centre).sqrMagnitude - radiusSq);
                 ink[i].b = (byte)Mathf.RoundToInt(255 * Mathf.Clamp01(.4f + nearest));
             }
             mesh.colors32 = ink;

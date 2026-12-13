@@ -12,6 +12,8 @@ Shader "Lingmu/Sky"
         _SunGlow ("Sun glow", Range(0, 2)) = 0.65
         _Tint ("Tint (0.5 = none)", Color) = (0.5, 0.5, 0.5, 0.5)
         _Exposure ("Exposure", Range(0, 8)) = 1
+        // 12-13 (QW, owner feedback): Other scenes keep their authored lower sky. 建议
+        [HideInInspector] _FogHorizon ("Match cloud sea", Float) = 0
         [HideInInspector] _Rotation ("Rotation", Float) = 0
         [HideInInspector] _MainTex ("unused", 2D) = "white" {}
     }
@@ -28,7 +30,8 @@ Shader "Lingmu/Sky"
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/RealtimeLights.hlsl"
             CBUFFER_START(UnityPerMaterial)
                 half4 _Zenith, _MidSky, _Horizon, _Below, _Warm, _Tint;
-                half _SunGlow, _Exposure;
+                // 12-13 (QW, owner feedback): Select the fog colour per sky material.
+                half _SunGlow, _Exposure, _FogHorizon;
                 float _Rotation;
             CBUFFER_END
             struct Attributes { float4 positionOS : POSITION; };
@@ -49,7 +52,6 @@ Shader "Lingmu/Sky"
                 Light sun = GetMainLight();
                 float s = saturate(dot(d, sun.direction));
                 sky += sun.color * (pow(s, 520) * 2.2 + pow(s, 36) * 0.38 + pow(s, 5) * 0.14) * _SunGlow;
-                sky = lerp(_Below.rgb, sky, smoothstep(0.0, 0.035, u));
                 // 12-05 (R4): a 0.5 grey colour property reaches the shader in linear space as 0.214, so the old "* 2"
                 // drew the whole sky at 43%: grey instead of blue, and darker than the fogged cloud sea right under it
                 // (the straight seam both reviews saw). Unity's own skyboxes double it with unity_ColorSpaceDouble.
@@ -58,7 +60,10 @@ Shader "Lingmu/Sky"
                 #else
                     half3 tint = _Tint.rgb * 4.5947938;
                 #endif
-                sky *= tint * _Exposure;
+                // 12-13 (QW, owner feedback): Meet the fogged plane after exposure, using the same horizon ramp in every colour space. 建议
+                tint *= _Exposure;
+                half3 below = lerp(_Below.rgb * tint, unity_FogColor.rgb, _FogHorizon);
+                sky = lerp(below, sky * tint, smoothstep(0.0, 0.035, u));
                 return half4(sky, 1);
             }
             ENDHLSL

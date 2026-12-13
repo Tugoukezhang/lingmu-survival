@@ -1256,12 +1256,14 @@ namespace Lingmu.UI
                     other.revealedCalm += gained;
                     arena.Soothe(other, Speed);
                     // 12-12 (QR, review round 9): Fire only on contact, including relay hits. Full calm reuses the number's space for the friend message. 建议
-                    SendHeart(top, other.revealedCalm);
+                    // 12-13 (QW, owner feedback): Reserve the flight immediately but let the elemental contact read first.
+                    SendHeart(top, other.revealedCalm, true);
                     // 12-12 (QT, precision round): The skin and the four layers already started with this contact. 建议
                     // 12-12 (QR, review round 9): Celebrate intermediate friends at contact. Only the last revealed one waits for the circle, keeping its immediate gain. 建议
                     bool celebrateHere = h.calmed && others.Exists(p => p.holder.gameObject.activeSelf && p.revealedCalm < Gale.CalmMax);
                     if (celebrateHere) arena.fx.Celebrate(other, hitter);
-                    ShowPetText(other, .1f, $"安心 +{gained}", new Color(1, .74f, .79f), 3.65f, celebrateHere);
+                    // 12-13 (QW, owner feedback): Separate the calm number from the first impact frames. 建议
+                    ShowPetText(other, .1f, $"安心 +{gained}", new Color(1, .74f, .79f), 3.65f, celebrateHere, GaleFx.FeedbackDelay);
                     // Keep the animal's face clear; optional arithmetic fits on the existing hint strip.
                     // 12-12 (QR, review round 9): Reuse the multiplier list across all contacts. 建议
                     notes.Clear();
@@ -1290,8 +1292,9 @@ namespace Lingmu.UI
             GaleArena.Dizzy(other, h.bondSaved ? 1.6f : .6f + .7f * hard);   // 建议: seconds of woozy sway
             // 12-12 (QT, precision round): The same contact dispatch above selects star flecks for a wild charge.
             // 12-12 (QQ, Antigravity round 8 #8): 挡下冲撞和损失活力的提示都避开脸。
-            if (h.bondSaved) ShowPetText(other, .25f, "羁绊撑住了！", Yellow, 3.6f);
-            else if (h.vigor > 0) ShowPetText(other, .2f, $"活力 -{h.vigor}", new Color(1, .62f, .5f), 3.2f);
+            // 12-13 (QW, owner feedback): Use the same beat for a charge's damage or bond save. 建议
+            if (h.bondSaved) ShowPetText(other, .25f, "羁绊撑住了！", Yellow, 3.6f, delay: GaleFx.FeedbackDelay);
+            else if (h.vigor > 0) ShowPetText(other, .2f, $"活力 -{h.vigor}", new Color(1, .62f, .5f), 3.2f, delay: GaleFx.FeedbackDelay);
             Refresh();
             // 12-13 (QV, review round 11): Use the same real-time hold for incoming charges. 建议
             return 0;
@@ -1304,6 +1307,8 @@ namespace Lingmu.UI
             public GaleArena.PetView pet;
             public Vector2 start;
             public float born, side, top;
+            // 12-13 (QW, owner feedback): Keep a displayed-frame floor for low frame rates.
+            public int reveal;
             // 12-12 (QR, review round 9): Distinguish a gain awaiting its title from the title that is already bouncing. 建议
             public bool friend, cheering;
         }
@@ -1314,6 +1319,9 @@ namespace Lingmu.UI
             public Vector2 from, to;
             public int target;
             public float progress;
+            // 12-13 (QW, owner feedback): Keep the original arrival deadline even if speed changes during the delay.
+            public float ready, hidden;
+            public int reveal;
         }
 
         // 12-12 (QR, review round 9): Convert through the actual canvas, including the camera-backed test canvas. 建议
@@ -1351,7 +1359,9 @@ namespace Lingmu.UI
             foreach (var other in pops)
                 if (other != p && other.label.gameObject.activeSelf && (other.start - p.start).sqrMagnitude < 145 * 145)
                     p.start.x += p.side * 135;
-            p.top = p.start.y; p.born = arena.fx.Clock + delay; p.friend = friend;
+            // 12-13 (QW, owner feedback): The label and heart must agree regardless of the two Update methods' order. 建议
+            p.top = p.start.y; p.born = Time.time + delay; p.friend = friend;
+            p.reveal = delay == GaleFx.FeedbackDelay ? Time.frameCount + 4 : 0;
             // 12-13 (QW, owner feedback): 战斗标签和飘字套用字阶，保留原效果调用和时机。 建议
             p.label.text = words; p.label.color = color;
             p.label.fontSizeMax = (size >= 4 ? FsTitle : FsHeading) * TextScale;
@@ -1362,14 +1372,16 @@ namespace Lingmu.UI
         // 12-12 (QR, review round 9): Ease up to 135%, settle, drift and fade. Clamp below the top controls and slide clear of faces at the cap. 建议
         void FloatPop(Pop p)
         {
-            float age = arena.fx.Clock - p.born;
-            if (age < 0) { p.label.alpha = 0; return; }
+            // 12-13 (QW, owner feedback): No number during the first four displayed contact frames. 建议
+            float age = Time.time - p.born;
+            if (age < 0 || Time.frameCount < p.reveal) { p.label.alpha = 0; return; }
             if (p.friend && age >= .61f)
             {
                 // 12-12 (QR, review round 9): Give the title its own bounce after the number, also on quick calm and feeding. 建议
                 // 12-13 (QW, owner feedback): 战斗标签和飘字套用字阶，保留原效果调用和时机。 建议
                 p.label.text = FriendTitle; p.label.color = Yellow; p.label.fontSizeMax = FsTitle * TextScale;
-                p.born = arena.fx.Clock; p.friend = false; p.cheering = true; age = 0;
+                // 12-13 (QW, owner feedback): Restart the title in the label's time domain. 建议
+                p.born = Time.time; p.friend = false; p.cheering = true; age = 0;
             }
             if (age >= 1.25f) { p.label.gameObject.SetActive(false); p.pet = null; return; }
             float rise = 1 - Mathf.Pow(1 - age / 1.25f, 2);
@@ -1396,8 +1408,8 @@ namespace Lingmu.UI
             p.label.alpha = Mathf.Clamp01((1.25f - age) / .36f);
         }
 
-        // 12-12 (QR, review round 9): Flight remains 0.68 replay seconds. Start the first pooled heart at full size for the capture test. 建议
-        void SendHeart(Vector3 at, int calm)
+        // 12-13 (QW, owner feedback): Snacks still fly immediately. A delayed heart keeps its existing pooled slot.
+        void SendHeart(Vector3 at, int calm, bool contact = false)
         {
             var selected = flights[0];
             foreach (var f in flights)
@@ -1410,6 +1422,11 @@ namespace Lingmu.UI
             selected.to = feedbackLayer.InverseTransformPoint(bar.TransformPoint(new Vector3(
                 Mathf.Lerp(bar.rect.xMin, bar.rect.xMax, calm / (float)Gale.CalmMax), bar.rect.center.y)));
             selected.progress = 0; selected.target = targetIdx;
+            // 12-13 (QW, owner feedback): Hide only the image so HeartsFlying retains its exact turn timing. 建议
+            selected.ready = Time.time + (contact ? GaleFx.FeedbackDelay : 0);
+            selected.reveal = contact ? Time.frameCount + 4 : 0;
+            selected.hidden = 0;
+            selected.icon.enabled = !contact;
             selected.icon.rectTransform.anchoredPosition = selected.from;
             selected.icon.rectTransform.localScale = Vector3.one;
             selected.icon.gameObject.SetActive(true);
@@ -1436,7 +1453,10 @@ namespace Lingmu.UI
                     if (phase == "aim" && targetIdx == f.target && g.foes[f.target].Calm) { FocusFirstActive(); Refresh(); }
                     continue;
                 }
-                float k = Mathf.SmoothStep(0, 1, f.progress);
+                // 12-13 (QW, owner feedback): Redistribute travel over the remaining replay interval, without extending the wait. 建议
+                if (Time.time < f.ready || Time.frameCount < f.reveal) { f.hidden = f.progress; continue; }
+                f.icon.enabled = true;
+                float k = Mathf.SmoothStep(0, 1, Mathf.InverseLerp(f.hidden, 1, f.progress));
                 f.icon.rectTransform.anchoredPosition = Vector2.Lerp(f.from, f.to, k) + Vector2.up * (Mathf.Sin(Mathf.PI * k) * 65);
                 f.icon.rectTransform.localScale = Vector3.one * Mathf.Lerp(1, .58f, k);
             }

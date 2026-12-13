@@ -17,7 +17,14 @@ namespace Lingmu.World
         float t0;
 
         // the sky drifts (Backdrop turns it): turn a copy, never the saved material (GameSession does the same in the game)
-        void Awake() { if (RenderSettings.skybox) RenderSettings.skybox = new Material(RenderSettings.skybox); }
+        // 12-13 (QW, owner feedback): Only the title's private sky needs to meet the fogged edge of the cloud sea. 建议
+        void Awake()
+        {
+            if (!RenderSettings.skybox) return;
+            var sky = new Material(RenderSettings.skybox);
+            if (RenderSettings.fog && sky.HasProperty("_FogHorizon")) sky.SetFloat("_FogHorizon", 1);
+            RenderSettings.skybox = sky;
+        }
 
         void Start()
         {

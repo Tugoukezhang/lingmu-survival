@@ -39,6 +39,8 @@ Shader "Lingmu/Toon"
         _Plush ("Pet paint", Range(0, 1)) = 0
         // 12-13 (QW, owner feedback): Keep the guardian and people on their original lighting even when they use masks. 建议
         [HideInInspector] _PetCoat ("Pet light", Float) = 0
+        // 12-13 (QW, owner feedback): Only the struck renderer opts into this short warm pulse. 建议
+        [HideInInspector] _GaleHit ("Gale contact light", Range(0, 1)) = 0
         // 12-12 (QS, review round 10): Pack hardware opposite the ear and lid signal to keep the same texture budget.
         _FurMask ("Pet mask (pile, iris, metal / ear or lid, value)", 2D) = "black" {}
         _PetClosed ("Closed eye reference", 2D) = "black" {}
@@ -76,6 +78,8 @@ Shader "Lingmu/Toon"
                 float4 _HeadSphere, _EyeLine;
                 // 12-12 (QT, precision round): Keep finish controls on the shared material.
                 half4 _Finish, _Fitting;
+                // 12-13 (QW, owner feedback): Keep the material layout consistent for every pass.
+                half _GaleHit;
             CBUFFER_END
         ENDHLSL
 
@@ -426,6 +430,12 @@ Shader "Lingmu/Toon"
                 half contour = 1.0h - smoothstep(0.0h, clamp(2.0h * fwidth(grazing), 0.08h, 0.45h), grazing);
                 // 12-13 (QW, owner feedback): Retain the arena's inward separation without a dark stripe under the fluff. 建议
                 col *= 1.0h - (0.20h - 0.10h * _PetCoat) * contour * _OutlineFogKeep;
+                // 12-13 (QW, owner feedback): Preserve dark features and coverage. The grazing fibres take most of the apricot light. 建议
+                UNITY_BRANCH if (_GaleHit > 0.0h)
+                {
+                    half warm = saturate(_GaleHit) * (0.11h + 0.64h * fres * fres) * (1.0h - iris);
+                    col += saturate(1.0h - col) * half3(1.0h, 0.51h, 0.18h) * warm;
+                }
                 return half4(col, 1);
             }
             ENDHLSL

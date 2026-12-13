@@ -66,6 +66,9 @@ namespace Lingmu.World
         {
             public Bounds bounds;
             public bool frame;
+            // 12-13 (QW, owner feedback): The lab has scattered ornaments below the sill and no continuous foundation.
+            public bool whole;
+            public List<MeshRenderer> hangers;
             public float CutY => bounds.min.y + Radius;
         }
 
@@ -73,6 +76,8 @@ namespace Lingmu.World
         sealed class Part
         {
             public MeshRenderer renderer, trunk;
+            // 12-13 (QW, owner feedback): A separate ground quad must follow the same held state, including map restores.
+            public ContactShadow contact;
             public Section section;
             public List<Material> solid;
             public Material[] cut;
@@ -98,8 +103,13 @@ namespace Lingmu.World
                 }
                 // 12-13 (QV, review round 11): A crown that stepped aside left its full ground shadow, a dark blob with nothing
                 // above it (worst at night). Vegetation now leaves with its shadow; roofs keep theirs over the cut house.
-                else if (shadows == ShadowCastingMode.Off || crown) renderer.forceRenderingOff = on;
+                // 12-13 (QW, owner feedback): Take the entire lab out of the orbit view, including its low trim and cast shadow.
+                else if (shadows == ShadowCastingMode.Off || crown || section?.whole == true) renderer.forceRenderingOff = on;
                 else renderer.shadowCastingMode = on ? ShadowCastingMode.ShadowsOnly : shadows;
+                // 12-13 (QW, owner feedback): The bells are siblings of Props. Hide their renderers without stopping the hinges or cues.
+                if (section?.hangers != null)
+                    foreach (var piece in section.hangers) if (piece) piece.forceRenderingOff = on;
+                if (contact) contact.HideWithProp(on);
                 // 12-13 (QU merge review): A bare trunk shows the branch stubs that sit inside the crown and reads as a dead tree.
                 // The whole tree steps aside together. 建议
                 if (trunk) trunk.forceRenderingOff = on;
@@ -109,6 +119,8 @@ namespace Lingmu.World
         // 12-13 (QU, review round 10): Allocate the sight list and material copies at scene entry, never on a turn or a zoom. 建议
         readonly List<Part> parts = new List<Part>();
         readonly Dictionary<Renderer, Part> sections = new Dictionary<Renderer, Part>();
+        // 12-13 (QW, owner feedback): The telescope is part of the lab mesh. Its anchor follows that mesh through cuts and restores.
+        readonly (Game.Spot spot, Part owner) telescope;
         readonly List<Sight> sights;
         Bounds swept;
         readonly Game.HomeArea home;
@@ -188,6 +200,8 @@ namespace Lingmu.World
                 {
                     part.tree = m.GetFloat("_Bush") < .5f;
                     part.trunk = r.transform.parent.GetComponent<MeshRenderer>();
+                    // 12-13 (QW, owner feedback): A hidden tree or bush must not leave its unlit root decal on the lawn.
+                    part.contact = r.GetComponentInParent<ContactShadow>(true);
                 }
                 // 12-13 (QV, review round 11): Glow shards must not widen the building's sight box or move its sill.
                 if (glass) { pending.Add((part, structure)); continue; }
@@ -195,7 +209,20 @@ namespace Lingmu.World
                 {
                     if (!groups.TryGetValue(structure, out var group))
                     {
-                        group = new Section { bounds = b, frame = structure.name is "C04_bld_lab" or "bld_lab" or "C12_seedstand" or "seedstand" };
+                        // 12-13 (QW, owner feedback): Keep the existing camera lift. Only the fused lab lacks a viable cut plane.
+                        bool lab = structure.name is "C04_bld_lab" or "bld_lab";
+                        group = new Section { bounds = b, whole = lab, frame = lab || (structure.name is "C12_seedstand" or "seedstand") };
+                        if (lab) part.contact = structure.GetComponent<ContactShadow>();
+                        if (session && session.Area is Game.TownArea town)
+                        {
+                            // 12-13 (QW, owner feedback): Read the existing point once. The interaction and its position stay with TownArea.
+                            if (lab)
+                                foreach (var spot in town.MapSpots())
+                                    if (spot.kind == "telescope") { telescope = (spot, part); break; }
+                            foreach (var (model, hinge) in town.EaveChimes)
+                                if (structure.name.EndsWith(model, System.StringComparison.Ordinal))
+                                    (group.hangers ??= new List<MeshRenderer>()).AddRange(hinge.GetComponentsInChildren<MeshRenderer>());
+                        }
                         groups.Add(structure, group);
                     }
                     else group.bounds.Encapsulate(b);
@@ -207,7 +234,8 @@ namespace Lingmu.World
             // 12-13 (QV, review round 11): A transparent piece wholly below the sill stays; one reaching above it leaves whole.
             foreach (var (part, structure) in pending)
             {
-                if (!groups.TryGetValue(structure, out var group) || part.renderer.bounds.max.y <= group.CutY) continue;
+                // 12-13 (QW, owner feedback): A whole-building cut includes low glass as well.
+                if (!groups.TryGetValue(structure, out var group) || (!group.whole && part.renderer.bounds.max.y <= group.CutY)) continue;
                 part.section = group;
                 sections.Add(part.renderer, part);
                 parts.Add(part);
@@ -216,7 +244,8 @@ namespace Lingmu.World
             if (!shader) return;
             foreach (var part in parts)
             {
-                if (part.section == null || part.glass || part.renderer.bounds.min.y >= part.section.CutY) continue;
+                // 12-13 (QW, owner feedback): Skip cut material allocation when no sill is drawn.
+                if (part.section == null || part.section.whole || part.glass || part.renderer.bounds.min.y >= part.section.CutY) continue;
                 part.solid = new List<Material>();
                 part.renderer.GetSharedMaterials(part.solid);
                 part.cut = new Material[part.solid.Count];
@@ -376,6 +405,10 @@ namespace Lingmu.World
             Nudge = framing.Active(now);
             foreach (var part in parts) part.ShowCut(part.hold.Active(now));
         }
+
+        // 12-13 (QW, owner feedback): The facility anchor adds only height to the original point. Do not mask neighbouring actors.
+        public bool HidesTelescope(Vector3 anchor) => telescope.spot != null && telescope.owner.hidden &&
+            anchor.x == telescope.spot.pos.x && anchor.z == telescope.spot.pos.z;
 
         // 12-13 (QU, review round 10): A remaining sill can only hide a low label. A shadow-only crown never hides one.
         public bool VisibleBounds(Renderer r, ref Bounds bounds)

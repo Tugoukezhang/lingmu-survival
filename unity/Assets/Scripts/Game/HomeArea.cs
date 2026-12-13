@@ -186,11 +186,16 @@ namespace Lingmu.Game
         }
         // 12-05 (round-3 review: "a grey ball sticks out of the farm's corner"): where the raised bed's logs meet, a short
         // cedar post, as on a real raised bed, instead of the squashed river stone that read as a pale disc.
-        static void DressFarmCorners()
+        // 12-13 (QW, owner feedback): Use the existing plot extents to run each rail from post to post.
+        void DressFarmCorners()
         {
             var edging = GameObject.Find("farm edging");
             if (!edging) return;
             var cobbles = new List<Transform>();
+            // 12-13 (QW, owner feedback): HomeIslandBuilder emits one signed cylinder axis per side. Reuse its first piece and material.
+            var sides = new HashSet<Vector3Int>();
+            var f = Layout.FarmRect;
+            var grain = new MaterialPropertyBlock();
             Material bark = null;
             foreach (Transform t in edging.transform)
             {
@@ -198,13 +203,21 @@ namespace Lingmu.Game
                 else if (t.name == "corner shingle") t.gameObject.SetActive(false);   // the pale chip at the post's foot read as part of the "ball"
                 else if (t.name == "raised bed log")
                 {
-                    // 12-13 (QU, review round 10): Bury the dark underside. The inside soil wash supplies contact without a second straight cast shadow. 建议
-                    var s = t.localScale;
-                    t.localScale = new Vector3(.17f, s.y, .17f);
-                    var p = t.position; p.y = .012f + (s.x - .105f) * .25f; t.position = p;
+                    // 12-13 (QW, owner feedback): Overlapping caps and alternating bark left vertical cuts. Keep the ends inside the posts. 建议
+                    var axis = Vector3Int.RoundToInt(t.up);
+                    if (!sides.Add(axis)) { t.gameObject.SetActive(false); continue; }
+                    float span = axis.x != 0 ? f.w : f.h;
+                    var p = t.position;
+                    if (axis.x != 0) p.x = f.x + span * .5f; else p.z = -f.y - span * .5f;
+                    p.y = .016f;
+                    t.position = p;
+                    t.localScale = new Vector3(.17f, span * .5f, .17f);
                     if (t.TryGetComponent<MeshRenderer>(out var log))
                     {
                         if (!bark) bark = log.sharedMaterial;
+                        // 12-13 (QW, owner feedback): Repeat the seamless painted grain along cylinder V in metres without stretching its width. 建议
+                        grain.SetVector("_BaseMap_ST", new Vector4(1, span / 1.25f, 0, 0));
+                        log.SetPropertyBlock(grain);
                         log.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
                     }
                 }
@@ -230,7 +243,14 @@ namespace Lingmu.Game
             if (!face || props.transform.Find("sign words")) return;
             var words = new GameObject("sign words").transform; words.SetParent(props.transform, true);
             words.rotation = face.rotation;
-            words.position = face.position + face.rotation * new Vector3(.105f, 0, -.017f);   // right of the sprout, just proud (12-12: 2 cm further, the sprout touched 待) 建议
+            // 12-13 (QW, owner feedback): Centre the text on the actual face. Fit its sprout inside the free left margin. 建议
+            words.position = face.position - face.forward * .017f;
+            var sprout = props.transform.Find("sign sprout");
+            if (sprout)
+            {
+                sprout.position = face.position + face.rotation * new Vector3(-.23f, 0, -.023f);
+                sprout.localScale = new Vector3(.064f, .063f, .035f);
+            }
             var text = words.gameObject.AddComponent<TMPro.TextMeshPro>();
             text.font = Lingmu.UI.UiKit.Bold; text.text = "待开垦"; text.fontSize = 1.25f; text.fontStyle = TMPro.FontStyles.Bold;
             text.color = Lingmu.UI.UiKit.WoodDark; text.alignment = TMPro.TextAlignmentOptions.Center;

@@ -23,9 +23,11 @@ namespace Lingmu.World
         const float PlumeAngle = 4f, PlumeRadius = .012f, PlumeSpread = .018f, PlumeRate = 12f, PlumeGravity = 1f;
         const float PlumeMinSize = .009f, PlumeMaxSize = .016f, PlumeFadeIn = .08f, PlumeStretch = .02f, StretchLength = 1f;
         const int Arcs = 8, ArcSides = 6, ArcSegments = 14;
-        const float ArcReach = .52f, ArcRise = .10f, ArcTopRadius = .024f, ArcEndRadius = .015f, ArcEndY = -.005f;
+        // 12-13 (QW, owner feedback): Narrow the falling end to a third of the crest at the existing impact point. 建议
+        const float ArcReach = .52f, ArcRise = .10f, ArcTopRadius = .024f, ArcEndRadius = .008f, ArcEndY = -.005f;
         const int CoreSides = 10, CoreRings = 8;
-        const float CoreHeight = .82f, CoreBaseRadius = .043f, CoreTipRadius = .032f, CoreBoundsPad = .05f;
+        // 12-13 (QW, owner feedback): Taper the rising stream into the umbrella without a thick collar. 建议
+        const float CoreHeight = .82f, CoreBaseRadius = .043f, CoreTipRadius = .024f, CoreBoundsPad = .05f;
         const float CrownHeight = .86f, CrownRadius = .028f, CrownRate = 7f, CrownGravity = .6f;
         const float CrownMinLife = .22f, CrownMaxLife = .32f, CrownMinSpeed = .12f, CrownMaxSpeed = .26f;
         const float CrownMinSize = .038f, CrownMaxSize = .067f, CrownGrowth = 1.2f;
@@ -33,8 +35,9 @@ namespace Lingmu.World
         const float SplashY = .01f, SplashRate = 28f, SplashScatter = .14f, SplashGravity = 1.3f;
         const float SplashMinLife = .22f, SplashMaxLife = .34f, SplashMinSpeed = .45f, SplashMaxSpeed = .85f;
         const float SplashMinSize = .022f, SplashMaxSize = .042f, SplashStretch = .05f;
-        const float RingY = .009f, RingRate = 16f, RingMinLife = .52f, RingMaxLife = .65f;
-        const float RingMinSize = .12f, RingMaxSize = .16f, RingFrom = .50f, RingTo = 1.65f, RingPeak = .40f, RingPeakTime = .16f;
+        // 12-13 (QW, owner feedback): Give each landing a readable small ring before it fades. Keep the same emitter and rate. 建议
+        const float RingY = .009f, RingRate = 16f, RingMinLife = .65f, RingMaxLife = .76f;
+        const float RingMinSize = .14f, RingMaxSize = .17f, RingFrom = .55f, RingTo = 1.45f, RingPeak = .55f, RingPeakTime = .16f;
         static readonly Vector3 FaceUp = new(-90, 0, 0);
         static readonly Color PlumeTint = new(.84f, .96f, 1, .36f), CrownTint = new(.88f, .98f, 1, .15f);
         static readonly Color SplashTint = new(.86f, .96f, 1, .48f);
@@ -212,7 +215,8 @@ namespace Lingmu.World
                     var tan = (2 * (1 - t) * (p1 - p0) + 2 * t * (p2 - p1)).normalized;
                     var nrm = Vector3.Cross(tan, side).normalized;
                     // thinnest where it falls fastest; starts thin where it peels off the column
-                    float r = Mathf.Lerp(ArcTopRadius, ArcEndRadius, t) * Mathf.SmoothStep(.45f, 1, Mathf.Min(1, t * 6));
+                    // 12-13 (QW, owner feedback): Hold the rounded crest, then pull the strand thin as it falls. 建议
+                    float r = Mathf.SmoothStep(ArcTopRadius, ArcEndRadius, t) * Mathf.SmoothStep(.45f, 1, Mathf.Min(1, t * 6));
                     for (int i = 0; i <= ArcSides; i++)
                     {
                         float u = i / (float)ArcSides, ang = u * Mathf.PI * 2;

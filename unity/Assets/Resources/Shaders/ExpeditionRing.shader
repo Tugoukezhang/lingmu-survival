@@ -26,6 +26,13 @@ Shader "Lingmu/ExpeditionRing"
                 Varyings o; o.style = UNITY_ACCESS_INSTANCED_PROP(Ring, _RingStyle).xyz;
                 // The mist's inner row reaches the centre. The outer row stays at the rule radius.
                 if (o.style.z > 0) v.pos *= v.uv.x;
+                // 12-13 (QW, owner feedback): Fade stray dashes with their offscreen owner. Keep the mist warning and notice radius intact. 建议
+                else
+                {
+                    float4 centre = TransformObjectToHClip(float3(0, 0, 0));
+                    float edge = max(abs(centre.x), abs(centre.y)) / max(centre.w, .001);
+                    o.style.x *= 1.0h - smoothstep(.92, 1.28, edge);
+                }
                 o.pos = TransformObjectToHClip(v.pos); o.uv = v.uv; return o;
             }
             half4 frag(Varyings i) : SV_Target

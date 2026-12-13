@@ -43,8 +43,9 @@ namespace Lingmu.World
         const float ChargeTime = .36f;
         void Gather(Pet pet)
         {
-            if (pet.tail.chargeAt < 0) pet.tail.chargeAt = Time.unscaledTime;
-            float age = Time.unscaledTime - pet.tail.chargeAt;
+            // 12-13 (QW, owner feedback): Capture and release share one beat even during a slow aiming screenshot. 建议
+            if (pet.tail.chargeAt < 0) pet.tail.chargeAt = clock;
+            float age = clock - pet.tail.chargeAt;
             float k = Mathf.SmoothStep(0, 1, age / ChargeTime);
             var at = Ground(pet.jelly.position);
             if (pet.pull > 0)
@@ -54,7 +55,8 @@ namespace Lingmu.World
             }
             float h = pet.DisplayHeight;
             float breath = reduced ? 0 : .025f * Mathf.Sin(age * 6);
-            var axis = Radial(.52f * k) * (h * (1.02f + .29f * k + breath));
+            // 12-13 (QW, owner feedback): Gather the perimeter towards the compressed paws before the outward kick. 建议
+            var axis = Radial(.52f * k) * (h * (1.49f - .26f * k + breath));
             skills.Stamp(Seal(pet), at, axis, Vector3.Cross(axis, Up), Alpha(Color.white, .32f + .38f * k));
             int count = Detail == 0 ? 1 : 2;
             for (int i = 0; i < count; i++)
@@ -67,27 +69,33 @@ namespace Lingmu.World
             }
         }
 
-        // 12-12 (QT, precision round): Leave the launch kick to the sweeping paws. The eye follows only once the runner moves. 建议
+        // 12-13 (QW, owner feedback): Keep the kick at the release position, including direct Fire calls without a held aim. 建议
         internal void Launch(Pet p, Vector3 forward)
         {
             var feet = Ground(p.jelly.position);
-            // 12-13 (QW, owner feedback): A tap or test shot may skip aim. Finish its seal at the launch point without delaying movement. 建议
-            float held = p.tail.chargeAt < 0 ? 0 : Time.unscaledTime - p.tail.chargeAt;
             p.tail.chargeAt = -1;
-            Emit(Seal(p), feet, default, p.DisplayHeight * 1.23f, Mathf.Max(.16f, ChargeTime - held),
-                Alpha(Color.white, .65f), spin: 1.6f, angle: .52f, end: p.DisplayHeight * 1.61f, flat: true);
-            var tint = Color.Lerp(Color.white, Tint(p), .18f);
-            var across = Vector3.Cross(Up, forward);
+            float h = p.DisplayHeight;
+            Emit(Seal(p), feet, default, h * 1.23f, .18f, Alpha(Color.white, .84f),
+                spin: 1.6f, angle: .52f, end: h * 1.61f, flat: true);
+            var wake = (Brush)((int)Brush.Wake + ElementIndex(p));
             for (int side = -1; side <= 1; side += 2)
-            {
-                var wing = across * side;
-                // 12-13 (QU, review round 10): Distinguish the flat launch wings from the face-on contact crescent. 建议
-                Emit(Brush.Sweep, feet + wing * .27f, -forward * 2.9f + wing * 1.45f + Up * .45f,
-                    .92f, .26f, tint, angle: side, end: 2.12f, flat: true);
-                Emit(Brush.MilkCloud, feet - forward * .37f + wing * .19f,
-                    -forward * 1.8f + wing * .58f + wind * .23f + Up * .72f, .29f, .32f, Alpha(Color.white, .76f), end: .68f);
-                Emit(Brush.Leaf, feet + wing * .58f, wing * 1.74f - forward + Up * 2.42f, .34f, .41f, Color.white, 10, side * 8);
-            }
+                Emit(wake, feet, forward, h, .12f, Color.white, angle: side);
+        }
+
+        // 12-13 (QW, owner feedback): Clear the gold selector on both sides. Show the soft cloud immediately, including the first redraw. 建议
+        void Kick(in Fleck f, float k)
+        {
+            var forward = f.velocity;
+            var wing = Vector3.Cross(Up, forward) * f.angle;
+            float h = f.size, open = 1 - (1 - k) * (1 - k);
+            var paw = f.start + h * (wing * .28f - forward * .11f);
+            var root = paw + h * (wing * (.16f + .18f * open) - forward * (.32f + .35f * open));
+            var tint = Alpha(Color.white, 1 - Mathf.SmoothStep(0, 1, (k - .55f) / .45f));
+            var edge = Vector3.Cross(Up, (paw - root).normalized) * (h * .13f);
+            skills.Strip(f.brush, root - edge, root + edge, paw + edge, paw - edge, tint, tint, .09f, .98f);
+            var dust = root + Up * (h * (.11f + .085f * open));
+            float span = h * (.28f + .20f * open);
+            impact.Stamp(Brush.MilkCloud, dust, right * span, up * (.78f * span), Alpha(tint, .91f), true);
         }
 
         // 12-12 (QT, precision round): Keep a bank local to the moss and star fan so it cannot shake the next aim. 建议
@@ -116,7 +124,8 @@ namespace Lingmu.World
                 hit.speed < 2.2f || hit.eff < 1 ? Weight.Graze :
                 hit.speed >= 7.2f || hit.eff > 1 ? Weight.Crit : Weight.Hit;
             if (pass) target.relayFrom = hitter;
-            if (tier == Weight.Combo) comboUntil = Time.unscaledTime + .45f;
+            // 12-13 (QW, owner feedback): Let relay ink age with the other painted layers. 建议
+            if (tier == Weight.Combo) comboUntil = clock + .45f;
             // 12-13 (QV, review round 11): A settled friend's tap keeps its squash without replaying the successful strike.
             // 12-13 (QW, owner feedback): Do not infer a skill from the final shot state or from a settled tap.
             if (!settled && pending < bonks.Length) bonks[pending++] = (hitter, target, partner, tier, hit);
@@ -126,30 +135,45 @@ namespace Lingmu.World
             target.hitAt = Time.unscaledTime;
             // 12-12 (QT, precision round): Keep the camera still on light touches. Freeze only the contacting pair, including a relay. 建议
             target.press = power * (target.boss ? .083f : .165f);
-            // 12-13 (QV, review round 11): Mix white into the receiver only. A settled friend does not start a new hit-stop. 建议
+            // 12-13 (QW, owner feedback): Retain the original pair hold and squash, independently of the displayed paint. 建议
             if (!settled)
             {
-                Flash(target, .28f * power);
+                WarmHit(target, Mathf.Min(1, power));
+                if (hit.calm > 0) target.tail.calmAt = clock + FeedbackDelay;
                 // 12-13 (QV merge review): A crit or combo keeps the old calm-hit weight (0.1 s). Ordinary hits stay at 65 ms. 建议
                 float stop = tier is Weight.Crit or Weight.Combo ? .10f : ContactTime;
                 ContactUntil = hitter.holdUntil = target.holdUntil = target.hitAt + stop;
-                if (hit.rail || !string.IsNullOrEmpty(hit.skillNote)) skillUntil = target.hitAt + SweepTime;
+                if (hit.rail || !string.IsNullOrEmpty(hit.skillNote)) skillUntil = clock + SweepTime;
             }
             if (tier == Weight.Crit || tier == Weight.Combo) Shake(.06f, -normal, hit.speed);
         }
 
-        // 12-12 (QT, precision round): Start the four layers at the actual gap. Even the slow guardian puff ends inside the beat. 建议
-        // 12-13 (QW, owner feedback): Attach elemental paint to the same projected contact as the ivory sweep.
+        // 12-13 (QW, owner feedback): Light the existing opaque body and fur in place. Preserve each renderer's probes, blink and facing mask. 建议
+        static readonly int CoatHit = Shader.PropertyToID("_GaleHit");
+        void WarmHit(Pet pet, float strength)
+        {
+            pet.tail.flashUntil = strength > 0 ? Time.frameCount + 2 : 0;
+            foreach (var surface in pet.surfaces)
+            {
+                if (!(surface is SkinnedMeshRenderer || surface is MeshRenderer) || !surface) continue;
+                surface.GetPropertyBlock(flashBlock);
+                flashBlock.SetFloat(CoatHit, strength);
+                surface.SetPropertyBlock(flashBlock);
+            }
+        }
+
+        // 12-13 (QW, owner feedback): Size a body strike at the receiver's depth. Keep the original midpoint for relay handoffs. 建议
         void Burst(Camera cam, (Pet hitter, Pet target, Pet partner, Weight tier, GaleHit data) hit)
         {
             // 12-12 (QT, precision round): Keep the white core at the visible edge while the spray falls back into the scene.
             var at = GaleArena.Contact(cam, hit.hitter, hit.target, out var core);
             bool boss = hit.hitter.boss || hit.target.boss;
-            // 12-13 (QV, review round 11): Budget actual star chips after quality scaling. Preserve more space for the large crescent. 建议
+            // 12-13 (QW, owner feedback): Keep the measured reaction weight for the accompanying chip fan.
             int tier = (int)hit.tier;
             float power = Power(hit.tier);
             bool strong = hit.tier is Weight.Crit or Weight.Combo;
-            int count = DeviceTier.ReduceParticles || hit.tier == Weight.Graze ? 6 : strong ? 10 : 8;
+            // 12-13 (QW, owner feedback): Six chips survive on low tier. Spend the last pair only on a strong high-tier strike. 建议
+            int count = Detail == 0 || hit.tier == Weight.Graze ? 6 : strong && Detail == 2 ? 10 : 8;
             var ring = boss ? new Color(.90f, .81f, 1) : tier >= (int)Weight.Crit ? new Color(1, .87f, .58f) : Color.white;
             if (hit.partner != null) Link(hit.partner, hit.hitter);
             // 12-13 (QV, review round 11): Size all slashes against the nearer contact plane, keeping the small core clear of both faces.
@@ -157,8 +181,24 @@ namespace Lingmu.World
             var b = cam.WorldToScreenPoint(HeadPoint(hit.target));
             float depth = cam.WorldToScreenPoint(core).z;
             float head = Mathf.Min(HeadSpan(hit.hitter, a.z), HeadSpan(hit.target, b.z)) * depth;
-            // 12-13 (QU, review round 10): Centre ordinary hits between the resolved faces. Keep the guardian's contact low at the shield. 建议
-            if (!boss)
+            // 12-13 (QW, owner feedback): Paint at the struck flank near the paws, in front of the coat and below the eyes. 建议
+            bool pass = hit.data.kind == "mate";
+            if (!pass)
+            {
+                var feet = cam.WorldToScreenPoint(hit.target.jelly.position);
+                float focal = cam.pixelHeight * .5f * cam.projectionMatrix.m11;
+                float width = 2 * hit.target.Footprint;
+                float pixels = width * focal / Mathf.Max(.01f, feet.z);
+                feet.x += Mathf.Clamp((a.x - b.x) * .32f, -.24f * pixels, .24f * pixels);
+                feet.y += pixels * (hit.target.boss ? .19f : .04f);
+                at = cam.ScreenToWorldPoint(feet) + Up * .28f + front * .26f;
+                feet.z = depth;
+                core = cam.ScreenToWorldPoint(feet);
+                head = HeadSpan(hit.target, b.z) * depth;
+                float body = Mathf.Max(width * depth / Mathf.Max(.01f, b.z), head * 1.25f);
+                if (!hit.data.blocked) SkillHit(hit.hitter, hit.target, hit.data, core, body, hit.tier);
+            }
+            else if (!boss)
             {
                 var gap = (a + b) * .5f;
                 gap.z = depth;
@@ -166,34 +206,52 @@ namespace Lingmu.World
                 gap.z = cam.WorldToScreenPoint(at).z;
                 at = cam.ScreenToWorldPoint(gap);
             }
-            // 12-13 (QV, review round 11): Use the resolved paws for the dust ring, independent of the floating contact plane.
-            Fan(at, core, b - a, power, count, ring, boss, hit.target, head, strong);
-            // 12-13 (QW, owner feedback): A pass celebrates the receiver and its live silk. Only a real body strike spends a skill. 建议
-            if (hit.data.kind == "mate")
-                Rise(hit.target, Glyph(hit.target), Brush.Glint);
-            else if (!hit.data.blocked)
-                SkillHit(hit.hitter, hit.target, hit.data, core, head, hit.tier);
+            // 12-13 (QW, owner feedback): A real strike uses its elemental silhouette and seal in place of the ivory sweep and dust ring.
+            Fan(at, core, b - a, power, count, ring, boss, hit.target, head, strong, pass);
+            if (pass) Rise(hit.target, Glyph(hit.target), Brush.Glint);
         }
 
         // 12-13 (QW, owner feedback): The six four-frame banks end before the trail strips. 建议
-        static bool IsFilm(Brush brush) => (int)brush >= (int)Brush.Film && (int)brush < (int)Brush.Wake;
+        internal static bool IsFilm(Brush brush) => (int)brush >= (int)Brush.Film && (int)brush < (int)Brush.Wake;
+        static bool IsSeal(Brush brush) => (int)brush >= (int)Brush.Seal && (int)brush < (int)Brush.FogSeal;
+
+        // 12-13 (QW, owner feedback): Hold the third painting through four displayed samples at either replay speed. Extend a strong hit by two frames. 建议
+        void DrawFilm(Camera cam, in Fleck f, float age)
+        {
+            if (age < 0 || age >= f.life || !f.from.jelly || !f.from.holder.gameObject.activeInHierarchy) return;
+            float scatter = f.life - .10f;
+            int cell = age < .028f ? 0 : age < .059f ? 1 : age < scatter ? 2 : 3;
+            float width = Mathf.Lerp(f.size, f.end, Mathf.SmoothStep(0, 1, age / .10f));
+            float height = width * (cell < 2 ? .62f : .48f);
+            var feet = cam.WorldToScreenPoint(f.start);
+            var head = cam.WorldToScreenPoint(HeadPoint(f.from));
+            if (feet.z <= 0 || head.z <= 0) return;
+            // 12-13 (QW, owner feedback): Keep the footprint fixed as the eye pushes in. Slide the top below the reacting face only while nearby. 建议
+            float pixel = feet.z / (.5f * cam.pixelHeight * cam.projectionMatrix.m11);
+            float lift = height * .34f;
+            if (Mathf.Abs(head.x - feet.x) * pixel < width * .77f)
+                lift = Mathf.Min(lift, (head.y - feet.y) * pixel - .34f * HeadSpan(f.from, head.z) * feet.z - height * .5f);
+            float fade = 1 - Mathf.SmoothStep(0, 1, (age - scatter) / .10f);
+            bursts.Stamp((Brush)((int)f.brush + cell), f.start + up * lift, right * width, up * height, Alpha(f.tint, fade), true);
+        }
 
         // 12-13 (QW, owner feedback): A queued flipbook uses one quad. Airborne bits can follow their owner, while footprints stay at contact. 建议
         void DrawSkill(in Fleck f, float age, float k)
         {
             if (k >= 1) return;
             var brush = f.brush;
-            bool film = IsFilm(brush);
+            // 12-13 (QW, owner feedback): The two short paw strokes use the same longitudinal texture as the moving ribbon.
+            if ((int)brush >= (int)Brush.Wake && (int)brush < (int)Brush.Seal) { Kick(f, k); return; }
             var at = f.start + f.velocity * age - Up * (.5f * f.gravity * age * age);
             if (f.from != null)
             {
                 if (!f.from.jelly || !f.from.holder.gameObject.activeInHierarchy) return;
                 at += f.from.jelly.position;
             }
-            if (film) brush = (Brush)((int)brush + Mathf.Min(3, (int)(k * 4)));
+            // 12-13 (QW, owner feedback): Keep the seal readable through the numeral, then dry it before half a second. 建议
             float ease = 1 - (1 - k) * (1 - k);
             float size = Mathf.Lerp(f.size, f.end, f.end < f.size ? k * k : ease);
-            float fade = 1 - Mathf.SmoothStep(0, 1, (k - (film ? .74f : .49f)) / (film ? .26f : .51f));
+            float fade = 1 - Mathf.SmoothStep(0, 1, (k - .49f) / .51f);
             float angle = f.angle + f.spin * age;
             var vertical = f.flat ? alongTurf : up;
             var x = right * Mathf.Cos(angle) + vertical * Mathf.Sin(angle);
@@ -219,7 +277,7 @@ namespace Lingmu.World
         }
 
         // 12-13 (QW, owner feedback): Use the replay slot, never the wild turn's precomputed next shooter or remaining HP. 建议
-        void SkillHit(Pet source, Pet target, GaleHit hit, Vector3 core, float head, Weight tier)
+        void SkillHit(Pet source, Pet target, GaleHit hit, Vector3 core, float body, Weight tier)
         {
             bool incoming = source.foe;
             if (incoming && hit.vigor == 0 && !hit.bondSaved) return;
@@ -228,15 +286,24 @@ namespace Lingmu.World
             var mon = party != null && slot >= 0 && slot < party.mons.Count ? party.mons[slot] : null;
             string id = Signature(mon, hit.skillNote);
             bool strong = tier is Weight.Crit or Weight.Combo;
-            float scale = tier == Weight.Graze ? .78f : strong ? 1.22f : 1;
-            float size = head * 1.58f * scale;
+            // 12-13 (QW, owner feedback): A graze keeps a head-wide coloured peak. The settled seal stays on the original grass. 建议
+            float scale = tier == Weight.Graze ? .83f : strong ? 1.16f : 1;
             var film = (Brush)((int)Brush.Film + 4 * ElementIndex(source));
-            var spot = core - up * (.28f * head);
-            Emit(film, spot, up * .36f, size, strong ? .32f : .28f, Color.white, end: size * 1.09f);
-            float width = (target.boss ? 2 * Gale.BossR : target.DisplayHeight) * scale;
-            Emit(Seal(source), Ground(target.jelly.position), default, width * .86f, .34f,
-                Alpha(Color.white, .71f), spin: 1.4f, end: width * 1.42f, flat: true, delay: .045f);
-            Bits(source, spot, id, scale, strong);
+            Emit(film, core, default, body * .84f * scale, strong ? .365f : .30f, Color.white,
+                end: body * 1.36f * scale, from: target);
+            float width = 2 * target.Footprint * scale;
+            Emit(Seal(source), Ground(target.jelly.position), default, width * 1.12f, strong ? .46f : .40f,
+                Alpha(Color.white, .94f), spin: 1.4f, end: width * 1.77f, flat: true, delay: .03f);
+            if (id != null) Bits(source, core, id, scale, strong);
+            // 12-13 (QW, owner feedback): Pink petals flank a real wild calm gain after the elemental beat. No false heal or boss reward. 建议
+            if (!incoming && hit.calm > 0 && !target.boss)
+                for (int i = 0; i < (Detail == 0 ? 1 : 2); i++)
+                {
+                    float side = i == 0 ? 1 : -1;
+                    var petal = target.jelly.position + right * (side * target.Footprint) + Up * .34f + front * .18f;
+                    Emit(Brush.Blossom, petal, right * (side * .96f) + Up * 2.36f, .30f, .36f, Color.white,
+                        gravity: 18, spin: side * 4, delay: FeedbackDelay + i * .03f);
+                }
 
             // 12-13 (QW, owner feedback): Stat passives mitigate only an actual incoming charge. A bond save is a separate gold cue. 建议
             if (incoming)
@@ -304,26 +371,27 @@ namespace Lingmu.World
             if (amount > 0) Rise(pet, Brush.Mend, Brush.Glint);
         }
 
-        // 12-13 (QV, review round 11): Share the existing painted sheet and pool. Only a pet contact needs a ground stamp and crescent.
+        // 12-13 (QW, owner feedback): A bank, relay and body hit share the chip pool but use different contact marks. 建议
         void Fan(Vector3 at, Vector3 core, Vector2 toward, float power, int count, Color ring, bool boss, Pet target = null,
-            float head = GaleArena.PetHeight * .5f, bool strong = false)
+            float head = GaleArena.PetHeight * .5f, bool strong = false, bool pass = false)
         {
             // 12-13 (QV, review round 11): Keep the original reduced bank fan without halving the contact budget again. 建议
             if (target == null && DeviceTier.ReduceParticles) count = (count + 1) / 2;
             Emit(Brush.MilkCloud, at - Up * .34f, wind * .24f + Up * .28f,
                 .19f, .24f, Alpha(Milk, .32f), end: .59f * power, delay: .075f);
-            // 12-13 (QV, review round 11): Open one broken dust ring under the receiver instead of over its face. 建议
-            if (target != null)
+            // 12-13 (QW, owner feedback): An elemental footprint already covers each successful body hit.
+            if (pass)
             {
                 float width = target.boss ? 2 * Gale.BossR : target.DisplayHeight;
                 Emit(Brush.DryRing, Ground(target.jelly.position), default, width * .83f, .225f,
                     Alpha(Color.Lerp(Milk, ring, .28f), .72f), spin: .54f, angle: R(0, Tau), end: width * (strong ? 2.12f : 1.78f), flat: true);
             }
-            else Emit(Brush.DryRing, at, default, head * .54f, .225f, Alpha(ring, .72f), spin: .54f,
+            // 12-13 (QW, owner feedback): A bank still opens its short dust fan. 建议
+            else if (target == null) Emit(Brush.DryRing, at, default, head * .54f, .225f, Alpha(ring, .72f), spin: .54f,
                 angle: R(0, Tau), end: head * 2.35f * power);
             if (boss) Emit(Brush.Violet, core, default, head * .72f, .16f, Alpha(Color.white, .64f));
-            // 12-13 (QV, review round 11): Show the existing ivory crescent immediately, with a longer edge on crits and relays. 建议
-            if (target != null)
+            // 12-13 (QW, owner feedback): The ivory crescent indicates a relay only. It cannot cover an elemental impact.
+            if (pass)
             {
                 var axis = toward.sqrMagnitude > 0 ? (right * toward.x + up * toward.y).normalized : right;
                 float size = head * (strong ? 2.12f : 1.68f);
@@ -331,19 +399,26 @@ namespace Lingmu.World
             }
             Emit(Brush.Pearl, core, default, .35f * head, .16f, Color.white);
 
-            // 12-12 (QT, precision round): Fan away from the eyes and stagger the roots so the first petals do not form a rosette. 建议
+            // 12-13 (QW, owner feedback): Lift chips from either side of the head instead of firing a circle through the eyes. 建议
             float start = Mathf.Atan2(toward.y, toward.x) + 1.06f;
+            bool strike = target != null && !pass;
+            float centreX = strike ? Vector3.Dot(HeadPoint(target) - at, right) : 0;
             for (int i = 0; i < count; i++)
             {
-                float a = start + (i + R(.19f, .81f)) * (Tau - 2.12f) / count;
+                float side = (i & 1) == 0 ? 1 : -1;
+                float sample = R(.19f, .81f);
+                float a = strike ? (i / 2 + sample) * 4.8f / count - 1.32f : start + (i + sample) * (Tau - 2.12f) / count;
+                if (strike && side < 0) a = Mathf.PI - a;
                 var dir = right * Mathf.Cos(a) + alongTurf * Mathf.Sin(a);
                 float time = R(.235f, .317f), lift = R(1.5f, 4.2f);
                 var pos = at + dir * R(.14f, .32f);
+                if (strike) pos += right * (centreX + side * .83f * target.Footprint);
                 var speed = dir * (R(3.2f, 5.3f) * power) + Up * lift;
                 // 12-12 (QT, precision round): Solve gravity from the individual flight duration so the last squash completes on turf. 建议
                 float gravity = 2 * (pos.y - centre.y - .12f + lift * time) / (time * time);
                 // 12-13 (QV, review round 11): Expose sparks throughout the stop, keeping the original delayed bank and ballistic landing. 建议
-                float size = (i % 3 == 0 ? .34f : .24f) * R(.88f, 1.12f) * Mathf.Sqrt(power);
+                // 12-13 (QW, owner feedback): Keep the small bank size. Give the exposed star tips enough width to survive the phone mip. 建议
+                float size = (i % 3 == 0 ? .34f : .24f) * R(.88f, 1.12f) * Mathf.Sqrt(power) * (target == null ? 1 : 1.27f);
                 Emit(Brush.StarChip, pos, speed, size, time + LandTime, Color.white,
                     gravity, R(9, 17) * (i % 2 == 0 ? 1 : -1), a + R(-.85f, .85f), delay: target != null ? 0 : R(.039f, .052f));
             }
@@ -356,7 +431,8 @@ namespace Lingmu.World
             var feet = Ground(p.jelly.position);
             float size = p.height * (1.57f + .58f * k);
             // 12-12 (QS, review round 10): Each live wreath now owns its swirl. Drop the giant intersecting backdrop and ten unrelated orbiters. 建议
-            if (k <= 0 || p.holder.localScale.x < .98f) return;
+            // 12-13 (QW, owner feedback): Delay ambient affection as well as the HUD flight on this one recipient. 建议
+            if (k <= 0 || p.holder.localScale.x < .98f || clock < p.tail.calmAt) return;
             paint.Stamp(Brush.Haze, feet, Vector3.right * size, Vector3.forward * size, Alpha(Honey, k * .57f));
             // 12-12 (QT, precision round): Keep the quiet pair out of the celebration. Start their drift again after the wave. 建议
             float remain = p.cheerUntil - clock;
@@ -551,7 +627,8 @@ namespace Lingmu.World
         // 12-13 (QW, owner feedback): Fill the existing guardian gesture with a gathering seal and a slower unfurling wave. Cleared fog stays gone. 建议
         internal void Cast(Pet p)
         {
-            skillUntil = Time.unscaledTime + .85f;
+            // 12-13 (QW, owner feedback): Keep the wind pulse aligned with the cast sheets during capture. 建议
+            skillUntil = clock + .85f;
             var at = Ground(p.jelly.position);
             var seal = fogVisible ? Brush.FogSeal : Brush.JoySeal;
             Emit(seal, at, default, 3.7f, .42f, Alpha(Color.white, .74f), spin: -1.25f, end: 2.65f, flat: true);

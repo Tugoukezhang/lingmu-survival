@@ -89,8 +89,9 @@ Shader "Lingmu/Water"
                 if (v.color.a > 0 && o.water.g == 0)
                     o.water.g = max(1.0h / 255.0h, saturate((o.water.r - .28h) / .72h));
                 o.shore = 0;
+                // 12-13 (QW, owner feedback): Follow the fitted shelf in metres. The bowl and unbaked discs never read UV2. 建议
                 if (_InvShallowWidth > 0.0)
-                    o.shore = half2(clamp(v.shore.x, -.6, .6) / .28, saturate(v.shore.y));
+                    o.shore = half2(clamp(v.shore.x * _InvShallowWidth, -2.0, 2.0), saturate(v.shore.y));
                 float t = _Time.y;
                 o.positionWS.y += (sin(o.positionWS.x * 1.2 + t * .64) + sin(o.positionWS.z * 1.5 - t * .53))
                     * .0025 * saturate(o.water.r * 2 - .8);
@@ -168,7 +169,8 @@ Shader "Lingmu/Water"
                 UNITY_BRANCH if (fitted)
                 {
                     half inland = smoothstep(.07h, .72h, i.water.g);
-                    half3 shelf = shallow * half3(1.22h, .96h, .76h);
+                    // 12-13 (QW, owner feedback): A lighter pale wash above the bed separates the shallows from the muted centre. 建议
+                    half3 shelf = lerp(shallow, half3(.72h, .80h, .70h), .32h);
                     // 12-13 (QV, review round 11): Keep the blue centre close to the old chroma at noon and dusk. 建议
                     half3 centre = deep + half3(.060h, .054h, .077h);
                     half3 fill = lerp(light, half3(.96h, .99h, 1), .60h * daylight);
@@ -194,10 +196,13 @@ Shader "Lingmu/Water"
                 }
                 // 12-12 (QT, precision round): Keep the sand fixed in metres. Only the refracted sun moves, with one lookup warped by the existing ripples. 建议
                 bed *= _LingmuBedReady;
-                float2 floorUV = float2(p.x * 0.8 + p.y * 0.6, p.y * 0.8 - p.x * 0.6);
-                half3 sand = SAMPLE_TEXTURE2D(_LingmuSand, sampler_LingmuSand, floorUV * 0.56).rgb;
-                // 12-13 (QV, review round 11): Let the wet bank show through the shallow first few centimetres. 建议
-                col = lerp(col, sand * half3(.68h, .97h, 1.12h) * light, bed * (fitted ? .36h : .55h));
+                // 12-13 (QW, owner feedback): The fitted bed now lives on the actual terrain. Keep the painted surrogate only on discs. 建议
+                UNITY_BRANCH if (!fitted)
+                {
+                    float2 floorUV = float2(p.x * 0.8 + p.y * 0.6, p.y * 0.8 - p.x * 0.6);
+                    half3 sand = SAMPLE_TEXTURE2D(_LingmuSand, sampler_LingmuSand, floorUV * 0.56).rgb;
+                    col = lerp(col, sand * half3(.68h, .97h, 1.12h) * light, bed * .55h);
+                }
                 float2 webUV = p * 0.38 + frac(t * float2(0.009, -0.006)) + ripple * 0.052h;
                 half web = SAMPLE_TEXTURE2D(_LingmuCaustics, sampler_LingmuCaustics, webUV).r;
                 half rays = bed * sun.shadowAttenuation * saturate(sun.color.g) * (1.0h - saturate(_LingmuLamplight + _LingmuWetness));
@@ -236,13 +241,13 @@ Shader "Lingmu/Water"
                 if (fitted)
                 {
                     half breaks = smoothstep(.18h, .76h, i.shore.y + ripple.y * .22h);
-                    half edge = i.shore.x - .34h - breath * .075h + ripple.x * .22h;
-                    half aa = clamp(fwidth(i.shore.x) * .5h, .02h, .24h);
-                    half wash = 1.0h - smoothstep(.04h, .235h + aa, abs(edge));
-                    half fleck = 1.0h - smoothstep(0.0h, .12h + aa, abs(edge - .36h + ripple.y * .25h));
-                    // 12-13 (QV, review round 11): Overlapping crests share one coverage at phone resolution. 建议
-                    foam = max(wash * lerp(.12h + .06h * breath, .61h, breaks), fleck * breaks * saturate(.12h + b.x * .34h));
-                    col *= 1.0h - .17h * (1.0h - smoothstep(0.0h, .35h, i.shore.x));
+                    // 12-13 (QW, owner feedback): Keep a narrow painted lip over the translucent shallows. Stronger flecks follow the inlets. 建议
+                    half edge = i.shore.x - .16h - breath * .035h + ripple.x * .085h;
+                    half aa = clamp(fwidth(i.shore.x) * .5h, .012h, .12h);
+                    half wash = 1.0h - smoothstep(.014h, .067h + aa, abs(edge));
+                    half fleck = 1.0h - smoothstep(0.0h, .046h + aa, abs(edge - .16h + ripple.y * .095h));
+                    foam = max(wash * lerp(.40h + .09h * breath, .78h, breaks), fleck * breaks * saturate(.21h + b.x * .38h));
+                    col *= 1.0h - .12h * (1.0h - smoothstep(0.0h, .18h, i.shore.x));
                 }
                 else
                 {
@@ -260,11 +265,14 @@ Shader "Lingmu/Water"
                     // IslandTerrain's quarter-metre grid so the small rings stay round between vertices. 建议
                     half2 cell = frac(p * 4.0);
                     half padEdge = i.water.b - 0.4h - dot(cell, 1.0h - cell) * 0.0625h;
-                    half pad = 1.0h - smoothstep(0.004h, 0.046h, abs(padEdge - lap * 0.8h));
-                    // 12-13 (QV, review round 11): Darken only the water below measured pads and soften their permanent white rings. 建议
+                    // 12-13 (QW, owner feedback): A broken arc travels out from wet cobbles and pads, then fades before it repeats. 建议
+                    half age = frac(t * .57 + phase * .11);
+                    half band = clamp(fwidth(padEdge) * .6h, .008h, .035h);
+                    half pad = 1.0h - smoothstep(.002h, .018h + band, abs(padEdge - .012h - age * .105h - lap));
+                    half pulse = smoothstep(0.0h, .15h, age) * (1.0h - smoothstep(.46h, 1.0h, age));
                     half leaf = step(.01h, i.water.b) * (1.0h - smoothstep(-.09h, .065h, padEdge));
                     col *= 1.0h - .15h * leaf;
-                    foam = max(foam, pad * (.20h + ripple.y * .15h) * smoothstep(.32h, .44h, d));
+                    foam = max(foam, pad * pulse * (.34h + ripple.y * .20h) * smoothstep(.27h, .36h, d));
                 }
 
                 // 12-12 (QS, review round 10): Widen distant rings by a pixel. Use world distances, not UVs, so
@@ -285,8 +293,8 @@ Shader "Lingmu/Water"
                 col = lerp(col, foamTint, foam);
                 // 12-12 (QT, precision round): Let a little of the real bank through without the old silt or sculpted blue bowl overpowering the painted bed. 建议
                 half alpha = lerp(0.50h + 0.18h * pond, 0.94h, smoothstep(0.28h, 0.73h, d));
-                // 12-13 (QV, review round 11): Retain the wet sand between foam crests, with enough coverage for a readable night edge. 建议
-                alpha = fitted ? lerp(.42h, alpha, submerged) : max(alpha, .82h * bed);
+                // 12-13 (QW, owner feedback): Expose real sand and pebbles near the bank, holding the deeper colour beyond the shelf. 建议
+                alpha = fitted ? lerp(.35h, .92h, smoothstep(.15h, 1.0h, i.shore.x)) : max(alpha, .82h * bed);
                 alpha += foam * .45h;
                 col = MixFog(col, i.atmosphere.x);
                 return half4(col, saturate(alpha));
