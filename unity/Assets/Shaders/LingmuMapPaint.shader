@@ -1,145 +1,163 @@
-// Studio Ghibli 3/4 bird's-eye illustrated island map shader (matching 07_世界地图.jpg):
-// - Background clear alpha = 0 vs opaque island/cliff alpha = 1 gives a crisp, exact island silhouette.
-// - Sea pixels (< 0.5 alpha): multi-ring turquoise coral-reef halo, hand-painted cream coastal surf foam & secondary ripple,
-//   and luminous Ghibli cerulean watercolor ocean washes with subtle brush strokes.
-// - Land pixels (>= 0.5 alpha): edge-preserving eight-sector Kuwahara gouache brushwork (clamped to land texels so sea never bleeds in),
-//   vibrant sunlit meadow/roof gouache pigments, warm sepia-umber watercolor contours, and cold-pressed paper grain.
+// 12-13 (QW, owner feedback): Stamp painted swatches through layout coverage, independently of camera, weather and time of day. 建议
 Shader "Hidden/Lingmu/MapPaint"
 {
     Properties
     {
-        _MainTex ("Map photo", 2D) = "white" {}
-        _Paper ("Paper colour", Color) = (0.98, 0.95, 0.88, 1)
-        _Radius ("Brush size (texels)", Float) = 1.55
-        _Indoor ("Indoor mode", Float) = 0
+        // 12-13 (QW, owner feedback): The coverage alpha carries the cloud shadow below the floating island. 建议
+        _MainTex ("Land, pond, path and halo coverage", 2D) = "black" {}
+        _PaperTex ("Gouache", 2D) = "white" {}
+        _Sea ("Cloud sea", 2D) = "white" {}
+        _SkyBounds ("Cloud paper bounds", Vector) = (0,0,1,1)
+        _Icons ("Landmarks", 2D) = "white" {}
+        _Village ("Village", 2D) = "white" {}
+        _Banks ("Banks", 2D) = "white" {}
+        _Grid ("Layout", Vector) = (1,1,0,0)
+        _Bounds ("Paper bounds", Vector) = (0,0,1,1)
     }
     SubShader
     {
         ZTest Always Cull Off ZWrite Off
+        HLSLINCLUDE
+        #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
+        TEXTURE2D(_MainTex); SAMPLER(sampler_MainTex);
+        TEXTURE2D(_PaperTex); SAMPLER(sampler_PaperTex);
+        TEXTURE2D(_Sea); SAMPLER(sampler_Sea);
+        TEXTURE2D(_Icons); SAMPLER(sampler_Icons);
+        TEXTURE2D(_Village); SAMPLER(sampler_Village);
+        TEXTURE2D(_Banks); SAMPLER(sampler_Banks);
+        CBUFFER_START(UnityPerMaterial)
+            // 12-13 (QW, owner feedback): Use the same sky rectangle as the UI behind the cached map.
+            float4 _Grid, _Bounds, _SkyBounds;
+        CBUFFER_END
+        struct Vertex { float3 position : POSITION; float3 uv : TEXCOORD0; };
+        struct Varyings { float4 pos : SV_POSITION; float3 uv : TEXCOORD0; };
+
+        // 12-13 (QW, owner feedback): Both the main island and the bridge islet shade the same pale cloud layer. 建议
+        half3 cloudShade()
+        {
+            #if defined(UNITY_COLORSPACE_GAMMA)
+                return half3(.63h, .74h, .85h);
+            #else
+                return half3(.355h, .507h, .692h);
+            #endif
+        }
+
+        // 12-13 (QW, owner feedback): Mesh coordinates are texture UVs. Write directly to the target in native raster order. 建议
+        Varyings vert(Vertex v)
+        {
+            Varyings o;
+            float2 clipPos = v.position.xy * 2.0 - 1.0;
+            #if UNITY_UV_STARTS_AT_TOP
+                clipPos.y = -clipPos.y;
+            #endif
+            o.pos = float4(clipPos, .5, 1.0);
+            o.uv = v.uv;
+            return o;
+        }
+        ENDHLSL
+
+        // 12-13 (QW, owner feedback): Render the cliff top, roads and ponds over cloud paper once. 建议
         Pass
         {
-            CGPROGRAM
-            #pragma vertex vert_img
-            #pragma fragment frag
-            #include "UnityCG.cginc"
-            sampler2D _MainTex; float4 _MainTex_TexelSize; fixed4 _Paper; float _Radius; float _Indoor;
+            HLSLPROGRAM
+            #pragma target 3.0
+            #pragma vertex vert
+            #pragma fragment ground
 
-            float hash(float2 p) { return frac(sin(dot(p, float2(12.9898, 78.233))) * 43758.5453); }
-            float vnoise(float2 p)
+            // 12-13 (QW, owner feedback): Reuse the mirrored paper coordinates for two half-height pigment strips. 建议
+            float2 paperUV(float2 p, float pitch)
             {
-                float2 i = floor(p), f = frac(p);
-                f = f * f * (3.0 - 2.0 * f);
-                float a = hash(i), b = hash(i + float2(1, 0)), c = hash(i + float2(0, 1)), d = hash(i + float2(1, 1));
-                return lerp(lerp(a, b, f.x), lerp(c, d, f.x), f.y);
+                float2 folded = abs(frac(p / (2.0 * pitch)) * 2.0 - 1.0);
+                folded.x = 1.0 - folded.x;
+                return .006 + .488 * folded;
             }
-            float lum(float3 c) { return dot(c, float3(0.299, 0.587, 0.114)); }
 
-            fixed4 frag(v2f_img i) : SV_Target
+            half3 swatch(float2 p, float2 corner, float pitch)
             {
-                float2 px = _MainTex_TexelSize.xy;
-                float4 center = tex2D(_MainTex, i.uv);
-                float grain = 0.978 + 0.044 * hash(floor(i.uv / px * 0.5));
-
-                // 1. WATERCOLOR SEA & COASTAL SURF FOAM (where camera cleared alpha = 0)
-                if (center.a < 0.5)
-                {
-                    if (_Indoor > 0.5)
-                    {
-                        float3 roomBg = float3(0.93, 0.88, 0.79) * grain;
-                        return fixed4(roomBg, 1);
-                    }
-                    float wobble = (vnoise(i.uv * float2(46.0, 34.0)) - 0.5) * 2.2 + (vnoise(i.uv * 115.0) - 0.5) * 0.9;
-                    float coastVar = 0.85 + 0.30 * vnoise(i.uv * float2(9.0, 12.0) + 3.7);
-                    float nearFoam = 0, midRipple = 0, shallowAccum = 0, shelfAccum = 0;
-                    static const float2 dirs[12] = {
-                        float2(1, 0), float2(0.866, 0.5), float2(0.5, 0.866), float2(0, 1),
-                        float2(-0.5, 0.866), float2(-0.866, 0.5), float2(-1, 0), float2(-0.866, -0.5),
-                        float2(-0.5, -0.866), float2(0, -1), float2(0.5, -0.866), float2(0.866, -0.5)
-                    };
-                    [unroll] for (int k = 0; k < 12; k++)
-                    {
-                        float2 d = dirs[k] * px;
-                        nearFoam  = max(nearFoam,  tex2D(_MainTex, i.uv + d * max(1.0, 2.6 + wobble * 0.85)).a);
-                        midRipple = max(midRipple, tex2D(_MainTex, i.uv + d * (8.5 + wobble * 1.3)).a);
-                        // Multi-ring weighted average produces a soft feathered turquoise glow instead of a hard constant-width stripe.
-                        shallowAccum += tex2D(_MainTex, i.uv + d * (6.0  * coastVar)).a * 0.42;
-                        shallowAccum += tex2D(_MainTex, i.uv + d * (13.0 * coastVar)).a * 0.34;
-                        shallowAccum += tex2D(_MainTex, i.uv + d * (22.0 * coastVar)).a * 0.24;
-
-                        shelfAccum += tex2D(_MainTex, i.uv + d * (18.0 * coastVar)).a * 0.36;
-                        shelfAccum += tex2D(_MainTex, i.uv + d * (30.0 * coastVar)).a * 0.30;
-                        shelfAccum += tex2D(_MainTex, i.uv + d * (44.0 * coastVar)).a * 0.22;
-                        shelfAccum += tex2D(_MainTex, i.uv + d * (62.0 * coastVar)).a * 0.12;
-                    }
-                    float shallowMask = smoothstep(0.02, 0.88, shallowAccum / 12.0);
-                    float shelfMask   = smoothstep(0.01, 0.92, shelfAccum / 12.0);
-                    // Ghibli watercolor sea palette (07_世界地图.jpg)
-                    float wave = vnoise(i.uv * float2(18.0, 42.0)) * 0.6 + vnoise(i.uv * float2(7.0, 15.0) + 5.3) * 0.4;
-                    float3 deepSea    = lerp(float3(0.24, 0.58, 0.76), float3(0.31, 0.67, 0.82), wave);
-                    float3 midSea     = lerp(float3(0.32, 0.70, 0.82), float3(0.41, 0.77, 0.85), wave);
-                    float3 shallowSea = float3(0.48, 0.83, 0.85);
-                    float3 surfCream  = float3(0.99, 0.98, 0.92);
-
-                    float3 sea = lerp(deepSea, midSea, pow(shelfMask, 0.85));
-                    sea = lerp(sea, shallowSea, pow(shallowMask, 0.82) * 0.72);
-                    // Delicate outer surf ripple ring
-                    float outerRing = saturate(midRipple - nearFoam) * smoothstep(0.42, 0.72, vnoise(i.uv * float2(34.0, 28.0) + 2.1));
-                    sea = lerp(sea, surfCream, outerRing * 0.36);
-                    // Soft hand-painted shoreline foam hugging the island base
-                    sea = lerp(sea, surfCream, smoothstep(0.18, 0.82, nearFoam) * 0.78);
-                    // Subtle horizontal gouache wave brush lines in open water
-                    float stroke = smoothstep(0.76, 0.93, vnoise(i.uv * float2(14.0, 88.0))) * (1.0 - shallowMask * 0.6);
-                    sea = lerp(sea, float3(0.84, 0.95, 0.97), stroke * 0.18);
-                    return fixed4(sea * grain, 1);
-                }
-
-                // 2. STUDIO GHIBLI GOUACHE ISLAND DIORAMA (alpha >= 0.5)
-                // Brush pass: eight pie-slice sectors round the pixel (two rays x three radii each); every sector's mean colour
-                // counts by how flat that sector is, so strokes follow edges without the square blocks of a four-quadrant
-                // Kuwahara (11-28: trees and cliffs read as mosaic squares on the map).
-                float2 t = px * _Radius;
-                float3 sum = 0; float wsum = 0;
-                [unroll] for (int k = 0; k < 8; k++)
-                {
-                    float3 m = 0, s2 = 0;
-                    [unroll] for (int j = 0; j < 2; j++)
-                    {
-                        float ang = (k + 0.25 + 0.5 * j) * 0.785398;
-                        float2 dir = float2(cos(ang), sin(ang));
-                        [unroll] for (int r = 1; r <= 3; r++)
-                        {
-                            float4 p = tex2D(_MainTex, i.uv + dir * t * r);
-                            float3 c = p.a > 0.5 ? p.rgb : center.rgb;
-                            m += c; s2 += c * c;
-                        }
-                    }
-                    m = (m + center.rgb) / 7.0; s2 = (s2 + center.rgb * center.rgb) / 7.0;
-                    float3 v = abs(s2 - m * m);
-                    float sd = sqrt(v.r + v.g + v.b) * 12.0;
-                    float w = 1.0 / (1.0 + sd * sd * sd * sd);
-                    sum += m * w; wsum += w;
-                }
-                float3 col = sum / wsum;
-
-                // Brighten & enrich Ghibli gouache saturation (lush sunlit greens, golden roofs, warm cliffs)
-                float l = lum(col);
-                col = lerp(float3(l, l, l), col, 1.22);
-                col = pow(max(col, 0.0001), 0.93) * float3(1.03, 1.04, 0.98);
-
-                // Warm sepia watercolor contour ink (including crisp island coast outline)
-                float2 e = px * 1.8;
-                float4 sx1 = tex2D(_MainTex, i.uv + float2(e.x, 0)), sx0 = tex2D(_MainTex, i.uv - float2(e.x, 0));
-                float4 sy1 = tex2D(_MainTex, i.uv + float2(0, e.y)), sy0 = tex2D(_MainTex, i.uv - float2(0, e.y));
-                float gx = lum(sx1.a > 0.5 ? sx1.rgb : center.rgb) - lum(sx0.a > 0.5 ? sx0.rgb : center.rgb);
-                float gy = lum(sy1.a > 0.5 ? sy1.rgb : center.rgb) - lum(sy0.a > 0.5 ? sy0.rgb : center.rgb);
-                float coastEdge = saturate(1.0 - min(min(sx1.a, sx0.a), min(sy1.a, sy0.a)));
-                float edge = max(saturate(length(float2(gx, gy)) * 2.4 - 0.11) * 0.55, coastEdge * 0.72);
-                float3 sepiaInk = float3(0.33, 0.25, 0.19);
-                col = lerp(col, sepiaInk, edge * 0.48);
-
-                return fixed4(saturate(col * grain), 1);
+                return SAMPLE_TEXTURE2D(_PaperTex, sampler_PaperTex, corner + paperUV(p, pitch)).rgb;
             }
-            ENDCG
+
+            half4 ground(Varyings i) : SV_Target
+            {
+                float2 local = float2(i.uv.x, 1.0 - i.uv.y) * _Bounds.zw;
+                float2 p = _Bounds.xy + local;
+                // 12-13 (QW, owner feedback): Read the wider floating shadow with the existing layout sample. 建议
+                half4 mask = SAMPLE_TEXTURE2D(_MainTex, sampler_MainTex, (p + 1.0) / (_Grid.xy + 2.0));
+                half3 sand = swatch(p, float2(0, 0), 9.0);
+                half3 paving = swatch(p, float2(.5, 0), 6.0);
+                if (_Grid.w > .5)
+                    return half4(lerp(sand, paving, .52h), smoothstep(.43h, .56h, mask.r));
+
+                // 12-13 (QW, owner feedback): Keep the brush grain and soften the meadow behind the original landmarks. 建议
+                half3 grass = swatch(p, float2(0, .5), 15.0);
+                grass = lerp(grass, grass.ggg, .06h);
+                float2 skyUV = (p - _SkyBounds.xy) / _SkyBounds.zw;
+                half3 sky = SAMPLE_TEXTURE2D(_Sea, sampler_Sea, float2(skyUV.x, 1.0 - skyUV.y)).rgb;
+                #if defined(UNITY_COLORSPACE_GAMMA)
+                    half fleck = (grass.g - .79h) * .45h + (sand.g - .88h) * .36h;
+                    half2 earthValues = half2(.72h, 1.12h);
+                #else
+                    half fleck = (grass.g - .59h) * .26h + (sand.g - .75h) * .19h;
+                    half2 earthValues = half2(.49h, 1.26h);
+                #endif
+
+                // 12-13 (QW, owner feedback): One bounded edge for both pond and sand. Switch pigments inside the opaque bank. 建议
+                half grain = clamp(fleck, -.035h, .035h);
+                half wet = mask.g + grain;
+                float2 strip = paperUV(p, 5.0) * float2(1.0, .5) + float2(.5, .5 + .25 * step(.365h, wet));
+                half3 pigment = SAMPLE_TEXTURE2D_LOD(_PaperTex, sampler_PaperTex, strip, 0).rgb;
+
+                // 12-13 (QW, owner feedback): Three concentric ochre values and a broken turf lip describe only the exposed top edge. 建议
+                half edge = mask.r + grain;
+                half lip = mask.r + grain * 2.2h;
+                half light = smoothstep(.40h, .45h, edge) * (1.0h - .48h * smoothstep(.52h, .57h, lip));
+                half3 earth = lerp(pigment, pigment.ggg, .2h) * lerp(earthValues.x, earthValues.y, light);
+                half3 land = lerp(earth, grass, smoothstep(.58h, .65h, lip));
+                land = lerp(land, sand, smoothstep(.23h, .71h, mask.b + fleck));
+                if (_Grid.z > .5)
+                    land = lerp(land, paving, 1.0h - smoothstep(3.52, 3.74, length(p - .5 * _Grid.xy) + fleck));
+                // 12-13 (QW, owner feedback): Keep a thin sand ribbon along the fitted waterline as it bends around inlets. 建议
+                land = lerp(land, sand, smoothstep(.28h, .35h, wet));
+                land = lerp(land, pigment, smoothstep(.38h, .44h, wet));
+
+                half3 air = lerp(sky, cloudShade(), smoothstep(.018h, .55h, mask.a));
+                half3 ink = lerp(air, land, smoothstep(.32h, .385h, edge));
+                float2 border = min(local, _Bounds.zw - local);
+                return half4(ink, smoothstep(.25, .75, min(border.x, border.y)));
+            }
+            ENDHLSL
+        }
+
+        // 12-13 (QW, owner feedback): Composite the illustrated miniatures and airship moorings in one ordered batch. 建议
+        Pass
+        {
+            Blend SrcAlpha OneMinusSrcAlpha, One OneMinusSrcAlpha
+            HLSLPROGRAM
+            #pragma target 3.0
+            #pragma vertex vert
+            #pragma fragment sticker
+            half4 sticker(Varyings i) : SV_Target
+            {
+                if (i.uv.z < .5) return SAMPLE_TEXTURE2D(_Icons, sampler_Icons, i.uv.xy);
+                if (i.uv.z < 1.5) return SAMPLE_TEXTURE2D(_Village, sampler_Village, i.uv.xy);
+                // 12-13 (QW, owner feedback): The bridge shadow quad uses UVs in units of the islet radius. 建议
+                if (i.uv.z > 2.5)
+                    return half4(cloudShade(), .9h * (1.0h - smoothstep(.88, 1.88, dot(i.uv.xy, i.uv.xy))));
+                // 12-13 (QW, owner feedback): Tint only the pale border on the bridge islet. Leave the sticker artwork and its alpha intact. 建议
+                half4 bank = SAMPLE_TEXTURE2D(_Banks, sampler_Banks, i.uv.xy);
+                if (i.uv.x < .5 && i.uv.y > .5)
+                {
+                    float2 d = i.uv.xy - float2(.25, .75);
+                    half ring = smoothstep(.036, .040, dot(d, d));
+                    #if defined(UNITY_COLORSPACE_GAMMA)
+                        bank.rgb *= lerp(1.0h, half3(.76h, .61h, .54h), ring * smoothstep(.29h, .45h, bank.b));
+                    #else
+                        bank.rgb *= lerp(1.0h, half3(.54h, .34h, .27h), ring * smoothstep(.068h, .171h, bank.b));
+                    #endif
+                }
+                return bank;
+            }
+            ENDHLSL
         }
     }
     FallBack Off

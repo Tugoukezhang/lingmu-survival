@@ -22,17 +22,111 @@ namespace Lingmu.UI
             {"door",("act_door","门",true)}, {"bridge",("act_build","吊桥",true)}, {"home",("act_door","回家园",true)},
             {"north",("lock","断桥",true)}, {"bed",("act_sleep","床",true)}, {"storage",("act_chest","仓库",true)},
             {"ship",("act_ship","出货箱",true)}, {"seeds",("act_seed","种子摊",true)}, {"expand",("act_build","扩建用地",true)},
-            {"decorate",("act_build","布置板",true)}
+            // 12-13 (QW, owner feedback): Keep the bridge pin, but name the completed landmark correctly.
+            {"decorate",("act_build","布置板",true)}, {"lighthouse",("act_build","灯塔",true)}
         };
+        // 12-13 (QW, owner feedback): Preserve GameUI's release hooks. Only mapPainted needs storage, shared by both views. 建议
         RenderTexture mapPhoto, mapPainted;
+        MapPaintLayer chart;
+        RawImage miniSea, miniPaper, miniFog;
+        Vector2 mapPan, lastMiniCenter;
+        float lastMiniSpan;
         float mapZoom = 1f;
         Texture2D cloudMask;
         Material mapCloudInk;
         byte[] cloudOpacity;
-        int cloudRevision = -1;
+        int cloudRevision = -1, miniRevision = -1;
         bool cloudsFading;
 
-        void ShowMapClouds(RectTransform scr, ExpeditionArea ex, Vector2 northWest, Vector2 southEast)
+        // 12-13 (QW, owner feedback): Build adds the modal directly to this canvas after the HUD, before BuildGuide's first RenderMinimap.
+        void OnTransformChildrenChanged()
+        {
+            if (miniRt && miniMe && miniRoot && !chart) BindMapHud();
+        }
+
+        // 12-13 (QW, owner feedback): Detach both unused targets so even the first legacy capture returns at its !miniRt guard.
+        void BindMapHud()
+        {
+            var raw = miniRoot.GetComponentInChildren<RawImage>(true);
+            if (!raw) return;
+            ReleasePhoto(ref miniRt); ReleasePhoto(ref miniPaintRt);
+            nextMini = float.PositiveInfinity;
+            raw.texture = null;
+            chart = miniRoot.gameObject.AddComponent<MapPaintLayer>();
+            if (session.Area is HouseArea) return;
+            miniSea = raw;
+            miniPaper = MapImage(raw.transform.parent, "mini chart");
+            chart.Follow = FollowMap;
+            FollowMap();
+        }
+
+        // 12-13 (QW, owner feedback): A north-up view uses world x and -z, with no camera height or perspective correction. 建议
+        static Vector2 MapPoint(Vector3 p) => new Vector2(p.x, -p.z) / HomeIslandLayout.TileSize;
+        static RawImage MapImage(Transform parent, string name)
+        {
+            var image = Rect(name, parent).Fill().gameObject.AddComponent<RawImage>();
+            image.raycastTarget = false;
+            return image;
+        }
+
+        // 12-13 (QW, owner feedback): An old save without coverage gets the entire island. Do not call IsCharted on incomplete data. 建议
+        bool HasChart(ExpeditionArea ex) => ex && ex.Island != null &&
+            (session.S.expedition?.chartedCells?.Length ?? 0) * 8 >= ex.Island.cols * ex.Island.rows;
+
+        // 12-13 (QW, owner feedback): Reuse the full map's texture, not its discovery timer. Only upload when the chart changes. 建议
+        void FollowMap()
+        {
+            if (!session.player || !mover || !mover.map || !mapPaint || !session.Area || mover.map.Cols == 0 || mover.map.Rows == 0) return;
+            if (chart.NeedsPaint || !mapPainted || !mapPainted.IsCreated())
+                chart.Paint(session, mover.map, mapPaint, ref mapPainted);
+            var ex = session.Area as ExpeditionArea;
+            // 12-13 (QW, owner feedback): Keep the uncovered fallback valid if chart data becomes available after the first frame. 建议
+            bool hasFog = HasChart(ex);
+            if (miniFog && miniFog.enabled != hasFog)
+            {
+                miniFog.enabled = hasFog; miniRevision = -1;
+            }
+            if (hasFog)
+            {
+                if (!miniFog) { miniFog = CloudLayer(miniPaper.transform.parent, ex, "mini clouds"); lastMiniSpan = 0; }
+                if (miniRevision != ex.ChartRevision)
+                {
+                    var bits = session.S.expedition.chartedCells;
+                    for (int i = 0; i < cloudOpacity.Length; i++)
+                        cloudOpacity[i] = (bits[i >> 3] & (1 << (i & 7))) == 0 ? byte.MaxValue : (byte)0;
+                    cloudMask.SetPixelData(cloudOpacity, 0); cloudMask.Apply(false, false);
+                    miniRevision = ex.ChartRevision; cloudRevision = -1;
+                }
+            }
+            // 12-13 (QW, owner feedback): Match UpdateMinimapPins' 72 UI units per 11 metres and the actual mask diameter. 建议
+            float span = miniPaper.rectTransform.rect.width * (11f / 72f) / HomeIslandLayout.TileSize;
+            var center = MapPoint(session.player.position);
+            if (span <= 0 || center == lastMiniCenter && span == lastMiniSpan) return;
+            lastMiniSpan = span; lastMiniCenter = center;
+            Window(miniSea, miniPaper, miniFog, center, Vector2.one * span);
+        }
+
+        // 12-13 (QW, owner feedback): Extend the cloud sea past the paper in the same world coordinates as the paint shader. 建议
+        void Window(RawImage sea, RawImage paper, RawImage fog, Vector2 center, Vector2 size)
+        {
+            var b = chart.Bounds;
+            float left = center.x - size.x * .5f, bottom = center.y + size.y * .5f;
+            if (sea)
+            {
+                // 12-13 (QW, owner feedback): Keep cloud puffs aligned through zoom and pan on both map windows.
+                var sky = chart.SkyBounds;
+                sea.texture = chart.Sea;
+                sea.uvRect = new UnityEngine.Rect((left - sky.x) / sky.width, (sky.yMax - bottom) / sky.height,
+                    size.x / sky.width, size.y / sky.height);
+            }
+            paper.texture = mapPainted;
+            paper.uvRect = new UnityEngine.Rect((left - b.x) / b.width, (b.yMax - bottom) / b.height, size.x / b.width, size.y / b.height);
+            if (fog) fog.uvRect = new UnityEngine.Rect(left / cloudMask.width, bottom / cloudMask.height,
+                size.x / cloudMask.width, -size.y / cloudMask.height);
+        }
+
+        // 12-13 (QW, owner feedback): Both views can share this small mask because SetHud hides the circle while a panel is open. 建议
+        RawImage CloudLayer(Transform parent, ExpeditionArea ex, string name)
         {
             int w = ex.Island.cols, h = ex.Island.rows;
             if (!cloudMask)
@@ -41,24 +135,21 @@ namespace Lingmu.UI
                     { name = "expedition map coverage", filterMode = FilterMode.Bilinear, wrapMode = TextureWrapMode.Clamp };
                 cloudOpacity = new byte[w * h];
                 mapCloudInk = new Material(Resources.Load<Shader>("Shaders/ExpeditionMapClouds"));
-                // 12-12 (QT, precision round): Only replace the map pigment. Keep chart opacity and exploration samples intact.
                 mapCloudInk.SetTexture("_Puff", MapWash.texture);
                 mapCloudInk.SetTexture("_Sea", Resources.Load<Texture2D>("UI/Frame/expedition_cloud_sea"));
                 mapCloudInk.SetVector("_Grid", new Vector4(w, h, 0, 0));
             }
-            UpdateMapClouds(ex);
-            var layer = Rect("map clouds", scr).Fill().gameObject.AddComponent<RawImage>();
-            layer.raycastTarget = false; layer.texture = cloudMask; layer.material = mapCloudInk;
-            // Invert the same orthographic projection as the photo and pins, including the north/south flip.
-            var span = southEast - northWest;
-            layer.uvRect = new UnityEngine.Rect(-northWest.x / span.x, -northWest.y / span.y, 1 / span.x, 1 / span.y);
+            var layer = MapImage(parent, name);
+            layer.texture = cloudMask; layer.material = mapCloudInk;
+            return layer;
         }
 
+        // 12-13 (QW, owner feedback): Let only a full chart opening consume pending fades. Re-sync the circle on return. 建议
         void UpdateMapClouds(ExpeditionArea ex)
         {
-            if (!cloudMask || !cloudsFading && cloudRevision == ex.ChartRevision) return;
+            if (!cloudMask || !HasChart(ex) || !cloudsFading && cloudRevision == ex.ChartRevision) return;
             cloudsFading = ex.SampleMapClouds(cloudOpacity, Time.unscaledTime);
-            cloudRevision = ex.ChartRevision;
+            cloudRevision = ex.ChartRevision; miniRevision = -1;
             cloudMask.SetPixelData(cloudOpacity, 0); cloudMask.Apply(false, false);
         }
 
@@ -79,13 +170,6 @@ namespace Lingmu.UI
             return at;
         }
 
-        static void SizePhoto(ref RenderTexture texture, int w, int h, int depth, string name)
-        {
-            if (texture && (texture.width != w || texture.height != h)) ReleasePhoto(ref texture);
-            if (!texture) texture = new RenderTexture(w, h, depth, RenderTextureFormat.ARGB32)
-                { name = name, wrapMode = TextureWrapMode.Clamp, filterMode = FilterMode.Bilinear, antiAliasing = 1 };   // supersampled instead of MSAA (a 4x MSAA 1.5x shot is ~75 MB on a phone)
-        }
-
         void FillMap()
         {
             var id = session.Area?.Id;
@@ -97,63 +181,57 @@ namespace Lingmu.UI
                 "house" => ("我的小屋", "摆上亲手做的家具，把小屋布置成喜欢的样子。"),
                 _ => ("雾林浮岛", "20 点起雾，天黑前返航或扎营")
             };
-            // 12-12 (QT, precision round): Frame the map with a low-contrast theme backing. 建议
-            var scr = NewScreen(); Color sea = isHouse ? Hex("EDE4D0") : Hex("DDEBF0"); dim.color = sea;
+            // 12-13 (QW, owner feedback): Match uncovered safe-area margins to the new pale sky paper. 建议
+            var scr = NewScreen();
+            dim.color = isHouse ? Hex("EDE4D0") : Hex("CFEBF9");
             Canvas.ForceUpdateCanvases();
-            // 12-12 (QT, precision round): Keep the watermark behind the rendered photo and every chart marker.
-            var bg = Rect("map sea", scr).Fill().gameObject.AddComponent<Image>(); bg.color = sea;
-            Paper(bg.transform, true);
             var walk = mover ? mover.map : null;
-            if (!walk || walk.Cols == 0 || walk.Rows == 0 || session.Area == null)
+            if (!walk || walk.Cols == 0 || walk.Rows == 0 || session.Area == null || !mapPaint)
             {
                 Label(scr, "这里没有地图", FsBody, Ink, true).rectTransform.Fill();
                 CloseButton(scr, Close).TopR(20, 14, 96, 96); return;
             }
+            if (!chart) chart = miniRoot.gameObject.AddComponent<MapPaintLayer>();
+            chart.Paint(session, walk, mapPaint, ref mapPainted);
 
-            // 3/4 Studio Ghibli bird's-eye diorama framing (54° pitch reveals golden cliffs, cottage facades & fluffy canopies, matching 07_世界地图.jpg!)
-            const float RefW = 1920f, RefH = 1080f;
-            float w = scr.rect.width > 64 ? scr.rect.width : RefW, h = scr.rect.height > 64 ? scr.rect.height : RefH;
-            float aspect = w / h;
-            float tile = HomeIslandLayout.TileSize;
-            float worldW = walk.Cols * tile, worldH = walk.Rows * tile;
-            float pitch = isHouse ? 62f : 54f;
-            float sinP = Mathf.Sin(pitch * Mathf.Deg2Rad);
-            float baseUnit = Mathf.Max((worldW + 6f) / (w * .78f), (worldH * sinP + 6.5f) / (h * .84f));
-            float zoom = Mathf.Clamp(mapZoom, 0.85f, 1.65f);
-            float unit = baseUnit / zoom;
-            var islandMid = new Vector3(worldW * .5f - w * baseUnit * .045f, isHouse ? .4f : -.55f, -worldH * .5f - (isHouse ? 0f : 1.1f));
-            var focus = session.player && zoom > 1.05f
-                ? Vector3.Lerp(islandMid, new Vector3(session.player.position.x, islandMid.y, session.player.position.z), Mathf.Clamp01((zoom - 1f) * .75f))
-                : islandMid;
-            int pw = 1920, ph = Mathf.Clamp(Mathf.RoundToInt(1920 / aspect), 960, 1440);
-            // shot at 1.5x and painted down to 1x: the cut-out island rim no longer stair-steps (11-27 review)
-            SizePhoto(ref mapPhoto, pw * 3 / 2, ph * 3 / 2, 24, "map photo");
-            if (mapPaint) SizePhoto(ref mapPainted, pw, ph, 0, "map painted");
-            var cam = new GameObject("map camera").AddComponent<Camera>();
-            var camRot = Quaternion.Euler(pitch, 0, 0);
-            cam.enabled = false; cam.orthographic = true; cam.orthographicSize = h * unit * .5f; cam.aspect = aspect;
-            cam.transform.SetPositionAndRotation(focus - (camRot * Vector3.forward) * 120f, camRot);
-            cam.nearClipPlane = 5f; cam.farClipPlane = 320f;
-            cam.clearFlags = CameraClearFlags.SolidColor;
-            cam.backgroundColor = new Color(.24f, .64f, .78f, 0f);
-            cam.cullingMask = ~(1 << 5) & ~(1 << PetStage.Layer);
+            // 12-13 (QW, owner feedback): Fit a metre-square grid and allow for the town tower and southern moorings. Keep player-biased zoom. 建议
+            float w = scr.rect.width > 64 ? scr.rect.width : 1920, h = scr.rect.height > 64 ? scr.rect.height : 1080;
+            float zoom = Mathf.Clamp(mapZoom, .85f, 1.65f);
+            bool town = id == "town";
+            float scale = Mathf.Min(w * .8f / (walk.Cols + 5), h * .92f / (walk.Rows + (town ? 5 : 2)));
+            var middle = new Vector2(walk.Cols * .5f, walk.Rows * .5f);
+            var focus = middle + new Vector2(w * (town ? .02f : -.05f) / scale, town ? -1.55f : isHouse ? -.5f : .85f);
+            if (session.player && zoom > 1.05f)
+                focus = Vector2.Lerp(focus, MapPoint(session.player.position), Mathf.Clamp01((zoom - 1) * .75f));
+            var span = new Vector2(w, h) / (scale * zoom);
+            if (poppedFor != "map") mapPan = Vector2.zero;
+            var limit = new Vector2(walk.Cols, walk.Rows) * .5f;
+            Vector2 ClampPan(Vector2 p) => Vector2.Min(limit, Vector2.Max(-limit, p));
+            var center = focus + mapPan;
             Vector2 Uv(Vector3 p)
             {
-                var vp = cam.WorldToViewportPoint(p);
-                return new Vector2(vp.x, vp.y);
+                var delta = MapPoint(p) - center;
+                return new Vector2(.5f + delta.x / span.x, .5f - delta.y / span.y);
             }
+
+            // 12-13 (QW, owner feedback): Keep existing pins and treasure sense above the clouds. Never retain the vacant-lot sign after purchase. 建议
             RefreshGoal();
             var ex = session.Area as ExpeditionArea;
-            var mapGoal = ChartGoal(ex);
-            Vector2? destination = mapGoal.HasValue ? Uv(mapGoal.Value + Vector3.up * .25f) : (Vector2?)null;
-            var meUv = session.player ? Uv(session.player.position + Vector3.up * .35f) : new Vector2(.5f, .5f);
+            bool charted = HasChart(ex);
+            var mapGoal = ChartGoal(charted ? ex : null);
+            Vector2? destination = mapGoal.HasValue ? Uv(mapGoal.Value) : (Vector2?)null;
+            var meUv = session.player ? Uv(session.player.position) : new Vector2(.5f, .5f);
             var spotsProjected = new List<(Spot sp, Vector2 uv)>();
-            foreach (var sp in ex ? ex.ChartSpots() : session.Area.MapSpots()) spotsProjected.Add((sp, Uv(sp.pos + Vector3.up * .25f)));
-            var northWest = Uv(Vector3.zero); var southEast = Uv(new Vector3(worldW, 0, -worldH));
-            try { CaptureMapCamera(cam, mapPhoto, mapPainted, isHouse); } finally { Destroy(cam.gameObject); }
-            Texture picture = mapPaint && mapPainted ? mapPainted : mapPhoto;
-            var photo = Rect("photo", scr).Fill().gameObject.AddComponent<RawImage>(); photo.texture = picture; photo.raycastTarget = false;
-            if (ex) ShowMapClouds(scr, ex, northWest, southEast);
+            foreach (var sp in charted ? ex.ChartSpots() : session.Area.MapSpots())
+            {
+                if (sp.kind == "expand" && session.S.world?.expanded == true) continue;
+                spotsProjected.Add((sp, Uv(sp.pos)));
+            }
+            var ocean = isHouse ? null : MapImage(scr, "map sea");
+            var paper = MapImage(scr, "island chart");
+            var fog = charted ? CloudLayer(scr, ex, "map clouds") : null;
+            if (fog) UpdateMapClouds(ex);
+            Window(ocean, paper, fog, center, span);
             if (!isHouse)
             {
                 for (int i = 0; i < 4; i++)
@@ -171,6 +249,31 @@ namespace Lingmu.UI
             }
 
             var marks = Rect("marks", scr).Fill();
+            // 12-13 (QW, owner feedback): Drag texture windows and their marks together. Only reflow signs after release, never repaint on drag. 建议
+            paper.raycastTarget = true;
+            var drag = paper.gameObject.AddComponent<MapPaintDrag>();
+            var start = mapPan;
+            drag.Move = delta =>
+            {
+                float pixels = scale * zoom;
+                mapPan = ClampPan(mapPan + new Vector2(-delta.x, delta.y) / (canvas.scaleFactor * pixels));
+                Window(ocean, paper, fog, focus + mapPan, span);
+                var offset = (mapPan - start) * pixels;
+                marks.anchoredPosition = new Vector2(-offset.x, offset.y);
+            };
+            drag.Settle = () => { if (openPanel == "map" && box == scr && mapPan != start) Fill("map"); };
+
+            // 12-13 (QW, owner feedback): Preserve the room's live furniture on the floor plan using the existing inventory illustrations. 建议
+            if (isHouse && session.S.house?.items != null)
+                foreach (var item in session.S.house.items)
+                {
+                    if (!House.IsFurniture(item.id)) continue;
+                    var (fw, fh) = House.Footprint(item.id, item.rot);
+                    var anchor = Uv(HouseArea.Cell(item.x + (fw - 1) * .5f, item.y + (fh - 1) * .5f));
+                    var furniture = KitGlyph(marks, item.id, Icon(item.id));
+                    furniture.Dock(anchor.x, anchor.y, .5f, .5f, 0, 0, fw * scale * zoom, fh * scale * zoom);
+                    if (House.Furniture[item.id].floor) furniture.transform.SetAsFirstSibling();
+                }
             var legend = new List<(string icon, string label)>();
             var signed = new HashSet<string>(); var taken = new List<UnityEngine.Rect>(); var pins = new List<(Vector2 uv, string icon)>();
             // 12-12 (QR, review round 9): Reserve the whole inset paper including its legend when placing map labels. 建议
@@ -194,6 +297,8 @@ namespace Lingmu.UI
             taken.Add(new UnityEngine.Rect(w - 188, h * .5f - 292, 188, 552));
             taken.Add(new UnityEngine.Rect(24, h - 150, 568, 144));
             taken.Add(new UnityEngine.Rect(w - 154, h - 150, 154, 150));
+            // 12-13 (QW, owner feedback): Reserve real sticker areas as well as the points at their doors.
+            chart.ReserveLandmarks(taken, center, new Vector2(w, h), scale * zoom);
             var islandCenter = spotsProjected.Count > 0
                 ? new Vector2(spotsProjected.Average(x => x.uv.x) * w, spotsProjected.Average(x => x.uv.y) * h)
                 : new Vector2(w * .52f, h * .50f);
@@ -204,6 +309,8 @@ namespace Lingmu.UI
             {
                 if (uv.x < .03f || uv.x > .97f || uv.y < .04f || uv.y > .95f) continue;
                 if (!MapKinds.TryGetValue(sp.kind, out var kind)) continue;
+                // 12-13 (QW, owner feedback): A rebuilt crossing must not read as a broken one.
+                if (sp.kind == "north" && session.S.world?.bridge == true) kind = ("act_build", "星光之桥", true);
                 if (!legend.Any(l => l.label == kind.label)) legend.Add((kind.icon, kind.label));
                 if (kind.sign && signed.Add(kind.label)) Sign(marks, uv, kind.icon, kind.label, taken, islandCenter, w, h);
                 else if (!pins.Any(p => p.icon == kind.icon && Vector2.Scale(p.uv - uv, new Vector2(w, h)).sqrMagnitude < 42 * 42))
@@ -214,7 +321,8 @@ namespace Lingmu.UI
                 // 12-12 (QT, precision round): Give the heading arrow a cream sticker edge and a readable caption. 建议
                 Medal(marks, "location", 52, Picked).Dock(meUv.x, meUv.y, .5f, .5f, 0, 18, 52, 52);
                 var you = Panel(marks, "you", Yellow, UiKit.Pointer, false).Dock(meUv.x, meUv.y, .5f, .5f, 0, 18, 46, 46);
-                you.localEulerAngles = new Vector3(0, 0, mover ? Mathf.Atan2(mover.Facing.z * sinP, mover.Facing.x) * Mathf.Rad2Deg : 90);
+                // 12-13 (QW, owner feedback): North is up on both maps. 建议
+                you.localEulerAngles = new Vector3(0, 0, mover ? Mathf.Atan2(mover.Facing.z, mover.Facing.x) * Mathf.Rad2Deg : 90);
                 var here = Panel(marks, "chip here", WoodMid, Capsule, false, true).Dock(meUv.x, meUv.y, .5f, 0, 0, 48, 156, 48);
                 Single(Label(here, "你在这里", FsMin, Ivory, true)).Pad(8, 0, 8, 0);
             }
@@ -282,8 +390,12 @@ namespace Lingmu.UI
         {
             // 11-29 M-14: radial outward + vertical leader search lets dense island labels spill cleanly into open sea margins.
             // 12-12 (QT, precision round): Include the white die-cut and action symbol in the label collision width. 建议
-            var chip = Panel(parent, "sign " + label, Milk, Capsule, false, true).rectTransform;
-            Panel(chip, "ink", WoodMid, Capsule, false).rectTransform.Fill(3);
+            // 12-13 (QW, owner feedback): Use the blank wooden plaque on the Village page, retaining the action seal and leader. 建议
+            var chip = Rect("sign " + label, parent);
+            var board = MapImage(chip, "ink");
+            board.texture = chart.Village; board.color = Hex("BCAC9F");
+            board.uvRect = new UnityEngine.Rect(389f / 512, 39f / 512, 118f / 512, 50f / 512);
+            board.rectTransform.Fill(-4);
             var t = Single(Label(chip, label, FsMin, Ivory, true, TextAlignmentOptions.Left)); t.Pad(52, 0, 14, 0);
             float width = Mathf.Max(106, t.GetPreferredValues(label).x + 72);
             const float signH = 52f, pad = 10f;

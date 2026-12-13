@@ -7,10 +7,27 @@ Shader "Lingmu/ExpeditionMapClouds"
         // 12-12 (QT, precision round): Paint chart fog with the approved opaque cloud sea.
         _Sea ("Cloud sea", 2D) = "white" {}
         _Grid ("Island cells", Vector) = (1,1,0,0)
+        // 12-13 (QW, owner feedback): Accept the existing UGUI circle mask on the HUD while the full-screen layer stays unmasked. 建议
+        _StencilComp ("Stencil comparison", Float) = 8
+        _Stencil ("Stencil ID", Float) = 0
+        _StencilOp ("Stencil operation", Float) = 0
+        _StencilWriteMask ("Stencil write mask", Float) = 255
+        _StencilReadMask ("Stencil read mask", Float) = 255
+        _ColorMask ("Color mask", Float) = 15
     }
     SubShader
     {
         Tags { "Queue"="Transparent" "RenderType"="Transparent" "IgnoreProjector"="True" }
+        // 12-13 (QW, owner feedback): Honour the round HUD stencil so no cloud corners spill onto the clock.
+        Stencil
+        {
+            Ref [_Stencil]
+            Comp [_StencilComp]
+            Pass [_StencilOp]
+            ReadMask [_StencilReadMask]
+            WriteMask [_StencilWriteMask]
+        }
+        ColorMask [_ColorMask]
         Blend SrcAlpha OneMinusSrcAlpha
         ZTest [unity_GUIZTestMode]
         ZWrite Off
