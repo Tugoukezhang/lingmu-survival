@@ -134,7 +134,9 @@ namespace Lingmu.UI
             if (on)
             {
                 var at = spot.pos + Vector3.up * .06f; float size = 1.5f + .065f * Mathf.Sin(Time.unscaledTime * 4);
-                Lingmu.World.OutdoorFixture.FitDeck(ref at, ref size, .48f);   // 12-07: stays on a dock's boards
+                // 12-13 (QV merge review): a 1.5 m ring spilled over the neighbouring plots. A plot ring stays inside its own 1 m tile. 建议
+                if (spot.kind == "plot") { at.y += .02f; size = .88f + .04f * Mathf.Sin(Time.unscaledTime * 4); }
+                else Lingmu.World.OutdoorFixture.FitDeck(ref at, ref size, .48f);   // 12-07: stays on a dock's boards
                 ring.transform.position = at;
                 ring.transform.localScale = Vector3.one * size;
             }

@@ -2,8 +2,9 @@ Shader "Lingmu/Outdoor Ground"
 {
     Properties
     {
-        _Mode("Path / lantern / fire", Float) = 0
-        _SplatMap("Island path mask", 2D) = "black" {}
+        // 12-13 (QV, review round 11): Fitted lanterns reuse the mask slot for the original glow cell.
+        _Mode("Path / lantern / fire / fitted pool", Float) = 0
+        _SplatMap("Island path mask or pool atlas", 2D) = "black" {}
         // 12-07: lantern pools default to .62; the dock lifts its own (dark night planks barely warmed at .62) 建议
         _Gain("Lantern gain", Float) = .62
         // 12-06 (GPT review "two yellow dabs draw attention to the dock"): lantern and coal glows light the ground under
@@ -30,21 +31,33 @@ Shader "Lingmu/Outdoor Ground"
             half _LingmuWetness, _LingmuLamplight;
             // 12-13 (QU, review round 10): The selected hearth owns its ground gain, distant fires retain the existing decal.
             float4 _LingmuFireLight;
-            half4 _LingmuPoolTint;
+            // 12-13 (QV, review round 11): Wet daytime lamps must not trigger the night palette.
+            half4 _LingmuPoolTint, _LingmuNightTone;
             TEXTURE2D(_SplatMap); SAMPLER(sampler_SplatMap);
             struct V { float4 pos : POSITION; float2 uv : TEXCOORD0; };
             struct F { float4 pos : SV_POSITION; float2 uv : TEXCOORD0; float3 ws : TEXCOORD1; half fog : TEXCOORD2; };
             F Vert(V v)
             {
                 F o; o.ws = TransformObjectToWorld(v.pos.xyz); o.pos = TransformWorldToHClip(o.ws);
-                o.uv = v.uv; o.fog = ComputeFogFactor(o.pos.z); return o;
+                // 12-13 (QV, review round 11): Retain the padded atlas footprint of the fitted quad in LingmuAmbientFx. 建议
+                o.uv = _Mode > 2.5h ? float2(.125, .75) + (v.uv - .5) * float2(112.0 / 512.0, 112.0 / 256.0) : v.uv;
+                o.fog = ComputeFogFactor(o.pos.z); return o;
             }
             half4 Frag(F i) : SV_Target
             {
                 half3 color; half alpha;
-                if (_Mode < .5h)
+                // 12-13 (QV, review round 11): Fitted pools and wet paths share one sample. Leave the coal bed and shop on their own blend modes. 建议
+                if (_Mode < .5h || _Mode > 2.5h)
                 {
                     half4 mask = SAMPLE_TEXTURE2D(_SplatMap, sampler_SplatMap, i.uv);
+                    // 12-13 (QV, review round 11): Replace cool grass under the lamp with a peach wash. Keep dusk and the rainy daylight cutoff. 建议
+                    if (_Mode > 2.5h)
+                    {
+                        half wetFloor = .34h * _LingmuWetness;
+                        half dusk = saturate((_LingmuLamplight - wetFloor) / (1.0h - wetFloor));
+                        half4 wash = lerp(half4(.20h, .13h, .062h, .08h), half4(.26h, .164h, .116h, .42h), _LingmuNightTone.w);
+                        return half4(mask.rgb, 1.0h) * wash * (mask.a * dusk);
+                    }
                     alpha = _LingmuWetness * smoothstep(.09h,.62h,mask.r) * (1-smoothstep(.12h,.4h,mask.b)) * .42h;
                     Light sun = GetMainLight();
                     half3 view = GetWorldSpaceNormalizeViewDir(i.ws);

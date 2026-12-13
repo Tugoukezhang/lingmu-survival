@@ -18,8 +18,8 @@ namespace Lingmu.World
         IslandTerrain land;
         IslandWalkMap walk;
         Transform props, flock;
+        // 12-13 (QV, review round 11): The shared card batch is the only visible firefly source.
         AmbientFxPool pool;
-        ParticleSystem swarm;
         GameObject oldDust;
         readonly List<Renderer> hidden = new();
         // 12-12 (QT, precision round): Keep the fuel switch and both legacy emitters so they can be restored together.
@@ -27,8 +27,8 @@ namespace Lingmu.World
         // 12-12 (QT, precision round): Lamps and lit fires compete for the same local point light.
         NightLightPools lights;
         readonly List<(FxEmitter fire, Light source, ParticleSystem sparks, ParticleSystem puffs)> fires = new();
+        // 12-13 (QV, review round 11): Fireflies use the cached sites directly, with no second swarm buffer.
         readonly List<Vector3> flues = new(), banks = new(), ponds = new(), clouds = new();
-        readonly ParticleSystem.Particle[] insects = new ParticleSystem.Particle[20];
         int fireCount, day, seed;
         string weather;
         float time;
@@ -107,7 +107,8 @@ namespace Lingmu.World
             // 12-12 (QT, precision round): Restore the borrowed scene lights and fitted decals.
             lights?.Release(); lights = null;
             hidden.Clear(); fires.Clear(); flues.Clear(); banks.Clear(); ponds.Clear(); clouds.Clear();
-            props = null; flock = null; swarm = null; oldDust = null;
+            // 12-13 (QV, review round 11): The legacy swarm stays owned by AmbientCritters.
+            props = null; flock = null; oldDust = null;
             pool?.Release(); pool = null;
         }
 
@@ -213,13 +214,13 @@ namespace Lingmu.World
                 }
         }
 
-        // 12-12 (QS, review round 10): Keep the existing avoidance, glides and night simulation as pose sources. The shared mesh draws them once instead of one renderer per wing. 建议
+        // 12-13 (QV, review round 11): Keep butterfly poses and hide the legacy swarm while the firefly clusters are drawn.
         void BindCritters()
         {
             if (!walk || !TryGetComponent<AmbientCritters>(out var critters)) return;
             flock = transform.Find("ambient critters");
             if (!flock) return;
-            swarm = flock.GetComponent<ParticleSystem>();
+            // 12-13 (QV, review round 11): Keep the original renderer restorable without sampling its wandering particles.
             foreach (var r in flock.GetComponentsInChildren<Renderer>(true))
             {
                 if (r.forceRenderingOff) continue;
@@ -272,7 +273,8 @@ namespace Lingmu.World
             var paths = land.Layout?.PathSegments();
             if (props)
                 foreach (var t in props.GetComponentsInChildren<Transform>())
-                    if (Foliage.KindOf(t.name) is "bush" or "shrub")
+                    // 12-13 (QV, review round 11): An unlit grove needs fixed focal sites even where there is no path.
+                    if (Foliage.KindOf(t.name) is "bush" or "shrub" or "tree" or "pine")
                         banks.Add(t.position + Vector3.right * .56f);
             for (int z = 0; z < land.Rows; ++z) for (int x = 0; x < land.Cols; ++x)
             {
@@ -375,55 +377,53 @@ namespace Lingmu.World
             }
         }
 
-        // 12-13 (QU, review round 10): Spend the existing quota around live fires and glass first. Keep each orbit anchored when the player moves. 建议
+        // 12-13 (QV, review round 11): Keep two nearby groups. Rank live lights ahead of equally close verges without sorting or copying the swarm. 建议
         void Fireflies()
         {
-            int shown = 0, limit = DeviceTier.ReduceParticles ? 8 : 16;
-            void Cluster(Vector3 centre, int count)
+            Vector3 first = default, second = default;
+            float best = float.MaxValue, next = float.MaxValue, cutoff = float.MaxValue;
+            void Offer(Vector3 centre, bool lit)
             {
                 centre.y = focus.y;
-                float weight = Mathf.InverseLerp(64, 25, (centre - focus).sqrMagnitude);
-                if (weight <= 0) return;
-                int seedAt = Mathf.RoundToInt(centre.x * 31 - centre.z * 73);
-                for (int i = 0; i < count && shown < limit; i++)
+                float sq = (centre - focus).sqrMagnitude;
+                if (sq >= 36) return;
+                float score = lit ? sq - 9 : sq;
+                if (score >= next) { cutoff = Mathf.Min(cutoff, score); return; }
+                cutoff = next;
+                if (score < best)
                 {
-                    float r = Salt(seedAt + i), angle = Tau * (i / (float)count + .18f * r);
-                    var p = centre + new Vector3(Mathf.Cos(angle), 0, Mathf.Sin(angle)) * (.95f + .68f * r);
-                    if (land.GroundAt(p) == null || (p - focus).sqrMagnitude < .36f) continue;
-                    p.y = land.FootHeightAt(p.x, -p.z) + .37f + .66f * r;
-                    Blink(p, r, weight);
-                    shown++;
+                    second = first; next = best;
+                    first = centre; best = score;
                 }
+                else { second = centre; next = score; }
             }
             foreach (var f in fires)
                 if (f.fire && f.fire.isActiveAndEnabled && (f.source ? f.source.enabled : f.fire.addLight))
-                    Cluster(f.fire.transform.position, 4);
-            for (int i = 0; i < lights.Lamps.Count && shown < limit; ++i)
+                    Offer(f.fire.transform.position, true);
+            for (int i = 0; i < lights.Lamps.Count; ++i)
             {
                 var lamp = lights.Lamps[i];
-                if (lamp.owner && lamp.owner.gameObject.activeInHierarchy) Cluster(lamp.glass, 2);
+                if (lamp.owner && lamp.owner.gameObject.activeInHierarchy) Offer(lamp.glass, true);
             }
-            for (int i = 0; i < banks.Count && shown < limit; ++i)
+            foreach (var site in banks) Offer(site, false);
+
+            // 12-13 (QV, review round 11): Use the same seeded orbit in both slots so changing rank cannot move a group. 建议
+            int count = DeviceTier.ReduceParticles ? 3 : 4;
+            void Cluster(Vector3 centre, float score)
             {
-                var p = banks[i];
-                float sq = (p - focus).sqrMagnitude;
-                if (sq >= 64) continue;
-                float r = Salt(i);
-                p.y = land.SurfaceHeightAt(p.x, -p.z) + .37f + .66f * r;
-                Blink(p, r, Mathf.InverseLerp(64, 25, sq));
-                ++shown;
+                float weight = Mathf.InverseLerp(36, 12, (centre - focus).sqrMagnitude);
+                // 12-13 (QV, review round 11): Fade a group as the next site catches up to avoid popping while walking. 建议
+                weight *= Mathf.Clamp01((cutoff - score) * .5f);
+                int seedAt = Mathf.RoundToInt(centre.x * 31 - centre.z * 73);
+                for (int i = 0; i < count; i++)
+                {
+                    float r = Salt(seedAt + i), angle = Tau * (i / (float)count + .18f * r);
+                    var p = centre + new Vector3(Mathf.Cos(angle), 0, Mathf.Sin(angle)) * (.59f + .45f * r);
+                    Blink(p, r, weight);
+                }
             }
-            if (!night || !swarm) return;
-            // 12-13 (QU, review round 10): Leave fewer wandering cores in the unlit distance. 建议
-            int n = Mathf.Min(swarm.GetParticles(insects), limit / 2);
-            for (int i = 0; i < n; ++i)
-            {
-                var bug = insects[i];
-                var p = bug.position;
-                if (land.GroundAt(p) == null) continue;
-                p.y = land.SurfaceHeightAt(p.x, -p.z) + Mathf.Clamp(p.y, .37f, 1.03f);
-                Blink(p, Salt((int)bug.randomSeed), Fade(Mathf.Clamp01(bug.remainingLifetime / bug.startLifetime)));
-            }
+            if (best < float.MaxValue) Cluster(first, best);
+            if (next < float.MaxValue) Cluster(second, next);
         }
 
         // 12-12 (QS, review round 10): Independent two-to-four-second breaths. Keep the darkest part of the pulse visible and the highest point below the low branches. 建议
@@ -432,14 +432,18 @@ namespace Lingmu.World
             float phase = Tau * r;
             p.x += .29f * Mathf.Sin(time * .78f + phase);
             p.z += .24f * Mathf.Cos(time * .53f + phase);
+            // 12-13 (QV, review round 11): Check the drifted position and fade at the hero instead of crossing the face. 建议
+            if (land.GroundAt(p) == null) return;
+            strength *= Mathf.InverseLerp(.36f, .81f, (p - focus).sqrMagnitude);
+            p.y = land.FootHeightAt(p.x, -p.z) + .37f + .66f * r;
             p.y += .12f * Mathf.Sin(time * 1.3f + phase);
             float pulse = .5f + .5f * Mathf.Sin(time * (1.65f + 1.4f * r) + phase);
-            // 12-13 (QU, review round 10): Enlarge and lighten the phone-sized core. Keep the same halo size and alpha multiplier. 建议
-            float a = (.46f + .54f * pulse) * strength * (dusk ? .77f : 1);
-            float size = .108f + .032f * pulse;
+            // 12-13 (QV, review round 11): Keep a bright pin of light at minimum pulse and let the existing soft brush carry the halo. 建议
+            float a = (.72f + .28f * pulse) * strength * (dusk ? .77f : 1);
+            float size = .075f + .025f * pulse;
             float halo = .24f + .085f * (.5f + .5f * Mathf.Sin(time * (1.65f + 1.4f * r) + phase - .28f));
-            pool.Card(Cell.Firefly, p, halo, halo, new Color(.64f, .83f, .18f, a * .23f));
-            pool.Card(Cell.Firefly, p, size, size, new Color(1, .98f, .48f, a));
+            pool.Card(Cell.Firefly, p, halo, halo, new Color(.82f, .90f, .36f, a * .24f));
+            pool.Card(Cell.Firefly, p, size, size, new Color(1, 1, .66f, a));
         }
 
         // 12-12 (QT, precision round): Ribbons replace the old Smoke cards. The fire switch drives the plume, embers and shared light together.

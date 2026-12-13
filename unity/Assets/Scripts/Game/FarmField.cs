@@ -14,12 +14,15 @@ namespace Lingmu.Game
 {
     public class FarmField : MonoBehaviour
     {
-        class PlotView { public Transform root; public MeshRenderer soil, leaves, produce; public MeshFilter leafMesh, produceMesh; public string shown = "?"; }   // "?": nothing applied yet
+        // 12-13 (QV, review round 11): Only watered plots split off the damp edge. Keep a single dry draw.
+        class PlotView { public Transform root; public MeshRenderer soil, leaves, produce; public MeshFilter soilMesh, leafMesh, produceMesh; public string shown = "?"; }   // "?": nothing applied yet
         readonly Dictionary<string, PlotView> views = new Dictionary<string, PlotView>();
         readonly Dictionary<string, (Mesh mesh, Material mat)> plantCache = new Dictionary<string, (Mesh, Material)>();
         readonly Dictionary<string, Mesh> produceCache = new Dictionary<string, Mesh>();
         Material soilDry, soilWet, leafBroad, leafThin, head, ear, produceMat;
-        Mesh soilMesh;
+        // 12-13 (QV, review round 11): Share the same pair of swatches and meshes across both fields.
+        Mesh soilMesh, wateredMesh;
+        Material[] dryLayers, wetLayers;
         MaterialPropertyBlock mpb;
         float next;
 
@@ -33,12 +36,17 @@ namespace Lingmu.Game
             var soil = Resources.Load<Texture2D>("Textures/Ground/FarmSoil");
             if (soil) { soilDry.SetTexture("_BaseMap", soil); soilWet.SetTexture("_BaseMap", soil); }
             soilDry.SetFloat("_BumpScale", .30f); soilWet.SetFloat("_BumpScale", .20f);
-            soilWet.SetColor("_BaseColor", new Color(.56f, .50f, .46f));
-            soilWet.SetFloat("_Smoothness", .30f);
+            // 12-13 (QV, review round 11): Lit's Color property expects sRGB. Preserve the same crumbs, with cooler linear ratios at the wet edge and centre. 建议
+            soilWet.SetColor("_BaseColor", new Color(.72f, .74f, .76f).gamma);
+            var centre = new Material(soilWet) { name = "Damp loam", hideFlags = HideFlags.DontSave };
+            centre.SetColor("_BaseColor", new Color(.76f, .78f, .80f).gamma);
+            centre.SetFloat("_Smoothness", soilDry.GetFloat("_Smoothness"));
+            dryLayers = new[] { soilDry }; wetLayers = new[] { soilWet, centre };
             leafBroad = Tpl("CropLeaf"); leafThin = Tpl("CropLeafThin");
             head = Tpl("CropHead"); ear = Tpl("CropEar"); produceMat = Tpl("Produce");
             mpb = new MaterialPropertyBlock();
-            soilMesh = SoilMesh();
+            // 12-13 (QV, review round 11): Partition the existing triangles once, without another overlaid surface.
+            soilMesh = SoilMesh(out wateredMesh);
             var home = FindAnyObjectByType<HomeArea>();
             var L = home.Layout;
             foreach (var r in new[] { L.FarmRect, L.ExpandRect })
@@ -48,7 +56,8 @@ namespace Lingmu.Game
                         var v = new PlotView { root = new GameObject($"plot {x},{y}").transform };
                         v.root.SetParent(transform); v.root.position = HomeIslandLayout.TileToWorld(x, y);
                         v.root.rotation = Quaternion.Euler(0, ((x * 7 + y * 13) % 4) * 3f - 4.5f, 0);   // not quite in a grid: hand-dug
-                        v.soil = Part(v.root, "soil", soilMesh, soilDry, out _);
+                        // 12-13 (QV, review round 11): Swap only the soil indices when watering or drying.
+                        v.soil = Part(v.root, "soil", soilMesh, soilDry, out v.soilMesh);
                         // 12-13 (QU, review round 10): Offset the shared swatch once per plot, without consuming the island random stream. 建议
                         mpb.Clear();
                         mpb.SetVector("_BaseMap_ST", new Vector4(1, 1, IslandTerrain.Hash(x, y, L.Seed), IslandTerrain.Hash(y, x, L.Seed)));
@@ -71,19 +80,33 @@ namespace Lingmu.Game
         }
 
         void Update() { if (Time.time >= next) { next = Time.time + 0.25f; Refresh(); } }
-        // 12-13 (QU, review round 10): Release both private soil materials and their shared mound when leaving home.
-        void OnDestroy() { if (soilDry) Destroy(soilDry); if (soilWet) Destroy(soilWet); if (soilMesh) Destroy(soilMesh); }
+        // 12-13 (QV, review round 11): Both index layouts and all private soil materials belong to this field.
+        void OnDestroy()
+        {
+            if (soilDry) Destroy(soilDry);
+            if (wetLayers != null) foreach (var layer in wetLayers) Destroy(layer);
+            if (soilMesh) Destroy(soilMesh);
+            if (wateredMesh) Destroy(wateredMesh);
+        }
 
         void Refresh()
         {
             var s = GameSession.I.S;
+            // 12-13 (QV, review round 11): Only the narrow wet lip picks up a daytime sheen. Return to dry roughness at dusk. 建议
+            float gloss = GameTime.PhaseAt(s.clock) == "day" ? .30f : soilDry.GetFloat("_Smoothness");
+            if (soilWet.GetFloat("_Smoothness") != gloss) soilWet.SetFloat("_Smoothness", gloss);
             foreach (var kv in views)
             {
                 var p = Farm.PlotOf(s, kv.Key); var v = kv.Value;
                 v.soil.gameObject.SetActive(p.tilled);
                 if (!p.tilled) { v.leaves.gameObject.SetActive(false); v.produce.gameObject.SetActive(false); v.shown = "?"; continue; }
-                var soil = p.watered ? soilWet : soilDry;
-                if (v.soil.sharedMaterial != soil) v.soil.sharedMaterial = soil;
+                // 12-13 (QV, review round 11): Keep plot position, UV offset and crop state independent of the rim.
+                var mound = p.watered ? wateredMesh : soilMesh;
+                if (v.soilMesh.sharedMesh != mound)
+                {
+                    v.soilMesh.sharedMesh = mound;
+                    v.soil.sharedMaterials = p.watered ? wetLayers : dryLayers;
+                }
                 string key = null; bool ripe = false;
                 if (p.crop != null)
                 {
@@ -117,11 +140,14 @@ namespace Lingmu.Game
         }
 
         // ---------- meshes ----------
-        static Mesh SoilMesh()
+        // 12-13 (QV, review round 11): Dry and watered versions share the exact same vertex positions.
+        static Mesh SoilMesh(out Mesh watered)
         {
             // 12-13 (QU, review round 10): Keep the footprint and triangle count. Roll the rim just below ground to avoid a hard square. 建议
             const int n = 18; const float size = 0.88f;
             var v = new List<Vector3>(); var uv = new List<Vector2>(); var tri = new List<int>();
+            // 12-13 (QV, review round 11): Store the cross-row slope before filtering so crumbs do not break the ridgeline. 建议
+            var tilt = new float[(n + 1) * (n + 1)];
             for (int j = 0; j <= n; j++)
                 for (int i = 0; i <= n; i++)
                 {
@@ -131,18 +157,39 @@ namespace Lingmu.Game
                     edge = edge * edge * (3 - 2 * edge);
                     float z = (w - .5f) * size;
                     float crumb = Mathf.PerlinNoise(u * 9 + 3, w * 9) - .5f;
-                    float ridge = .5f - .5f * Mathf.Cos(2 * Mathf.PI * (z * 2f + .18f * crumb));
+                    // 12-13 (QV, review round 11): Keep the original crest phase and fade the shading boost before the rolled edge. 建议
+                    float phase = 2 * Mathf.PI * (z * 2f + .18f * crumb);
+                    float ridge = .5f - .5f * Mathf.Cos(phase);
+                    tilt[v.Count] = -.42f * edge * Mathf.Sin(phase);
                     float h = edge * (.046f + .026f * ridge + .016f * crumb) - .004f;
                     v.Add(new Vector3((u - .5f) * size, h, z)); uv.Add(new Vector2(u, w) * size);
                 }
+            // 12-13 (QV, review round 11): Vary the wet band by the scale of a crumb along each side of the rounded mound. 建议
+            var rim = new List<int>(); var core = new List<int>();
             for (int j = 0; j < n; j++)
                 for (int i = 0; i < n; i++)
                 {
                     int a = j * (n + 1) + i, b = a + 1, c = a + n + 1, d = c + 1;
-                    tri.AddRange(new[] { a, c, b, b, c, d });
+                    int inset = Mathf.Min(Mathf.Min(i, n - 1 - i), Mathf.Min(j, n - 1 - j));
+                    float width = 1.5f + 2f * Mathf.PerlinNoise(i * .43f, j * .43f);
+                    var indices = inset + .5f < width ? rim : core;
+                    indices.Add(a); indices.Add(c); indices.Add(b);
+                    indices.Add(b); indices.Add(c); indices.Add(d);
                 }
+            tri.AddRange(rim); tri.AddRange(core);
             var m = new Mesh { name = "soil mound" }; m.SetVertices(v); m.SetUVs(0, uv); m.SetTriangles(tri, 0);
-            m.RecalculateNormals(); m.RecalculateTangents(); m.RecalculateBounds();
+            // 12-13 (QV, review round 11): Steepen light across the rows at phone distance without moving a crest or lifting the crop. 建议
+            m.RecalculateNormals();
+            var normals = m.normals;
+            for (int i = 0; i < normals.Length; ++i)
+            {
+                normals[i].z += tilt[i];
+                normals[i].Normalize();
+            }
+            m.normals = normals; m.RecalculateTangents(); m.RecalculateBounds();
+            watered = Instantiate(m); watered.name = "watered soil mound";
+            watered.subMeshCount = 2;
+            watered.SetTriangles(rim, 0, false); watered.SetTriangles(core, 1, false);
             return m;
         }
 

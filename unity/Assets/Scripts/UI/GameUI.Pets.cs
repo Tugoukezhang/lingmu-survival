@@ -39,25 +39,28 @@ namespace Lingmu.UI
         // 12-13 (QU, review round 10): Give the full body its own meadow beside the tabs, including the live model fallback. 建议
         void PartyPortrait(RectTransform info, PetInstance pet, Color tint)
         {
-            var stage = Rect("portrait stage", info).TopL(0, 0, 420, 348);
-            var well = Medal(stage, "well", 316, Color.Lerp(tint, Milk, .66f)).Middle(0, 14, 316, 316);
+            // 12-13 (QV, review round 11): Keep the meadow clear of the taller paper card and centre the wash behind the painting. 建议
+            var stage = Rect("portrait stage", info).TopL(0, 0, 420, 314);
+            var well = Medal(stage, "well", 292, Color.Lerp(tint, Milk, .66f)).Middle(0, 6, 292, 292);
             KitImage(well, "orn_cloud", 108).TopL(-42, 46, 108, 80);
             KitImage(well, "orn_cloud", 90).TopR(-40, 120, 90, 66);
-            Panel(stage, "ground shadow", Hex("6B5140", .24f), SoftBlob, false).Middle(0, -150, 370, 46);
+            // 12-13 (QV, review round 11): The turf and its shadow end on the same baseline. 建议
+            Panel(stage, "ground shadow", Hex("6B5140", .24f), SoftBlob, false).Middle(0, -136, 346, 42);
             var turf = KitGlyph(stage, "turf", FrameArt("pet_turf_pad"));
             turf.preserveAspect = false;
-            turf.Middle(0, -100, 360, 148);
+            turf.Middle(0, -88, 340, 138);
             var portrait = Portrait(pet.species, pet.evolved, pet.form);
             if (portrait)
             {
-                // 12-13 (QU, review round 10): Allow for the transparent margins of the 640 px paintings and breathe from the feet. 建议
-                Panel(stage, "portrait shadow", Hex("6b5a44", .22f), SoftBlob, false).Middle(0, -136, 264, 40);
+                // 12-13 (QV, review round 11): Preserve the painting's aspect and foot pivot inside the shorter meadow. 建议
+                Panel(stage, "portrait shadow", Hex("6b5a44", .22f), SoftBlob, false).Middle(0, -122, 244, 40);
                 var feet = new Vector2(.5f, 0);
-                Art(stage, portrait, feet, feet, new Vector2(0, 8), Vector2.one * 378).gameObject.AddComponent<PortraitBreath>();
+                Art(stage, portrait, feet, feet, new Vector2(0, 8), Vector2.one * 340).gameObject.AddComponent<PortraitBreath>();
                 return;
             }
             var model = PetStage.Create(stage, "pet3d"); model.Turnable = true;
-            model.Dock(.5f, 0, .5f, 0, 0, 18, 320, 328);
+            // 12-13 (QV, review round 11): Give the model fallback the same clearance. 建议
+            model.Dock(.5f, 0, .5f, 0, 0, 14, 300, 300);
             if (model.Show(PetStage.KeyFor(pet.species, pet.evolved, pet.form), -22)) return;
             Destroy(model.gameObject);
             Art(stage, PetSprite(pet), Vector2.one * .5f, Vector2.one * .5f, Vector2.zero, Vector2.one * 310);
@@ -116,15 +119,13 @@ namespace Lingmu.UI
             var s = session.S;
             var b = NewBox("伙伴", new Vector2(1660, 920));
             if (selectedPet == null || s.Pet(selectedPet) == null) { selectedPet = s.party.FirstOrDefault() ?? s.pets.FirstOrDefault()?.uid; pendingBook = null; }
-            // 12-12 (QR, review round 9): Keep the dex action in the header clear of the roster and align it with the title. 建议
-            // 12-12 (QT, precision round): Put dex navigation on the shared cocoa cover and give the roster a distinct backing. 建议
-            var dex = IconPill(b, $"图鉴 {Growth.DexCount(s)}/{GameData.Pets.Count}", Kit("hud_dex"), Yellow, true, () => Open("dex"), 304);
+            // 12-13 (QV, review round 11): Keep navigation neutral so the active page owns the honey key.
+            var dex = IconPill(b, $"图鉴 {Growth.DexCount(s)}/{GameData.Pets.Count}", Kit("hud_dex"), Cream, true, () => Open("dex"), 304);
             dex.TopR(138, 10, 304, 82);
             KitImage(b, "orn_cloud", 88).TopL(174, 16, 88, 58);
-            KitImage(b, "deco_sprout_twin", 62).TopR(476, 20, 62, 46);
-            // 12-13 (QU, review round 10): Reserve 26% of the sheet for the team, with the same inset on both sides. 建议
-            const float rosterWidth = 432;
-            var roster = SubPanel(b, "roster").TopL(24, 114, rosterWidth, 784);
+            // 12-13 (QV, review round 11): Mirror the 20 px roster inset on the right and bottom at 1600 × 900. 建议
+            const float inset = 20 * Unit, rosterWidth = 432;
+            var roster = SubPanel(b, "roster").TopL(inset, 114, rosterWidth, b.rect.height - 114 - inset);
             Paper(roster, true, 12);
             var list = ScrollList(b, new Vector2(38, -128), new Vector2(rosterWidth - 28, 748), 16);
             void Header(string text)
@@ -146,8 +147,9 @@ namespace Lingmu.UI
             var pet = s.Pet(selectedPet);
             if (pet == null) return;
             var sp = GameData.Species(pet.species);
-            // 12-13 (QU, review round 10): Align the gauges and name to the right of the meadow, keeping the four-digit readouts. 建议
-            var info = Rect("info", b).TopL(480, 112, 1152, 788);
+            // 12-13 (QV, review round 11): Use one gutter between the columns and the same bottom edge. 建议
+            float infoX = rosterWidth + 2 * inset;
+            var info = Rect("info", b).TopL(infoX, 114, b.rect.width - infoX - inset, roster.rect.height);
             PartyPortrait(info, pet, ElementColor(sp.element));
             const float px = 436;
             var name = Label(info, $"{PetMath.DisplayName(pet)}  <size=32>Lv.{pet.level}</size>", FsTitle, WoodDark, true, TextAlignmentOptions.Left);
@@ -172,33 +174,34 @@ namespace Lingmu.UI
                 // 12-12 (QT, precision round): Reserve space for four-digit readings. 建议
                 val.rectTransform.Place(new Vector2(0, 1), new Vector2(0, 1), new Vector2(px + 554, y + 4), new Vector2(142, 36));
             }
-            BarRow(-136, "sparkle", "经验", Sky, max ? 1 : pet.exp / (float)PetMath.ExpToNext(pet.level), max ? "满级" : $"{pet.exp}/{PetMath.ExpToNext(pet.level)}");
-            // 12-12 (QT, precision round): Use the shared heart colour. 建议
-            BarRow(-184, "heart", "好感", Red, pet.affection / 100f, $"{pet.affection}/100");
+            // 12-13 (QV, review round 11): Keep the two gauges clear of the raised selection without crowding the element row. 建议
+            BarRow(-130, "sparkle", "经验", Sky, max ? 1 : pet.exp / (float)PetMath.ExpToNext(pet.level), max ? "满级" : $"{pet.exp}/{PetMath.ExpToNext(pet.level)}");
+            BarRow(-174, "heart", "好感", Red, pet.affection / 100f, $"{pet.affection}/100");
 
-            // 12-13 (QU, review round 10): Keep all pages full width below the meadow and the three tabs. 建议
-            var tabBody = Panel(info, "tab body", Color.white, MilkCard, false).TopL(0, 356, info.rect.width, 432);
+            // 12-13 (QV, review round 11): Leave 18 px inside all four edges without shortening the skill or growth pages. 建议
+            const float pad = 18 * Unit;
+            var tabBody = Panel(info, "tab body", Color.white, MilkCard, false).LowL(0, 0, info.rect.width, 408 + 2 * pad);
             var tabs = new[] { ("care", "照顾", "heart"), ("skills", "技能", "sparkle"), ("growth", "养成", "orn_sprout") };
             for (int i = 0; i < tabs.Length; i++)
             {
                 var (key, label, icon) = tabs[i];
                 bool active = partyTab == key;
                 var hit = Panel(info, "tab " + key, Color.clear, FlatSmall);
-                // 12-13 (QU, review round 10): Put the tab targets under the gauges so no raised tab crosses the paws. 建议
-                hit.TopL(426 + i * 242, 254, 238, 110);
-                var face = Panel(hit.transform, "face", Color.white, active ? TabOn : TabOff, false);
-                face.Middle(0, -14, 224, 114);
-                var bt = KitClick(hit, () => { partyTab = key; pendingBook = null; Fill("party"); }, face);
+                // 12-13 (QV, review round 11): Lift a light sage tab locally. The shared selected skin would repaint it gold. 建议
+                hit.TopL(426 + i * 242, info.rect.height - tabBody.rect.height - 102, 238, 110);
+                var face = Panel(hit.transform, "face", active ? LeafTint : CreamDark, FlatRound, false);
+                face.Middle(0, active ? -6 : -14, 224, 114);
+                KitClick(hit, () => { partyTab = key; pendingBook = null; Fill("party"); }, face);
                 var glyph = KitImage(face.transform, icon, 44); glyph.Middle(-54, 12, 44, 44);
                 var caption = Single(Label(face.transform, label, FsBody, active ? WoodDark : Muted, true));
                 caption.Middle(26, 12, 108, 48);
-                Dress(bt, face, caption, CreamDark, true, active);
+                // 12-13 (QV, review round 11): Keep the notification inside the tab rim. 建议
                 bool dot = key == "skills" ? CanLearnAny(s, pet) : key == "growth" && GrowthReady(s, pet);
-                if (dot) KitImage(face.transform, "dot_red_sticker", 32).TopR(12, -6, 32, 32);
+                if (dot) KitImage(face.transform, "dot_red_sticker", 32).TopR(12, 8, 32, 32);
             }
             tabBody.SetAsLastSibling();
-            // 12-13 (QU, review round 10): Preserve the growth cards' height and leave the bottom buttons clear of the rim. 建议
-            var area = Rect("tab", tabBody).Pad(18, 12, 18, 12);
+            // 12-13 (QV, review round 11): All three tabs share the same inner margin.
+            var area = Rect("tab", tabBody).Fill(pad);
             switch (partyTab)
             {
                 case "skills": PartySkills(area, s, pet); break;
@@ -233,7 +236,8 @@ namespace Lingmu.UI
             var row = Cell(list, "row " + uid, Color.white, sel, () => { if (selectedPet != uid) pendingBook = null; selectedPet = uid; Fill("party"); }).rectTransform;
             row.sizeDelta = new Vector2(0, 182);
             Panel(row, "paper", Color.white, MilkCard, false).rectTransform.Fill(sel ? 6 : 2);
-            if (sel) Panel(row, "spine", Yellow, Capsule, false).TopL(6, 12, 14, 156);
+            // 12-13 (QV, review round 11): Repeat the selected tab's leaf accent beside the existing thin outline.
+            if (sel) Panel(row, "spine", Grass, Capsule, false).TopL(6, 12, 14, 156);
             // 12-13 (QU, review round 10): Fit four-character names beside the crown and move shiny off the five-star line. 建议
             var portrait = Medal(row, "portrait", 124, Color.Lerp(ElementColor(sp.element), Milk, .68f)).TopL(22, 26, 124, 124);
             Art(portrait, PetSprite(p), Vector2.one * .5f, Vector2.one * .5f, Vector2.zero, Vector2.one * 120);
@@ -268,15 +272,16 @@ namespace Lingmu.UI
             {
                 var (label, v, cap, c) = stats[i];
                 float y = -8 - i * 48;
-                Label(area, label, FsSub, Ink, true, TextAlignmentOptions.Left).rectTransform.Place(new Vector2(0, 1), new Vector2(0, 1), new Vector2(12, y), new Vector2(76, 38));
+                // 12-13 (QV, review round 11): Start the labels on the same inset as the actions. 建议
+                Label(area, label, FsSub, Ink, true, TextAlignmentOptions.Left).TopL(0, -y, 76, 38);
                 // 12-13 (QU, review round 10): Use the freed width for short fills and keep the star clear of the readout. 建议
                 var bar = MakeBar(area, label, c); bar.root.TopL(92, 6 - y, 470, 30);
                 SetBar(bar, v / (float)cap, "");
                 var num = Single(Label(area, v.ToString(), FsSub, WoodDark, true, TextAlignmentOptions.Left));
                 num.TopL(578, -y, 72, 38);
             }
-            // 12-13 (QU, review round 10): Keep the trait column aligned with the rightmost action. 建议
-            var factsCard = SubPanel(area, "facts card", Color.white, false).TopR(4, 4, 448, 204);
+            // 12-13 (QV, review round 11): The shared inset already clears the rim. 建议
+            var factsCard = SubPanel(area, "facts card", Color.white, false).TopR(0, 0, 448, 204);
             var facts = new (string key, string value, string icon)[]
             {
                 ("探索", Explore.SkillNames.GetValueOrDefault(sp.explore, sp.explore), null),
@@ -299,23 +304,24 @@ namespace Lingmu.UI
             bool inP = s.party.Contains(pet.uid), home = s.player.area == "home";
             var uid = pet.uid;
             var tip = Label(area, (petted ? "" : "摸摸：好感 +2。") + (fed ? "喂食、打工都会给一点经验" : "每天喂一次涨好感，还能加经验"), FsMin, Muted, false, TextAlignmentOptions.Left);
-            // 12-13 (QU, review round 10): Divide the page evenly for either three or four care actions. 建议
-            tip.LowL(10, 132, area.rect.width - 20, 42);
+            // 12-13 (QV, review round 11): Keep gaps between the keys only. Both outer keys align with the facts and stats. 建议
+            tip.LowL(0, 132, area.rect.width, 42);
             int k = 0;
-            float pitch = area.rect.width / (inP && s.party[0] == pet.uid ? 3 : 4);
-            void B(string label, Sprite icon, bool on, Action a, Color bg)
+            float pitch = (area.rect.width + 12) / (inP && s.party[0] == pet.uid ? 3 : 4);
+            void B(string label, Sprite icon, bool on, Action a, bool primary = false)
             {
-                var x = IconPill(area, label, icon, bg, on, a, pitch - 12); x.interactable = on;
-                ((RectTransform)x.transform).Place(new Vector2(0, 0), new Vector2(0, 0), new Vector2(6 + k++ * pitch, 4), new Vector2(pitch - 12, 112));
+                var x = IconPill(area, label, icon, primary ? Yellow : Cream, on, a, pitch - 12); x.interactable = on;
+                x.LowL(k++ * pitch, 0, pitch - 12, 112);
             }
-            // 12-12 (QT, precision round): Separate petting from feeding with the blush key. 建议
-            B(petted ? "今天摸过了" : "摸摸", Kit("heart"), !petted, () => { if (session.PetPet(uid) && toasts.Count > 0) Lingmu.World.GameplayFx.Celebrate(toasts[toasts.Count - 1].r); }, RoseTint);   // + F5 celebration
+            // 12-13 (QV, review round 11): Highlight feeding first, then petting when food is unavailable. Keep roster actions secondary.
             var food = PetCare.FoodsInBag(s).OrderByDescending(x => x.id == sp.food).FirstOrDefault();
-            B(fed ? "今天喂过了" : food == null ? "没有食物" : $"喂{GameData.Item(food.id).name}", food != null ? Icon(food.id) : Icon(sp.food), !fed && food != null, () => { if (session.Feed(uid, food.id) && toasts.Count > 0) Lingmu.World.GameplayFx.Celebrate(toasts[toasts.Count - 1].r); }, Yellow);   // + F5 celebration (once, even with a level-up)
-            if (inP) { if (s.party[0] != pet.uid) B("设为领队", Kit("star"), true, () => session.SetLead(uid), Grass); }
-            else B("加入队伍", Kit("hud_pets"), home && s.party.Count < SaveRules.PartyMax, () => session.JoinParty(uid), Grass);
-            if (inP) B("回家休息", Kit("act_door"), home && s.party.Count > 1, () => session.LeaveParty(uid), CreamDark);
-            else B(pet.job ? "停止打工" : "在家打工", Kit("act_pickaxe"), home, () => session.SetJob(uid, !pet.job), CreamDark);
+            bool canFeed = !fed && food != null;
+            B(petted ? "今天摸过了" : "摸摸", Kit("heart"), !petted, () => { if (session.PetPet(uid) && toasts.Count > 0) Lingmu.World.GameplayFx.Celebrate(toasts[toasts.Count - 1].r); }, !canFeed);
+            B(fed ? "今天喂过了" : food == null ? "没有食物" : $"喂{GameData.Item(food.id).name}", food != null ? Icon(food.id) : Icon(sp.food), canFeed, () => { if (session.Feed(uid, food.id) && toasts.Count > 0) Lingmu.World.GameplayFx.Celebrate(toasts[toasts.Count - 1].r); }, canFeed);
+            if (inP) { if (s.party[0] != pet.uid) B("设为领队", Kit("star"), true, () => session.SetLead(uid)); }
+            else B("加入队伍", Kit("hud_pets"), home && s.party.Count < SaveRules.PartyMax, () => session.JoinParty(uid));
+            if (inP) B("回家休息", Kit("act_door"), home && s.party.Count > 1, () => session.LeaveParty(uid));
+            else B(pet.job ? "停止打工" : "在家打工", Kit("act_pickaxe"), home, () => session.SetJob(uid, !pet.job));
         }
 
         void SkillCard(RectTransform parent, string skillId, Vector2 pos, float width, string tag, string button = null, Action onClick = null)
@@ -384,6 +390,8 @@ namespace Lingmu.UI
             }
             // 12-13 (QU, review round 10): Use the full shelf for restrictions and the learn action. 建议
             var list = ScrollList(area, new Vector2(0, -184), new Vector2(width, area.rect.height - 184), 8);
+            // 12-13 (QV, review round 11): Multiple usable books share one primary action.
+            bool primarySet = false;
             foreach (var st in books)
             {
                 var id = st.id; var sk = GameData.Skill(Growth.BookSkill(id));
@@ -396,8 +404,10 @@ namespace Lingmu.UI
                 KitGlyph(stamp, "icon", Icon(id)).rectTransform.Fill(6);
                 var n = Label(row, $"{GameData.Item(id).name} ×{st.count}", FsBody - 2, WoodDark, true, TextAlignmentOptions.Left); n.rectTransform.Fill(); n.rectTransform.offsetMin = new Vector2(110, 82); n.rectTransform.offsetMax = new Vector2(-230, -6);
                 var d = Label(row, why, FsMin, chk.ok ? Ink : Hex("b0543f"), false, TextAlignmentOptions.Left); d.rectTransform.Fill(); d.rectTransform.offsetMin = new Vector2(110, 8); d.rectTransform.offsetMax = new Vector2(-230, -62);
-                // 12-12 (QT, precision round): Use the primary size for the learn action. 建议
-                var bt = Button(row, "学这个", chk.ok ? Yellow : Cream, WoodDark, FsTitle, () =>
+                // 12-13 (QV, review round 11): Only the first learnable book takes the honey key.
+                bool primary = chk.ok && !primarySet;
+                primarySet |= primary;
+                var bt = Button(row, "学这个", primary ? Yellow : Cream, WoodDark, primary ? FsTitle : FsBody, () =>
                 {
                     if (pet.skills.Count < PetMath.RegularSlots) session.LearnSkill(uid, id, pet.skills.Count);
                     else { pendingBook = id; Fill("party"); }
@@ -441,10 +451,13 @@ namespace Lingmu.UI
                 t.TopL(12, -y, width - 24, 284 + y); t.lineSpacing = -3;
                 t.enableAutoSizing = true; t.fontSizeMin = FsMin; t.fontSizeMax = FsMin * TextScale;
             }
-            Button Act(RectTransform col, string label, bool on, Action a, Color? bg = null)
+            // 12-13 (QV, review round 11): Reserve gold for one available upgrade. Never promote conversion of a companion.
+            bool primarySet = false;
+            Button Act(RectTransform col, string label, bool on, Action a, bool upgrade = true)
             {
-                // 12-12 (QT, precision round): Keep long crystal conversions readable and avoid multiple yellow actions. 建议
-                var bt = Button(col, label, on ? (bg ?? Grass) : CreamDark, WoodDark, label.Length <= 4 ? FsTitle : KeyType, a); bt.interactable = on;
+                bool primary = on && upgrade && !primarySet;
+                primarySet |= primary;
+                var bt = Button(col, label, primary ? Yellow : Cream, WoodDark, primary ? FsTitle : KeyType, a); bt.interactable = on;
                 // 12-13 (QU, review round 10): Use all available space for conversion and form labels. 建议
                 bt.Dock(.5f, 0, .5f, 0, 0, 14, width - 22, Target);
                 return bt;
@@ -476,13 +489,15 @@ namespace Lingmu.UI
             // 12-12 (QT, precision round): Leave room for the longest repeated-capture hint. 建议
             Note(star, pet.stars >= 5 ? "已经满星了" : crystals >= need ? "结晶够了，可以升星！" : $"再得 {need - crystals} 颗结晶升到 {pet.stars + 1} 星。重复抓到同种宠物能换结晶", -160);
             bool dup = s.pets.Count(x => x.species == pet.species) > 1;
+            // 12-13 (QV, review round 11): Keep conversion a secondary choice even if no upgrade is available.
             if (dup && !(pet.stars < 5 && crystals >= need)) Act(star, $"把它转成结晶 +{pet.stars}", !inP || s.party.Count > 1, () =>
             {
                 var r = Growth.ConvertToCrystal(s, uid);
                 if (!r.ok) { session.Say(r.reason switch { "away" => "请回家后再转换随队伙伴", "last" => "队伍里至少留 1 只", _ => "无法转成结晶" }); return; }
                 selectedPet = null; session.Say($"转成了 {r.gained} 颗结晶"); session.AfterAction();
-            }, Orange);
-            else Act(star, pet.stars >= 5 ? "已满星" : "升星", pet.stars < 5 && crystals >= need, () => { Growth.StarUp(s, uid); session.AfterAction(); Celebrate(PetSprite(pet), $"升到 {pet.stars} 星！", $"{PetMath.DisplayName(pet)}成长得更快了"); }, Yellow);
+            }, upgrade: false);
+            // 12-13 (QV, review round 11): Share the page's upgrade priority.
+            else Act(star, pet.stars >= 5 ? "已满星" : "升星", pet.stars < 5 && crystals >= need, () => { Growth.StarUp(s, uid); session.AfterAction(); Celebrate(PetSprite(pet), $"升到 {pet.stars} 星！", $"{PetMath.DisplayName(pet)}成长得更快了"); });
 
             var form = Column(2, "化形");
             if (string.IsNullOrEmpty(sp.humanForm)) { Note(form, "这只伙伴不会化形哦。\n只有焰尾狐才有化形的本领。", -66); return; }
@@ -490,14 +505,16 @@ namespace Lingmu.UI
             if (fc.unlocked)
             {
                 Note(form, pet.form == "human" ? "现在是人形。\n变身不会改变属性。" : "已经学会化形了。\n变身不会改变属性。", -66);
-                Act(form, pet.form == "human" ? "变回原形" : "变成人形", true, () => session.ToggleForm(uid), Sky);
+                // 12-13 (QV, review round 11): Switching forms stays a secondary choice.
+                Act(form, pet.form == "human" ? "变回原形" : "变成人形", true, () => session.ToggleForm(uid), upgrade: false);
                 return;
             }
             int bells = Inventory.CountOf(s.inventory, "item_fox_bell");
             Checks(form, (pet.evolved, pet.evolved ? "已经进化" : "先完成进化"), (pet.affection >= 100, $"好感 {pet.affection}/100"), (bells > 0, $"化形铃 {bells}/1"));
             Note(form, "化形铃：完成露米的「焰尾狐的心愿」", -206);
             // 12-12 (QT, precision round): Use the replacement human form before falling back to the original icon. 建议
-            Act(form, "学会化形", fc.ok, () => { session.UnlockForm(uid); if (Growth.FormCheck(s, uid).unlocked) Celebrate(Kit6("pet_" + pet.species + "_human") ?? Resources.Load<Sprite>($"Icons/Pets/pet_{pet.species}_human") ?? PetSprite(pet), "学会化形了！", "叮铃——在「养成」页可以随时变身"); }, Sky);
+            // 12-13 (QV, review round 11): Highlight only the first available upgrade.
+            Act(form, "学会化形", fc.ok, () => { session.UnlockForm(uid); if (Growth.FormCheck(s, uid).unlocked) Celebrate(Kit6("pet_" + pet.species + "_human") ?? Resources.Load<Sprite>($"Icons/Pets/pet_{pet.species}_human") ?? PetSprite(pet), "学会化形了！", "叮铃——在「养成」页可以随时变身"); });
         }
 
         // ---------- the pet dex ----------

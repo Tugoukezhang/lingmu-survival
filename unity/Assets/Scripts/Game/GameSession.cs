@@ -200,6 +200,8 @@ namespace Lingmu.Game
         float sunIntensity, skyExposure; Material sky;
         // 12-13 (QU, review round 10): Day key, linear shadow floor, crown cut and normalised sun compensation. Keep interiors neutral.
         static readonly int LightShape = Shader.PropertyToID("_LingmuLightShape");
+        // 12-13 (QV, review round 11): Share the shadow colour and true night fraction independently of lamps in wet daylight.
+        static readonly int NightTone = Shader.PropertyToID("_LingmuNightTone");
         static readonly int CastTone = Shader.PropertyToID("_LingmuCastTone");
         // 12-13 (QU, review round 10): Share the dry night weight with clouds and shrubs.
         internal float OutdoorNight { get; private set; }
@@ -374,6 +376,8 @@ namespace Lingmu.Game
         static void ResetOutdoorLight()
         {
             Shader.SetGlobalVector(LightShape, Vector4.zero);
+            // 12-13 (QV, review round 11): Clear the outdoor fill on scene changes, including interiors.
+            Shader.SetGlobalVector(NightTone, Vector4.zero);
             Shader.SetGlobalVector(CastTone, Vector4.zero);
             World.NightLightPools.ClearLight();
         }
@@ -450,8 +454,8 @@ namespace Lingmu.Game
             (0x468aca, 0xcadfea, 0xbacfe7, 0xa8b1bd, 0x797679, 0xfff3df, 1.78f, 49, -62, 0),
             // 12-12 (QT, precision round): Rake the sun across the far side of both dock views. Fill the near side with lavender. 建议
             (0x706f9d, 0xedba98, 0xb1abcc, 0x9d92b3, 0x756778, 0xffbf80, 1.25f, 21, -174, .36f),
-            // 12-13 (QU, review round 10): Darken the visible indigo sky while keeping the diffuse fill softer and less violet. 建议
-            (0x232743, 0x383d53, 0x858ba8, 0x6a7086, 0x4c5060, 0xb6cbf6,  .30f, 37, 136, 1)
+            // 12-13 (QV, review round 11): Shift the night sky, haze and probe towards indigo at the same HSV value and saturation. 建议
+            (0x232543, 0x383a53, 0x8587a8, 0x6a6c86, 0x4c4d60, 0xb6cbf6,  .30f, 37, 136, 1)
         };
         static Color Rgb(int rgb) => new Color32((byte)(rgb >> 16), (byte)(rgb >> 8), (byte)rgb, 255);
 
@@ -495,6 +499,8 @@ namespace Lingmu.Game
             float compensation = .04f * day * Mathf.InverseLerp(1 / .9f, OutdoorKeys[0].intensity, peak);
             // 12-13 (QU merge review): .08 lifted dark cloth to a milky grey at night (the hero looked see-through in the firefly shot). Half that. 建议
             Shader.SetGlobalVector(LightShape, new Vector4(day, .045f * night, .17f * night, compensation));
+            // 12-13 (QV, review round 11): Unit-luminance indigo keeps the old dark toe. Only actors use it for extra skylight. 建议
+            Shader.SetGlobalVector(NightTone, new Vector4(.95f, .97f, 1.445f, night));
             // Backdrop owns a second sky instance after Start. Write the one the camera actually draws.
             var visibleSky = RenderSettings.skybox;
             if (visibleSky && visibleSky.HasProperty("_Zenith"))

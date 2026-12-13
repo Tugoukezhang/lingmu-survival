@@ -101,7 +101,8 @@ Shader "Lingmu/Toon"
             }
             // 12-13 (QU, review round 10): NightLightPools supplies one position and a unit-luminance tint for every tier.
             float4 _LingmuFireLight;
-            half4 _LingmuPoolTint, _LingmuLightShape;
+            // 12-13 (QV, review round 11): Use the outdoor night clock even when no local light is selected.
+            half4 _LingmuPoolTint, _LingmuLightShape, _LingmuNightTone;
 
             // 12-12 (QT, precision round): UV3 holds bind-pose object coordinates. Limit the sphere to the muzzle and cheeks, fading out towards the fringe, ears and collar. 建议
             half FaceVolume(float3 bind, inout float3 volume, out float2 faceXY)
@@ -331,13 +332,21 @@ Shader "Lingmu/Toon"
                 half lift = max(0.0h, _LingmuLightShape.y - .65h * value) * (1.0h - iris);
                 col += lift;
                 half3 fillNormal = lerp(n, nl, max(max(face, cap), pile));
-                // 12-13 (QU, review round 10): The facing side gains 0.4 EV. Use one half-Lambert lobe instead of stacking a second fire wash. 建议
+                // 12-13 (QV, review round 11): Broaden only the actor falloff. Fade the dusk wrap into a facing key without warming the back. 建议
+                half skyFill = i.fogDorsal.y * _LingmuNightTone.w;
                 UNITY_BRANCH if (_LingmuFireLight.w > 0)
                 {
                     float3 d = _LingmuFireLight.xyz - i.positionWS;
-                    half falloff = 1.0h - smoothstep(.12, 1.0, dot(d, d) * _LingmuFireLight.w);
-                    half wrap = saturate(.5h + .5h * dot(fillNormal, half3(SafeNormalize(d))));
-                    col += _LingmuPoolTint.rgb * ((value + lift) * .32h * wrap * falloff);
+                    float2 span = lerp(float2(.12, 1.0), float2(.56, 1.69), _LingmuNightTone.w);
+                    half falloff = 1.0h - smoothstep(span.x, span.y, dot(d, d) * _LingmuFireLight.w);
+                    half facing = dot(fillNormal, half3(SafeNormalize(d)));
+                    // 12-13 (QV, review round 11): Let grazing folds catch the key in rear views. Leave the broad back in cool skylight. 建议
+                    half litSide = smoothstep(0.0h, .60h, facing + .48h * fres);
+                    half key = lerp(.32h * saturate(.5h + .5h * facing), .90h * litSide, _LingmuNightTone.w);
+                    half weight = abs(_LingmuPoolTint.w);
+                    half3 warm = lerp(_LingmuPoolTint.rgb, weight.xxx, .25h * _LingmuNightTone.w);
+                    col += warm * ((value + lift) * key * falloff);
+                    skyFill *= 1.0h - weight * falloff * litSide;
                 }
                 else
                 {
@@ -352,6 +361,8 @@ Shader "Lingmu/Toon"
                     #endif
                     col += base.rgb * LingmuShopWash(i.positionWS);
                 }
+                // 12-13 (QV, review round 11): Reuse the vertex up mask for a 0.3 EV sky lift away from pools. Keep iris ink intact. 建议
+                col += _LingmuNightTone.rgb * ((value + lift) * .23h * skyFill * (1.0h - iris));
                 col *= 1.0h - 0.14h * i.fogDorsal.y * _Dorsal;
                 col = lerp(MixFog(col, i.fogDorsal.x), col, _FogKeep);
                 // 12-12 (QR, review round 9): Keep the ±8% cue through fog, warming only the front by 1–2% 建议

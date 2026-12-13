@@ -19,6 +19,120 @@ namespace Lingmu.UI
         GaleView galeView;
         string selectedPet;
 
+        // 12-13 (QV, review round 11): Keep the completed plot visible without re-enabling the hidden interaction or its hold listener.
+        RectTransform farmWait, farmToast;
+        TextMeshProUGUI farmWaitDetail;
+        Image farmTool;
+        string farmVerb, farmDetail;
+
+        // 12-13 (QV, review round 11): Match the live disc's location, but use a pale face, washed can and check for watered soil. 建议
+        void BuildFarmWait(RectTransform button)
+        {
+            farmWait = Panel(hudRoot, "watered plot", Milk, Disc, false).rectTransform;
+            // 12-13 (QV, review round 11): The passive icon and its text must not intercept a camera drag.
+            farmWait.gameObject.AddComponent<CanvasGroup>().blocksRaycasts = false;
+            farmWait.Place(button.anchorMin, button.pivot, button.anchoredPosition, button.sizeDelta);
+            Panel(farmWait, "rest", SeaTint, FlatCircle, false).rectTransform.Fill(10);
+            var can = KitImage(farmWait, "act_water", 84);
+            can.Middle(0, 23, 84, 84); can.color = new Color(1, 1, 1, .48f);
+            KitImage(farmWait, "badge_check_yellow", 42).Middle(34, 0, 42, 42);
+            Single(Label(farmWait, spot.verb, KeyType, Muted, true)).Pad(15, 27, 15, 108);
+            var detail = Panel(farmWait, "plot detail", Cream, Capsule, false).Dock(1, 1, 1, 0, 12, 24, 220, 42);
+            farmWaitDetail = Single(Label(detail, "", FsMin, WoodDark, true));
+            farmWaitDetail.Pad(14, 0, 14, 0);
+        }
+
+        // 12-13 (QV, review round 11): The next tile may become actionable while the previous pour is still playing. Keep the tap truthful. 建议
+        void LayoutFarmHud(Camera cam)
+        {
+            if (spot?.kind != "plot")
+            {
+                if (farmVerb == null) return;
+                if (farmWait) farmWait.gameObject.SetActive(false);
+                if (farmTool) farmTool.transform.parent.gameObject.SetActive(false);
+                actionHint.anchoredPosition = new Vector2(12, 10);
+                farmVerb = farmDetail = null;
+                return;
+            }
+            var button = (RectTransform)actionBtn.transform;
+            bool wait = spot.verb == "等待";
+            if (wait && !farmWait) BuildFarmWait(button);
+            if (farmWait && farmWait.gameObject.activeSelf != wait) farmWait.gameObject.SetActive(wait);
+            if (wait && farmDetail != spot.label)
+            {
+                farmDetail = spot.label;
+                string detail = ActionDetail(spot);
+                farmWaitDetail.text = detail;
+                ((RectTransform)farmWaitDetail.transform.parent).sizeDelta =
+                    new Vector2(Mathf.Clamp(farmWaitDetail.GetPreferredValues(detail).x + 34, 100, 540), 42);
+            }
+            if (farmVerb != spot.verb)
+            {
+                // 12-13 (QV, review round 11): ShowVerb owns the current tile icon and verb. Give water, harvest and ready tools distinct papers. 建议
+                farmVerb = spot.verb;
+                actionHint.anchoredPosition = new Vector2(12, 24);
+                if (!wait) actionPlate.color = farmVerb switch
+                {
+                    "浇水" => Sky, "收获" => Picked, _ => Hex("BBD99E")
+                };
+            }
+            // 12-13 (QV, review round 11): Show a finishing tool in a small seal instead of a conflicting second instruction. 建议
+            string hand = !wait && mover && mover.Acting ? mover.HeldTool : null;
+            string tool = hand == "tool_can" && farmVerb != "浇水" ? "act_water" :
+                hand == "tool_hoe" && farmVerb != "开垦" ? "act_hoe" : null;
+            if (tool != null && !farmTool)
+            {
+                var seal = Medal(button, "finishing tool", 64, Milk).TopL(0, 0, 64, 64);
+                farmTool = KitImage(seal, tool, 52); farmTool.rectTransform.Fill(6);
+            }
+            if (farmTool)
+            {
+                if (tool != null) farmTool.sprite = Kit(tool);
+                if (farmTool.transform.parent.gameObject.activeSelf != (tool != null))
+                    farmTool.transform.parent.gameObject.SetActive(tool != null);
+            }
+            if (!wait && actionHint.gameObject.activeSelf != (tool == null)) actionHint.gameObject.SetActive(tool == null);
+            if (toasts.Count > 0) PlaceFarmToast(cam, wait ? farmWait : button, wait ? (RectTransform)farmWaitDetail.transform.parent : actionHint);
+        }
+
+        // 12-13 (QV, review round 11): Stamp the completed task, even when a step has already selected a different tool.
+        void PlaceFarmToast(Camera cam, RectTransform disc, RectTransform hint)
+        {
+            var paper = toasts[toasts.Count - 1].r;
+            if (!paper) return;
+            if (farmToast != paper)
+            {
+                farmToast = paper;
+                var stamp = paper.Find("medallion/orn_sprout");
+                if (stamp)
+                {
+                    var text = paper.GetComponentInChildren<TextMeshProUGUI>().text;
+                    // 12-13 (QV, review round 11): Planting also mentions tomorrow's watering. Use the completed action first.
+                    var icon = text.Contains("种下") ? "act_seed" : text.Contains("收获") ? "act_sickle" :
+                        text.Contains("开垦") ? "act_hoe" : text.Contains("浇好") || text.Contains("水壶") ? "act_water" : null;
+                    if (icon != null) stamp.GetComponent<Image>().sprite = Kit(icon);
+                }
+            }
+
+            // 12-13 (QV, review round 11): Preserve the normal top lane. Check the protruding seal, the control and all four tile corners in HUD space. 建议
+            var toast = FlyBounds(paper);
+            toast.xMin -= 22; toast.yMin -= 4;
+            var control = ControlBounds(disc, hint, labelHudPad);
+            float bottom = toast.Overlaps(control) ? control.yMax : toast.yMin;
+            float half = Lingmu.World.HomeIslandLayout.TileSize * .5f;
+            Vector2 lo = LabelPoint(cam.WorldToScreenPoint(spot.pos)), hi = lo;
+            for (int i = 0; i < 4; i++)
+            {
+                var corner = spot.pos + new Vector3((i & 1) == 0 ? -half : half, 0, (i & 2) == 0 ? -half : half);
+                var point = LabelPoint(cam.WorldToScreenPoint(corner));
+                lo = Vector2.Min(lo, point); hi = Vector2.Max(hi, point);
+            }
+            var plot = Grown(UnityEngine.Rect.MinMaxRect(lo.x, lo.y, hi.x, hi.y), labelHudPad);
+            if (toast.Overlaps(plot)) bottom = Mathf.Max(bottom, plot.yMax);
+            if (bottom > toast.yMin)
+                paper.anchoredPosition += Vector2.up * Mathf.Min(bottom - toast.yMin, safe.rect.height - toast.yMax - 4);
+        }
+
         void ShowBattle(BattleState b)
         {
             if (openPanel != null && openPanel != "battle") { modal.gameObject.SetActive(false); session.ResumeFor("menu"); }

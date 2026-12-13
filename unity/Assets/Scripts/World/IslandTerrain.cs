@@ -197,8 +197,8 @@ namespace Lingmu.World
             cliff = CliffMesh(); // The small bite in the dock's outer turf lip must also reach the ground alpha.
             BuildDepths();
             ground = PaintGround(expedition);
-            BakeHeights(GetComponent<IslandWalkMap>());
-            top = TopMesh();
+            // 12-13 (QV, review round 11): Keep the visual lawn slope separate from the heights shared with the collider.
+            top = TopMesh(BakeHeights(GetComponent<IslandWalkMap>()));
 
             Material Clone(string key)
             {
@@ -712,7 +712,8 @@ namespace Lingmu.World
 
         static readonly Color Sage = Ink(0x3e733a), Grass = Ink(0x5e9b40), Sun = Ink(0x8ec449),
             Pollen = Ink(0xc0d95d), Fresh = Ink(0x81be68), Loam = Ink(0xb39b60), Path = Ink(0xe5bc86),
-            Slate = Ink(0xaaaFA4), CreamStone = Ink(0xead7b8), Glint = Ink(0xffedcd),
+            // 12-13 (QV, review round 11): Three quiet washes on the plaza, centred on the painted limestone. 建议
+            PlazaGrey = Ink(0xc4b5a1), PlazaSand = Ink(0xd0bfa5), PlazaCream = Ink(0xdccbad),
             PathDeep = Ink(0xcd9c68), PathRim = Ink(0xa57b52);
 
         // The ground under the paving: dark damp soil (a little moss) in the joints and hugging the outer stones, so each
@@ -860,9 +861,19 @@ namespace Lingmu.World
             mr.shadowCastingMode = ShadowCastingMode.Off; mr.receiveShadows = true;
         }
 
-        Color Plaza(Vector2 q, float r, float noise)
+        // 12-13 (QV, review round 11): Centres measured on the repeating stone_plaza swatch in metres. Keep the brushwork and vary whole stones across repeats. 建议
+        static readonly Vector2[] PlazaCentres =
         {
-            // Reserve the last course for a narrow dressed kerb. Joints have a width in metres, not in UV.
+            new(0,0), new(.54f,-.03f), new(1.01f,0), new(1.46f,.03f), new(1.21f,.32f), new(1.81f,.28f),
+            new(.37f,.38f), new(.88f,.51f), new(1.56f,.43f), new(1.95f,.55f), new(1.22f,.65f), new(.33f,.70f),
+            new(.67f,.81f), new(1.53f,.90f), new(1.01f,1), new(0,1.01f), new(.50f,1.10f), new(1.29f,1.30f),
+            new(1.70f,1.28f), new(.23f,1.35f), new(.89f,1.51f), new(1.98f,1.50f), new(.50f,1.49f),
+            new(1.58f,1.64f), new(.24f,1.65f), new(1.21f,1.69f)
+        };
+
+        // 12-13 (QV, review round 11): Use the existing slot G / base blend, without a second set of joints crossing the painted ones. 建议
+        Color Plaza(Vector2 p, Vector2 q, float r, float noise)
+        {
             float rr = r + (noise - .5f) * .017f;
             // One course of radially cut grey-green stone between amber lips around the fountain basin.
             if (rr >= 1.09f && rr <= 1.72f)
@@ -872,23 +883,32 @@ namespace Lingmu.World
                 float seam = Mathf.Min(border, Mathf.Min(part, 1 - part) * Tau * rr / 20);
                 var inset = Color.Lerp(Ink(0x909d92), Ink(0xc0c0a4), Hash((int)wedge, 17, S.seed));
                 inset = Color.Lerp(Ink(0xcda674), inset, Fade(.045f, .085f, border));
-                return Color.Lerp(Ink(0x897e69), inset, Fade(.003f, .036f, seam)) * (.96f + .08f * noise);
+                // 12-13 (QV, review round 11): Soften the radial paving joints by the same fraction as the surrounding flags. 建议
+                return Color.Lerp(inset, Ink(0x897e69), .65f * (1 - Fade(.003f, .036f, seam))) * (.96f + .08f * noise);
             }
-            if (rr < .62f) return Color.Lerp(CreamStone, Ink(0xd9b78c), noise);
-            int ring = Mathf.Clamp(Mathf.FloorToInt((rr - .62f) / .46f), 0, 6);
-            float inner = .62f + ring * .46f, outer = ring == 6 ? 3.60f : inner + .46f;
-            int n = Mathf.RoundToInt(Tau * (inner + outer) * .5f / (ring == 6 ? .48f : .67f));
-            float sector = Mathf.Repeat(Mathf.Atan2(q.y, q.x) / Tau + Hash(ring, 31, S.seed), 1) * n;
-            int id = Mathf.Min(n - 1, (int)sector);
-            float f = sector - id, arc = Tau * rr / n;
-            float joint = Mathf.Min(Mathf.Min(rr - inner, outer - rr), Mathf.Min(f, 1 - f) * arc);
-            float tint = Hash(id, ring, S.seed);
-            var face = Color.Lerp(Ink(0xc5b6a2), Ink(0xead5b2), tint);
-            if (ring == 6 || ring == 1) face = Color.Lerp(face, Ink(0xdab488), .32f);
-            if (tint < .21f) face = Color.Lerp(face, Ink(0xc7b4a9), .48f);
-            face *= .956f + noise * .089f;
-            face = Color.Lerp(face, Glint, .38f * (1 - Fade(.028f, .064f, joint)) * (.45f + .55f * f));
-            return Color.Lerp(Ink(0xb3a28c), face, Fade(.002f, .032f, joint));
+            // 12-13 (QV, review round 11): Wrap on both axes so flags crossing a texture seam keep their tint. 建议
+            float best = float.MaxValue;
+            Vector2 nearest = default;
+            foreach (var at in PlazaCentres)
+            {
+                var d = p - at;
+                d.x -= 2 * Mathf.Round(d.x * .5f); d.y -= 2 * Mathf.Round(d.y * .5f);
+                if (d.sqrMagnitude >= best) continue;
+                best = d.sqrMagnitude; nearest = p - d;
+            }
+            int x = Mathf.RoundToInt(nearest.x * 100), y = Mathf.RoundToInt(nearest.y * 100);
+            float tone = Hash(x, y, S.seed);
+            var stone = tone < 1f / 3 ? PlazaGrey : tone < 2f / 3 ? PlazaSand : PlazaCream;
+            return stone * Mathf.Lerp(.94f, 1.06f, Hash(y, x, S.seed ^ 31));
+        }
+
+        // 12-13 (QV, review round 11): Expose loam at four joints on the outside course, clear of the street entrances. 建议
+        static float PlazaChip(Vector2 q)
+        {
+            float Cut(float x, float y) => Mathf.Abs(q.x - x) + Mathf.Abs(q.y - y);
+            float d = Mathf.Min(Mathf.Min(Cut(3.12f, 1.80f), Cut(-2.76f, 2.31f)),
+                Mathf.Min(Cut(-1.80f, -3.12f), Cut(3.26f, -1.52f)));
+            return .18f * (1 - Fade(.045f, .25f, d));
         }
 
         static float RectDistance(Vector2 p, RectInt r)
@@ -1117,6 +1137,8 @@ namespace Lingmu.World
                     }
                     float g = 1, verge = 0;
                     float rPath = wear * .66f, gSlot = 0, bSandWater = 0;
+                    // 12-13 (QV, review round 11): Keep the extra loam and broken corners out of the footstep and vegetation masks. 建议
+                    float shoulder = 0, chipLoss = 0;
                     int bin = (int)y * S.cols + (int)x;
                     float d = 99;
                     if (roads[bin] != null)
@@ -1136,6 +1158,13 @@ namespace Lingmu.World
                         float packed = 1 - Fade(-.32f, -.04f, visible);
                         var dirt = Color.Lerp(PathRim, Path, .19f + .73f * packed) * (.95f + fine * .07f + (mott - .5f) * .08f);
                         float inside = 1 - Fade(-.16f, .20f, visible);
+                        // 12-13 (QV, review round 11): A continuous dirt bed fairs into the lawn over 28 cm. The closest branch wins at forks. 建议
+                        if (S.home != null || town)
+                        {
+                            float edge = d + (fine - .5f) * .06f;
+                            shoulder = .79f * (1 - Fade(0, .28f, edge));
+                            inside = Mathf.Max(inside, shoulder);
+                        }
                         c = Color.Lerp(c, dirt, inside);
                         rPath = Mathf.Max(rPath, 1 - Fade(-.24f, .24f, visible));
                         g = Fade(.015f, .17f, d);
@@ -1155,14 +1184,22 @@ namespace Lingmu.World
                         var q = p - centre; float r = q.magnitude;
                         if (r < 3.96f)
                         {
+                            // 12-13 (QV, review round 11): Preserve the seeded boundary, but carry worn earth under each chipped corner and out through the verge. 建议
                             float a = 1 - Fade(3.57f, 3.63f, r);
-                            if (a > 0) c = Color.Lerp(c, Plaza(q, r, fine), a);
                             g *= 1 - a;
                             float plazaW = 1 - Fade(3.52f, 3.74f, r);
+                            float edge = r + (r > 3.30f ? PlazaChip(q) : 0);
+                            float stone = 1 - Fade(3.52f, 3.74f, edge);
+                            chipLoss = plazaW - stone;
+                            float bed = .82f * (1 - Fade(3.62f, 3.90f, edge + (fine - .5f) * .09f));
+                            shoulder = Mathf.Max(shoulder, bed) * (1 - stone);
+                            c = Color.Lerp(c, Color.Lerp(Loam, PathDeep, fine), bed);
+                            if (stone > 0) c = Color.Lerp(c, Plaza(p, q, r, fine), stone);
                             gSlot = Mathf.Max(gSlot, plazaW);
                             rPath *= 1 - plazaW;
                             float fountainCourse = Fade(1.06f, 1.11f, r) * (1 - Fade(1.70f, 1.75f, r));
-                            meadowW = Mathf.Lerp(meadowW, fountainCourse, plazaW);
+                            // 12-13 (QV, review round 11): IslandTop smoothstep(.50,.90,.66) mixes in 35.2% wash, retaining 64.8% of painted joint contrast. 建议
+                            meadowW = Mathf.Lerp(meadowW, Mathf.Lerp(.66f, 1, fountainCourse), stone);
                             verge = Mathf.Max(verge, Fade(3.60f, 3.70f, r) * (1 - Fade(3.77f, 3.96f, r)));
                         }
                     }
@@ -1176,14 +1213,16 @@ namespace Lingmu.World
                             float row = y * 2f + .36f * (stroke - .5f) + .12f * (fine - .5f);
                             float ridge = .5f - .5f * Mathf.Cos(Tau * row);
                             float contact = Fade(0, .065f, -fd) * (1 - Fade(.08f, .26f, -fd + (fine - .5f) * .05f));
-                            float relief = Mathf.Lerp(.5f, ridge, Fade(.18f, .62f, mid + .3f * (fine - .5f)));
-                            var soil = Color.Lerp(moistSoil, drySoil, .16f + .64f * relief + .20f * fine) * (1 - .22f * contact);
+                            // 12-13 (QV, review round 11): Keep the half-metre furrows continuous under distant filtering, with flecks quieter than the ridge. 建议
+                            float relief = Mathf.Lerp(.5f, ridge, .74f + .26f * Fade(.18f, .62f, mid + .3f * (fine - .5f)));
+                            var soil = Color.Lerp(moistSoil, drySoil, .06f + .83f * relief + .11f * fine) * (1 - .22f * contact);
                             c = Color.Lerp(c, soil, mix);
                             float soilW = 1 - Fade(-.06f, .24f, fd + (fine - .5f) * .038f);
                             gSlot = Mathf.Max(gSlot, soilW);
                             rPath *= 1 - soilW * .9f;
-                            // 12-13 (QU, review round 10): IslandTop blends the base wash into slot G via min(G,A) in .50–.90. Vary its share inside only. 建议
-                            meadowW = Mathf.Lerp(meadowW * (1 - soilW), .67f + .14f * (stroke - .5f) + .05f * contact, Fade(0, .08f, -fd));
+                            // 12-13 (QV, review round 11): Show more of the baked row wash inside the logs. Keep the island-wide rake disabled. 建议
+                            meadowW = Mathf.Lerp(meadowW * (1 - soilW), .75f + .07f * (stroke - .5f) + .05f * contact, Fade(0, .08f, -fd));
+                            shoulder *= 1 - soilW;
                             g *= Fade(.11f, .28f, fd);
                         }
                     }
@@ -1218,8 +1257,8 @@ x * .21f + 31.7f, y * .21f + 8.3f));
                         }
                     }
                     c.a = alpha; px[k] = c;
-                    // 12-12 (QS, review round 10): Only the displayed splat changes. Keep seeded vegetation and footsteps unchanged.
-                    splatPx[k] = new Color(Mathf.Clamp01(rPath), Mathf.Clamp01(gSlot), Mathf.Clamp01(Mathf.Max(bSandWater, wetInk)), Mathf.Clamp01(meadowW));
+                    // 12-13 (QV, review round 11): Paint the verge and missing corners only into the displayed weights.
+                    splatPx[k] = new Color(Mathf.Clamp01(Mathf.Max(rPath, shoulder)), Mathf.Clamp01(gSlot - chipLoss), Mathf.Clamp01(Mathf.Max(bSandWater, wetInk)), Mathf.Clamp01(meadowW));
                     if (i % KindStep == 0 && j % KindStep == 0)
                         kinds[j / KindStep * kw + i / KindStep] = paved || gSlot > .5f ? (paved || town ? KindStone : KindDirt)
                             : rPath > .5f || bSandWater > .2f ? KindDirt : KindGrass;
@@ -1244,7 +1283,8 @@ x * .21f + 31.7f, y * .21f + 8.3f));
         public float GrassAt(float tx, float ty) => MapAt(grassMap, tx, ty);
         public float VergeAt(float tx, float ty) => MapAt(vergeMap, tx, ty);
 
-        void BakeHeights(IslandWalkMap walk)
+        // 12-13 (QV, review round 11): The optional second height field is only for shading. The arena keeps its original normals.
+        float[] BakeHeights(IslandWalkMap walk)
         {
             int w = S.cols, h = S.rows;
             bool useWalk = walk && walk.Cols == w && walk.Rows == h;
@@ -1283,6 +1323,8 @@ x * .21f + 31.7f, y * .21f + 8.3f));
             }
             nx = w * Sub; ny = h * Sub;
             heights = new float[(nx + 1) * (ny + 1)];
+            // 12-13 (QV, review round 11): Reuse the exact path, plot, bank and building exclusions for the grass nap.
+            var lawn = S.home != null || Flush || S.water != null ? new float[heights.Length] : null;
             for (int j = 0; j <= ny; ++j) for (int i = 0; i <= nx; ++i)
             {
                 float x = i * Step, y = j * Step;
@@ -1290,17 +1332,43 @@ x * .21f + 31.7f, y * .21f + 8.3f));
                 float amp = .03f + .05f * Mathf.PerlinNoise(ox + x * .19f, oy + y * .19f);
                 float roll = 2 * Fade(.23f, .77f, Mathf.PerlinNoise(oy + x * .33f + 11, ox + y * .33f)) - 1;
                 heights[j * (nx + 1) + i] = clear * amp * roll - PondBank(WaterDepthAt(x, y));
+                // 12-13 (QV, review round 11): A shorter, oblique 2–5 cm wave only on open lawn. No extra offsets in heights or SurfaceHeightAt. 建议
+                if (lawn != null && clear > 0 && GrassAt(x, y) > .9f)
+                    lawn[j * (nx + 1) + i] = clear * Mathf.Lerp(.02f, .05f, Mathf.InverseLerp(.03f, .08f, amp))
+                        * Mathf.Sin(x * 1.87f + y * .91f + roll) * Mathf.Cos(y * 1.53f - x * .52f);
             }
+            return lawn;
+        }
+
+        // 12-13 (QV, review round 11): Tilt normals in the x,-z grid before rebuilding tangents. Preserve UV2 contact stamps on refit. 建议
+        void FinishTop(Mesh mesh, float[] lawn)
+        {
+            mesh.RecalculateNormals();
+            if (lawn != null)
+            {
+                var normals = mesh.normals;
+                int stride = nx + 1;
+                for (int j = 1; j < ny; ++j) for (int i = 1; i < nx; ++i)
+                {
+                    int k = j * stride + i;
+                    if (lawn[k] == 0) continue;
+                    var slope = new Vector3(lawn[k - 1] - lawn[k + 1], 0, lawn[k + stride] - lawn[k - stride]);
+                    normals[k] = (normals[k] + slope / (2 * Step)).normalized;
+                }
+                mesh.normals = normals;
+            }
+            mesh.RecalculateTangents(); mesh.RecalculateBounds();
         }
 
         // Some expedition props are assigned *after* enabling terrain. Refit the same mesh, never the walk grid.
         public void ConformToWalk(IslandWalkMap walk)
         {
             if (!top || !walk || walk.Cols != Cols || walk.Rows != Rows) return;
-            BakeHeights(walk);
+            // 12-13 (QV, review round 11): Expedition reservations are final here. Reapply the same visual-only slopes.
+            var lawn = BakeHeights(walk);
             var v = top.vertices;
             for (int i = 0; i < v.Length; ++i) v[i].y = heights[i];
-            top.vertices = v; top.RecalculateNormals(); top.RecalculateTangents(); top.RecalculateBounds();
+            top.vertices = v; FinishTop(top, lawn);
             BuildStones();
             var t = transform.Find("Top");
             if (t && t.TryGetComponent<MeshCollider>(out var mc)) { mc.sharedMesh = null; mc.sharedMesh = top; }
@@ -1319,7 +1387,8 @@ x * .21f + 31.7f, y * .21f + 8.3f));
         static Mesh NewMesh(string label) => new Mesh { name = label, hideFlags = HideFlags.DontSave, indexFormat = IndexFormat.UInt32 };
         static void Tri(List<int> tri, int a, int b, int c) { tri.Add(a); tri.Add(b); tri.Add(c); }
 
-        Mesh TopMesh()
+        // 12-13 (QV, review round 11): Keep the regular contact grid and collider topology intact.
+        Mesh TopMesh(float[] lawn)
         {
             var v = new Vector3[heights.Length]; var uv = new Vector2[v.Length]; var tri = new List<int>();
             for (int j = 0; j <= ny; ++j) for (int i = 0; i <= nx; ++i)
@@ -1332,7 +1401,8 @@ x * .21f + 31.7f, y * .21f + 8.3f));
             var m = NewMesh("IslandTop"); m.vertices = v; m.uv = uv; m.SetTriangles(tri, 0);
             // 12-13 (QU merge review): LingmuIslandTop reads contact from UV2. Islands without ContactShadow.BakeGround (expeditions) need explicit zeros.
             m.uv2 = new Vector2[v.Length];
-            m.RecalculateNormals(); m.RecalculateTangents(); m.RecalculateBounds(); return m;
+            // 12-13 (QV, review round 11): Use the same tangent frame on initial build and after grass placement.
+            FinishTop(m, lawn); return m;
         }
 
         Mesh WaterMesh()
@@ -1621,8 +1691,88 @@ x * .21f + 31.7f, y * .21f + 8.3f));
             }
             Vector2 notch = default, notchNormal = default;
             float strength = 0;
-            Vector3 Wall(Vector2 p, int ring)
+            // 12-13 (QV, review round 11): All dry land can become walkable, even after harvesting or wading. Raise the outer sod only, beyond the fixed Top seam. 建议
+            bool dress = S.home != null || Flush || S.water != null;
+            var paths = S.PathSegments();
+            var banks = new List<(Vector2 at, Vector2 view)>();
+            if (S.water != null && S.dock is Vector2 landing)
+                for (int y = 1; y < S.rows; ++y) for (int x = 0; x < S.cols; ++x)
+                    if (S.water(x, y) && !S.water(x, y - 1))
+                    {
+                        // 12-13 (QV, review round 11): Compute each landing sightline once, outside the contour loop. 建议
+                        var at = new Vector2(x + .5f, y + .5f);
+                        banks.Add((at, (at - landing).normalized));
+                    }
+
+            // 12-13 (QV, review round 11): Frame the fence, the shop side of town and the distant shore as seen from landing. Leave paths, bridges and dock notches clear. 建议
+            float Rise(Vector2 p)
             {
+                // 12-13 (QV, review round 11): Two broad crossing waves leave long quiet stretches between the small rim rolls. 建议
+                float wave = .64f * Mathf.Sin(ox + p.x * .68f + p.y * .27f) + .36f * Mathf.Cos(oy + p.y * .81f - p.x * .35f);
+                float rise = .18f * Fade(.25f, .84f, wave);
+                if (S.home != null)
+                {
+                    var e = S.home.ExpandRect;
+                    // 12-13 (QV, review round 11): The longest unbroken turf shelf is behind the left quarter of the fence. 建议
+                    if (p.y < e.y) rise = Mathf.Max(rise, .34f * (1 - Fade(0, 4.6f, Mathf.Abs(p.x - e.x - e.w * .25f))));
+                }
+                if (Flush && p.y < centre.y)
+                    rise = Mathf.Max(rise, .24f * (1 - Fade(0, 3.8f, Mathf.Abs(p.x - centre.x + 4.2f))));
+                if (S.dock is Vector2 pier)
+                {
+                    foreach (var (bank, view) in banks)
+                    {
+                        var beyond = p - bank;
+                        float side = Mathf.Abs(view.x * beyond.y - view.y * beyond.x);
+                        rise = Mathf.Max(rise, .40f * Fade(0, 3, Vector2.Dot(view, beyond)) * (1 - Fade(0, 3.6f, side)));
+                    }
+                    rise *= Fade(5.8f, 7.4f, (p - pier).magnitude);
+                }
+                return rise * Fade(1.2f, 2.5f, IslandShape.PathClearance(p, paths));
+            }
+
+            // 12-13 (QV, review round 11): Reject folds into a concave bay or any land cell. Taper neighbouring spans at either end of a rejected stretch. 建议
+            var loop = new List<int>();
+            const float Run = 3f;
+            float[] Crest()
+            {
+                int n = loop.Count;
+                var lifts = new float[n];
+                for (int i = 0; i < n; ++i) lifts[i] = Rise(segs[loop[i]].p);
+                for (int i = 0; i < n; ++i)
+                {
+                    int next = (i + 1) % n;
+                    float run = Run * Mathf.Max(lifts[i], lifts[next]);
+                    if (run <= 0) continue;
+                    var (p, q) = segs[loop[i]];
+                    var outP = (p - centre).normalized; var outQ = (q - centre).normalized;
+                    bool clear = Vector2.Dot(new Vector2(q.y - p.y, p.x - q.x), outP) > 0;
+                    // 12-13 (QV, review round 11): Include the actual inset of the first ring in the full swept footprint.
+                    p -= outP * Rings[0].y; q -= outQ * Rings[0].y;
+                    var lo = Vector2.Min(Vector2.Min(p, q), Vector2.Min(p + outP * run, q + outQ * run));
+                    var hi = Vector2.Max(Vector2.Max(p, q), Vector2.Max(p + outP * run, q + outQ * run));
+                    // 12-13 (QV, review round 11): Only query in-range cells, even where the contour reaches the last column. 建议
+                    for (int y = Mathf.Max(0, Mathf.FloorToInt(lo.y)); clear && y <= hi.y && y < S.rows; ++y)
+                        for (int x = Mathf.Max(0, Mathf.FloorToInt(lo.x)); x <= hi.x && x < S.cols; ++x)
+                            if (S.land(x, y)) { clear = false; break; }
+                    if (!clear) lifts[i] = lifts[next] = 0;
+                }
+                // 12-13 (QV, review round 11): Limit the slope per metre, including short diagonal segments. Suppress stubs between close turns. 建议
+                float StepUp(int i) => .22f * Vector2.Distance(segs[loop[i]].p, segs[loop[i]].q);
+                for (int i = 0; i < 2 * n; ++i)
+                {
+                    int k = i % n, back = n - 1 - k, prev = (k + n - 1) % n;
+                    lifts[k] = Mathf.Min(lifts[k], lifts[prev] + StepUp(prev));
+                    lifts[back] = Mathf.Min(lifts[back], lifts[(back + 1) % n] + StepUp(back));
+                }
+                for (int i = 0; i < n; ++i) lifts[i] *= Fade(.04f, .15f, lifts[i]);
+                return lifts;
+            }
+
+            // 12-13 (QV, review round 11): Roll up from the original seam, carrying the grass lip and easing back into the unchanged lower cliff. 建议
+            Vector3 Wall(Vector2 p, int course, float lift)
+            {
+                int ring = Mathf.Max(0, course);
                 var inward = (centre - p).normalized;
                 // 12-12 (QT, precision round): Taper the rock wobble at the fold so it never pokes through the outer roll. 建议
                 float wob = ring == 0 ? 0 : .14f * Mathf.Sin(p.x * 1.3f + ring) + .09f * Mathf.Sin(p.y * 1.7f - ring);
@@ -1649,28 +1799,34 @@ x * .21f + 31.7f, y * .21f + 8.3f));
                 }
                 // 12-12 (QT, precision round): Dip the soft shoulder a few centimetres without moving the ground or the dock cut. 建议
                 float drop = ring == 1 || ring == 2 ? .036f * Mathf.Sin(p.x * 1.7f + p.y * 1.1f) : 0;
-                return new Vector3(q.x, Rings[ring].x + drop, -q.y);
+                // 12-13 (QV, review round 11): The first new course stays at the original contact. No Top vertices or collider values change. 建议
+                float t = course <= 0 ? 1 + course / 3f : ring == 1 ? 1 : ring == 2 ? .56f : 0;
+                q -= inward * (Run * lift * t);
+                return new Vector3(q.x, Rings[ring].x + drop + lift * Fade(0, 1, t), -q.y);
             }
             var wall = new List<int>();   // the ring strips (not the outcrops and roots), for the shared normals below
-            void EmitEdge(Vector2 p, Vector2 q, float u0, float u1)
+            // 12-13 (QV, review round 11): Spend three strips only on raised spans. Keep the crest in the grass portion of the existing cliff swatch. 建议
+            void EmitEdge(Vector2 p, Vector2 q, float u0, float u1, float hp, float hq)
             {
-                for (int k = 0; k < Rings.Length; ++k)
+                int first = hp > 0 || hq > 0 ? -3 : 0;
+                for (int k = first; k < Rings.Length; ++k)
                 {
                     // At docked islands the deep, cloud-covered slope uses one strip for its last two courses.
                     if (k == 5 && dockSegment >= 0) continue;
                     int b = verts.Count - 2;
                     wall.Add(verts.Count); wall.Add(verts.Count + 1);
-                    verts.Add(Wall(p, k)); verts.Add(Wall(q, k));
-                    // 12-12 (QT, precision round): Advance V separately down both sides, including the long strip on docked islands.
-                    uv.Add(new Vector2(u0, k == 0 ? 0 : uv[b].y + Vector3.Distance(verts[b], verts[b + 2])));
-                    uv.Add(new Vector2(u1, k == 0 ? 0 : uv[b + 1].y + Vector3.Distance(verts[b + 1], verts[b + 3])));
-                    if (k == 0) continue;
-                    Tri(tri, b, b + 2, b + 1); Tri(tri, b + 1, b + 2, b + 3);
+                    // 12-13 (QV, review round 11): Both sides agree on V at shared ends. Skip collapsed triangles at the foot of a slope. 建议
+                    verts.Add(Wall(p, k, hp)); verts.Add(Wall(q, k, hq));
+                    uv.Add(new Vector2(u0, k <= 0 ? hp * (k + 3) * .12f : uv[b].y + Vector3.Distance(verts[b], verts[b + 2])));
+                    uv.Add(new Vector2(u1, k <= 0 ? hq * (k + 3) * .12f : uv[b + 1].y + Vector3.Distance(verts[b + 1], verts[b + 3])));
+                    if (k == first) continue;
+                    if (k > 0 || hp > 0) Tri(tri, b, b + 2, b + 1);
+                    if (k > 0 || hq > 0) Tri(tri, b + 1, b + 2, b + 3);
                 }
             }
 
+            // 12-13 (QV, review round 11): Reuse the loop that supplies the crest samples.
             var used = new bool[segs.Count];
-            var loop = new List<int>();
             for (int start = 0; start < segs.Count; ++start)
             {
                 if (used[start]) continue;
@@ -1723,12 +1879,14 @@ x * .21f + 31.7f, y * .21f + 8.3f));
                 }
                 float repeats = Mathf.Max(1, Mathf.RoundToInt(totalLen / 4.3f));
                 float scale = totalLen > 1e-4f ? repeats / totalLen : 1f / 4.3f;
+                // 12-13 (QV, review round 11): Keep the arena on its original courses and share each crest height across both adjacent strips. 建议
+                var crest = dress ? Crest() : null;
                 float arc = 0;
-                foreach (int idx in loop)
+                for (int i = 0; i < loop.Count; ++i)
                 {
-                    var (p, q) = segs[idx];
+                    var (p, q) = segs[loop[i]];
                     float len = Vector2.Distance(p, q);
-                    EmitEdge(p, q, arc * scale, (arc + len) * scale);
+                    EmitEdge(p, q, arc * scale, (arc + len) * scale, crest?[i] ?? 0, crest?[(i + 1) % loop.Count] ?? 0);
                     arc += len;
                 }
             }

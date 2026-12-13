@@ -39,9 +39,10 @@ namespace Lingmu.UI
             var area = Rect("portrait area", scr).LowL(32, 0, portraitW, portraitW * 1.58f);
             var focus = area.gameObject.AddComponent<TalkFocus>();
             talkResidents ??= FindObjectsByType<NpcIdle>(FindObjectsSortMode.None);
-            focus.Bind(session, talkResidents);
             if (npcTab == "quest")
             {
+                // 12-13 (QV, review round 11): Keep the portrait exclusion on subpages without taking over the camera.
+                focus.Bind(session, talkResidents, null);
                 QuestBox(scr, s, npc, n); subFor = npcTab; return;
             }
             // 12-13 (QU, review round 10): Anchor the painting and contact shadow to the protected rectangle. 建议
@@ -54,6 +55,8 @@ namespace Lingmu.UI
                 var note = Panel(scr, "note", Color.white, SpeechCard).LowR(58, 42, Mathf.Clamp(scr.rect.width - 594, 1110, 1360), 288);
                 if (first) UiMotion.PopIn(note);
                 var plate = Panel(note, "name", Color.white, BtnYellow, false, true).TopL(34, -44, 288, 86);
+                // 12-13 (QV, review round 11): Include the raised nameplate in the protected dialogue area.
+                focus.cardTop = plate;
                 KitImage(plate, "orn_cloud", 60).TopL(12, 13, 60, 56);
                 Single(Label(plate, n.name, FsTitle, WoodDark, true)).Pad(68, 6, 16, 0);
                 Chip(note, n.role, LeafTint, 190, 50).TopL(334, 8, 190, 50);
@@ -90,6 +93,8 @@ namespace Lingmu.UI
             if (npcTab == "talk" && errand != null && !errand.done)
             {
                 var slip = Framed(scr, "request slip", false).Dock(.5f, 1, .5f, 1, 22, -120, 502, 144);
+                // 12-13 (QV, review round 11): The optional request defines the upper edge of the stage.
+                focus.request = slip;
                 var token = Medal(slip, "sample", 126, Picked).TopL(10, 8, 126, 126);
                 KitGlyph(token, "item", Icon(errand.item)).rectTransform.Fill(16);
                 Label(slip, "委托", FsBody, WoodDark, true, TextAlignmentOptions.Left).TopL(154, 14, 240, 50);
@@ -113,6 +118,8 @@ namespace Lingmu.UI
                 });
                 // 12-12 (QT, precision round): Stagger the bubbles by their tails. Keep the exit operational at lower visual weight. 建议
                 bt.LowR(i % 2 == 0 ? 66 : 48, 398 + (acts.Count - 1 - i) * 150, 356, 116);
+                // 12-13 (QV, review round 11): The first option reaches furthest towards the speaker.
+                if (i == 0) focus.choices = (RectTransform)bt.transform;
                 Tail((RectTransform)bt.transform, 48, on ? Yellow : WoodMid, Edge);
                 var ico = KitImage(bt.transform, key switch { "gift" => "heart", "quest" => "hud_quest", "shop" => "hud_shop", _ => "act_door" }, 54);
                 ico.Dock(0, .5f, 0, .5f, 20, 3, 54, 54);
@@ -122,6 +129,8 @@ namespace Lingmu.UI
                 if (key == "quest" && ready) KitImage(bt.transform, "dot_red_sticker", 36).TopR(2, -6, 36, 36);
             }
             if (npcTab == "gift") GiftBox(scr, s, npc, n);
+            // 12-13 (QV, review round 11): All safe-area anchors exist before the first projection.
+            focus.Bind(session, talkResidents, npcTab == "talk" ? npc : null);
             subFor = npcTab;
         }
         // 12-12 (QT, precision round): Option text now uses the shared Ivory ink. Preserve the original typewriter timing. 建议
@@ -351,9 +360,19 @@ namespace Lingmu.UI
     [DefaultExecutionOrder(190)]
     internal sealed class TalkFocus : MonoBehaviour
     {
-        readonly List<Renderer[]> actors = new List<Renderer[]>();
+        // 12-13 (QV, review round 11): Keep identity with each group so the portrait mask cannot hide the speaker.
+        readonly List<(Transform root, Renderer[] parts)> actors = new List<(Transform, Renderer[])>();
         readonly HashSet<Renderer[]> hidden = new HashSet<Renderer[]>();
-        readonly Plane[] planes = new Plane[6];
+        // 12-13 (QV, review round 11): Keep the camera, hero visual and instance tints local to this conversation.
+        internal RectTransform cardTop, request, choices;
+        static readonly int BaseTint = Shader.PropertyToID("_BaseColor");
+        readonly List<(Renderer part, MaterialPropertyBlock original)> tints = new List<(Renderer, MaterialPropertyBlock)>();
+        readonly List<UnityEngine.Rect> occupied = new List<UnityEngine.Rect>();
+        Transform speaker, hero, model, shadow;
+        Vector3 modelHome, shadowHome, eye, framedEye, aside;
+        Quaternion modelTurn, view, angle;
+        float side, separation;
+        bool framed;
         readonly Vector3[] corners = new Vector3[4];
         Camera cam;
         Image heart;
@@ -361,19 +380,60 @@ namespace Lingmu.UI
         Color rest;
         float started;
 
-        // 12-13 (QU, review round 10): Skip world tags, other scenes and parts hidden by another system. 建议
-        internal void Bind(GameSession session, NpcIdle[] residents)
+        // 12-13 (QV, review round 11): Match TownArea's resident key. The two principals reserve their silhouettes before bystanders.
+        internal void Bind(GameSession session, NpcIdle[] residents, string npc)
         {
             cam = Camera.main;
+            hero = session.player;
+            if (npc != null && cam && hero)
+            {
+                string suffix = "_" + npc;
+                foreach (var resident in residents)
+                    if (resident && resident.gameObject.scene == gameObject.scene && resident.name.EndsWith(suffix, System.StringComparison.Ordinal))
+                    { speaker = resident.transform; break; }
+            }
+            if (speaker && hero.TryGetComponent(out PlayerMover mover) && mover.model)
+            {
+                model = mover.model; modelHome = model.localPosition; modelTurn = model.localRotation;
+                shadow = hero.Find("contact shadow");
+                if (shadow) shadowHome = shadow.localPosition;
+                // 12-13 (QV, review round 11): Keep the camera on the approach side of the pair and give the speaker a three-quarter view. 建议
+                var delta = Vector3.ProjectOnPlane(speaker.position - hero.position, Vector3.up);
+                var line = delta == Vector3.zero ? mover.Facing : delta.normalized;
+                separation = Mathf.Clamp(delta.magnitude, 1.12f, 1.6f);
+                aside = hero.InverseTransformVector(delta - line * separation);
+                var across = Vector3.Cross(line, Vector3.up);
+                side = Mathf.Sign(Vector3.Dot(across, cam.transform.forward));
+                angle = Quaternion.LookRotation((across * side + line * .55f).normalized + Vector3.down * .22f);
+                model.rotation = Quaternion.FromToRotation(mover.Facing, line) * model.rotation;
+            }
+            // 12-13 (QV, review round 11): Only the visible character skins get the quieter background tint.
+            var paint = new MaterialPropertyBlock();
             void Track(Transform actor)
             {
                 if (!actor || actor.gameObject.scene != gameObject.scene) return;
                 var parts = actor.GetComponentsInChildren<Renderer>(true)
                     .Where(r => !r.forceRenderingOff && !r.GetComponentInParent<WorldTag>(true)).ToArray();
-                if (parts.Length > 0) actors.Add(parts);
+                if (parts.Length > 0) actors.Add((actor, parts));
+                if (!speaker || actor == speaker) return;
+                foreach (var r in parts)
+                {
+                    if (!(r is MeshRenderer or SkinnedMeshRenderer) || r.name == "contact shadow") continue;
+                    var mat = r.sharedMaterial;
+                    if (!mat || !mat.HasProperty(BaseTint)) continue;
+                    // 12-13 (QV, review round 11): Retain alpha and existing overrides, dim RGB by 20% without cloning the material. 建议
+                    var original = new MaterialPropertyBlock();
+                    r.GetPropertyBlock(original); r.GetPropertyBlock(paint);
+                    var tint = paint.HasColor(BaseTint) ? paint.GetColor(BaseTint) : mat.GetColor(BaseTint);
+                    paint.SetColor(BaseTint, tint * new Color(.8f, .8f, .8f, 1));
+                    r.SetPropertyBlock(paint);
+                    tints.Add((r, original.isEmpty ? null : original));
+                }
             }
-            Track(session.player);
-            foreach (var npc in residents) if (npc) Track(npc.transform);
+            // 12-13 (QV, review round 11): The speaker has first priority even when a resident was closer to the camera.
+            Track(speaker);
+            Track(hero);
+            foreach (var resident in residents) if (resident && resident.transform != speaker) Track(resident.transform);
             if (session.Area)
             {
                 foreach (var pet in session.Area.GetComponentsInChildren<CompanionActor>()) Track(pet.transform);
@@ -404,37 +464,104 @@ namespace Lingmu.UI
             Destroy(amount.gameObject);
         }
 
-        // 12-13 (QU, review round 10): Crop the view frustum to the overlay's pixel corners, including the camera push-in. 建议
+        // 12-13 (QV, review round 11): Read the scaled overlay in physical pixels, including asymmetric safe insets.
+        UnityEngine.Rect ScreenBox(RectTransform r)
+        {
+            r.GetWorldCorners(corners);
+            return UnityEngine.Rect.MinMaxRect(corners[0].x, corners[0].y, corners[2].x, corners[2].y);
+        }
+
+        // 12-13 (QV, review round 11): Move only the disabled mover's art and foot decal. Leave both gameplay roots on their tiles. 建议
+        void FramePair(UnityEngine.Rect stage)
+        {
+            model.localPosition = new Vector3(modelHome.x + aside.x, model.localPosition.y, modelHome.z + aside.z);
+            if (shadow) shadow.localPosition = new Vector3(shadowHome.x + aside.x, shadow.localPosition.y, shadowHome.z + aside.z);
+
+            // 12-13 (QV, review round 11): Fit both heads in the opening between portrait, request, options and raised name. 建议
+            var lens = cam.transform;
+            if (!framed || lens.position != framedEye) { eye = lens.position; view = lens.rotation; }
+            // 12-13 (QV, review round 11): Allow extra width for the nearer cap at the edge of a 4:3 safe area. 建议
+            float scale = Mathf.Min(cam.pixelHeight * .25f, Mathf.Min(stage.width / 3.2f, stage.height / 1.6f));
+            float depth = cam.pixelHeight * cam.projectionMatrix.m11 * .5f / scale;
+            var target = stage.center + Vector2.right * (side * separation * scale * .45f);
+            var face = speaker.position + Vector3.up * (GameSession.HeroHeight * .72f);
+            lens.rotation = angle;
+            framedEye = lens.position + (face - cam.ScreenToWorldPoint(new Vector3(target.x, target.y, depth)));
+            lens.position = framedEye;
+            framed = true;
+        }
+
+        // 12-13 (QV, review round 11): Reserve the full projected silhouette. A mesh behind the camera never occupies the opposite side. 建议
+        bool Silhouette(Renderer[] parts, out UnityEngine.Rect rect)
+        {
+            Bounds body = default;
+            bool any = false;
+            foreach (var r in parts)
+            {
+                // 12-13 (QV, review round 11): Include the shadow footprint in the crop, without reading names per frame.
+                if (!r || !r.enabled || !r.gameObject.activeInHierarchy ||
+                    !(r is MeshRenderer or SkinnedMeshRenderer or SpriteRenderer)) continue;
+                if (any) body.Encapsulate(r.bounds); else { body = r.bounds; any = true; }
+            }
+            rect = default;
+            if (!any) return false;
+            Vector3 lo = body.min, hi = body.max;
+            bool visible = false;
+            for (int i = 0; i < 8; i++)
+            {
+                var p = cam.WorldToScreenPoint(new Vector3((i & 1) == 0 ? lo.x : hi.x,
+                    (i & 2) == 0 ? lo.y : hi.y, (i & 4) == 0 ? lo.z : hi.z));
+                if (p.z < cam.nearClipPlane) continue;
+                if (!visible) { rect = new UnityEngine.Rect(p, Vector2.zero); visible = true; }
+                else { rect.min = Vector2.Min(rect.min, p); rect.max = Vector2.Max(rect.max, p); }
+            }
+            return visible && rect.Overlaps(cam.pixelRect);
+        }
+
+        // 12-13 (QV, review round 11): Resolve the pair before reserving space for others. Retire an entire obstructing actor including shadows.
         void Update()
         {
             if (heart) AnimateHeart();
             if (!cam || !OrbitCamera.Close) { RestoreActors(); return; }
-            ((RectTransform)transform).GetWorldCorners(corners);
-            var view = cam.pixelRect;
-            var size = corners[2] - corners[0];
-            if (size.x <= 0 || size.y <= 0) return;
-            var crop = Matrix4x4.identity;
-            crop.m00 = view.width / size.x;
-            crop.m11 = view.height / size.y;
-            crop.m03 = (2 * view.center.x - corners[0].x - corners[2].x) / size.x;
-            crop.m13 = (2 * view.center.y - corners[0].y - corners[2].y) / size.y;
-            GeometryUtility.CalculateFrustumPlanes(crop * cam.projectionMatrix * cam.worldToCameraMatrix, planes);
-            foreach (var parts in actors)
+            var portrait = ScreenBox((RectTransform)transform);
+            var screen = ScreenBox((RectTransform)transform.parent);
+            if (model && speaker && hero && choices && cardTop)
             {
-                // 12-13 (QU, review round 10): Hide the whole actor if any visible mesh crosses the portrait, including tails and shadows. 建议
+                var stage = UnityEngine.Rect.MinMaxRect(portrait.xMax, ScreenBox(cardTop).yMax, ScreenBox(choices).xMin,
+                    request ? ScreenBox(request).yMin : screen.yMax);
+                if (stage.width > 0 && stage.height > 0) FramePair(stage);
+            }
+            occupied.Clear();
+            foreach (var actor in actors)
+            {
+                var parts = actor.parts;
                 bool covered = false;
-                foreach (var r in parts)
-                    if (r && r.enabled && r.gameObject.activeInHierarchy && (r is MeshRenderer or SkinnedMeshRenderer or SpriteRenderer)
-                        && GeometryUtility.TestPlanesAABB(planes, r.bounds)) { covered = true; break; }
+                if (Silhouette(parts, out var bounds))
+                {
+                    bool principal = framed && (actor.root == speaker || actor.root == hero);
+                    if (!principal)
+                    {
+                        covered = bounds.Overlaps(portrait);
+                        foreach (var reserved in occupied)
+                            if (bounds.Overlaps(reserved)) { covered = true; break; }
+                    }
+                    if (!covered && framed) occupied.Add(bounds);
+                }
                 if (covered ? hidden.Add(parts) : hidden.Remove(parts))
                     foreach (var r in parts) if (r) r.forceRenderingOff = covered;
             }
         }
 
-        // 12-13 (QU, review round 10): Restore at the start of dismissal as well as on page replacement or scene teardown. 建议
+        // 12-13 (QV, review round 11): Release only this page's changes, including on a synchronous gift, shop or quest switch.
         void OnDisable() => RestoreActors();
         void RestoreActors()
         {
+            if (framed && cam && cam.transform.position == framedEye) cam.transform.SetPositionAndRotation(eye, view);
+            framed = false;
+            if (model) { model.localPosition = modelHome; model.localRotation = modelTurn; model = null; }
+            if (shadow) { shadow.localPosition = shadowHome; shadow = null; }
+            foreach (var (part, original) in tints) if (part) part.SetPropertyBlock(original);
+            tints.Clear();
             foreach (var parts in hidden)
                 foreach (var r in parts) if (r) r.forceRenderingOff = false;
             hidden.Clear();

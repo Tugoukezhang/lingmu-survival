@@ -91,6 +91,9 @@ namespace Lingmu.Player
             handMid = animator.GetBoneTransform(HumanBodyBones.RightMiddleProximal);
             handIndex = animator.GetBoneTransform(HumanBodyBones.RightIndexProximal);
             handLittle = animator.GetBoneTransform(HumanBodyBones.RightLittleProximal);
+            // 12-13 (QV, review round 11): H01 retains these finger roots outside the Humanoid map. Use their roll instead of world up.
+            if (!handIndex) handIndex = hand.Find("Right_IndexProximal");
+            if (!handLittle) handLittle = hand.Find("Right_PinkyProximal");
             forearm = animator.GetBoneTransform(HumanBodyBones.RightLowerArm);
             held = Instantiate(e.model, model); heldKey = held.name = key;
             foreach (var c in held.GetComponentsInChildren<Collider>()) { c.enabled = false; Destroy(c); }
@@ -110,6 +113,12 @@ namespace Lingmu.Player
             if (along.sqrMagnitude < .01f || Vector3.Cross(work, along).sqrMagnitude < .001f)
             { along = Vector3.up; work = Vector3.forward; }
             heldAlign = Quaternion.Inverse(Quaternion.LookRotation(work, along));
+            // 12-13 (QV, review round 11): Turn the wide can away from the thigh around its spout axis, keeping the handle pivot. 建议
+            if (key == "tool_can") heldAlign = Quaternion.AngleAxis(46f, Vector3.up) * heldAlign;
+            // 12-13 (QV, review round 11): Seat the handle diagonally across the palm without bending the wrist back. The can uses -f. 建议
+            float gripSign = key == "tool_can" ? -1f : 1f;
+            heldAlign = Quaternion.AngleAxis(-39f * gripSign, Vector3.forward) *
+                        Quaternion.AngleAxis(7f * gripSign, Vector3.right) * heldAlign;
             tipLocal = centre + along * Ext(ai) * .5f + work * Ext(wi) * .16f;
             float len = Length.TryGetValue(key, out var l) ? l : .45f;
             float parentScale = Mathf.Max(.0001f, Mathf.Abs(model.lossyScale.x));

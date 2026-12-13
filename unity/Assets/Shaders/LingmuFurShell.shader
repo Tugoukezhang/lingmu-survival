@@ -77,18 +77,9 @@ Shader "Lingmu/FurShell"
                 half k = 1.0h - smoothstep(0.04, 1.0, r2);
                 return half3(_LingmuShopTint.rgb) * (k * k * _LingmuLamplight);
             }
-            // 12-12 (QS, review round 10): Amber bounce fades to zero with zero slope at the hearth radius, on the same lamp clock. 建议
+            // 12-13 (QV, review round 11): Match the opaque body's single source and night clock on every shell.
             float4 _LingmuFireLight;
-            // 12-13 (QU, review round 10): the body (LingmuToon) now takes the shared night floor and one half-Lambert fire lobe;
-            // the shells read the same globals so coat and body stay one value at night.
-            half4 _LingmuPoolTint, _LingmuLightShape;
-            half3 LingmuFireWash(float3 ws)
-            {
-                if (_LingmuFireLight.w <= 0.0 || _LingmuLamplight <= 0.0h) return half3(0, 0, 0);
-                float3 d = ws - _LingmuFireLight.xyz;
-                half k = saturate(1.0 - dot(d, d) * _LingmuFireLight.w);
-                return half3(0.50h, 0.235h, 0.085h) * (k * k * _LingmuLamplight);
-            }
+            half4 _LingmuPoolTint, _LingmuLightShape, _LingmuNightTone;
 
             TEXTURE2D(_BaseMap); SAMPLER(sampler_BaseMap);
             TEXTURE2D(_FurMask); SAMPLER(sampler_FurMask);
@@ -269,21 +260,29 @@ Shader "Lingmu/FurShell"
                 half ear = saturate(1.5h * mask.b - 0.5h) * _Plush;
                 half through = ear * saturate(0.32h - side) * (0.38h + 0.62h * fres * fres);
                 col += sunCol * shadow * half3(0.18h, 0.063h, 0.034h) * through;
-                // 12-12 (QQ, GPT round 8 #1): Match the body's matte darkening (0.14 建议) and fog retention without changing strand coverage.
-                // 12-12 (QR, review round 9): Warm the painted body and fur together before dorsal shading and fog.
-                col += base.rgb * LingmuShopWash(i.positionWS);
-                // 12-13 (QU, review round 10): Same night floor and fire lobe as LingmuToon (QU-L), instead of the old amber wash,
-                // so the shells never read darker or oranger than the body under them. 建议
+                // 12-13 (QV, review round 11): Match the body's floor before local light so the shop cannot double-light the coat. 建议
                 half value = dot(col, half3(.2126h, .7152h, .0722h));
                 half lift = max(0.0h, _LingmuLightShape.y - .65h * value);
                 col += lift;
+                // 12-13 (QV, review round 11): Broaden only the actor falloff. Fade the dusk wrap into a facing key without warming the back. 建议
+                half skyFill = i.fogDorsal.y * _LingmuNightTone.w;
                 UNITY_BRANCH if (_LingmuFireLight.w > 0)
                 {
                     float3 d = _LingmuFireLight.xyz - i.positionWS;
-                    half falloff = 1.0h - smoothstep(.12, 1.0, dot(d, d) * _LingmuFireLight.w);
-                    half wrap = saturate(.5h + .5h * dot(n, half3(SafeNormalize(d))));
-                    col += _LingmuPoolTint.rgb * ((value + lift) * .32h * wrap * falloff);
+                    float2 span = lerp(float2(.12, 1.0), float2(.56, 1.69), _LingmuNightTone.w);
+                    half falloff = 1.0h - smoothstep(span.x, span.y, dot(d, d) * _LingmuFireLight.w);
+                    half facing = dot(n, half3(SafeNormalize(d)));
+                    // 12-13 (QV, review round 11): Let grazing folds catch the key in rear views. Leave the broad back in cool skylight. 建议
+                    half litSide = smoothstep(0.0h, .60h, facing + .48h * fres);
+                    half key = lerp(.32h * saturate(.5h + .5h * facing), .90h * litSide, _LingmuNightTone.w);
+                    half weight = abs(_LingmuPoolTint.w);
+                    half3 warm = lerp(_LingmuPoolTint.rgb, weight.xxx, .25h * _LingmuNightTone.w);
+                    col += warm * ((value + lift) * key * falloff);
+                    skyFill *= 1.0h - weight * falloff * litSide;
                 }
+                else col += base.rgb * LingmuShopWash(i.positionWS);
+                // 12-13 (QV, review round 11): Match the 0.3 EV lift on the opaque coat without altering coverage. 建议
+                col += _LingmuNightTone.rgb * ((value + lift) * .14h * skyFill);   // 12-13 (QV merge review): .23 made cream fur glow pale away from lights. 建议
                 col *= 1.0h - 0.14h * i.fogDorsal.y * _Dorsal;
                 col = lerp(MixFog(col, i.fogDorsal.x), col, _FogKeep);
                 // 12-12 (QR, review round 9): Keep the ±8% cue through fog, warming only the front by 1–2% 建议

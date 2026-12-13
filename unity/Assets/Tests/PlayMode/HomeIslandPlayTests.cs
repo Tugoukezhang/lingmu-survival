@@ -2198,7 +2198,9 @@ public class HomeIslandPlayTests
         var field = Object.FindAnyObjectByType<FarmField>().transform;
         var d = field.Find("plot " + dry + "/soil").GetComponent<MeshRenderer>();
         var w = field.Find("plot " + wet + "/soil").GetComponent<MeshRenderer>();
-        Assert.Less(w.sharedMaterial.GetColor("_BaseColor").grayscale, d.sharedMaterial.GetColor("_BaseColor").grayscale * .65f);
+        // 12-13 (QV merge review): QV-G lifted wet soil from near-black to 72–80 % of dry (linear), rim darker than centre. 建议
+        foreach (var m in w.sharedMaterials)
+            Assert.That(m.GetColor("_BaseColor").linear.grayscale / d.sharedMaterial.GetColor("_BaseColor").linear.grayscale, Is.InRange(.70f, .82f));
         Assert.That(w.sharedMaterial.GetFloat("_Smoothness"), Is.InRange(.28f, .40f));
         Shot("home_wet_soil");
         g.EndDay(true); yield return new WaitForSeconds(.35f);

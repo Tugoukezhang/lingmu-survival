@@ -37,8 +37,18 @@ namespace Lingmu.World
         internal NightLightPools(Game.GameSession game, IslandTerrain island, Transform props, Shader shader, Texture2D atlas)
         {
             area = game.Area.transform; land = island; eye = Camera.main;
-            wash = new Material(shader) { name = "matte lantern wash", mainTexture = atlas, renderQueue = (int)RenderQueue.Transparent - 5 };
-            wash.EnableKeyword("LINGMU_POOL");
+            // 12-13 (QV, review round 11): Route fitted pools through the ground shader to replace more of the lawn. Keep the original brush and fallback. 建议
+            var ground = Resources.Load<Shader>("Shaders/OutdoorGround");
+            bool fitted = ground && ground.isSupported;
+            wash = new Material(fitted ? ground : shader) { name = "matte lantern wash", renderQueue = (int)RenderQueue.Transparent - 5 };
+            if (fitted)
+            {
+                wash.SetTexture("_SplatMap", atlas);
+                wash.SetFloat("_Mode", 3);
+                wash.SetFloat("_SrcBlend", (float)BlendMode.One);
+                wash.SetFloat("_DstBlend", (float)BlendMode.OneMinusSrcAlpha);
+            }
+            else { wash.mainTexture = atlas; wash.EnableKeyword("LINGMU_POOL"); }
             // 12-13 (QU, review round 10): Low uses just the analytic falloff. Leave every distant receiver on its painted pool. 建议
             if (DeviceTier.Current != DeviceTier.Level.Low)
             {

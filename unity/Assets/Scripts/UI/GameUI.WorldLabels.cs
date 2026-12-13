@@ -1,5 +1,7 @@
 using System.Collections.Generic;
 using Lingmu.Game;
+// 12-13 (QV, review round 11): Ignore flame cards when measuring the solid hearth.
+using Lingmu.World;
 using TMPro;
 using UnityEngine;
 using UnityEngine.UI;
@@ -87,6 +89,8 @@ namespace Lingmu.UI
         readonly List<UnityEngine.Rect> labelHudRects = new List<UnityEngine.Rect>();
         readonly List<LabelLook> labelLooks = new List<LabelLook>();
         readonly Dictionary<Transform, float> untaggedTops = new Dictionary<Transform, float>();
+        // 12-13 (QV, review round 11): Map and action spots share a position, even for a newly built expedition fire.
+        readonly Dictionary<Vector3, Renderer[]> labelProps = new Dictionary<Vector3, Renderer[]>();
         readonly Vector3[] labelCorners = new Vector3[4];
         RectTransform labelLayer, labelMenu, labelCoins, labelNorth;
         TextMeshProUGUI labelRuler;
@@ -176,6 +180,8 @@ namespace Lingmu.UI
                 foreach (var part in a.originalVisibility)
                     if (part.Key) part.Key.forceRenderingOff = part.Value;
             actorTags.Clear(); untaggedTops.Clear(); labelLooks.Clear();
+            // 12-13 (QV, review round 11): Release scene references with the actor cache.
+            labelProps.Clear();
         }
 
         static float AnchorHeight(string kind) => kind switch
@@ -185,6 +191,49 @@ namespace Lingmu.UI
         };
 
         static bool NameSpot(Spot s) => s?.kind is "npc" or "pet";
+
+        // 12-13 (QV, review round 11): The interaction tile can be off centre. Resolve the actual model once per facility.
+        static bool PropSpot(Spot s) => s?.kind is "campfire" or "mail" or "storage" or "fire";
+
+        Transform LabelProp(Spot s)
+        {
+            if (session.Area is HomeArea home && s.kind == "mail") return home.transform.Find("mailbox");
+            var props = GameObject.Find("Props");
+            if (!props || props.scene != gameObject.scene) return null;
+            if (s.kind == "campfire") return props.transform.Find("C15_campfire_lit");
+            if (s.kind == "storage") return props.transform.Find("C10_storage");
+            // 12-13 (QV, review round 11): Every expedition hearth has the same name. Its emitter sits over its own tile.
+            foreach (var fx in props.GetComponentsInChildren<FxEmitter>(true))
+                if (fx.kind == "fire" && IslandWalkMap.TileAt(fx.transform.position) == IslandWalkMap.TileAt(s.pos))
+                    return fx.transform.parent;
+            return null;
+        }
+
+        // 12-13 (QV, review round 11): Use the visible mesh union, excluding smoke, animated light and foot decals.
+        bool PropTop(Spot s, out Vector3 top)
+        {
+            top = default;
+            if (!labelProps.TryGetValue(s.pos, out var parts))
+            {
+                var root = LabelProp(s);
+                if (!root) return false;
+                root.GetComponentsInChildren(true, tagRenderers);
+                tagRenderers.RemoveAll(r => !(r is MeshRenderer or SkinnedMeshRenderer) ||
+                    r.name is "contact shadow" or "fire pool" || r.GetComponentInParent<FxEmitter>(true));
+                labelProps.Add(s.pos, parts = tagRenderers.ToArray());
+                tagRenderers.Clear();
+            }
+            bool found = false;
+            Bounds body = default;
+            foreach (var r in parts)
+            {
+                if (!r || !r.enabled || r.forceRenderingOff || !r.gameObject.activeInHierarchy ||
+                    r.shadowCastingMode == UnityEngine.Rendering.ShadowCastingMode.ShadowsOnly) continue;
+                if (found) body.Encapsulate(r.bounds); else { body = r.bounds; found = true; }
+            }
+            top = body.center; top.y = body.max.y;
+            return found;
+        }
 
         static Transform NameOwner(Spot s, ActorTag a)
         {
@@ -242,7 +291,9 @@ namespace Lingmu.UI
             var hero = session.player.position;
             var aimed = (session.Area as ExpeditionArea)?.AimedPet;
             GatherLabelHud(cam);
+            // 12-13 (QV, review round 11): Clear the cap with the full pointer too, including any plate fading at its last valid position. 建议
             var head = HeadRect(cam, hero);
+            head.yMax += 10;
             if (Time.unscaledTime >= nextSpots)
             {
                 nearbySpots.Clear();
@@ -264,7 +315,10 @@ namespace Lingmu.UI
                 float range = a != null || NameSpot(s) ? NameRange : PlaceRange;
                 // The spot the action button acts on always keeps its label, whatever its reach.
                 if (pet ? !active && !aiming && d > WildPet.TagRange * WildPet.TagRange : !active && d > range * range) return;
-                var anchor = LabelAnchor(s, a, owner, feet);
+                // 12-13 (QV, review round 11): Only facilities replace the nominal height. Actors retain HeadClearance.
+                Vector3 anchor;
+                if (a == null && PropSpot(s)) { if (!PropTop(s, out anchor)) return; }
+                else anchor = LabelAnchor(s, a, owner, feet);
                 // 12-08 (QO, Antigravity round 6 #6: "the 果蔬筐 label sits right against Granny's speech line"): a resident's
                 // line or name is placed before a plain place label, and a place label keeps a gap from it (TryLabelRect)
                 int priority = active ? 0 : aiming || pet && pet.Alarmed ? 1 : a != null ? 2 : 3;
@@ -320,7 +374,8 @@ namespace Lingmu.UI
                     BindLabel(slot, item, look, rect);
                     slot.selected = true;
                 }
-                else if (slot != null && slot.occupied && slot.plate.gameObject.activeSelf && ClearOfHud(slot.rect) &&
+                // 12-13 (QV, review round 11): Do not pin a facility at its previous screen position during a camera turn.
+                else if (!PropSpot(item.spot) && slot != null && slot.occupied && slot.plate.gameObject.activeSelf && ClearOfHud(slot.rect) &&
                          !slot.rect.Overlaps(head) && !TouchesLabelRects(slot.rect, labelRects))
                 {
                     // 12-05 (review): hold the winner still while a lower chip fades out of its path.
@@ -352,6 +407,8 @@ namespace Lingmu.UI
         void PlaceFadingLabel(LabelSlot slot, Camera cam, UnityEngine.Rect head, bool hidden)
         {
             var item = slot.source;
+            // 12-13 (QV, review round 11): A cut or removed prop should not leave its pointer behind.
+            if (PropSpot(item.spot) && !PropTop(item.spot, out item.anchor)) hidden = true;
             if (item.actor == null || item.actor.tag)
             {
                 var owner = NameOwner(item.spot, item.actor);
@@ -360,9 +417,12 @@ namespace Lingmu.UI
             if (!hidden && ProjectLabel(cam, item.anchor, out item.screen))
             {
                 hidden = orbit && orbit.HidesAnchor(item.anchor);
+                // 12-13 (QV, review round 11): Avoid leaving a fading facility pointer floating over its previous location.
                 if (!hidden && TryLabelRect(item, slot.rect.size, head, out var rect) && !HitsDrawnLabel(slot, rect))
-                    SetLabelRect(slot, rect);
+                    SetLabelRect(slot, rect, item);
+                else if (PropSpot(item.spot)) hidden = true;
             }
+            else if (PropSpot(item.spot)) hidden = true;
             // 12-05 (review): fade at the last legal rect; mask it if even that rect is now covered.
             if (hidden || !ClearOfHud(slot.rect) || slot.rect.Overlaps(head)) slot.plate.gameObject.SetActive(false);
         }
@@ -381,6 +441,8 @@ namespace Lingmu.UI
             var hi = Vector2.Min(labelLayer.rect.size, LabelPoint(viewport.max));
             labelSafe = UnityEngine.Rect.MinMaxRect(lo.x, lo.y, hi.x, hi.y);
             labelHudPad = HudMarginPx / canvas.scaleFactor;
+            // 12-13 (QV, review round 11): Finalise farm feedback after TickToasts, before reserving HUD space in this Update.
+            LayoutFarmHud(cam);
             labelHudRects.Clear();
             ReadLabelHudChildren(canvas.transform);
         }
@@ -467,22 +529,35 @@ namespace Lingmu.UI
             return UnityEngine.Rect.MinMaxRect(lo.x - 10, lo.y - 10, hi.x + 10, hi.y + 10);
         }
 
-        static void SetLabelRect(LabelSlot slot, UnityEngine.Rect rect)
+        // 12-13 (QV, review round 11): Keep a sidestepping bubble's pointer as close to the object as the rounded ends allow. 建议
+        static void SetLabelRect(LabelSlot slot, UnityEngine.Rect rect, WorldLabel item)
         {
             slot.rect = rect;
             slot.plate.rectTransform.sizeDelta = rect.size;
             slot.plate.rectTransform.anchoredPosition = rect.center;
+            float reach = Mathf.Max(0, (rect.width - rect.height) * .5f);
+            float dx = PropSpot(item.spot) ? Mathf.Clamp(item.screen.x - rect.center.x, -reach, reach) : 0;
+            slot.tail.rectTransform.anchoredPosition = new Vector2(dx, -4);
         }
 
         bool TryLabelRect(WorldLabel item, Vector2 size, UnityEngine.Rect head, out UnityEngine.Rect rect)
         {
             bool name = item.actor != null || NameSpot(item.spot);
             var p = item.screen;
-            p.y += size.y * .5f + (name ? 0 : 9);
+            // 12-13 (QV, review round 11): Leave six screen pixels below the ten-unit pointer, independent of camera zoom. 建议
+            bool prop = !name && PropSpot(item.spot);
+            p.y += size.y * .5f + (name ? 0 : prop ? 10 + labelHudPad : 9);
             rect = new UnityEngine.Rect(p - size * .5f, size);
             // QO: a plain place label (priority 3) keeps 14 units clear of the labels already placed, or yields, so two chips
             // never read as one cluster; the others only need to clear them 建议
             float gap = item.priority >= 3 ? 14 : 0;
+            // 12-13 (QV, review round 11): Slide beside the cap at the same height instead of hoisting the fire label to a window. 建议
+            if (prop && rect.Overlaps(head))
+            {
+                bool right = p.x >= head.center.x;
+                rect.x = right ? head.xMax + labelHudPad : head.xMin - labelHudPad - size.x;
+                return ClearOfHud(rect) && !TouchesLabelRects(Grown(rect, gap), labelRects);
+            }
             if (!ClearOfHud(rect) || TouchesLabelRects(Grown(rect, gap), labelRects)) return false;
             if (!rect.Overlaps(head)) return true;
             // 12-05 (review): a label that would cover the hero's head (a pet just ahead of the hero, a place behind it)
@@ -559,7 +634,8 @@ namespace Lingmu.UI
                 v.tail.enabled = !resident; v.tail.color = v.plate.color;
                 v.caption = look.caption; v.verb = s?.verb;
             }
-            SetLabelRect(v, rect);
+            // 12-13 (QV, review round 11): A reused slot needs the current projected centre.
+            SetLabelRect(v, rect, item);
             if (!v.plate.gameObject.activeSelf) v.plate.gameObject.SetActive(true);
             var fill = item.actor?.fill;
             float progress = wild ? wild.Suspicion : fill && fill.gameObject.activeInHierarchy ? Mathf.Clamp01(fill.localScale.x / .46f) : 0;

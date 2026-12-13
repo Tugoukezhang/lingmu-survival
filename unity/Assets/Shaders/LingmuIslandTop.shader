@@ -85,7 +85,8 @@ Shader "Lingmu/IslandTop"
                 half _Ambient;
             CBUFFER_END
             // 12-13 (QU, review round 10): Match the stone receivers and the selected pool without material instances.
-            half4 _LingmuLightShape, _LingmuCastTone, _LingmuPoolTint;
+            // 12-13 (QV, review round 11): Read the same outdoor shadow colour as the other ground receivers.
+            half4 _LingmuLightShape, _LingmuCastTone, _LingmuPoolTint, _LingmuNightTone;
             float4 _LingmuFireLight;
         ENDHLSL
 
@@ -296,17 +297,24 @@ Shader "Lingmu/IslandTop"
                 half3 sh = half3(SampleSH(nWS));
                 col += albedo * (sh * _Ambient);
 
-                // 12-13 (QU, review round 10): Roll off into a neutral night floor without clipping the pigment. 建议
+                // 12-13 (QV, review round 11): Apply contact before the night floor to retain texture in overlapping shadows.
                 col *= 1.0h - i.fogContact.y;
                 half value = dot(col, half3(.2126h, .7152h, .0722h));
                 half lift = max(0.0h, _LingmuLightShape.y - .65h * value);
-                col += lift;
+                // 12-13 (QV, review round 11): Shift dry ground towards indigo at constant luminance. Leave the painted pond bed alone. 建议
+                half groundNight = _LingmuNightTone.w * (1.0h - waterW);
+                col = lerp(col, value * _LingmuNightTone.rgb, .12h * groundNight);   // 12-13 (QV merge review): .25 greyed the night grass; half the cool swap keeps the green. 建议
+                col += lift * lerp(1.0h, _LingmuNightTone.rgb, .50h * (1.0h - waterW));
                 // 12-13 (QU, review round 10): One bounded +0.7 EV source replaces inverse-square light on the lawn, including Low. 建议
                 UNITY_BRANCH if (_LingmuFireLight.w > 0)
                 {
                     float3 d = _LingmuFireLight.xyz - i.positionWS;
                     half falloff = 1.0h - smoothstep(.12, 1.0, dot(d, d) * _LingmuFireLight.w);
-                    col += _LingmuPoolTint.rgb * ((value + lift) * .625h * falloff);
+                    // 12-13 (QV, review round 11): Trade cool pigment for warm light at fixed net gain, including the signed Low fallback. 建议
+                    half replace = .375h * groundNight;
+                    half weight = abs(_LingmuPoolTint.w);
+                    half3 warmTint = lerp(_LingmuPoolTint.rgb, weight.xxx, .36h * groundNight);
+                    col += (warmTint * ((value + lift) * (.625h + replace)) - col * (weight * replace)) * falloff;
                 }
                 #if defined(_ADDITIONAL_LIGHTS)
                 else

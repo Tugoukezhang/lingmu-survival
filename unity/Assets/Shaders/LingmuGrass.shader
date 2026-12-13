@@ -99,7 +99,8 @@ Shader "Lingmu/Grass"
             // w = radius in metres; 0 = off. Whole clumps lean away from the feet by where they stand (no torn cards).
             float4 _LingmuPusher;
             // 12-13 (QU, review round 10): Share the terrain's shadow floor and single fire selection.
-            half4 _LingmuLightShape, _LingmuPoolTint;
+            // 12-13 (QV, review round 11): Read the same outdoor shadow colour as the other ground receivers.
+            half4 _LingmuLightShape, _LingmuPoolTint, _LingmuNightTone;
             float4 _LingmuFireLight;
 
             struct Attributes
@@ -265,12 +266,18 @@ Shader "Lingmu/Grass"
                 // 12-13 (QU, review round 10): Keep blades inside the same bounded pool as their roots. No extra light loop on grass. 建议
                 half value = dot(col, half3(.2126h, .7152h, .0722h));
                 half lift = max(0.0h, _LingmuLightShape.y - .65h * value);
-                col += lift;
+                // 12-13 (QV, review round 11): Shift the shadow floor towards indigo at constant luminance. Keep the existing contact depth. 建议
+                col = lerp(col, value * _LingmuNightTone.rgb, .12h * _LingmuNightTone.w);   // 12-13 (QV merge review): .25 greyed the night grass. 建议
+                col += lift * lerp(1.0h, _LingmuNightTone.rgb, .50h);
                 UNITY_BRANCH if (_LingmuFireLight.w > 0)
                 {
                     float3 d = _LingmuFireLight.xyz - i.positionWS;
                     half falloff = 1.0h - smoothstep(.12, 1.0, dot(d, d) * _LingmuFireLight.w);
-                    col += _LingmuPoolTint.rgb * ((value + lift) * .625h * falloff);
+                    // 12-13 (QV, review round 11): Trade cool pigment for warm light at fixed net gain, including the signed Low fallback. 建议
+                    half replace = .375h * _LingmuNightTone.w;
+                    half weight = abs(_LingmuPoolTint.w);
+                    half3 warmTint = lerp(_LingmuPoolTint.rgb, weight.xxx, .36h * _LingmuNightTone.w);
+                    col += (warmTint * ((value + lift) * (.625h + replace)) - col * (weight * replace)) * falloff;
                 }
                 col = MixFog(col, i.fog);
                 return half4(col, bladeFade);

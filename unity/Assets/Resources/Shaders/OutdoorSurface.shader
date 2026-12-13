@@ -26,7 +26,8 @@ Shader "Lingmu/Outdoor Surface"
         CBUFFER_END
         half _LingmuWetness, _LingmuLamplight;
         // 12-13 (QU, review round 10): Share one cast tone, one shadow floor and the same selected light as the lawn.
-        half4 _LingmuLightShape, _LingmuCastTone, _LingmuPoolTint;
+        // 12-13 (QV, review round 11): Match the lawn on ground receivers without recolouring emissive glass.
+        half4 _LingmuLightShape, _LingmuCastTone, _LingmuPoolTint, _LingmuNightTone;
         float4 _LingmuFireLight;
         // 12-12 (QT, precision round): Only StoneKit opts into the extra vertex paint on the same draw as its moss.
         struct Vertex { float3 pos : POSITION; float3 normal : NORMAL; float4 tangent : TANGENT; float2 uv : TEXCOORD0; half4 paint : COLOR; };
@@ -236,22 +237,31 @@ Shader "Lingmu/Outdoor Surface"
                 half3 diffuse = max(0.0h, rgb - s.emission) * groundTint;
                 half diffuseY = dot(diffuse, half3(.2126h, .7152h, .0722h));
                 half lift = max(0.0h, _LingmuLightShape.y - .65h * diffuseY);
-                diffuse += lift;
+                // 12-13 (QV, review round 11): Let paving share the indigo ground. Preserve the paint on upright props. 建议
+                if (paving) diffuse = lerp(diffuse, diffuseY * _LingmuNightTone.rgb, .12h * _LingmuNightTone.w);   // 12-13 (QV merge review): match the ground. 建议
+                diffuse += lift * lerp(1.0h, _LingmuNightTone.rgb, .50h);
                 UNITY_BRANCH if (_LingmuFireLight.w > 0)
                 {
                     float3 d = _LingmuFireLight.xyz - i.ws;
                     float r2 = dot(d, d) * _LingmuFireLight.w;
                     half falloff = 1.0h - smoothstep(.12, 1.0, r2);
-                    half spill = .625h * falloff;
-                    if (!paving)
+                    // 12-13 (QV, review round 11): Replace the same fraction on stones and turf. Keep PBR's existing point-light path. 建议
+                    if (paving)
+                    {
+                        half replace = .375h * _LingmuNightTone.w;
+                        half weight = abs(_LingmuPoolTint.w);
+                        half3 warmTint = lerp(_LingmuPoolTint.rgb, weight.xxx, .36h * _LingmuNightTone.w);
+                        diffuse += (warmTint * ((diffuseY + lift) * (.625h + replace)) - diffuse * (weight * replace)) * falloff;
+                    }
+                    else
                     {
                         // 12-13 (QU, review round 10): PBR already receives the real point. Low substitutes wrap. Canvas and cabin also catch soft ground bounce. 建议
                         half wrap = saturate(.5h + .5h * dot(n, half3(SafeNormalize(d))));
-                        spill = _LingmuPoolTint.w < 0 ? .32h * wrap * falloff : 0.0h;
+                        half spill = _LingmuPoolTint.w < 0 ? .32h * wrap * falloff : 0.0h;
                         if (_Role > 2.5h && _Role < 3.5h)
                             spill += .35h * wrap * saturate(1.0 - .25 * r2);
+                        diffuse += _LingmuPoolTint.rgb * ((diffuseY + lift) * spill);
                     }
-                    diffuse += _LingmuPoolTint.rgb * ((diffuseY + lift) * spill);
                 }
                 return half4(MixFog(s.emission + diffuse, i.fogAndLights.x), 1);
             }
