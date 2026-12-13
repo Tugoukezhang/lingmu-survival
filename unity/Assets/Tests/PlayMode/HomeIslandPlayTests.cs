@@ -1477,6 +1477,8 @@ public class HomeIslandPlayTests
         Click("继续"); yield return null; yield return null;
         Assert.IsNull(GameObject.Find("gale arena"), "擂台收起来了");
         Assert.IsFalse(s.Clock.Paused, "对战结束后时间继续");
+        // 12-13 (QW): The follow camera eases back. Give it up to a second instead of two batch-mode frames (3.02 once on a slow frame).
+        for (float t = 0; t < 1 && (Camera.main.transform.position - camAt).magnitude >= 3f; t += Time.deltaTime) yield return null;
         Assert.Less((Camera.main.transform.position - camAt).magnitude, 3f, "镜头回到主角身边");
     }
 
@@ -1876,6 +1878,42 @@ public class HomeIslandPlayTests
         foreach (var fog in gale.State.fog)
             Assert.IsTrue(wreaths.Any(r => (arena.F(r.transform.position) - fog.p).Len < .01f));
         GaleFrame("boss_v2", gale.GetComponentInParent<Canvas>().rootCanvas);
+    }
+
+    // 12-13 (QW, owner feedback): A bold wild charge leaves my pet in the authored dizzy take, then the gait returns.
+    [UnityTest] public IEnumerator 乘风_被撞晕()
+    {
+        var st = SaveRules.NewGameState(starter: "fox"); st.day = 5;
+        var wild = PetMath.CreateStarter("fox", 4, "dz-fox-1");
+        GameSession.UseState(st); yield return Load("HomeIsland");
+        Assert.IsTrue(GameSession.I.StartBattle(new System.Collections.Generic.List<PetInstance> { wild }, null, false));
+        var gale = Object.FindAnyObjectByType<GaleView>();
+        var arena = Object.FindAnyObjectByType<GaleArena>();
+        var g = gale.State;
+        Assert.AreEqual("bold", g.Foe.temper, "焰尾狐好斗");
+        Animator dazed = null; int turns = 0; bool second = false;
+        while (dazed == null && turns < 5 && g.b.over == null)
+        {
+            float deadline = Time.time + 20;
+            while (gale.Phase != "aim" && Time.time < deadline && g.b.over == null) yield return null;
+            if (gale.Phase != "aim") break;
+            // a soft shot away from the fox, so its run comes back at my pet
+            gale.Fire(g.me.p - g.Foe.body.p, .35f); turns++;
+            deadline = Time.time + 12;
+            while (Time.time < deadline && dazed == null && gale.Phase != "aim")
+            {
+                yield return null;
+                dazed = arena.GetComponentsInChildren<Animator>().FirstOrDefault(an => an.isActiveAndEnabled &&
+                    an.GetCurrentAnimatorStateInfo(0).IsName("dizzy_idle") && an.GetCurrentAnimatorStateInfo(0).normalizedTime > .12f);
+            }
+        }
+        Assert.IsNotNull(dazed, $"被撞以后晕乎乎（{turns} 回合，结果 {g.b.over}）");
+        Shot("gale_dizzy");
+        yield return new WaitForSeconds(.35f);
+        if (dazed.GetCurrentAnimatorStateInfo(0).IsName("dizzy_idle")) { second = true; Shot("gale_dizzy_b"); }
+        float back = Time.time + 3;
+        while (Time.time < back && !dazed.GetCurrentAnimatorStateInfo(0).IsName("Move")) yield return null;
+        Assert.IsTrue(dazed.GetCurrentAnimatorStateInfo(0).IsName("Move"), $"晕完回到走路姿态（第二张 {second}）");
     }
 
     [UnityTest] public IEnumerator 乘风_落点连携拾光与安心回放()

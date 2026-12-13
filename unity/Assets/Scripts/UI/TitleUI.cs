@@ -174,7 +174,8 @@ namespace Lingmu.UI
             // 12-12 (QR, review round 9): Keep the age badge and returning-player action safely inside their hit bounds. 建议
             // 12-12 (QT, precision round): Keep the smaller age stamp within the left inset with its extended tap target. 建议
             // 12-13 (QW, owner feedback): 开场、标题与公告使用正文档和共享圆键，主操作居中。 建议
-            var age = Button(page, "12+", Color.white, WoodDark, FsBody, ShowAge, Kit5("badge_12plus_frame") ?? SubCardSprite); age.LowL(6 * GridStep, 8 * GridStep, Target, Target);
+            // 12-13 (QW, owner feedback): 适龄徽章的大块浅底乘奶纸色，保留原轮廓和深字。 建议
+            var age = Button(page, "12+", Milk, WoodDark, FsBody, ShowAge, Kit5("badge_12plus_frame") ?? SubCardSprite); age.LowL(6 * GridStep, 8 * GridStep, Target, Target);
             var al = Label(page, "适龄提示", FsMin, Milk, true); al.LowL(44, 30, 138, 40); FineEdge(al);
             if (saved != null) Soft("新的开始", 208, 100, FsMin, () => Show("confirm"), "secondary").TopR(46, 32, 208, Target);
         }
@@ -206,7 +207,8 @@ namespace Lingmu.UI
             // 12-12 (QR, review round 9): Use the same transition for the restart confirmation. 建议
             // 12-13 (QW, owner feedback): 重新开始用珊瑚警示，三张伙伴卡保持等间距，开场字级一致。 建议
             var c = Framed(page, "confirm").Middle(0, 0, 96 * GridStep, 44 * GridStep); UiMotion.PopIn(c);
-            Label(c, $"现在的存档（第 {saved?.day} 天）会被清除，\n确定要重新开始吗？", FsBody, Ink).Pad(48, 142, 48, 28);
+            // 12-13 (QW, owner feedback): 重开确认文字下沿距离两个按键留一格，避免侵入热区。 建议
+            Label(c, $"现在的存档（第 {saved?.day} 天）会被清除，\n确定要重新开始吗？", FsBody, Ink).Pad(48, 16 * GridStep, 48, 28);
             // 12-12 (QT, precision round): Match confirm sizing without changing the reset flow. 建议
             // 12-13 (QW, owner feedback): 重新开始用珊瑚警示，三张伙伴卡保持等间距，开场字级一致。 建议
             Button(c, "取消", Cream, WoodDark, FsBody, () => Show("title")).LowL(18 * GridStep, 4 * GridStep, 28 * GridStep, Target);

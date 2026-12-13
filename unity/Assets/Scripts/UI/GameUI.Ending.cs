@@ -128,7 +128,8 @@ namespace Lingmu.UI
             // 12-12 (QT, precision round): Place textile tape above the photograph and a cloud postmark beside the original day line. 建议
             for (int i = 0; i < 2; i++)
             {
-                var tape = Panel(card, "tape", i == 0 ? LeafTint : Picked, FlatSmall, false).Dock(i, 1, .5f, .5f, i == 0 ? 50 : -50, -18, 168, 46);
+                // 12-13 (QW, owner feedback): 相片胶带有意跨过纸边，标记贴纸本身。 建议
+                var tape = Panel(card, DecorationPrefix + "tape", i == 0 ? LeafTint : Picked, FlatSmall, false).Dock(i, 1, .5f, .5f, i == 0 ? 50 : -50, -18, 168, 46);
                 tape.localRotation = Quaternion.Euler(0, 0, i == 0 ? 26 : -26);
                 Paper(tape, inset: 4, checks: true);
             }

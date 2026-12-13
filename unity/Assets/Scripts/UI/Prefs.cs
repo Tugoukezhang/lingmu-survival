@@ -21,6 +21,9 @@ namespace Lingmu.UI
 
         public static float Music { get => PlayerPrefs.GetFloat(KMusic, 0.7f); set { PlayerPrefs.SetFloat(KMusic, Mathf.Clamp01(value)); PlayerPrefs.Save(); } }
         public static float Sfx { get => PlayerPrefs.GetFloat(KSfx, 0.8f); set { PlayerPrefs.SetFloat(KSfx, Mathf.Clamp01(value)); PlayerPrefs.Save(); } }
+        // 12-13 (QW, owner feedback): 与游戏震动入口共用同一个偏好键，未设置时默认开启。 建议
+        const string KHaptics = "lm_haptics";
+        public static bool Haptics { get => PlayerPrefs.GetInt(KHaptics, 1) != 0; set { PlayerPrefs.SetInt(KHaptics, value ? 1 : 0); PlayerPrefs.Save(); } }
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.BeforeSceneLoad)]
         public static void Apply()

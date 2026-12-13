@@ -402,8 +402,8 @@ namespace Lingmu.UI
                 var shelf = Panel(b, "shelf " + key, Color.white, chest ? SubCard : MilkCard, false).TopL(x - GridStep, 22 * GridStep, 77 * GridStep, 58 * GridStep);
                 if (chest) Paper(shelf, inset: 12, checks: true);
                 // 12-13 (QW, owner feedback): 仓库印章回到卡片内。 建议
-                var seal = Medal(shelf, "column seal", 72, chest ? Picked : SeaTint).TopL(14, 2, 72, 72);
-                KitImage(seal, chest ? "act_chest" : "hud_bag", 60).rectTransform.Fill(7);
+                // 12-13 (QW, owner feedback): 列标题直接使用绘本图标，去掉背包和仓库图标后的小圆底。 建议
+                KitImage(shelf, chest ? "act_chest" : "hud_bag", 60).TopL(20, 8, 60, 60);
                 Single(Label(shelf, head, FsBody, WoodDark, true, TextAlignmentOptions.Left)).TopL(98, 6, 276, 52);
                 Single(Label(shelf, tip, FsMin, Muted, false, TextAlignmentOptions.Right)).TopR(18, 8, 344, 48);
                 // 12-13 (QW, owner feedback): 统一双栏间隔，容纳背包四排、仓库三排及出货明细。 建议
@@ -419,9 +419,11 @@ namespace Lingmu.UI
             // 12-13 (QW, owner feedback): 统一双栏间隔，容纳背包四排、仓库三排及出货明细。 建议
             Column(4 * GridStep, $"背包  {s.inventory.Count}/{slots}", "点一格，整堆存入 →", s.inventory, slots, "bag", id => session.Deposit(id));
             Column(89 * GridStep, $"仓库  {store.Count} 种", "← 点一格，整堆取回", store, Mathf.Max(20, (store.Count + 4) / 5 * 5), "chest", id => session.Withdraw(id));
-            var swap = Medal(b, "divider", 6 * GridStep, Picked).Middle(0, -2 * GridStep, 6 * GridStep, 6 * GridStep);
-            Label(swap, "→", FsSub, WoodMid, true).Middle(0, 1.25f * GridStep, 6 * GridStep, 3 * GridStep);
-            Label(swap, "←", FsSub, WoodMid, true).Middle(0, -1.25f * GridStep, 6 * GridStep, 3 * GridStep);
+            // 12-13 (QW, owner feedback): 双向箭头各占半个分隔章，按字高留出行距，保持列间空隙。 建议
+            const float divider = 7.5f * GridStep;
+            var swap = Medal(b, "divider", divider, Picked).Middle(0, -2 * GridStep, divider, divider);
+            Single(Label(swap, "→", FsSub, WoodMid, true)).Middle(0, divider / 4, divider, 3.5f * GridStep);
+            Single(Label(swap, "←", FsSub, WoodMid, true)).Middle(0, -divider / 4, divider, 3.5f * GridStep);
             var put = IconPill(b, "全部存入", Kit("act_chest"), Yellow, true, () => session.DepositAll(), 366);
             // 12-13 (QW, owner feedback): 统一双栏间隔，容纳背包四排、仓库三排及出货明细。 建议
             put.LowL(23 * GridStep, 3 * GridStep, 38 * GridStep, Target);
@@ -646,8 +648,9 @@ namespace Lingmu.UI
                 {
                     // 12-12 (QR, review round 9): Use the actual caption size when fitting the seed label. 建议
                     var tag = Single(Label(cell, last ? "上次·" + crop.name : crop.name, FsMin, last ? goldDistance : Ink, true));
-                    // 12-12 (QR, review round 9): Avoid the check at the right of the last-used label. 建议
-                    tag.TopL(4, 2, cellW - (last ? 44 : 8), 40);
+                    // 12-13 (QW, owner feedback): 上次播种的文字从勾选章左边收口，包含章的外边距和字间留白。 建议
+                    float right = last ? SelectionSize + 2 * SelectionInset : 4;
+                    tag.TopL(4, 2, cellW - 4 - right, 40);
                 }
             }
             UiMotion.PopIn(seedPicker);

@@ -98,7 +98,8 @@ namespace Lingmu.UI
             content.gameObject.AddComponent<ContentSizeFitter>().verticalFit = ContentSizeFitter.FitMode.PreferredSize;
             var sr = view.gameObject.AddComponent<ScrollRect>(); sr.content = content; sr.horizontal = false; sr.movementType = ScrollRect.MovementType.Clamped; sr.scrollSensitivity = 40;
             view.gameObject.AddComponent<Image>().color = new Color(0, 0, 0, 0);
-            ScrollFade.Add(sr, Hex("fbf6ea"));
+            // 12-13 (QW, owner feedback): 列表滚动渐隐沿用底纸颜色，避免近白色带盖在图标上。 建议
+            ScrollFade.Add(sr, Milk);
             return content;
         }
 
@@ -415,10 +416,8 @@ namespace Lingmu.UI
                 // 12-12 (QR, review round 9): Separate learn buttons vertically and give long skill restrictions a distinct line. 建议
                 // 12-13 (QW, owner feedback): 已学与空技能同宽，养成三列和技能书列表复用行距。 建议
                 var row = ListRow(list, "book", 15 * GridStep, chk.ok);
-                // 12-12 (QT, precision round): Rest the book inside a paper medal. 建议
-                // 12-13 (QW, owner feedback): 技能书凹槽跟随技能属性。 建议
-                var stamp = Medal(row, "binding", 88, Color.Lerp(ElementColor(sk.element), CreamDark, .58f)).TopL(12, 26, 88, 88);
-                KitGlyph(stamp, "icon", Icon(id)).rectTransform.Fill(6);
+                // 12-13 (QW, owner feedback): 技能书沿用原尺寸，直接显示封面，去掉书后的圆片。 建议
+                KitGlyph(row, "icon", Icon(id)).TopL(18, 32, 76, 76);
                 // 12-13 (QW, owner feedback): 已学与空技能同宽，养成三列和技能书列表复用行距。 建议
                 var n = Label(row, $"{GameData.Item(id).name} ×{st.count}", FsBody, WoodDark, true, TextAlignmentOptions.Left); n.rectTransform.Fill(); n.rectTransform.offsetMin = new Vector2(110, 82); n.rectTransform.offsetMax = new Vector2(-230, -6);
                 var d = Label(row, why, FsMin, chk.ok ? Ink : Hex("b0543f"), false, TextAlignmentOptions.Left); d.rectTransform.Fill(); d.rectTransform.offsetMin = new Vector2(110, 8); d.rectTransform.offsetMax = new Vector2(-230, -62);

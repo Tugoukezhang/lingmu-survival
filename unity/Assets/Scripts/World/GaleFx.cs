@@ -684,6 +684,7 @@ namespace Lingmu.World
                 // 12-13 (QW, owner feedback): Give the runner priority over the idle affection wash.
                 Ribbon(p, cam);
                 if (p.snackUntil > 0) SnackArc(p);
+                if (p.dizzy > 0 && !p.boss) DizzyStars(p);
             }
             if (vineEnd > clock) Vines();
             // 12-13 (QW, owner feedback): Count loose cards and the calm wash with contacts, after the permanent shadows and environment.

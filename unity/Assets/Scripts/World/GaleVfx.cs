@@ -492,6 +492,27 @@ namespace Lingmu.World
             paint.Stamp(Brush.Halo, feet, axis, Vector3.Cross(axis, Up), Alpha(Milk, 1 - remain / .36f));
         }
 
+        // 12-13 (QW, owner feedback): A dazed pet carries three small stars round its ears so the hit reads at phone size. 建议
+        void DizzyStars(Pet p)
+        {
+            float fade = Mathf.Clamp01(p.dizzy / .35f) * Mathf.SmoothStep(0, 1, (p.hitAge - 6) / 4);
+            if (fade <= 0) return;
+            // centred on the head joint (a quadruped's head sits ahead of the body bounds), just over the ear tips
+            // the neck joint sits behind the face, so lead it a little along the heading
+            var head = HeadPoint(p) + Up * (.42f * p.DisplayHeight) + Vector3.ProjectOnPlane(p.holder.forward, Up).normalized * (.14f * p.DisplayHeight);
+            float radius = .30f * p.DisplayHeight;   // 建议
+            var toward = Vector3.ProjectOnPlane(front, Up).normalized;
+            for (int i = 0; i < 3; i++)
+            {
+                float a = clock * 5.4f + Tau * i / 3;   // 建议: a little under one turn per second
+                var dir = Radial(a);
+                // the far side of the ring sits a touch higher and dimmer, so the circle reads as an ellipse around the head
+                float near = .5f + .5f * Vector3.Dot(dir, toward);
+                var at = head + dir * radius + Up * (.05f * (1 - near));
+                Card(Brush.Star, at, .20f + .08f * near, Alpha(new Color(1, .88f, .50f), fade * (.55f + .45f * near)), clock * 3 + i);
+            }
+        }
+
         // 12-12 (QT, precision round): Let the last warm wave end with the happy take, without another presentation wait. 建议
         const float CheerTime = .85f;
         void Cheer(Pet pet, Vector3 feet)

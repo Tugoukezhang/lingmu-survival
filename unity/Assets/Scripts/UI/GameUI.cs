@@ -830,8 +830,8 @@ namespace Lingmu.UI
         {
             // 12-13 (QW, owner feedback): 统一弹窗边距、标题与列表纵向节奏。 建议
             var r = ListRow(list, "row", 18 * GridStep, enabled);
-            var pad = Medal(r, "tool", 12 * GridStep, enabled ? Picked : SeaTint).TopL(2 * GridStep, 3 * GridStep, 12 * GridStep, 12 * GridStep);
-            KitGlyph(pad, "icon", Icon(icon)).rectTransform.Fill(12);
+            // 12-13 (QW, owner feedback): 工作台使用与任务列表相同的裸图标，状态色保留在行和操作键上。 建议
+            KitGlyph(r, "icon", Icon(icon)).TopL(3 * GridStep, 4 * GridStep, 10 * GridStep, 10 * GridStep);
             Single(Label(r, name, FsBody, WoodDark, true, TextAlignmentOptions.Left)).TopL(158, 18, 930, 58);
             if (cost != null) WorkCosts(Rect("materials", r).TopL(152, 88, 952, 58), cost, 952);
             else Label(r, detail, FsMin, Muted, false, TextAlignmentOptions.Left).TopL(158, 88, 930, 58);

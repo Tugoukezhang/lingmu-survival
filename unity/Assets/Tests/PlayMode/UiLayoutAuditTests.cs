@@ -74,7 +74,13 @@ public class UiLayoutAuditTests
     {
         var root = r.GetComponentInParent<Canvas>().rootCanvas;
         Camera cam = root.renderMode == RenderMode.ScreenSpaceOverlay ? null : root.worldCamera;
+        // 12-13 (QW, owner feedback): 画布角点与田牌角点复用同一屏幕像素坐标系。 建议
         r.GetWorldCorners(corners);
+        return ProjectCorners(cam);
+    }
+
+    Rect ProjectCorners(Camera cam)
+    {
         Vector2 lo = Vector2.positiveInfinity, hi = Vector2.negativeInfinity;
         foreach (var c in corners)
         {
@@ -116,11 +122,11 @@ public class UiLayoutAuditTests
         if (child.name == "name" && parent.name == "note") return true;
         if (child.name == "chosen" && parent.name.StartsWith("card ")) return true;
         if (child.name == "orn_cloud" && parent.name is "choose title" or "sub pill" or "title slip" or "well") return true;
-        if (child.name == "deco_sprout_twin" && parent.name == "sub pill") return true;
         if (parent.name == "status" && (child.name is "fog strip" or "chip 好梦")) return true;
         return false;
     }
-    void CheckParents(Graphic g, Rect bounds)
+    // 12-13 (QW, owner feedback): 按钮的透明触摸区也需要通过安全区和父级裁剪检查。 建议
+    void CheckParents(Graphic g, Rect bounds, bool content)
     {
         // 12-13 (QW, owner feedback): 阴影与气泡尖角是画框的外延，允许裁切，仅豁免这些图层自身。建议
         if (g is Image && (g.name is "soft shadow" or "cloud shadow" or "tail" or "tail edge")) return;
@@ -144,12 +150,12 @@ public class UiLayoutAuditTests
             if (scroll && scroll.isActiveAndEnabled && scroll.content && g.transform.IsChildOf(scroll.content) &&
                 (scroll.viewport ? scroll.viewport == p : scroll.transform == p))
             {
-                var content = Pixels(scroll.content);
-                bool canX = scroll.horizontal && content.width > limit.width + Tol;
-                bool canY = scroll.vertical && content.height > limit.height + Tol;
-                if ((canX && (bounds.width > limit.width + Tol || Outside(bounds, content, false, true))) ||
-                    (canY && (bounds.height > limit.height + Tol || Outside(bounds, content, true, false))))
-                    Hit("滚动后仍裁切", g.transform, bounds, scroll.content, content);
+                var scrolled = Pixels(scroll.content);
+                bool canX = scroll.horizontal && scrolled.width > limit.width + Tol;
+                bool canY = scroll.vertical && scrolled.height > limit.height + Tol;
+                if ((canX && (bounds.width > limit.width + Tol || Outside(bounds, scrolled, false, true))) ||
+                    (canY && (bounds.height > limit.height + Tol || Outside(bounds, scrolled, true, false))))
+                    Hit("滚动后仍裁切", g.transform, bounds, scroll.content, scrolled);
                 x |= canX; y |= canY;
             }
             if (!Outside(bounds, limit, x, y) || (!mask && Edge(child, p))) continue;
@@ -157,7 +163,8 @@ public class UiLayoutAuditTests
             if (!mask && p.name == "status" && (g.name == "reading" || g.transform.parent.name == "reading")) continue;
             Hit(mask ? "父遮罩" : "卡片越界", g.transform, bounds, p, limit);
         }
-        if ((g is TMP_Text || g is Image icon && icon.preserveAspect) && Outside(bounds, safe, x, y))
+        // 12-13 (QW, owner feedback): 滚动方向的内容由视口检查，固定文字、图标与操作区都要留在安全区。 建议
+        if (content && Outside(bounds, safe, x, y))
             Hit("安全区", g.transform, bounds, null, safe);
     }
 
@@ -170,20 +177,27 @@ public class UiLayoutAuditTests
         for (int i = 0; i < info.lineCount; i++) w = Mathf.Max(w, info.lineInfo[i].maxAdvance);
         bool single = t.textWrappingMode == TextWrappingModes.NoWrap && !t.text.Contains("\n");
         if (single && !t.enableAutoSizing) w = Mathf.Max(w, t.preferredWidth);
+        // 12-13 (QW, owner feedback): TMP 在不足一像素时也会置溢出标记。按实际像素比较，真截字和单行换行仍直接报错。 建议
         float h = t.enableAutoSizing ? t.GetRenderedValues(false).y : t.preferredHeight;
+        if (t.isTextOverflowing)
+        {
+            var drawn = t.GetRenderedValues(false);
+            w = Mathf.Max(w, drawn.x);
+            h = Mathf.Max(h, drawn.y);
+        }
         var need = new Rect(bounds.x, bounds.y, w * bounds.width / Mathf.Max(1, r.width), h * bounds.height / Mathf.Max(1, r.height));
-        if (r.width <= 0 || r.height <= 0 || t.isTextOverflowing || t.isTextTruncated ||
-            need.width > bounds.width + Tol || need.height > bounds.height + Tol || (single && info.lineCount > 1))
+        if (r.width <= 0 || r.height <= 0 || t.isTextTruncated || (t.isTextOverflowing && info.characterCount == 0) ||
+            Outside(need, bounds) || (single && info.lineCount > 1))
             Hit("文字溢出「" + t.text + "」需用", t.transform, need, t.transform, bounds);
         if (info.characterCount <= 20 && info.lineCount > 1 && !t.text.Contains("\n") &&
             info.lineInfo[info.lineCount - 1].visibleCharacterCount == 1)
             Hit("末行孤字「" + t.text + "」", t.transform, bounds, t.transform.parent, Pixels((RectTransform)t.transform.parent));
     }
 
-    // 12-13 (QW, owner feedback): 仅比对有内容的同级控件，九宫格底、纹理和隐去的世界标签不算图标。建议
-    static bool Shown(Graphic g)
+    // 12-13 (QW, owner feedback): 透明热区单独检查，隐藏父组中的整套控件继续跳过。 建议
+    static bool Shown(Graphic g, bool control = false)
     {
-        if (!g.isActiveAndEnabled || !g.canvas || !g.canvas.isActiveAndEnabled || g.color.a <= .01f) return false;
+        if (!g.isActiveAndEnabled || !g.canvas || !g.canvas.isActiveAndEnabled || (!control && g.color.a <= .01f)) return false;
         if (g is TMP_Text text && (string.IsNullOrWhiteSpace(text.text) || text.maxVisibleCharacters == 0)) return false;
         foreach (var cg in g.GetComponentsInParent<CanvasGroup>())
         {
@@ -191,6 +205,38 @@ public class UiLayoutAuditTests
             if (cg.ignoreParentGroups) break;
         }
         return true;
+    }
+    // 12-13 (QW, owner feedback): 从牌面独立取得可用字框，与实际排版的四角投影比较，保留位置和缺字检查。 建议
+    void CheckSign(TextMeshPro sign)
+    {
+        const string expected = "待开垦";
+        var face = sign.transform.parent.Find("sign face");
+        var cam = Camera.main;
+        Assert.IsNotNull(face, screen + " 缺少田牌正面");
+        Assert.IsNotNull(cam, screen + " 缺少田牌投影相机");
+        sign.ForceMeshUpdate();
+        var info = sign.textInfo;
+        int visible = 0;
+        for (int i = 0; i < info.characterCount; i++)
+            if (info.characterInfo[i].isVisible) visible++;
+
+        Rect Project(Vector3 center, Vector3 halfX, Vector3 halfY)
+        {
+            corners[0] = center - halfX - halfY; corners[1] = center - halfX + halfY;
+            corners[2] = center + halfX + halfY; corners[3] = center + halfX - halfY;
+            return ProjectCorners(cam);
+        }
+        // 12-13 (QW, owner feedback): 与 LetterLotSign 的留芽边距、字面深度和可用宽高一致，容差按屏幕像素计。 建议
+        var origin = face.position + face.rotation * new Vector3(.043f, 0, -.028f);
+        var allowed = Project(origin, face.right * (.39f / 2), face.up * (.18f / 2));
+        var ink = sign.textBounds;
+        var tr = sign.transform;
+        var actual = Project(tr.TransformPoint(ink.center), tr.TransformVector(Vector3.right * ink.extents.x),
+            tr.TransformVector(Vector3.up * ink.extents.y));
+        if (sign.text != expected || visible != expected.Length || sign.isTextTruncated || info.lineCount != 1)
+            Hit("田牌缺字或换行", tr, actual, face, allowed);
+        if (cam.WorldToScreenPoint(origin).z > cam.nearClipPlane && Outside(actual, allowed))
+            Hit("田牌字界（像素）", tr, actual, face, allowed);
     }
     void Inspect()
     {
@@ -200,17 +246,26 @@ public class UiLayoutAuditTests
         int texts = 0;
         foreach (var g in graphics)
         {
-            if (!(g is TMP_Text || g is Image) || !Shown(g)) continue;
+            // 12-13 (QW, owner feedback): 只豁免贴纸图层本身和整屏点击背景。透明分段键、关闭键及可见的禁用键仍占位。 建议
+            if (!(g is TMP_Text || g is Image)) continue;
+            bool control = g.TryGetComponent<Selectable>(out var key) && key.isActiveAndEnabled;
+            if (!Shown(g, control)) continue;
+            if (g is Image && !control && !g.raycastTarget && g.name.StartsWith(UiKit.DecorationPrefix, System.StringComparison.Ordinal)) continue;
+            // 12-13 (QW, owner feedback): 公告和剧情的全屏点击背景仅在确实铺满屏幕时排除，子控件仍逐个审查。 建议
             var r = g.rectTransform;
             var b = Pixels(r);
+            if (control && (g.name is "note dim" or "ending captions" or "ending photo" or "ending chapter") &&
+                !Outside(new Rect(0, 0, Screen.width, Screen.height), b)) continue;
             if (g is TMP_Text t)
             {
                 t.ForceMeshUpdate();
                 CheckText(t, b);
                 texts++;
             }
-            CheckParents(g, b);
-            if (g is Image im && (!im.sprite || !im.preserveAspect && im.name != "icon")) continue;
+            // 12-13 (QW, owner feedback): 同级文字与文字、功能图标、独立按钮比较，按钮自己的子标签仍按父卡和遮罩检查。 建议
+            bool content = control || g is TMP_Text || g is Image im && im.sprite && (im.preserveAspect || im.name == "icon");
+            CheckParents(g, b, content);
+            if (!content) continue;
             if (!groups.TryGetValue(r.parent, out var list)) groups.Add(r.parent, list = new List<(Graphic, Rect)>());
             foreach (var other in list)
                 if ((g is TMP_Text || other.g is TMP_Text) && Overlap(b, other.rect))
@@ -226,7 +281,6 @@ public class UiLayoutAuditTests
                 if (Overlap(b, p)) Hit("通知遮住面板", toast.transform, b, panel.transform, p);
             }
 
-        // 12-13 (QW, owner feedback): 看全身立绘的实际窗口和脚线；田牌不在画布内，按世界尺寸独立核对。建议
         if (GameObject.Find("choose"))
         {
             float? foot = null;
@@ -238,7 +292,8 @@ public class UiLayoutAuditTests
                     hits++; Debug.Log($"[QW-U3] {screen} card {id}/stage well/pet3d 缺全身图"); continue;
                 }
                 Rect b = Pixels(art.rectTransform), p = Pixels((RectTransform)art.transform.parent);
-                if (p.yMax - b.yMax < 8 || foot.HasValue && Mathf.Abs(b.yMin - foot.Value) > Tol)
+                // 12-13 (QW, owner feedback): 头顶最小留白与脚线使用同一个像素容差。 建议
+                if (p.yMax - b.yMax < 8 - Tol || foot.HasValue && Mathf.Abs(b.yMin - foot.Value) > Tol)
                     Hit("头顶或脚线", art.transform, b, art.transform.parent, p);
                 foot = b.yMin;
             }
@@ -248,15 +303,8 @@ public class UiLayoutAuditTests
         {
             hits++; Debug.Log($"[QW-U3] {screen} expansion props/sign words 缺少田牌文字");
         }
-        if (sign)
-        {
-            sign.ForceMeshUpdate();
-            var bounds = sign.textBounds;
-            var local = Vector3.Scale(bounds.size, sign.transform.lossyScale);
-            if (sign.isTextOverflowing || sign.isTextTruncated || sign.textInfo.characterCount != 3 ||
-                local.x > .391f || local.y > .181f)
-                Hit("田牌字界（米）", sign.transform, new Rect(Vector2.zero, local), null, new Rect(0, 0, .39f, .18f));
-        }
+        // 12-13 (QW, owner feedback): 世界牌按字形与牌面实际投影校验，避免把米数的舍入误差累计到每个页面。 建议
+        if (sign) CheckSign(sign);
         Debug.Log($"[QW-U3] {screen} 已查 {texts} 条文本，累计 {hits} 处异常");
     }
 
@@ -343,7 +391,50 @@ public class UiLayoutAuditTests
         g.Gained("item_wood", g.player.position);
         yield return Until(() => GameObject.Find("pickup item_wood"), "拾取");
         yield return Visit("pickup_feed");
-        yield return Panels("goals", "bag", "storage", "ship", "seeds", "craft", "expand", "dock", "daily", "settings");
+        // 12-13 (QW, owner feedback): 分别采样奖励进度、已领奖文案和震动开关的两种状态。 建议
+        yield return Panels("goals", "bag", "storage", "ship", "seeds", "craft", "expand", "dock", "daily");
+        var originalDaily = s.daily;
+        try
+        {
+            // 12-13 (QW, owner feedback): 在隔离的测试日里同步任务完成标记和计数，避免出现已到账但进度条为空。 建议
+            s.daily = null;
+            var daily = Daily.Ensure(s);
+            void Complete(int index)
+            {
+                var task = daily.tasks[index];
+                daily.@base[task.stat] = Guide.Stat(s, task.stat) - task.n;
+                task.done = true;
+            }
+            Complete(0);
+            ui.Open("daily"); yield return Visit("daily_progress");
+            for (int i = 1; i < daily.tasks.Count; i++) Complete(i);
+            daily.bonus = true;
+            ui.Open("daily"); yield return Visit("daily_claimed"); ui.Close();
+        }
+        finally { s.daily = originalDaily; }
+
+        // 12-13 (QW, owner feedback): 在同一帧内点击、重新打开并恢复震动偏好，防止中途停测留下临时设置。 建议
+        const string key = "lm_haptics";
+        bool hadKey = PlayerPrefs.HasKey(key);
+        int before = PlayerPrefs.GetInt(key, 1);
+        ui.Open("settings"); yield return Visit("settings");
+        Assert.AreEqual(before != 0, Prefs.Haptics);
+        try
+        {
+            Click("震动");
+            Assert.AreEqual(before != 0 ? 0 : 1, PlayerPrefs.GetInt(key, -1));
+            ui.Close(); ui.Open("settings");
+            var toggle = GameObject.Find("button 震动");
+            Assert.IsNotNull(toggle, "缺少震动开关");
+            Assert.AreEqual(before != 0 ? "已关闭" : "已开启", toggle.GetComponentInChildren<TMP_Text>().text);
+        }
+        finally
+        {
+            if (hadKey) PlayerPrefs.SetInt(key, before);
+            else PlayerPrefs.DeleteKey(key);
+            PlayerPrefs.Save();
+        }
+        yield return Visit("settings_toggled"); ui.Close();
         ui.Open("map"); yield return Visit("map_home"); Press("zoom in"); yield return Visit("map_zoom"); ui.Close();
         // 12-13 (QW, owner feedback): 多行物品详情与短角标使用同一组面板。建议
         ui.Open("bag"); Press("slot item_campfire"); yield return Visit("bag_campfire"); ui.Close();
@@ -537,9 +628,8 @@ public class UiLayoutAuditTests
         yield return BattleAndEnding();
         Assert.Zero(hits, "按 [QW-U3] 搜索页面、路径和矩形");
     }
-    // 12-13 (QW, owner feedback): Explicit until round 2 removes the decorative false positives (watermarks, edge clouds,
-    // tape, the field sign tolerance) and fixes the real hits; run by name meanwhile.
-    [UnityTest, Explicit("QW-U3 round 2")] public IEnumerator AllScreens_1600x900() => Audit(1600, 900);
-    [UnityTest, Explicit("QW-U3 round 2")] public IEnumerator AllScreens_2400x1080() => Audit(2400, 1080);
+    // 12-13 (QW, owner feedback): 装饰层和真实遮挡分开后，两个分辨率均纳入常规 PlayMode 套件。 建议
+    [UnityTest] public IEnumerator AllScreens_1600x900() => Audit(1600, 900);
+    [UnityTest] public IEnumerator AllScreens_2400x1080() => Audit(2400, 1080);
 }
 #endif

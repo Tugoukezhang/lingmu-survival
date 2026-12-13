@@ -88,6 +88,8 @@ namespace Lingmu.World
             internal int reactionPose;
             internal Vector3 modelScale;
             internal int pose;
+            // 12-13 (QW, owner feedback): Pose token of the authored dizzy take, -1 when none is playing.
+            internal int dazedPose = -1;
             internal bool boss;
         }
 
@@ -1015,10 +1017,19 @@ namespace Lingmu.World
             if (v.dizzy > 0)
             {
                 v.dizzy = Mathf.Max(0, v.dizzy - dt);
+                // 12-13 (QW, owner feedback): After the recoil, a long daze plays the authored dizzy take instead of the plain gait. 建议
+                if (v.dazedPose < 0 && v.dizzy > .7f && v.hitAge >= 8 && v.reaction <= 0 && !v.charging && !v.locked && PetClips.State(v.anim, "dizzy") != null)
+                { v.dazedPose = ++v.pose; PetClips.Play(v.anim, "dizzy", .15f); }
                 // 12-13 (QW, owner feedback): Let the incoming charge finish its directional recoil before adding the dizzy sway. 建议
                 // 12-13 (QW, owner feedback): Match the dazed sway to the duration of this take. 建议
                 float fade = Mathf.Clamp01(v.dizzy / .6f) * Mathf.SmoothStep(0, 1, (v.hitAge - 5) / 3), a = fx.Clock * 8.5f;
                 roll += Mathf.Sin(a) * 10 * fade; pitch += Mathf.Cos(a) * 5 * fade;   // 建议: a woozy circle, degrees
+            }
+            // 12-13 (QW, owner feedback): The daze ends through the short gait blend unless a newer action already took over. 建议
+            if (v.dazedPose >= 0 && (v.dizzy <= .2f || v.pose != v.dazedPose))
+            {
+                bool mine = v.pose == v.dazedPose; v.dazedPose = -1;
+                if (mine) BackToMove(v);
             }
             // 12-12 (QR, review round 9): Finish the pose before projecting the bounds.
             // 12-13 (QW, owner feedback): Cap compound leans and retain an absolute reference for repeated coroutine samples. 建议

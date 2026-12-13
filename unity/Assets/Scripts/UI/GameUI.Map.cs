@@ -188,7 +188,9 @@ namespace Lingmu.UI
             var walk = mover ? mover.map : null;
             if (!walk || walk.Cols == 0 || walk.Rows == 0 || session.Area == null || !mapPaint)
             {
-                Label(scr, "这里没有地图", FsBody, Ink, true).rectTransform.Fill();
+                // 12-13 (QW, owner feedback): 无地图时仅提示条占用中央区域，文字框避开关闭键。 建议
+                var empty = Panel(scr, "empty chart", Color.white, TipCard, false).Middle(0, 0, 36 * GridStep, 9 * GridStep);
+                Single(Label(empty, "这里没有地图", FsBody, Ivory, true)).Pad(2 * GridStep, 4, 2 * GridStep, 4);
                 CloseButton(scr, Close).TopR(20, 14, 96, 96); return;
             }
             if (!chart) chart = miniRoot.gameObject.AddComponent<MapPaintLayer>();
@@ -243,7 +245,8 @@ namespace Lingmu.UI
             {
                 for (int i = 0; i < 4; i++)
                 {
-                    var cl = KitGlyph(scr, "cloud", Resources.Load<Sprite>("UI/Title/title_cloud_" + (i + 1)));
+                    // 12-13 (QW, owner feedback): 仅四角云框允许出血，不影响地图标记和按钮。 建议
+                    var cl = KitGlyph(scr, DecorationPrefix + "cloud", Resources.Load<Sprite>("UI/Title/title_cloud_" + (i + 1)));
                     cl.Dock(i % 2, i / 2, .5f, .5f, i % 2 == 0 ? 64 : -54, i / 2 == 0 ? 68 : -72, 390, 220);
                     cl.color = new Color(1, 1, 1, .28f);
                 }
@@ -391,10 +394,9 @@ namespace Lingmu.UI
             int count = Mathf.Min(hint ? 2 : 4, legend.Count);
             for (int i = 0; i < count; i++)
             {
-                // 12-12 (QT, precision round): Group each map legend symbol with its own white-rimmed disc. 建议
+                // 12-13 (QW, owner feedback): 图例直接落在纸卡上，地图中的地标保留识别底色。 建议
                 float x = 42 + i % 2 * 234, y = rule + 14 + i / 2 * 48;
-                var key = Medal(body, "legend", 44, i % 2 == 0 ? SeaTint : Picked).TopL(x, y, 44, 44);
-                KitImage(key, legend[i].icon, 36).rectTransform.Fill(4);
+                KitImage(body, legend[i].icon, 36).TopL(x + 4, y + 4, 36, 36);
                 Single(Label(body, legend[i].label, FsMin, Ink, false, TextAlignmentOptions.Left)).TopL(x + 50, y, 176, 44);
             }
             if (hint) Single(Label(body, "寻宝伙伴能标出云下的宝箱", FsMin, Muted, false, TextAlignmentOptions.Left)).LowL(42, 18, 466, 40);
@@ -581,13 +583,13 @@ namespace Lingmu.UI
             }
             // 12-12 (QR, review round 9): Centre the illustration vertically alongside the furniture description. 建议
             // 12-12 (QT, precision round): Give the selected piece its own sky seal. 建议
-            var token = Medal(info, "furniture", 100, SeaTint).TopL(12, 36, 100, 100);
-            KitGlyph(token, "art", Icon(pick)).rectTransform.Fill(8);
-            Single(Label(info, Name(pick), FsBody, Ink, true, TextAlignmentOptions.Left)).TopL(124, 12, 266, 50);
+            // 12-13 (QW, owner feedback): 家具图标直接落在纸上，标题与舒适度收进首行，给下方放置按钮让位。 建议
+            KitGlyph(info, "art", Icon(pick)).TopL(20, 44, 84, 84);
+            Single(Label(info, Name(pick), FsBody, Ink, true, TextAlignmentOptions.Left)).TopL(124, 8, 266, 42);
             if (decoTab != "bag" && selectedPlaced >= 0 && placed[selectedPlaced].smallWelcome)
-                Single(Label(info, "奶奶的旧物", FsMin, Hex("9e5f14"), true, TextAlignmentOptions.Right)).TopR(16, 20, 160, 42);
+                Single(Label(info, "奶奶的旧物", FsMin, Hex("9e5f14"), true, TextAlignmentOptions.Right)).TopR(16, 8, 160, 42);
             else if (Comfort.Points.TryGetValue(pick, out var pts))
-                Single(Label(info, $"舒适 +{pts}", FsMin, Hex("9e5f14"), true, TextAlignmentOptions.Right)).TopR(16, 20, 120, 42);
+                Single(Label(info, $"舒适 +{pts}", FsMin, Hex("9e5f14"), true, TextAlignmentOptions.Right)).TopR(16, 8, 120, 42);
             if (decoTab == "bag")
             {
                 // 12-12 (QR, review round 9): Keep the place button beside the instructions so it never covers the last line. Space edit tools by thumb pitch. 建议

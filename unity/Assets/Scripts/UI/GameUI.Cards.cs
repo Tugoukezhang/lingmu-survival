@@ -193,13 +193,12 @@ namespace Lingmu.UI
             {
                 var t = d.tasks[i];
                 int prog = Mathf.Max(0, Daily.Progress(s, t));
-                // 12-12 (QT, precision round): Reuse the reward-row medallion without changing how tasks pay out. 建议
-                // 12-13 (QW, owner feedback): 每日任务等高分行，数量移到进度条右侧，日记按行高排版。 建议
                 var row = ListRow(b, "task", 15 * GridStep, t.done);
                 row.Dock(.5f, 1, .5f, 1, 0, -(12 + i * 17) * GridStep, 120 * GridStep, 15 * GridStep);
-                var well = Medal(row, "well", 104, t.done ? LeafTint : SeaTint).Dock(0, .5f, 0, .5f, 20, 0, 104, 104);
+                // 12-13 (QW, owner feedback): 沿用原任务图标的中心和尺寸，去掉近白圆底。 建议
                 var ic = TaskIcon(t.stat);
-                var img = Rect("icon", well).Fill(14).gameObject.AddComponent<Image>(); img.sprite = ic.StartsWith("item_") ? Icon(ic) : Kit(ic); img.preserveAspect = true; img.raycastTarget = false;
+                KitGlyph(row, "icon", ic.StartsWith("item_") ? Icon(ic) : Kit(ic))
+                    .Dock(0, .5f, 0, .5f, 34, 0, 76, 76);
                 // 12-13 (QW, owner feedback): 每日任务等高分行，数量移到进度条右侧，日记按行高排版。 建议
                 Single(Label(row, t.text, FsBody, WoodDark, true, TextAlignmentOptions.Left)).TopL(16 * GridStep, 2 * GridStep, 72 * GridStep, 5 * GridStep);
                 var bar = MakeBar(row, "progress", t.done ? Grass : Orange);
@@ -225,8 +224,10 @@ namespace Lingmu.UI
             // 12-13 (QW, owner feedback): 每日任务等高分行，数量移到进度条右侧，日记按行高排版。 建议
             var bonus = Panel(b, "bonus", Color.white, SubCard, false).Dock(.5f, 0, .5f, 0, 0, 4 * GridStep, 120 * GridStep, 14 * GridStep);
             Panel(bonus, "wash", d.bonus ? LeafTint : Picked, FlatSmall, false).Pad(5, 8, 5, 5);
-            // 12-12 (QR, review round 9): Leave the full reward caption clear of the progress markers. 建议
-            var bt = Label(bonus, d.bonus ? "今天的奖励都领完了，明天再来！" : $"额外奖励 · 完成 {done}/3", FsBody, WoodDark, true, TextAlignmentOptions.Left); bt.rectTransform.Place(new Vector2(0, 0.5f), new Vector2(0, 0.5f), new Vector2(30, 0), new Vector2(520, 56));
+            // 12-13 (QW, owner feedback): 进度文案在首枚徽章前收口，领完后才使用整行。 建议
+            var bt = Single(Label(bonus, d.bonus ? "今天的奖励都领完了，明天再来！" : $"额外奖励 · 完成 {done}/3",
+                FsBody, WoodDark, true, TextAlignmentOptions.Left));
+            bt.Dock(0, .5f, 0, .5f, 30, 0, d.bonus ? bonus.rect.width - 60 : 416, 56);
             for (int i = 0; i < 3; i++)
             {
                 // 12-12 (QT, precision round): Use real locked and achieved stickers at each existing milestone. 建议
@@ -237,9 +238,9 @@ namespace Lingmu.UI
             if (!d.bonus)
             {
                 Clover(bonus, 52).Place(new Vector2(1, 0.5f), new Vector2(1, 0.5f), new Vector2(-330, 0), new Vector2(52, 52));
-                // 12-12 (QR, review round 9): Match the individual reward ink and weight. 建议
-                // 12-13 (QW, owner feedback): 奖励数值和种子图标之间留白。 建议
-                Label(bonus, $"+{Daily.AllBonus}", FsBody, goldDistance, true, TextAlignmentOptions.Left).rectTransform.Place(new Vector2(1, 0.5f), new Vector2(1, 0.5f), new Vector2(-210, 0), new Vector2(98, 56));
+                // 12-13 (QW, owner feedback): 奖励数值两侧分别留出四叶草和种子图标的位置。 建议
+                Label(bonus, $"+{Daily.AllBonus}", FsBody, goldDistance, true, TextAlignmentOptions.Left)
+                    .Dock(1, .5f, 1, .5f, -226, 0, 94, 56);
                 var seed = Rect("seed", bonus).Place(new Vector2(1, 0.5f), new Vector2(1, 0.5f), new Vector2(-150, 0), new Vector2(64, 64)).gameObject.AddComponent<Image>(); seed.sprite = Icon("item_seed_carrot"); seed.preserveAspect = true; seed.raycastTarget = false;
                 Label(bonus, "种子", FsSub, WoodDark, true, TextAlignmentOptions.Left).rectTransform.Place(new Vector2(1, 0.5f), new Vector2(1, 0.5f), new Vector2(-30, 0), new Vector2(110, 50));
             }
@@ -300,9 +301,8 @@ namespace Lingmu.UI
             }
             // 12-12 (QT, precision round): Present the actual balance on a leaf-green stamp. 建议
             var cl = Panel(b, "clover", LeafTint, Capsule, false).TopL(88, 650, 478, 98);
-            // 12-13 (QW, owner feedback): 日记余额小图留在条内，避免冒出两边。 建议
-            var coin = Medal(cl, "stamp", 90, Picked).TopL(4, 4, 90, 90);
-            Clover(coin, 88).Fill(9);
+            // 12-13 (QW, owner feedback): 四叶草本身带币缘，去掉第二层圆底。 建议
+            Clover(cl, 72).TopL(13, 13, 72, 72);
             Label(cl, "四叶草余额", FsMin, Note, true).TopL(100, 24, 156, 52);
             // 12-13 (QW, owner feedback): 每日任务等高分行，数量移到进度条右侧，日记按行高排版。 建议
             Single(Label(cl, s.clover.ToString(), FsHeading, WoodDark, true)).TopR(12, 14, 206, 68);
@@ -314,8 +314,8 @@ namespace Lingmu.UI
             {
                 // 12-12 (QT, precision round): Measure each event at the chosen font scale and separate entries with one dotted sprite. 建议
                 var row = Rect("line", page);
-                var seal = Medal(row, "event", 78, CreamDark).TopL(8, 8, 78, 78);
-                KitImage(seal, ReportIcon(line), 62).rectTransform.Fill(8);
+                // 12-13 (QW, owner feedback): 日记小图标与任务行一致，直接放在纸页上。 建议
+                KitImage(row, ReportIcon(line), 62).TopL(16, 16, 62, 62);
                 // 12-13 (QW, owner feedback): 每日任务等高分行，数量移到进度条右侧，日记按行高排版。 建议
                 var t = Label(row, line, FsSub, Ink, false, TextAlignmentOptions.Left);
                 float height = GridCeil(Mathf.Max(11 * GridStep, t.GetPreferredValues(line, 60 * GridStep, 0).y + 5 * GridStep));

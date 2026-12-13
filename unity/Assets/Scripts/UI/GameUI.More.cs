@@ -29,36 +29,33 @@ namespace Lingmu.UI
             // 12-13 (QW, owner feedback): 存档状态图文分列。 建议
             KitImage(saved, "orn_cloud", 56).TopL(8, 4, 56, 48);
             Single(Label(saved, $"进度会自动保存（上次 {when}）", FsSub, Ink, true)).Pad(72, 2, 10, 0);
-            // 12-13 (QW, owner feedback): 设置行共用网格，滑杆与分段键右对齐。 建议
+            // 12-13 (QW, owner feedback): 在音效下加一行，保留原按钮热区、字号和底部操作栏。 建议
+            const float rowHeight = 12 * GridStep, keyTop = (rowHeight - Target) / 2;
             float y = -11 * GridStep;
             int stripe = 0;
             RectTransform Row(string label)
             {
-                // 12-12 (QT, precision round): Alternate milk and oat leaves with related feature seals. 建议
-                // 12-13 (QW, owner feedback): 设置行共用网格，滑杆与分段键右对齐。 建议
-                var row = ListRow(b, "row " + label, 13 * GridStep, stripe++ % 2 != 0);
-                row.Dock(.5f, 1, .5f, 1, 0, y, 116 * GridStep, 13 * GridStep);
-                var seal = Medal(row, "option", 9 * GridStep, label is "音乐" or "音效" ? LeafTint : SeaTint)
-                    .TopL(2 * GridStep, 2 * GridStep, 9 * GridStep, 9 * GridStep);
-                KitGlyph(seal, "icon", label switch {
+                // 12-13 (QW, owner feedback): 六行采用同一中线，图标直接贴在交替色纸面上。 建议
+                var row = ListRow(b, "row " + label, rowHeight, stripe++ % 2 != 0);
+                row.Dock(.5f, 1, .5f, 1, 0, y, 116 * GridStep, rowHeight);
+                KitGlyph(row, "icon", label switch {
                     "字号" => Kit("hud_dex"), "画质" => Kit("hud_camera"), "帧率" => Kit("icon_wind_gale"),
-                    "音乐" => Kit5("icon_music"), _ => Kit("hud_settings")
-                }).rectTransform.Fill(10);
-                // 12-13 (QW, owner feedback): 设置行共用网格，滑杆与分段键右对齐。 建议
-                Label(row, label, FsBody, WoodDark, true, TextAlignmentOptions.Left).TopL(13 * GridStep, 3 * GridStep, 22 * GridStep, 7 * GridStep);
-                y -= 16 * GridStep;
+                    "音乐" => Kit5("icon_music"), "震动" => Kit("sparkle"), _ => Kit("hud_settings")
+                }).Dock(0, .5f, 0, .5f, 3 * GridStep, 0, 7 * GridStep, 7 * GridStep);
+                Label(row, label, FsBody, WoodDark, true, TextAlignmentOptions.Left)
+                    .Dock(0, .5f, 0, .5f, 13 * GridStep, 0, 22 * GridStep, 7 * GridStep);
+                y -= rowHeight + GridStep;
                 return row;
             }
             void Choice(RectTransform row, string[] options, int current, System.Action<int> pick)
             {
-                // 12-12 (QT, precision round): Anchor the two explicit selections in the same recessed switch as the drawer. 建议
-                // 12-13 (QW, owner feedback): 设置行共用网格，滑杆与分段键右对齐。 建议
-                Panel(row, "well", Color.white, SlotFilled, false).TopR(3 * GridStep, GridStep, 60 * GridStep, Target);
+                // 12-13 (QW, owner feedback): 分段键和凹槽在新行高内共用上边距。 建议
+                Panel(row, "well", Color.white, SlotFilled, false).TopR(3 * GridStep, keyTop, 60 * GridStep, Target);
                 for (int i = 0; i < options.Length; i++)
                 {
                     int k = i;
-                    // 12-13 (QW, owner feedback): 设置行共用网格，滑杆与分段键右对齐。 建议
-                    Segment(row, "button " + options[i], options[i], i == current, () => { pick(k); Fill("settings"); }, (53 + i * 30) * GridStep, GridStep, 30 * GridStep, Target);
+                    // 12-13 (QW, owner feedback): 保持分段按钮与凹槽同心。 建议
+                    Segment(row, "button " + options[i], options[i], i == current, () => { pick(k); Fill("settings"); }, (53 + i * 30) * GridStep, keyTop, 30 * GridStep, Target);
                 }
             }
             void Volume(RectTransform row, float value, System.Action<float> set)
@@ -93,6 +90,12 @@ namespace Lingmu.UI
             Choice(Row("帧率"), new[] { "省电 30", "流畅 60" }, Prefs.Fps60 ? 1 : 0, k => Prefs.Fps60 = k == 1);
             Volume(Row("音乐"), Prefs.Music, v => { Prefs.Music = v; GameAudio.Refresh(); });
             Volume(Row("音效"), Prefs.Sfx, v => { Prefs.Sfx = v; GameAudio.Refresh(); });
+            // 12-13 (QW, owner feedback): 震动单独开关，点击后立即回显，与音量互不影响。 建议
+            bool vibration = Prefs.Haptics;
+            var toggle = ToggleKey(Row("震动"), vibration ? "已开启" : "已关闭", vibration,
+                () => { Prefs.Haptics = !vibration; Fill("settings"); });
+            toggle.name = "button 震动";
+            toggle.TopR(3 * GridStep, keyTop, 30 * GridStep, Target);
 
             bool guideLeft = !Guide.Done(s);
             if (guideLeft)

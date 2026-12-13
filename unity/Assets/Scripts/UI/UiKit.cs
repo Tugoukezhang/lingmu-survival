@@ -342,11 +342,11 @@ namespace Lingmu.UI
         public static Sprite Icon(string itemId) => Kit6(itemId) ?? Load(icons, "Icons/Items/", itemId);
         public static Sprite Kit(string name) => Kit6(name) ?? Load(kit, "UI/Kit/", name);
 
-        // 12-12 (QT, precision round): A badge sits over the edge, with no input surface of its own. 建议
-        internal static void SelectionMark(Transform parent, float size = 44)
+        // 12-13 (QW, owner feedback): 种子标题和选中章共用边距与默认直径，避免各自估算。 建议
+        internal const float SelectionSize = 44, SelectionInset = 3;
+        internal static void SelectionMark(Transform parent, float size = SelectionSize)
         {
-            // 12-13 (QW, owner feedback): 选中勾留在格子边界内，滚动首行也能完整显示。 建议
-            KitGlyph(parent, "selection", Kit6("badge_check_yellow") ?? Kit("tick")).TopR(3, 3, size, size);
+            KitGlyph(parent, "selection", Kit6("badge_check_yellow") ?? Kit("tick")).TopR(SelectionInset, SelectionInset, size, size);
         }
 
         // 12-12 (QT, precision round): Limit grain to the paper, not the text. Inverse grey in alpha gives dst × (1 − .045 × (1 − grey)). 建议
@@ -464,8 +464,12 @@ namespace Lingmu.UI
             r.offsetMin = new Vector2(left, bottom); r.offsetMax = new Vector2(-right, -top);
             return r;
         }
+        // 12-13 (QW, owner feedback): 只有装饰图层加前缀，资源别名也沿用标记，功能图标保持原名。 建议
+        public const string DecorationPrefix = "deco_";
         internal static Image KitGlyph(Transform p, string n, Sprite s)
         {
+            if (s && s.name.StartsWith(DecorationPrefix, StringComparison.Ordinal) && !n.StartsWith(DecorationPrefix, StringComparison.Ordinal))
+                n = DecorationPrefix + n;
             var im = Rect(n, p).gameObject.AddComponent<Image>();
             // 12-13 (QW, owner feedback): 裸放的小图标只加向下的薄影，保留原画轮廓。 建议
             im.sprite = s; im.enabled = s; im.raycastTarget = false; im.preserveAspect = true;
@@ -510,7 +514,8 @@ namespace Lingmu.UI
                 case "paper": case "milk card": case "toast": case "tracked": case "request":
                     Cast(im, Corner, 3, 8, .10f); Paper(im.transform, inset: 8); break;
                 case "empty":
-                    var cloud = KitGlyph(im.transform, "watermark", Kit6("orn_cloud"));
+                    // 12-13 (QW, owner feedback): 空槽水印是印在正文下方的底纹。 建议
+                    var cloud = KitGlyph(im.transform, DecorationPrefix + "watermark", Kit6("orn_cloud"));
                     cloud.rectTransform.Fill(32); cloud.color = new Color(1, 1, 1, .06f);
                     break;
                 default:
@@ -628,7 +633,8 @@ namespace Lingmu.UI
             var fillArea = Rect("fill area", track).Fill(3);
             var fill = Panel(fillArea, "fill", Grass, BarFill, false).rectTransform.Fill();
             var area = Rect("handle area", track).Fill();
-            var knob = Panel(area, "knob", Color.white, Kit5("slider_knob_cloud") ?? Kit5("slider_knob") ?? FlatCircle, false);
+            // 12-13 (QW, owner feedback): 滑块沿用云朵轮廓，浅底和缺图时的圆钮都用奶纸色。 建议
+            var knob = Panel(area, "knob", Cream, Kit5("slider_knob_cloud") ?? Kit5("slider_knob") ?? FlatCircle, false);
             knob.rectTransform.sizeDelta = new Vector2(8 * GridStep, 6 * GridStep);
             track.gameObject.AddComponent<VolumeGrip>().handle = knob.rectTransform;
             var slider = track.gameObject.AddComponent<Slider>();
@@ -737,7 +743,9 @@ namespace Lingmu.UI
             var sp5 = Kit5(key5);
             if (sp5)
             {
+                // 12-13 (QW, owner feedback): 返回与关闭云扣压低亮度，消除白底感。 建议
                 var key = KitGlyph(hit.transform, "paper " + key5, sp5);
+                key.color = Cream;
                 key.rectTransform.Middle(0, 0, d * 1.15f, d * .95f);
                 // 12-12 (QR, review round 9): Tint the cloud art on press instead of a clear parent. 建议
                 b.targetGraphic = key;
@@ -869,9 +877,9 @@ namespace Lingmu.UI
                 (i / 2 - .5f) * size * .32f, size * .43f, size * .43f);
             return r;
         }
-        // 12-13 (QW, owner feedback): 统一分段按钮、标签和提示点，留整行汉字空间。 建议
+        // 12-13 (QW, owner feedback): 贴在角上的提示点允许叠放，勾选和锁定图标仍参与布局检查。 建议
         internal static RectTransform Badge(Transform parent, float x = 8, float y = 8)
-            => KitImage(parent, "dot_red_sticker", 3 * GridStep).TopR(x, y, 3 * GridStep, 3 * GridStep);
+            => KitGlyph(parent, DecorationPrefix + "dot_red_sticker", Kit("dot_red_sticker")).TopR(x, y, 3 * GridStep, 3 * GridStep);
 
         public static RectTransform Chip(Transform parent, string text, Color color, float width = 96, float height = 46)
         {
