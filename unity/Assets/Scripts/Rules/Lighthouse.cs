@@ -32,10 +32,13 @@ namespace Lingmu.Rules
             new Progress.Cost { items = new Dictionary<string, int> { { "item_foxwick", 3 }, { "item_fish_roast", 2 } } },
         };
 
+        // 12-13 (QX-S, save/flow): The save validator shares the actual repair limit. Also guard incomplete localized tables.
+        internal static int StepCount => costs.Length;
         public static bool TryDeliver(GameState s, out string message)
         {
             var w = Progress.Of(s); int i = w.lighthouseStep; message = null;
-            if (!w.bridge || w.lighthouseLit || w.lighthouseBossDone || i < 0 || i >= costs.Length) return false;
+            // 12-13 (QX-S, save/flow): A bad step must never index outside either table.
+            if (!w.bridge || w.lighthouseLit || w.lighthouseBossDone || i < 0 || i >= costs.Length || i >= Text.repair_steps.Length) return false;
             var line = Text.repair_steps[i]; var cost = costs[i];
             var missing = Progress.MissingFor(s, cost);
             if (missing.Count > 0)
@@ -58,8 +61,11 @@ namespace Lingmu.Rules
         {
             var w = Progress.Of(s); stone = false;
             if (result != "win" || !w.bridge || !w.lighthouseLit || w.lighthouseBossDone) return false;
+            // 12-13 (QX-S, save/flow): Completion is the idempotency key. A full bag changes the destination, never the reward.
             w.lighthouseBossDone = true; s.clover += RewardClover;
+            w.endingPhotoDay = s.day;
             stone = Inventory.AddItem(s.inventory, RewardItem, 1, Crafting.BagSlots(s));
+            if (!stone) Inventory.AddItem(s.storage ??= new List<ItemStack>(), RewardItem, 1, int.MaxValue);
             return true;
         }
     }

@@ -89,6 +89,120 @@ namespace Lingmu.World
         internal bool HasHead => head.joint;
         internal float Range(float min, float max) => Mathf.Lerp(min, max, (float)random.Next());
 
+        // 12-13 (QX-C, pet motion): Resolve hashes once. Read the incoming state during crossfades so a flinch does not miss its peak.
+        static readonly int Lounge = Animator.StringToHash("tin_lounge"), Tuck = Animator.StringToHash("tin_tuck"),
+            Pop = Animator.StringToHash("tin_pop"), Wobble = Animator.StringToHash("tin_wobble"),
+            Light = Animator.StringToHash("hit_light"), Heavy = Animator.StringToHash("hit_heavy"),
+            Hit = Animator.StringToHash("hit"), Strike = Animator.StringToHash("hit_to_body_01"),
+            Surprise = Animator.StringToHash("startle"), Joy = Animator.StringToHash("idle_happy");
+        internal bool OnRim { get; private set; }
+        Blink blink;
+        Texture2D closedEyes;
+        Renderer[] surfaces;
+        Material[][] normal;
+        readonly System.Collections.Generic.Dictionary<string, Material[][]> faces = new();
+        string shown, requested;
+        float release;
+        bool resumeBlink;
+
+        // 12-13 (QX-C, pet motion): Use the same component for battle eyes without enrolling a parented pet in field gaze or breathing.
+        internal static PetLife BindFace(GameObject model, Animator an)
+        {
+            var life = model.GetComponent<PetLife>() ?? model.AddComponent<PetLife>();
+            life.animator = an;
+            life.blink = model.GetComponent<Blink>();
+            life.springs = model.GetComponent<SpringBones>();
+            if (life.springs) life.springs.life = life;
+            if (!life.closedEyes && ModelLibrary.Get) life.closedEyes = ModelLibrary.Get.Find(model.name)?.eyesClosed;
+            return life;
+        }
+
+        // 12-13 (QX-C, pet motion): An explicit cue wins over the automatic state beat. A zero duration releases it immediately.
+        public void Expression(string name, float seconds)
+        {
+            requested = seconds > 0 && (name is "squint" or "happy" or "startled") ? name : null;
+            release = Time.time + seconds;
+            ShowFace(requested);
+        }
+
+        // 12-13 (QX-C, pet motion): Allocate per expression on first use only. Keep fur layers and renderer property blocks intact.
+        Material[][] Face(string key)
+        {
+            if (faces.TryGetValue(key, out var cached)) return cached;
+            var tex = key == "blink" ? closedEyes : Resources.Load<Texture2D>("PetEyes/" + closedEyes.name.Replace("_eyes_closed", "") + "_" + key);
+            if (!tex) return faces[key] = null;
+            var set = new Material[normal.Length][];
+            for (int i = 0; i < normal.Length; ++i)
+            {
+                if (normal[i] == null) continue;
+                set[i] = new Material[normal[i].Length];
+                for (int j = 0; j < set[i].Length; ++j)
+                {
+                    var m = normal[i][j];
+                    if (!m || !m.HasProperty("_BaseMap")) { set[i][j] = m; continue; }
+                    var copy = new Material(m);
+                    copy.SetTexture("_BaseMap", tex);
+                    set[i][j] = copy;
+                }
+            }
+            return faces[key] = set;
+        }
+
+        // 12-13 (QX-C, pet motion): Suspend only the blink we own. Restoring open materials first prevents a closed frame sticking on expiry.
+        void ShowFace(string key)
+        {
+            if (!closedEyes) return;
+            if (blink && blink.Hold) key = null;
+            if (key == shown) return;
+            if (shown == null)
+            {
+                resumeBlink = blink && blink.enabled;
+                if (resumeBlink) blink.enabled = false;
+                if (surfaces == null)
+                {
+                    surfaces = GetComponentsInChildren<SkinnedMeshRenderer>(true);
+                    normal = new Material[surfaces.Length][];
+                    for (int i = 0; i < surfaces.Length; ++i)
+                        if (surfaces[i].name != "far") normal[i] = surfaces[i].sharedMaterials;
+                }
+            }
+            var set = key == null ? null : Face(key);
+            shown = set == null ? null : key;
+            for (int i = 0; i < surfaces.Length; ++i)
+                if (surfaces[i] && normal[i] != null) surfaces[i].sharedMaterials = (set ?? normal)[i];
+            if (shown == null && resumeBlink && blink) blink.enabled = true;
+        }
+
+        // 12-13 (QX-C, pet motion): Follow scaled animation time through hit-stop. A sleepy blink lands on the chin dip. 建议
+        void UpdateFace()
+        {
+            string cue = null;
+            OnRim = false;
+            if (animator && animator.isInitialized && animator.runtimeAnimatorController)
+            {
+                var state = animator.IsInTransition(0) ? animator.GetNextAnimatorStateInfo(0) : animator.GetCurrentAnimatorStateInfo(0);
+                int id = state.shortNameHash;
+                float t = state.normalizedTime;
+                OnRim = id == Lounge || id == Tuck || id == Pop || id == Wobble;
+                if (id == Lounge && Mathf.Repeat(t, 1) is >= .605f and < .705f) cue = "blink";
+                else if ((id == Light || id == Heavy || id == Hit || id == Strike) && t < .49f) cue = "squint";
+                else if (id == Surprise && t < .86f) cue = "startled";
+                else if ((id == Pop && t > .23f && t < .76f) || (id == Joy && Mathf.Repeat(t, 1) < .65f)) cue = "happy";
+            }
+            ShowFace(Time.time < release && requested != null ? requested : cue);
+        }
+
+        // 12-13 (QX-C, pet motion): Dispose only the material instances created by this pet, never shared project materials.
+        void OnDestroy()
+        {
+            foreach (var set in faces.Values)
+                if (set != null)
+                    for (int i = 0; i < set.Length; ++i)
+                        if (set[i] != null)
+                            for (int j = 0; j < set[i].Length; ++j)
+                                if (set[i][j] != normal[i][j]) Destroy(set[i][j]);
+        }
+
         // 12-12 (QR, review round 9): Share the skinned roots with SpringBones without adding idle animation to arena pets. 建议
         internal static (string skull, string l, string r, string brush) Joints(string species) => species switch
         {
@@ -104,7 +218,8 @@ namespace Lingmu.World
         // 12-13 (QW, owner feedback): Measure pivot lifts and gaze targets in the visible pet's own scale. 建议
         internal static PetLife Add(GameObject model, string species, Transform owner, float height = 1)
         {
-            var life = model.AddComponent<PetLife>();
+            // 12-13 (QX-C, pet motion): Cache Blink for field companions and previews just as for arena models.
+            var life = BindFace(model, model.GetComponentInChildren<Animator>());
             // 12-13 (QW, owner feedback): Preview keys can still carry the appearance suffix.
             species = BaseRig(species);
             life.facing = owner ? owner : model.transform;
@@ -112,11 +227,8 @@ namespace Lingmu.World
             // 12-13 (QW, owner feedback): Cache turning paws at spawn. The two upright pets step with their hind legs.
             life.lastYaw = life.facing.eulerAngles.y;
             // 12-13 (QW, owner feedback): Resolve a nested Animator once and keep all procedural offsets in its late pass.
-            life.animator = model.GetComponentInChildren<Animator>();
             life.height = height;
             if (owner && life.isActiveAndEnabled) nearby.Add(life);
-            life.springs = model.GetComponent<SpringBones>();
-            if (life.springs) life.springs.life = life;
             life.onTwo = species is "shark" or "starbear";
             // 12-13 (QW, owner feedback): Contact half-widths from the measured stance windows in qwa2_motion.py. 建议
             life.midStep = species == "shark" ? .22f : .255f;
@@ -302,6 +414,9 @@ namespace Lingmu.World
 
         void OnDisable()
         {
+            // 12-13 (QX-C, pet motion): Do not leak a dazed expression into a pooled actor or a later model preview.
+            requested = null;
+            ShowFace(null);
             // 12-13 (QW, owner feedback): Do not hold a scene or a swapped-out companion through the gaze registry.
             nearby.Remove(this);
             friend = null;
@@ -312,6 +427,8 @@ namespace Lingmu.World
         // 12-12 (QR, review round 9): Free-standing library models have no mover. Respect manual clips, speed and held eye poses. 建议
         void Update()
         {
+            // 12-13 (QX-C, pet motion): Material swaps are visible at the normal Update capture boundary.
+            UpdateFace();
             Restore();
             // 12-13 (QW, owner feedback): Non-animated fallbacks still follow the mover in Update.
             if (!animator && (!springs || !springs.isActiveAndEnabled)) ApplyPose();
@@ -363,6 +480,12 @@ namespace Lingmu.World
             float lift = height * (speed < 1 ? .048f : .037f) * 4 * u * (1 - u);
             float phase = state.normalizedTime - midStep;
             float contact = speed < 1 ? midStep - .021f : runContact;
+            // 12-13 (QX-C, pet motion): Broad soles on the upright pets and acorn drag at toe-off. Start clearance earlier, fading to zero on pure gaits. 建议
+            if (onTwo || shortTail)
+            {
+                lift = height * (speed < 1 ? .056f : .049f) * 4 * u * (1 - u);
+                contact = speed < 1 ? .17f : .064f;
+            }
             Swing(ref stepL, onTwo ? phase - .5f : phase, contact, lift);
             Swing(ref stepR, onTwo ? phase : phase - .5f, contact, lift);
             if (onTwo) return;

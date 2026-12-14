@@ -177,6 +177,30 @@ namespace Lingmu.UI
         // ---------- residents of 风铃小镇 ----------
         string talkLine; string talkNpc; string npcTab = "talk";
 
+        // 12-13 (QX-S, save/flow): Report the actual capped change and any new heart, together with the same action's items.
+        internal static string ResidentReceipt(GameState s, string npc, int before, string action, Town.HeartPresent present = null)
+        {
+            int after = Town.FriendOf(s, npc), gain = after - before;
+            var parts = new List<string>();
+            if (!string.IsNullOrEmpty(action)) parts.Add(action);
+            if (gain != 0) parts.Add($"{GameData.Npcs[npc].name}好感 {gain:+0;-0;0}");
+            if (Town.Hearts(after) > Town.Hearts(before)) parts.Add($"达到 {Town.Hearts(after)} 心");
+            if (present != null) parts.Add(present.full ? "背包满了，礼物下次再领" :
+                "收到 " + string.Join("、", present.items.Select(kv => $"{GameData.Item(kv.Key).name} ×{kv.Value}")));
+            return string.Join("　·　", parts);
+        }
+
+        // 12-13 (QX-S, save/flow): The hand-in preview and receipt share names and amounts. Only the preview quotes nominal friendship.
+        internal static string QuestRewards(QuestReward reward, bool preview)
+        {
+            var parts = new List<string>();
+            if (reward?.clover != null) parts.Add($"四叶草 +{reward.clover}");
+            if (reward?.items != null) parts.AddRange(reward.items.Select(kv => $"{Name(kv.Key)} ×{kv.Value}"));
+            if (reward?.recipe != null) parts.Add("配方 " + (GameData.Recipe(reward.recipe) is RecipeDef rd ? Name(rd.@out) : reward.recipe));
+            if (preview && reward?.friend != null) parts.Add($"好感 +{reward.friend}");
+            return string.Join("　", parts);
+        }
+
         public void OpenNpc(string npc)
         {
             // 12-13 (QU, review round 10): Measure the actual increase because the daily award can reach the friendship cap. 建议
@@ -184,16 +208,15 @@ namespace Lingmu.UI
             var r = Town.Talk(session.S, npc);
             int gain = Town.FriendOf(session.S, npc) - before;
             talkNpc = npc; talkLine = r.line; npcTab = "talk";
-            if (r.present != null && !r.present.full) session.Say($"收到礼物：" + string.Join("、", r.present.items.Select(kv => $"{GameData.Item(kv.Key).name} ×{kv.Value}")));
-            if (r.present != null && r.present.full) session.Say("背包满了，礼物下次再给你");
-            session.AfterAction();
+            // 12-13 (QX-S, save/flow): Emit the gift and the measured gain once. The existing heart pulse remains visual only.
+            session.AfterAction(ResidentReceipt(session.S, npc, before, null, r.present));
             // 12-13 (QU, review round 10): Only the new conversation consumes this gain. Fall back if Open could not show the row. 建议
             pendingTalkGain = gain;
             Open("npc:" + npc);
             if (pendingTalkGain > 0)
             {
+                // 12-13 (QX-S, save/flow): The receipt already contains the gain even when the portrait pulse is unavailable.
                 pendingTalkGain = 0;
-                session.Say($"{GameData.Npcs[npc].name}好感 +{gain}");
                 if (toasts.Count > 0) Lingmu.World.GameplayFx.Celebrate(toasts[toasts.Count - 1].r);
             }
         }

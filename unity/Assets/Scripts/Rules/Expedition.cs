@@ -36,6 +36,8 @@ namespace Lingmu.Rules
         public static SettlementReport Run(GameState s, bool slept = true, IEnumerable<Step> steps = null)
         {
             var r = new SettlementReport { endedDay = s.day };
+            // 12-13 (QX-S, save/flow): Close the previous day's sales before rollover. Preserve the existing overnight step order.
+            if (steps == null) Daily.CloseShipping(s, r);
             s.day = r.endedDay + 1;
             s.clock = GameTime.DayStart;
             foreach (var step in steps ?? Steps)
@@ -283,12 +285,25 @@ namespace Lingmu.Rules
         static void Arrive(GameState s, string area, string at = null) { s.player.area = area; s.player.x = null; s.player.y = null; if (at != null) s.flags.arriveAt = at; }
 
         public class DepartResult : Res { public int seed; }
-        // mode: new | last. Going to a new island abandons the last one together with its lost bag.
+        // 12-13 (QX-S, save/flow): Older lost bags can contain bound rewards. Rescue those before replacing the island or bag.
+        static void KeepUnique(GameState s)
+        {
+            var items = s.expedition?.lostBag?.items;
+            if (items == null) return;
+            foreach (var st in items)
+                if (GameData.Item(st.id)?.unique == true)
+                    Inventory.AddItem(s.storage ??= new List<ItemStack>(), st.id, st.count, int.MaxValue);
+        }
         public static DepartResult Depart(GameState s, string mode)
         {
             if (s.player.area != "home") return new DepartResult { reason = "not-home" };
             if (mode == "last" && s.expedition == null) return new DepartResult { reason = "no-last" };
-            if (mode == "new") s.expedition = new ExpeditionState { seed = NewIslandSeed(s), biome = "mistwood", changes = new IslandChanges(), lostBag = null };
+            // 12-13 (QX-S, save/flow): Only an actual island swap discards the previous lost bag.
+            if (mode == "new")
+            {
+                KeepUnique(s);
+                s.expedition = new ExpeditionState { seed = NewIslandSeed(s), biome = "mistwood", changes = new IslandChanges(), lostBag = null };
+            }
             s.flags.trips = (s.flags.trips ?? 0) + 1;
             Guide.Bump(s, "trips");
             PassTime(s, TravelMin);
@@ -330,8 +345,15 @@ namespace Lingmu.Rules
         {
             var keep = new List<ItemStack>(); var drop = new List<ItemStack>();
             bool protectedDay = s.day <= ProtectDays;
-            foreach (var st in s.inventory) ((GameData.Item(st.id)?.tool ?? false) || protectedDay ? keep : drop).Add(st.Clone());
+            // 12-13 (QX-S, save/flow): Bound items stay on the player even after the beginner protection ends.
+            foreach (var st in s.inventory)
+            {
+                var def = GameData.Item(st.id);
+                (protectedDay || def?.tool == true || def?.unique == true ? keep : drop).Add(st.Clone());
+            }
             bool replaced = LostBagCount(s) > 0;
+            // 12-13 (QX-S, save/flow): Only rescue when the old bag is actually being replaced.
+            if (replaced && drop.Count > 0) KeepUnique(s);
             s.inventory = keep;
             if (s.expedition != null) s.expedition.lostBag = drop.Count > 0 ? new LostBag { x = JsRound(x), y = JsRound(y), items = drop } : s.expedition.lostBag;
             var report = Settlement.Run(s, false);

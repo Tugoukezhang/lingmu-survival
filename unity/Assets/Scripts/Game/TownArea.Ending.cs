@@ -215,18 +215,50 @@ namespace Lingmu.Game
             foreach (var guest in guests) guest.Walk(elapsed / (4 * Beat), photoEye);
         }
 
+        // 12-13 (QX-S, save/flow): Only retry the checkpoint, never the reward. Ignore extra taps once either exit was taken.
+        internal sealed class EndingWrite
+        {
+            readonly System.Func<bool> save;
+            public bool Saved { get; private set; }
+            public bool Keep { get; private set; }
+            public bool Waiting => !Saved && !Keep;
+            public EndingWrite(System.Func<bool> save) { this.save = save; }
+            public void Retry() { if (Waiting) Saved = save(); }
+            public void Leave() { if (Waiting) Keep = true; }
+        }
+
+        // 12-13 (QX-S, save/flow): Release the setup pause even on missing UI, interrupted staging or an exception.
         IEnumerator Ceremony(bool saved)
         {
-            // The outcome button tears down the arena and restores the game camera before this takes ownership.
+            try
+            {
+                var steps = RunEnding(saved);
+                while (steps.MoveNext()) yield return steps.Current;
+            }
+            finally { FinishEnding(); }
+        }
+
+        // 12-13 (QX-S, save/flow): Wait for the result card, then ask for a decision only if the checkpoint failed.
+        IEnumerator RunEnding(bool saved)
+        {
             yield return null;
             while (Session.BattleResultOpen) yield return null;
-            while (!saved && !Session.TrySave())
+            endingUI = FindAnyObjectByType<GameUI>();
+            // 12-13 (QX-S, save/flow): Losing the prompt must also release the pause. There is no retry button on a disabled canvas.
+            bool CanShow() => endingUI && endingUI.isActiveAndEnabled;
+            if (!CanShow() || !Camera.main) yield break;
+            if (!saved)
             {
-                Session.Say("存档失败，正在重试"); yield return new WaitForSecondsRealtime(Beat);
+                var write = new EndingWrite(Session.TrySave);
+                endingUI.EndingWriteFailed(write.Retry, write.Leave);
+                while (write.Waiting && CanShow()) yield return null;
+                if (!write.Saved || !CanShow()) yield break;
             }
             RefreshTower();
-            endingUI = FindAnyObjectByType<GameUI>();
             Stage();
+            // 12-13 (QX-S, save/flow): A missing picture alone does not mean the player owes another ceremony.
+            bool retake = S.world.endingPlayed;
+            skip = retake;
             var lines = EndingLines.Text;
             float start = Time.unscaledTime;
             int last = -1, count = lines.celebration.Length + guests.Count + 1;
@@ -265,8 +297,19 @@ namespace Lingmu.Game
             PetClips.Guardian(guardianAnimator, "happy", .5f);
             if (guardianAnimator && guardianAnimator.runtimeAnimatorController) guardianAnimator.Update(0);
             foreach (var guest in guests) if (guest.anim && guest.anim.runtimeAnimatorController) guest.anim.Update(0);
+            // 12-13 (QX-S, save/flow): Photo failures have the same exit. Reload can retake a missing picture without paying again.
+            S.world.endingPlayed = true;
             S.world.endingPhotoJpeg = GameUI.CaptureEnding(ceremonyCamera);
-            Session.Save();
+            // 12-13 (QX-S, save/flow): The photo checkpoint has the same cancellable decision as the initial reward.
+            if (!Session.TrySave())
+            {
+                var write = new EndingWrite(Session.TrySave);
+                endingUI.EndingWriteFailed(write.Retry, write.Leave);
+                while (write.Waiting && CanShow()) yield return null;
+                if (!write.Saved || !CanShow()) yield break;
+            }
+            // 12-13 (QX-S, save/flow): A successful retake returns control directly instead of reopening the chapter finale.
+            if (retake) yield break;
             float deadline = start + 40;
             if (!skip && S.world.endingPhotoJpeg != null)
             {
@@ -277,27 +320,40 @@ namespace Lingmu.Game
             endingUI.ShowChapterEnd(FinishEnding);
             float closeAt = Mathf.Min(Time.unscaledTime + ChapterHold, deadline);
             while (posing && Time.unscaledTime < closeAt) yield return null;
-            FinishEnding();
         }
 
+        // 12-13 (QX-S, save/flow): Before staging the result may have left the mover disabled. Release both ending-owned pauses.
         void FinishEnding()
         {
-            if (!posing) return;
-            posing = false;
-            foreach (var guest in guests) guest.Restore();
-            guests.Clear();
-            if (guardian && Session && Session.Area == this) { resting = null; RestGuardian(); }
-            if (ceremonyCamera) ceremonyCamera.transform.SetPositionAndRotation(startEye, startRotation);
-            if (ceremonyOrbit && orbitWasEnabled) { ceremonyOrbit.enabled = true; ceremonyOrbit.Snap(); }
-            if (endingUI && Session && Session.Area == this) endingUI.CloseEnding();
+            if (endingRoutine == null && !posing) return;
             endingRoutine = null;
+            try
+            {
+                if (!posing) return;
+                posing = false;
+                foreach (var guest in guests) guest.Restore();
+                guests.Clear();
+                if (guardian && Session && Session.Area == this) { resting = null; RestGuardian(); }
+                if (ceremonyCamera) ceremonyCamera.transform.SetPositionAndRotation(startEye, startRotation);
+                if (ceremonyOrbit && orbitWasEnabled) { ceremonyOrbit.enabled = true; ceremonyOrbit.Snap(); }
+            }
+            finally
+            {
+                if (Session && Session.Area == this)
+                {
+                    // 12-13 (QX-S, save/flow): Cleanup must release the clock even when a disappearing canvas cannot be closed.
+                    try { if (endingUI) endingUI.CloseEnding(); }
+                    finally { Session.ResumeEnding(); }
+                }
+                endingUI = null;
+            }
         }
 
+        // 12-13 (QX-S, save/flow): Stopping a Unity coroutine may skip disposal. The same cleanup is safe to call twice.
         void OnDisable()
         {
             if (endingRoutine != null) StopCoroutine(endingRoutine);
-            if (Session && Session.Area == this) Session.ResumeFor("ending setup");
-            FinishEnding(); endingRoutine = null;
+            FinishEnding();
         }
     }
 }

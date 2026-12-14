@@ -201,7 +201,8 @@ namespace Lingmu.Rules
             if (now == 0) now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
             return new GameState
             {
-                version = SaveVersion, createdAt = now, savedAt = now, seed = seed, day = 1, clock = 6 * 60, clover = 120,
+                // 12-13 (QX-S, save/flow): A newly created in-memory game has no successful save timestamp yet.
+                version = SaveVersion, createdAt = now, seed = seed, day = 1, clock = 6 * 60, clover = 120,
                 player = new PlayerState(),
                 inventory = new List<ItemStack>
                 {

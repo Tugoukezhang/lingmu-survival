@@ -31,7 +31,8 @@ namespace Lingmu.World
         Animator animator;
         float limit = 18;
         Transform skull, brush, earL, earR, foreL, foreR;
-        readonly List<(Transform bone, Quaternion local)> restore = new List<(Transform, Quaternion)>(16);
+        // 12-13 (QX-C, pet motion): Reserve space at spawn for the pup's two ear chains, tail, braking pose and four braces. 建议
+        readonly List<(Transform bone, Quaternion local)> restore = new List<(Transform, Quaternion)>(24);
         void Turn(Transform bone, Quaternion delta)
         {
             if (!bone) return;
@@ -112,12 +113,14 @@ namespace Lingmu.World
                 {
                     // 12-12 (QR, review round 9): Fox 24–26 carry a forepaw, pup 15 the nose and cat 6–7 the neck and skull. 建议
                     // 12-13 (QW, owner feedback): PetLife now supplies both ear roots. The bell follows separately. 建议
-                    "fox" => id == "bone_22",
+                    // 12-13 (QX-C, pet motion): Only the weighted extra joint follows the plume or fin. Keep the original root names.
+                    "fox" => id is "bone_22" or "CloudTip",
                     "pup" => id is "bone_19" or "bone_20" or "bone_30" or "bone_34" or "bone_35" ||
                              id.EndsWith("Tail_0", System.StringComparison.Ordinal),
-                    "shadecat" => id is "bone_42" or "bone_43",
+                    "shadecat" => id is "bone_42" or "bone_43" or "CloudTip",
                     "acorn" => id is "Ear2.L" or "Ear2.R" or "Tail2" or "Tail3",
-                    "shark" or "starbear" => false,
+                    "shark" => id == "CloudFin",
+                    "starbear" => id is "CloudEar0" or "CloudEar1",
                     // 12-12 (QR, review round 9): Preserve the previous selection for other rigs.
                     _ => (id.StartsWith("bone_") && !IsBody(t) && !LeadsToLeg(t)) ||
                          id.StartsWith("Tail") || id.StartsWith("Ear") || id.StartsWith("Cap")
@@ -155,6 +158,8 @@ namespace Lingmu.World
         {
             arena = pet;
             animator = pet.anim;
+            // 12-13 (QX-C, pet motion): Parented battle models bypass Blink's standalone PetLife hook. Bind faces without field AI.
+            if (!pet.boss) life = PetLife.BindFace(gameObject, animator);
             if (!pet.skin) return;
             braces = new Transform[4];
             beforeBrace = new Vector3[braces.Length];
@@ -226,6 +231,12 @@ namespace Lingmu.World
             var p = arena;
             if (p != null)
             {
+                // 12-13 (QX-C, pet motion): A planted wrist must not receive another dash, brake or ground brace over a rim take.
+                if (p.tin != null && life && life.OnRim)
+                {
+                    if (nodes.Count > 0) Integrate();
+                    return;
+                }
                 var axes = p.holder.rotation;
                 var right = axes * Vector3.right;
                 var forward = axes * Vector3.forward;
@@ -312,7 +323,8 @@ namespace Lingmu.World
                     // 12-13 (QW, owner feedback): Limit over-swing per rig and restore the keyed pose on culling or disable.
                     if (Mathf.Abs(ang) > limit) delta = Quaternion.AngleAxis(Mathf.Sign(ang) * limit, ax);
                     // 12-13 (QW, owner feedback): Preserve the keyed ear and bell lead on field pets. The solver only supplies residual inertia. 建议
-                    Turn(b, arena == null && life ? Quaternion.Slerp(Quaternion.identity, delta, .47f) : delta);
+                    // 12-13 (QX-C, pet motion): Keep the authored follow-through visible in battle as well as on the island. 建议
+                    Turn(b, life ? Quaternion.Slerp(Quaternion.identity, delta, .47f) : delta);
                 }
             }
         }

@@ -37,6 +37,8 @@ namespace Lingmu.Rules
         public int? hp;                           // null = full
         public bool job;                          // working at home
         public int? fedDay, pettedDay;
+        // 12-13 (QX-S, save/flow): Record only actual spending. Old saves cannot tell us how many books were replaced.
+        [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)] public int booksUsed, crystalsSpent;
         public BondState bond;
         [JsonExtensionData] public IDictionary<string, JToken> extra;
         public PetInstance Clone() => JsonConvert.DeserializeObject<PetInstance>(JsonConvert.SerializeObject(this));
@@ -52,6 +54,8 @@ namespace Lingmu.Rules
         public string starter, arriveAt;
         public int? trips;
         public int? firstWinDay;   // day of the last first-win-of-the-day exp bonus
+        // 12-13 (QX-S, save/flow): Persist bell use or replacement even if the owner's roster later changes.
+        [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)] public bool bellAccounted;
         [JsonExtensionData] public IDictionary<string, JToken> extra;
     }
 
@@ -81,6 +85,8 @@ namespace Lingmu.Rules
         public int lighthouseStep; public bool lighthouseLit, lighthouseBossDone;
         // Day zero means no photograph. A saved day without pixels resumes the sitting in town after interruption.
         [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)] public int endingPhotoDay, lastBeamNight;
+        // 12-13 (QX-S, save/flow): Keep the ceremony separate from the one-time reward and a still-missing photograph.
+        [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)] public bool endingPlayed;
         [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public byte[] endingPhotoJpeg;
     }
     public class HouseItem
@@ -152,6 +158,13 @@ namespace Lingmu.Rules
         public string ToJson() => JsonConvert.SerializeObject(this, Formatting.None, Json);
         public static GameState FromJson(string json) => JsonConvert.DeserializeObject<GameState>(json);
         public GameState Clone() => FromJson(ToJson());
+        // 12-13 (QX-S, save/flow): Serialization is synchronous. Copy just the top-level timestamp without duplicating the photo.
+        internal GameState ForSave(long stamp)
+        {
+            var copy = (GameState)MemberwiseClone();
+            copy.savedAt = stamp;
+            return copy;
+        }
 
         [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)] public int digSpotsDay;
         public List<int> digTiles;

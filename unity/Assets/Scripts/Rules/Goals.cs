@@ -36,7 +36,9 @@ namespace Lingmu.Rules
         {
             var list = new List<GoalView>();
             var g = Guide.Current(s);
-            if (g != null) list.Add(new GoalView { id = "guide:" + g.id, line = "guide", text = g.text, area = g.area, place = g.place, panel = g.panel });
+            // 12-13 (QX-S, save/flow): The shared reading follows the rule's alternative counters too.
+            if (g != null) list.Add(new GoalView { id = "guide:" + g.id, line = "guide", text = g.text, area = g.area, place = g.place, panel = g.panel,
+                have = g.stat == null ? -1 : Guide.Progress(s, g), need = g.n });
             else
             {
                 var main = Main(s);
@@ -91,6 +93,9 @@ namespace Lingmu.Rules
         // post-guide main progression: town greeting → active/available resident quests → farm expansion → town bridge → exploration & pet growth
         static GoalView Main(GameState s)
         {
+            // 12-13 (QX-S, save/flow): Post-chapter play always has a forward goal, even on an old save with missing early stats.
+            if (s.world?.lighthouseBossDone == true)
+                return new GoalView { id = "main:explore", line = "main", text = "去远征岛遇新伙伴、收集进化石与图鉴", area = "expedition", place = "wild" };
             if (Guide.Stat(s, "talk") < 1)
                 return new GoalView { id = "main:town", line = "main", text = "过吊桥去风铃小镇，和居民打个招呼", area = "town", place = "npc:granny" };
 

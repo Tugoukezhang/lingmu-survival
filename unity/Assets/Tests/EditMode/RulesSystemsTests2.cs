@@ -61,7 +61,12 @@ public class RulesSystemsTests2
             s = SaveCodec.Decode(SaveCodec.Encode(s)).state;
             Assert.IsTrue(Valid(s) && s.world.lighthouseBossDone); Assert.IsFalse(Lighthouse.CanStart(s));
             Assert.IsFalse(Lighthouse.Complete(s, "win", out _)); Assert.AreEqual(clover + 300, s.clover);
-            Assert.AreEqual(full ? 0 : 1, Checks.Count(s.inventory, "item_evo_light"));
+            // 12-13 (QX-S, save/flow): A full bag changes the destination. Exactly one stone survives round-trip and repeat completion.
+            int inBag = Checks.Count(s.inventory, "item_evo_light");
+            int stored = s.storage == null ? 0 : Checks.Count(s.storage, "item_evo_light");
+            Assert.AreEqual(full ? 0 : 1, inBag);
+            Assert.AreEqual(full ? 1 : 0, stored);
+            Assert.AreEqual(1, inBag + stored);
         }
         var old = Checks.AsJson(New()); old["world"] = new JObject { ["bridge"] = true };
         var loaded = SaveCodec.Decode(Checks.Raw(old)).state;
@@ -1232,6 +1237,9 @@ public class RulesSystemsTests2
         t.wishDay = s.day;
         Expect("basket", "果蔬筐今天收" + GameData.Item(Errands.BasketCrop(s)).name);
         t.basketDay = s.day; t.basketSold = Errands.BasketCap;
+        // 12-13 (QX-S, save/flow): Check both fallbacks after local tasks run out. The completed chapter must not restart teaching.
+        Assert.AreEqual("main:explore", Goals.Pick(s, null).id);
+        w.lighthouseBossDone = w.lighthouseLit = w.bridge = false; w.lighthouseStep = 0;
         Assert.AreEqual("guide:depart", Goals.Pick(s, null).id);
     }
 

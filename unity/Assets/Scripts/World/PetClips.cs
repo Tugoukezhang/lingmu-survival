@@ -38,6 +38,10 @@ namespace Lingmu.World
         public static string State(Animator an, string act)
         {
             if (!an || !an.runtimeAnimatorController) return null;
+            // 12-13 (QX-C, pet motion): The new takes use identical names on upright and four-legged rigs.
+            if (act is "tin_lounge" or "tin_tuck" or "tin_pop" or "tin_wobble" or "hit_light" or "hit_heavy" or "startle"
+                or "idle_tense" or "idle_soft" or "idle_happy" or "idle_bold" or "idle_shy" or "dizzy_idle")
+                return an.HasState(0, Animator.StringToHash(act)) ? act : null;
             foreach (var (a, states) in Names)
                 if (a == act) foreach (var s in states) if (an.HasState(0, Animator.StringToHash(s))) return s;
             return null;
@@ -105,6 +109,8 @@ namespace Lingmu.World
             float speed = v <= Stopped ? 0 : v / height;
             float wanted = speed < g.walk ? idle * speed / (idle * speed + g.walk - speed)
                 : speed >= g.run ? 2 : 1 + (speed - g.walk) / (speed - g.walk + run * (g.run - speed));
+            // 12-13 (QX-C, pet motion): The shark's long walk plant skates when a trace of sprint enters. Carry the first 15% with playback rate. 建议
+            if (rig == "shark" && speed >= g.walk && speed <= g.walk * 1.15f) wanted = 1;
             float mix = Mathf.MoveTowards(an.GetFloat(SpeedId), wanted, 12 * Time.deltaTime);
             an.SetFloat(SpeedId, mix);
             float support = mix <= 1 ? mix * g.walk / Mathf.Lerp(idle, 1, mix)
@@ -158,7 +164,9 @@ namespace Lingmu.World
             // 12-12 (QT, precision round): Never thaw a locked pair when a second contact requests a new clip. 建议
             an.speed = held ? 0 : 1;
             // 12-13 (QW, owner feedback): Keep action entry inside the short pose blend even when called by older field gestures. 建议
-            an.CrossFadeInFixedTime(s, Mathf.Clamp(fade, .08f, .15f), 0, 0);
+            // 12-13 (QX-C, pet motion): Get the incoming reaction on screen before the first contact peak. 建议
+            bool snap = act is "hit" or "hit_light" or "hit_heavy" or "startle" or "tin_pop" or "tin_tuck";
+            an.CrossFadeInFixedTime(s, snap ? Mathf.Clamp(fade, 0, .033f) : Mathf.Clamp(fade, .08f, .15f), 0, 0);
             return true;
         }
     }

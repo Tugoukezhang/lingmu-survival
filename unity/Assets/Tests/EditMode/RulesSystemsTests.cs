@@ -145,8 +145,16 @@ public class RulesSystemsTests
         var rmiss = SaveCodec.Decode(Checks.Raw(v0), new Dictionary<int, Func<JObject, JObject>>(), 1);
         c.Ok("缺少迁移函数 → 读取失败而不是读出错数据", !rmiss.ok && rmiss.reason == "migrate");
 
+        // 12-13 (QX-S, save/flow): Quarantine is never permission to delete a future slot. Still test wiping an ordinary pair.
+        var protectedBackup = mem.Get(SaveCodec.KeyBackup);
+        store.Wipe();
+        c.Ok("只读时原主备都保留", mem.Get(SaveCodec.KeyMain) == futureRaw && mem.Get(SaveCodec.KeyBackup) == protectedBackup);
+        mem.Set(SaveCodec.KeyMain, good);
+        store.Load();
+        c.Ok("可写主备在显式清理前都存在", mem.Get(SaveCodec.KeyMain) != null && mem.Get(SaveCodec.KeyBackup) != null);
         store.Wipe();
         c.Ok("重新开始会清掉主存档和备份", mem.Get(SaveCodec.KeyMain) == null && mem.Get(SaveCodec.KeyBackup) == null);
+        c.Ok("清理普通主备后隔离副本仍保留", mem.Get(SaveCodec.KeyFuture) == futureRaw);
         c.Done();
     }
 

@@ -26,6 +26,9 @@ namespace Lingmu.UI
         Vector2Int lastScreen;
         string picked;
         GameState saved;
+        // 12-13 (QX-S, save/flow): Keep the load source and read-only warning through the splash screen.
+        string saveNotice;
+        bool starting;
         static bool splashShown;
 
         void Start()
@@ -35,7 +38,10 @@ namespace Lingmu.UI
             var sc = gameObject.AddComponent<CanvasScaler>(); sc.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
             sc.referenceResolution = new Vector2(1920, 1080); sc.screenMatchMode = CanvasScaler.ScreenMatchMode.Expand;
             gameObject.AddComponent<GraphicRaycaster>(); root = Rect("title", transform).Fill();
+            // 12-13 (QX-S, save/flow): Surface recovery, migration and version problems before the player chooses a slot.
             var st = GameSession.Store.Load(() => null); saved = st.source != "new" ? st.state : null;
+            saveNotice = st.Notice;
+            if (!string.IsNullOrEmpty(st.log)) Debug.Log("[Lingmu] " + st.log);
             // 12-12 (QT, precision round): Warm shared cuts over the advice and title frames before opening a card. 建议
             // 12-13 (QW, owner feedback): 编辑器审计新档时，两种分辨率都从健康提示开始。 建议
             #if UNITY_EDITOR
@@ -139,7 +145,20 @@ namespace Lingmu.UI
             // 12-13 (QW, owner feedback): 字幕避开两端的装饰云。 建议
             sub.Pad(82, 8, 82, 2);
             // 12-13 (QW, owner feedback): 开场、标题与公告使用正文档和共享圆键，主操作居中。 建议
-            var start = saved != null ? Soft("继续游戏", 48 * GridStep, 13 * GridStep, FsHeading, Continue) : Soft("开始游戏", 48 * GridStep, 13 * GridStep, FsHeading, () => Show("choose"));
+            // 12-13 (QX-S, save/flow): Incompatible files can only be previewed, never restarted over. 建议
+            bool locked = GameSession.Store.ReadOnly;
+            var start = saved != null ? Soft(locked ? "只读查看" : "继续游戏", 48 * GridStep, 13 * GridStep, FsHeading, Continue)
+                : Soft(locked ? "存档只读" : "开始游戏", 48 * GridStep, 13 * GridStep, FsHeading, () =>
+                {
+                    if (locked) Note("存档只读", saveNotice); else Show("choose");
+                });
+            if (!string.IsNullOrEmpty(saveNotice))
+            {
+                // 12-13 (QX-S, save/flow): Anchor above the start button rather than over its top edge on short safe areas. 建议
+                var warning = Panel(page, "save notice", Cream, Capsule, false)
+                    .Dock(.5f, 0, .5f, 0, 0, 30 * GridStep, Mathf.Min(page.rect.width - 8 * GridStep, 128 * GridStep), 12 * GridStep);
+                Label(warning, saveNotice, FsSub, WoodDark, true).Pad(4 * GridStep, 0, 4 * GridStep, 0);
+            }
             // 12-13 (QW, owner feedback): The one main call to action uses the heading face one step larger, so it reads above the subtitle. 建议
             var cta = start.GetComponentInChildren<TextMeshProUGUI>();
             cta.font = Bold; cta.fontSize = cta.fontSizeMin = FsTitle; cta.fontSizeMax = FsTitle * TextScale;
@@ -177,7 +196,8 @@ namespace Lingmu.UI
             // 12-13 (QW, owner feedback): 适龄徽章的大块浅底乘奶纸色，保留原轮廓和深字。 建议
             var age = Button(page, "12+", Milk, WoodDark, FsBody, ShowAge, Kit5("badge_12plus_frame") ?? SubCardSprite); age.LowL(6 * GridStep, 8 * GridStep, Target, Target);
             var al = Label(page, "适龄提示", FsMin, Milk, true); al.LowL(44, 30, 138, 40); FineEdge(al);
-            if (saved != null) Soft("新的开始", 208, 100, FsMin, () => Show("confirm"), "secondary").TopR(46, 32, 208, Target);
+            // 12-13 (QX-S, save/flow): Keep restart out of a read-only session.
+            if (saved != null && !locked) Soft("新的开始", 208, 100, FsMin, () => Show("confirm"), "secondary").TopR(46, 32, 208, Target);
         }
         void ShowNotice() => Note("公告", "暖云 · 测试版\n\n· 小屋里的家具都换上了新模样，地板也暖起来了\n· 小路铺上了踏脚石，小镇的店铺挂上了招牌\n· 夜里的水晶会发光，雾灵走近挥三下就能赶走它\n\n欢迎来岛上玩，祝你在云朵上住得开心！");
         void ShowAge() => Note("适龄提示", "本游戏适合 12 岁及以上的玩家。\n\n游戏里有轻松的卡通冒险和宠物对战，画风温和，没有血腥画面。记得合理安排时间、适度游玩防沉迷，玩累了就歇一歇。");
@@ -330,12 +350,25 @@ namespace Lingmu.UI
         }
         void StartNew()
         {
-            GameSession.Store.Wipe();
+            // 12-13 (QX-S, save/flow): Publish and travel only after the chosen starter has a verified main save.
+            if (starting) return;
             var s = SaveRules.NewGameState(starter: picked);
-            GameSession.UseState(s); GameSession.Store.Save(s); SceneManager.LoadScene(GameSession.Scenes["home"]);
+            if (!GameSession.Store.StartNew(s))
+            {
+                // 12-13 (QX-S, save/flow): After a failed readback, load the committed slot again instead of offering a stale title snapshot.
+                var recovered = GameSession.Store.Load(() => null);
+                saved = recovered.state; saveNotice = recovered.Notice;
+                Show("title");
+                Note("未能开始", GameSession.Store.ReadOnly ? "存档只读，请检查存档版本或读取权限。" : "新档保存失败。请检查可用空间后重试。");
+                return;
+            }
+            starting = true;
+            GameSession.UseState(s); SceneManager.LoadScene(GameSession.Scenes["home"]);
         }
         void Continue()
         {
+            // 12-13 (QX-S, save/flow): Repeat the warning in the session when the title supplies the state directly.
+            if (!string.IsNullOrEmpty(saveNotice)) GameSession.PendingToast = saveNotice;
             GameSession.UseState(saved);
             SceneManager.LoadScene(GameSession.Scenes.TryGetValue(saved.player.area, out var scene) ? scene : GameSession.Scenes["home"]);
         }

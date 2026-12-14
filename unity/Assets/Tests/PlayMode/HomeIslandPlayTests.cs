@@ -518,8 +518,10 @@ public class HomeIslandPlayTests
         foreach (var id in GameData.Items.Keys.Where(id => id != Lighthouse.RewardItem && id != "item_bigbag").Take(Crafting.BagSlots(s)))
             s.inventory.Add(new ItemStack(id, 1));
         yield return Load("Town"); yield return WinLighthouse();
+        // 12-13 (Claude, batch 10 merge): QX-S S07 - a full bag no longer loses the light stone; it goes to the home storage.
         Assert.AreEqual(1, Object.FindObjectsByType<TMPro.TMP_Text>(FindObjectsSortMode.None)
-            .Count(t => t.text == $"背包已满，只领到四叶草 ×{Lighthouse.RewardClover}"));
+            .Count(t => t.text == $"{GameData.Item(Lighthouse.RewardItem).name} ×1（背包满，已送至家园仓库）"));
+        Assert.AreEqual(1, Inventory.CountOf(GameSession.I.S.storage, Lighthouse.RewardItem));
         Click("继续"); yield return UntilP12(() => GameObject.Find("ending captions"), 3);
         Click("跳过"); yield return UntilP12(() => GameObject.Find("ending chapter"), 2);
         var w = GameSession.Store.Load().state.world;
@@ -2263,6 +2265,14 @@ public class HomeIslandPlayTests
             gale.Fire(dir, pull); turns++;
             deadline = Time.time + 12;
             while (Time.time < deadline && dazed == null && gale.Phase != "aim")
+            {
+                yield return null;
+                dazed = arena.GetComponentsInChildren<Animator>().FirstOrDefault(an => an.isActiveAndEnabled &&
+                    Wobbling(an) && an.GetCurrentAnimatorStateInfo(0).normalizedTime > .12f);
+            }
+            // 12-13 (Claude, batch 10 merge): QX-C's tin_wobble starts after the recoil and runs longer than the old dizzy take, so it can
+            // still be playing when the next aim phase opens. Keep watching briefly; the aim phase waits for input.
+            for (float tail = Time.time + 1.4f; dazed == null && Time.time < tail; )
             {
                 yield return null;
                 dazed = arena.GetComponentsInChildren<Animator>().FirstOrDefault(an => an.isActiveAndEnabled &&

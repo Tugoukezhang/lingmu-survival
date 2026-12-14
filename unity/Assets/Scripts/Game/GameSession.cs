@@ -11,16 +11,73 @@ namespace Lingmu.Game
 {
     public class FileSaveStorage : ISaveStorage
     {
+        // 12-13 (QX-S, save/flow): Keep file operations injectable. Missing files are different from an unreadable slot.
         readonly string dir;
-        public FileSaveStorage(string dir) { this.dir = dir; Directory.CreateDirectory(dir); }
+        public FileSaveStorage(string dir) { this.dir = dir; }
         string PathOf(string key) => Path.Combine(dir, key + ".txt");
-        public string Get(string key) => File.Exists(PathOf(key)) ? File.ReadAllText(PathOf(key)) : null;
+        internal virtual string ReadFile(string path)
+        {
+            try { return File.ReadAllText(path); }
+            catch (FileNotFoundException) { return null; }
+            catch (DirectoryNotFoundException) { return null; }
+        }
+        internal virtual void WriteFile(string path, string value)
+        {
+            Directory.CreateDirectory(dir);
+            using var stream = new FileStream(path, FileMode.Create, FileAccess.Write, FileShare.None);
+            var bytes = System.Text.Encoding.UTF8.GetBytes(value);
+            stream.Write(bytes, 0, bytes.Length);
+            stream.Flush(true);
+        }
+        internal virtual void MoveFile(string from, string to) => File.Move(from, to);
+        internal virtual void ReplaceFile(string from, string to) => File.Replace(from, to, null);
+        internal virtual void DeleteFile(string path) => File.Delete(path);
+
+        // 12-13 (QX-S, save/flow): The marker commits only a verified alternate slot. A torn marker leaves the original readable.
+        string Active(string path)
+        {
+            var marker = ReadFile(path + ".ok");
+            if (marker != null && ReadFile(path + ".alt") is string other && marker == SaveCodec.Checksum(other))
+                return path + ".alt";
+            return path;
+        }
+        public string Get(string key) => ReadFile(Active(PathOf(key)));
+        void Verified(string path, string value)
+        {
+            WriteFile(path, value);
+            if (ReadFile(path) != value) throw new IOException("save verification failed");
+        }
+
+        // 12-13 (QX-S, save/flow): Never delete the active file to make room. Unsupported replace alternates slots at commit.
         public void Set(string key, string value)
         {
-            var path = PathOf(key); var tmp = path + ".tmp";
-            File.WriteAllText(tmp, value); if (File.Exists(path)) File.Delete(path); File.Move(tmp, path);
+            var path = PathOf(key);
+            if (Active(path) != path)
+            {
+                Verified(path, value);
+                DeleteFile(path + ".ok");
+                return;
+            }
+            var tmp = path + ".tmp";
+            Verified(tmp, value);
+            if (ReadFile(path) == null) { MoveFile(tmp, path); return; }
+            try { ReplaceFile(tmp, path); }
+            // 12-13 (QX-S, save/flow): Reuse the verified temp on platforms without replacement. Only the inactive slot is disposable.
+            catch (Exception e) when (e is NotSupportedException or NotImplementedException)
+            {
+                DeleteFile(path + ".ok");
+                DeleteFile(path + ".alt");
+                MoveFile(tmp, path + ".alt");
+                Verified(path + ".ok.tmp", SaveCodec.Checksum(value));
+                MoveFile(path + ".ok.tmp", path + ".ok");
+            }
         }
-        public void Remove(string key) { if (File.Exists(PathOf(key))) File.Delete(PathOf(key)); }
+        // 12-13 (QX-S, save/flow): Removing a staging key must remove both representations of it.
+        public void Remove(string key)
+        {
+            var path = PathOf(key);
+            DeleteFile(path + ".ok"); DeleteFile(path + ".alt"); DeleteFile(path);
+        }
     }
     public class Spot { public string kind, verb, label, key; public Vector3 pos; public object data; }
 
@@ -242,7 +299,10 @@ namespace Lingmu.Game
             I = this; Area = FindAnyObjectByType<Area>(); var st = Store;
             if (shared == null)
             {
+                // 12-13 (QX-S, save/flow): Direct scene entry needs the same source and migration notice as the title.
                 var loaded = st.Load(() => SaveRules.NewGameState(starter: "fox")); shared = loaded.state; LoadProblem = loaded.problem;
+                if (!string.IsNullOrEmpty(loaded.Notice)) PendingToast = loaded.Notice;
+                if (!string.IsNullOrEmpty(loaded.log)) Debug.Log("[Lingmu] " + loaded.log);
             }
             S = shared;
             if (Area != null && S.player.area != Area.Id)
@@ -310,14 +370,16 @@ namespace Lingmu.Game
                 (GetComponent<LeadPetFollower>() ?? gameObject.AddComponent<LeadPetFollower>()).Init(this);
                 if (Area.Id is "home" or "town" or "house") StartCoroutine(InstallDoors());
             }
-            if (LoadProblem != null) Say("存档出了点小问题，已用备份或新存档继续");
-            if (PendingToast != null) { Say(PendingToast); PendingToast = null; }
+            // 12-13 (QX-S, save/flow): Show the actual recovery source instead of a generic success message.
+            // 12-13 (QX-S, save/flow): Keep recovery information together with any goal completion on the first frame.
+            string arrival = PendingToast; PendingToast = null;
             ApplyLight(); World.Foliage.ApplyScene();
             if (player && !indoor)
             {
                 var fx = new GameObject("motes").AddComponent<World.FxEmitter>(); fx.kind = "motes"; fx.transform.SetParent(player, false);
             }
-            AfterAction();
+            // 12-13 (QX-S, save/flow): A second toast would otherwise immediately replace the recovery notice.
+            AfterAction(arrival);
         }
 
         bool IsDoor(Spot s)
@@ -528,21 +590,42 @@ namespace Lingmu.Game
             if (outdoor) outdoor.SetLight(wetness, lamps);
         }
 
-        public void AfterAction()
+        // 12-13 (QX-S, save/flow): Build one action receipt, so later task rewards cannot replace the gift or friendship delta.
+        internal static string Receipt(GameState s, string action, out bool celebrate)
         {
-            var goal = Guide.Check(S); if (goal != null) Say("完成目标：" + goal.text.Split('，', '：')[0]);
-            var tip = Guide.NextTip(S); if (tip != null && tip != Guide.FogTip) Say(tip);
-            var d = Daily.Check(S); foreach (var t in d.done) Say($"每日任务完成：{t.text}（四叶草 +{Daily.TaskReward}）");
-            // 12-12 (QT, F5 wiring): one small celebration at the hero when a goal or daily task completes (once per action)
-            if (player && (goal != null || d.done.Count > 0)) World.GameplayFx.Celebrate(player.position);
-            if (d.bonus) Say($"今天的任务全部完成！四叶草 +{d.bonusClover}，还有一包{GameData.Item(d.bonusSeed).name}" + (d.seedStored ? "（背包已满，已送到家园仓库）" : ""));
+            var goal = Guide.Check(s);
+            var tip = Guide.NextTip(s);
+            var daily = Daily.Check(s);
+            celebrate = goal != null || daily.done.Count > 0;
+            if (!celebrate && !daily.bonus && (tip == null || tip == Guide.FogTip)) return action;
+            var parts = new List<string>();
+            if (!string.IsNullOrEmpty(action)) parts.Add(action);
+            if (goal != null)
+            {
+                parts.Add("完成目标 " + goal.text.Split('，', '：')[0]);
+                if (Guide.Current(s) is Guide.Goal next) parts.Add("接下来 " + next.text.Split('，', '：')[0]);
+            }
+            parts.AddRange(Daily.Receipt(daily));
+            if (tip != null && tip != Guide.FogTip) parts.Add(tip);
+            return string.Join("　·　", parts);
+        }
+
+        // 12-13 (QX-S, save/flow): Publish the combined receipt after the HUD refresh has finished rebuilding the panel.
+        public void AfterAction() => AfterAction(null);
+        public void AfterAction(string action)
+        {
+            string receipt = Receipt(S, action, out bool celebrate);
+            if (player && celebrate) World.GameplayFx.Celebrate(player.position);
             Changed?.Invoke();
+            Say(receipt);
         }
         static void Sfx(string name) => Lingmu.UI.GameAudio.Play(name);
         public void Say(string text) { if (!string.IsNullOrEmpty(text)) Toast?.Invoke(text); }
         public void Save() => TrySave();
         internal bool TrySave()
         {
+            // 12-13 (QX-S, save/flow): A preview cannot write back, including on pause, quit or an automatic tick.
+            if (Store.ReadOnly) return false;
             ticksSinceSave = 0;
             if (player && !leaving) { S.player.x = Math.Round(player.position.x * PxPerMeter); S.player.y = Math.Round(-player.position.z * PxPerMeter); }
             if (Store.Save(S)) return true;
@@ -553,6 +636,20 @@ namespace Lingmu.Game
         void OnApplicationQuit() { if (Battle == null && !leaving) Save(); }
         public void PauseFor(string reason) => Clock.Pause(reason);
         public void ResumeFor(string reason) => Clock.Resume(reason);
+
+        // 12-13 (QX-S, save/flow): A setup failure may precede opening the menu or enabling the mover.
+        internal void ResumeEnding()
+        {
+            ReleaseEndingPauses(Clock);
+            if (!Clock.Paused) PlayerMoverEnabled(true);
+        }
+
+        // 12-13 (QX-S, save/flow): The setup and menu locks belong to the ceremony. Other pause owners keep their locks.
+        internal static void ReleaseEndingPauses(GameClock clock)
+        {
+            clock.Resume("ending setup");
+            clock.Resume("menu");
+        }
         FishingLine fishing;
         public Spot CurrentSpot() => player && Area != null && Battle == null ? fishing?.Prompt ?? Area.CurrentSpot(player.position) : null;
 
@@ -642,7 +739,8 @@ namespace Lingmu.Game
             }
             if (acted && impact > 0 && (verbSound || kind != null)) StartCoroutine(After(impact, Land));
             else Land();
-            if (s.kind != "companion") AfterAction();
+            // 12-13 (QX-S, save/flow): Town.Talk runs when the NPC opens. Include that result in the same daily check.
+            if (s.kind != "companion" && panel?.StartsWith("talk:") != true) AfterAction();
             return panel;
         }
 
@@ -662,7 +760,8 @@ namespace Lingmu.Game
             if (Area is HouseArea room) room.RefreshGift();
             // Audit #09: place the hero before saving so background saves and dismissing the diary agree.
             if (player && Area != null) { var at = Standable(Area.ArrivePoint(S)); player.position = new Vector3(at.x, player.position.y, at.z); }
-            Save(); AfterAction(); DayEnded?.Invoke(report);
+            // 12-13 (QX-S, save/flow): Save the new daily baseline and the post-settlement guide with the overnight result.
+            AfterAction(); Save(); DayEnded?.Invoke(report);
         }
         public void StartNewDay()
         {
@@ -680,7 +779,9 @@ namespace Lingmu.Game
         public void ReturnToTitle()
         {
             if (leaving) return;
-            Save(); // audit #06: record the current position before marking this session as leaving.
+            // 12-13 (QX-S, save/flow): Never throw away an in-memory ending after a failed write. A preview exits freely.
+            if (!Store.ReadOnly && !TrySave()) { Say("保存失败，已保留本局。请腾出空间后重试。"); return; }
+            ForgetState();
             LeaveScene("Title");
         }
         public void LoadArea(string area) => LeaveScene(Scenes[area]);
@@ -707,7 +808,8 @@ namespace Lingmu.Game
                 next.expedition.chartedTrip = next.flags.trips;
                 next.expedition.chartedCells = null; // the arrival scene knows the grid size, including on a return visit
             }
-            if (!Store.Save(next)) { Say("存档失败，仍在原地"); return; }
+            // 12-13 (QX-S, save/flow): Explain a protected slot instead of suggesting that retrying travel will overwrite it.
+            if (!Store.Save(next)) { Say(Store.ReadOnly ? "只读查看中，无法保存或切换地点" : "存档失败，仍在原地"); return; }
             S = shared = next;
             PendingReport = report;
             bool door = origin == "house" || where == "house";
@@ -732,7 +834,8 @@ namespace Lingmu.Game
             var party = S.party.Select(S.Pet).Where(p => p != null).ToList();
             if (!Rules.Battle.CanStart(party)) { Say("伙伴们累了，回家休息吧"); return false; }
             // Audit #07: a suspended battle must reload the exploration progress immediately before the encounter.
-            if (!TrySave()) { Say("存档失败，暂时无法开始对战"); return false; }
+            // 12-13 (QX-S, save/flow): A preview cannot create the pre-battle checkpoint.
+            if (!TrySave()) { Say(Store.ReadOnly ? "只读查看中，无法开始对战" : "存档失败，暂时无法开始对战"); return false; }
             foreach (var e in enemies) Growth.DexSee(S, e.species);
             Battle = Rules.Battle.Create(party, enemies, S.inventory, null, ambush); battleWild = wildId;
             battleStore = Store; battleStore.Block(BattleSaveLock);
@@ -764,11 +867,13 @@ namespace Lingmu.Game
             if (boss && Lighthouse.Complete(S, summary.result, out bool stone))
             {
                 summary.clover += Lighthouse.RewardClover;
-                S.world.endingPhotoDay = S.day;
-                EndingReward = stone ? $"{GameData.Item(Lighthouse.RewardItem).name} ×1" : $"背包已满，只领到四叶草 ×{Lighthouse.RewardClover}";
+                // 12-13 (QX-S, save/flow): Report the actual destination beside the boss reward.
+                EndingReward = $"{GameData.Item(Lighthouse.RewardItem).name} ×1" + (stone ? "" : "（背包满，已送至家园仓库）");
             }
+            // 12-13 (QX-S, save/flow): The retry must persist the very same post-reward guide and daily state.
+            AfterAction();
             bool saved = TrySave();
-            AfterAction(); BattleFinished?.Invoke(summary);
+            BattleFinished?.Invoke(summary);
             if (EndingReward != null && Area is TownArea town) town.ShowEnding(saved);
             return summary;
         }
@@ -851,9 +956,12 @@ namespace Lingmu.Game
         public void DepositAll()
         {
             int n = Explore.DepositAll(S, id => (GameData.Item(id)?.tool ?? false) || GameData.Item(id)?.food != null);
+            // 12-13 (QX-S, save/flow): Remember a successful deposit even after an immediate withdrawal.
+            if (n > 0) Guide.Bump(S, "deposit");
             Say(n > 0 ? $"存进仓库 {n} 格（工具和食物留在身上）" : "没有要存的东西"); AfterAction();
         }
-        public void Deposit(string itemId) { var r = Explore.Deposit(S, itemId); if (r.ok) Sfx("pick"); AfterAction(); }
+        // 12-13 (QX-S, save/flow): Count the individual deposit action as well.
+        public void Deposit(string itemId) { var r = Explore.Deposit(S, itemId); if (r.ok) { Guide.Bump(S, "deposit"); Sfx("pick"); } AfterAction(); }
         public void Withdraw(string itemId)
         {
             var r = Explore.Withdraw(S, itemId, Crafting.BagSlots(S)); if (r.ok) Sfx("pick"); else if (r.reason == "full") Say("背包满了");

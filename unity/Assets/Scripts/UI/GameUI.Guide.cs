@@ -87,7 +87,8 @@ namespace Lingmu.UI
             {
                 "guide:depart" => spot?.kind == "dock" ? "登艇去远征岛" : "前往飞艇码头",
                 "guide:catch" => spot?.kind == "throw" ? "向野生伙伴扔网" : "从背后靠近野生伙伴",
-                "guide:gather" => $"在岛上采集（{Mathf.Clamp(Guide.Stat(s, "gather"), 0, 3)}/3）",
+                // 12-13 (QX-S, save/flow): Read the same capped counter that actually advances the guide.
+                "guide:gather" => $"在岛上采集（{goal.have}/{goal.need}）",
                 "guide:axe" => "打开制作，做一把石斧", "guide:care_pet" => "打开伙伴页，照顾一位伙伴",
                 "guide:return" => "坐飞艇回家，或在营火边过夜", "guide:sleep" => "回帐篷睡觉",
                 "guide:till" => "在农田开垦一块地", "guide:plant" => "在耕地上播种",

@@ -17,6 +17,8 @@ namespace Lingmu.Rules
         public double? netMult;
         public int? food, heal;
         public bool tool;
+        // 12-13 (QX-S, save/flow): Read the optional item flag, including future chapter rewards.
+        public bool unique;
         [JsonExtensionData] public IDictionary<string, JToken> extra;
     }
 
@@ -130,6 +132,8 @@ namespace Lingmu.Rules
             loaded = true;
             items = Read("items")["ITEMS"].ToObject<Dictionary<string, ItemDef>>();
             foreach (var kv in items) kv.Value.id = kv.Key;
+            // 12-13 (QX-S, save/flow): The original data predates the unique flag. Treat the one-off wish reward as bound.
+            items["item_fox_bell"].unique = true;
             var p = Read("pets");
             pets = p["PETS"].ToObject<List<PetDef>>();
             petById = pets.ToDictionary(x => x.id);

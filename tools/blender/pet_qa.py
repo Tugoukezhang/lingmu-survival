@@ -117,7 +117,9 @@ if feet:
 front_src = 'guessed'
 try:
     eyes_cfg = json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'eyes', 'eyes.json'), encoding='utf-8'))
-    side = eyes_cfg.get(os.path.splitext(os.path.basename(SRC))[0], {}).get('side')
+    # // 12-13 (QX-C, pet motion): Evolved coats keep the same forward axis. Their crests can otherwise reverse the guessed gait sign.
+    key = os.path.splitext(os.path.basename(SRC))[0]
+    side = eyes_cfg.get(key, eyes_cfg.get(key.removesuffix('_evo'), {})).get('side')
     if side in ('pos', 'neg'): ax, sign, front_src = 1, (1.0 if side == 'pos' else -1.0), 'eyes.json'
 except (OSError, ValueError): pass
 fwd = rest[:, ax] * sign

@@ -33,7 +33,8 @@ namespace Lingmu.Rules
                 bool placed = false;
                 foreach (var (x, y) in spots)
                 {
-                    var result = House.Place(s, id, x, y, rot);
+                    // 12-13 (QX-S, save/flow): The automatic welcome layout cannot complete the player's decorating goal.
+                    var result = House.Place(s, id, x, y, rot, welcome: true);
                     if (!result.ok) continue;
                     // 12-05 (P11): Granny's spare table, stool and shelf dress the room but add no comfort, so the
                     // welcome set stays at 温馨 (9) and a pet bed lifts it to 舒适 (13) as before.

@@ -90,7 +90,8 @@ namespace Lingmu.Rules
         public static int? PriceOf(string id) => GameData.Price(id);
         // 11-29 review (G-04): nets, torches, campfires, evolution stones and seeds have a price (the bag shows it) but the
         // shipping box must not take them: a new player sold the nets and seeds they need for the next trip
-        public static bool Shippable(string id) => PriceOf(id) != null && !(id.StartsWith("item_net_") || id == "item_torch"
+        // 12-13 (QX-S, save/flow): A price alone does not make a bound item eligible for shipping.
+        public static bool Shippable(string id) => GameData.Item(id)?.unique != true && PriceOf(id) != null && !(id.StartsWith("item_net_") || id == "item_torch"
             || id == "item_campfire" || id.StartsWith("item_evo_") || id.StartsWith("item_seed_"));
 
         public static Res Ship(GameState s, string id, int n = 1)
@@ -98,7 +99,8 @@ namespace Lingmu.Rules
             if (!Shippable(id)) return Res.No("no-price");
             if (!Inventory.RemoveItem(s.inventory, id, n)) return Res.No("none");
             Inventory.AddItem(Of(s).shipping, id, n, int.MaxValue);
-            Guide.Bump(s, "shipped", (PriceOf(id) ?? 0) * n);
+            // 12-13 (QX-S, save/flow): This records a tutorial action only. Revocable consignments are not sales.
+            Guide.Bump(s, "consigned");
             return Res.Ok();
         }
 
@@ -111,16 +113,24 @@ namespace Lingmu.Rules
             return Res.Ok();
         }
 
-        public static int ShippingValue(GameState s) => Of(s).shipping.Sum(st => (PriceOf(st.id) ?? 0) * st.count);
+        // 12-13 (QX-S, save/flow): Ignore protected items in legacy consignments.
+        public static int ShippingValue(GameState s) => Of(s).shipping.Where(st => GameData.Item(st.id)?.unique != true).Sum(st => (PriceOf(st.id) ?? 0) * st.count);
 
         // ---------- daily settlement steps ----------
         public static List<string> SettleShipping(GameState s)
         {
+            // 12-13 (QX-S, save/flow): Return retroactively protected stacks to storage before clearing the box.
+            var box = Of(s).shipping;
+            foreach (var st in box.Where(it => GameData.Item(it.id)?.unique == true))
+                Inventory.AddItem(s.storage ??= new List<ItemStack>(), st.id, st.count, int.MaxValue);
+            box.RemoveAll(it => GameData.Item(it.id)?.unique == true);
             int value = ShippingValue(s);
             if (value == 0) return new List<string>();
             int n = Of(s).shipping.Sum(st => st.count);
             s.clover += value;
             Of(s).shipping = new List<ItemStack>();
+            // 12-13 (QX-S, save/flow): Only the stacks actually paid for become shipped value.
+            Guide.Bump(s, "shipped", value);
             Guide.Bump(s, "shippedValue", value);
             return new List<string> { $"出货 {n} 件：四叶草 +{value}" };
         }
@@ -295,12 +305,59 @@ namespace Lingmu.Rules
         public static int CrystalsOf(GameState s, string sp) => s.crystals != null && s.crystals.TryGetValue(sp, out var n) ? n : 0;
         public static int StarCost(int stars) => stars * 2;   // n★ → n+1★ costs 2n crystals (1→5 total 20)
 
-        // a duplicate becomes crystals (= its stars); only when you already have one of that species
-        public static CheckResult ConvertToCrystal(GameState s, string uid)
+        // 12-13 (QX-S, save/flow): The title assigns a fixed uid only to the selected starter. Species alone is ambiguous.
+        static bool Starter(GameState s, PetInstance pet) => s.flags.starter == pet.species && pet.uid == "pet-" + pet.species;
+        // 12-13 (QX-S, save/flow): Protect recorded costs even after the skill or star display changes.
+        static bool Protected(GameState s, PetInstance pet) => Starter(s, pet) || pet.shiny || pet.evolved || pet.booksUsed > 0 || pet.crystalsSpent > 0 ||
+            pet.exp > 0 || pet.level > 1 || pet.affection > 0 || pet.fedDay != null || pet.pettedDay != null ||
+            pet.skills.Any(skill => !GameData.Species(pet.species).skills.Contains(skill));
+
+        // 12-13 (QX-S, save/flow): Bind both decisions to the same live individual. Cancelled and already-used reviews cannot commit.
+        internal sealed class ReleaseReview
+        {
+            readonly PetInstance pet;
+            readonly string uid;
+            bool reviewed, closed;
+            public readonly string Summary;
+
+            public ReleaseReview(GameState s, string uid)
+            {
+                this.uid = uid; pet = s.Pet(uid);
+                Summary = Describe(s, pet);
+            }
+            static string Describe(GameState s, PetInstance p)
+            {
+                string tags = (Starter(s, p) ? "初始伙伴 · " : "") + (p.shiny ? "闪光 · " : "") + (p.evolved ? "已进化 · " : "");
+                string skills = string.Join("、", PetMath.BattleSkills(p).Select(id => GameData.Skill(id).name));
+                // 12-13 (QX-S, save/flow): Show verifiable costs only. A caught high-star pet may have cost no crystals.
+                var costs = new List<string>();
+                if (p.evolved) costs.Add(GameData.Item(GameData.Species(p.species).evolution.stone).name);
+                if (p.booksUsed > 0) costs.Add($"技能书 ×{p.booksUsed}");
+                if (p.crystalsSpent > 0) costs.Add($"结晶 ×{p.crystalsSpent}");
+                string spent = costs.Count == 0 ? "" : "\n已投入　" + string.Join("、", costs);
+                return $"{tags}{PetMath.DisplayName(p)}（{p.uid}）\n{p.level} 级 · {p.stars} 星 · 经验 {p.exp} · 好感 {p.affection}\n技能　{skills}{spent}\n只返还 {p.stars} 颗结晶，伙伴和养成投入无法找回。";
+            }
+            public void Review() { if (!closed) reviewed = true; }
+            public void Cancel() => closed = true;
+            public CheckResult Confirm(GameState s)
+            {
+                if (closed || !reviewed || s.Pet(uid) != pet || Summary != Describe(s, pet))
+                    return new CheckResult { reason = "confirm" };
+                closed = true;
+                return Convert(s, uid, true);
+            }
+        }
+
+        // 12-13 (QX-S, save/flow): Direct calls cannot bypass protection. A fox with a bound bell is never salvageable.
+        public static CheckResult ConvertToCrystal(GameState s, string uid) => Convert(s, uid, false);
+        static CheckResult Convert(GameState s, string uid, bool reviewed)
         {
             var pet = s.Pet(uid);
             if (pet == null) return new CheckResult { reason = "unknown" };
             if (!s.pets.Any(p => p.species == pet.species && p.uid != uid)) return new CheckResult { reason = "only-one" };
+            // 12-13 (QX-S, save/flow): Reject a bound partner before any party or overflow mutation.
+            if (pet.canTransform || pet.form == "human") return new CheckResult { reason = "bound" };
+            if (!reviewed && Protected(s, pet)) return new CheckResult { reason = "confirm" };
             // Audit #04: losing a party pet can strand the player in water or shrink the bag.
             if (Party.InParty(s, uid))
             {
@@ -321,7 +378,9 @@ namespace Lingmu.Rules
             int need = StarCost(pet.stars);
             if (CrystalsOf(s, pet.species) < need) return new CheckResult { reason = "crystals", need = need, have = CrystalsOf(s, pet.species) };
             s.crystals[pet.species] -= need;
-            pet.stars += 1;
+            // 12-13 (QX-S, save/flow): Mark the individual that consumed crystals.
+            // 12-13 (QX-S, save/flow): The confirmation names the crystals actually used by this partner.
+            pet.stars += 1; pet.crystalsSpent += need;
             Guide.Bump(s, "starUp");
             return new CheckResult { ok = true, stars = pet.stars };
         }
@@ -355,6 +414,9 @@ namespace Lingmu.Rules
             var pet = s.Pet(uid);
             Inventory.RemoveItem(s.inventory, bookId, 1);
             if (slot < pet.skills.Count) pet.skills[slot] = BookSkill(bookId); else pet.skills.Add(BookSkill(bookId));
+            // 12-13 (QX-S, save/flow): Remember book use even when the learned skill is also native.
+            // 12-13 (QX-S, save/flow): An overwritten skill still consumed a book.
+            pet.booksUsed++;
             Guide.Bump(s, "learn");
             return new CheckResult { ok = true };
         }
@@ -377,6 +439,8 @@ namespace Lingmu.Rules
             var chk = FormCheck(s, uid);
             if (!chk.ok || chk.unlocked) return chk;
             Inventory.RemoveItem(s.inventory, "item_fox_bell", 1);
+            // 12-13 (QX-S, save/flow): Consuming the unique bell is permanent and must not trigger a migration refund.
+            s.flags.bellAccounted = true;
             s.Pet(uid).canTransform = true;
             return new CheckResult { ok = true };
         }

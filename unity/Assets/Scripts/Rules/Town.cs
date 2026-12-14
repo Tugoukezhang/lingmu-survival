@@ -68,14 +68,15 @@ namespace Lingmu.Rules
 
         public class GiftResult : Res { public string taste; public int gain; }
 
-        // once per day and twice per week per resident; tools can't be given
+        // 12-13 (QX-S, save/flow): The gift grid and the transaction must both reject unique rewards.
+        public static bool Giftable(string id) => GameData.Item(id) is { tool: false, unique: false };
         public static GiftResult Gift(GameState s, string npc, string itemId)
         {
             var t = Of(s);
             if (t.giftDay.TryGetValue(npc, out var gd) && gd == s.day) return new GiftResult { reason = "gifted" };
             if (GiftsLeft(s, npc) <= 0) return new GiftResult { reason = "week" };
-            var def = GameData.Item(itemId);
-            if (def == null || def.tool) return new GiftResult { reason = "not-giftable" };
+            // 12-13 (QX-S, save/flow): Reject a stale selection before it consumes an item or a gift allowance.
+            if (!Giftable(itemId)) return new GiftResult { reason = "not-giftable" };
             if (!Inventory.RemoveItem(s.inventory, itemId, 1)) return new GiftResult { reason = "none" };
             t.giftDay[npc] = s.day;
             int wk = WeekOf(s.day);
@@ -120,7 +121,8 @@ namespace Lingmu.Rules
                     if (!s.party.Any(u => s.Pet(u)?.species == sp)) output.Add(new MissingNeed { party = sp });
                     continue;
                 }
-                int n = (int)kv.Value, have = Inventory.CountOf(s.inventory, kv.Key);
+                // 12-13 (QX-S, save/flow): Never count a bound item as an available hand-in.
+                int n = (int)kv.Value, have = GameData.Item(kv.Key)?.unique == true ? 0 : Inventory.CountOf(s.inventory, kv.Key);
                 if (have < n) output.Add(new MissingNeed { id = kv.Key, need = n, have = have });
             }
             return output;
@@ -168,6 +170,8 @@ namespace Lingmu.Rules
             if (s.clover < cost) return new Farm.BuyResult { reason = "clover" };
             if (!Inventory.AddItem(s.inventory, itemId, n, Crafting.BagSlots(s))) return new Farm.BuyResult { reason = "full" };
             s.clover -= cost;
+            // 12-13 (QX-S, save/flow): Preserve an early purchase even if the book is used before the tutorial asks.
+            if (GameData.Item(itemId)?.book != null) Guide.Bump(s, "buyBook");
             return new Farm.BuyResult { ok = true, cost = cost };
         }
     }
@@ -210,7 +214,8 @@ namespace Lingmu.Rules
             var e = Today(s, npc);
             if (e == null) return new FulfilResult { reason = "none" };
             if (e.done) return new FulfilResult { reason = "done", errand = e };
-            if (Inventory.CountOf(s.inventory, e.item) < e.n) return new FulfilResult { reason = "missing", errand = e };
+            // 12-13 (QX-S, save/flow): The daily request must respect the same hand-in protection.
+            if (GameData.Item(e.item)?.unique == true || Inventory.CountOf(s.inventory, e.item) < e.n) return new FulfilResult { reason = "missing", errand = e };
             Inventory.RemoveItem(s.inventory, e.item, e.n);
             s.clover += e.clover;
             Town.AddFriend(s, npc, e.friend);
@@ -243,7 +248,8 @@ namespace Lingmu.Rules
         public static SellResult SellToBasket(GameState s)
         {
             string crop = BasketCrop(s);
-            if (crop == null) return new SellResult { reason = "none" };
+            // 12-13 (QX-S, save/flow): A priced unique item is still not for sale.
+            if (crop == null || GameData.Item(crop)?.unique == true) return new SellResult { reason = "none" };
             int left = BasketLeft(s);
             if (left <= 0) return new SellResult { reason = "full", crop = crop };
             int n = Math.Min(left, Inventory.CountOf(s.inventory, crop));
@@ -305,7 +311,8 @@ namespace Lingmu.Rules
 
         // 11-29 review (T-01): crossing the repaired north bridge only said "come back later" after 200 clovers and 85
         // materials; until the island beyond is built, the bridgehead gives a small wish gift once a day
-        public class BridgeGift { public int clover; public string seed; }
+        // 12-13 (QX-S, save/flow): Tell the player where the seed went.
+        public class BridgeGift { public int clover; public string seed; public bool stored; }
         public const int BridgeGiftClover = 25;
         public static BridgeGift ClaimBridgeGift(GameState s)
         {
@@ -316,8 +323,10 @@ namespace Lingmu.Rules
             var rng = new Mulberry32((long)s.seed * 29 + (long)s.day * 613);
             string seed = seeds.Count > 0 ? seeds[(int)Math.Floor(rng.Next() * seeds.Count)] : null;
             s.clover += BridgeGiftClover;
-            if (seed != null && !Inventory.AddItem(s.inventory, seed, 1)) seed = null;   // a full bag keeps the clovers only
-            return new BridgeGift { clover = BridgeGiftClover, seed = seed };
+            // 12-13 (QX-S, save/flow): Use the live bag capacity and preserve overflow just like the lighthouse reward.
+            bool stored = seed != null && !Inventory.AddItem(s.inventory, seed, 1, Crafting.BagSlots(s));
+            if (stored) Inventory.AddItem(s.storage ??= new List<ItemStack>(), seed, 1, int.MaxValue);
+            return new BridgeGift { clover = BridgeGiftClover, seed = seed, stored = stored };
         }
 
         public class BuildResult : Res { public List<Need> missing; }
@@ -448,7 +457,8 @@ namespace Lingmu.Rules
         }
 
         public class PlaceResult : Res { public int index; }
-        public static PlaceResult Place(GameState s, string id, int x, int y, int rot = 0, Func<(int x, int y), bool> underfoot = null)
+        // 12-13 (QX-S, save/flow): Distinguish supplied welcome furniture from the player's first placement.
+        public static PlaceResult Place(GameState s, string id, int x, int y, int rot = 0, Func<(int x, int y), bool> underfoot = null, bool welcome = false)
         {
             if (!IsFurniture(id)) return new PlaceResult { reason = "not-furniture" };
             if (Inventory.CountOf(s.inventory, id) < 1) return new PlaceResult { reason = "none" };
@@ -456,7 +466,8 @@ namespace Lingmu.Rules
             if (!chk.ok) return new PlaceResult { reason = chk.reason };
             Inventory.RemoveItem(s.inventory, id, 1);
             Of(s).items.Add(new HouseItem { id = id, x = x, y = y, rot = rot });
-            Guide.Bump(s, "decorate");
+            // 12-13 (QX-S, save/flow): Only count deliberate layout changes.
+            if (!welcome) Guide.Bump(s, "decorate");
             return new PlaceResult { ok = true, index = Of(s).items.Count - 1 };
         }
 

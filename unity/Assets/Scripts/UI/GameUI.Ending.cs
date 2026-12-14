@@ -72,6 +72,17 @@ namespace Lingmu.UI
             modal.SetAsLastSibling();
         }
 
+        // 12-13 (QX-S, save/flow): Back keeps the current session. Only the retry button attempts another write. 建议
+        internal void EndingWriteFailed(Action retry, Action keep)
+        {
+            Open("ending"); endingTap = keep;
+            var card = NewBox("没能保存", new Vector2(102 * GridStep, 50 * GridStep));
+            Label(card, "奖励已收到。请腾出空间后重试。\n也可以先回镇，保存前退出会丢失未存进度。", FsBody, Ink)
+                .Middle(0, 3 * GridStep, 92 * GridStep, 17 * GridStep);
+            Button(card, "保留本局回镇", Cream, WoodDark, FsBody, keep).LowL(10 * GridStep, 5 * GridStep, 38 * GridStep, Target);
+            Button(card, "重试保存", Yellow, WoodDark, FsBody, retry).LowR(10 * GridStep, 5 * GridStep, 38 * GridStep, Target);
+        }
+
         // 建议排版：以下尺寸和边距使用 UiKit 的 1920×1080 横屏参考坐标，在安全区内缩放。
         internal void BeginEnding(Action skip)
         {

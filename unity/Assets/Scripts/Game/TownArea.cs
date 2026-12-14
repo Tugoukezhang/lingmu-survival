@@ -164,7 +164,8 @@ namespace Lingmu.Game
         {
             Session.Changed += RefreshTower; RefreshTower();
             HangChimes();
-            if (S.world.lighthouseBossDone && S.world.endingPhotoDay > 0 && S.world.endingPhotoJpeg == null) ShowEnding(true);
+            // 12-13 (QX-S, save/flow): A read-only preview must not start a photo checkpoint that can never be saved.
+            if (!GameSession.Store.ReadOnly && S.world.lighthouseBossDone && S.world.endingPhotoDay > 0 && S.world.endingPhotoJpeg == null) ShowEnding(true);
         }
 
         void HangChimes()
@@ -267,7 +268,12 @@ namespace Lingmu.Game
             if (shownStep != w.lighthouseStep)
             {
                 shownStep = w.lighthouseStep;
-                if (!w.lighthouseLit) lighthouse.label = "雾林灯塔 · " + Lighthouse.Text.repair_steps[shownStep].title;
+                // 12-13 (QX-S, save/flow): Keep even an inconsistent live state from indexing past the repair captions.
+                if (!w.lighthouseLit)
+                {
+                    var steps = Lighthouse.Text.repair_steps;
+                    lighthouse.label = shownStep >= 0 && shownStep < steps.Length ? "雾林灯塔 · " + steps[shownStep].title : "雾林灯塔";
+                }
             }
             if (w.lighthouseBossDone) { lighthouse.label = "灯塔 · 灯光温暖"; lighthouse.verb = "等待"; }
             else if (w.lighthouseLit)
@@ -327,7 +333,9 @@ namespace Lingmu.Game
                 case "north":
                     if (!(S.world?.bridge ?? false)) return "repair";
                     var gift = Progress.ClaimBridgeGift(S);
-                    Session.Say(gift == null ? "今天已经许过愿啦，明天再来吧" : $"星光祈愿：四叶草 +{gift.clover}" + (gift.seed != null ? $"，{GameData.Item(gift.seed).name} ×1" : ""));
+                    // 12-13 (QX-S, save/flow): The bridge reward can also go directly to home storage.
+                    Session.Say(gift == null ? "今天已经许过愿啦，明天再来吧" : $"星光祈愿：四叶草 +{gift.clover}" +
+                        (gift.seed != null ? $"，{GameData.Item(gift.seed).name} ×1" : "") + (gift.stored ? "（已送至家园仓库）" : ""));
                     return null;
                 case "basket":
                 {

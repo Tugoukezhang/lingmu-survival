@@ -436,6 +436,38 @@ namespace Lingmu.UI
             }
         }
 
+        // 12-13 (QX-S, save/flow): Separate the two confirmations spatially. A repeated press hits cancel, never the final action. 建议
+        void ReviewRelease(string uid, Growth.ReleaseReview review, bool final)
+        {
+            var card = NewBox(final ? "最后确认" : "核对伙伴", new Vector2(112 * GridStep, 68 * GridStep));
+            // 12-13 (QX-S, save/flow): A saved id is text, never a formatting instruction. 建议
+            var summary = Label(card, review.Summary, FsBody, Ink);
+            summary.richText = false;
+            summary.Pad(5 * GridStep, 19 * GridStep, 5 * GridStep, 12 * GridStep);
+            bool Current() => openPanel == "party" && box == card && selectedPet == uid && card.gameObject.activeInHierarchy;
+            void Cancel()
+            {
+                if (!Current()) return;
+                review.Cancel(); Fill("party");
+            }
+            void Next()
+            {
+                if (!Current()) return;
+                if (!final) { review.Review(); ReviewRelease(uid, review, true); return; }
+                var r = review.Confirm(session.S);
+                if (!r.ok)
+                {
+                    session.Say(r.reason switch { "away" => "请回家后再转换随队伙伴", "last" => "队伍里至少留 1 只", _ => "伙伴状态已变化，请重新核对" });
+                    Cancel(); return;
+                }
+                selectedPet = null; session.Say($"转成了 {r.gained} 颗结晶"); session.AfterAction();
+            }
+            var back = Button(card, "保留伙伴", Cream, Ink, FsBody, Cancel);
+            var next = Button(card, final ? "确认转为结晶" : "继续核对", final ? Red : Yellow, WoodDark, FsBody, Next);
+            (final ? next : back).LowL(12 * GridStep, 5 * GridStep, 38 * GridStep, Target);
+            (final ? back : next).LowR(12 * GridStep, 5 * GridStep, 38 * GridStep, Target);
+        }
+
         void PartyGrowth(RectTransform area, GameState s, PetInstance pet)
         {
             var sp = GameData.Species(pet.species);
@@ -516,13 +548,13 @@ namespace Lingmu.UI
             // 12-13 (QW, owner feedback): 按语义断行，重复捕捉的说明保持整行。 建议
             Note(star, pet.stars >= 5 ? "已经满星了" : crystals >= need ? "结晶够了，可以升星！" : $"还差 {need - crystals} 颗结晶升到 {pet.stars + 1} 星\n再抓同种伙伴可换结晶", -160);
             bool dup = s.pets.Count(x => x.species == pet.species) > 1;
-            // 12-13 (QV, review round 11): Keep conversion a secondary choice even if no upgrade is available.
-            if (dup && !(pet.stars < 5 && crystals >= need)) Act(star, $"把它转成结晶 +{pet.stars}", !inP || s.party.Count > 1, () =>
+            // 12-13 (QX-S, save/flow): Review every conversion, including older partners whose training history predates the flag.
+            if (dup && !(pet.stars < 5 && crystals >= need))
             {
-                var r = Growth.ConvertToCrystal(s, uid);
-                if (!r.ok) { session.Say(r.reason switch { "away" => "请回家后再转换随队伙伴", "last" => "队伍里至少留 1 只", _ => "无法转成结晶" }); return; }
-                selectedPet = null; session.Say($"转成了 {r.gained} 颗结晶"); session.AfterAction();
-            }, upgrade: false);
+                bool bound = pet.canTransform || pet.form == "human";
+                Act(star, bound ? "已绑定化形铃" : "核对转结晶", !bound && (!inP || s.party.Count > 1),
+                    () => ReviewRelease(uid, new Growth.ReleaseReview(s, uid), false), upgrade: false);
+            }
             // 12-13 (QV, review round 11): Share the page's upgrade priority.
             else Act(star, pet.stars >= 5 ? "已满星" : "升星", pet.stars < 5 && crystals >= need, () => { Growth.StarUp(s, uid); session.AfterAction(); Celebrate(PetSprite(pet), $"升到 {pet.stars} 星！", $"{PetMath.DisplayName(pet)}成长得更快了"); });
 

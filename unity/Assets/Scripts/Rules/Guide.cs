@@ -27,17 +27,20 @@ namespace Lingmu.Rules
             new Goal { id = "depart", text = "去飞艇码头，坐飞艇出发", check = s => s.player.area == "expedition" || Stat(s, "trips") > 0, area = "home", place = "dock" },
             new Goal { id = "catch", text = "从背后靠近野生宠物，按「扔网」抓一只（首网必中）", stat = "catches", n = 1, area = "expedition", place = "wild" },
             new Goal { id = "gather", text = "采集 3 次：靠近树、石头或草丛按互动", stat = "gather", n = 3, area = "expedition", place = "gather" },
-            new Goal { id = "axe", text = "点右上「制作」，做一把石斧（砍树一次得 3 木材）", check = s => Inventory.CountOf(s.inventory, "item_axe") > 0, panel = "craft" },
+            // 12-13 (QX-S, save/flow): An early crafted axe can already be in storage.
+            new Goal { id = "axe", text = "点右上「制作」，做一把石斧（砍树一次得 3 木材）", check = s => Inventory.CountOf(s.inventory, "item_axe") > 0 || s.storage?.Any(it => it.id == "item_axe") == true, panel = "craft" },
             new Goal { id = "return", text = "20 点会起雾，天黑前坐飞艇回家", stat = "returns", n = 1, altStat = "campSleeps", altN = 1, area = "expedition", place = "airship" },
-            new Goal { id = "sleep", text = "回帐篷睡觉。明早照料农田再去小镇", stat = "sleeps", n = 1, area = "home", place = "tent" },
+            // 12-13 (QX-S, save/flow): A camp night satisfies both the safe return and sleep goals.
+            new Goal { id = "sleep", text = "回帐篷睡觉。明早照料农田再去小镇", stat = "sleeps", n = 1, altStat = "campSleeps", altN = 1, area = "home", place = "tent" },
             new Goal { id = "till", text = "站在农田上按互动，用锄头开垦一块地", check = s => Farm.Of(s).plots.Values.Any(p => p.tilled) || Stat(s, "plant") > 0, area = "home", place = "plot:till" },
             new Goal { id = "plant", text = "在开垦好的农田播下种子", check = s => Stat(s, "plant") > 0 || Farm.Of(s).plots.Values.Any(p => p.crop != null), area = "home", place = "plot:plant" },
             new Goal { id = "water", text = "给作物浇水（每天浇一次才会长）", check = s => Stat(s, "water") > 0 || Farm.Of(s).plots.Values.Any(p => p.watered), area = "home", place = "plot:water" },
             new Goal { id = "care_pet", text = "点右上「伙伴」喂喂或摸摸伙伴（好感 + 成长）", check = s => Stat(s, "feed") > 0 || Stat(s, "pet") > 0, panel = "pets" },
-            new Goal { id = "storage", text = "去「仓库」存一件材料，省出背包空位", check = s => s.storage != null && s.storage.Count > 0, area = "home", place = "storage", panel = "storage" },
-            new Goal { id = "ship", text = "去「出货箱」放入浆果或材料，明早换四叶草", check = s => Stat(s, "shipped") > 0 || Stat(s, "shippedValue") > 0 || Farm.Of(s).shipping.Count > 0, area = "home", place = "ship", panel = "ship" },
-            new Goal { id = "buy_book", text = "去风铃小镇或点「看看」，在杂货铺买本技能书", check = s => Stat(s, "learn") > 0 || s.inventory.Any(st => GameData.Item(st.id)?.book != null) || (s.storage != null && s.storage.Any(st => GameData.Item(st.id)?.book != null)), panel = "shop" },
-            new Goal { id = "decorate", text = "进小屋点「布置板」，摆出第一件家具", check = s => Stat(s, "decorate") > 0 || House.Of(s).items.Count > 0, area = "house", place = "decorate", panel = "decorate" },
+            // 12-13 (QX-S, save/flow): Retain early actions even after taking goods back. Welcome furniture is not player work.
+            new Goal { id = "storage", text = "去「仓库」存一件材料，省出背包空位", check = s => Stat(s, "deposit") > 0 || s.storage?.Count > 0, area = "home", place = "storage", panel = "storage" },
+            new Goal { id = "ship", text = "去「出货箱」放入浆果或材料，明早换四叶草", check = s => Stat(s, "consigned") > 0 || Stat(s, "shipped") > 0 || Stat(s, "shippedValue") > 0 || Farm.Of(s).shipping.Count > 0, area = "home", place = "ship", panel = "ship" },
+            new Goal { id = "buy_book", text = "去风铃小镇或点「看看」，在杂货铺买本技能书", check = s => Stat(s, "buyBook") > 0 || Stat(s, "learn") > 0 || s.inventory.Any(st => GameData.Item(st.id)?.book != null) || (s.storage != null && s.storage.Any(st => GameData.Item(st.id)?.book != null)), panel = "shop" },
+            new Goal { id = "decorate", text = "进小屋点「布置板」，摆出第一件家具", check = s => Stat(s, "decorate") > 0, area = "house", place = "decorate", panel = "decorate" },
         };
 
         public static Dictionary<string, int> Stats(GameState s) => s.flags.stats ??= new Dictionary<string, int>();
@@ -46,24 +49,30 @@ namespace Lingmu.Rules
 
         public static GuideState State(GameState s) => s.flags.guide ??= new GuideState { step = 0, @base = new Dictionary<string, int>(Stats(s)), off = false };
 
-        public static Goal Current(GameState s) { var g = State(s); return g.off || g.step >= Goals.Length ? null : Goals[g.step]; }
+        // 12-13 (QX-S, save/flow): The HUD, goal sheet and completion use the same lifetime totals, independent of step entry.
+        public static Goal Current(GameState s) => State(s).off || Done(s) ? null : Goals[State(s).step];
+        public static int Progress(GameState s, Goal goal)
+        {
+            if (goal.check != null) return goal.check(s) ? 1 : 0;
+            if (goal.altStat != null && Stat(s, goal.altStat) >= goal.altN) return goal.n;
+            return Math.Max(0, Math.Min(goal.n, Stat(s, goal.stat)));
+        }
 
-        static bool Grew(GameState s, GuideState g, string key, int n) => Stat(s, key) - (g.@base.TryGetValue(key, out var b) ? b : 0) >= n;
-
-        // advances the guide; returns the goal just completed (or null)
+        // 12-13 (QX-S, save/flow): Advance every already-satisfied step while keeping the original first-completion return value.
         public static Goal Check(GameState s)
         {
             var g = State(s);
-            if (g.off || g.step >= Goals.Length) return null;
-            var goal = Goals[g.step];
-            bool done = goal.check != null ? goal.check(s) : Grew(s, g, goal.stat, goal.n) || (goal.altStat != null && Grew(s, g, goal.altStat, goal.altN));
-            if (!done) return null;
-            g.step += 1;
-            g.@base = new Dictionary<string, int>(Stats(s));
-            return goal;
+            Goal first = null;
+            while (Current(s) is Goal goal && Progress(s, goal) >= (goal.check != null ? 1 : goal.n))
+            {
+                first ??= goal;
+                g.step++;
+            }
+            return first;
         }
 
-        public static bool Done(GameState s) => State(s).step >= Goals.Length;
+        // 12-13 (QX-S, save/flow): Chapter completion retires even a stale or previously disabled tutorial.
+        public static bool Done(GameState s) => s.world?.lighthouseBossDone == true || State(s).step >= Goals.Length;
         public static void SetOff(GameState s, bool off) => State(s).off = off;
 
         // 建议：采用「起雾了 · 营火边更安心」。备选「夜雾渐起 · 火光正暖」「雾落岛上 · 营火伴你」。
@@ -101,12 +110,15 @@ namespace Lingmu.Rules
             new PoolTask { id = "craft", stat = "craft", n = 1, text = "制作 1 件东西", minDay = 1 },
             new PoolTask { id = "wins", stat = "wins", n = 1, text = "打赢 1 场宠物对战", minDay = 2 },
             new PoolTask { id = "chests", stat = "chests", n = 1, text = "打开 1 个宝箱", minDay = 2 },
-            new PoolTask { id = "shipped", stat = "shipped", n = 60, text = "往出货箱放价值 60 的东西", minDay = 2 },
+            // 12-13 (QX-S, save/flow): Name both sales channels, and make the box payout time clear in the existing label.
+            new PoolTask { id = "shipped", stat = "shipped", n = 60, text = ShippingText, minDay = 2 },
             new PoolTask { id = "harvest", stat = "harvest", n = 2, text = "收获作物 2 次", minDay = 4 },
             new PoolTask { id = "catches", stat = "catches", n = 1, text = "抓到 1 只宠物", minDay = 3 },
             new PoolTask { id = "talk", stat = "talk", n = 2, text = "和小镇居民聊天 2 次", minDay = 2 },
         };
 
+        // 12-13 (QX-S, save/flow): Reuse this text on unfinished legacy cards that still mention deposits.
+        internal const string ShippingText = "合售 60（果蔬筐即付，出货箱夜结）";
         public static DailyState Ensure(GameState s)
         {
             if (s.daily != null && s.daily.day == s.day) return s.daily;
@@ -122,18 +134,44 @@ namespace Lingmu.Rules
             return s.daily = new DailyState { day = s.day, tasks = tasks, @base = new Dictionary<string, int>(Guide.Stats(s)), bonus = false };
         }
 
-        public static int Progress(GameState s, DailyTask t) => Math.Min(t.n, Guide.Stat(s, t.stat) - (s.daily.@base.TryGetValue(t.stat, out var b) ? b : 0));
+        // 12-13 (QX-S, save/flow): Ignore polluted historical deposit totals. Today's basket uses one fixed crop and price.
+        static int BasketPaid(GameState s) => s.town?.basketDay == s.day ? s.town.basketSold * Errands.BasketPrice(s) : 0;
+        public static int Progress(GameState s, DailyTask t)
+        {
+            if (t.stat == "shipped") return t.done ? t.n : Math.Min(t.n, BasketPaid(s) + Farm.ShippingValue(s));
+            return Math.Min(t.n, Guide.Stat(s, t.stat) - (s.daily.@base.TryGetValue(t.stat, out var b) ? b : 0));
+        }
+
+        // 12-13 (QX-S, save/flow): Settle the outgoing day's task and attendance seed before the day and task pool change.
+        internal static void CloseShipping(GameState s, SettlementReport report)
+        {
+            if (Farm.ShippingValue(s) == 0 && BasketPaid(s) == 0) return;
+            if (!Ensure(s).tasks.Any(t => t.stat == "shipped" && !t.done && Progress(s, t) >= t.n)) return;
+            var rewards = Check(s, true);
+            report.lines.AddRange(Receipt(rewards));
+        }
+
+        // 12-13 (QX-S, save/flow): Settlements and immediate actions describe the same credits and actual seed destination.
+        internal static IEnumerable<string> Receipt(CheckResult result)
+        {
+            foreach (var task in result.done) yield return $"每日完成 · {task.text}　四叶草 +{TaskReward}";
+            if (result.bonus) yield return $"全勤 · 四叶草 +{result.bonusClover}，{GameData.Item(result.bonusSeed).name} ×1" +
+                (result.seedStored ? "（已送至家园仓库）" : "");
+        }
 
         public class CheckResult { public List<DailyTask> done = new List<DailyTask>(); public bool bonus, seedStored; public int bonusClover; public string bonusSeed; }
 
         // gives rewards for newly finished tasks
-        public static CheckResult Check(GameState s)
+        // 12-13 (QX-S, save/flow): Callers cannot opt into paying for pending goods outside the settlement.
+        public static CheckResult Check(GameState s) => Check(s, false);
+        static CheckResult Check(GameState s, bool settling)
         {
             var d = Ensure(s);
             var r = new CheckResult();
             foreach (var t in d.tasks)
             {
-                if (t.done || Progress(s, t) < t.n) continue;
+                // 12-13 (QX-S, save/flow): A confirmed basket sale may pay immediately, a box can still be emptied.
+                if (t.done || (t.stat == "shipped" && !settling && BasketPaid(s) < t.n) || Progress(s, t) < t.n) continue;
                 t.done = true;
                 s.clover += TaskReward;
                 r.done.Add(t);

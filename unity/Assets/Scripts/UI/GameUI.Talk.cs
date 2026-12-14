@@ -201,7 +201,8 @@ namespace Lingmu.UI
             Likes("最爱", Hex("f2c8ca"), n.loves); Likes("喜欢", Picked, n.likes);
             bool today = s.town?.giftDay != null && s.town.giftDay.TryGetValue(npc, out var day) && day == s.day;
             bool can = !today && Town.GiftsLeft(s, npc) > 0;
-            var items = s.inventory.Where(st => !(GameData.Item(st.id)?.tool ?? true)).ToList();
+            // 12-13 (QX-S, save/flow): Hide bound rewards and clear a stale selection before enabling the gift button.
+            var items = s.inventory.Where(st => Town.Giftable(st.id)).ToList();
             if (!items.Any(st => st.id == selectedGift)) selectedGift = null;
             // 12-12 (QR, review round 9): Keep the gift list below the close hit area and show two full thumb rows. 建议
             // 12-13 (QW, owner feedback): 送礼与委托使用一致的外边距，奖励和提交操作分区。 建议
@@ -229,12 +230,16 @@ namespace Lingmu.UI
             var give = Button(bx, "送给" + n.name, Yellow, Ink, FsHeading, () =>
             {
                 if (selectedGift == null) return;
-                var r = Town.Gift(s, npc, selectedGift);
+                // 12-13 (QX-S, save/flow): Include the actual item, capped gain and daily credits on the same receipt.
+                var item = selectedGift;
+                int before = Town.FriendOf(s, npc);
+                var r = Town.Gift(s, npc, item);
                 if (r.ok) GameAudio.Play(r.taste == "love" || r.taste == "like" ? "happy" : "pick");
                 string mood = r.taste == "love" ? "非常开心！" : r.taste == "like" ? "很高兴" : r.taste == "dislike" ? "不太喜欢……" : "收下了";
-                session.Say(r.ok ? $"{n.name}{mood}（好感 {(r.gain >= 0 ? "+" : "")}{r.gain}）" : r.reason == "gifted" ? "今天已经送过了" : "这周已经送了 2 次");
-                if (r.ok && r.gain > 0 && toasts.Count > 0) Lingmu.World.GameplayFx.Celebrate(toasts[toasts.Count - 1].r);   // 12-12 (QT, F5 wiring): a warm celebration burst at the new toast (no burst when the gift fell flat)
-                selectedGift = null; session.AfterAction();
+                selectedGift = null;
+                session.AfterAction(r.ok ? ResidentReceipt(s, npc, before, $"送出{Name(item)}，{n.name}{mood}") :
+                    r.reason == "gifted" ? "今天已经送过了" : r.reason == "week" ? "这周已经送了 2 次" : "这件物品不能送");
+                if (r.ok && r.gain > 0 && toasts.Count > 0) Lingmu.World.GameplayFx.Celebrate(toasts[toasts.Count - 1].r);
             });
             // 12-12 (QT, precision round): Keep a full thumb target and space for long names. 建议
             // 12-13 (QW, owner feedback): 送礼与委托使用一致的外边距，奖励和提交操作分区。 建议
@@ -307,7 +312,8 @@ namespace Lingmu.UI
         {
             var e = Errands.Today(s, npc);
             if (e == null) return;
-            int have = Inventory.CountOf(s.inventory, e.item);
+            // 12-13 (QX-S, save/flow): Count only items that can actually be handed in.
+            int have = GameData.Item(e.item)?.unique == true ? 0 : Inventory.CountOf(s.inventory, e.item);
             // 12-12 (QT, precision round): Raise the requested item inside a sky seal above its progress. 建议
             var c = Rect("errand " + npc, list).Fill();
             // 12-13 (QW, owner feedback): 委托样品色随类别走，避免穿到说明行。 建议
@@ -327,12 +333,14 @@ namespace Lingmu.UI
             // 12-13 (QW, owner feedback): 送礼与委托使用一致的外边距，奖励和提交操作分区。 建议
             var bt = Button(c, e.done ? "明天再来" : "交付", e.done ? CreamDark : Yellow, Ink, FsHeading, () =>
             {
+                // 12-13 (QX-S, save/flow): Keep thanks in the dialogue. Save after including the actual hand-in and daily rewards.
+                int before = Town.FriendOf(s, npc);
                 var r = Errands.Fulfil(s, npc);
-                string thanks = TownLines.Pick(s, $"errands.{npc}.thanks", "太好了，帮大忙了！", npc.Length);
-                if (r.ok) { GameAudio.Play("quest"); talkLine = thanks; session.Save(); }
-                session.Say(r.ok ? $"{n.name}：{thanks}（四叶草 +{r.errand.clover}）" : r.reason == "done" ? "今天的小委托已经完成啦" : "东西还不够");
-                if (r.ok && toasts.Count > 0) Lingmu.World.GameplayFx.Celebrate(toasts[toasts.Count - 1].r);   // 12-12 (QT, F5 wiring): a warm celebration burst at the new toast
-                session.AfterAction();
+                if (r.ok) { GameAudio.Play("quest"); talkLine = TownLines.Pick(s, $"errands.{npc}.thanks", "太好了，帮大忙了！", npc.Length); }
+                session.AfterAction(r.ok ? ResidentReceipt(s, npc, before, $"交付{Name(e.item)} ×{e.n}，四叶草 +{r.errand.clover}") :
+                    r.reason == "done" ? "今天的小委托已经完成啦" : "东西还不够");
+                if (r.ok) session.Save();
+                if (r.ok && toasts.Count > 0) Lingmu.World.GameplayFx.Celebrate(toasts[toasts.Count - 1].r);
             });
             // 12-12 (QT, precision round): Align the request action with the story action. 建议
             // 12-13 (QW, owner feedback): 送礼与委托使用一致的外边距，奖励和提交操作分区。 建议
@@ -363,20 +371,16 @@ namespace Lingmu.UI
                 }
                 else
                 {
-                    int need = (int)kv.Value, have = Inventory.CountOf(s.inventory, kv.Key);
+                    // 12-13 (QX-S, save/flow): Match the protected-item check in Town.Missing.
+                    int need = (int)kv.Value, have = GameData.Item(kv.Key)?.unique == true ? 0 : Inventory.CountOf(s.inventory, kv.Key);
                     // 12-12 (QR, review round 9): Align resource progress with the companion requirement. 建议
                     KitGlyph(c, "need", Icon(kv.Key)).TopL(x, 174, 48, 48);
                     Label(c, $"{have}/{need}", FsMin, have >= need ? Ink : WoodMid, true, TextAlignmentOptions.Left).TopL(x + 52, 177, 96, 42);
                     x += 148;
                 }
             }
-            var parts = new List<string>();
-            if (q.reward?.clover != null) parts.Add($"四叶草 {q.reward.clover}");
-            if (q.reward?.items != null) parts.AddRange(q.reward.items.Select(kv => $"{Name(kv.Key)} ×{kv.Value}"));
-            if (q.reward?.recipe != null) parts.Add("配方：" + (GameData.Recipe(q.reward.recipe) is RecipeDef rd ? Name(rd.@out) : q.reward.recipe));
-            if (q.reward?.friend != null) parts.Add($"好感 +{q.reward.friend}");
-            // 12-12 (QT, precision round): Keep the dynamic story reward intact on its own paper. 建议
-            RewardSlip(c, "奖励　" + string.Join("　", parts));
+            // 12-13 (QX-S, save/flow): Keep the pre-delivery item list consistent with the actual hand-in receipt.
+            RewardSlip(c, "奖励　" + QuestRewards(q.reward, true));
             string id = q.id; var missing = Town.Missing(s, id); bool ready = !active || missing.Count == 0;
             if (active && missing.Count > 0)
             {
@@ -390,15 +394,17 @@ namespace Lingmu.UI
             // 12-13 (QW, owner feedback): 送礼与委托使用一致的外边距，奖励和提交操作分区。 建议
             var bt = Button(c, active ? "交委托" : "接受", active ? Yellow : Grass, active ? Ink : Color.white, FsHeading, () =>
             {
-                if (active)
-                {
-                    var r = Town.Complete(s, id);
-                    if (r.ok) { GameAudio.Play("quest"); talkLine = q.thanks; }
-                    session.Say(r.ok ? $"{n.name}：{q.thanks}" : r.reason == "full" ? "背包满了" : "东西还不够");
-                    if (r.ok && toasts.Count > 0) Lingmu.World.GameplayFx.Celebrate(toasts[toasts.Count - 1].r);   // 12-12 (QT, F5 wiring): a warm celebration burst at the new toast
-                }
-                else { Town.Accept(s, id); talkLine = q.ask; }
-                session.AfterAction();
+                // 12-13 (QX-S, save/flow): The preview shows nominal friendship. The receipt uses the real delta and item or recipe unlocks.
+                if (!active) { Town.Accept(s, id); talkLine = q.ask; session.AfterAction(); return; }
+                // 12-13 (Claude, batch 10 merge): QuestCard is its own method here, so take the resident from the quest.
+                int before = Town.FriendOf(s, q.npc);
+                var r = Town.Complete(s, id);
+                if (!r.ok) { session.AfterAction(r.reason == "full" ? "背包满了" : "东西还不够"); return; }
+                GameAudio.Play("quest"); talkLine = q.thanks;
+                // 12-13 (QX-S, save/flow): Show the actual returned reward and apply the friendship cap only once.
+                session.AfterAction(ResidentReceipt(s, q.npc, before, $"完成「{q.title}」 " + QuestRewards(r.reward, false)));
+                session.Save();
+                if (toasts.Count > 0) Lingmu.World.GameplayFx.Celebrate(toasts[toasts.Count - 1].r);
             });
             // 12-12 (QT, precision round): Match the daily request target. 建议
             // 12-13 (QW, owner feedback): 送礼与委托使用一致的外边距，奖励和提交操作分区。 建议
