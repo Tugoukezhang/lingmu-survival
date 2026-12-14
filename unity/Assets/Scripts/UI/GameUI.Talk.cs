@@ -18,6 +18,8 @@ namespace Lingmu.UI
         // 12-13 (QU, review round 10): Keep the daily pulse local to one opening and reuse the resident list across page changes. 建议
         int pendingTalkGain;
         NpcIdle[] talkResidents;
+        // 12-13 (QX-H, characters): Reuse the current interaction, without another allocating area scan.
+        internal Spot CharacterPrompt => openPanel == null ? spot : null;
 
         // 12-12 (QR, review round 9): Keep the world sharp and place dialogue, map and their controls inside the same safe bounds. 建议
         RectTransform NewScreen()
@@ -336,7 +338,8 @@ namespace Lingmu.UI
                 // 12-13 (QX-S, save/flow): Keep thanks in the dialogue. Save after including the actual hand-in and daily rewards.
                 int before = Town.FriendOf(s, npc);
                 var r = Errands.Fulfil(s, npc);
-                if (r.ok) { GameAudio.Play("quest"); talkLine = TownLines.Pick(s, $"errands.{npc}.thanks", "太好了，帮大忙了！", npc.Length); }
+                // 12-13 (QX-H, characters, merged with QX-S): A successful daily hand-in also cues the hero's smile.
+                if (r.ok) { if (mover) mover.HandedIn(); GameAudio.Play("quest"); talkLine = TownLines.Pick(s, $"errands.{npc}.thanks", "太好了，帮大忙了！", npc.Length); }
                 session.AfterAction(r.ok ? ResidentReceipt(s, npc, before, $"交付{Name(e.item)} ×{e.n}，四叶草 +{r.errand.clover}") :
                     r.reason == "done" ? "今天的小委托已经完成啦" : "东西还不够");
                 if (r.ok) session.Save();
@@ -400,6 +403,8 @@ namespace Lingmu.UI
                 int before = Town.FriendOf(s, q.npc);
                 var r = Town.Complete(s, id);
                 if (!r.ok) { session.AfterAction(r.reason == "full" ? "背包满了" : "东西还不够"); return; }
+                // 12-13 (QX-H, characters, merged with QX-S): A completed story request uses the same expression as a daily hand-in.
+                if (mover) mover.HandedIn();
                 GameAudio.Play("quest"); talkLine = q.thanks;
                 // 12-13 (QX-S, save/flow): Show the actual returned reward and apply the friendship cap only once.
                 session.AfterAction(ResidentReceipt(s, q.npc, before, $"完成「{q.title}」 " + QuestRewards(r.reward, false)));
@@ -424,6 +429,8 @@ namespace Lingmu.UI
         static readonly int BaseTint = Shader.PropertyToID("_BaseColor");
         readonly List<(Renderer part, MaterialPropertyBlock original)> tints = new List<(Renderer, MaterialPropertyBlock)>();
         readonly List<UnityEngine.Rect> occupied = new List<UnityEngine.Rect>();
+        // 12-13 (QX-H, characters): Keep gaze on the staged speaker even if another prompt is closer.
+        PlayerMover listener;
         Transform speaker, hero, model, shadow;
         Vector3 modelHome, shadowHome, eye, framedEye, aside;
         Quaternion modelTurn, view, angle;
@@ -450,6 +457,8 @@ namespace Lingmu.UI
             }
             if (speaker && hero.TryGetComponent(out PlayerMover mover) && mover.model)
             {
+                // 12-13 (QX-H, characters): The lifetime of this visible conversation owns the gaze target.
+                listener = mover; listener.Speaker = speaker;
                 model = mover.model; modelHome = model.localPosition; modelTurn = model.localRotation;
                 shadow = hero.Find("contact shadow");
                 if (shadow) shadowHome = shadow.localPosition;
@@ -614,6 +623,9 @@ namespace Lingmu.UI
         void OnDisable() => RestoreActors();
         void RestoreActors()
         {
+            // 12-13 (QX-H, characters): Release the speaker on a page change or close, including interrupted talks.
+            if (listener && listener.Speaker == speaker) listener.Speaker = null;
+            listener = null;
             if (framed && cam && cam.transform.position == framedEye) cam.transform.SetPositionAndRotation(eye, view);
             framed = false;
             if (model) { model.localPosition = modelHome; model.localRotation = modelTurn; model = null; }

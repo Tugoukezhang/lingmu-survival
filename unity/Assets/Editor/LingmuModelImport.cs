@@ -63,6 +63,9 @@ public class LingmuModelImport : AssetPostprocessor
         {
             // pets are animals: their skeletons don't map to a human one, so they keep their own clips (Generic)
             mi.animationType = IsOwnRig(assetPath) ? ModelImporterAnimationType.Generic : ModelImporterAnimationType.Human;
+            // 12-14 (Claude, batch 11 merge): Every rigged file builds its own avatar, including the animation-only
+            // H01_hero_motion.fbx. Copying H01_hero's avatar fails there: with no mesh, Unity folds the lone Armature
+            // into the file root, so Hips' parent no longer matches. Humanoid clips retarget across the two avatars.
             mi.avatarSetup = ModelImporterAvatarSetup.CreateFromThisModel;
             mi.importAnimation = true;
             mi.animationCompression = ModelImporterAnimationCompression.Optimal;
@@ -183,6 +186,10 @@ public class LingmuModelImport : AssetPostprocessor
             a.format = isKit5 ? TextureImporterFormat.RGBA32 : title ? TextureImporterFormat.ASTC_6x6 : TextureImporterFormat.ASTC_4x4;
             // 12-13 (QW, owner feedback): The home map paper is one 1024 painting shown near full screen. Keep its mipmaps for zooming. 建议
             if (assetPath == "Assets/Resources/UI/Map/HomePaper.png") { ui.maxTextureSize = 1024; a.maxTextureSize = 1024; }
+            // 12-13 (QX-G, ground/stone): Keep just the two full-bleed replacements above the title cap. The small sun fits the existing kit cap. 建议
+            if (assetPath == "Assets/Resources/UI/Frame/expedition_cloud_sea.png" ||
+                assetPath == "Assets/Resources/UI/Title/title_leaves.png")
+                ui.maxTextureSize = a.maxTextureSize = 4096;
             ui.SetPlatformTextureSettings(a);
             // GPT button art (btn_pill*: watercolour capsules, 512 px wide): 9-sliced so the round ends keep their shape at any width
             if (System.IO.Path.GetFileName(assetPath).StartsWith("btn_pill"))
@@ -226,6 +233,28 @@ public class LingmuModelImport : AssetPostprocessor
             w.SetPlatformTextureSettings(wa);
             return;
         }
+        // 12-13 (QX-G, ground/stone): One linear data tile carries tuft value, aggregate value and its two slopes. 建议
+        if (assetPath == "Assets/Resources/Textures/Ground/QxgRelief.png")
+        {
+            var tile = (TextureImporter)assetImporter;
+            tile.textureType = TextureImporterType.Default; tile.sRGBTexture = false; tile.alphaIsTransparency = false;
+            tile.wrapMode = TextureWrapMode.Repeat; tile.mipmapEnabled = true; tile.anisoLevel = 4;
+            tile.maxTextureSize = 1024; tile.textureCompression = TextureImporterCompression.CompressedHQ;
+            var mobile = tile.GetPlatformTextureSettings("Android");
+            mobile.overridden = true; mobile.maxTextureSize = 1024;
+            mobile.format = TextureImporterFormat.ASTC_4x4; mobile.compressionQuality = 100;
+            tile.SetPlatformTextureSettings(mobile);
+            return;
+        }
+        // 12-13 (QX-G, ground/stone): Preserve the tilled swatch and tin paint at oblique angles without touching UI art or masks. 建议
+        if (assetPath == "Assets/Resources/Textures/Ground/FarmSoil.png" ||
+            (assetPath.StartsWith("Assets/Resources/Tins/") && assetPath.EndsWith(".png")))
+        {
+            var paint = (TextureImporter)assetImporter;
+            paint.mipmapEnabled = true; paint.anisoLevel = 4;
+            if (assetPath.StartsWith("Assets/Resources/Tins/")) paint.mipMapBias = -.125f;
+            return;
+        }
         if (assetPath.StartsWith("Assets/Art/Ground/"))
         {
             var g = (TextureImporter)assetImporter;
@@ -241,6 +270,13 @@ public class LingmuModelImport : AssetPostprocessor
             g.textureCompression = TextureImporterCompression.Compressed;
             var ga = g.GetPlatformTextureSettings("Android");
             ga.overridden = true; ga.maxTextureSize = 1024; ga.format = TextureImporterFormat.ASTC_6x6;
+            // 12-13 (QX-G, ground/stone): Bias only the five colour/height tiles. Leave the normals, cards and fine tick map alone. 建议
+            if (System.IO.Path.GetFileName(assetPath) is "grass_base.png" or "grass_meadow.png" or
+                "dirt_path.png" or "sand_shore.png" or "stone_plaza.png")
+            {
+                g.mipMapBias = -.15f; g.textureCompression = TextureImporterCompression.CompressedHQ;
+                g.compressionQuality = ga.compressionQuality = 100;
+            }
             g.SetPlatformTextureSettings(ga);
             return;
         }
@@ -299,6 +335,15 @@ public class LingmuModelImport : AssetPostprocessor
             st.textureType = normal ? TextureImporterType.NormalMap : TextureImporterType.Default; st.sRGBTexture = !normal;
             st.wrapModeU = TextureWrapMode.Repeat; st.wrapModeV = TextureWrapMode.Clamp; st.mipmapEnabled = true; st.anisoLevel = 8; st.maxTextureSize = 1024;
             st.textureCompression = TextureImporterCompression.CompressedHQ;
+            // 12-13 (QX-G, ground/stone): Preserve the original normal importer and the clamped vertical paint band. 建议
+            if (assetPath == "Assets/Art/Stone/stone.png")
+            {
+                st.mipMapBias = -.125f; st.compressionQuality = 100;
+                var mobile = st.GetPlatformTextureSettings("Android");
+                mobile.overridden = true; mobile.maxTextureSize = 1024;
+                mobile.format = TextureImporterFormat.ASTC_6x6; mobile.compressionQuality = 100;
+                st.SetPlatformTextureSettings(mobile);
+            }
             return;
         }
         if (assetPath.StartsWith("Assets/Art/Farm/"))
@@ -385,6 +430,9 @@ public class LingmuModelImport : AssetPostprocessor
         {
             var mi = (ModelImporter)AssetImporter.GetAtPath(p);
             var defaults = mi.defaultClipAnimations;
+            // 12-14 (Claude, batch 11 merge): A failed import (e.g. an avatar error) reports no takes; replacing the clip
+            // list with that empty set wiped H01_hero_motion's walk/run names. Leave the list alone until the file imports.
+            if (defaults == null || defaults.Length == 0) continue;
             var clips = (mi.clipAnimations != null && mi.clipAnimations.Length > 0) ? mi.clipAnimations : defaults;
             if (clips == null || clips.Length == 0) continue;
             bool changed = false;

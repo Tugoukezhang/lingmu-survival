@@ -34,11 +34,17 @@ namespace Lingmu.Player
         float appear;
         Transform hand, handMid, handIndex, handLittle, forearm;
         ToolTrail trail;
-        // 12-06 (QB-11, owner: "主角动作"): the head turns toward whatever the hero could use next (the prompt's spot)
-        Transform headBone, neckBone;
-        Quaternion headLook = Quaternion.identity;
-        Vector3 lookAt; bool hasLook;
-        float lookWeight, nextLookScan;
+        // 12-13 (QX-H, characters): Consume the already chosen interaction instead of scanning the scene twice.
+        Lingmu.UI.GameUI hud;
+        internal Lingmu.Game.Spot Prompt => hud && hud.isActiveAndEnabled ? hud.CharacterPrompt : null;
+        internal Transform Speaker { get; set; }
+        internal Vector3 VisualForward => model ? model.rotation * (Quaternion.Inverse(baseRotation) * Vector3.forward) : Facing;
+        CharacterLife life;
+        System.Func<Vector3, bool> fits;
+        IslandWalkMap fitMap;
+        bool pivot;
+        float drive;
+        static readonly int SpeedParam = Animator.StringToHash("Speed");
         static readonly Dictionary<string, float> Length = new Dictionary<string, float> {
             // docs/28 #5: axe and pick ~25% bigger, hoe ~15% (Luma Island's chunky tools read at phone size)
             {"tool_axe",.55f}, {"tool_pickaxe",.57f}, {"tool_hoe",.9f}, {"tool_net",.66f}, {"tool_can",.34f}
@@ -49,6 +55,10 @@ namespace Lingmu.Player
             if (!model) return;
             animator = model.GetComponentInChildren<Animator>();
             baseRotation = model.localRotation; bindPos = model.localPosition; bindScale = model.localScale;
+            // 12-13 (QX-H, characters): Awake has already swapped in H01. Use the measured contact velocity of its feet. 建议
+            hud = FindAnyObjectByType<Lingmu.UI.GameUI>();
+            life = CharacterLife.Bind(animator, transform, this, null);
+            if (animator && animator.isHuman) { walkRef = .66f; runRef = 1.8f; }
         }
         public bool PlayAction(string clip, float from, float hold, string then = null, float thenFrom = 0,
             float thenHold = 0, string tool = null)
@@ -57,6 +67,8 @@ namespace Lingmu.Player
                 !animator.HasState(0, Animator.StringToHash(clip))) return false;
             frozenUntil = 0; animator.speed = 1; animator.CrossFadeInFixedTime(clip, .15f, 0, from);
             actionUntil = Time.time + hold; nextAction = then; nextFrom = thenFrom; nextHold = thenHold;
+            // 12-13 (QX-H, characters): Start expressions only for an action actually accepted by this controller.
+            if (life) life.Action(clip);
             if (tool != null) Hold(tool); else Drop();
             if (held && (tool is "tool_axe" or "tool_pickaxe" or "tool_hoe" or "tool_net") &&
                 (clip is "axe_chop" or "pick_strike" or "hoe_dig" or "net_throw"))
@@ -152,47 +164,9 @@ namespace Lingmu.Player
                 Mathf.SmoothStep(1.12f, 1, (age - .105f) / .095f);
             held.transform.localScale = heldScale * pop;
         }
-        void LateUpdate() { LookAround(Mathf.Min(Time.deltaTime, .05f)); PositionTool(); }
-
-        // After the Animator has posed the body: neck and head share a turn toward the spot the hero can act on, within
-        // what a neck can do (55 degrees aside, 25 up / 30 down), eased in and out. Nothing to look at, or busy with a tool:
-        // the head goes back to the clip's own pose.
-        void LookAround(float dt)
-        {
-            if (!animator || !animator.isHuman || !model) return;
-            if (!headBone)
-            {
-                headBone = animator.GetBoneTransform(HumanBodyBones.Head);
-                neckBone = animator.GetBoneTransform(HumanBodyBones.Neck);
-                if (!headBone) return;
-            }
-            if (Time.time >= nextLookScan)
-            {
-                nextLookScan = Time.time + .2f;
-                var spot = Lingmu.Game.GameSession.I ? Lingmu.Game.GameSession.I.CurrentSpot() : null;
-                hasLook = false;
-                if (spot != null)
-                {
-                    var flat = spot.pos - transform.position; flat.y = 0;
-                    if (flat.sqrMagnitude > .35f * .35f) { lookAt = spot.pos + Vector3.up * .45f; hasLook = true; }   // 建议
-                }
-            }
-            var face = Quaternion.Euler(0, yaw, 0);
-            var target = Quaternion.identity;
-            if (hasLook)
-            {
-                var local = Quaternion.Inverse(face) * (lookAt - headBone.position);
-                float side = Mathf.Clamp(Mathf.Atan2(local.x, local.z) * Mathf.Rad2Deg, -55, 55);
-                float down = Mathf.Clamp(Mathf.Atan2(-local.y, new Vector2(local.x, local.z).magnitude) * Mathf.Rad2Deg, -25, 30);
-                target = Quaternion.Euler(down, side, 0);
-            }
-            lookWeight = Mathf.MoveTowards(lookWeight, hasLook && actionUntil < 0 ? 1 : 0, dt * 2.5f);
-            headLook = Quaternion.Slerp(headLook, Quaternion.Slerp(Quaternion.identity, target, lookWeight), 1 - Mathf.Exp(-dt * 7));
-            if (Quaternion.Angle(headLook, Quaternion.identity) < .2f) return;
-            var turn = face * headLook * Quaternion.Inverse(face);
-            if (neckBone) neckBone.rotation = Quaternion.Slerp(Quaternion.identity, turn, .4f) * neckBone.rotation;
-            headBone.rotation = Quaternion.Slerp(Quaternion.identity, turn, neckBone ? .6f : 1f) * headBone.rotation;
-        }
+        // 12-13 (QX-H, characters): CharacterLife owns the head. Keep grip placement after animation.
+        void LateUpdate() => PositionTool();
+        internal void HandedIn() { if (life) life.HandedIn(); }
 
         public void StepTo(Vector3 at, float seconds = .22f)
         {
@@ -223,7 +197,17 @@ namespace Lingmu.Player
         // grass parts around the hero's feet (Shaders/LingmuGrass.shader, docs/28)
         static readonly int PusherId = Shader.PropertyToID("_LingmuPusher");
         const float GrassPushRadius = .75f;
-        void OnDisable() => Shader.SetGlobalVector(PusherId, Vector4.zero);
+        // 12-13 (QX-H, characters): Do not leave a running pose on the dialogue actor after the UI disables input. 建议
+        void OnDisable()
+        {
+            pivot = false; drive = walk = previousPush = 0;
+            if (animator && animator.isActiveAndEnabled && animator.runtimeAnimatorController)
+            {
+                animator.SetFloat(SpeedParam, 0);
+                if (!Acting) animator.speed = 1;
+            }
+            Shader.SetGlobalVector(PusherId, Vector4.zero);
+        }
         void Update()
         {
             float dt = Time.deltaTime;
@@ -248,25 +232,40 @@ namespace Lingmu.Player
             if (fwd.sqrMagnitude < .0001f) fwd = Vector3.forward;
             // 12-05 (polish): the morning bonus changes ground speed and stride together.
             float groundSpeed = speed * SpeedMultiplier;
-            var move = (fwd * input.y + Vector3.Cross(Vector3.up, fwd) * input.x) * (groundSpeed * dt);
-            var p = transform.position;
+            // 12-13 (QX-H, characters): Wind up over 3–4 frames. A large reversal turns on the spot first. 建议
+            Vector3 wish = fwd * input.y + Vector3.Cross(Vector3.up, fwd) * input.x;
+            float push = LastPush = Mathf.Clamp01(input.magnitude), oldYaw = yaw;
+            if (push > .01f)
+            {
+                float goal = Mathf.Atan2(wish.x, wish.z) * Mathf.Rad2Deg;
+                pivot = Mathf.Abs(Mathf.DeltaAngle(yaw, goal)) > (pivot ? 27f : 105f);
+                yaw = Mathf.MoveTowardsAngle(yaw, goal, dt * (pivot ? 660f : 480f));
+                turnTo = float.NaN;
+            }
+            else
+            {
+                pivot = false;
+                if (!float.IsNaN(turnTo)) yaw = Mathf.LerpAngle(yaw, turnTo, 1 - Mathf.Exp(-dt * 14));
+            }
+            drive = pivot || push <= .01f ? 0 : Mathf.MoveTowards(drive, push, dt * 8.5f);
+            var move = wish.normalized * (drive * groundSpeed * dt);
+            var origin = transform.position;
+            var p = origin;
             if (map)
             {
                 var nx = p + Vector3.right * move.x; if (map.FootFits(nx)) p = nx;
                 var nz = p + Vector3.forward * move.z; if (map.FootFits(nz)) p = nz;
             }
             else p += move;
-            transform.position = SolidBody.PushOut(p, .25f, map ? (System.Func<Vector3, bool>)map.FootFits : null);
-
-            float push = LastPush = Mathf.Clamp01(input.magnitude), oldYaw = yaw;
-            walk = Mathf.Lerp(walk, push, 1 - Mathf.Exp(-dt * 10));
-            if (push > .1f && move.sqrMagnitude > 0)
-            { yaw = Mathf.LerpAngle(yaw, Mathf.Atan2(move.x, move.z) * Mathf.Rad2Deg, 1 - Mathf.Exp(-dt * 12)); turnTo = float.NaN; }
-            else if (!float.IsNaN(turnTo)) yaw = Mathf.LerpAngle(yaw, turnTo, 1 - Mathf.Exp(-dt * 14));
+            // 12-13 (QX-H, characters): Match the distance actually travelled against walls. Cache the footprint delegate. 建议
+            if (map != fitMap) { fitMap = map; fits = map ? (System.Func<Vector3, bool>)map.FootFits : null; }
+            transform.position = SolidBody.PushOut(p, .25f, map ? fits : null);
+            float advance = Vector3.Distance(origin, transform.position);
+            walk = drive > 0 && dt > 0 ? Mathf.Min(drive, advance / Mathf.Max(.0001f, groundSpeed * dt)) : 0;
             float roll = Mathf.Clamp(-Mathf.DeltaAngle(oldYaw, yaw) / Mathf.Max(.001f, dt) * .025f, -5.5f, 5.5f) * walk;
             bank = Mathf.Lerp(bank, roll, 1 - Mathf.Exp(-dt * 10));
-            // Underdamped start/stop impulse, entirely visual: never move a character off an interaction tile.
-            springV += (push - previousPush) * 3.0f; previousPush = push;
+            // 12-13 (QX-H, characters): Brake into a pivot and spring forward on actual departure, never move off the interaction tile. 建议
+            springV += (walk - previousPush) * 3.0f; previousPush = walk;
             float h = Mathf.Min(dt, .05f) * .5f;
             for (int i = 0; i < 2; i++) { springV += (-150 * spring - 14 * springV) * h; spring += springV * h; }
             if (!dust) { dust = FootDust.Add(transform); FootSteps.Add(this); }
@@ -277,7 +276,8 @@ namespace Lingmu.Player
             float squash = Mathf.Clamp(spring * .18f, -.033f, .033f);
             model.localScale = Vector3.Scale(bindScale, new Vector3(1 + squash * .5f, 1 - squash, 1 + squash * .5f));
             model.localPosition = bindPos + Vector3.up * (animator ? 0 : Mathf.Abs(Mathf.Sin(bob)) * .07f * walk);
-            float runLean = Mathf.Clamp01((walk * groundSpeed - 2f) / 1.5f) * 4f;   // 12-06 (QB-11) 建议: leans into a run, degrees
+            // 12-13 (QX-H, characters): Let the torso lean as the walking clip crosses over into the running clip. 建议
+            float runLean = Mathf.InverseLerp(walkRef, speed, walk * groundSpeed) * 4f;
             model.localRotation = Quaternion.Euler(0, yaw, 0) * Quaternion.Euler(spring * 15 + runLean + (animator ? 0 : 6 * walk), 0, bank) * baseRotation;
             if (!animator || actionUntil >= 0) { idleFor = 0; fidgeting = false; return; }
             float v = walk * groundSpeed;
@@ -299,10 +299,20 @@ namespace Lingmu.Player
                     fidgeting = false; animator.CrossFadeInFixedTime("Move", .35f);
                 }
             }
-            float param = v < 1 ? v : 1 + Mathf.Clamp01((v - 1) / 1.2f);
-            animator.SetFloat("Speed", param, .08f, dt);
-            float refSpeed = param <= 1 ? walkRef : Mathf.Lerp(walkRef, runRef, param - 1);
-            animator.speed = v > .05f ? Mathf.Clamp(v / Mathf.Max(.01f, refSpeed), .8f, maxPlayback) : 1;
+            // 12-13 (QX-H, characters): Match distance per cycle for the 56/30-frame clips. Damp release while the root stays put. 建议
+            // 12-13 (QX-H, characters): The long 368-frame idle also contributes to the blended cycle length at partial stick. 建议
+            float fraction = Mathf.Clamp01(v / Mathf.Max(.01f, walkRef));
+            float param = v < walkRef ? fraction * 368 / Mathf.Lerp(56, 368, fraction)
+                : 1 + Mathf.InverseLerp(walkRef, runRef, v);
+            float prior = animator.GetFloat(SpeedParam);
+            float blend = Mathf.MoveTowards(prior, param, dt * (param > prior ? 16f : 12f));
+            animator.SetFloat(SpeedParam, blend);
+            float t = Mathf.Clamp01(blend - 1);
+            float refSpeed = blend < 1 ? walkRef * 56 * blend / Mathf.Lerp(368, 56, blend)
+                : Mathf.Lerp(walkRef * 56, runRef * 30, t) / Mathf.Lerp(56, 30, t);
+            // 12-13 (QX-H, characters): A good-dream speed bonus scales the playback ceiling as well as world speed. 建议
+            float limit = maxPlayback * Mathf.Max(1, SpeedMultiplier);
+            animator.speed = v > .05f ? Mathf.Clamp(v / Mathf.Max(.01f, refSpeed), .55f, limit) : 1;
         }
 
         static Vector2 ReadInput()

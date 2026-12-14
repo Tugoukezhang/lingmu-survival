@@ -110,6 +110,7 @@ Material:
     - _BaseEndDepth: 5.6
     - _BaseScale: 0.9
     - _BaseStartDepth: 3.8
+    - _Bedding: 0
     - _Blend: 0
     - _BlendModePreserveSpecular: 1
     - _BumpScale: 1

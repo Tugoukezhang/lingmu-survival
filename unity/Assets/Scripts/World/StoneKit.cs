@@ -10,7 +10,8 @@ namespace Lingmu.World
     public static class StoneKit
     {
         // 12-12 (QT, precision round): Share the same silhouettes, including the longer submerged foot on pond ore.
-        static readonly Dictionary<(int, bool, int, bool), Mesh> rocks = new();
+        // 12-13 (QX-G, ground/stone): Keep the editor reference meshes separate, even with domain reload disabled.
+        static readonly Dictionary<(int, bool, int, bool, bool), Mesh> rocks = new();
         // 12-13 (QV, review round 11): Only the bare ore bedding still needs a nonzero grass lift. Moss coverage must not displace rock.
         static Material oreStone;
         static MaterialPropertyBlock rockTint;
@@ -466,7 +467,8 @@ namespace Lingmu.World
         static Mesh RockMesh(int variant, bool pebble = false, int oreSide = -1, bool submerged = false)
         {
             if (variant < 0) variant += 12;
-            var key = (variant, pebble, oreSide, submerged);
+            // 12-13 (QX-G, ground/stone): A reference capture must never prime the live mesh cache.
+            var key = (variant, pebble, oreSide, submerged, IslandTerrain.ReferencePaint);
             if (rocks.TryGetValue(key, out var hit)) return hit;
             var rnd = new System.Random(7919 * (variant + 1));
             var profile = Profile(variant);
@@ -540,10 +542,167 @@ namespace Lingmu.World
             var m = new Mesh { name = (pebble ? "pebble " : "rock ") + variant };
             m.SetVertices(v); m.SetUVs(0, uv); m.SetTriangles(tri, 0);
             m.SetColors(colors);
-            m.RecalculateNormals(); m.RecalculateTangents();
+            // 12-13 (QX-G, ground/stone): Weld lighting before separating projection charts. Keep tangents local to each chart. 建议
+            m.RecalculateNormals();
+            if (!IslandTerrain.ReferencePaint)
+                DressRock(m, v, uv, tri, colors, count, phase, submerged, oreSide >= 0);
+            m.RecalculateTangents();
             // 12-13 (QV, review round 11): Shore and ore meshes only need their bounds after upload. Keep every possible Gale mesh readable.
             if (submerged || oreSide >= 0) m.UploadMeshData(true);
             return rocks[key] = m;
+        }
+
+        // 12-13 (QX-G, ground/stone): Choose one projection per triangle in the mesh cache, not three shader reads. Keep the waterline transform, skirts and Gale's hull. 建议
+        static void DressRock(Mesh mesh, List<Vector3> v, List<Vector2> uv, List<int> tri, Color32[] colours,
+            int count, float phase, bool wet, bool ore)
+        {
+            int end = (2 * count - 4) * 3;
+            var bounds = new Bounds(v[0], Vector3.zero);
+            for (int i = 1; i < count; i++) bounds.Encapsulate(v[i]);
+            var low = bounds.min; var size = bounds.size;
+            var normals = new List<Vector3>(); mesh.GetNormals(normals);
+            var paint = new List<Color32>(colours);
+            // 12-13 (QX-G, ground/stone): Shade concave lips and catch narrow worn shoulders. Ore uses paint alpha to lift grass, so leave its body untouched. 建议
+            if (!wet && !ore)
+            {
+                var bend = new float[count];
+                for (int t = 0; t < end; t += 3)
+                    for (int j = 0; j < 3; j++)
+                    {
+                        int a = tri[t + j], b = tri[t + (j + 1) % 3];
+                        bend[a] = Mathf.Max(bend[a], Vector3.Dot(normals[a], (v[b] - v[a]).normalized));
+                    }
+                Color shadow = Pigment(87, 91, 93), lip = Pigment(186, 183, 168), moss = Pigment(104, 119, 86);
+                for (int i = 0; i < count; i++)
+                {
+                    float h = (v[i].y - low.y) / size.y;
+                    float fold = Mathf.SmoothStep(0, 1, Mathf.InverseLerp(.05f, .40f, bend[i]));
+                    float seat = 1 - Mathf.SmoothStep(0, 1, h * 3.7f);
+                    float edge = Mathf.Clamp01(1 - Mathf.Abs(normals[i].y - .69f) * 4.8f) * (1 - seat);
+                    Color cover = colours[i];
+                    float green = Mathf.Lerp(cover.a, Mathf.SmoothStep(0, 1, cover.a), .58f);
+                    float recess = Mathf.Max(fold, seat);
+                    float stain = Mathf.Lerp(.17f * edge, .36f, recess);
+                    Color wash = Color.Lerp(lip, shadow, recess);
+                    wash = Color.Lerp(wash, moss, fold * .58f);
+                    float alpha = green + stain * (1 - green);
+                    wash = Color.Lerp(wash, cover, green / Mathf.Max(.001f, alpha));
+                    wash.a = alpha; paint[i] = wash;
+                }
+            }
+
+            // 12-13 (QX-G, ground/stone): One uninterrupted turn around all side faces. Split only the repeat seam and the broad XZ cap, under the soft lip. 建议
+            var turns = new float[count];
+            for (int i = 0; i < count; i++)
+            {
+                var radial = v[i] - bounds.center;
+                turns[i] = .5f + Mathf.Atan2(radial.z, radial.x) / (2 * Mathf.PI);
+            }
+            var chart = new int[count * 3];
+            var taken = new bool[count];
+            int Project(int i, bool cap, bool wrap)
+            {
+                int plane = cap ? 2 : wrap && turns[i] < .5f ? 1 : 0;
+                int slot = i * 3 + plane;
+                if (chart[slot] != 0) return chart[slot] - 1;
+                var p = v[i];
+                float u = cap ? .30f * p.x : turns[i] + plane;
+                float band = cap ? .35f + .36f * (p.z - bounds.center.z) / size.z : .12f + .42f * (p.y - low.y) / size.y;
+                var coord = new Vector2(phase + u, wet ? p.y : band);
+                int index = i;
+                if (taken[i])
+                {
+                    index = v.Count;
+                    v.Add(p); uv.Add(coord); paint.Add(paint[i]); normals.Add(normals[i]);
+                }
+                else { taken[i] = true; uv[i] = coord; }
+                chart[slot] = index + 1;
+                return index;
+            }
+            // 12-13 (QX-G, ground/stone): Use the geometric face rather than the softened shading normal. Cross U=1 by one whole repeat, never back across the atlas. 建议
+            for (int t = 0; t < end; t += 3)
+            {
+                int a = tri[t], b = tri[t + 1], c = tri[t + 2];
+                Vector3 face = Vector3.Cross(v[b] - v[a], v[c] - v[a]);
+                bool cap = Mathf.Abs(face.y) >= .78f * face.magnitude;
+                float lo = Mathf.Min(turns[a], Mathf.Min(turns[b], turns[c]));
+                float hi = Mathf.Max(turns[a], Mathf.Max(turns[b], turns[c]));
+                bool wrap = hi - lo > .5f;
+                // 12-13 (QX-G, ground/stone): Two sloped shoulders span the pole. A half-turn after unwrap means a cylindrical chart still folds there. 建议
+                if (wrap && !cap)
+                {
+                    float Wrapped(int i) => turns[i] < .5f ? turns[i] + 1 : turns[i];
+                    float left = Mathf.Min(Wrapped(a), Mathf.Min(Wrapped(b), Wrapped(c)));
+                    cap = Mathf.Max(Wrapped(a), Mathf.Max(Wrapped(b), Wrapped(c))) - left > .5f;
+                }
+                tri[t] = Project(a, cap, wrap); tri[t + 1] = Project(b, cap, wrap); tri[t + 2] = Project(c, cap, wrap);
+            }
+            // 12-13 (QX-G, ground/stone): Glaze both sides of the crown seam with the same slate wash. Keep the painted moss and lower faces. 建议
+            if (!wet && !ore)
+            {
+                Color slate = Pigment(132, 142, 151);
+                for (int i = 0; i < count; i++)
+                {
+                    int j = i * 3;
+                    if (chart[j + 2] == 0 || (chart[j] == 0 && chart[j + 1] == 0)) continue;
+                    Color c = paint[i];
+                    float up = Mathf.Clamp01(normals[i].y);
+                    float add = .64f * up * (1 - c.a);
+                    if (add <= 0) continue;
+                    float alpha = c.a + add;
+                    c = Color.Lerp(c, slate * (.77f + .35f * up), add / alpha);
+                    c.a = alpha;
+                    for (int k = j; k < j + 3; k++) if (chart[k] > 0) paint[chart[k] - 1] = c;
+                }
+            }
+            // 12-13 (QX-G, ground/stone): Cut one tapered fault into a broad dry facet. Do not mark river cobbles, ore beds or the attached grass. 建议
+            if (!wet && !ore && count > 98)
+                Inlay(v, uv, tri, normals, paint, end, phase);
+            mesh.SetVertices(v); mesh.SetUVs(0, uv); mesh.SetColors(paint);
+            mesh.SetNormals(normals); mesh.SetTriangles(tri, 0);
+        }
+
+        // 12-13 (QX-G, ground/stone): Subdivide inside one triangle. Keep its three outer edges, planar depth, UV interpolation and fitted footprint intact. 建议
+        static void Inlay(List<Vector3> v, List<Vector2> uv, List<int> tri, List<Vector3> normals,
+            List<Color32> paint, int end, float phase)
+        {
+            int at = -1;
+            float best = .045f;
+            for (int t = 0; t < end; t += 3)
+            {
+                int p = tri[t], q = tri[t + 1], r = tri[t + 2];
+                var face = Vector3.Cross(v[q] - v[p], v[r] - v[p]);
+                float area = face.magnitude;
+                if (face.y < -.08f * area) continue;
+                float score = area * (1 - (paint[p].a + paint[q].a + paint[r].a) / 765f);
+                if (score > best) { best = score; at = t; }
+            }
+            if (at < 0) return;
+            int a = tri[at], b = tri[at + 1], c = tri[at + 2];
+            float width = Mathf.Min(.068f, .021f / Vector3.Distance(v[a], v[b]));
+            Color dark = Pigment(63, 69, 75);
+            int Point(float along, float across, float ink)
+            {
+                float u = (1 - along) * (.42f + .16f * phase) + across;
+                float w = 1 - along - u;
+                v.Add(v[a] * w + v[b] * u + v[c] * along);
+                uv.Add(uv[a] * w + uv[b] * u + uv[c] * along);
+                normals.Add((normals[a] * w + normals[b] * u + normals[c] * along).normalized);
+                Color wash = (Color)paint[a] * w + (Color)paint[b] * u + (Color)paint[c] * along;
+                paint.Add(Color.Lerp(wash, dark, ink));
+                return v.Count - 1;
+            }
+            // 12-13 (QX-G, ground/stone): Narrow the second shoulder and feather both ends. The original winding carries through both fans. 建议
+            int start = Point(.06f, 0, 0), tip = Point(.79f, .013f, 0);
+            int l = Point(.29f, .047f - width, 0), m = Point(.29f, .047f, .84f), r1 = Point(.29f, .047f + width, 0);
+            width *= .62f;
+            int l2 = Point(.51f, -.018f - width, 0), m2 = Point(.51f, -.018f, .72f), r2 = Point(.51f, -.018f + width, 0);
+            tri[at + 2] = start;
+            tri.InsertRange(end, new[] {
+                a,start,l, start,m,l, start,r1,m, start,b,r1,
+                a,l,l2, l,m,l2, l2,m,m2, m,r1,m2, m2,r1,r2, r1,b,r2,
+                a,l2,tip, l2,m2,tip, m2,r2,tip, r2,b,tip, a,tip,c, tip,b,c
+            });
         }
 
         // 12-12 (QT, precision round): Sage, fresh grass, sun, slate and cream stone from IslandTerrain. Vertex paints arrive in working colour space. 建议

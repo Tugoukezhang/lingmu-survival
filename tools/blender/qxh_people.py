@@ -311,50 +311,99 @@ def secondary(m, pivots, clip):
         keys(m,name,2,np.ones((len(u),3)))
 
 
-# // 12-13 (QX-H, characters): Store only affected vertex deltas, so blinking and the big-island UV remap keep working. 建议
-def expressions(fb, mesh, xyz):
-    def elem(key,tags,*values):
-        return parse_fbx.FBXElem(key,list(values),bytearray(tags),[])
-    def add(parent,typ,name,kind,cls):
-        i=fb.next_id
-        fb.next_id+=1
-        ob=elem(typ,b'LSS',i,name+b'\x00\x01'+cls,kind)
-        ob.elems.append(elem(b'Version',b'I',100))
-        fb.objects.append(ob)
-        fb.links.append(elem(b'C',b'SLL',b'OO',i,parent.props[0]))
-        return ob
-    base=add(mesh,b'Deformer',b'QXFace',b'BlendShape',b'Deformer')
-    x,y,z=xyz.T
-    front=smooth((-y-.087)/.024)
-    dx=abs(x)-.049
-    dz=z-.728
-    eye=front*smooth((.051-np.hypot(dx,dz))/.03)
-    lip=front*smooth((.039-np.hypot(x,z-.674))/.021)
-    for name,open_eye,wide,up,stretch in [(b'QXSmile',-.24,.18,.009,.12),(b'QXAha',.19,-.29,-.004,.42)]:
-        # // 12-13 (QX-H, characters): Lift corners and narrow lids or open eyes and stretch the lip centre. Never include the nape. 建议
-        off=np.zeros_like(xyz)
-        off[:,0]=np.sign(x)*dx*eye*.072 + wide*x*lip
-        off[:,2]=eye*(dz*open_eye+(.001 if wide>0 else .003))+lip*(up*(abs(x)/.022-.35)+stretch*(z-.674))
-        ii=np.flatnonzero(np.linalg.norm(off,axis=1)>.00001)
-        channel=add(base,b'Deformer',name,b'BlendShapeChannel',b'SubDeformer')
-        channel.elems.extend([elem(b'DeformPercent',b'D',0.),elem(b'FullWeights',b'd',array('d',[100.]))])
-        shape=add(channel,b'Geometry',name,b'Shape',b'Geometry')
-        shape.elems.extend([elem(b'Indexes',b'i',array(data_types.ARRAY_INT32,ii.tolist())),
-                           elem(b'Vertices',b'd',array('d',off[ii].ravel())),elem(b'Normals',b'd',array('d',[0.])*(3*len(ii)))])
-        print(name,len(ii),'max delta mm',round(float(np.linalg.norm(off,axis=1).max()*METRES*1000),2))
-    counts=Counter(o.id for o in fb.objects)
-    defs=child(fb.root,b'Definitions')
+# // 12-13 (QX-H, characters): Strip every mesh, material and non-locomotion stack. Never serialize the hero skin or alter its UV stamp. 建议
+def motion_only(fb):
+    from hashlib import sha256
+    hero = FOLDER / 'H01_hero.fbx'
+    digest = sha256(hero.read_bytes()).hexdigest()
+    assert digest == '3afea147e8afb3489a8a9c791aff0bed312e0f57a110d5624ea3d8153ed5ac88'
+    takes = aliases()
+    idle = Motion(fb, takes['idle'])
+    align(fb, takes['run'])
+    keep = {o.props[0] for o in fb.objects if o.id == b'NodeAttribute' or
+            (o.id == b'Model' and o.props[2] != b'Mesh')}
+    selected = {takes[k] for k in ('walk', 'run')}
+    for clip in ('walk', 'run'):
+        gait(Motion(fb, takes[clip]), idle, clip == 'run')
+        nodes = [fb.stacks[takes[clip]].props[0]]
+        for node in nodes:
+            nodes.extend(edge.props[1] for edge in fb.by_parent[node])
+        keep.update(nodes)
+    fb.objects[:] = [o for o in fb.objects if o.props[0] in keep]
+    fb.links[:] = [e for e in fb.links if e.props[1] in keep and (not e.props[2] or e.props[2] in keep)]
+    fb.takes[:] = [t for t in fb.takes if t.id == b'Current' or t.props[0].decode() in selected]
+    counts = Counter(o.id for o in fb.objects)
+    counts[b'GlobalSettings'] = 1
+    defs = child(fb.root, b'Definitions')
+    defs.elems[:] = [o for o in defs.elems if o.id != b'ObjectType' or o.props[0] in counts]
     for entry in defs.elems:
-        if entry.id==b'ObjectType' and entry.props[0] in counts:
-            child(entry,b'Count').props[0]=counts[entry.props[0]]
-    child(defs,b'Count').props[0]=sum(child(e,b'Count').props[0] for e in defs.elems if e.id==b'ObjectType')
+        if entry.id == b'ObjectType':
+            child(entry, b'Count').props[0] = counts[entry.props[0]]
+    child(defs, b'Count').props[0] = sum(counts.values())
+    path = CHECK / 'H01_hero_motion.fbx'
+    encode_bin.write(str(path), encode_element(fb.root), fb.version)
+    after = AnimationFile(path)
+    assert set(after.stacks) == selected
+    assert not any(o.id in (b'Geometry', b'Deformer', b'Pose', b'Texture', b'Material', b'Video') for o in after.objects)
+    assert sum(o.props[2] == b'LimbNode' for o in after.models.values()) == 75
+    assert after.parent_names() == fb.parent_names()
+    assert all(e.props[1] in after.ids and (e.props[2] == 0 or e.props[2] in after.ids) for e in after.links)
+    for clip in ('walk', 'run'):
+        m = Motion(after, takes[clip])
+        stats(m, clip)
+        for bone in ('Left_Foot', 'Right_Foot', 'Left_Hand', 'Right_Hand', 'Head'):
+            pts = pos(m, bone)
+            assert np.linalg.norm(pts[0] - pts[-1]) < .0008
+    assert sha256(hero.read_bytes()).hexdigest() == digest
+    print(path.name, counts, digest)
+
+
+# // 12-13 (QX-H, characters): Relax Lumi's outstretched sleeves and bring her hands forward of the skirt, preserving all idle gestures. 建议
+def relax_lumi(fb):
+    from hashlib import sha256
+    assert sha256((FOLDER/'B03_npc_lumi.fbx').read_bytes()).hexdigest() == 'ccaa63b7ea5e31b87cbd8fc9596d9cd10616cace3667312aad217511469e0373'
+    take = 'Armature|idle'
+    m = Motion(fb, take)
+    for side, suffix, sign in SIDES:
+        parent = m.rotation(side + 'Shoulder')
+        for joint, end, helper, swing, spread in (
+                ('UpperArm', 'LowerArm', 'shoulder_vol', 44, 32),
+                ('LowerArm', 'Hand', 'elbow_vol', 85, -17)):
+            name = side + joint
+            old = m.rotation(name)
+            axis = unit(old[0].apply(m.track(side + end, 0)[0]))
+            target = direction(np.array([swing]), np.array([-sign * spread]))[0]
+            desired = aim(axis, target) * old
+            joint_local = parent.inv() * desired
+            delta = joint_local * local(m, name).inv()
+            turn(m, helper + suffix, R.from_rotvec(delta.as_rotvec() * .5) * local(m, helper + suffix))
+            turn(m, name, joint_local)
+            parent = desired
+    # // 12-13 (QX-H, characters): Check the sleeves against all takes with the same four-weight limit. 建议
+    mesh = next(o for o in fb.objects if o.id == b'Geometry')
+    xyz = np.asarray(child(mesh,b'Vertices').props[0]).reshape(-1,3)
+    fit_clothes(fb,mesh,xyz,{t.split('|')[-1]:t for t in fb.stacks})
+    path = CHECK / 'B03_npc_lumi.fbx'
+    encode_bin.write(str(path), encode_element(fb.root), fb.version)
+    check = AnimationFile(path)
+    assert list(check.stacks) == list(fb.stacks)
+    new = Motion(check, take)
+    for side, _, _ in SIDES:
+        v = pos(new, side + 'Hand') - pos(new, side + 'UpperArm')
+        print(side, 'shoulder to hand', np.degrees(np.arctan2(abs(v[:, 0]), -v[:, 2])).mean())
 
 
 # // 12-13 (QX-H, characters): Stage one asset. Verify before copying, never allow double application.
 def main():
     fb=AnimationFile(FOLDER/(FOLDER.name+'.fbx'))
+    # // 12-13 (QX-H, characters): H01 is strictly input-only. The merged Lumi already has the five spring joints.
+    CHECK.mkdir(exist_ok=True, parents=True)
+    if HERO:
+        return motion_only(fb)
+    if ID == 'B03' and 'QXHair' in fb.models:
+        return relax_lumi(fb)
     assert 'QXHair' not in fb.models
-    takes=aliases() if HERO else {t.split('|')[-1]:t for t in fb.stacks}
+    takes={t.split('|')[-1]:t for t in fb.stacks}
     for clip in ('walk','run'):
         stats(Motion(fb,takes[clip]),'before '+clip)
     mesh=next(o for o in fb.objects if o.id==b'Geometry')
@@ -370,8 +419,6 @@ def main():
             gestures(m)
         secondary(m,pivots,clip)
     fit_clothes(fb,mesh,xyz,takes)
-    if HERO:
-        expressions(fb,mesh,xyz)
     path=CHECK/(FOLDER.name+'.fbx')
     CHECK.mkdir(exist_ok=True,parents=True)
     encode_bin.write(str(path),encode_element(fb.root),fb.version)

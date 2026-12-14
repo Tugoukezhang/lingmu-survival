@@ -18,6 +18,11 @@ namespace Lingmu.Game
         int corner, destination, lastClock, move, wave, fidget;
         float nextFidget, gestureUntil;
         bool nearby, greeting;
+        // 12-13 (QX-H, characters): Share the live speaker identity and keep each person's calibrated stride.
+        public bool Speaking { get; private set; }
+        float travel;
+        Player.PlayerMover hero;
+        internal Transform Listener => hero && hero.model ? hero.model : null;
 
         internal void SetRoute(Spot spot, TownArea area, TownArea.Waypoint[] waypoints)
         {
@@ -43,6 +48,8 @@ namespace Lingmu.Game
             anim = GetComponentInChildren<Animator>();
             if (anim && !anim.runtimeAnimatorController) anim = null;
             move = State("Move"); wave = State("greet_01", "happy", "wave"); fidget = State("look_around", "look_around_01", "idle_02");
+            // 12-13 (QX-H, characters): Register the resident after Toon and Blink have bound the materials.
+            CharacterLife.Bind(anim, transform, null, this);
             corner = destination = Stop(GameSession.I.S.clock);
             var at = path[corner];
             // 12-05 (polish): on entry they're already at today's post. Only a clock change sends them walking.
@@ -70,6 +77,10 @@ namespace Lingmu.Game
             if (lastClock != session.S.clock) destination = Stop(session.S.clock);
             var toward = session.player.position - transform.position; toward.y = 0;
             bool close = toward.sqrMagnitude <= 9f, paused = session.Clock.Paused;
+            // 12-13 (QX-H, characters): Do not animate the other residents when the dialogue camera cuts in.
+            if (!hero) hero = session.player.GetComponent<Player.PlayerMover>();
+            Speaking = close && hero && hero.Speaker == transform;
+            travel = 0;
             if (gestureUntil > 0 && (paused || Time.time >= gestureUntil)) EndGesture();
             if (!paused && close && !nearby && town.TryCue(talk.key, 40f))
             {
@@ -80,13 +91,35 @@ namespace Lingmu.Game
             }
             nearby = close;
             bool moving = false;
-            if (greeting || (paused && close && Player.OrbitCamera.Close))
+            // 12-13 (QX-H, characters): At a stop, face a visitor inside the town's talk radius without holding up a patrol. 建议
+            bool receiving = !paused && corner == destination && transform.position == path[corner].pos &&
+                toward.sqrMagnitude <= (70f / GameSession.PxPerMeter) * (70f / GameSession.PxPerMeter);
+            if (greeting || Speaking || receiving)
             {
                 if (toward.sqrMagnitude > .001f) Turn(Quaternion.LookRotation(toward));
             }
             else if (!paused) moving = Walk();
-            if (anim) anim.SetFloat(Speed, moving ? 1f : 0f);
+            // 12-13 (QX-H, characters): Blend without changing schedules. Play gestures at normal speed. 建议
+            if (anim) SetPace(anim, talk.key, moving ? travel : 0, true);
             talk.pos = transform.position;
+        }
+
+        // 12-13 (QX-H, characters): Shared between patrols and the ceremony. Match distance per authored 56/30-frame clip. 建议
+        internal static void SetPace(Animator actor, string key, float speed, bool smooth)
+        {
+            var (walk, run) = key switch
+            {
+                "granny" => (.2938f, .676f), "ali" => (.585f, 1.534f),
+                "lumi" => (.4238f, 1.183f), _ => (.377f, .910f)
+            };
+            float fraction = Mathf.Clamp01(speed / walk);
+            float want = fraction * 368 / Mathf.Lerp(56, 368, fraction) + Mathf.InverseLerp(walk, run, speed);
+            float param = smooth ? Mathf.MoveTowards(actor.GetFloat(Speed), want, Time.deltaTime * 14) : want;
+            actor.SetFloat(Speed, param);
+            float blend = Mathf.Clamp01(param - 1);
+            float rate = param < 1 ? walk * 56 * param / Mathf.Lerp(368, 56, param)
+                : Mathf.Lerp(walk * 56, run * 30, blend) / Mathf.Lerp(56, 30, blend);
+            actor.speed = speed > 0 ? Mathf.Clamp(speed / Mathf.Max(.01f, rate), .55f, 1.35f) : 1;
         }
 
         bool Walk()
@@ -105,9 +138,13 @@ namespace Lingmu.Game
                 return false;
             }
             if (gestureUntil > 0) EndGesture();
+            // 12-13 (QX-H, characters): Rotate before translating through a sharp corner. Ease out on the last step. 建议
+            var heading = Quaternion.LookRotation(stop.pos - here);
+            Turn(heading);
+            if (Quaternion.Angle(transform.rotation, heading) > 60 || Time.deltaTime <= 0) return false;
             var next = Vector3.MoveTowards(here, stop.pos, Pace * Time.deltaTime);
             if (!town.walk.FootFits(next)) return false;
-            Turn(Quaternion.LookRotation(stop.pos - here));
+            travel = Vector3.Distance(here, next) / Time.deltaTime;
             transform.position = next;
             return true;
         }
@@ -120,6 +157,7 @@ namespace Lingmu.Game
                 anim.CrossFadeInFixedTime(move, .18f, 0);
         }
 
-        void Turn(Quaternion want) => transform.rotation = Quaternion.Slerp(transform.rotation, want, 1 - Mathf.Exp(-Time.deltaTime * 5f));
+        // 12-13 (QX-H, characters): A bounded turn avoids the long tail of an asymptotic rotation. 建议
+        void Turn(Quaternion want) => transform.rotation = Quaternion.RotateTowards(transform.rotation, want, Time.deltaTime * 430f);
     }
 }

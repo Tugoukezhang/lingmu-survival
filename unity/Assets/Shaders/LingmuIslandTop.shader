@@ -3,7 +3,7 @@
 //   and _SplatMap (R=wear, G=soil/stone, B=sand+water, A=tall grass or the inlaid fountain course).
 // - Dual-frequency world-space macro variation breaks tile repetition; height-based border blending carves crisp edges.
 // - Gouache Half-Lambert lighting with cool sky shadow tint aligned to Lingmu/Toon, plus cloud-shadow cookies & fog.
-// - Mobile budget: 10 material texture samples per pixel in ForwardLit, half precision, no loops/dynamic branches, SRP Batcher ready.
+// 12-13 (QX-G, ground/stone): Eleven forward material reads including the packed near-field tile. No extra depth or shadow fetch. 建议
 Shader "Lingmu/IslandTop"
 {
     Properties
@@ -25,6 +25,9 @@ Shader "Lingmu/IslandTop"
         _DetailMap ("Near Grass Strokes (R, painted value 0.5 = none)", 2D) = "gray" {}
         _DetailTile ("Inv Tile Metres (Strokes)", Float) = 0.8
         _DetailStrength ("Stroke Strength", Range(0, 4)) = 0
+        // 12-13 (QX-G, ground/stone): Strength, field flag and the town centre in tile metres. Other consumers default to the old surface. 建议
+        [HideInInspector] _SurfaceDetail ("Ground detail", Vector) = (0, 0, 0, 0)
+        [HideInInspector] _ReliefMap ("Tufts, grit, slope XZ", 2D) = "gray" {}
         // 12-12 (QR, review round 9): Match the local GrassField without touching the other terrain layers. 建议
         _TickContrast ("Grass stroke contrast", Range(0, 1)) = 1
 
@@ -57,10 +60,13 @@ Shader "Lingmu/IslandTop"
             TEXTURE2D(_BaseMap);     SAMPLER(sampler_BaseMap);
             TEXTURE2D(_SplatMap);    SAMPLER(sampler_SplatMap);
             TEXTURE2D(_GrassMap);    SAMPLER(sampler_GrassMap);
-            TEXTURE2D(_GrassNormal);
+            // 12-13 (QX-G, ground/stone): Keep the paint bias off normal/tick data. The field uses its own imported sampler.
+            TEXTURE2D(_GrassNormal); SAMPLER(sampler_GrassNormal);
+            TEXTURE2D(_ReliefMap); SAMPLER(sampler_ReliefMap);
             TEXTURE2D(_MeadowMap);
             TEXTURE2D(_PathMap);
-            TEXTURE2D(_SlotGMap);
+            // 12-13 (QX-G, ground/stone): Switching the slot to soil must also switch its filtering.
+            TEXTURE2D(_SlotGMap); SAMPLER(sampler_SlotGMap);
             TEXTURE2D(_SlotGNormal);
             TEXTURE2D(_SandMap);
             TEXTURE2D(_DetailMap);
@@ -68,6 +74,8 @@ Shader "Lingmu/IslandTop"
             CBUFFER_START(UnityPerMaterial)
                 float4 _BaseMap_ST;
                 float4 _TileScales;
+                // 12-13 (QX-G, ground/stone): Keep radial distances in float precision on mobile.
+                float4 _SurfaceDetail;
                 half4 _BaseColor;
                 half4 _ShadowTint;
                 half4 _DeepTint;
@@ -189,6 +197,32 @@ Shader "Lingmu/IslandTop"
                 return o;
             }
 
+            // 12-13 (QX-G, ground/stone): Match Plaza's twenty wedges in metre space. The low-resolution base holds their washes, not their bevel normals. 建议
+            half2 CourseBevel(float2 p, float pixel, half speck, inout half3 paint)
+            {
+                float radius = length(p);
+                float2 radial = float2(p.x, -p.y) / radius;
+                float wedge = (atan2(p.y, p.x) * .159154943f + .013f) * 20.0f;
+                float side = (frac(wedge + .5f) - .5f) * (.314159265f * radius);
+                float end = min(radius - 1.09f, 1.72f - radius);
+                float cut = min(abs(side), end);
+                float corner = max(0.0f, .043f - abs(side) - abs(end));
+                cut -= corner * .44f + float(speck) * .011f;
+                float feather = clamp(pixel * .45f, .003f, .026f);
+                half seam = 1.0h - smoothstep(.010f - feather, .010f + feather, abs(cut));
+                half shoulder = smoothstep(.003f, .019f, cut) * (1.0h - smoothstep(.019f, .049f, cut));
+                // 12-13 (QX-G, ground/stone): At grazing angles the two-centimetre grout line falls below one pixel. Fade its slope with the ink. 建议
+                half clarity = 1.0h - smoothstep(.026f, .079f, pixel);
+                seam *= clarity; shoulder *= clarity;
+                half damp = 1.0h - smoothstep(1.12f, 1.37f, radius + .07f * speck);
+                half lichen = seam * smoothstep(-.14h, .30h, speck);
+                paint *= 1.0h - .37h * seam + .115h * shoulder - .09h * damp + .074h * speck;
+                paint = lerp(paint, paint.ggg * half3(.88h, .97h, .81h), lichen * .40h);
+                float2 lip = abs(side) < end ? float2(-radial.y, radial.x) * sign(side)
+                    : radial * (radius < 1.405f ? -1.0f : 1.0f);
+                return half2(lip) * (shoulder * .37h);
+            }
+
             half4 frag(Varyings i) : SV_Target
             {
                 // 1-2: island silhouette clip + splat weights
@@ -207,11 +241,13 @@ Shader "Lingmu/IslandTop"
                 half4 grassTex  = SAMPLE_TEXTURE2D(_GrassMap,  sampler_GrassMap, lawnUV * _TileScales.x);
                 half4 meadowTex = SAMPLE_TEXTURE2D(_MeadowMap, sampler_GrassMap, meadowUV * _TileScales.y);
                 half4 pathTex   = SAMPLE_TEXTURE2D(_PathMap,   sampler_GrassMap, wxz * _TileScales.z);
-                half4 slotGTex  = SAMPLE_TEXTURE2D(_SlotGMap,  sampler_GrassMap, wxz * _TileScales.w);
+                // 12-13 (QX-G, ground/stone): Sample each data type with its own bias.
+                half4 slotGTex  = SAMPLE_TEXTURE2D(_SlotGMap,  sampler_SlotGMap, wxz * _TileScales.w);
                 half4 sandTex   = SAMPLE_TEXTURE2D(_SandMap,   sampler_GrassMap, wxz * _SandTile);
                 // 8-9: grass & soil/stone tangent-space normals
-                half3 grassN = UnpackNormalScale(SAMPLE_TEXTURE2D(_GrassNormal, sampler_GrassMap, lawnUV * _TileScales.x), _GrassBump);
-                half3 slotGN = UnpackNormalScale(SAMPLE_TEXTURE2D(_SlotGNormal, sampler_GrassMap, wxz * _TileScales.w), _SlotGBump);
+                // 12-13 (QX-G, ground/stone): Match the unbiased tiled normal sampler across both layers.
+                half3 grassN = UnpackNormalScale(SAMPLE_TEXTURE2D(_GrassNormal, sampler_GrassNormal, lawnUV * _TileScales.x), _GrassBump);
+                half3 slotGN = UnpackNormalScale(SAMPLE_TEXTURE2D(_SlotGNormal, sampler_GrassNormal, wxz * _TileScales.w), _SlotGBump);
 
                 half variation = (macro - 0.5h) * _MacroMix;
                 half meadowW = saturate(lerp(splat.a + variation, splat.a * (1.0h + variation), _GroundZones))
@@ -236,7 +272,8 @@ Shader "Lingmu/IslandTop"
                 grassCol = lerp(grassCol, straw, warm) * lerp(half3(1, 1, 1), half3(.69h, .82h, .98h), cool);
                 // 12-12 (QT, precision round): Stretch the existing fans along the warped mowing direction, still one detail fetch. 建议
                 float2 brushUV = float2(.84f * lawnUV.x + .54f * lawnUV.y, .55f * lawnUV.y - .35f * lawnUV.x) * _DetailTile;
-                half stroke = SAMPLE_TEXTURE2D(_DetailMap, sampler_GrassMap, brushUV).r;
+                // 12-13 (QX-G, ground/stone): The fine ticks have their own derivative fade already.
+                half stroke = SAMPLE_TEXTURE2D(_DetailMap, sampler_GrassNormal, brushUV).r;
                 // Art/Ground imports as sRGB (Editor/LingmuModelImport), so a painted 0.5 samples as ~0.21: back to the painted value
                 #ifndef UNITY_COLORSPACE_GAMMA
                     stroke = FastLinearToSRGB(stroke);
@@ -252,23 +289,56 @@ Shader "Lingmu/IslandTop"
                 half resolved = smoothstep(0.5, 1.5, strokePx);
                 grassCol *= 1.0h + (stroke - 0.5h) * _DetailStrength * 0.7h * nearW * strokePatch * resolved * _TickContrast;
 
+                // 12-13 (QX-G, ground/stone): A four-metre signed brush tile. Break phase with the existing wash, keeping the strokes still as the lens moves. 建议
+                float2 reliefUV = wxz * .25f + float2(m1, wash) * .13f;
+                half4 relief = (SAMPLE_TEXTURE2D(_ReliefMap, sampler_ReliefMap, reliefUV) * 2.0h - 1.0h)
+                    * (half(_SurfaceDetail.x) * nearW);
+                half grassStroke = relief.r * (.64h + .36h * meadowW + .28h * strokePatch);
+                grassCol *= 1.0h + .27h * grassStroke + half(_SurfaceDetail.x) * .105h * (wash - .5h);
+
                 // Height-eroded transitions: path -> grass, slotG (farm soil / town plaza) -> grass+path, sand -> shoreline
-                half pathW = lerp(HeightMask(splat.r, grassH, pathTex.a, _BlendDepth), splat.r, 0.54h * _GroundZones);
+                // 12-13 (QX-G, ground/stone): Part the verge along tuft tips, leave path centres packed and both solid endpoints untouched. 建议
+                half shoulder = splat.r * (1.0h - splat.r) * 4.0h;
+                half wear = saturate(splat.r + shoulder * (.13h * relief.g - .31h * grassStroke));
+                half pathW = lerp(HeightMask(wear, grassH, pathTex.a, _BlendDepth), wear, 0.54h * _GroundZones);
                 half3 packedDirt = lerp(pathTex.rgb * (0.96h - 0.05h * _GroundZones + 0.08h * m1),
                     baseMap.rgb, 0.48h * _GroundZones);
+                // 12-13 (QX-G, ground/stone): Short flecks accumulate in the shoulder and spare the trampled centre. 建议
+                packedDirt *= 1.0h + relief.g * (.10h + .22h * shoulder);
                 half3 albedo = lerp(grassCol, packedDirt, pathW);
                 half curH = lerp(grassH, pathTex.a, pathW);
 
-                half slotGW = HeightMask(splat.g, curH, slotGTex.a, _BlendDepth * 0.85h);
+                // 12-13 (QX-G, ground/stone): The planted edge can break into lawn without touching footsteps or the dry expansion plot. 建议
+                half field = half(_SurfaceDetail.y);
+                half slotMask = saturate(splat.g - field * grassStroke * splat.g * (1.0h - splat.g) * .86h);
+                half slotGW = HeightMask(slotMask, curH, slotGTex.a, _BlendDepth * 0.85h);
                 half fountainCourse = _GroundZones * smoothstep(0.50h, 0.90h, min(splat.g, splat.a));
                 half3 paving = lerp(slotGTex.rgb, baseMap.rgb, fountainCourse);
+                // 12-13 (QX-G, ground/stone): Share the same clods on flat soil and on both plot submeshes. 建议
+                paving *= 1.0h + .22h * field * relief.g;
+                // 12-13 (QX-G, ground/stone): Evaluate polar cuts only in the annulus. Keep plaza joint detail separate from farmhouse furrows using the same splat channels. 建议
+                half2 masonry = half2(0, 0);
+                half town = step(.5f, _SurfaceDetail.z);
+                float2 q = float2(wxz.x, -wxz.y) - _SurfaceDetail.zw;
+                float radius2 = dot(q, q);
+                float2 footprint = fwidth(wxz);
+                half ring = town * smoothstep(.70h, .94h, fountainCourse);
+                UNITY_BRANCH if (town > 0 && radius2 > 1.06f && radius2 < 3.18f)
+                {
+                    half3 inset = paving;
+                    masonry = CourseBevel(q, max(footprint.x, footprint.y), relief.g, inset) * ring;
+                    paving = lerp(paving, inset, ring);
+                }
+                paving *= 1.0h + town * (1.0h - ring) * (.086h * relief.g - .095h * (1.0h - slotGTex.a));
                 // 12-13 (QW, owner feedback): Use the local row wash and the mound normals instead of a second, blurred rake.
                 albedo = lerp(albedo, paving, slotGW);
                 curH = lerp(curH, slotGTex.a, slotGW);
 
                 half sandRaw = saturate(splat.b * 2.0h);
-                half sandW = HeightMask(sandRaw, curH, sandTex.a, _BlendDepth);
-                albedo = lerp(albedo, sandTex.rgb, sandW);
+                // 12-13 (QX-G, ground/stone): Let a few clumps reach the dry bank. Keep the shoreline and underwater blend driven by the original blue mask. 建议
+                half bank = saturate(sandRaw - .76h * grassStroke * sandRaw * (1.0h - sandRaw));
+                half sandW = HeightMask(bank, curH, sandTex.a, _BlendDepth);
+                albedo = lerp(albedo, sandTex.rgb * (1.0h + relief.g * .14h), sandW);
 
                 // Pond water floor & shoreline foam lace encoded in B > 0.5
                 half waterW = saturate((splat.b - 0.5h) * 3.125h);
@@ -282,17 +352,27 @@ Shader "Lingmu/IslandTop"
                     // 12-13 (QW, owner feedback): Break up the transition without allowing even the lightest clods to tint the outside edge. 建议
                     half roll = i.fogContact.y;
                     turned = smoothstep(.04h, .94h, roll + (slotGTex.g - .16h) * 3.4h * roll * (1.0h - roll));
-                    albedo = lerp(albedo, slotGTex.rgb * _BaseColor.rgb * .88h, turned);
+                    // 12-13 (QX-G, ground/stone): Only the watered material has a nonwhite tint. Pool pigment in the lows and roll it off at a broken lip. 建议
+                    half damp = saturate((1.0h - _BaseColor.r) * 6.0h) * field;
+                    half rim = 4.0h * roll * (1.0h - roll);
+                    half clay = 1.0h + .22h * field * relief.g - damp * rim * (.17h - .13h * relief.g);
+                    clay += damp * .09h * smoothstep(.38h, .85h, relief.g);
+                    albedo = lerp(albedo, slotGTex.rgb * _BaseColor.rgb * (.88h * clay), turned);
                     slotGW = lerp(slotGW, 1.0h, turned);
                 }
                 else albedo *= _BaseColor.rgb;
 
                 // Blend normals and transform to world space
-                slotGN.xy *= 1.0h - 0.78h * fountainCourse;
+                // 12-13 (QX-G, ground/stone): The inherited farm normal does not describe this colour map. Add the packed slopes in world XZ below. 建议
+                slotGN.xy *= lerp(1.0h - 0.78h * fountainCourse * (1.0h - field), 1.0h - ring, town);
                 // 12-13 (QW, owner feedback): Blend only the measured bump as the actual mesh already slopes across each ridge.
                 half3 nTS = normalize(lerp(grassN * (1.0h - pathW * 0.5h), slotGN, slotGW));
                 nTS = lerp(nTS, half3(0.0h, 0.0h, 1.0h), saturate(sandW + waterW));
-                half3 nWS = normalize(i.normalWS + i.tangentWS * nTS.x + i.bitangentWS * nTS.y);
+                // 12-13 (QX-G, ground/stone): World-aligned soil slopes survive plot yaw. Keep them off paving and below the waterline. 建议
+                half2 grit = relief.ba * lerp(pathW * (.06h + .095h * shoulder), .17h * field, slotGW) * (1.0h - sandW);
+                // 12-13 (QX-G, ground/stone): Let the rolled edge face its own joint. Suppress dry aggregate below the water plane. 建议
+                grit += masonry * slotGW + relief.ba * (.095h * sandW * (1.0h - waterW));
+                half3 nWS = normalize(i.normalWS + i.tangentWS * nTS.x + i.bitangentWS * nTS.y + half3(grit.x, 0, grit.y));
 
                 // Gouache Half-Lambert lighting aligned with Lingmu/Toon
                 Light sun = GetMainLight(TransformWorldToShadowCoord(i.positionWS), i.positionWS, half4(1, 1, 1, 1));

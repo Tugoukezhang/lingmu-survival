@@ -290,6 +290,37 @@ public static class SceneKit
         var fbx = $"{folder}/{Path.GetFileName(folder)}.fbx";
         var clips = AssetDatabase.LoadAllAssetsAtPath(fbx).OfType<AnimationClip>().Where(c => !c.name.StartsWith("__preview")).ToList();
         if (clips.Count == 0) return null;
+        // 12-13 (QX-H, characters): Validate the motion file before deleting the old controller. Only the motion importer may change.
+        // 12-14 (Claude, batch 11 merge): The motion file keeps its own humanoid avatar (see LingmuModelImport); if it
+        // ever fails to import as a valid humanoid with looping walk/run, fall back to H01_hero.fbx's own gait clips
+        // rather than aborting the whole model refresh.
+        bool hero = folder == Chars + "H01_hero";
+        bool heroMotion = false;
+        AnimationClip motionWalk = null, motionRun = null;
+        if (hero)
+        {
+            string pathMotion = folder + "/H01_hero_motion.fbx";
+            var mi = (ModelImporter)AssetImporter.GetAtPath(pathMotion);
+            if (mi)
+            {
+                if (mi.animationType != ModelImporterAnimationType.Human || mi.avatarSetup != ModelImporterAvatarSetup.CreateFromThisModel)
+                {
+                    mi.animationType = ModelImporterAnimationType.Human;
+                    mi.avatarSetup = ModelImporterAvatarSetup.CreateFromThisModel;
+                    mi.sourceAvatar = null;
+                    mi.SaveAndReimport();
+                }
+                var imported = AssetDatabase.LoadAllAssetsAtPath(pathMotion);
+                if (imported.OfType<Mesh>().Any()) throw new System.InvalidOperationException("H01 motion contains geometry");
+                bool avatarOk = imported.OfType<Avatar>().Any(a => a.isHuman && a.isValid);
+                var gait = imported.OfType<AnimationClip>().Where(c => c.humanMotion && c.isLooping).ToList();
+                motionWalk = gait.FirstOrDefault(c => c.name == "walk");
+                motionRun = gait.FirstOrDefault(c => c.name == "run");
+                heroMotion = avatarOk && motionWalk && motionRun;
+                if (!heroMotion)
+                    Debug.LogWarning($"[SceneKit] H01 motion unusable (avatar {avatarOk}, walk {(bool)motionWalk}, run {(bool)motionRun}); using H01_hero.fbx gait");
+            }
+        }
         var path = $"{Folder("Animators")}/{Path.GetFileName(folder)}.controller";
         AssetDatabase.DeleteAsset(path);
         var ctrl = AnimatorController.CreateAnimatorControllerAtPath(path);
@@ -312,12 +343,21 @@ public static class SceneKit
             ? clips.FirstOrDefault(c => c.name == "idle") ?? Find("idle", "breath", "look")
             : Find("idle", "breath", "look");
         ctrl.AddParameter("Speed", AnimatorControllerParameterType.Float);
+        // 12-13 (QX-H, characters): Route humanoid IK to CharacterLife and keep original clip identity for the action filter. 建议
+        if (hero)
+        {
+            idle = clips.Single(c => c.name == "idle");
+            var layers = ctrl.layers;
+            layers[0].iKPass = true;
+            ctrl.layers = layers;
+        }
         var state = ctrl.CreateBlendTreeInController("Move", out var tree);
-        state.iKOnFeet = true;
+        state.iKOnFeet = !hero;
         tree.blendParameter = "Speed"; tree.useAutomaticThresholds = false;
         tree.AddChild(idle ?? walk, 0);
-        tree.AddChild(walk, 1);
-        if (run != null && run != walk) tree.AddChild(run, 2);          // Speed 2: fleeing / charging pets
+        tree.AddChild(heroMotion ? motionWalk : walk, 1);
+        if (heroMotion) tree.AddChild(motionRun, 2);
+        else if (run != null && run != walk) tree.AddChild(run, 2);          // Speed 2: fleeing / charging pets
         if (idle == null) { var ch = tree.children; ch[0].timeScale = 0.12f; tree.children = ch; }
         // action clips (chop, pick_up, water, hit …): a state each, named after the clip, played by PlayerMover.PlayAction /
         // CrossFade; one-shot clips go back to Move by themselves
@@ -476,7 +516,10 @@ public static class SceneKit
     // (with big-island UVs, Editor/LingmuReUV.cs: the rebaked "_big_eyes_closed" one, which fits the new UVs)
     static Texture2D EyesClosed(string folder)
     {
-        var fbx = AssetDatabase.FindAssets("t:Model", new[] { folder }).Select(AssetDatabase.GUIDToAssetPath).FirstOrDefault();
+        // 12-13 (QX-H, characters): Read the unwrap flag from the skin, regardless of FBX enumeration order.
+        var fbx = folder == Chars + "H01_hero"
+            ? folder + "/H01_hero.fbx"
+            : AssetDatabase.FindAssets("t:Model", new[] { folder }).Select(AssetDatabase.GUIDToAssetPath).FirstOrDefault();
         bool big = fbx != null && LingmuReUV.Wants(AssetImporter.GetAtPath(fbx));
         return AssetDatabase.FindAssets("t:Texture2D", new[] { folder }).Select(AssetDatabase.GUIDToAssetPath)
             .Where(p => p.Contains("_eyes_closed") && p.Contains("_big") == big).Select(AssetDatabase.LoadAssetAtPath<Texture2D>).FirstOrDefault();

@@ -103,6 +103,12 @@ namespace Lingmu.World
         [System.NonSerialized] public IslandShape shape;
         public string preset = "home";
         IslandShape S;
+        // 12-13 (QX-G, ground/stone): Let the editor fixture rebuild the old surfaces from the same seed. No player switch.
+        internal static bool ReferencePaint { get;
+#if UNITY_EDITOR
+            set;
+#endif
+        }
 
         // 12-05 P13: phones paint the runtime ground maps at half density (2 maps on HomeIsland: ~17.7 -> ~4.4 MiB).
 #if UNITY_ANDROID || UNITY_IOS
@@ -128,6 +134,9 @@ namespace Lingmu.World
         Texture2D campPalette;
         Material campMat;
         Material topMat, cliffMat, waterMat;
+        // 12-13 (QX-G, ground/stone): The small buried endstone and its attached contact mark belong to the terrain, never the harvest list.
+        GameObject sillRock;
+        bool analyticCourse;
 
         public int Cols => S?.cols ?? 0;
         public int Rows => S?.rows ?? 0;
@@ -173,6 +182,8 @@ namespace Lingmu.World
 
         void Release()
         {
+            // 12-13 (QX-G, ground/stone): Disable the whole assembly before deferred destruction on a same-frame rebuild.
+            if (sillRock) { sillRock.SetActive(false); Drop(sillRock); sillRock = null; }
             Drop(ground); Drop(splatMap);
             Drop(top); Drop(cliff); Drop(water); Drop(topMat); Drop(cliffMat); Drop(waterMat);
             Drop(campDetails); Drop(campPalette); Drop(campMat);
@@ -196,6 +207,9 @@ namespace Lingmu.World
             BuildMask();
             cliff = CliffMesh(); // The small bite in the dock's outer turf lip must also reach the ground alpha.
             BuildDepths();
+            // 12-13 (QX-G, ground/stone): Retain the painted joints if the relief swatch is missing on import.
+            var relief = ReferencePaint ? null : Resources.Load<Texture2D>("Textures/Ground/QxgRelief");
+            analyticCourse = Flush && relief;
             ground = PaintGround(expedition);
             // 12-13 (QV, review round 11): Keep the visual lawn slope separate from the heights shared with the collider.
             top = TopMesh(BakeHeights(GetComponent<IslandWalkMap>()));
@@ -207,6 +221,13 @@ namespace Lingmu.World
                 m.name = key; m.hideFlags = HideFlags.DontSave; return m;
             }
             topMat = Clone("IslandTop");
+            // 12-13 (QX-G, ground/stone): Plot copies inherit this tile. A missing tile leaves a neutral material, including on the arena. 建议
+            if (relief && topMat.HasProperty("_ReliefMap"))
+            {
+                topMat.SetTexture("_ReliefMap", relief);
+                topMat.SetVector("_SurfaceDetail", new Vector4(UsesGroundZones ? 1 : .48f, S.field.HasValue ? 1 : 0,
+                    Flush ? S.cols * .5f : 0, Flush ? S.rows * .5f : 0));
+            }
             if (topMat.HasProperty("_GroundZones")) topMat.SetFloat("_GroundZones", UsesGroundZones ? 1 : 0);
             topMat.SetColor("_BaseColor", Color.white); topMat.SetTexture("_BaseMap", ground);
             if (splatMap && topMat.HasProperty("_SplatMap")) topMat.SetTexture("_SplatMap", splatMap);
@@ -219,7 +240,8 @@ namespace Lingmu.World
                 var soil = Resources.Load<Texture2D>("Textures/Ground/FarmSoil");
                 if (soil) topMat.SetTexture("_SlotGMap", soil);
                 var ts = topMat.GetVector("_TileScales"); ts.w = 1f / 1.35f; topMat.SetVector("_TileScales", ts);
-                topMat.SetFloat("_SlotGBump", .24f);
+                // 12-13 (QX-G, ground/stone): FarmSoil replaces the colour but not the old normal. Let the new matched crumb slopes carry the mound. 建议
+                topMat.SetFloat("_SlotGBump", topMat.HasProperty("_SurfaceDetail") && topMat.GetVector("_SurfaceDetail").y > 0 ? .08f : .24f);
             }
             // 12-13 (QW, owner feedback): Seat the existing pebble painting on the real expedition bed, visible through the shallow strip. 建议
             if (expedition != null && topMat.HasProperty("_SandMap"))
@@ -245,6 +267,8 @@ namespace Lingmu.World
             }
             topMat.SetOverrideTag("RenderType", "TransparentCutout"); topMat.renderQueue = 2450;
             cliffMat = Clone("IslandCliff");
+            // 12-13 (QX-G, ground/stone): Keep the arena cloud rim quiet. Only island walls receive the extra bedding contrast. 建议
+            if (!ReferencePaint && UsesGroundZones && cliffMat.HasProperty("_Bedding")) cliffMat.SetFloat("_Bedding", 1);
             if (cliffMat.HasProperty("_CoastalCooling"))
                 cliffMat.SetFloat("_CoastalCooling", S.dock.HasValue ? (S.home != null ? 1f : .62f) : 0f);
             BuildStones();
@@ -257,6 +281,14 @@ namespace Lingmu.World
                 campMat.SetColor("_BaseColor", Color.white);
                 campMat.SetShaderPassEnabled("SRPDefaultUnlit", false);
                 Show("Camp details", campDetails, campMat);
+                // 12-13 (QX-G, ground/stone): One low natural stone beds the cut sill beside the farm corner, clear of the route and existing log. No collider or interaction. 建议
+                if (Application.isPlaying && !ReferencePaint)
+                {
+                    var f = S.home.FarmRect;
+                    var end = new Vector3(f.x - .47f, -.045f, -f.y + .20f);
+                    sillRock = StoneKit.Rock(transform, transform.TransformPoint(end), 6, .40f);
+                    sillRock.hideFlags = HideFlags.DontSave;
+                }
             }
             var wt = Resources.Load<Material>("Materials/Water");
             if (S.water != null && wt)
@@ -434,6 +466,8 @@ namespace Lingmu.World
             public float top, tone, reach;     // height above the soil (m), 0..1 variety, farthest outline point from c
             // 12-12 (QS, review round 10): Keep the buried appearance and the height queried by feet in sync.
             public bool buried;
+            // 12-13 (QX-G, ground/stone): A fitted border shares the same mesh and contact query, without extending the path.
+            public bool dressed;
             // signed distance to the outline in metres, negative inside (exact inside a convex outline, close enough outside)
             public float Edge(Vector2 p)
             {
@@ -548,6 +582,23 @@ namespace Lingmu.World
                 }
                 // 12-12 (QR, review round 9): Fit the kerb after the regular flags so other streets keep their seeded shapes and tones.
                 LayPavers(seeds, stones, R, wideRows, shopEnd);
+                // 12-13 (QX-G, ground/stone): A short chamfered sill on the lawn side of the north bed log. Keep the corner cobbles and all existing seeds clear. 建议
+                if (!ReferencePaint && S.home != null)
+                {
+                    var f = S.home.FarmRect;
+                    for (int i = 0; i < 4; i++)
+                    {
+                        float wear = Hash(i, 83, S.seed);
+                        var c = new Vector2(f.x + .52f + i * .48f, f.y - .21f);
+                        float x = .228f, y = .106f, cut = .025f + wear * .032f;
+                        var corners = new Vector2[] { new(-x + cut,-y), new(x - .02f,-y), new(x,-y + .02f), new(x,y - .02f),
+                            new(x - .02f,y), new(-x + .02f,y), new(-x,y - .02f), new(-x,-y + cut) };
+                        for (int j = 0; j < corners.Length; j++) corners[j] += c;
+                        var block = new Slab { c = c, poly = corners, reach = .26f, top = .022f + .005f * wear, tone = wear, dressed = true };
+                        slabs.Add(block);
+                        Bin(stones, block, c - Vector2.one * .37f, c + Vector2.one * .37f);
+                    }
+                }
             }
             for (int i = 0; i < roads.Length; ++i)
             {
@@ -674,6 +725,15 @@ namespace Lingmu.World
                     Vector2 v = poly[i], pv = poly[(i + c - 1) % c], nv = poly[(i + 1) % c];
                     float lp = (pv - v).magnitude, ln = (nv - v).magnitude;
                     float cut = Mathf.Min(.022f, .18f * Mathf.Min(lp, ln));   // 建议 (12-06 2nd: .05 rounded every slab into a pebble)
+                    // 12-13 (QX-G, ground/stone): Plane off occasional corners, staying inside the joint and keeping every cell convex. No new RNG advance. 建议
+                    if (!ReferencePaint && Mathf.Min(lp, ln) > .095f && Hash(s, i + 343, S.seed) < (Flush ? .10f : .16f))
+                    {
+                        float chip = Mathf.Min(.058f, .34f * Mathf.Min(lp, ln));
+                        // 12-13 (QX-G, ground/stone): The town has a fixed paving triangle cap. Wear down its corner in place. 建议
+                        if (Flush) tmp.Add(v + ((pv - v) / lp + (nv - v) / ln) * (.46f * chip));
+                        else { tmp.Add(v + (pv - v) * (chip / lp)); tmp.Add(v + (nv - v) * (.62f * chip / ln)); }
+                        continue;
+                    }
                     if (cut < .004f || Flush) { tmp.Add(v); continue; }
                     Vector2 a1 = v + (pv - v) * (cut / lp), a2 = v + (nv - v) * (cut / ln);
                     tmp.Add(a1); tmp.Add(.25f * a1 + .5f * v + .25f * a2); tmp.Add(a2);
@@ -784,6 +844,10 @@ namespace Lingmu.World
             var old = transform.Find("Stepping stones");
             if (slabs.Count == 0 || heights == null) { if (old) old.gameObject.SetActive(false); return; }
             var v = new List<Vector3>(); var uv = new List<Vector2>(); var tri = new List<int>();
+            // 12-13 (QX-G, ground/stone): Use the stone shader's existing paint channel for matte lip light, buried faces and moss. 建议
+            var paint = new List<Color32>();
+            Color Swatch(int rgb) => QualitySettings.activeColorSpace == ColorSpace.Linear ? Ink(rgb).linear : Ink(rgb);
+            Color chalk = Swatch(0xe7dabe), shale = Swatch(0x918b80), joint = Swatch(0x74634e), moss = Swatch(0x798060);
             int index = 0;
             foreach (var s in slabs)
             {
@@ -802,6 +866,13 @@ namespace Lingmu.World
                 float top = s.top;
                 var sink = buried ? new Vector2(Mathf.Cos(h1 * 40), Mathf.Sin(h1 * 40)) * .07f : Vector2.zero;
                 if (buried) k *= 1.3f;
+                // 12-13 (QX-G, ground/stone): Shift the face crop across existing painted fissures. Keep mortar lines straight on dressed blocks. 建议
+                if (!ReferencePaint && !buried)
+                {
+                    k *= s.dressed ? 1.13f : .95f + .17f * s.tone;
+                    sink = new Vector2(h1 - .5f, h2 - .5f) * .060f;
+                    if (s.dressed) { cs = 1; sn = 0; }
+                }
                 Vector2 Turn(Vector2 q) => new Vector2(cs * q.x - sn * q.y, sn * q.x + cs * q.y);
                 Vector3 W(Vector2 q, float lift) => new Vector3(q.x, SurfaceHeightAt(q.x, q.y) + lift, -q.y);
                 int centre = v.Count;
@@ -809,7 +880,11 @@ namespace Lingmu.World
                 int topRing = v.Count;
                 foreach (var q in s.poly)
                 {
-                    var d = q - s.c; var inner = s.c + d * Mathf.Max(0, 1 - Bevel / Mathf.Max(d.magnitude, 1e-4f));
+                    // 12-13 (QX-G, ground/stone): Cap inset at short corners so the fan keeps a nonzero centre. Dressed stones retain a slimmer arris. 建议
+                    var d = q - s.c;
+                    float cut = ReferencePaint ? Bevel : Mathf.Min(.36f * d.magnitude, s.dressed ? .016f :
+                        Bevel * (.72f + .55f * Hash(index, v.Count - topRing, S.seed)));
+                    var inner = s.c + d * Mathf.Max(0, 1 - cut / Mathf.Max(d.magnitude, 1e-4f));
                     var at = Turn(inner - s.c) * k + sink;
                     if (at.magnitude > .25f * .93f) at *= .25f * .93f / at.magnitude;   // stay inside the cell's painted rim
                     v.Add(W(inner, top)); uv.Add(cell + at);
@@ -823,6 +898,21 @@ namespace Lingmu.World
                 {
                     var dir = (q - s.c).normalized;
                     v.Add(W(q + dir * .012f, -.03f)); uv.Add(cell + Turn(dir) * (.25f * Mathf.Lerp(.97f, .70f, OutlineLoss(q))));
+                }
+                // 12-13 (QX-G, ground/stone): Dry worn centre, intermittent chalk shoulder, shaded dirt seat. Paint is coverage, not extra geometry. 建议
+                if (!ReferencePaint)
+                {
+                    Color32 Wash(Color c, float amount) { c.a = amount; return c; }
+                    var body = Color.Lerp(shale, chalk, s.dressed ? .38f + .26f * s.tone : s.tone);
+                    paint.Add(Wash(body, buried ? .28f : .14f));
+                    for (int i = 0; i < n; i++)
+                        paint.Add(Wash(Color.Lerp(body, chalk, .60f), .12f + .16f * Hash(index, i, S.seed)));
+                    foreach (var q in s.poly)
+                    {
+                        float lichen = Fade(.49f, .70f, Mathf.PerlinNoise(q.x * 2.7f, q.y * 2.7f));
+                        paint.Add(Wash(Color.Lerp(joint, moss, lichen), (buried ? .39f : .18f) + .32f * lichen));
+                    }
+                    if (!Flush) for (int i = 0; i < n; i++) paint.Add(Wash(joint, .64f));
                 }
                 // the tile -> world flip (z = -y) mirrors the outline: pick the winding that faces up
                 bool flip = Vector3.Cross(v[topRing] - v[centre], v[topRing + 1] - v[centre]).y < 0;
@@ -838,6 +928,8 @@ namespace Lingmu.World
             }
             stoneMesh = NewMesh("Stepping stones");
             stoneMesh.SetVertices(v); stoneMesh.SetUVs(0, uv); stoneMesh.SetTriangles(tri, 0);
+            // 12-13 (QX-G, ground/stone): Supply a complete stream only when the material consumes stone paint.
+            if (!ReferencePaint) stoneMesh.SetColors(paint);
             stoneMesh.RecalculateNormals();
             // 12-06: keep most of the real bevel normal (the old .55 lean toward up flattened every stone into a disc);
             // a little lean keeps the shaded side from going navy at dusk
@@ -859,6 +951,8 @@ namespace Lingmu.World
                 // 12-05 (R3): light the slabs like the ground they sit in (Outdoor Surface, stone role: navy at dusk under
                 // plain Lit). The weather's own swap never reaches them, as FindObjectsByType skips DontSave objects.
                 var painted = OutdoorFixture.Painted(stoneMat, OutdoorFixture.Surface.Stone, default);
+                // 12-13 (QX-G, ground/stone): Negative coverage enables rock paint. Zero burial prevents vertex displacement in every pass. 建议
+                if (painted && !ReferencePaint) painted.SetVector("_Foot", new Vector4(0, 0, 0, -.09f));
                 if (painted) { painted.name = stoneMat.name; painted.hideFlags = HideFlags.DontSave; Drop(stoneMat); stoneMat = painted; }
             }
             var t = old ? old : new GameObject("Stepping stones").transform;
@@ -889,10 +983,15 @@ namespace Lingmu.World
             if (rr >= 1.09f && rr <= 1.72f)
             {
                 float wedge = Mathf.Repeat(Mathf.Atan2(q.y, q.x) / Tau + .013f, 1) * 20;
-                float part = wedge - Mathf.Floor(wedge), border = Mathf.Min(rr - 1.09f, 1.72f - rr);
-                float seam = Mathf.Min(border, Mathf.Min(part, 1 - part) * Tau * rr / 20);
+                // 12-13 (QX-G, ground/stone): Only the broad amber border has to survive baking at phone density. 建议
+                float border = Mathf.Min(rr - 1.09f, 1.72f - rr);
                 var inset = Color.Lerp(Ink(0x909d92), Ink(0xc0c0a4), Hash((int)wedge, 17, S.seed));
                 inset = Color.Lerp(Ink(0xcda674), inset, Fade(.045f, .085f, border));
+                // 12-13 (QX-G, ground/stone): Keep only broad watercolour in the mobile base. The forward pass cuts the matching joint once. 建议
+                if (analyticCourse) return inset * (.96f + .08f * noise);
+                // 12-13 (QX-G, ground/stone): Defer the old distance math to reference takes and missing-tile fallback. 建议
+                float part = wedge - Mathf.Floor(wedge);
+                float seam = Mathf.Min(border, Mathf.Min(part, 1 - part) * Tau * rr / 20);
                 // 12-13 (QV, review round 11): Soften the radial paving joints by the same fraction as the surrounding flags. 建议
                 return Color.Lerp(inset, Ink(0x897e69), .65f * (1 - Fade(.003f, .036f, seam))) * (.96f + .08f * noise);
             }
@@ -1187,7 +1286,8 @@ namespace Lingmu.World
                         {
                             if ((p - s.c).sqrMagnitude > (s.reach + .07f) * (s.reach + .07f)) continue;
                             c = StoneSeat(c, s, p, fine, outlineLoss, out float coverage);
-                            g *= 1 - coverage; paved |= coverage > .5f;
+                            // 12-13 (QX-G, ground/stone): The short bed sill only suppresses grass. Preserve the previous surface sound. 建议
+                            g *= 1 - coverage; paved |= !s.dressed && coverage > .5f;
                         }
                     if (town)
                     {
@@ -1276,6 +1376,19 @@ x * .21f + 31.7f, y * .21f + 8.3f));
                     vergeMap[k] = (byte)(255 * Mathf.Clamp01(verge));
                 }
             }
+            // 12-13 (QX-G, ground/stone): Extend the built-in trunk flare into broken compressed grass. Only dirt remains under a stump, never a detached root or shadow. 建议
+            if (!ReferencePaint)
+            {
+                if (S.home != null)
+                    foreach (var tree in S.home.Trees)
+                    {
+                        var at = new Vector2(tree.x + .5f, tree.y + .5f);
+                        if (!pathGeometry.Exists(seg => seg.Distance(at) <= .9f)) RootBed(px, splatPx, at);
+                    }
+                if (expedition != null)
+                    foreach (var prop in expedition.resources)
+                        if (prop.type == "tree") RootBed(px, splatPx, new Vector2(prop.tx + .5f, prop.ty + .5f));
+            }
             var tex = new Texture2D(gw, gh, TextureFormat.RGBA32, true)
             { name = "IslandGround", wrapMode = TextureWrapMode.Clamp, anisoLevel = 4, hideFlags = HideFlags.DontSave };
             tex.SetPixels32(px); tex.Apply(true);
@@ -1283,6 +1396,38 @@ x * .21f + 31.7f, y * .21f + 8.3f));
             { name = "IslandSplat", wrapMode = TextureWrapMode.Clamp, anisoLevel = 4, hideFlags = HideFlags.DontSave };
             splatMap.SetPixels32(splatPx); splatMap.Apply(true, true);
             return tex;
+        }
+
+        // 12-13 (QX-G, ground/stone): Taper three irregular earth fingers away from the existing planted wood. Stamp only the small footprint, clear of the shore and sills. 建议
+        void RootBed(Color32[] colour, Color32[] weights, Vector2 at)
+        {
+            int x = (int)at.x, y = (int)at.y, reach = Mathf.CeilToInt(.78f * PixPerTile);
+            int cx = (int)(at.x * PixPerTile), cy = (int)(at.y * PixPerTile);
+            float turn = Hash(x, y, S.seed) * Tau;
+            for (int i = 0; i < 3; i++)
+            {
+                float angle = turn + i * 2.09f + .68f * Hash(x, y, S.seed + i);
+                var axis = new Vector2(Mathf.Cos(angle), Mathf.Sin(angle));
+                float length = .43f + .28f * Hash(y, x, S.seed + i);
+                for (int j = Mathf.Max(0, cy - reach); j <= Mathf.Min(gh - 1, cy + reach); j++)
+                    for (int u = Mathf.Max(0, cx - reach); u <= Mathf.Min(gw - 1, cx + reach); u++)
+                    {
+                        var d = new Vector2((u + .5f) / PixPerTile, (j + .5f) / PixPerTile) - at;
+                        float along = Vector2.Dot(d, axis) / length;
+                        if (along < 0 || along > 1) continue;
+                        int k = (gh - j - 1) * gw + u;
+                        var s = weights[k];
+                        if (s.b != 0 || s.g != 0 || colour[k].a < 245) continue;
+                        float side = d.x * axis.y - d.y * axis.x + .25f * along * (1 - along);
+                        float fade = (1 - Fade(.54f, 1, along)) * (1 - Fade(.02f, .23f - .18f * along, Mathf.Abs(side)));
+                        if (fade <= 0) continue;
+                        s.r = (byte)Mathf.Max(s.r, 151 * fade);
+                        weights[k] = s;
+                        var dirt = Color.Lerp(JointSoil, Loam, .38f + .52f * Fade(-.055f, .025f, side));
+                        dirt.a = colour[k].a / 255f;
+                        colour[k] = Color.Lerp(colour[k], dirt, fade);
+                    }
+            }
         }
 
         float MapAt(byte[] a, float x, float y)

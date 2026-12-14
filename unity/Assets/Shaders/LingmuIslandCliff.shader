@@ -25,6 +25,8 @@ Shader "Lingmu/IslandCliff"
         _HazeEndDepth ("Cloud Sea Haze End (m)", Float) = 7.5
         _HazeColor ("Cloud Sea Haze Color", Color) = (0.72, 0.80, 0.89, 1)
         _CoastalCooling ("Dock bedrock cooling", Range(0, 1)) = 0
+        // 12-13 (QX-G, ground/stone): Opt in only on the inhabited islands, leaving the arena backdrop soft. 建议
+        [HideInInspector] _Bedding ("Bedding contrast", Float) = 0
         _MacroTint ("Macro Rock Color Drift", Range(0, 0.3)) = 0.11
 
         _ShadowTint ("Shadow Tone (Cool Sky)", Color) = (0.70, 0.72, 0.85, 1)
@@ -68,6 +70,8 @@ Shader "Lingmu/IslandCliff"
                 float _HazeEndDepth;
                 half _MacroTint;
                 half _CoastalCooling;
+                // 12-13 (QX-G, ground/stone): Share the material layout across all passes.
+                half _Bedding;
                 half _Ambient;
                 float _LipSoil;
                 half _LipShade;
@@ -175,6 +179,9 @@ Shader "Lingmu/IslandCliff"
                 // 6 texture samples total
                 half4 rockCol  = SAMPLE_TEXTURE2D(_CliffRockMap,  sampler_CliffRockMap, rockUV);
                 half3 rockN    = UnpackNormalScale(SAMPLE_TEXTURE2D(_CliffRockNormal, sampler_CliffRockMap, rockUV), _RockBump);
+                // 12-13 (QX-G, ground/stone): Keep the existing coarse wash in the distance. Expose more painted planes near the landing. 建议
+                half localBed = _Bedding * (1.0h - smoothstep(9.0h, 22.0h, half(distance(GetCameraPositionWS(), i.positionWS))));
+                wash *= 1.0h - .44h * localBed;
                 rockCol.rgb = lerp(rockCol.rgb, SAMPLE_TEXTURE2D_LOD(_CliffRockMap, sampler_CliffRockMap, rockUV, 6).rgb, wash);
                 rockN = normalize(lerp(rockN, half3(0.0h, 0.0h, 1.0h), wash * 0.6h));
                 // 12-12 (QT, precision round): Catch a soft light across the crown and cool the underside. Keep the mip bias on the ragged hem. 建议
@@ -224,6 +231,10 @@ Shader "Lingmu/IslandCliff"
                 half earthHint = (1.0h - presence) * (1.0h - rockToBase) * 0.08h;
                 stoneRGB = lerp(stoneRGB, half3(0.40h, 0.29h, 0.20h) * (0.9h + 0.2h * macro), soil * 0.85h + earthHint);
                 stoneRGB *= lerp(half3(1, 1, 1), half3(0.80h, 0.82h, 0.92h), lipAO * _LipShade * 1.6h) * (1.0h - lipAO * _LipShade * 0.45h);
+                // 12-13 (QX-G, ground/stone): Reuse the sampled height and slope for interrupted sediment and chipped shoulders below the green lip. 建议
+                half groove = 1.0h - smoothstep(.49h, .64h, rockCol.a + .06h * drift2);
+                half edge = smoothstep(.06h, .18h, rockN.y);
+                stoneRGB *= 1.0h + localBed * underLip * (1.0h - rockToBase) * (.12h * edge - .15h * groove);
                 half3 albedo = lerp(lerp(stoneRGB, vergeCol.rgb, vergeMask), bark, root) * _BaseColor.rgb;
 
                 half3 nTS = normalize(lerp(lerp(rockN, baseN, rockToBase), half3(0.0h, 0.0h, 1.0h), vergeMask * (1.0h - _VergeBump)));

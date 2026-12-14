@@ -108,6 +108,8 @@ namespace Lingmu.Game
             public Transform actor;
             public NpcIdle routine;
             public Animator anim;
+            // 12-13 (QX-H, characters): Restore the patrol clock even if the player skips the entire ceremony.
+            float previousRate;
             public bool patrolling, striding;
             public Vector3 origin;
             public Quaternion rotation;
@@ -135,7 +137,13 @@ namespace Lingmu.Game
                     if ((b - a).sqrMagnitude > 1e-6f) actor.rotation = arrivalTurn = Quaternion.LookRotation(b - a);
                     return;
                 }
-                if (striding) { anim.SetFloat(Speed, 0); striding = false; }
+                // 12-13 (QX-H, characters): Finish in the relaxed part of Lumi's new idle, away from her broad gesture. 建议
+                if (striding)
+                {
+                    NpcIdle.SetPace(anim, key, 0, false);
+                    if (key == "lumi") anim.Play("Move", 0, .32f);
+                    striding = false;
+                }
                 var end = path[path.Count - 1]; var look = camera - end; look.y = 0;
                 var facing = look.sqrMagnitude > .01f ? Quaternion.LookRotation(look) : Quaternion.LookRotation(Vector3.back);
                 float turn = Mathf.SmoothStep(0, 1, (fraction - 1) / TurnShare);
@@ -150,10 +158,16 @@ namespace Lingmu.Game
                 for (int i = 1; i < path.Count; i++) length += Vector3.Distance(path[i - 1], path[i]);
                 anim = actor.GetComponentInChildren<Animator>();
                 if (!anim || !anim.runtimeAnimatorController) return;
+                // 12-13 (QX-H, characters): A visiting innkeeper can join the photo without owning a town patrol.
+                if (!routine && key == "innkeeper") CharacterLife.Bind(anim, actor, null, null);
                 foreach (var p in anim.parameters)
                     if (p.nameHash == Speed && p.type == AnimatorControllerParameterType.Float)
                     {
-                        anim.Play("Move", 0); anim.SetFloat(Speed, 1); striding = true; break;
+                        // 12-13 (QX-H, characters): Match this guest's actual path length and existing arrival time. 建议
+                        previousRate = anim.speed;
+                        anim.Play("Move", 0);
+                        NpcIdle.SetPace(anim, key, length / (4 * Beat), false);
+                        striding = true; break;
                     }
             }
 
@@ -161,7 +175,9 @@ namespace Lingmu.Game
             {
                 if (!actor) return;
                 actor.SetPositionAndRotation(origin, rotation);
-                if (striding) anim.SetFloat(Speed, 0);
+                // 12-13 (QX-H, characters): A posed guest must never resume a slowed or accelerated idle.
+                if (striding && anim) anim.SetFloat(Speed, 0);
+                if (anim && previousRate > 0) anim.speed = previousRate;
                 if (routine) routine.enabled = patrolling;
             }
         }
@@ -296,7 +312,13 @@ namespace Lingmu.Game
             Pose(5 * Beat);
             PetClips.Guardian(guardianAnimator, "happy", .5f);
             if (guardianAnimator && guardianAnimator.runtimeAnimatorController) guardianAnimator.Update(0);
-            foreach (var guest in guests) if (guest.anim && guest.anim.runtimeAnimatorController) guest.anim.Update(0);
+            // 12-13 (QX-H, characters): Normal playback and immediate skip must photograph Lumi at the same relaxed pose. 建议
+            foreach (var guest in guests)
+            {
+                if (!guest.anim || !guest.anim.runtimeAnimatorController) continue;
+                if (guest.key == "lumi") guest.anim.Play("Move", 0, .32f);
+                guest.anim.Update(0);
+            }
             // 12-13 (QX-S, save/flow): Photo failures have the same exit. Reload can retake a missing picture without paying again.
             S.world.endingPlayed = true;
             S.world.endingPhotoJpeg = GameUI.CaptureEnding(ceremonyCamera);
