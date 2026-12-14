@@ -126,12 +126,45 @@ public sealed class CharacterTests
             for (int i = 0; i < 2; ++i) yield return null;
             Assert.AreEqual("H01_hero_big", skin.sharedMaterial.GetTexture("_BaseMap").name);
             game.Gained("item_crystal", HomeIslandLayout.TileToWorld(rare.tx, rare.ty));
-            recorder.Request(cam, Path.Combine(Root, "Expedition_rare_gain"), false);
+            // 12-13 (QX-H, characters): Record the real rare-gain switch at the face, even when the orbit is zoomed out.
+            recorder.Strips(model.GetComponentInChildren<Animator>(), game.player,
+                game.player.GetComponent<PlayerMover>().Facing, Path.Combine(Root, "Expedition_rare_gain"), true);
             for (int i = 0; i < 8; ++i) yield return null;
             recorder.Save();
             Assert.AreEqual("H01_hero_big_surprise", skin.sharedMaterial.GetTexture("_BaseMap").name);
         }
         finally { blink.enabled = blinking; Object.Destroy(recorder); }
+    }
+
+    // 12-13 (QX-H, characters): Pose the same skinned resident in both views and restore off-screen culling and blink even on failure. 建议
+    static IEnumerator Portraits(Transform root, string key, QxhLateCapture recorder, string path)
+    {
+        var actor = root.GetComponentInChildren<Animator>();
+        Assert.IsTrue(actor, key);
+        var mode = actor.cullingMode;
+        var blink = root.GetComponentInChildren<Blink>();
+        bool enabled = blink && blink.enabled, held = blink && blink.Hold;
+        Assert.IsTrue(key == "granny" || blink, key + " 缺闭眼贴图");
+        try
+        {
+            actor.cullingMode = AnimatorCullingMode.AlwaysAnimate;
+            if (blink) blink.enabled = false;
+            for (int i = 0; i < (blink ? 2 : 1); ++i)
+            {
+                if (i == 1) { blink.Hold = true; blink.enabled = true; }
+                yield return null;
+                recorder.Strips(actor, root, root.forward, path + (i == 0 ? "" : "_blink"), true);
+                for (int f = 0; f < 8; ++f) yield return null;
+                recorder.Save();
+                var body = actor.GetComponentsInChildren<SkinnedMeshRenderer>().First(s => s.name != "far");
+                Assert.AreEqual(i == 1, body.sharedMaterial.GetTexture("_BaseMap").name.EndsWith("_eyes_closed"), key);
+            }
+        }
+        finally
+        {
+            if (blink) { blink.enabled = false; blink.Hold = held; blink.enabled = enabled; }
+            actor.cullingMode = mode;
+        }
     }
 
     // 12-13 (QX-H, characters): Keep both scenes' evidence even when the planted ankle exceeds one centimetre. 建议
@@ -183,13 +216,19 @@ public sealed class CharacterTests
                 var direction = Lane(mover, cam);
                 for (int i = 0; i < 6; ++i) yield return null;
                 string Prefix(string id) => Path.Combine(Root, scene + "_" + id);
-                IEnumerator Strip(string id, Vector2 push)
+                // 12-13 (QX-H, characters): Keep one world heading across each pair of views so a pivot remains visible. 建议
+                var start = mover.transform.position;
+                var axis = mover.Facing;
+                IEnumerator Strip(string id, Vector2 push, Transform resident = null)
                 {
                     PlayerMover.Stick = push;
                     // 12-13 (QX-H, characters): Let Update consume the new input before LateUpdate captures frame one.
                     yield return null;
-                    recorder.Track(id == "walk" || id == "run" ? anim : null);
-                    recorder.Request(cam, Prefix(id), false);
+                    // 12-13 (QX-H, characters): Only measure the two locomotion windows. A portrait always belongs to the requested rig.
+                    bool running = id == "run";
+                    recorder.Track(id == "walk" || running ? anim : null, running ? mover : null);
+                    recorder.Strips(resident ? resident.GetComponentInChildren<Animator>() : anim,
+                        resident ? resident : mover.transform, resident ? resident.forward : mover.Facing, Prefix(id), id.StartsWith("face_"));
                     for (int i = 0; i < 8; i++) yield return null;
                     Assert.That(recorder.Remaining, Is.Zero, id);
                     recorder.Save();
@@ -197,15 +236,37 @@ public sealed class CharacterTests
                     {
                         // 12-13 (QX-H, characters): Catch a missing layer IK pass even when the clip's flat keys look planted. 建议
                         Assert.That(life.LastGroundedFrame, Is.GreaterThanOrEqualTo(Time.frameCount - 1), "Move 没收到 OnAnimatorIK");
-                        // 12-13 (QX-H, characters): Keep measuring after the eighth picture through a full same-foot cycle. 建议
-                        for (int i = 0; i < (id == "walk" ? 39 : 17); i++) yield return null;
+                        // 12-13 (QX-H, characters): Use real reversals inside the checked lane. Count separate stances, never count a stationary pivot. 建议
+                        if (!running)
+                        {
+                            for (int i = 0; i < 39; i++) yield return null;
+                        }
+                        else
+                        {
+                            // 12-13 (QX-H, characters): Preserve the consecutive run cycle and also save supporting feet across the longer trial. 建议
+                            recorder.Strips(anim, mover.transform, axis, Prefix("run_support"), false, true);
+                            for (int leg = 0; leg <= 20; ++leg)
+                            {
+                                bool outward = leg % 2 == 0;
+                                PlayerMover.Stick = outward ? direction : -direction;
+                                for (int frame = 0; frame < 90; ++frame)
+                                {
+                                    float distance = Vector3.Dot(mover.transform.position - start, axis);
+                                    if (outward ? distance >= 4f : distance <= .4f) break;
+                                    yield return null;
+                                }
+                                if (outward && recorder.Contacts >= 20 && recorder.BothFeet) break;
+                            }
+                            Assert.That(recorder.Contacts, Is.GreaterThanOrEqualTo(20), scene + " 跑步支撑次数不足");
+                            recorder.Save();
+                        }
+                        recorder.StopTracking();
                         worst = Mathf.Max(worst, recorder.Drift);
                         if (recorder.Samples > 0 && recorder.BothFeet) windows++;
-                        Debug.Log($"[QX-H] {scene} {id} 接触采样 {recorder.Samples}，踝部最大水平偏移 {recorder.Drift * 100:F2} cm");
+                        Debug.Log($"[QX-H] {scene} {id} 独立支撑 {recorder.Contacts}，连续支撑采样 {recorder.Samples}，踝部最大水平偏移 {recorder.Drift * 100:F2} cm");
                     }
                 }
                 // 12-13 (QX-H, characters): Use partial stick for walk. Record start, sustained movement, reversal and release separately. 建议
-                var start = mover.transform.position;
                 yield return Strip("start", direction * .275f);
                 yield return Strip("walk", direction * .275f);
                 var walkEnd = mover.transform.position;
@@ -271,7 +332,7 @@ public sealed class CharacterTests
                     Assert.That(Face(), Is.EqualTo("H01_hero_big" + suffix));
                     foreach (int zoom in new[] { 1, 2 })
                     {
-                        recorder.Request(cam, Prefix(pose + "_" + zoom + "x"), true, zoom);
+                        recorder.Still(cam, Prefix(pose + "_" + zoom + "x"), zoom);
                         yield return null;
                         recorder.Save();
                     }
@@ -281,6 +342,24 @@ public sealed class CharacterTests
                 if (scene == "Town")
                 {
                     Assert.IsTrue(ui);
+                    // 12-13 (QX-H, characters): The innkeeper has no daily route. Use the real library prefab only for the missing sitter. 建议
+                    var residents = Object.FindObjectsByType<NpcIdle>(FindObjectsSortMode.None);
+                    foreach (string key in new[] { "granny", "ali", "lumi", "innkeeper" })
+                    {
+                        var npc = residents.FirstOrDefault(p => p.name.EndsWith("_" + key));
+                        GameObject preview = null;
+                        if (!npc)
+                        {
+                            Assert.That(key, Is.EqualTo("innkeeper"));
+                            Assert.IsTrue(ModelLibrary.HasModel("npc_innkeeper"));
+                            preview = new GameObject("QX-H innkeeper");
+                            preview.transform.position = rest + Vector3.right;
+                            ModelLibrary.Place("npc_innkeeper", preview.transform, preview.transform.position, 1.3f, true, 0);
+                        }
+                        var target = npc ? npc.transform : preview.transform;
+                        try { yield return Portraits(target, key, recorder, Prefix("face_" + key)); }
+                        finally { if (preview) Object.Destroy(preview); }
+                    }
                     ui.enabled = true;
                     foreach (string key in new[] { "ali", "lumi" })
                     {
@@ -314,7 +393,8 @@ public sealed class CharacterTests
                                 var guest = person.GetComponentInChildren<Animator>();
                                 var joints = guest.GetComponentsInChildren<Transform>();
                                 guest.Play("Move", 0, .32f);
-                                yield return Strip("lumi_idle", Vector2.zero);
+                                // 12-13 (QX-H, characters): Frame Lumi herself, not the hero standing across from her.
+                                yield return Strip("lumi_idle", Vector2.zero, person.transform);
                                 foreach (var side in new[] { "Left_", "Right_" })
                                 {
                                     var arm = joints.First(t => t.name == side + "UpperArm");
@@ -324,7 +404,7 @@ public sealed class CharacterTests
                                     Assert.That(spread, Is.LessThan(42), side + " 露米双臂张开过大");
                                 }
                             }
-                            recorder.Request(cam, Prefix(key + "_dialogue"), true);
+                            recorder.Still(cam, Prefix(key + "_dialogue"));
                             yield return null;
                             recorder.Save();
                         }
@@ -357,9 +437,20 @@ public sealed class QxhLateCapture : MonoBehaviour
 {
     public int Remaining { get; private set; }
     Camera cam;
-    Texture2D sheet;
+    // 12-13 (QX-H, characters): A disabled test-only camera renders both angles of the same late pose independently of OrbitCamera. 建议
+    Camera detail;
+    Texture2D sheet, second;
     string file;
-    int width, height, zoom;
+    int zoom;
+    const int Tile = 400;
+    const int CaptureLayer = 30;
+    Transform subject, head;
+    Vector3 localFront;
+    SkinnedMeshRenderer skin;
+    Vector3 front;
+    float coverage;
+    Mesh pose;
+    readonly System.Collections.Generic.List<Vector3> points = new System.Collections.Generic.List<Vector3>();
 
     // 12-13 (QX-H, characters): Estimate slip from the live post-IK ankles, never from displacement of the player root. 建议
     public int Samples { get; private set; }
@@ -370,8 +461,22 @@ public sealed class QxhLateCapture : MonoBehaviour
     readonly Vector3[] contact = new Vector3[2];
     readonly bool[] planted = new bool[2];
 
-    public void Track(Animator animator)
+    // 12-13 (QX-H, characters): A distinct contact needs two or more successive samples from one foot. 建议
+    public int Contacts { get; private set; }
+    readonly bool[] counted = new bool[2];
+    PlayerMover runner;
+    Vector3 previous;
+    // 12-13 (QX-H, characters): Stagger the sample gaps to show alternating feet on the extra run sheet. 建议
+    bool contactsOnly;
+    static readonly int[] Landings = { 3, 5, 8, 10, 13, 15, 18, 20 };
+
+    public void StopTracking() { track = null; }
+
+    public void Track(Animator animator, PlayerMover run)
     {
+        runner = run;
+        if (runner) previous = runner.transform.position;
+        Contacts = 0;
         track = animator;
         planted[0] = planted[1] = false;
         Samples = support = 0; Drift = 0;
@@ -381,6 +486,15 @@ public sealed class QxhLateCapture : MonoBehaviour
     void Measure()
     {
         if (!track) return;
+        // 12-13 (QX-H, characters): A blocked character and the frames that decelerate into a turn cannot pad the run sample. 建议
+        if (runner)
+        {
+            var delta = runner.transform.position - previous;
+            previous = runner.transform.position;
+            float expected = runner.speed * PlayerMover.SpeedMultiplier * Time.deltaTime;
+            if (track.GetFloat("Speed") < 1.99f || expected <= 0 || Vector3.Dot(delta, runner.Facing) < .9f * expected)
+            { planted[0] = planted[1] = false; return; }
+        }
         var state = track.GetCurrentAnimatorStateInfo(0);
         if (state.shortNameHash != Animator.StringToHash("Move") || track.IsInTransition(0))
         { planted[0] = planted[1] = false; return; }
@@ -392,56 +506,184 @@ public sealed class QxhLateCapture : MonoBehaviour
             { planted[i] = false; continue; }
             var foot = track.GetBoneTransform(i == 0 ? HumanBodyBones.LeftFoot : HumanBodyBones.RightFoot);
             var point = foot.position; point.y = 0;
-            if (!planted[i]) { planted[i] = true; contact[i] = point; }
-            else { support |= 1 << i; ++Samples; Drift = Mathf.Max(Drift, Vector3.Distance(point, contact[i])); }
+            // 12-13 (QX-H, characters): Measure every frame against the first ankle position in this stance, never reset the maximum between legs.
+            if (!planted[i]) { planted[i] = true; counted[i] = false; contact[i] = point; continue; }
+            if (!counted[i]) { ++Contacts; counted[i] = true; }
+            support |= 1 << i;
+            ++Samples;
+            Drift = Mathf.Max(Drift, Vector3.Distance(point, contact[i]));
         }
     }
 
-    // 12-13 (QX-H, characters): Keep full resolution stills and pack eight consecutive 16:9 frames into two rows. 建议
-    public void Request(Camera camera, string path, bool still, int magnification = 1)
+    // 12-13 (QX-H, characters): Keep the original game-camera comparison stills separate from the two diagnostic sheets. 建议
+    public void Still(Camera camera, string path, int magnification = 1)
     {
-        cam = camera; file = path + ".png"; zoom = magnification;
-        width = still ? 1600 : 400; height = still ? 900 : 225;
-        Remaining = still ? 1 : 8;
-        sheet = new Texture2D(still ? width : 4 * width, still ? height : 2 * height, TextureFormat.RGB24, false);
+        cam = camera; file = path; zoom = magnification; contactsOnly = false;
+        Remaining = 1;
+        sheet = new Texture2D(1600, 900, TextureFormat.RGB24, false);
     }
 
+    // 12-13 (QX-H, characters): Resolve Head on Humanoid and Generic separately. A missing anchor must never fall back to the orbit. 建议
+    public void Strips(Animator actor, Transform root, Vector3 facing, string path, bool face, bool supports = false)
+    {
+        contactsOnly = supports;
+        if (!detail)
+        {
+            detail = new GameObject("QX-H detail").AddComponent<Camera>();
+            detail.enabled = false;
+            detail.orthographic = true;
+            detail.clearFlags = CameraClearFlags.SolidColor;
+            detail.backgroundColor = new Color(.40f, .48f, .53f);
+            detail.nearClipPlane = .02f;
+            detail.farClipPlane = 4;
+            detail.cullingMask = 1 << CaptureLayer;
+            pose = new Mesh();
+        }
+        skin = actor.GetComponentsInChildren<SkinnedMeshRenderer>().First(s => s.name != "far" && s.sharedMesh);
+        Assert.IsTrue(skin.enabled && !skin.forceRenderingOff, path);
+        head = null;
+        if (face)
+        {
+            head = actor.isHuman ? actor.GetBoneTransform(HumanBodyBones.Head)
+                                 : actor.GetComponentsInChildren<Transform>().FirstOrDefault(t => t.name == "Head");
+            Assert.IsTrue(head, path + " 没有 Head");
+            // 12-13 (QX-H, characters): All five near skins face -Y in bind space. Follow the actual neck tilt through the matching bind pose. 建议
+            int bone = System.Array.IndexOf(skin.bones, head);
+            Assert.That(bone, Is.GreaterThanOrEqualTo(0), path);
+            localFront = skin.sharedMesh.bindposes[bone].MultiplyVector(Vector3.down).normalized;
+        }
+        subject = root;
+        front = Vector3.ProjectOnPlane(facing, Vector3.up).normalized;
+        cam = detail; file = path; zoom = 1;
+        // 12-14 (Claude, batch 14 merge): 1.8 m body frame; at 2 m the ~0.96 m hero's start crouch filled 47.8% (< 48%). 建议
+        detail.orthographicSize = face ? .225f : .9f;
+        coverage = 1;
+        sheet = new Texture2D(Tile * 4, Tile * 2, TextureFormat.RGB24, false);
+        second = new Texture2D(Tile * 4, Tile * 2, TextureFormat.RGB24, false);
+        Remaining = 8;
+    }
+
+    // 12-13 (QX-H, characters): Fail on poor framing in either view, even when the animator and the texture switch both succeeded. 建议
     public void Save()
     {
-        Assert.That(Remaining, Is.Zero);
-        File.WriteAllBytes(file, sheet.EncodeToPNG());
+        Assert.That(Remaining, Is.Zero, file);
+        File.WriteAllBytes(file + ".png", sheet.EncodeToPNG());
         Destroy(sheet); sheet = null;
+        if (!second) return;
+        File.WriteAllBytes(file + "_threequarter.png", second.EncodeToPNG());
+        Destroy(second); second = null;
+        Debug.Log($"[QX-H] {Path.GetFileName(file)} 双机位最小可见高度 {coverage:P1}");
+        Assert.That(coverage, Is.GreaterThanOrEqualTo(head ? .35f : .48f), file + " 画面主体过小或出框");
     }
 
-    // 12-13 (QX-H, characters): A local FOV adjustment doubles image scale without moving the player or overriding the orbit. 建议
+    // 12-13 (QX-H, characters): Sample the deformed geometry around Head, not a constant world-space box or the renderer's animation bounds. 建议
+    void Frame()
+    {
+        var aim = head ? head.position + Vector3.up * .095f : subject.position + Vector3.up * .75f;
+        // 12-13 (QX-H, characters): Respect an animated glance without following the character's yaw in the full-body turn strip. 建议
+        if (head)
+        {
+            var gaze = head.TransformDirection(localFront);
+            if (Vector3.Dot(gaze, front) > .5f) front = gaze;
+        }
+        skin.BakeMesh(pose, true);
+        pose.GetVertices(points);
+        var world = Matrix4x4.TRS(skin.transform.position, skin.transform.rotation, Vector3.one);
+        int kept = 0;
+        for (int i = 0; i < points.Count; ++i)
+        {
+            var p = world.MultiplyPoint3x4(points[i]);
+            if (head && (p - aim).sqrMagnitude > .275f * .275f) continue;
+            points[kept++] = p;
+        }
+        if (kept < points.Count) points.RemoveRange(kept, points.Count - kept);
+        View(aim, head ? 0 : 90, sheet);
+        View(aim, 38, second);
+    }
+
+    // 12-13 (QX-H, characters): Project only visible vertices into the actual square target, after setting its aspect and view. 建议
+    void View(Vector3 aim, float yaw, Texture2D destination)
+    {
+        var direction = Quaternion.AngleAxis(yaw, Vector3.up) * front;
+        detail.transform.SetPositionAndRotation(aim + direction * 1.6f, Quaternion.LookRotation(-direction));
+        var vp = detail.projectionMatrix * detail.worldToCameraMatrix;
+        float lo = 1, hi = 0;
+        foreach (var p in points)
+        {
+            var ndc = vp.MultiplyPoint3x4(p);
+            if (Mathf.Abs(ndc.x) > 1 || Mathf.Abs(ndc.y) > 1 || Mathf.Abs(ndc.z) > 1) continue;
+            float y = ndc.y * .5f + .5f;
+            lo = Mathf.Min(lo, y);
+            hi = Mathf.Max(hi, y);
+        }
+        coverage = Mathf.Min(coverage, hi - lo);
+        int index = 8 - Remaining;
+        Render(destination, index % 4 * Tile, (1 - index / 4) * Tile);
+    }
+
+    // 12-13 (QX-H, characters): Check the centre of the actual readback as well. A culled, solid-colour frame cannot pass on projection alone. 建议
+    void Render(Texture2D dst, int x, int y)
+    {
+        cam.Render();
+        RenderTexture.active = cam.targetTexture;
+        dst.ReadPixels(new Rect(0, 0, cam.targetTexture.width, cam.targetTexture.height), x, y, false);
+        if (!second) return;
+        var center = dst.GetPixel(x + Tile / 2, y + Tile / 2);
+        for (int j = Tile / 3; j < Tile * 2 / 3; j += 8)
+        for (int i = Tile / 3; i < Tile * 2 / 3; i += 8)
+            if (Mathf.Abs(dst.GetPixel(x+i,y+j).grayscale - center.grayscale) > .025f) return;
+        coverage = 0;
+    }
+
+    // 12-13 (QX-H, characters): Isolate the near skin during the two synchronous renders only. Leave gameplay layers, target and FOV intact. 建议
     void LateUpdate()
     {
         Measure();
         if (Remaining == 0) return;
+        // 12-13 (QX-H, characters): Expose both views on the same measured stance, facing the current shuttle direction. 建议
+        if (contactsOnly)
+        {
+            if (Contacts < Landings[Landings.Length - Remaining]) return;
+            front = runner.Facing;
+        }
         var active = RenderTexture.active;
         var target = cam.targetTexture;
         float original = cam.fieldOfView, aspect = cam.aspect;
-        var rt = RenderTexture.GetTemporary(width, height, 24, RenderTextureFormat.ARGB32);
+        var rt = RenderTexture.GetTemporary(second ? Tile : 1600, second ? Tile : 900, 24, RenderTextureFormat.ARGB32);
+        int layer = second ? skin.gameObject.layer : 0;
         try
         {
             cam.targetTexture = rt;
-            cam.aspect = 16f / 9;
-            if (zoom > 1) cam.fieldOfView = 2 * Mathf.Rad2Deg * Mathf.Atan(Mathf.Tan(.5f * original * Mathf.Deg2Rad) / zoom);
-            cam.Render();
-            RenderTexture.active = rt;
-            int index = sheet.width == width ? 0 : 8 - Remaining;
-            sheet.ReadPixels(new Rect(0, 0, width, height), index % 4 * width, sheet.height - (1 + index / 4) * height, false);
+            cam.aspect = (float)rt.width / rt.height;
+            if (second)
+            {
+                skin.gameObject.layer = CaptureLayer;
+                Frame();
+            }
+            else
+            {
+                if (zoom > 1) cam.fieldOfView = 2 * Mathf.Rad2Deg * Mathf.Atan(Mathf.Tan(.5f * original * Mathf.Deg2Rad) / zoom);
+                Render(sheet, 0, 0);
+            }
             --Remaining;
         }
         finally
         {
+            if (second) skin.gameObject.layer = layer;
             RenderTexture.active = active;
             cam.targetTexture = target;
             cam.aspect = aspect;
-            cam.fieldOfView = original;
+            if (zoom > 1) cam.fieldOfView = original;
             RenderTexture.ReleaseTemporary(rt);
         }
     }
 
-    void OnDestroy() { if (sheet) Destroy(sheet); }
+    // 12-13 (QX-H, characters): Release the diagnostic camera and scratch mesh even if a coroutine assertion interrupts the strip.
+    void OnDestroy()
+    {
+        if (sheet) Destroy(sheet);
+        if (second) Destroy(second);
+        if (pose) Destroy(pose);
+        if (detail) Destroy(detail.gameObject);
+    }
 }
