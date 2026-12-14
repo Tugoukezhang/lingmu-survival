@@ -109,7 +109,9 @@ namespace Lingmu.UI
             skip.onClick.AddListener(() => Show("title"));
             var shown = page; StartCoroutine(After(2.5f, () => { if (page == shown) Show("title"); }));
         }
-        static IEnumerator After(float s, Action a) { yield return new WaitForSecondsRealtime(s); a(); }
+        // 12-14 (Claude, batch 15 merge): Count rendered time only, at most .1 s a frame, so a slow first load
+        // (shader warm-up on a weak phone, or the first PlayMode test) cannot skip the health advice unseen. 建议
+        static IEnumerator After(float s, Action a) { for (float t = 0; t < s; t += Mathf.Min(Time.unscaledDeltaTime, .1f)) yield return null; a(); }
 
         Button Soft(string text, float w, float h, float size, Action click, string art = "btn_pill")
         {

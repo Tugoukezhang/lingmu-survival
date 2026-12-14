@@ -73,25 +73,38 @@ namespace Lingmu.UI
             SetBar(bar, to, text);
         }
 
+        // 12-13 (QX-U r2): 只接管 FinishBattle 同步发出的本次回执，其余提示仍走普通队列。
+        readonly List<string> receipts = new List<string>();
+        bool collecting;
+        internal bool CollectReceipt(string message)
+        {
+            if (!collecting) return false;
+            receipts.AddRange(message.Split(new[] { "　·　" }, StringSplitOptions.RemoveEmptyEntries));
+            return true;
+        }
+
+        // 12-13 (QX-U r2): 对比真实等级、经验和好感，满级溢出的经验不重复计入。 建议
         void ShowResult()
         {
             string over = b.over;
-            var summary = session.FinishBattle();
             var s = session.S;
+            var before = s.party.Select(s.Pet).Where(p => p != null)
+                .ToDictionary(p => p.uid, p => (p.level, p.exp, p.affection));
+            int coins = s.clover;
+            receipts.Clear();
+            BattleSummary summary;
+            collecting = true;
+            try { summary = session.FinishBattle(); }
+            finally { collecting = false; }
             GameAudio.Play(over == "win" || over == "caught" ? "win" : over == "lose" ? "lose" : "flee");
             if (summary.levelUps.Count > 0) GameAudio.Play("levelup", .8f);
-            // 12-12 (QT, precision round): Measure only rows the settlement actually awarded. Long parties scroll above a fixed footer. 建议
-            // 12-13 (QW, owner feedback): 奖励行按实际条数累加高度，长列表保留固定操作。 建议
-            const float firstH = 11 * GridStep, expH = 17 * GridStep, coinsH = 13 * GridStep, catchH = 16 * GridStep,
-                noteH = 13 * GridStep, sheetW = 114 * GridStep;
-            float bodyH = summary.exp.Count * expH + (summary.firstWin ? firstH : 0) + (summary.clover > 0 ? coinsH : 0)
-                + (summary.caught != null ? catchH : 0) + (over == "lose" ? noteH : 0);
-            if (session.EndingReward != null) bodyH += noteH;
+            float g = GridStep, h = Mathf.Max(ControlSize, 12*g);
             Refit();
-            // 12-13 (QW, owner feedback): 奖励行按实际条数累加高度，长列表保留固定操作。 建议
-            result = Framed(safe, "result").Middle(0, -2 * GridStep, sheetW, Mathf.Clamp(bodyH + 26 * GridStep, 42 * GridStep, 96 * GridStep));
+            // 12-13 (QX-U r3): Leave the same crown clearance as the original long result. 建议
+            result = Framed(safe, "result").Middle(0, -2*g, 120*g, 96*g);
             UiMotion.PopIn(result);
             string title = over switch { "win" => "胜利！", "caught" => "抓到啦！", "flee" => "溜走了", _ => "伙伴们累倒了" };
+            // 12-13 (QX-U r3): Restore the star ribbon and cloud accents above the scroll viewport. 建议
             var band = Ribbon(result, title, null, 552, true);
             foreach (bool right in new[] { false, true })
             {
@@ -102,19 +115,17 @@ namespace Lingmu.UI
             // 12-12 (QT, precision round): Small painted clouds bracket the crown, clear of the measured list and labels. 建议
             KitImage(result, "orn_cloud", 92).TopL(72, 20, 92, 64);
             KitImage(result, "orn_cloud", 92).TopR(72, 20, 92, 64);
-            // 12-13 (QW, owner feedback): 奖励行按实际条数累加高度，长列表保留固定操作。 建议
-            var content = ScrollContent(result, "summary", 10 * GridStep, 16 * GridStep);
-            content.sizeDelta = new Vector2(0, bodyH);
-            float y = 0;
-            // 12-13 (QW, owner feedback): 奖励行按实际条数累加高度，长列表保留固定操作。 建议
-            RectTransform Row(float h, Color tint, float width = 104 * GridStep)
+            // 12-13 (QX-U r3): Leave room for the whole one-pet receipt above Continue. 建议
+            var content = ScrollContent(result, "summary", 10*g, h + 4*g);
+            var layout = content.gameObject.AddComponent<VerticalLayoutGroup>();
+            layout.spacing = .75f*g; layout.childControlHeight = false; layout.childControlWidth = true; layout.childForceExpandHeight = false;
+            content.gameObject.AddComponent<ContentSizeFitter>().verticalFit = ContentSizeFitter.FitMode.PreferredSize;
+            int index = 0;
+            // 12-13 (QX-U r3): Coloured row washes share the original medal, turf and direct art child. 建议
+            RectTransform Row(string name, float height, Color wash)
             {
-                // 12-12 (QT, precision round): An oatmeal edge separates every award from the cream sheet.
-                // 12-13 (QW, owner feedback): 奖励行按实际条数累加高度，长列表保留固定操作。 建议
-                var row = Panel(content, "row", Color.white, SubCard, false)
-                    .Dock(.5f, 1, .5f, 1, 0, -y - GridStep, width, h - 2 * GridStep);
-                if (tint != Milk) Panel(row, "wash", tint, FlatSmall, false).Pad(5, 8, 5, 5);
-                y += h;
+                var row = ListRow(content, name, height, wash == Milk);
+                if (wash != Milk) Panel(row, "wash", wash, FlatSmall, false).Pad(5, 8, 5, 5);
                 return row;
             }
             void Stamp(RectTransform row, string icon, Color tint)
@@ -129,93 +140,112 @@ namespace Lingmu.UI
                 KitGlyph(turf, "turf", FrameArt("pet_turf_pad")).LowL(6, 6, 106, 48);
                 KitGlyph(row, "art", portrait).Dock(0, .5f, .5f, .5f, 86, 9, 108, 108);
             }
-            if (bodyH == 0) KitImage(result, "orn_cloud", 136).Middle(0, 20, 136, 110);
             if (summary.firstWin)
             {
-                var first = Row(firstH, Picked, 584);
-                // 12-12 (QT, precision round): Distinguish the daily seal from regular experience rows. 建议
+                var lane = Rect("first win", content);
+                lane.sizeDelta = new Vector2(0, 9*g);
+                var first = Panel(lane, "seal", Picked, Capsule, false).Middle(0, 0, 62*g, 9*g);
                 Paper(first, inset: 10, checks: true);
-                // 12-13 (QW, owner feedback): 首胜印章上下都留出纸边。 建议
                 KitImage(first, "badge_first_win_seal", 78).Middle(-232, 0, 78, 78);
-                // 12-13 (QW, owner feedback): 奖励行按实际条数累加高度，长列表保留固定操作。 建议
-                // 12-13 (QW, owner feedback): 首胜文案避开纪念章。 建议
-                Label(first, "今日首胜：经验 ×2！", FsBody, Ink, true).Pad(120, 4, 24, 0);
+                Single(Label(first, $"今日首胜：经验 ×{PetMath.FirstWinExpMult}！", FsBody, Ink, true)).Pad(120, 4, 24, 0);
             }
-            int index = 0;
-            foreach (var (uid, name, amount) in summary.exp)
+            foreach (var pair in before)
             {
-                // 12-12 (QT, precision round): Put the XP line on its own card. 建议
-                var row = Row(expH, Milk); var pet = s.Pet(uid);
-                if (pet != null)
+                var pet = s.Pet(pair.Key); var old = pair.Value;
+                if (pet == null) continue;
+                int amount = pet.exp - old.exp, bond = pet.affection - old.affection;
+                for (int i = old.level; i < pet.level; i++) amount += PetMath.ExpToNext(i);
+                if (amount <= 0 && bond <= 0) continue;
+                // 12-13 (QX-U r3): Preserve the reward name for the per-pet audit. 建议
+                var row = Row("reward " + pair.Key, 15*g, Milk);
+                Portrait(row, GameUI.Portrait(pet.species, pet.evolved, pet.form)
+                    ?? Resources.Load<Sprite>("Icons/Pets/pet_" + pet.species + (pet.evolved ? "_evo" : ""))
+                    ?? Resources.Load<Sprite>("Icons/Pets/pet_" + pet.species));
+                var gains = new List<string>();
+                if (amount > 0) gains.Add($"经验 +{amount}");
+                if (bond > 0) gains.Add($"好感 +{bond}");
+                if (pet.level > old.level)
                 {
-                    // 12-13 (QW, owner feedback): 优先使用全身立绘，仅在缺图时加载备用图标。 建议
-                    Portrait(row, GameUI.Portrait(pet.species, pet.evolved, pet.form)
-                        ?? Resources.Load<Sprite>("Icons/Pets/pet_" + pet.species + (pet.evolved ? "_evo" : ""))
-                        ?? Resources.Load<Sprite>("Icons/Pets/pet_" + pet.species));
+                    // 12-13 (QX-U r3): Give the new level its own chip clear of the actual experience and bond deltas. 建议
+                    Chip(row, $"升级！Lv.{pet.level}", Picked, 23*g, 5*g).TopR(2*g, g, 23*g, 5*g);
+                    Lingmu.World.GameplayFx.Celebrate((RectTransform)row.Find("art"));
                 }
-                // 12-12 (QT, precision round): Round the XP caption up to the director's minimum. 建议
-                // 12-13 (QW, owner feedback): 奖励行按实际条数累加高度，长列表保留固定操作。 建议
-                Single(Label(row, $"{name}  {SmallRun($"经验 +{amount}")}", FsBody, Ink, true, TextAlignmentOptions.Left))
-                    // 12-13 (QW, owner feedback): 经验文字右侧留出升级角标。 建议
-                    .TopL(18 * GridStep, 1.5f * GridStep, 58 * GridStep, 5 * GridStep);
-                var up = summary.levelUps.FirstOrDefault(u => u.uid == uid);
-                if (up.uid != null) Chip(row, $"升级！Lv.{up.level}", Picked, 196, 44).TopR(26, 14, 196, 44);
-                // 12-12 (QT, F5 wiring): each levelled pet gets its own burst on its portrait
-                if (up.uid != null && row.Find("art") is RectTransform portraitArt) Lingmu.World.GameplayFx.Celebrate(portraitArt);
-                // 12-13 (QW, owner feedback): 奖励行按实际条数累加高度，长列表保留固定操作。 建议
-                var bar = MakeBar(row, "exp", Sky); bar.root.TopL(18 * GridStep, 9 * GridStep, 62 * GridStep, 2 * GridStep);
-                bar.value.rectTransform.SetParent(row, false); bar.value.TopR(3 * GridStep, 7.5f * GridStep, 18 * GridStep, 5 * GridStep);
-                if (pet != null)
-                {
-                    int next = Mathf.Max(1, PetMath.ExpToNext(pet.level)); bool max = pet.level >= PetMath.MaxLevel;
-                    float to = max ? 1 : pet.exp / (float)next;
-                    float from = max || up.uid != null ? 0 : Mathf.Max(0, pet.exp - amount) / (float)next;
-                    StartCoroutine(GrowBar(bar, from, to, max ? "满级" : $"{pet.exp}/{next}", .18f + index * .14f));
-                }
-                index++;
+                Single(Label(row, PetMath.DisplayName(pet) + "　" + string.Join("　", gains), FsBody, Ink, true, TextAlignmentOptions.Left))
+                    // 12-13 (QX-U r3): Reserve a column for the level chip. 建议
+                    .TopL(16*g, g, 70*g, 6*g);
+                var bar = MakeBar(row, "exp", Sky); bar.root.TopL(16*g, 9*g, 68*g, 2*g);
+                bar.value.rectTransform.SetParent(row, false); bar.value.TopR(3*g, 7*g, 22*g, 6*g);
+                bool max = pet.level >= PetMath.MaxLevel;
+                int next = max ? 1 : Mathf.Max(1, PetMath.ExpToNext(pet.level));
+                float from = max ? 1 : pet.level > old.level ? 0 : old.exp / (float)next;
+                StartCoroutine(GrowBar(bar, from, max ? 1 : pet.exp / (float)next,
+                    max ? "满级" : $"{pet.exp}/{next}", .18f + index++ * .14f));
             }
-            // 12-12 (QT, precision round): The new friend precedes currency. Never infer rewards from the outcome heading. 建议
+            // 12-13 (QX-U r2): 捕获、余额和首领奖励各列实际去向。 建议
             if (summary.caught != null)
             {
-                // 12-12 (QT, precision round): Make the capture the hero row while leaving the direct art child for GaleView's replacement pass. 建议
-                var row = Row(catchH, RoseTint);
+                // 12-13 (QX-U r3): The recruit, wallet and bonus each have a separate illustrated receipt. 建议
+                var row = Row("recruit", 14*g, RoseTint);
                 KitImage(row, "orn_cloud", 112).TopR(32, 26, 112, 76);
                 KitImage(row, "badge_star_gold", 54).TopR(22, 8, 54, 54);
                 var caught = s.Pet(summary.caught.uid) ?? s.pets.LastOrDefault(p => PetMath.DisplayName(p) == summary.caught.name);
-                // 12-13 (QW, owner feedback): 捕获结果和图鉴共用全身图。 建议
                 if (caught != null) Portrait(row, GameUI.Portrait(caught.species) ?? Resources.Load<Sprite>("Icons/Pets/pet_" + caught.species));
-                Label(row, summary.caught.joined ? $"{summary.caught.name} 加入了队伍（好感 {summary.caught.affection}）" :
-                    // 12-12 (QT, precision round): Leave a safe gutter for the new companion's sticker. 建议
-                    $"{summary.caught.name} 去家园等你了", FsBody, Ink, true, TextAlignmentOptions.Left).Pad(174, 4, 154, 0);
+                string to = summary.caught.joined ? " 加入了队伍" : " 去家园等你了";
+                Single(Label(row, $"{summary.caught.name}{to}（好感 {summary.caught.affection}）", FsBody, Ink, true, TextAlignmentOptions.Left))
+                    .Pad(174, 4, 154, 0);
             }
-            if (summary.clover > 0)
+            if (s.clover > coins)
             {
-                var row = Row(coinsH, LeafTint);
-                // 12-12 (QT, precision round): Balance the pile against a low-contrast sprout on the unoccupied side. 建议
+                var row = Row("wallet", 11*g, LeafTint);
                 Stamp(row, "icon_currency_clover_pile", Picked);
                 KitImage(row, "deco_rule_wave_dots", 144).TopR(42, 26, 144, 48);
-                // 12-13 (QW, owner feedback): 奖励行按实际条数累加高度，长列表保留固定操作。 建议
-                // 12-13 (QW, owner feedback): 奖励文案与装饰线分开。 建议
-                Label(row, $"四叶草 +{summary.clover}", FsBody, Ink, true, TextAlignmentOptions.Left).Pad(174, 4, 196, 0);
+                Single(Label(row, $"四叶草合计 +{s.clover - coins}　余额 {s.clover}", FsBody, Ink, true, TextAlignmentOptions.Left))
+                    .Pad(174, 4, 196, 0);
             }
             if (session.EndingReward != null)
             {
-                var row = Row(noteH, SeaTint);
+                var row = Row("ending", 13*g, SeaTint);
                 Stamp(row, "icon_trophy", Picked);
                 Label(row, session.EndingReward, FsBody, WoodDark, true, TextAlignmentOptions.Left).Pad(174, 4, 24, 0);
             }
+            // 12-13 (QX-U r3): Retain the heart stamp on a loss. 建议
             if (over == "lose")
             {
-                var row = Row(noteH, Milk);
+                var row = Row("rest", 13*g, Milk);
                 Stamp(row, "heart", RoseTint);
                 Label(row, "野生宠物跑开了。回家让伙伴们休息一下吧", FsSub, Ink).Pad(144, 4, 26, 0);
             }
-            // 12-13 (QW, owner feedback): 奖励行按实际条数累加高度，长列表保留固定操作。 建议
+            // 12-13 (QX-U r2): 主线独占一行，每日与全勤合并为明细，保留奖励落点。
+            var main = Goals.All(s).FirstOrDefault(x => x.line == "guide" || x.line == "main");
+            // 12-13 (QX-U r3): Measure one shared receipt, with a separate row for the main goal and merged dailies. 建议
+            RectTransform progress = null;
+            float y = g;
+            void Entry(string text, string icon, bool heading = false)
+            {
+                if (!progress) progress = ListRow(content, "progress", 0, false);
+                var caption = Label(progress, text, heading ? FsBody : FsSub, Ink, heading, TextAlignmentOptions.Left);
+                float width = content.rect.width - 11*g;
+                float height = Mathf.Max(5*g, GridCeil(caption.GetPreferredValues(text, width, 0).y * TextScale + g/2));
+                KitImage(progress, icon, 4*g).TopL(2*g, y + g/2, 4*g, 4*g);
+                caption.TopL(8*g, y, width, height);
+                y += height;
+                progress.sizeDelta = new Vector2(0, y + g);
+            }
+            if (main != null) Entry("主线 · " + main.text, "hud_quest", true);
+            bool DailyLine(string item) => item.StartsWith("每日完成") || item.StartsWith("全勤");
+            foreach (var msg in receipts.Where(x => !DailyLine(x) && !x.StartsWith("接下来 ")).Distinct())
+                Entry(msg, "sparkle");
+            var daily = receipts.Where(DailyLine).Select(x => x.Replace("每日完成 · ", "")).Distinct().ToList();
+            if (daily.Count > 0) Entry("每日明细 · " + string.Join("　/　", daily), "hud_daily");
+            if (content.childCount == 0) ActionLine(content, title, null, null, null, icon: Kit("orn_cloud"));
+            LayoutRebuilder.ForceRebuildLayoutImmediate(content);
+            result.SetSizeWithCurrentAnchors(RectTransform.Axis.Vertical,
+                Mathf.Min(96*g, LayoutUtility.GetPreferredHeight(content) + h + 15*g));
             Button(result, "继续", Yellow, WoodDark, FsHeading, () =>
             {
                 gameObject.SetActive(false); var after = outcomeAfter; outcomeAfter = null;
                 after?.Invoke(); session.CloseBattleResult(); Closed?.Invoke();
-            }).Dock(.5f, 0, .5f, 0, 0, 2 * GridStep, 46 * GridStep, 12 * GridStep);
+            }).Dock(.5f, 0, .5f, 0, 0, 2*g, 46*g, h);
         }
     }
 }

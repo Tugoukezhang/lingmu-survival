@@ -303,7 +303,13 @@ namespace Lingmu.UI
         {
             if (!canvas) return;
             // 12-13 (QW, owner feedback): 在捕获前更新安全区布局。 建议
-            if (SafeArea != lastSafe || lastScreen.x != Screen.width || lastScreen.y != Screen.height) ApplySafeArea();
+            // 12-13 (QX-U r2): 刘海方向或尺寸变化时按新的物理触控尺寸重新分栏。
+            if (SafeArea != lastSafe || lastScreen.x != Screen.width || lastScreen.y != Screen.height)
+            {
+                ApplySafeArea();
+                if (openPanel is "bag" or "storage" or "shop" or "seeds" or "ship" or "craft" or "settings" or "works" or "repair" or "expand"
+                    || (openPanel == "party" && box && box.Find("info"))) Fill(openPanel);
+            }
             ReadJoystick(); ReadKeys(); UpdateHold();
             if (openPanel == "map" && session.Area is ExpeditionArea mapIsland) UpdateMapClouds(mapIsland);
             if (openPanel == null)
@@ -588,22 +594,34 @@ namespace Lingmu.UI
         void FitModal()
         {
             if (!modalSafe) return;
-            // 12-13 (QW, owner feedback): 按当前面板高度计算顶端留白，设置页比伙伴页更高，多行提示出现时同步避让。 建议
-            float extra = 0;
-            if (toasts.Count > 0)
-            {
-                float height = box && box.parent == modalSafe && box.name == "panel" ? box.rect.height : 98 * GridStep;
-                float gap = Mathf.Max(0, safe.rect.height - height) * .5f;
-                extra = Mathf.Max(0, toasts[0].r.rect.height + 12 - gap);
-            }
-            FitSafe(modalSafe, extra * 1.1f);
+            // 12-13 (QX-U r2): 优先利用上下余量平移面板，长回执才缩放安全区。 建议
+            FitSafe(modalSafe);
+            if (toasts.Count == 0) return;
+            float height = box && box.parent == modalSafe && box.name == "panel" ? box.rect.height : 98 * GridStep;
+            float gap = Mathf.Max(0, safe.rect.height - height * modalSafe.localScale.y) * .5f;
+            float extra = Mathf.Max(0, toasts[0].r.rect.height + 12 - gap);
+            if (extra <= gap) modalSafe.anchoredPosition = Vector2.down * extra;
+            else FitSafe(modalSafe, extra * 1.1f);
         }
-
+        // 12-13 (QX-U r2): 同页同帧的操作和奖励合并，跨页或切场清除旧提示。 建议
+        string toastPage, toastArea, toastText;
+        int toastFrame = -1;
+        void RetireToasts()
+        {
+            while (toasts.Count > 0) RemoveToast(0);
+            toastFrame = -1;
+        }
         void ShowToast(string text)
         {
             if (string.IsNullOrWhiteSpace(text)) return;
-            while (toasts.Count >= 1) RemoveToast(0);
+            // 12-13 (QX-U r2): 结算同步回执由结果列表接住，避免重复浮层遮挡目标。
+            if (battleView && battleView.CollectReceipt(text)) return;
+            // 12-13 (QX-U r2): 保留同一操作的奖励回执，去除重复消息。 建议
             text = text.Replace('\r', ' ').Replace('\n', ' ').Trim();
+            if (toastFrame == Time.frameCount && toastPage == openPanel && toastArea == session.Area?.Id)
+                text = toastText == text ? text : toastText + " · " + text;
+            toastText = text; toastPage = openPanel; toastArea = session.Area?.Id; toastFrame = Time.frameCount;
+            while (toasts.Count > 0) RemoveToast(0);
             toastRoot.SetAsLastSibling();
             // 12-12 (QT, precision round): Separate the reward seal from the paper and highlight friendship gains without altering toast copy. 建议
             bool bond = text.Contains("好感 +");
@@ -631,6 +649,8 @@ namespace Lingmu.UI
         }
         void TickToasts()
         {
+            // 12-13 (QX-U r2): 场景跳转不延用旧区域的回执。
+            if (toasts.Count > 0 && toastArea != session.Area?.Id) RetireToasts();
             for (int i = toasts.Count - 1; i >= 0; i--)
                 // 12-13 (QW, owner feedback): 生命周期与淡入淡出使用同一时钟。 建议
                 if (Time.time >= toasts[i].until) RemoveToast(i);
@@ -681,6 +701,9 @@ namespace Lingmu.UI
             }
             if (panel != openPanel)
             {
+                // 12-13 (QX-U r2): 新页面重新建立选择和撤销范围。
+            // 12-13 (QX-U r3): A reopened storage sheet starts at the first visible item.
+            RetireToasts(); undoMove = null; moveEcho = storagePreview = null; onlyReady = false; selectedFood = null;
                 itemTab = "all"; qty = 1; selectedShop = selectedShip = null; scrollAt.Clear();
                 if (panel == "bag") selectedItem = session.S.inventory.FirstOrDefault()?.id;
             }
@@ -702,6 +725,9 @@ namespace Lingmu.UI
             // 12-12 (QR, review round 9): Share the day report exit. A released ending photo cannot remain visible during a fade. 建议
             if (box && openPanel != "endingPhoto") UiMotion.PopOut(modal, box);
             else modal.gameObject.SetActive(false);
+            // 12-13 (QX-U r2): 本帧完成的操作回执保留，旧页面提示退出。
+            if (toastFrame != Time.frameCount) RetireToasts();
+            undoMove = null;
             openPanel = null;
             if (report) session.StartNewDay(); else session.ResumeFor("menu");
             if (mover) mover.enabled = true;
@@ -738,7 +764,8 @@ namespace Lingmu.UI
             if (store)
             {
                 int n = openPanel == "shop" ? 18 : 16;
-                float w = (size.x - 56) / n;
+                // 12-13 (QX-U r3): End the awning before the wallet and close key, even at high dpi. 建议
+                float w = (size.x - 28 - ControlSize - 30 * GridStep) / n;
                 for (int i = 0; i < n; i++)
                     Panel(box, "canopy", i % 2 == 0 ? Hex("EEAA98") : Milk, Awning, false).TopL(28 + i * w, 1, w, 68);
             }
@@ -766,7 +793,10 @@ namespace Lingmu.UI
                 }
             }
             // 12-13 (QW, owner feedback): 统一弹窗边距、标题与列表纵向节奏。 建议
-            if (openPanel != "report") CloseButton(box, Close, Target).TopR(GridStep, 0, Target, Target);
+            // 12-13 (QX-U r2): 关闭热区与表单共用行高，其他旧页面保留原有锚点。 建议
+            float closeSize = openPanel is "party" or "bag" or "storage" or "shop" or "craft" or "ship" or "seeds" or "settings" or "works" or "confirm" or "expand" or "repair"
+                ? ControlSize : Target;
+            if (openPanel != "report") CloseButton(box, Close, closeSize).TopR(GridStep, 0, closeSize, closeSize);
             if (poppedFor != openPanel) { UiMotion.PopIn(box); poppedFor = openPanel; }
             return box;
         }
@@ -812,33 +842,39 @@ namespace Lingmu.UI
             return content;
         }
         // 12-12 (QT, precision round): Split workbench costs into measured material chips, reusing live counts and eligibility. 建议
-        void WorkCosts(RectTransform parent, Progress.Cost cost, float width)
+        // 12-13 (QX-U r2): 工程按原成本给出持有量与差额，未完成的前提优先显示。 建议
+        // 12-13 (QX-U r3): Each cost carries the stock, deficit and its own item or currency art. 建议
+        void ProjectRow(RectTransform list, string icon, string title, string detail, Progress.Cost cost,
+            string verb, Action act, bool enabled, bool primary = false)
         {
-            var state = session.S;
-            float pitch = width / (cost.items.Count + 1);
-            int index = 0;
-            void Amount(string label, int have, int need)
+            var s = session.S;
+            float g = GridStep, h = ControlSize, width = list.rect.width - 43*g;
+            var row = ListRow(list, "project " + title, Mathf.Max(19*g, h), enabled);
+            KitGlyph(row, "icon", Icon(icon)).Dock(0, .5f, 0, .5f, 2*g, 0, 11*g, 11*g);
+            Single(Label(row, title + (string.IsNullOrEmpty(detail) ? "" : "　·　" + detail), FsBody, WoodDark, true, TextAlignmentOptions.Left))
+                .TopL(15*g, 0, width, cost == null ? row.sizeDelta.y : 7*g);
+            if (cost != null)
             {
-                var chip = Panel(parent, "cost", have >= need ? LeafTint : RoseTint, Capsule, false).TopL(index++ * pitch, 0, pitch - 8, 56);
-                Single(Label(chip, $"{label} {have}/{need}", FsMin, have >= need ? GrassDark : Hex("95452E"), true)).Pad(6, 0, 6, 0);
+                float pitch = width / (cost.items.Count + (cost.clover > 0 ? 1 : 0));
+                int index = 0;
+                void Amount(string id, int have, int need)
+                {
+                    bool ok = have >= need;
+                    var chip = Panel(row, "cost", ok ? LeafTint : RoseTint, Capsule, false).TopL(15*g + index++ * pitch, 7*g, pitch-g, 11*g);
+                    string label = id == null ? "四叶草" : Name(id);
+                    Single(Label(chip, $"{label} {have}/{need}", FsSub, WoodDark, true)).TopL(g, .5f*g, pitch-3*g, 5*g);
+                    var art = id == null ? Clover(chip, 4*g) : KitGlyph(chip, "material", Icon(id)).rectTransform;
+                    art.LowL(2*g, g, 4*g, 4*g);
+                    Single(Label(chip, ok ? "材料已齐" : $"还差 {need-have}", FsSub, ok ? GrassDark : Hex("87382D"), true))
+                        .LowL(6*g, .5f*g, pitch-9*g, 5*g);
+                }
+                if (cost.clover > 0) Amount(null, s.clover, cost.clover);
+                foreach (var kv in cost.items) Amount(kv.Key, Inventory.CountOf(s.inventory, kv.Key), kv.Value);
             }
-            Amount("四叶草", state.clover, cost.clover);
-            foreach (var kv in cost.items) Amount(Name(kv.Key), Inventory.CountOf(state.inventory, kv.Key), kv.Value);
-        }
-
-        void Row(RectTransform list, string icon, string name, string detail, Progress.Cost cost, string button, bool enabled, Action onClick)
-        {
-            // 12-13 (QW, owner feedback): 统一弹窗边距、标题与列表纵向节奏。 建议
-            var r = ListRow(list, "row", 18 * GridStep, enabled);
-            // 12-13 (QW, owner feedback): 工作台使用与任务列表相同的裸图标，状态色保留在行和操作键上。 建议
-            KitGlyph(r, "icon", Icon(icon)).TopL(3 * GridStep, 4 * GridStep, 10 * GridStep, 10 * GridStep);
-            Single(Label(r, name, FsBody, WoodDark, true, TextAlignmentOptions.Left)).TopL(158, 18, 930, 58);
-            if (cost != null) WorkCosts(Rect("materials", r).TopL(152, 88, 952, 58), cost, 952);
-            else Label(r, detail, FsMin, Muted, false, TextAlignmentOptions.Left).TopL(158, 88, 930, 58);
-            if (button == null) return;
-            // 12-13 (QW, owner feedback): 统一弹窗边距、标题与列表纵向节奏。 建议
-            var bt = Button(r, button, button == "去看看" ? Yellow : Grass, WoodDark, FsBody, onClick);
-            bt.Dock(1, .5f, 1, .5f, -22, 2, 224, Target); bt.interactable = enabled;
+            if (verb == null) return;
+            var key = Button(row, verb, primary && enabled ? Yellow : enabled ? Grass : Cream, WoodDark, FsBody, act);
+            key.Dock(1, .5f, 1, .5f, -2*g, 0, 25*g, h);
+            key.interactable = enabled;
         }
         static string Name(string id) => GameData.Item(id)?.name ?? id;
     }

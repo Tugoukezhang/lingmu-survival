@@ -98,6 +98,12 @@ namespace Lingmu.UI
                     if (k >= 1)
                     {
                         enabled = false;
+                        // 12-13 (QX-U r2): 入场动画结束后按最终缩放重算一次，避免留下放大的热区。
+                        if (!closing)
+                        {
+                            foreach (var key in rt.GetComponentsInChildren<UiPress>()) key.Fit();
+                            foreach (var slider in rt.GetComponentsInChildren<VolumeGrip>()) slider.Fit();
+                        }
                         if (closing) { gameObject.SetActive(false); if (discard) Destroy(gameObject); }
                     }
                     break;
@@ -106,7 +112,8 @@ namespace Lingmu.UI
     }
 
     // 12-12 (QT, precision round): Keep the logical hit area fixed while the key compresses. Selection belongs to the view. 建议
-    public class UiPress : UIBehaviour, IPointerDownHandler, IPointerUpHandler, IPointerExitHandler
+    // 12-13 (QX-U r2): 旧布局扩大的相邻热区在中线分开，真实图面优先。
+    public class UiPress : UIBehaviour, IPointerDownHandler, IPointerUpHandler, IPointerExitHandler, ICanvasRaycastFilter
     {
         Button button;
         Graphic hit;
@@ -143,14 +150,34 @@ namespace Lingmu.UI
         }
         protected override void Start() { base.Start(); Fit(); }
         protected override void OnRectTransformDimensionsChange() { base.OnRectTransformDimensionsChange(); Fit(); }
-        internal static float TapSize(Transform parent)
+        // 12-13 (QX-U r2): 用设备密度及实际父级缩放换算射线，按压位移仍由 Fit 抵消。 建议
+        public bool IsPrimary => !tab && !choice && normal.a > 0 && UiKit.Same(normal, UiKit.Yellow);
+        internal static float TapSize(Transform parent) =>
+            Mathf.Max(UiKit.Target, UiKit.TapPixels / Mathf.Max(.001f, parent.lossyScale.x));
+        // 12-13 (QX-U r2): 只在图面外的补边命中时比较同级控件，无需逐帧搜集按钮。 建议
+        public bool IsRaycastLocationValid(Vector2 point, Camera camera)
         {
-            float scale = Mathf.Max(.001f, parent.lossyScale.x);
-            float dpi = Application.isMobilePlatform ? Screen.dpi : 0;
-            // 12-12 (QT, precision round): Enforce the director's physical reference minimum as well as the existing density guard. 建议
-            return Mathf.Max(UiKit.Target, 44 * (dpi > 0 ? dpi / 160 : Screen.height / 360f) / scale);
+            if (!hit || !transform.parent || !isActiveAndEnabled) return true;
+            var rect = hit.rectTransform;
+            if (RectTransformUtility.RectangleContainsScreenPoint(rect, point, camera)) return true;
+            Vector2 centre = RectTransformUtility.WorldToScreenPoint(camera, rect.TransformPoint(rect.rect.center));
+            float distance = (centre - point).sqrMagnitude;
+            var parent = transform.parent;
+            for (int i = 0; i < parent.childCount; i++)
+            {
+                var child = parent.GetChild(i);
+                if (child == transform || !child.gameObject.activeInHierarchy || !child.TryGetComponent<Selectable>(out var other)
+                    || !other.enabled || !child.TryGetComponent<Graphic>(out var g) || !g.enabled || !g.raycastTarget) continue;
+                var r = g.rectTransform;
+                if (!RectTransformUtility.RectangleContainsScreenPoint(r, point, camera, g.raycastPadding)) continue;
+                if (RectTransformUtility.RectangleContainsScreenPoint(r, point, camera)) return false;
+                var target = RectTransformUtility.WorldToScreenPoint(camera, r.TransformPoint(r.rect.center));
+                float d = (target - point).sqrMagnitude;
+                if (d < distance || (Mathf.Approximately(d, distance) && i < transform.GetSiblingIndex())) return false;
+            }
+            return true;
         }
-        void Fit()
+        internal void Fit()
         {
             if (!hit || !transform.parent || !hit.canvas || hit.canvas.rootCanvas.renderMode != RenderMode.ScreenSpaceOverlay) return;
             var r = hit.rectTransform.rect;

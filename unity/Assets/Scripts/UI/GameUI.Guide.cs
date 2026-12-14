@@ -61,7 +61,13 @@ namespace Lingmu.UI
         void RefreshGoal()
         {
             var s = session.S;
-            goal = Goals.Pick(s, followGoal);
+            // 12-13 (QX-U r2): 主动选择灯塔时在小镇指路，交付或离镇后恢复普通目标。
+            if (followGoal == "town:lighthouse" && (s.player.area != "town" || s.world?.lighthouseBossDone == true))
+                followGoal = null;
+            goal = followGoal == "town:lighthouse" && s.world?.bridge == true
+                ? new GoalView { id = followGoal, area = "town", line = "town", place = "lighthouse",
+                    text = s.world.lighthouseLit ? "天黑后去灯塔驱散浓雾" : "去灯塔交付材料" }
+                : Goals.Pick(s, followGoal);
             if (followShip && s.player.area == "expedition")
                 goal = new GoalView { id = "ship", text = "沿路回到飞艇", line = "guide", area = "expedition", place = "airship" };
             goalAt = null; goalCard.gameObject.SetActive(goal != null);

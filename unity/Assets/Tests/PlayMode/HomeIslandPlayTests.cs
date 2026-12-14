@@ -3023,4 +3023,175 @@ public class HomeIslandPlayTests
         Assert.IsTrue(dock.GetComponentsInChildren<MeshRenderer>().Any(r => r.name == "lantern pool" && r.enabled));
         Shot("light_exp_night_dock");
     }
+#if UNITY_EDITOR
+    // 12-13 (QX-U r3): Fixed batch-12 sprite census for these fixtures. Count Image.sprite under the dialog only,
+    // 12-13 (QX-U r3): including the scroll content and component shadows. See report_r3.md for the breakdown. 建议
+    static void CheckQxuSprites(GameUI ui, string page)
+    {
+        int before = page switch
+        {
+            "bag" => 90,
+            "bag_v2" => 90,
+            "storage" => 147,
+            "shop" => 180,
+            "seeds" => 85,
+            "craft" => 125,
+            "settings" => 67,
+            "party" => 103,
+            "party_skills" => 100,
+            "party_growth" => 112,
+            "town_works" => 35,
+            "battle_result" => 31,
+            "gale_result" => 40,
+            "report" => 32,
+            _ => throw new System.ArgumentException("缺少改前图像基线 " + page)
+        };
+        var dialog = ui.transform.Find(page is "battle_result" or "gale_result"
+            ? "battle outcome/result safe area/result" : "modal/panel safe area/panel");
+        Assert.IsTrue(dialog && dialog.gameObject.activeInHierarchy, "找不到当前弹窗 " + page);
+        var images = dialog.GetComponentsInChildren<Image>().Where(x => x.sprite != null).ToArray();
+        Debug.Log($"[QX-U r3] {page}  改前 {before}  本次 {images.Length}");
+        Assert.GreaterOrEqual(images.Length, before, page + " 的带图 Image 数量低于改前基线");
+
+        // 12-13 (QX-U r3): Extra cells or shadows must not mask the loss of a page's main illustration. 建议
+        int Count(string name) => images.Count(x => x.enabled && x.name == name);
+        if (page is "bag" or "bag_v2" or "storage" or "shop" or "seeds" or "craft")
+        {
+            var tabs = dialog.GetComponentsInChildren<Button>().Where(x => x.name.StartsWith("tab ")).ToArray();
+            Assert.AreEqual(page == "shop" ? 7 : 6, tabs.Length, page);
+            Assert.IsTrue(tabs.All(tab => tab.transform.Find("face/icon")?.GetComponent<Image>()?.sprite != null), page);
+            Assert.AreEqual(1, Count("detail"), page);
+            Assert.AreEqual(1, Count("well"), page);
+            Assert.AreEqual(1, Count("quip box"), page);
+        }
+        if (page is "shop" or "seeds")
+        {
+            Assert.AreEqual(page == "shop" ? Town.Stock(GameSession.I.S).Count : GameData.CropIds.Count(), Count("price"), page);
+            Assert.AreEqual(GameData.CropIds.Count(), Count("crop"), page);
+        }
+        if (page == "craft") Assert.AreEqual(2, Count("material"), page);
+        if (page == "settings")
+        {
+            Assert.AreEqual(1, Count("save stamp"), page);
+            Assert.IsNull(dialog.GetComponentInChildren<ScrollRect>(), "设置须完整显示");
+        }
+        if (page == "party") Assert.AreEqual(1, Count("facts card"), page);
+        if (page == "party_skills") Assert.AreEqual(2, Count("empty skill"), page);
+        if (page == "party_growth") Assert.AreEqual(3, Count("column"), page);
+        if (page == "town_works") Assert.AreEqual(11, Count("cost"), page);
+        if (page is "battle_result" or "gale_result")
+        {
+            Assert.AreEqual(1, Count("seal"), page);
+            Assert.AreEqual(1, Count("wallet"), page);
+            Assert.AreEqual(page == "gale_result" ? 1 : 0, Count("recruit"), page);
+        }
+        if (page == "report")
+        {
+            Assert.AreEqual(1, Count("calendar page"), page);
+            Assert.AreEqual(1, Count("journal page"), page);
+            Assert.AreEqual(1, Count("sun"), page);
+        }
+    }
+
+    // 12-13 (QX-U r2): 独立采集真实相机和 HUD，输出固定在本工作树，既有战斗用例不改。 建议
+    static IEnumerator CaptureQxuPage(string page)
+    {
+        yield return new WaitForSecondsRealtime(.38f);
+        Assert.AreEqual(1600, Screen.width); Assert.AreEqual(900, Screen.height);
+        Canvas.ForceUpdateCanvases();
+        var ui = Object.FindAnyObjectByType<GameUI>();
+        var root = ui.GetComponentInParent<Canvas>().rootCanvas;
+        Assert.IsTrue(root.isActiveAndEnabled);
+        Assert.IsTrue(ui.transform.Find("modal/panel safe area/panel")?.gameObject.activeInHierarchy == true ||
+            Object.FindAnyObjectByType<BattleOutcomeView>(), "缺少页面 " + page);
+        // 12-13 (QX-U r3): Save evidence even when a sprite guard then fails.
+        GaleFrame("pages/" + page + "_after", root, true);
+        CheckQxuSprites(ui, page);
+    }
+
+    // 12-13 (QX-U r2): 达成安抚后分别走放回与画圈结局，两次从独立远征档开始。 建议
+    static IEnumerator QxuResult(bool caught)
+    {
+        var st = SaveRules.NewGameState(starter: "fox");
+        st.day = 5; Travel.Depart(st, "new");
+        GameSession.UseState(st); yield return Load("Expedition");
+        var g = GameSession.I;
+        var pets = Object.FindObjectsByType<WildPet>(FindObjectsSortMode.None);
+        foreach (var w in pets) w.cooldown = Time.time + 999;
+        var wild = pets.OrderBy(w => w.level).ThenBy(w => w.transform.position.x).ThenBy(w => w.transform.position.z).First();
+        Assert.IsTrue(((ExpeditionArea)g.Area).Encounter(wild, !caught));
+        yield return new WaitForSeconds(.6f);
+        var view = Object.FindAnyObjectByType<GaleView>();
+        for (int i = 0; i < 360 && view.Phase != "circle" && g.Battle != null; i++)
+        {
+            if (view.Phase == "aim") view.Fire(view.State.Foe.body.p - view.State.me.p, 1);
+            yield return new WaitForSeconds(.25f);
+        }
+        Assert.AreEqual("circle", view.Phase);
+        yield return new WaitForSeconds(.5f);
+        if (caught) Assert.IsTrue(view.TryCircle(view.CircleAroundFoe()));
+        else Click("让它回去");
+        yield return new WaitForSeconds(2.2f);
+        Assert.IsNull(g.Battle);
+        Assert.IsNotNull(GameObject.Find("button 继续"));
+        yield return CaptureQxuPage(caught ? "gale_result" : "battle_result");
+        Click("继续"); yield return Frames(3);
+    }
+
+    // 12-13 (QX-U r2): 按已有原图的进度准备农田、仓库、技能书和出货，恢复编辑器显示设置。 建议
+    [UnityTest] public IEnumerator 七页控件_实拍前后对照()
+    {
+        string folder = Path.GetFullPath(Path.Combine(Application.dataPath, "../../art/raw/qxu_check/pages"));
+        Directory.CreateDirectory(folder);
+        saveDir = Path.Combine(folder, "save-" + System.Guid.NewGuid().ToString("N"));
+        GameSession.SaveDirOverride = saveDir;
+        int w = Screen.width, h = Screen.height;
+        var dpi = UiKit.AuditDpi; var safe = UiKit.AuditSafeArea;
+        bool large = Prefs.LargeText;
+        try
+        {
+            UnityEditor.PlayModeWindow.SetCustomRenderingResolution(1600u, 900u, "QX-U r2");
+            UiKit.AuditDpi = 0; UiKit.AuditSafeArea = new Rect(0, 0, 1600, 900);
+            if (large) Prefs.LargeText = false;
+            GameSession.UseState(SaveRules.NewGameState(starter: "fox")); yield return Load("HomeIsland");
+            var g = GameSession.I; var ui = Object.FindAnyObjectByType<GameUI>();
+            g.timeScale = 0;
+            ui.Open("bag"); yield return CaptureQxuPage("bag_v2"); ui.Close();
+            var f = ((HomeArea)g.Area).Layout.FarmRect;
+            Stand(HomeIslandLayout.TileToWorld(f.x + 1, f.y + 1)); yield return Frames(2);
+            g.Act(g.CurrentSpot()); g.Act(g.CurrentSpot()); g.Act(g.CurrentSpot());
+            ui.Open("bag"); yield return CaptureQxuPage("bag"); ui.Close();
+            g.S.storage = new System.Collections.Generic.List<ItemStack>
+            {
+                new ItemStack("item_wood", 12), new ItemStack("item_stone", 6), new ItemStack("item_crystal", 2)
+            };
+            ui.Open("storage"); yield return CaptureQxuPage("storage"); ui.Close();
+            g.Withdraw("item_wood"); g.Ship("item_berry", 2);
+            foreach (var id in new[] { "seeds", "craft", "settings" })
+            {
+                ui.Open(id); yield return CaptureQxuPage(id); ui.Close();
+            }
+            Inventory.AddItem(g.S.inventory, "item_book_puff", 1);
+            ui.OpenParty("care"); yield return CaptureQxuPage("party");
+            ui.OpenParty("skills"); yield return CaptureQxuPage("party_skills");
+            var lead = g.S.Pet(g.S.party[0]);
+            g.LearnSkill(lead.uid, "item_book_puff", lead.skills.Count);
+            ui.OpenParty("growth"); yield return CaptureQxuPage("party_growth"); ui.Close();
+            g.EndDay(true); yield return CaptureQxuPage("report"); ui.Close();
+            var town = SaveRules.NewGameState(starter: "fox");
+            town.player.area = "town"; GameSession.UseState(town); yield return Load("Town");
+            ui = Object.FindAnyObjectByType<GameUI>();
+            ui.Open("shop"); yield return CaptureQxuPage("shop"); ui.Close();
+            ui.Open("works"); yield return CaptureQxuPage("town_works"); ui.Close();
+            yield return QxuResult(false);
+            yield return QxuResult(true);
+        }
+        finally
+        {
+            UiKit.AuditDpi = dpi; UiKit.AuditSafeArea = safe;
+            if (large) Prefs.LargeText = true;
+            if (w > 0 && h > 0) UnityEditor.PlayModeWindow.SetCustomRenderingResolution((uint)w, (uint)h, "Before QX-U r2");
+        }
+    }
+#endif
 }

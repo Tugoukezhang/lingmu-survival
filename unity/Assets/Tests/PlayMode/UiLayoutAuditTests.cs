@@ -11,6 +11,8 @@ using Lingmu.World;
 using NUnit.Framework;
 using TMPro;
 using UnityEngine;
+// 12-13 (QX-U r2): 使用场景中的真实事件系统发射触控射线。
+using UnityEngine.EventSystems;
 using UnityEngine.SceneManagement;
 using UnityEngine.TestTools;
 using UnityEngine.UI;
@@ -39,6 +41,8 @@ public class UiLayoutAuditTests
     [TearDown] public void End()
     {
         UiKit.AuditSafeArea = null;
+        // 12-13 (QX-U r2): 避免密度夹具泄漏到其他场景测试。
+        UiKit.AuditDpi = null;
         GameSession.ForgetState();
         GameSession.SaveDirOverride = originalDir;
         if (Directory.Exists(folder)) Directory.Delete(folder, true);
@@ -785,5 +789,318 @@ public class UiLayoutAuditTests
     // 12-13 (QW, owner feedback): 装饰层和真实遮挡分开后，两个分辨率均纳入常规 PlayMode 套件。 建议
     [UnityTest] public IEnumerator AllScreens_1600x900() => Audit(1600, 900);
     [UnityTest] public IEnumerator AllScreens_2400x1080() => Audit(2400, 1080);
+    // 12-13 (QX-U r2): 横竖方向都计入 raycastPadding，控制器的图片可能完全透明。 建议
+    Rect HitBox(Graphic image)
+    {
+        var local = image.rectTransform.rect;
+        var box = Pixels(image.rectTransform);
+        var pad = image.raycastPadding;
+        float sx = box.width / Mathf.Max(1, local.width), sy = box.height / Mathf.Max(1, local.height);
+        return Rect.MinMaxRect(box.xMin + pad.x * sx, box.yMin + pad.y * sy,
+            box.xMax - pad.z * sx, box.yMax - pad.w * sy);
+    }
+
+    // 12-13 (QX-U r2): 屏幕中心、四边和四角各测一次，截去浮点边界的一个物理像素。 建议
+    readonly List<RaycastResult> rays = new List<RaycastResult>();
+    void Probe(Selectable key, Rect hit)
+    {
+        var events = EventSystem.current;
+        Assert.IsNotNull(events, screen + " 缺少 EventSystem");
+        var pointer = new PointerEventData(events);
+        for (int y = -1; y <= 1; ++y)
+        for (int x = -1; x <= 1; ++x)
+        {
+            pointer.position = hit.center + new Vector2(x * (hit.width * .5f - 1), y * (hit.height * .5f - 1));
+            rays.Clear(); events.RaycastAll(pointer, rays);
+            var front = rays.Count == 0 ? null : rays[0].gameObject;
+            var receiver = front ? front.GetComponentInParent<Selectable>() : null;
+            if (receiver != key)
+                Hit("射线 " + pointer.position + " 未到目标", key.transform, hit, front ? front.transform : null, safe);
+        }
+    }
+
+    // 12-13 (QX-U r2): 对局部露出和屏外的按键先滚入完整可见位置，再实测全部九点；每次恢复原滚动位置。 建议
+    void RaycastControls(RectTransform panel)
+    {
+        int primary = 0;
+        var targets = new List<(Selectable key, Rect area, Rect clip)>();
+        foreach (var key in panel.GetComponentsInChildren<Selectable>())
+        {
+            if (!key.isActiveAndEnabled) continue;
+            var graphic = key.GetComponent<Graphic>();
+            Assert.IsTrue(graphic && graphic.enabled && graphic.raycastTarget, screen + " " + Node(key.transform));
+            if (key.TryGetComponent<UiPress>(out var press) && press.IsPrimary) primary++;
+            var scroll = key.GetComponentInParent<ScrollRect>();
+            var viewport = scroll ? scroll.viewport ? scroll.viewport : (RectTransform)scroll.transform : panel;
+            Rect clip = scroll ? Pixels(viewport) : safe;
+            Rect area = HitBox(graphic);
+            float expected = Mathf.Max(88, (UiKit.AuditDpi ?? 0) * 48 / 160f);
+            if (area.width + .05f < expected || area.height + .05f < expected)
+                Hit("实际热区不足 " + expected, key.transform, area, null, new Rect(area.position, Vector2.one * expected));
+            foreach (var other in targets)
+            {
+                // 12-13 (QX-U r2): 同一滚动内容离屏时也不能互相抢占，跨视口只比较同时可点击部分。 建议
+                bool same = scroll && scroll == other.key.GetComponentInParent<ScrollRect>();
+                float left = Mathf.Max(area.xMin, other.area.xMin), right = Mathf.Min(area.xMax, other.area.xMax);
+                float bottom = Mathf.Max(area.yMin, other.area.yMin), top = Mathf.Min(area.yMax, other.area.yMax);
+                if (!same)
+                {
+                    left = Mathf.Max(left, Mathf.Max(clip.xMin, other.clip.xMin));
+                    right = Mathf.Min(right, Mathf.Min(clip.xMax, other.clip.xMax));
+                    bottom = Mathf.Max(bottom, Mathf.Max(clip.yMin, other.clip.yMin));
+                    top = Mathf.Min(top, Mathf.Min(clip.yMax, other.clip.yMax));
+                }
+                if (right - left > .05f && top - bottom > .05f)
+                    Hit("热区相交", key.transform, area, other.key.transform, other.area);
+            }
+            targets.Add((key, area, clip));
+            // 12-13 (QX-U r2): 首屏可见按钮按原位实测，仅移动未完整露出的行。 建议
+            Vector2 origin = default;
+            bool move = scroll && (area.xMin < clip.xMin - .05f || area.xMax > clip.xMax + .05f ||
+                area.yMin < clip.yMin - .05f || area.yMax > clip.yMax + .05f);
+            if (move)
+            {
+                origin = scroll.content.anchoredPosition;
+                var bounds = Pixels(scroll.content);
+                if (scroll.horizontal && bounds.width > clip.width)
+                    scroll.horizontalNormalizedPosition = Mathf.Clamp01((area.center.x - bounds.xMin - clip.width/2) / (bounds.width - clip.width));
+                if (scroll.vertical && bounds.height > clip.height)
+                    scroll.verticalNormalizedPosition = Mathf.Clamp01((area.center.y - bounds.yMin - clip.height/2) / (bounds.height - clip.height));
+                Canvas.ForceUpdateCanvases();
+            }
+            var moved = HitBox(graphic);
+            if (Outside(moved, clip) || Outside(moved, safe)) Hit("热区越出视口", key.transform, moved, viewport, clip);
+            Probe(key, moved);
+            // 12-13 (QX-U r2): 不干扰未滚动视口的坐标。
+            if (move)
+            {
+                scroll.content.anchoredPosition = origin;
+                scroll.StopMovement(); Canvas.ForceUpdateCanvases();
+            }
+        }
+        Assert.Greater(targets.Count, 0, screen + " 无控件");
+        Assert.LessOrEqual(primary, 1, screen + " 同一对话框有多个主操作");
+    }
+
+    // 12-13 (QX-U r2): 逐字投影字形四角，比较实绘范围、相邻文字和相邻按键，不用整段首选宽度代替。 建议
+    void CheckGlyphs(RectTransform panel)
+    {
+        // 12-13 (QX-U r2): 每个边框只投影一次，保留同屏所有邻居。
+        var neighbours = panel.GetComponentsInChildren<RectTransform>().Where(x => x != panel &&
+            (x.GetComponent<Selectable>() || Card(x) || x.GetComponent<TMP_Text>()))
+            .Select(x => (node: x, bounds: Pixels(x))).ToArray();
+        foreach (var label in panel.GetComponentsInChildren<TextMeshProUGUI>())
+        {
+            if (!Shown(label)) continue;
+            label.ForceMeshUpdate();
+            var rect = label.rectTransform;
+            Rect frame = Pixels(rect);
+            var scroll = label.GetComponentInParent<ScrollRect>();
+            var clips = scroll ? Pixels(scroll.viewport ? scroll.viewport : (RectTransform)scroll.transform) : safe;
+            // 12-13 (QX-U r2): 排除自身的祖先和子孙，保留相邻条目及文字。
+            var peers = neighbours.Where(x => x.node != rect && !rect.IsChildOf(x.node) &&
+                !x.node.IsChildOf(rect) && Overlap(frame, x.bounds)).ToList();
+            var info = label.textInfo;
+            if (label.isTextTruncated || info.characterCount == 0) Hit("缺字或截断", rect, frame, panel, safe);
+            for (int i = 0; i < info.characterCount; i++)
+            {
+                var c = info.characterInfo[i];
+                if (!c.isVisible) continue;
+                corners[0] = rect.TransformPoint(c.bottomLeft); corners[1] = rect.TransformPoint(c.topLeft);
+                corners[2] = rect.TransformPoint(c.topRight); corners[3] = rect.TransformPoint(c.bottomRight);
+                Rect glyph = ProjectCorners(null);
+                if (Outside(glyph, frame)) { Hit("字形越界 " + c.character, rect, glyph, rect, frame); break; }
+                if (!glyph.Overlaps(clips)) continue;
+                if (Outside(glyph, safe, scroll && scroll.horizontal, scroll && scroll.vertical))
+                    Hit("字形越过安全区", rect, glyph, panel, safe);
+                // 12-14 (Claude, batch 13 merge): A line cut at the edge of a masked scroll list is only drawn inside the
+                // viewport; compare the drawn part, not the whole glyph, with frames outside the list.
+                Rect seen = scroll ? Rect.MinMaxRect(Mathf.Max(glyph.xMin, clips.xMin), Mathf.Max(glyph.yMin, clips.yMin),
+                    Mathf.Min(glyph.xMax, clips.xMax), Mathf.Min(glyph.yMax, clips.yMax)) : glyph;
+                foreach (var peer in peers)
+                {
+                    if (!Overlap(seen, peer.bounds)) continue;
+                    var other = peer.node.GetComponentInParent<ScrollRect>();
+                    if (other && other != scroll && !Overlap(seen, Pixels(other.viewport ? other.viewport : (RectTransform)other.transform))) continue;
+                    Hit("字形跨入相邻边框 " + c.character, rect, glyph, peer.node, peer.bounds);
+                    break;
+                }
+            }
+        }
+    }
+
+    // 12-13 (QX-U r2): 等待入场动画结束后查真实画布，按钮包括不可用端点。 建议
+    IEnumerator CheckDialog(string id)
+    {
+        yield return new WaitForSecondsRealtime(.22f);
+        Canvas.ForceUpdateCanvases();
+        screen = $"QX-U r2 {id} {Screen.width}×{Screen.height} {safe} dpi={UiKit.AuditDpi} 大字={Prefs.LargeText}";
+        var panel = UI.transform.Find(id == "result" ? "battle outcome/result safe area/result" : "modal/panel safe area/panel") as RectTransform;
+        Assert.IsTrue(panel && panel.gameObject.activeInHierarchy, screen);
+        if (Outside(Pixels(panel), safe)) Hit("面板越过安全区", panel, Pixels(panel), null, safe);
+        // 12-13 (QX-U r3): RaycastControls can scroll keys into view. Settings must fit before that happens. 建议
+        if (id == "settings_full")
+        {
+            Assert.IsNull(panel.GetComponentInChildren<ScrollRect>(), screen + " 设置不能依赖滚动");
+            Assert.AreEqual(2, panel.GetComponentsInChildren<Slider>().Length, screen);
+            foreach (string row in new[] { "row 字号", "row 画质", "row 帧率", "row 音乐", "row 音效", "row 震动", "button 回到标题页" })
+            {
+                var child = panel.Find(row) as RectTransform;
+                Assert.IsTrue(child && child.gameObject.activeInHierarchy, screen + " 缺少 " + row);
+                Assert.IsFalse(Outside(Pixels(child), Pixels(panel)), screen + " 被裁切 " + row);
+            }
+        }
+        CheckGlyphs(panel);
+        RaycastControls(panel);
+    }
+
+    // 12-13 (QX-U r2): 在独立场景状态上覆盖空包、满包、长名、三位获奖伙伴和跨日，不修改既有战斗测试。 建议
+    IEnumerator ControlCases()
+    {
+        var state = SaveRules.NewGameState(starter: "fox");
+        state.day = 5;
+        var longest = GameData.Pets.SelectMany(p => new[] { (p.id, evolved: false, name: p.name),
+            (p.id, evolved: true, name: p.evolution.name) }).OrderByDescending(p => p.name.Length).First();
+        var pet = PetMath.CreateStarter(longest.id, 12, "qxu-longest"); pet.evolved = longest.evolved;
+        state.pets.Add(pet); state.party.Add(pet.uid);
+        var mate = PetMath.CreateStarter("pup", 5, "qxu-third");
+        state.pets.Add(mate); state.party.Add(mate.uid);
+        GameSession.UseState(state);
+        yield return Load("HomeIsland");
+        var ui = UI; var game = GameSession.I; var s = game.S; game.timeScale = 0;
+        s.inventory.Clear(); s.storage = new List<ItemStack>(); s.clover = 0;
+        foreach (string name in new[] { "bag", "storage", "shop", "craft" })
+        {
+            ui.Open(name); yield return CheckDialog(name + "_zero"); ui.Close();
+        }
+        s.clover = 99999;
+        // 12-13 (QX-U r2): 满包使用普通可堆物，唯一物品不能批量生成。
+        var ids = GameData.Items.Keys.Where(id => id != "item_bigbag" && !GameData.Item(id).unique)
+            .OrderByDescending(id => GameData.Item(id).name.Length);
+        foreach (var id in new[] { "item_berry", "item_book_puff", "item_wood", "item_stone" }.Concat(ids).Distinct().Take(Crafting.BagSlots(s)))
+            s.inventory.Add(new ItemStack(id, 99));
+        foreach (var id in ids.Take(25)) s.storage.Add(new ItemStack(id, 9));
+        Assert.AreEqual(Crafting.BagSlots(s), s.inventory.Count);
+        foreach (var id in new[] { "bag", "storage", "ship", "shop", "seeds", "craft", "settings", "works", "repair", "expand" })
+        {
+            ui.Open(id); yield return CheckDialog(id + "_full"); ui.Close();
+        }
+        Progress.Of(s).bridge = true;
+        ui.Open("works"); yield return CheckDialog("bridge_built"); ui.Close();
+        foreach (string tab in new[] { "care", "skills", "growth" })
+        {
+            ui.OpenParty(tab, pet.uid); yield return CheckDialog("party_" + tab); ui.Close();
+        }
+        ui.OpenParty("growth", s.party[0]); yield return CheckDialog("growth_stone"); ui.Close();
+        int day = s.day;
+        game.Ship("item_berry", 3);
+        // 12-13 (QX-U r2): 工程与背包边界夹具在日结之前复原，避免测试存档携带虚构的解锁状态。
+        Progress.Of(s).bridge = false;
+        game.EndDay(true);
+        Assert.AreEqual(day + 1, s.day);
+        yield return CheckDialog("report"); ui.Close(); yield return Frames(4);
+
+        // 12-13 (QX-U r2): 单测结算层的数据边界，另由实拍用例走完整弹射路径。 建议
+        Assert.IsTrue(game.StartBattle(new List<PetInstance> { PetMath.CreateStarter("acorn", 4, "qxu-wild") }, null, false));
+        var battle = game.Battle;
+        var gale = Object.FindAnyObjectByType<GaleView>();
+        gale.gameObject.SetActive(false);
+        battle.over = "win"; battle.clover = 30;
+        foreach (string uid in s.party) battle.exp[uid] = 15;
+        var result = ui.GetComponentInChildren<BattleOutcomeView>(true);
+        result.ShowOutcome(game, battle, null);
+        yield return CheckDialog("result");
+        Assert.AreEqual(3, result.GetComponentsInChildren<RectTransform>().Count(x => x.name.StartsWith("reward ")));
+        Click("继续");
+    }
+
+    // 12-13 (QX-U r2): 全屏和刘海两组安全区，切换真实编辑器分辨率和字号，结束恢复偏好。 建议
+    IEnumerator ControlsAt(int w, int h)
+    {
+        const string key = "lm_text_large";
+        bool had = PlayerPrefs.HasKey(key);
+        int original = PlayerPrefs.GetInt(key);
+        try
+        {
+            UnityEditor.PlayModeWindow.SetCustomRenderingResolution((uint)w, (uint)h, "QX-U r2");
+            yield return Until(() => Screen.width == w && Screen.height == h, "控件实际分辨率");
+            foreach (bool large in new[] { false, true })
+            foreach (float dpi in new[] { 0f, 240f, 320f, 440f })
+            foreach (bool inset in new[] { false, true })
+            {
+                PlayerPrefs.SetInt(key, large ? 1 : 0);
+                safe = inset ? new Rect(72, 24, w - 96, h - 36) : new Rect(0, 0, w, h);
+                UiKit.AuditSafeArea = safe; UiKit.AuditDpi = dpi;
+                yield return ControlCases();
+            }
+        }
+        finally
+        {
+            UiKit.AuditDpi = null; UiKit.AuditSafeArea = null;
+            if (had) PlayerPrefs.SetInt(key, original); else PlayerPrefs.DeleteKey(key);
+            PlayerPrefs.Save();
+        }
+        Assert.Zero(hits, "按 QX-U r2 搜索异常页面与控件路径");
+    }
+    // 12-13 (QX-U r2): 独立验证可转数、合并后撤销、跨事件保护、满包购买及步进端点。 建议
+    [UnityTest] public IEnumerator 仓库撤销与商店容量()
+    {
+        GameSession.UseState(SaveRules.NewGameState(starter: "fox"));
+        yield return Load("HomeIsland");
+        var ui = UI; var game = GameSession.I; var s = game.S; game.timeScale = 0;
+        Button Find(string prefix) => ui.GetComponentsInChildren<Button>().Single(x => x.name.StartsWith("button " + prefix));
+        s.inventory = new List<ItemStack> { new ItemStack("item_axe", 1), new ItemStack("item_berry", 2) };
+        s.storage = new List<ItemStack>();
+        ui.Open("storage"); yield return Frames(2);
+        Assert.IsFalse(Find("全部存入").interactable);
+        Assert.IsFalse(Find("全部取回").interactable);
+        ui.Close();
+        s.inventory.Add(new ItemStack("item_wood", 4));
+        s.storage.Add(new ItemStack("item_wood", 6));
+        ui.Open("storage"); yield return Frames(2);
+        Find("全部存入").onClick.Invoke(); yield return Frames(2);
+        Assert.AreEqual(10, Inventory.CountOf(s.storage, "item_wood"));
+        Assert.AreEqual(0, Inventory.CountOf(s.inventory, "item_wood"));
+        Click("撤销"); yield return Frames(2);
+        Assert.AreEqual(6, Inventory.CountOf(s.storage, "item_wood"));
+        Assert.AreEqual(4, Inventory.CountOf(s.inventory, "item_wood"));
+        Find("全部存入").onClick.Invoke(); yield return Frames(2);
+        Inventory.AddItem(s.inventory, "item_stone", 1);
+        Click("撤销"); yield return Frames(2);
+        Assert.AreEqual(10, Inventory.CountOf(s.storage, "item_wood"));
+        Assert.AreEqual(1, Inventory.CountOf(s.inventory, "item_stone"));
+        ui.Close();
+
+        var stock = Town.Stock(s);
+        var product = stock.First(x => x.price > 0);
+        s.clover = 99999;
+        s.inventory = GameData.Items.Keys.Where(x => x != product.id && x != "item_bigbag" && !GameData.Item(x).unique)
+            .Take(Crafting.BagSlots(s)).Select(x => new ItemStack(x, 1)).ToList();
+        ui.Open("shop"); Press("card " + product.id); yield return Frames(2);
+        // 12-13 (QX-U r3): The purchase key only names the quantity.
+        Assert.IsFalse(Find("买 ").interactable, "新物品需要空格");
+        ui.Close();
+        s.inventory[0] = new ItemStack(product.id, 1); s.clover = product.price;
+        ui.Open("shop"); Press("card " + product.id); yield return Frames(2);
+        // 12-13 (QX-U r3): The purchase key only names the quantity.
+        Assert.IsTrue(Find("买 ").interactable, "满包也能叠放");
+        Assert.IsNull(GameObject.Find("stepper"));
+        ui.Close();
+        s.clover *= 3;
+        ui.Open("shop"); Press("card " + product.id); yield return Frames(2);
+        Assert.IsFalse(Find("−").interactable);
+        Find("最多 ").onClick.Invoke(); yield return Frames(2);
+        Assert.IsFalse(Find("+").interactable);
+        Assert.IsFalse(Find("最多 ").interactable);
+        // 12-13 (QX-U r3): Check the short key and both figures on the adjacent receipt. 建议
+        Assert.AreEqual("button 买 3 个", Find("买 ").name);
+        Assert.IsTrue(ui.GetComponentsInChildren<TMP_Text>().Any(x =>
+            x.text == $"合计 {product.price * 3}　购买后余额 0"));
+        ui.Close();
+    }
+
+    [UnityTest] public IEnumerator 控件九点与字界_1280x720() => ControlsAt(1280, 720);
+    [UnityTest] public IEnumerator 控件九点与字界_1600x900() => ControlsAt(1600, 900);
+    [UnityTest] public IEnumerator 控件九点与字界_2400x1080() => ControlsAt(2400, 1080);
 }
 #endif

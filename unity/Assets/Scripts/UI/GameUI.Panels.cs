@@ -144,6 +144,8 @@ namespace Lingmu.UI
         void ShowBattle(BattleState b)
         {
             if (openPanel != null && openPanel != "battle") { modal.gameObject.SetActive(false); session.ResumeFor("menu"); }
+            // 12-13 (QX-U r2): 战斗接管前收起上一页通知。
+            RetireToasts();
             openPanel = "battle";
             SetHud(false);
             PlayerMover.Stick = Vector2.zero;
@@ -223,48 +225,110 @@ namespace Lingmu.UI
 
         // ---------- building ----------
         // WP-2B: Ali's workbench in town - the bridge while it's broken, then the copper hoe and watering can
+        // 12-13 (QX-U r2): 只设路标，材料仍由小镇互动交付。
+        void ToTower()
+        {
+            followGoal = "town:lighthouse"; followShip = false; Close(); RefreshGoal();
+        }
+
+        // 12-13 (QX-U r2): 只在背包副本上询问每阶段缺口，不复制配方，不扣玩家材料。 建议
+        void TowerSteps(RectTransform list)
+        {
+            var s = session.S;
+            var w = s.world;
+            // 12-13 (QX-U r3): Keep the staged checklist on a single paper card. Only the scratch state is handed to TryDeliver. 建议
+            if (w?.lighthouseLit == true || w?.lighthouseBossDone == true)
+            {
+                ActionLine(list, "灯塔已点亮", w.lighthouseBossDone ? "浓雾已散" : "天黑后去塔前驱散浓雾",
+                    null, null, icon: Kit("hud_quest"));
+                return;
+            }
+            var steps = Lighthouse.Text.repair_steps;
+            float g = GridStep;
+            var tower = ListRow(list, "lighthouse checklist", (8 + 6*Lighthouse.StepCount)*g, true);
+            KitImage(tower, "hud_quest", 6*g).TopL(2*g, g, 6*g, 6*g);
+            Single(Label(tower, "灯塔交付 · 修好桥后按顺序送到塔前", FsBody, WoodDark, true, TextAlignmentOptions.Left))
+                .TopL(10*g, g, list.rect.width - 12*g, 6*g);
+            var preview = new GameState { world = new WorldState { bridge = true } };
+            for (int i = 0; i < Mathf.Min(steps.Length, Lighthouse.StepCount); i++)
+            {
+                string info = "已交付";
+                if (i >= (w?.lighthouseStep ?? 0))
+                {
+                    preview.world.lighthouseStep = i;
+                    preview.inventory = s.inventory.Select(x => x.Clone()).ToList();
+                    bool ready = Lighthouse.TryDeliver(preview, out var line);
+                    info = ready ? "本阶段材料已齐" : line?.Replace(steps[i].ask, "") ?? steps[i].ask;
+                }
+                // 12-13 (QX-U r3): The marker and text both convey the current stage. 建议
+                float y = (7 + i*6)*g;
+                Chip(tower, $"{i+1}　{steps[i].title}", i < (w?.lighthouseStep ?? 0) ? LeafTint : Picked, 36*g, 5*g).TopL(3*g, y, 36*g, 5*g);
+                Single(Label(tower, info, FsSub, Ink, true, TextAlignmentOptions.Left)).TopL(41*g, y, list.rect.width - 44*g, 5*g);
+            }
+        }
+
+        // 12-13 (QX-U r2): 修桥显示阿栗前置和实际缺口，通桥后原位置改为灯塔指路。 建议
         void FillWorks()
         {
             var s = session.S;
-            // 12-12 (QT, precision round): Reserve one uninterrupted row for up to four live costs and preserve the bridge preview even with missing stock. 建议
-            // 12-13 (QW, owner feedback): 工作台统一列表边距和材料行，开工键独占底行。 建议
-            var b = NewBox("阿栗的工作台", new Vector2(156 * GridStep, 76 * GridStep));
-            var list = List(b, 12 * GridStep);
-            bool bridge = s.world?.bridge ?? false;
-            Row(list, "item_wood", "修好小镇的桥", bridge ? "已经修好了，每天去桥头祈愿吧" : null, bridge ? null : Progress.BridgeCost, bridge ? null : "去看看", !bridge, () => Open("repair"));
+            // 12-13 (QX-U r3): Allow all three projects and the checklist to share the standard view. 建议
+            var b = NewBox("阿栗的工作台", new Vector2(156 * GridStep, 104 * GridStep));
+            var list = List(b, Mathf.Max(ControlSize, 12 * GridStep));
+            scrollPending.Add((list.GetComponentInParent<ScrollRect>(), "works", false));
+            bool bridge = s.world?.bridge == true;
+            bool ali = s.town != null && Town.QuestState(s, "ali_wood") == "done";
+            // 12-13 (QX-U r3): Keep the prerequisite directly above the bridge materials.
+            ProjectRow(list, "item_wood", bridge ? "小镇的桥已修好" : "修好小镇的桥",
+                bridge ? "过桥去北边的灯塔" : ali ? "阿栗的委托已完成" : "先完成阿栗的「工坊的木料」",
+                bridge ? null : Progress.BridgeCost, bridge ? "去灯塔" : "去看看",
+                () => { if (bridge) ToTower(); else Open("repair"); }, true, true);
             foreach (var up in ToolUpgrades.All)
             {
                 bool done = ToolUpgrades.Has(s, up.id), hasTool = Inventory.CountOf(s.inventory, up.tool) > 0;
-                // 12-12 (QT, precision round): Keep the original no-tool hint and pass actual costs to the paper chips. 建议
-                string detail = done ? "已经升级好了" : !hasTool ? $"先要有{GameData.Item(up.tool).name}" : null;
+                // 12-13 (QX-U r3): Show the material chips even when the tool itself is missing.
+                string detail = done ? "已升级" : hasTool ? null : $"先带上{Name(up.tool)}";
                 string id = up.id, name = up.name;
-                Row(list, up.tool, $"{up.name} · {up.about}", detail, done || !hasTool ? null : up.cost, done ? null : "升级", !done && hasTool && Progress.MissingFor(s, up.cost).Count == 0, () =>
+                ProjectRow(list, up.tool, $"{up.name} · {up.about}", detail, done ? null : up.cost, done ? null : "升级", () =>
                 {
                     var r = ToolUpgrades.Buy(s, id);
                     if (r.ok) { GameAudio.Play("craft"); session.Save(); }
                     session.Say(r.ok ? $"阿栗：{name}打好了！" : "材料还不够");
                     session.AfterAction();
-                });
+                    // 12-13 (QX-U r3): Preserve the existing purchase gate. 建议
+                }, !done && hasTool && Progress.MissingFor(s, up.cost).Count == 0);
             }
+            TowerSteps(list);
         }
 
+        // 12-13 (QX-U r2): 前置未达成时直接说明原因，扩建只检查家园与材料。 建议
         void FillBuild(string title, Progress.Cost cost, string about, Func<Progress.BuildResult> act, bool done)
         {
             var s = session.S;
-            // 12-12 (QT, precision round): Carry the same supply chips into the project page, preserving conditions and callback. 建议
-            // 12-13 (QW, owner feedback): 工作台统一列表边距和材料行，开工键独占底行。 建议
-            var b = NewBox(title, new Vector2(120 * GridStep, 52 * GridStep));
-            var miss = Progress.MissingFor(s, cost);
-            // 12-13 (QW, owner feedback): 工作台统一列表边距和材料行，开工键独占底行。 建议
-            var plan = SubPanel(b, "plan").TopL(4 * GridStep, 12 * GridStep, 112 * GridStep, done ? 36 * GridStep : 21 * GridStep);
-            Label(plan, done ? "已经完成了！" : about, FsBody, Ink, true).TopL(3 * GridStep, done ? 14 * GridStep : 2 * GridStep, 106 * GridStep, 7 * GridStep);
-            if (!done) WorkCosts(Rect("materials", plan).TopL(4 * GridStep, 11 * GridStep, 104 * GridStep, 6 * GridStep), cost, 104 * GridStep);
-            if (done) return;
-            // 12-12 (QT, precision round): Use the standard action type and touch height. 建议
-            // 12-13 (QW, owner feedback): 工作台统一列表边距和材料行，开工键独占底行。 建议
-            var go = Button(b, "开工", Yellow, WoodDark, FsHeading, () => { var r = act(); session.Say(r.ok ? "完成了！" : r.reason == "ali" ? "要先完成阿栗的「工坊的木料」，他才肯帮忙" : r.reason == "away" ? "要在家园才能扩建" : "材料还不够"); session.AfterAction(); });
-            ((RectTransform)go.transform).Place(new Vector2(0.5f, 0), new Vector2(0.5f, 0), new Vector2(0, 4 * GridStep), new Vector2(36 * GridStep, Target));
-            go.interactable = miss.Count == 0;
+            bool bridge = openPanel == "repair";
+            // 12-13 (QX-U r3): Fit a single plan or a plan and its lighthouse card. 建议
+            var b = NewBox(title, new Vector2(156 * GridStep, Mathf.Max(ControlSize, 12*GridStep) +
+                Mathf.Max(ControlSize, 19*GridStep) + (bridge ? 32 : 5)*GridStep));
+            var list = List(b, Mathf.Max(ControlSize, 12 * GridStep));
+            if (done)
+            {
+                // 12-13 (QX-U r3): The completed project keeps its illustration and the bridge route.
+                ProjectRow(list, bridge ? "item_wood" : "item_seed_carrot", "已经完成了", about, null,
+                    bridge ? "去灯塔" : null, ToTower, true, true);
+            }
+            else
+            {
+                bool ready = bridge ? s.town != null && Town.QuestState(s, "ali_wood") == "done" : s.player.area == "home";
+                // 12-13 (QX-U r3): Use the same material layout at confirmation.
+                ProjectRow(list, bridge ? "item_wood" : "item_seed_carrot",
+                    ready ? about : bridge ? "先完成阿栗的「工坊的木料」" : "请先回家园扩建", null, cost, "开工", () =>
+                {
+                    var r = act();
+                    session.Say(r.ok ? "完成了！" : r.reason == "ali" ? "先完成阿栗的「工坊的木料」" :
+                        r.reason == "away" ? "要在家园才能扩建" : "材料还不够");
+                    session.AfterAction();
+                }, ready && Progress.MissingFor(s, cost).Count == 0, true);
+            }
+            if (bridge) TowerSteps(list);
         }
 
     }

@@ -38,7 +38,8 @@ namespace Lingmu.UI
         internal static readonly Color Milk = Hex("F6EEDB"), Muted = Hex("7D6757"), Rule = Hex("D9C8B0"),
             Ivory = Hex("FFFDF5"), Scrim = Hex("3E2F26", .45f), FloatInk = Hex("4A372B", .72f),
             SeaTint = Hex("DCEEF4"), LeafTint = Hex("E2F0D4"), RoseTint = Hex("FCE5DF"),
-            DisabledInk = Hex("9B8D7E"), SelectedEdge = Hex("EEA93A");
+            // 12-13 (QX-U r2): 禁用仍保留深色字，靠底色和旁注解释原因。
+            DisabledInk = Hex("635343"), SelectedEdge = Hex("EEA93A");
         // 12-13 (QW, owner feedback): 降低卡片和标签的圆角，缩小纸面压边。 建议
         const float Stroke = 2, Corner = 16, SheetCorner = 24;
         static readonly Color rim = Hex("B59D84"), seam = Hex("CCBA9F"), recess = Hex("E9DEC6"), empty = Hex("DFD3BA");
@@ -401,6 +402,8 @@ namespace Lingmu.UI
         // 12-13 (QW, owner feedback): 让编辑器实测刘海时使用和设备一致的布局路径。 建议
         #if UNITY_EDITOR
         public static UnityEngine.Rect? AuditSafeArea;
+        // 12-13 (QX-U r2): 编辑器按设备密度重放，不改系统设置。
+        public static float? AuditDpi;
         #endif
         internal static UnityEngine.Rect SafeArea
         {
@@ -414,6 +417,29 @@ namespace Lingmu.UI
         }
 
         // 12-13 (QW, owner feedback): 长通知多出来的行高单独从安全区顶部扣除。 建议
+        // 12-13 (QX-U r2): 未报告密度时仍保留物理像素底线，布局与射线共用同一门槛。 建议
+        public static float TapPixels
+        {
+            get
+            {
+                float dpi = Screen.dpi;
+#if UNITY_EDITOR
+                dpi = AuditDpi ?? dpi;
+#endif
+                return Mathf.Max(88, 48 * dpi / 160f);
+            }
+        }
+        internal static float ControlSize
+        {
+            get
+            {
+                var a = SafeArea;
+                float scale = Mathf.Min(Screen.width / 1920f, Screen.height / 1080f);
+                if (a.width > 0 && a.height > 0) scale = Mathf.Min(scale, Mathf.Min(a.width / 1720f, a.height / 1080f));
+                return GridCeil(Mathf.Max(Target, TapPixels / Mathf.Max(.001f, scale)) - .001f);
+            }
+        }
+
         internal static void FitSafe(RectTransform content, float topInset = 0)
         {
             float w = Mathf.Max(1, Screen.width), h = Mathf.Max(1, Screen.height);
@@ -551,8 +577,9 @@ namespace Lingmu.UI
             // 12-13 (QW, owner feedback): 单行标签用完整字框，字号设置沿用原始上限，避免省略号吞字和切换时累积缩放。 建议
             t.textWrappingMode = TextWrappingModes.NoWrap;
             t.overflowMode = TextOverflowModes.Overflow;
-            t.fontSizeMin = FsMin;
-            t.enableAutoSizing = t.fontSizeMax > FsMin;
+            // 12-13 (QX-U r2): 明确单行缩放下限，保留原有小型标注字号。 建议
+            t.fontSizeMin = Mathf.Min(t.fontSize, 20 * Unit);
+            t.enableAutoSizing = t.fontSizeMax > t.fontSizeMin;
             return t;
         }
         internal static void FineEdge(TextMeshProUGUI t)
@@ -637,7 +664,116 @@ namespace Lingmu.UI
             return key;
         }
 
+        // 12-13 (QX-U r2): 操作与原因保持同一行，长文按实际宽度换行，行高包含热区。 建议
+        internal static RectTransform ActionLine(RectTransform list, string title, string detail, string label,
+            Action click, bool enabled = true, bool primary = false, bool danger = false, Sprite icon = null)
+        {
+            float g = GridStep, h = ControlSize, right = label == null ? g : Mathf.Max(h, 30*g) + 3*g;
+            float left = icon ? 13*g : g;
+            // 12-13 (QX-U r3): The whole action, its reason and its art share one paper row.
+            var row = ListRow(list, "row " + title, h, !danger && enabled);
+            var t = Label(row, title, FsBody, WoodDark, true, TextAlignmentOptions.Left);
+            float width = Mathf.Max(g, list.rect.width - left - right);
+            float th = GridCeil(t.GetPreferredValues(title, width, 0).y * TextScale + .5f*g);
+            // 12-13 (QX-U r3): Position the detail only after measuring both lines. 建议
+            TextMeshProUGUI d = null;
+            float dh = 0;
+            if (!string.IsNullOrEmpty(detail))
+            {
+                d = Label(row, detail, FsSub, Ink, false, TextAlignmentOptions.Left);
+                dh = GridCeil(d.GetPreferredValues(detail, width, 0).y * TextScale + .5f*g);
+            }
+            // 12-13 (QX-U r3): Give multi-line actions the same padding as a skill book. 建议
+            float height = Mathf.Max(label != null ? h : 0, Mathf.Max(icon ? 15*g : 0, th + dh + 2*g));
+            row.sizeDelta = new Vector2(0, height);
+            if (dh > 0)
+            {
+                float y = (height - th - dh)/2;
+                d.TopL(left, y + th, width, dh);
+                t.TopL(left, y, width, th);
+            }
+            else t.TopL(left, 0, width, height);
+            if (icon) KitGlyph(row, "icon", icon).Dock(0, .5f, 0, .5f, g, 0, 10*g, 10*g);
+            if (label != null)
+            {
+                var key = Button(row, label, danger ? RoseTint : primary && enabled ? Yellow : Cream, WoodDark, FsBody, click);
+                key.Dock(1, .5f, 1, .5f, -g, 0, right - 3*g, h);
+                key.interactable = enabled;
+            }
+            return row;
+        }
         // 12-13 (QW, owner feedback): 加减键沿用一致的加减符号尺寸。
+        // 12-13 (QX-U r2): 数量使用同一组端点、步长和最多键，单件无需操作。 建议
+        internal static void Quantity(RectTransform list, int n, int max, Action<int> change)
+        {
+            if (max <= 1) return;
+            float h = ControlSize;
+            var row = Rect("stepper", list);
+            row.sizeDelta = new Vector2(0, h);
+            var minus = StepKey(row, "−", () => change(n - 1));
+            minus.TopL(0, 0, h, h); minus.interactable = n > 1;
+            // 12-13 (QX-U r3): Keep the editable count visually between the two keys. 建议
+            var value = Panel(row, "amount", Color.white, SlotFilled, false).TopL(h, 0, 10 * GridStep, h);
+            Single(Label(value, n.ToString(), FsHeading, WoodDark, true)).rectTransform.Fill(4);
+            var plus = StepKey(row, "+", () => change(n + 1));
+            plus.TopL(h + 10 * GridStep, 0, h, h); plus.interactable = n < max;
+            // 12-13 (QX-U r2): 端点显示当前上限，最小值从一件起。 建议
+            var most = Button(row, $"最多 {max}", Cream, Ink, FsSub, () => change(max));
+            most.TopR(0, 0, Mathf.Max(14 * GridStep, h), h); most.interactable = n < max;
+        }
+
+        // 12-13 (QX-U r2): 短信息按字形实高排版，长说明两行后点开原文，正文不缩小。 建议
+        internal static void Note(RectTransform list, string text, float size = FsSub, bool strong = false, bool fold = false)
+        {
+            if (string.IsNullOrWhiteSpace(text)) return;
+            float w = Mathf.Max(GridStep, list.rect.width - 2 * GridStep);
+            var row = Rect("note", list);
+            var t = Label(row, text, size, strong ? WoodDark : Ink, strong, TextAlignmentOptions.Left);
+            t.Pad(GridStep, 0, GridStep, 0);
+            // 12-13 (QX-U r2): 按实际字号测量两行并生成完整省略文本，展开后保留原文。 建议
+            t.enableAutoSizing = false;
+            t.fontSize = size * TextScale;
+            float full = t.GetPreferredValues(text, w, 0).y;
+            row.sizeDelta = new Vector2(0, GridCeil(full + GridStep));
+            float twoLines = t.GetPreferredValues("云\n云", w, 0).y;
+            if (!fold || full <= twoLines + 1) return;
+            float h = Mathf.Max(ControlSize, GridCeil(twoLines + GridStep));
+            t.Pad(GridStep, 0, 10 * GridStep, 0);
+            float width = w - 9 * GridStep;
+            int lo = 0, hi = text.Length;
+            while (lo + 1 < hi)
+            {
+                int mid = (lo + hi) / 2;
+                if (t.GetPreferredValues(text.Substring(0, mid) + "…", width, 0).y <= twoLines + 1) lo = mid;
+                else hi = mid;
+            }
+            if (lo > 0 && char.IsHighSurrogate(text[lo - 1])) lo--;
+            string preview = text.Substring(0, lo).TrimEnd() + "…";
+            var more = Single(Label(row, "详情", FsSub, WoodDark, true));
+            more.TopR(0, 0, 9 * GridStep, h);
+            bool expanded = false;
+            void Show(bool all)
+            {
+                expanded = all;
+                more.text = all ? "收起" : "详情";
+                t.text = all ? text : preview;
+                float height = all ? GridCeil(t.GetPreferredValues(text, width, 0).y + GridStep) : h;
+                row.sizeDelta = new Vector2(0, Mathf.Max(h, height));
+            }
+            var hit = row.gameObject.AddComponent<Image>(); hit.color = Color.clear;
+            KitClick(hit, () => Show(!expanded));
+            Show(false);
+        }
+
+        // 12-13 (QX-U r2): 计数只占右下角，右上角留给选中勾。 建议
+        internal static void CountBadge(RectTransform cell, int count)
+        {
+            string value = count.ToString();
+            var badge = Panel(cell, "count", WoodMid, Capsule, false)
+                .LowR(GridStep, GridStep, GridCeil(2 * GridStep + FsMin * value.Length), 4 * GridStep);
+            Single(Label(badge, value, FsSub, Ivory, true)).rectTransform.Fill();
+        }
+
         internal static Button StepKey(RectTransform parent, string symbol, Action change) =>
             Button(parent, symbol, Milk, WoodDark, FsHeading, change, HudFrost);
 
@@ -674,7 +810,8 @@ namespace Lingmu.UI
             var cs = b.colors;
             cs.highlightedColor = cs.selectedColor = Color.white;
             cs.pressedColor = new Color(.88f, .85f, .80f, 1);
-            cs.disabledColor = new Color(.76f, .75f, .74f, .38f); cs.fadeDuration = .045f;
+            // 12-13 (QX-U r2): 禁用态不用透明度冲淡物品和标题。 建议
+            cs.disabledColor = new Color(.83f, .82f, .80f, 1); cs.fadeDuration = .045f;
             b.colors = cs;
             im.gameObject.AddComponent<UiPress>();
             b.onClick.AddListener(() => { GameAudio.Play("click", .7f); click?.Invoke(); });
@@ -724,8 +861,12 @@ namespace Lingmu.UI
             var b = KitClick(im, onClick);
             // 12-13 (QW, owner feedback): 控件保留一行自适应空间，多行说明仅在显式换行处折行。 建议
             var ink = Same(bg, WoodMid) ? Ivory : Same(bg, Yellow) || Same(bg, Grass) ? Hex("453022") : fg == Muted ? Muted : WoodDark;
-            float type = key ? Mathf.Min(size, FsHeading) : size;
+            // 12-13 (QX-U r2): 主操作独占标题字号，次操作保持正文字号。
+            // 12-13 (QX-U r2): 主按钮正常字号和窄屏下限均在行动字号范围内。 建议
+            bool primary = key && !tab && Same(bg, Yellow) && size >= FsBody;
+            float type = primary ? FsHeading : key ? Mathf.Min(size, FsHeading) : size;
             var l = Single(Label(im.transform, text, type, key ? ink : Readable(bg, fg == Color.white ? WoodDark : fg), true));
+            if (primary) l.fontSizeMin = 26 * Unit;
             l.name = "label"; l.Pad(key ? 10 : 6, key ? 6 : 2, key ? 10 : 6, 2);
             // 12-13 (QW, owner feedback): 让阴影和禁用态使用同一圆角。
             if (key) Dress(b, im, l, bg, tab);
@@ -806,13 +947,22 @@ namespace Lingmu.UI
             var key = KitClick(hit, click, face);
             // 12-13 (QW, owner feedback): 统一分段按钮、标签和提示点，留整行汉字空间。 建议
             var label = Single(Label(face.transform, text, FsSub, on ? WoodDark : Muted, true));
-            label.Pad(icon ? 5 * GridStep : 6, 4, 6, 0);
+            // 12-13 (QX-U r2): 选中态同时改变轮廓并显示勾，标记独占右上角。 建议
+            // 12-14 (Claude, batch 13 merge): Clear the tick's inset too, not only its width (audit: text and tick overlapped by 2.4–3 px).
+            label.Pad(icon ? 5 * GridStep : 6, 4, on ? 3 * GridStep + SelectionInset + 1 : 6, 0);
+            if (on) SelectionMark(face.transform, 3 * GridStep);
             Dress(key, face, label, CreamDark, true, on);
             if (icon)
             {
                 var glyph = KitGlyph(face.transform, "icon", icon);
                 // 12-13 (QW, owner feedback): 统一分段按钮、标签和提示点，留整行汉字空间。 建议
-                glyph.Dock(0, .5f, 0, .5f, GridStep, 2, 4 * GridStep, 4 * GridStep);
+                // 12-13 (QX-U r3): Stack narrow shelf tabs. The whole lower line clears the selected tick. 建议
+                if (width < (text.Length > 2 ? 18 : 16) * GridStep)
+                {
+                    glyph.Dock(.5f, 1, .5f, 1, 0, -4, 4 * GridStep, 4 * GridStep);
+                    label.Pad(4, 3, 4, 4.5f * GridStep);
+                }
+                else glyph.Dock(0, .5f, 0, .5f, GridStep, 2, 4 * GridStep, 4 * GridStep);
                 key.GetComponent<UiPress>().Icon(glyph);
             // 12-13 (QW, owner feedback): 统一分段按钮、标签和提示点，留整行汉字空间。 建议
             }
