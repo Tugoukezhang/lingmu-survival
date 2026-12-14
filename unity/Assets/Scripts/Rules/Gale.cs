@@ -101,7 +101,8 @@ namespace Lingmu.Rules
         public GV end;
         // 12-13 (QX, battle 2.0): The selected lid stays fixed through every relay of this shot.
         public bool open;
-        public int combo, banks, cracked, relays, calmTotal, orbs;
+        // 12-13 (QX-A r3): Count paid elemental contacts separately from touches.
+        public int combo, banks, cracked, relays, calmTotal, orbs, relayHits;
     }
 
     public class GaleState
@@ -113,6 +114,8 @@ namespace Lingmu.Rules
         public List<GaleFoe> foes = new List<GaleFoe>();
         public List<GaleOrb> orbs = new List<GaleOrb>();
         public List<GaleBody> fog;
+        // 12-13 (QX-A r3): Keep the veil cycle independent of the shell.
+        public int bossStep;
         public bool Boss => fog != null;
         public int turn;                                       // my shots so far
         public int bond;
@@ -140,14 +143,16 @@ namespace Lingmu.Rules
 
         // ---- calm 【建议】: a typical clever shot (downwind, one bank) gives ~45, a plain straight bump ~20 ----
         public const int CalmMax = 100;
-        public const float BossR = 1.15f, BossCalmFactor = .6f;
+        // 12-13 (QX-A r3): Faster lit tins leave longer openings after a break. Keep a multi-shot calm phase. 建议
+        public const float BossR = 1.15f, BossCalmFactor = .30f;
         public const float BeamLength = 4.2f, BeamAngle = 50f;   // 12-05: 3.2 m never reached the centre lane - 12/2160 straight-shot wins (GaleBalanceTests)
         public static readonly GV BeamDir = new GV(1, 1).Norm, BeamApex = -BeamDir * Radius;
         const string BossUid = "lighthouse-starbear";
         public const float CalmBase = 18;
         public const float BankBonus = .4f; public const int BankCap = 3;
         public const float DownwindBonus = 1.3f;
-        public const float ComboBonus = 1.25f;
+        // 12-13 (QX-A r3): Add an elemental assist to the existing link multiplier. 建议
+        public const float RelayBonus = 1.20f, ComboBonus = 1.25f * RelayBonus, RelaySpeed = .6f;
         public const int BondMax = 3;
         public const float RailLength = 9f, RailSpeed = 9f, RailBonus = 1.5f;
         public const float RailStartRadius = 1.2f;
@@ -158,14 +163,22 @@ namespace Lingmu.Rules
         public const int CalmFriendly = 60;                    // from here a wild pet stops charging / running, vine net works
         public const float ChargeSpeed = 8.5f;
         public const float ChargeSoft = .6f;                   // a charge tires your pet less than a skill used to hurt it
-        public const int ShyPatience = 7;                      // a shy pet that is still scared after this many of your shots runs off
+        // 12-13 (QX-A r3): Allow one extra turn per additional foe, excluding skips. 建议
+        public const int ShyPatience = 4, VeilMax = 3;
+        // 12-13 (QX-A r3): A wary shy pet tolerates short, repeated contacts. Snacks, orbs and team skills bypass this cap. 建议
+        public const int ShyContact = 12;
 
         public const int OrbMax = 2, OrbCalm = 10;
         public const float OrbR = .32f, OrbHeal = .08f, OrbGap = .75f;
 
         // 12-13 (QX, battle 2.0): Separate entry speed from calm and preserve the original bank cap. 建议
         public const int BoldShell = 3, ShyShell = 2, BreakCalm = 15, ChargeTurns = 2, WispCalm = 4;
-        public const float OpenSpeed = .85f, OpenCalm = 1.3f, BumperR = .38f, BumperBounce = 1.15f, WispR = .26f, RelayR = 1.45f;
+        // 12-13 (QX-A r3): Trade a little reach for stronger comfort after breaking the shell. 建议
+        public const float OpenSpeed = .96f, OpenCalm = 1.55f, BumperR = .38f, BumperBounce = 1.15f, WispR = .26f, RelayR = 1.45f;
+
+        // 12-13 (QX-A r3): Re-form each mask at its original location. 建议
+        static GaleBody Veil(GaleFoe foe, int i) => new GaleBody { kind = "fog", p = foe.body.p +
+            new GV(0, 1.9f).Rotate(i * (float)(Math.PI * 2 / VeilMax)), r = .55f, mass = 99 };
         public struct SnackResult { public bool ok, fav, halved; public int calm; public string reason; }
 
         public static int Seed(string foeUid, int day)
@@ -223,8 +236,9 @@ namespace Lingmu.Rules
                 var foe = g.foes[0]; foe.temper = "boss";
                 foe.body.p = new GV(0, Radius * .30f); foe.body.r = BossR; foe.body.mass = 4;
                 b.rng = rng.Next; g.fog = new List<GaleBody>();
-                for (int i = 0; i < 3; i++)
-                    g.fog.Add(new GaleBody { kind = "fog", p = foe.body.p + new GV(0, 1.9f).Rotate(i * (float)(Math.PI * 2 / 3)), r = .55f, mass = 99 });
+                // 12-13 (QX-A r3): The first cast follows the player's next shot. 建议
+                foe.countdown = 1;
+                for (int i = 0; i < VeilMax; i++) g.fog.Add(Veil(foe, i));
             }
             PlaceRocks(g);
             // 12-04 (WP-2C): fitting partners around the finished field keeps every rock draw intact.
@@ -357,8 +371,9 @@ namespace Lingmu.Rules
             SimulateParty(f, mover, others, team, launch, maxTime, null);
 
         // 12-13 (QX, battle 2.0): A drawn rail keeps its length even with the slower open lid.
+        // 12-13 (QX-A r3): A null lid denotes a raw physics or enemy simulation.
         static GaleShot SimulateParty(GaleField f, GaleBody mover, IList<GaleBody> others, IList<GaleBody> team, GV launch, float maxTime,
-            List<GV> rail, GaleState boss = null, bool tin = false, float railSpeed = RailSpeed)
+            List<GV> rail, GaleState boss = null, bool tin = false, float railSpeed = RailSpeed, bool? lid = null)
         {
             int active = team.IndexOf(mover);
             if (boss == null && rail == null && (team.Count == 0 || (team.Count == 1 && active == 0)))
@@ -463,8 +478,13 @@ namespace Lingmu.Rules
                     var cloud = boss == null ? null : FirstFog(active, m.p, dir, ref travel);
                     if (boss != null) LightAlong(active, m.p, dir, travel);
                     for (int i = 0; i < pets.Count; i++)
-                        // 12-13 (QX, battle 2.0): Record the true speed for body hits and interrupted rides.
-                        if (i != active) RailContact(m, pets[i], dir, travel, true, i, launched, shot, t, railSpeed);
+                        // 12-13 (QX-A r3): Pass light once per rail contact, never on subsequent overlaps.
+                        if (i != active)
+                        {
+                            bool already = launched[i];
+                            RailContact(m, pets[i], dir, travel, true, i, launched, shot, t, railSpeed);
+                            if (!already && launched[i]) PassLight(active, i);
+                        }
                     for (int i = 0; i < foes.Length; i++) RailContact(m, foes[i], dir, travel, false, i, brushed, shot, t, railSpeed, boss != null, fog?.Count > 0);
                     if (cloud != null)
                     {
@@ -517,6 +537,13 @@ namespace Lingmu.Rules
                 return true;
             }
 
+            // 12-13 (QX-A r3): An open tin passes the lamp's light on contact. It lasts for this shot only. 建议
+            void PassLight(int from, int to)
+            {
+                if (lid == true && shot.litAt != null && shot.litAt[from] >= 0 && shot.litAt[to] < 0)
+                    shot.litAt[to] = t;
+            }
+
             void Bump(GaleBody pet, GaleBody other, string kind, int index, int by, int count, ref float last)
             {
                 var d = pet.p - other.p; float min = pet.r + other.r;
@@ -529,7 +556,9 @@ namespace Lingmu.Rules
                 if (vn >= 0 || (last > 0 && t - last < .12f)) return;
                 last = t;
                 // 12-04 (WP-2C): a shoved foe can wake a resting pet without earning it a combo.
-                if (pet.v.Len2 > 0)
+                // 12-13 (QX-A r3): Keep the incoming motion predicate for the post-impulse hand-off. 建议
+                bool recorded = pet.v.Len2 > 0;
+                if (recorded)
                 {
                     bool down = f.wind.Len2 > .09f && GV.Dot(pet.v.Norm, windDir) > .3f;
                     shot.hits.Add(new GaleHit { t = t, kind = kind, index = index, by = by, at = other.p + n * other.r, normal = n,
@@ -537,7 +566,12 @@ namespace Lingmu.Rules
                 }
                 float impulse = BodyImpulse(pet, other, vn);
                 pet.v += n * (impulse / pet.mass); if (!anchored) other.v -= n * (impulse / other.mass);
-                // 12-13 (QX, battle 2.0): Do not accelerate resting allies or alter the guardian.
+                // 12-13 (QX-A r3): Boost only a recorded pass to the outgoing teammate. 建议
+                if (kind == "mate" && lid.HasValue && index >= 0 && recorded)
+                {
+                    other.v += other.v.Norm * RelaySpeed;
+                    PassLight(by < 0 ? active : by, index);
+                }
                 if (tin && pet == m && kind == "body") Rebound(pet, n, vn);
             }
         }
@@ -555,7 +589,8 @@ namespace Lingmu.Rules
             var n = (offset + dir * contact).Norm; if (n.Len2 == 0) n = -dir;
             shot.hits.Add(new GaleHit { t = t, kind = mate ? "mate" : "body", index = index, rail = !mate,
                 at = other.p + n * other.r, normal = n, speed = railSpeed, blocked = blocked });
-            if (mate) { other.v = dir * RailMateSpeed; return; }
+            // 12-13 (QX-A r3): A rail launches a partner with the same assist.
+            if (mate) { other.v = dir * (RailMateSpeed + RelaySpeed); return; }
             if (anchored) return;
             float vn = GV.Dot(dir * railSpeed - other.v, n);
             if (vn < 0) other.v -= n * (BodyImpulse(rider, other, vn) / other.mass);
@@ -702,14 +737,25 @@ namespace Lingmu.Rules
             return Math.Max(1, (int)Math.Round(CalmBase * speedF * bankF * windF * levelF * elementMult * skillMult));
         }
 
-        // 12-13 (QX, battle 2.0): Select once per shot. Preview can follow the card in a group encounter.
-        public static bool AutoOpen(GaleFoe target) => target.shell == 0;
+        // 12-13 (QX-A r3): The lamp lights either lid. Prefer reach until every veil is gone. 建议
+        public static bool AutoOpen(GaleState g, GaleFoe target = null) =>
+            g.Boss ? g.fog.Count == 0 : (target ?? g.Foe).shell == 0;
+
+        // 12-13 (QX-A r3): Share the explanation with the HUD, including manual overrides. 建议
+        public static string ModeHint(GaleState g, bool open, GaleFoe target = null)
+        {
+            if (g.Boss && g.fog.Count > 0) return open ? "传光·破罩" : "沾光·破罩";
+            if (!open) return g.Boss ? "弹得远" : "弹远·破壳";
+            return AutoOpen(g, target) ? $"安心×{OpenCalm:0.##}" : "吸雾·传光";
+        }
 
         public static GaleShot Preview(GaleState g, GV dir, float power, bool? open = null)
         {
-            bool lid = open ?? AutoOpen(g.Foe);
+            // 12-13 (QX-A r3): Resolve the lid before simulating any transfers.
+            bool lid = open ?? AutoOpen(g);
             var shot = SimulateParty(g.field, g.me, g.foes.Select(f => f.body).ToList(), g.team,
-                LaunchVelocity(dir, power) * (lid ? OpenSpeed : 1), MaxTime, null, g.Boss ? g : null, !g.Boss);
+                // 12-13 (QX-A r3): The same tin coasts and rebounds in both arenas. Preview and live share this call.
+                LaunchVelocity(dir, power) * (lid ? OpenSpeed : 1), MaxTime, null, g.Boss ? g : null, true, lid: lid);
             Evaluate(g, shot, lid);
             return shot;
         }
@@ -760,10 +806,10 @@ namespace Lingmu.Rules
             if (g == null || g.b.over != null || g.bond != BondMax || g.me.r <= 0) return null;
             var path = new List<GV>(); TraceRail(g, stroke, path);
             if (path.Count < 2) return null;
-            // 12-13 (QX, battle 2.0): Avoid shortening an open ride at the time limit. 建议
-            bool lid = open ?? AutoOpen(g.Foe);
+            // 12-13 (QX-A r3): Apply the same lid logic to drawn routes.
+            bool lid = open ?? AutoOpen(g);
             float speed = RailSpeed * (lid ? OpenSpeed : 1);
-            var shot = SimulateParty(g.field, g.me, g.foes.Select(f => f.body).ToList(), g.team, default, MaxTime + RailLength / speed, path, g.Boss ? g : null, false, speed);
+            var shot = SimulateParty(g.field, g.me, g.foes.Select(f => f.body).ToList(), g.team, default, MaxTime + RailLength / speed, path, g.Boss ? g : null, false, speed, lid);
             Evaluate(g, shot, lid);
             FinishShot(g, shot);
             g.bond = 0;
@@ -809,7 +855,8 @@ namespace Lingmu.Rules
                 int i = shot.path.FindIndex(p => (p - orb.p).Len < PetR + OrbR);
                 if (i >= 0) shot.orbsTaken.Add(new GaleOrbTake { t = i * Dt, orb = orb });
             }
-            foreach (var w in g.field.wisps)
+            // 12-13 (QX-A r3): Closed tins pass through puffs without collecting them, including relay splashes.
+            if (shot.open) foreach (var w in g.field.wisps)
             {
                 int first = shot.path.Count, by = -1;
                 foreach (var hit in shot.hits)
@@ -845,16 +892,34 @@ namespace Lingmu.Rules
             Pickups(g, shot);
             var left = g.foes.Select(f => f.shell).ToArray();
             var calm = g.foes.Select(f => f.calm).ToArray();
-            var spent = Enumerable.Repeat(-1f, g.team.Count).ToArray();
+            // 12-13 (QX-A r3): A collected light can be passed on, but its calm can only be spent once. 建议
+            int veils = g.fog?.Count ?? 0, nextOrb = 0;
+            var carried = new int[g.team.Count];
+            if (shot.orbsTaken.Count > 1) shot.orbsTaken.Sort((a, b) => a.t.CompareTo(b.t));
             // 12-13 (QX, battle 2.0): The crack premium carries through a relay. Ordinary calm multipliers still use each hitter's own banks. 建议
             int reflected = 0;
             foreach (var h in shot.hits)
             {
+                // 12-13 (QX-A r3): Pickups precede a same-frame impact, matching the replay. 建议
+                while (nextOrb < shot.orbsTaken.Count && shot.orbsTaken[nextOrb].t <= h.t)
+                {
+                    var take = shot.orbsTaken[nextOrb++];
+                    carried[take.by < 0 ? g.b.me.active : take.by] += OrbCalm;
+                }
+                if (open && h.kind == "mate")
+                {
+                    int from = h.by < 0 ? g.b.me.active : h.by;
+                    carried[h.index] += carried[from];
+                    carried[from] = 0;
+                }
+                if (h.kind == "fogbreak") veils--;
                 if (h.kind is "rim" or "rock" or "bumper") reflected++;
                 bool wisp = h.kind == "wisp";
                 if (!wisp && h.kind != "body") continue;
                 if (wisp)
                 {
+                    // 12-13 (QX-A r3): Puffs cannot bypass the guardian's veil. 建议
+                    if (veils > 0) continue;
                     int frame = (int)Math.Round(h.t / Dt);
                     float best = float.MaxValue;
                     for (int i = 0; i < g.foes.Count; i++)
@@ -879,18 +944,21 @@ namespace Lingmu.Rules
                     h.heal = heal;
                     if (mult > 1.001f || heal > 0) h.skillNote = note;
                     gain = CalmGain(h.speed, h.banks, h.downwind, pet.level, foe.mon.level, h.eff, mult);
-                    if (h.combo) gain = (int)Math.Round(gain * ComboBonus);
+                    // 12-13 (QX-A r3): Cap only ordinary base contact, before bonuses. Friendly pets still wait at the existing threshold.
+                    if (foe.temper == "shy" && !h.combo && !h.rail && calm[target] < CalmFriendly) gain = Math.Min(gain, ShyContact);
+                    // 12-13 (QX-A r3): Use the mate's own element and count paid contacts. 建议
+                    if (h.combo) { gain = (int)Math.Round(gain * ComboBonus); shot.relayHits++; }
                     else if (h.rail) gain = (int)Math.Round(gain * RailBonus);
-                    foreach (var take in shot.orbsTaken)
-                        if (take.by == h.by && take.t > spent[slot] && take.t <= h.t) h.orb += OrbCalm;
-                    spent[slot] = h.t;
+                    h.orb = carried[slot];
+                    carried[slot] = 0;
                     gain += h.orb;
                     if (g.Boss)
                     {
                         gain = (int)Math.Round(gain * BossCalmFactor);
                         h.orb = (int)Math.Round(h.orb * BossCalmFactor);
                     }
-                    if (open) gain = (int)Math.Round(gain * OpenCalm);
+                    // 12-13 (QX-A r3): The stronger cuddle needs direct contact after the shell is gone. 建议
+                    if (open && left[target] == 0) gain = (int)Math.Round(gain * OpenCalm);
                     h.cracked = CrackCount(h.speed, reflected, left[target], open);
                     left[target] -= h.cracked;
                     shot.cracked += h.cracked;
@@ -918,7 +986,8 @@ namespace Lingmu.Rules
             }
             foreach (var h in shot.hits)
             {
-                if (h.kind == "fogbreak") g.fog.Remove(h.fog);
+                // 12-13 (QX-A r3): Breaking the last mask interrupts the next cast. 建议
+                if (h.kind == "fogbreak" && g.fog.Remove(h.fog) && g.fog.Count == 0) g.Foe.dazed = true;
                 if (h.kind == "wisp") g.field.wisps.Remove(h.at);
                 if (h.calm <= 0) continue;
                 var foe = g.foes[h.index];
@@ -993,7 +1062,8 @@ namespace Lingmu.Rules
             if (foe.rewarded) return; foe.rewarded = true;
             pet ??= g.Pet; int exp = PetMath.ExpForKO(foe.mon.level);
             g.b.exp[pet.uid] = (g.b.exp.TryGetValue(pet.uid, out var e) ? e : 0) + exp;
-            g.b.clover += Battle.CloverPerLevel * foe.mon.level;
+            // 12-13 (QX-A r3): Lighthouse.Complete owns the boss clover and stone rewards.
+            if (!g.Boss) g.b.clover += Battle.CloverPerLevel * foe.mon.level;
             if (!g.b.defeated.Contains(foe.mon.uid)) g.b.defeated.Add(foe.mon.uid);
         }
 
@@ -1014,7 +1084,8 @@ namespace Lingmu.Rules
 
         // ---- the wild pets' turn ----
         // bold: charges at your pet (the wind bends its run too); shy: hops away from you; calm enough: stays put.
-        public class WildTurn { public GaleFoe foe; public string act; public GaleShot shot; public GV from, to; public int target; public bool tired, swapped; public string swapName; }
+        // 12-13 (QX-A r3): Store the original positions and any new mask for replay.
+        public class WildTurn { public GaleFoe foe; public string act; public GaleShot shot; public GV from, to; public int target; public bool tired, swapped; public string swapName; public GV[] origins; public GaleBody veil; }
 
         public static int NearestPet(GaleState g, GV p)
         {
@@ -1028,8 +1099,8 @@ namespace Lingmu.Rules
             return nearest;
         }
 
-        // 12-13 (QX, battle 2.0): Keep the old group patience, excluding actual skipped actions. 建议
-        static int Patience(GaleState g, GaleFoe foe) => ShyPatience + (g.foes.Count - 1) * 3 + foe.skipped;
+        // 12-13 (QX-A r3): One to three foes get four to six actual wild turns. 建议
+        static int Patience(GaleState g, GaleFoe foe) => ShyPatience + Math.Min(2, g.foes.Count - 1) + foe.skipped;
 
         // 12-13 (QX, battle 2.0): The small aim error is chosen on wind-up. Reading intent consumes no random numbers. 建议
         public static GaleShot PredictCharge(GaleState g, GaleFoe foe, GaleShot after = null)
@@ -1061,13 +1132,8 @@ namespace Lingmu.Rules
             var list = new List<WildTurn>();
             g.note = null;
             if (g.b.over != null) return list;
-            if (g.Boss)
-            {
-                var foe = g.Foe;
-                list.Add(new WildTurn { foe = foe, act = "sit", from = foe.body.p, to = foe.body.p });
-                if (g.fog.Count == 0) Tailwind(g); else Veer(g);
-                return list;
-            }
+            // 12-13 (QX-A r3): Telegraph and resolve the same guardian action.
+            if (g.Boss) { list.Add(BossAct(g)); return list; }
             // 12-13 (QX, battle 2.0): Resolve daze before friendliness, so a break always has a visible skip.
             foreach (var foe in g.foes)
             {
@@ -1093,7 +1159,8 @@ namespace Lingmu.Rules
                         if (g.foes.All(f => f.fled)) { g.b.over = "flee"; g.note = "run"; return list; }
                         continue;
                     }
-                    var to = HopSpot(g, foe, g.team[target].p);
+                    // 12-13 (QX-A r3): A readable retreat from the nearest tin replaces the long random hop. 建议
+                    var to = Drift(g, foe.body, (foe.body.p - g.team[target].p).Norm, .4f);
                     list.Add(new WildTurn { foe = foe, act = "hop", from = foe.body.p, to = to }); foe.body.p = to;
                     if (g.turn >= patience - 2) g.note = "restless";
                     continue;
@@ -1165,25 +1232,90 @@ namespace Lingmu.Rules
             return near;
         }
 
-        // a shy pet's hop: 1.8–2.8 m, away from my pet, inside the rim and clear of rocks
-        static GV HopSpot(GaleState g, GaleFoe foe, GV nearest)
+        // 12-13 (QX-A r3): The label and the resolved action share one three-step clock. An interrupted cast does not advance it. 建议
+        public static string BossIntent(GaleState g) => g.bossStep switch { 0 => "起风", 1 => "招雾", _ => "雾罩回补" };
+
+        // 12-13 (QX-A r3): Move only along a legal segment. Never teleport through a rock or end inside another tin. 建议
+        static GV Drift(GaleState g, GaleBody body, GV dir, float distance)
         {
-            var away = (foe.body.p - nearest).Norm; if (away.Len2 < .5f) away = new GV(0, 1);
-            GV best = foe.body.p; float bestScore = float.MinValue;
-            for (int i = 0; i < 24; i++)
+            var p = body.p;
+            for (int i = 1; i <= 12; ++i)
             {
-                var d = away.Rotate(((float)g.rng.Next() - .5f) * 2.4f) * (1.8f + (float)g.rng.Next());
-                var p = foe.body.p + d;
-                if (p.Len > g.field.radius - foe.body.r - .35f) continue;
-                if (g.field.rocks.Any(k => (p - k.p).Len < k.r + foe.body.r + .15f)) continue;
-                // 12-13 (QX, battle 2.0): Do not hop onto a mushroom or hide a wisp. 建议
-                if (NearExtra(g.field, p, foe.body.r + .1f)) continue;
-                var close = g.team[NearestPet(g, p)]; float gap = (p - close.p).Len;
-                if (gap < foe.body.r + close.r + .8f) continue;
-                float score = gap - .3f * p.Len;
-                if (score > bestScore) { bestScore = score; best = p; }
+                var next = body.p + dir * (distance * i / 12);
+                if (next.Len > g.field.radius - body.r ||
+                    g.field.rocks.Any(k => (next - k.p).Len < body.r + k.r) ||
+                    g.field.bumpers.Any(k => (next - k.p).Len < body.r + k.r) ||
+                    g.foes.Any(f => !f.fled && f.body != body && (next - f.body.p).Len < body.r + f.body.r) ||
+                    g.team.Any(t => t != body && t.r > 0 && (next - t.p).Len < body.r + t.r) ||
+                    (g.Boss && g.fog.Any(f => (next - f.p).Len < body.r + f.r))) break;
+                p = next;
             }
-            return best;
+            return p;
+        }
+
+        // 12-13 (QX-A r3): Reuse spawn clearances for the two fresh puffs. Retire the previous pair to bound clutter. 建议
+        static WildTurn BossAct(GaleState g)
+        {
+            var foe = g.Foe;
+            var a = new WildTurn { foe = foe, from = foe.body.p, to = foe.body.p };
+            if (foe.dazed)
+            {
+                foe.dazed = false;
+                // 12-13 (QX-A r3): Restore the exposed guardian's tailwind even on the skipped turn.
+                if (g.fog.Count == 0) Tailwind(g);
+                a.act = "dazed";
+                return a;
+            }
+            a.act = BossIntent(g);
+            if (g.bossStep == 0)
+            {
+                a.origins = g.team.Select(t => t.p).ToArray();
+                foreach (var tin in g.team)
+                    if (tin.r > 0) tin.p = Drift(g, tin, tin.p.Len2 == 0 ? -BeamDir : tin.p.Norm, .6f);
+            }
+            else if (g.bossStep == 1)
+            {
+                g.field.wisps.Clear();
+                for (int i = 0; i < 96 && g.field.wisps.Count < 2; i++)
+                {
+                    var p = new GV(0, 1.3f + i % 9 * .35f).Rotate(i * 2.4f + g.turn);
+                    if (!Overlaps(g, p, WispR, null) && !NearExtra(g.field, p, WispR + .24f) &&
+                        !g.orbs.Any(o => (p - o.p).Len < OrbR + WispR + .1f)) g.field.wisps.Add(p);
+                }
+            }
+            else if (g.fog.Count < VeilMax)
+            {
+                // 12-13 (QX-A r3): Restore a vacant spoke only. A tin parked on a spoke blocks that refill. 建议
+                for (int i = 0; i < VeilMax; i++)
+                {
+                    var veil = Veil(foe, i);
+                    if (Overlaps(g, veil.p, veil.r, null) || NearExtra(g.field, veil.p, veil.r)) continue;
+                    g.fog.Add(veil);
+                    a.veil = veil;
+                    break;
+                }
+            }
+            g.bossStep = (g.bossStep + 1) % 3;
+            if (g.fog.Count == 0) Tailwind(g); else Veer(g);
+            return a;
+        }
+
+        // 12-13 (QX-A r3): One full-power bearing from the actual opening. Search the lit side first. No preview consumes RNG. 建议
+        public static GaleShot FirstRoute(GaleState g, out GV direction)
+        {
+            direction = default;
+            if (!g.Boss || g.turn != 0 || g.fog.Count == 0) return null;
+            // 12-13 (QX-A r3): Try easy-to-repeat full pulls first. Refine only if a bumper or teammate covers those angles. 建议
+            foreach (int half in new[] { 10, 24 })
+            for (int i = 0; i < half * 2; ++i)
+            {
+                var dir = new GV(0, 1).Rotate((i % 2 == 1 ? 1 : -1) * ((i + 1) / 2) * (float)Math.PI / half);
+                var shot = Preview(g, dir, 1, false);
+                if (!shot.hits.Exists(h => h.kind == "fogbreak" && h.by < 0)) continue;
+                direction = dir;
+                return shot;
+            }
+            return null;
         }
 
         // the wind veers a little every round: read the grass again before each shot
@@ -1249,6 +1381,8 @@ namespace Lingmu.Rules
         {
             if (g == null || g.b.over != null || foe == null || !foe.Calm || foe.fled || !g.foes.Contains(foe) || !Encircles(pts, centre, minRadius)) return false;
             if (!g.Boss) return TakeHome(g, foe);
+            // 12-13 (QX-A r3): Book XP exactly once at circle success. Battle.Finish owns the daily multiplier.
+            Reward(g, foe);
             g.b.over = "win"; return true;
         }
 

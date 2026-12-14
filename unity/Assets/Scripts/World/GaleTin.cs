@@ -9,39 +9,54 @@ namespace Lingmu.World
     internal sealed class GaleTin
     {
         internal const float HopTime = .25f;
-        const float OpenAngle = 96f;
+        // 12-13 (QX-A r3): Keep the lid clear of the authored tails at full extension. 建议
+        const float OpenAngle = 78f;
         const float PopTime = .45f;
         readonly Pet pet;
         internal Pet LookAt;
         readonly GaleFx fx;
-        readonly Transform pivot, lid, paws, seat;
+        // 12-13 (QX-A r3): Fit the actual skinned rig before moving it under the seat.
+        readonly Transform pivot, lid, seat;
         readonly Quaternion rest;
-        readonly Vector3 seated, scale, centre;
+        readonly Vector3 hingeBase, seated, tucked, centre;
+        readonly float scale, closedScale, rim, back70, back78;
         readonly bool lounge;
-        readonly float rim;
+        float unfold = 1, tuckLeft;
         float open = 1, pop, spin, lift, wobble, yaw = 180, cheer;
         bool rolling, hopping, shut, peek = true;
         int stopFrame;
         internal bool StoppedAt(int frame) => rolling && frame >= stopFrame;
         internal float Height => Gale.PetR * Mathf.Lerp(1.69f, rim + 1.73f, open);
 
-        // 12-13 (QX, battle 2.0): In bowl radii, the seat base is rim minus depth. Measure rest height and length before any clip. 建议
-        internal static (float rim, float depth, float forward, float height, float length) Fit(string species, bool evolved) =>
+        // 12-13 (QX-A r3): QX-C tin_fit.json, r2 bowls. Mirror only X from the front view. Lengths in PetR, not import units. 建议
+        static (float rim, float height, Vector3 at, float folded, Vector3 inside, float back70, float back78) Fit(string species, bool evolved) =>
             (species, evolved) switch
             {
-                ("fox", false)      => (.86f, .59f, .056f, 1.91f, 1.46f),
-                ("fox", true)       => (.89f, .503f, .045f, 1.84f, 1.26f),
-                ("pup", false)      => (.84f, .58f, .096f, 1.87f, 1.51f),
-                ("pup", true)       => (.88f, .60f, .045f, 1.81f, 1.28f),
-                ("acorn", false)    => (.82f, .41f, .095f, 1.51f, 1.42f),
-                ("acorn", true)     => (.85f, .295f, .073f, 1.50f, 1.26f),
-                ("shark", false)    => (.89f, .73f, .183f, 1.63f, 1.04f),
-                ("shark", true)     => (.91f, .74f, .157f, 1.65f, 1.05f),
-                ("starbear", false) => (.89f, .76f, .26f, 1.77f, .92f),
-                ("starbear", true)  => (.92f, .78f, .25f, 1.81f, .94f),
-                ("shadecat", false) => (.84f, .46f, .12f, 1.89f, 1.60f),
-                ("shadecat", true)  => (.87f, .48f, .092f, 1.86f, 1.53f),
-                _ => (.86f, .60f, .12f, 1.68f, 1.40f)
+                ("fox", false) => (0.86f, 1.794521f, new Vector3(0.16848f, 0.147702f, 0.090157f),
+                    0.770146f, new Vector3(0.011224f, 0.221147f, 0.03205f), 0.11397f, 0.057707f),
+                ("fox", true) => (0.89f, 1.794521f, new Vector3(0.268741f, 0.18195f, 0.055244f),
+                    0.812412f, new Vector3(0.013787f, 0.228445f, 0.045502f), 0.090822f, 0.043338f),
+                ("pup", false) => (0.84f, 1.77027f, new Vector3(0.103739f, 0.089713f, 0.122203f),
+                    0.925391f, new Vector3(0.023213f, 0.178426f, 0.041231f), 0.121767f, 0.067885f),
+                ("pup", true) => (0.88f, 1.77027f, new Vector3(0.218188f, 0.134188f, 0.072339f),
+                    0.919165f, new Vector3(0.021865f, 0.178354f, 0.037595f), 0.129018f, 0.081289f),
+                ("acorn", false) => (0.82f, 1.654737f, new Vector3(-0.004625f, 0.224305f, 0.214205f),
+                    0.659331f, new Vector3(-0.001168f, 0.198045f, 0.062254f), 0f, 0f),
+                ("acorn", true) => (0.85f, 1.654737f, new Vector3(-0.007894f, 0.257858f, 0.225267f),
+                    0.693783f, new Vector3(-0.000728f, 0.203844f, 0.076284f), 0f, 0f),
+                ("shark", false) => (0.89f, 2.304985f, new Vector3(0f, 0.183211f, 0.154848f),
+                    0.827995f, new Vector3(-0.002425f, 0.246725f, 0.04097f), 0.266081f, 0.0203f),
+                ("shark", true) => (0.91f, 2.304985f, new Vector3(-0.060938f, 0.207427f, -0.025928f),
+                    0.872098f, new Vector3(-0.012622f, 0.255063f, -0.001964f), 0.182769f, 0.030454f),
+                ("starbear", false) => (0.89f, 1.98433f, new Vector3(0f, 0.08f, 0.354665f),
+                    0.839412f, new Vector3(-0.002707f, 0.248649f, 0.036844f), 0f, 0f),
+                ("starbear", true) => (0.92f, 2.070171f, new Vector3(0.014175f, 0.08f, 0.381947f),
+                    0.874763f, new Vector3(-0.000756f, 0.255341f, 0.037463f), 0f, 0f),
+                ("shadecat", false) => (0.84f, 1.731278f, new Vector3(0.020181f, 0.11768f, 0.151504f),
+                    0.702403f, new Vector3(0.006618f, 0.189558f, 0.027277f), 0.094529f, 0f),
+                ("shadecat", true) => (0.87f, 1.731278f, new Vector3(0.019362f, 0.150915f, 0.0548f),
+                    0.722052f, new Vector3(0.005145f, 0.192503f, -0.00492f), 0.227028f, 0.149189f),
+                _ => Fit("fox", false)
             };
 
         // 12-13 (QX, battle 2.0): Use the project's matte toon template. Only one battle-owned material per skin, no outline pass. 建议
@@ -73,7 +88,8 @@ namespace Lingmu.World
             {
                 r.sharedMaterial = mat;
                 if (r.name == "Lid") lid = r.transform;
-                if (r.name == "Paws") paws = r.transform;
+                // 12-13 (QX-A r3): The lounge clips supply real forepaws for every species.
+                if (r.name == "Paws") r.gameObject.SetActive(false);
             }
             var back = pivot.InverseTransformPoint(lid.position);
             back.y = 0;
@@ -81,22 +97,26 @@ namespace Lingmu.World
             // 12-13 (QX, battle 2.0): Keep the widest part on PetR. A separate sleeve adjusts rim height even on a rotated FBX root. 建议
             model.localScale *= Gale.PetR * .843f / back.magnitude;
             rest = lid.localRotation;
+            // 12-13 (QX-A r3): The translation is relative to the closed hinge in the FBX parent.
+            hingeBase = lid.localPosition;
             var fit = Fit(view.species, evolved);
+            back70 = fit.back70;
+            back78 = fit.back78;
             rim = fit.rim;
             var sleeve = PropFx.Child(pivot, "bowl fit", Vector3.zero);
             model.SetParent(sleeve, false);
             sleeve.localScale = new Vector3(1, rim / .86f, 1);
             seat = PropFx.Child(pivot, "tin seat", Vector3.zero);
-            pet.model.SetParent(seat, false);
-            // 12-13 (QX, battle 2.0): Keep the hip inside the bowl without letting a long tail shrink the face. 建议
+            // 12-13 (QX-A r3): Use one uniform bind-height ratio, including inherited import scale. No extra seated offset. 建议
             var bounds = pet.tinBounds;
-            if (bounds.size.y <= 0 || bounds.size.z <= 0)
-                bounds = new Bounds(Vector3.up * (pet.height * .5f), Vector3.one * pet.height);
+            float height = bounds.size.y > 0 ? bounds.size.y : pet.height;
             centre = new Vector3(bounds.center.x, bounds.min.y, bounds.center.z);
-            scale = new Vector3(fit.height / bounds.size.y, fit.height / bounds.size.y, fit.length / bounds.size.z) * Gale.PetR;
-            seated = new Vector3(0, rim - fit.depth, fit.forward) * Gale.PetR;
-            lounge = PetClips.State(pet.anim, "tin_lounge") != null;
-            if (lounge) PetClips.Play(pet.anim, "tin_lounge");
+            scale = fit.height * Gale.PetR / height;
+            closedScale = fit.folded * Gale.PetR / height;
+            seated = fit.at * Gale.PetR;
+            tucked = fit.inside * Gale.PetR;
+            pet.model.SetParent(seat, false);
+            lounge = PetClips.Play(pet.anim, "tin_lounge", 0);
             pet.surfaces = pivot.GetComponentsInChildren<Renderer>(true);
             Pose();
         }
@@ -106,14 +126,34 @@ namespace Lingmu.World
         {
             if (!hopping)
             {
-                pop = cheer = 0;
+                // 12-13 (QX-A r3): New launches take precedence over the end of the previous wobble.
+                tuckLeft = pop = cheer = 0;
+                pet.dazedPose = -1;
+                pet.dizzy = 0;
                 if (!keepOpen) PetClips.Play(pet.anim, "tin_tuck");
+                else if (lounge) PetClips.Play(pet.anim, "tin_lounge");
                 GaleArena.Sigh(pet, -.14f);
             }
             hopping = true;
             lift = Mathf.Sin(Mathf.PI * Mathf.Min(1, t * 1.48f)) * .103f;
-            open = keepOpen ? 1 : 1 - Mathf.SmoothStep(0, 1, Mathf.InverseLerp(.32f, 1, t));
+            // 12-13 (QX-A r3): The launch and contact latch use the same measured endpoints. 建议
+            Fold(keepOpen ? 0 : t, true);
             Pose();
+        }
+
+        // 12-13 (QX-A r3): Shrink the rider before the lid crosses the ears. A preview leaves the hinge open. 建议
+        void Fold(float t, bool latch)
+        {
+            unfold = 1 - Mathf.SmoothStep(0, 1, Mathf.InverseLerp(.32f, 1, t));
+            open = latch ? 1 - Mathf.SmoothStep(0, 1, Mathf.InverseLerp(.65f, 1, t)) : 1;
+        }
+
+        // 12-13 (QX-A r3): Also fit the preview take, which otherwise drops the hips through the bowl floor. 建议
+        internal void Tuck()
+        {
+            pop = 0;
+            tuckLeft = HopTime;
+            PetClips.Play(pet.anim, "tin_tuck");
         }
 
         // 12-13 (QX, battle 2.0): Relay tins enter motion on contact, not when the active pet launches.
@@ -124,8 +164,10 @@ namespace Lingmu.World
             hopping = false;
             rolling = true;
             shut = !keepOpen;
-            lift = pop = 0;
-            open = keepOpen ? 1 : 0;
+            // 12-13 (QX-A r3): A delayed preview cannot interrupt a new launch. 建议
+            tuckLeft = lift = pop = 0;
+            // 12-13 (QX-A r3): The relay may launch without the hop. Set both endpoints immediately. 建议
+            open = unfold = keepOpen ? 1 : 0;
             SetPeek(keepOpen);
             Pose();
         }
@@ -135,9 +177,20 @@ namespace Lingmu.World
         {
             wobble = 1;
             if (foe) SetPeek(true);
-            if (foe || !shut || !rolling) pop = PopTime;
-            // 12-13 (QX, battle 2.0): On an incoming charge PlayMode marks the daze before placement. Finish the first pop before the sway.
-            if (pet.dazedPose < 0) PetClips.Play(pet.anim, "tin_pop", held: pet.locked);
+            // 12-13 (QX-A r3): A fresh body contact cancels a pending latch and owns the new pose. 建议
+            if (foe || !shut || !rolling)
+            {
+                tuckLeft = 0;
+                pop = PopTime;
+            }
+            // 12-13 (QX-A r3): A closed bank only wobbles the bowl. Reactivate the rig before requesting its take.
+            if (peek && pet.dazedPose < 0)
+            {
+                // 12-13 (QX-A r3): Reactivating a culled animator starts on Move, so enter the first pop without blending from it. 建议
+                bool folded = !seat.gameObject.activeSelf;
+                seat.gameObject.SetActive(true);
+                PetClips.Play(pet.anim, "tin_pop", folded ? 0 : .033f, pet.locked);
+            }
         }
 
         // 12-13 (QX, battle 2.0): A break or a new friend gets a second nod after the initial recoil. 建议
@@ -145,6 +198,8 @@ namespace Lingmu.World
         {
             // 12-13 (QX, battle 2.0): A wisp or a mask can earn a cheer without a preceding body hit. Keep the usual re-latch time. 建议
             if (!peek) Contact(true);
+            // 12-13 (QX-A r3): Keep the paws on the lip during a cheer. 建议
+            pet.life?.Expression("happy", .62f);
             cheer = .62f;
             GaleArena.Bump(pet, Vector3.zero, -.11f, .13f);
         }
@@ -166,21 +221,30 @@ namespace Lingmu.World
             fx.TinPop(pet, value);
         }
 
-        // 12-13 (QX, battle 2.0): Return to the looping pose only after one-shots, including the existing fallback dizzy take. 建议
-        void Lounge()
+        // 12-13 (QX-A r3): Interrupt the old generated exit to Move before 0.95, even when a pop window is still open. 建议
+        internal void Lounge()
         {
-            if (!lounge || pet.dizzy > 0 || pet.reaction > 0 || !peek || pop > 0 || !pet.anim) return;
             var anim = pet.anim;
+            if (!lounge || !peek || hopping || tuckLeft > 0 || !anim || !anim.isActiveAndEnabled) return;
+            // 12-13 (QX-A r3): The pending cross-fade may not be visible to GetCurrentAnimatorStateInfo until Animator updates. 建议
+            if (pop > PopTime - .05f && pet.dazedPose < 0) return;
             var state = anim.IsInTransition(0) ? anim.GetNextAnimatorStateInfo(0) : anim.GetCurrentAnimatorStateInfo(0);
-            var idle = PetClips.State(anim, "tin_lounge");
-            if (idle == null || state.shortNameHash == Animator.StringToHash(idle)) return;
-            if (state.shortNameHash == PetClips.MoveId || state.normalizedTime >= .95f || state.loop)
-                anim.CrossFadeInFixedTime(idle, .25f, 0, 0);
+            string idle = pet.dazedPose >= 0 ? "tin_wobble" : "tin_lounge";
+            if (state.shortNameHash == Animator.StringToHash(idle)) return;
+            if (state.shortNameHash == Animator.StringToHash("tin_pop") && state.normalizedTime < .70f ||
+                state.shortNameHash == Animator.StringToHash("tin_tuck") && state.normalizedTime < .60f) return;
+            PetClips.Play(anim, idle, .09f, pet.locked);
         }
 
         // 12-13 (QX, battle 2.0): Keep the painted face on the near side of the camera while leaning the chin toward the target. 建议
         internal void Tick(float dt, Camera cam, Pet focus)
         {
+            // 12-13 (QX-A r3): Guard the final tuck sample in controllers imported before the SceneKit change. 建议
+            if ((hopping || tuckLeft > 0) && pet.anim && pet.anim.isActiveAndEnabled)
+            {
+                var state = pet.anim.GetCurrentAnimatorStateInfo(0);
+                if (state.IsName("tin_tuck") && state.normalizedTime >= .68f) pet.anim.speed = 0;
+            }
             if (hopping) return;
             if (cam)
             {
@@ -197,9 +261,23 @@ namespace Lingmu.World
             }
             pop = Mathf.Max(0, pop - dt);
             cheer = Mathf.Max(0, cheer - dt);
-            // 12-13 (QX, battle 2.0): The second nod never extends the peek on a rolling, closed-mode shot.
-            SetPeek(!rolling || !shut || pop > 0);
-            open = Mathf.MoveTowards(open, peek ? 1 : 0, dt * 10);
+            // 12-13 (QX-A r3): A rolling peek plays the full tuck before hiding again. Let the lid lead on the way out. 建议
+            if (rolling && shut && peek && pop <= 0)
+            {
+                SetPeek(false);
+                Tuck();
+            }
+            if (tuckLeft > 0)
+            {
+                tuckLeft = Mathf.Max(0, tuckLeft - dt);
+                Fold(1 - tuckLeft / HopTime, rolling);
+                if (tuckLeft == 0 && !rolling) Contact(false);
+            }
+            else if (peek)
+            {
+                open = Mathf.MoveTowards(open, 1, dt * 10);
+                if (unfold < 1) unfold = Mathf.Max(unfold, Mathf.SmoothStep(0, 1, (PopTime - pop) / (PopTime * .54f)));
+            }
             if (rolling && !peek) spin = Mathf.Repeat(spin + pet.gait * 61 * dt, 360);
             else spin = Mathf.MoveTowardsAngle(spin, 0, dt * 1250);
             wobble = Mathf.MoveTowards(wobble, 0, dt * 3.8f);
@@ -213,15 +291,17 @@ namespace Lingmu.World
             pivot.localRotation = Quaternion.Euler(0, yaw - pet.holder.eulerAngles.y + spin, lean);
             var hinge = lid.parent.InverseTransformDirection(pivot.right);
             lid.localRotation = Quaternion.AngleAxis(-OpenAngle * open, hinge) * rest;
-            float show = Mathf.SmoothStep(0, 1, Mathf.InverseLerp(.47f, .94f, open));
-            float rise = Mathf.Sin(Mathf.PI * Mathf.Clamp01((PopTime - pop) / .29f));
+            // 12-13 (QX-A r3): Translate along the bowl's back, independent of FBX axes and the nonuniform sleeve. 建议
+            float retreat = Mathf.Lerp(back70, back78, Mathf.InverseLerp(70, OpenAngle, open * OpenAngle)) * Mathf.Clamp01(open * 2);
+            lid.localPosition = hingeBase + lid.parent.InverseTransformVector(pivot.TransformVector(Vector3.back * (Gale.PetR * retreat)));
             float joy = Mathf.Max(0, Mathf.Sin(cheer * 14));
-            float breath = lounge ? 0 : .008f * Mathf.Sin(pet.phase);
-            float up = lift + (lounge ? .035f : .095f) * rise + .047f * joy + breath;
-            seat.localScale = scale * Mathf.Lerp(.26f, 1, show);
-            seat.localPosition = Vector3.Lerp(Vector3.up * .078f, seated + Vector3.up * up, show) - Vector3.Scale(centre, seat.localScale);
-            bool visible = !lounge && show > .86f && lift < .08f;
-            if (paws.gameObject.activeSelf != visible) paws.gameObject.SetActive(visible);
+            float up = lift + .025f * joy + (lounge ? 0 : .008f * Mathf.Sin(pet.phase));
+            float size = Mathf.Lerp(closedScale, scale, unfold);
+            seat.localScale = Vector3.one * size;
+            seat.localPosition = Vector3.Lerp(tucked, seated, unfold) + Vector3.up * up - centre * size;
+            // 12-13 (QX-A r3): Keep a fresh pop active through the contact hold before the hinge can advance. 建议
+            bool visible = open > 0 || peek && !hopping;
+            if (seat.gameObject.activeSelf != visible) seat.gameObject.SetActive(visible);
         }
     }
 }

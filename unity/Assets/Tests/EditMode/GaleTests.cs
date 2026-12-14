@@ -74,8 +74,12 @@ public class GaleTests
         g.me.p = new GV(3, -3); shot = Gale.Shoot(g, new GV(0, 1), .35f);
         var bank = shot.hits.First(h => h.kind == "fog"); Assert.AreEqual(0, bank.banks);
         Assert.IsTrue(shot.end.y < fog.p.y - fog.r); Assert.AreEqual(1, g.fog.Count);
+        // 12-13 (QX-A r3): The guardian holds its ground while taking the advertised turn.
         for (int i = 0; i < Gale.ShyPatience + 3; i++)
-        { g.turn++; Assert.IsTrue(Gale.WildActs(g).All(a => a.act == "sit")); }
+        {
+            var intent = Gale.BossIntent(g);
+            g.turn++; Assert.AreEqual(intent, Gale.WildActs(g).Single().act);
+        }
         Assert.AreEqual(at, g.Foe.body.p); Assert.IsFalse(g.Foe.fled); Assert.IsNull(g.b.over);
     }
 
@@ -124,7 +128,9 @@ public class GaleTests
         var plain = Gale.CalmGain(hit.speed, 0, false, pet.level, foe.level, Gale.ElementFactor(pet.element, foe.element), Gale.SkillBonuses(pet, foe.element).calmMult);
         Assert.AreEqual(System.Math.Round((System.Math.Round(plain * Gale.RailBonus) + Gale.OrbCalm) * Gale.BossCalmFactor), hit.calm);
         Assert.IsNull(rail.b.over); Assert.IsEmpty(rail.fog); Assert.AreEqual(0, rail.bond);
+        // 12-13 (QX-A r3): The last veil now stuns the guardian for its next action.
         rail.me.p = new GV(2, -2); Gale.WildActs(rail);
+        Assert.IsFalse(rail.Foe.dazed);
         Assert.AreEqual((rail.Foe.body.p - rail.me.p).Norm * Gale.WindMax, rail.field.wind);
     }
 
@@ -185,17 +191,198 @@ public class GaleTests
         var boss = Gale.BossPet(5);
         var b = Battle.Create(party, new List<PetInstance> { boss }, new List<ItemStack>());
         var g = Gale.CreateBoss(b, Gale.Seed(boss.uid, 8));
-        // 12-05 (WP-3B): replay five full pulls on the seeded field, including its real wind, rocks and orb pickups.
-        foreach (int bearing in new[] { 32, 32, 19, 30, 16 })
+        // 12-13 (QX-A r3): Replay the demo and real previews. Wind now pushes the tin off the old five fixed bearings. 建议
+        while (!Gale.AllCalm(g) && g.turn < 30)
         {
-            // 12-13 (QX, battle 2.0): Keep all original bearings and the original launch speed by selecting closed. 建议
-            Gale.Shoot(g, new GV(1, 0).Rotate(bearing * (float)(2 * System.Math.PI / 48)), 1, false);
+            var direction = GaleBalanceTests.FollowRoute(g, out float power);
+            Gale.Shoot(g, direction, power);
             if (!Gale.AllCalm(g)) Gale.WildActs(g);
         }
         Assert.IsEmpty(g.fog); Assert.AreEqual(Gale.CalmMax, g.Foe.calm); Assert.IsNull(b.over);
         var loop = Enumerable.Range(0, 33).Select(i => new GV(1, 0).Rotate(i * (float)System.Math.PI / 16)).ToList();
         Assert.IsTrue(Gale.CloseCircle(g, g.Foe, loop, default, .5f)); Assert.AreEqual("win", b.over);
         Assert.IsNull(b.caughtUid); Assert.IsEmpty(b.used);
+    }
+
+    // 12-13 (QX-A r3): Verify the actual HUD strings, preview order, mode identity and transfer, not just the selected lid. 建议
+    [Test] public void 首领按雾罩推荐_首弹示范先沾光再破罩()
+    {
+        foreach (bool party in new[] { false, true })
+        {
+            var g = Boss(7, party);
+            Assert.IsFalse(Gale.AutoOpen(g));
+            StringAssert.Contains("破罩", Gale.ModeHint(g, false));
+            StringAssert.Contains("破罩", Gale.ModeHint(g, true));
+            var demo = Gale.FirstRoute(g, out var dir);
+            Assert.IsNotNull(demo);
+            Assert.AreEqual(0, g.turn);
+            Assert.AreEqual(Gale.VeilMax, g.fog.Count);
+            var shot = Gale.Shoot(g, dir, 1);
+            CollectionAssert.AreEqual(demo.path, shot.path);
+            var contact = shot.hits.First(h => h.kind == "fogbreak" && h.by < 0);
+            Assert.That(shot.litAt[g.b.me.active], Is.InRange(0f, contact.t));
+            Assert.IsNull(Gale.FirstRoute(g, out _));
+            g.fog.Clear();
+            Assert.IsTrue(Gale.AutoOpen(g));
+            StringAssert.Contains("安心", Gale.ModeHint(g, true));
+        }
+    }
+
+    // 12-13 (QX-A r3): Both lids can carry light into a veil, only the open one hands it to a teammate. 建议
+    [Test] public void 开罐吸雾传光_关罐保留光点且不吸雾()
+    {
+        Assert.AreEqual((.96f, 1.55f, .6f, 1.20f, 1.5f),
+            (Gale.OpenSpeed, Gale.OpenCalm, Gale.RelaySpeed, Gale.RelayBonus, Gale.ComboBonus));
+        foreach (bool open in new[] { false, true })
+        {
+            var g = BossLane(true);
+            // 12-13 (QX-A r3): Keep the receiving teammate outside the cone so only a hand-off lights it. 建议
+            g.me.p = new GV(1, -4); g.team[1].p = new GV(1, -2.3f); g.team[2].p = new GV(-3, -2);
+            g.fog.RemoveRange(1, 2); g.fog[0].p = new GV(1, .45f);
+            g.orbs.Add(new GaleOrb { p = g.me.p });
+            var shot = Gale.Shoot(g, new GV(0, 1), 1, open);
+            Assert.GreaterOrEqual(shot.litAt[0], 0);
+            Assert.AreEqual(open, shot.litAt[1] >= 0);
+            Assert.AreEqual(open, shot.hits.Any(h => h.kind == "fogbreak" && h.by == 1));
+            var lane = ComboLane();
+            lane.field.wisps.Add(lane.me.p);
+            var relay = Gale.Shoot(lane, new GV(0, 1), 1, open);
+            Assert.AreEqual(open, relay.hits.Any(h => h.kind == "wisp"));
+            Assert.AreEqual(open, lane.field.wisps.Count == 0);
+            Assert.Greater(relay.relayHits, 0);
+        }
+    }
+
+    // 12-13 (QX-A r3): Test a full cycle, legal placement, a skipped action and the maximum, independently of graphics. 建议
+    [Test] public void 首领预告与行动逐步一致_推罐招雾回补()
+    {
+        var g = BossLane();
+        g.fog.RemoveAt(0);
+        var start = g.me.p;
+        foreach (string step in new[] { "起风", "招雾", "雾罩回补" })
+        {
+            Assert.AreEqual(step, Gale.BossIntent(g));
+            Assert.AreEqual(1, g.Foe.countdown);
+            g.turn++;
+            var act = Gale.WildActs(g).Single();
+            Assert.AreEqual(step, act.act);
+            if (step == "起风")
+            {
+                Assert.AreEqual(start, act.origins[0]);
+                Assert.AreEqual(.6f, (g.me.p - start).Len, .001f);
+                Assert.Greater(g.me.p.Len, start.Len);
+            }
+            if (step == "招雾") Assert.AreEqual(2, g.field.wisps.Count);
+            if (step == "雾罩回补") Assert.IsTrue(g.fog.Contains(act.veil));
+        }
+        Assert.AreEqual(Gale.VeilMax, g.fog.Count);
+        g.Foe.dazed = true;
+        Assert.AreEqual("dazed", Gale.WildActs(g).Single().act);
+        Assert.AreEqual("起风", Gale.BossIntent(g));
+        for (int i = 0; i < 3; i++) Gale.WildActs(g);
+        Assert.AreEqual(Gale.VeilMax, g.fog.Count);
+        Assert.AreEqual(2, g.field.wisps.Count);
+        Assert.LessOrEqual(g.me.p.Len, g.field.radius - g.me.r);
+    }
+
+    // 12-13 (QX-A r3): Direct contact caps below friendly, including the breaking hit. A bonus orb still belongs to the same tin. 建议
+    [Test] public void 胆小警戒只限制直接碰撞_破壳拾光照付()
+    {
+        var g = New();
+        g.field = Empty(default);
+        g.me.p = default;
+        g.Foe.body.p = new GV(0, 1.6f);
+        g.orbs.Add(new GaleOrb { p = default });
+        var hit = Gale.Preview(g, new GV(0, 1), 1, false).hits.First(h => h.kind == "body");
+        Assert.IsTrue(hit.broke);
+        Assert.Greater(RawGain(g, hit), Gale.ShyContact);
+        Assert.AreEqual(12 + Gale.BreakCalm + Gale.OrbCalm, hit.calm);
+        g.Foe.calm = Gale.CalmFriendly;
+        g.Foe.shell = 0;
+        g.orbs.Clear();
+        var friendly = Gale.Preview(g, new GV(0, 1), 1, false).hits.First(h => h.kind == "body");
+        Assert.AreEqual(System.Math.Min(RawGain(g, friendly), Gale.CalmMax - Gale.CalmFriendly), friendly.calm);
+        Assert.AreEqual("wait", Gale.WildActs(g).Single().act);
+    }
+
+    // 12-13 (QX-A r3): A lit direct pass through the last veil always works. It does not require a teammate or the recommended lid. 建议
+    [Test] public void 开关罐都能借光破最后一罩_只跳过一次()
+    {
+        foreach (bool open in new[] { false, true })
+        {
+            var g = BossLane();
+            g.fog.RemoveRange(1, 2);
+            g.fog[0].p = new GV(0, -.6f);
+            g.orbs.Add(new GaleOrb { p = g.me.p });
+            var shot = Gale.Shoot(g, new GV(0, 1), 1, open);
+            Assert.IsTrue(shot.hits.Exists(h => h.kind == "fogbreak"));
+            Assert.AreEqual(0, g.fog.Count);
+            Assert.IsTrue(g.Foe.dazed);
+            Assert.AreEqual("dazed", Gale.WildActs(g).Single().act);
+            Assert.AreEqual("起风", Gale.WildActs(g).Single().act);
+        }
+    }
+
+    // 12-13 (QX-A r3): A skipped action does not consume patience. Existing friendly and snack thresholds stay intact. 建议
+    [Test] public void 胆小倒数四至六_最后两次有预警()
+    {
+        for (int n = 1; n <= 3; n++)
+        {
+            var list = Enumerable.Range(0, n).Select(i => Checks.Pet("acorn", "s" + i)).ToList();
+            var g = Gale.Create(Battle.Create(new List<PetInstance> { Checks.Pet("fox", "lead") }, list, new List<ItemStack>()), 7);
+            Assert.AreEqual(n + 3, g.Foe.countdown);
+            for (int i = 1; i <= n + 3; i++)
+            {
+                g.turn++;
+                var act = Gale.WildActs(g).First();
+                if (i == n + 3) Assert.AreEqual("run", act.act);
+                else
+                {
+                    Assert.AreEqual("hop", act.act);
+                    Assert.LessOrEqual((act.to - act.from).Len, .4001f);
+                    Assert.AreEqual(i >= n + 1, g.note == "restless");
+                }
+            }
+            Assert.AreEqual("flee", g.b.over);
+        }
+    }
+
+    // 12-13 (QX-A r3): Follow GameSession.FinishBattle's reward order and round-trip v5 with and without the route flag. 建议
+    [Test] public void 首领首胜仅画圈后给经验_结算卡与存档一致()
+    {
+        var s = SaveRules.NewGameState(starter: "fox");
+        var world = Progress.Of(s);
+        world.bridge = world.lighthouseLit = true;
+        world.lighthouseStep = Lighthouse.StepCount;
+        var lead = s.pets[0];
+        var expected = lead.Clone();
+        var g = Gale.CreateBoss(Battle.Create(new List<PetInstance> { lead }, new List<PetInstance> { Gale.BossPet(lead.level) },
+            new List<ItemStack>()), 7);
+        Assert.IsFalse(SaveCodec.Decode(SaveCodec.Encode(s)).state.flags.galeRouteSeen);
+        s.flags.galeRouteSeen = true;
+        g.fog.Clear();
+        g.Foe.calm = Gale.CalmMax;
+        var loop = Enumerable.Range(0, 33).Select(i => new GV(1, 0).Rotate(i * (float)System.Math.PI / 16)).ToList();
+        Assert.IsFalse(Gale.CloseCircle(g, g.Foe, new GV[0], default, .5f));
+        Assert.IsEmpty(g.b.exp);
+        Assert.IsTrue(Gale.CloseCircle(g, g.Foe, loop, default, .5f));
+        Assert.IsFalse(Gale.CloseCircle(g, g.Foe, loop, default, .5f));
+        int amount = PetMath.ExpForKO(g.Foe.mon.level) * PetMath.FirstWinExpMult;
+        PetMath.GainExp(expected, amount);
+        var card = Battle.Finish(s, g.b);
+        Assert.IsTrue(card.firstWin);
+        Assert.AreEqual((lead.uid, amount), (card.exp.Single().uid, card.exp.Single().amount));
+        Assert.AreEqual(0, card.clover);
+        int cash = s.clover;
+        Assert.IsTrue(Lighthouse.Complete(s, card.result, out _));
+        Assert.IsFalse(Lighthouse.Complete(s, card.result, out _));
+        Assert.AreEqual(cash + Lighthouse.RewardClover, s.clover);
+        var loaded = SaveCodec.Decode(SaveCodec.Encode(s)).state;
+        Assert.AreEqual(5, loaded.version);
+        Assert.IsTrue(loaded.flags.galeRouteSeen);
+        Assert.AreEqual(s.flags.bellAccounted, loaded.flags.bellAccounted);
+        Assert.AreEqual(world.endingPlayed, Progress.Of(loaded).endingPlayed);
+        Assert.AreEqual((expected.level, expected.exp), (loaded.Pet(lead.uid).level, loaded.Pet(lead.uid).exp));
     }
 
     // 12-13 (QX, battle 2.0): Independent settlement checks for the first hit, including integer rounding. 建议
@@ -234,15 +421,17 @@ public class GaleTests
         Assert.AreEqual((2, 1, true, false), (fast.cracked, fast.shellLeft, fast.halved, fast.broke));
         Assert.AreEqual(RawGain(g, fast) / 2, fast.calm);
         Assert.AreEqual(0, open.cracked); Assert.IsTrue(soft.halved);
-        Assert.AreEqual((int)System.Math.Round(RawGain(g, soft) * 1.3f) / 2, soft.calm);
-        Assert.AreEqual(.85f, open.path[1].Len / closed.path[1].Len, .001f);
+        // 12-13 (QX-A r3): A shell blocks the cuddle multiplier, but opening still changes launch speed.
+        Assert.AreEqual(RawGain(g, soft) / 2, soft.calm);
+        Assert.AreEqual(Gale.OpenSpeed, open.path[1].Len / closed.path[1].Len, .001f);
         Assert.AreEqual((3, 0, 0), (g.Foe.shell, g.Foe.calm, g.turn));
         var live = Gale.Shoot(g, up, 1, true);
         CollectionAssert.AreEqual(open.path, live.path); Assert.AreEqual(3, g.Foe.shell);
         g.Foe.shell = 0; g.Foe.calm = 0; g.me.p = default; g.Foe.body.p = new GV(0, 1.6f);
         var gentle = Gale.Preview(g, up, 1); var hit = gentle.hits.First(h => h.kind == "body");
         Assert.IsTrue(gentle.open); Assert.IsFalse(hit.halved);
-        Assert.AreEqual(System.Math.Round(RawGain(g, hit) * 1.3f), hit.calm);
+        // 12-13 (QX-A r3): Apply the full uncovered multiplier.
+        Assert.AreEqual(System.Math.Round(RawGain(g, hit) * Gale.OpenCalm), hit.calm);
         Assert.IsFalse(Gale.Shoot(g, up, 1, false).open);
     }
 
@@ -298,9 +487,10 @@ public class GaleTests
         var g = ComboLane(); var up = new GV(0, 1);
         var wisp = g.team[1].p + new GV(1.1f, 0);
         g.field.wisps.Add(wisp); g.orbs.Add(new GaleOrb { p = g.me.p });
-        var preview = Gale.Preview(g, up, 1);
+        // 12-13 (QX-A r3): Only an open relay pops the nearby puff.
+        var preview = Gale.Preview(g, up, 1, true);
         Assert.AreEqual((1, 1, 0, 0), (g.field.wisps.Count, g.orbs.Count, g.Foe.calm, g.bond));
-        var shot = Gale.Shoot(g, up, 1);
+        var shot = Gale.Shoot(g, up, 1, true);
         var relay = shot.hits.First(h => h.kind == "mate");
         var pop = shot.hits.Single(h => h.kind == "wisp");
         Assert.AreEqual("fire", relay.element);
@@ -311,7 +501,8 @@ public class GaleTests
         Assert.AreEqual((shot.hits.Count + 1, 1, shot.hits.Count(h => h.kind == "mate"), shot.hits.Sum(h => h.calm)),
             (shot.combo, shot.orbs, shot.relays, shot.calmTotal));
         Assert.AreEqual((preview.combo, preview.calmTotal, preview.cracked), (shot.combo, shot.calmTotal, shot.cracked));
-        Assert.IsFalse(Gale.Shoot(g, up, 1).hits.Any(h => h.kind == "wisp"));
+        // 12-13 (QX-A r3): Repeat with an eligible collector to prove the puff is gone.
+        Assert.IsFalse(Gale.Shoot(g, up, 1, true).hits.Any(h => h.kind == "wisp"));
     }
 
     // 12-13 (QX, battle 2.0): Direct contact is transparent to motion. The closer target wins even if another one is selected. 建议
@@ -322,8 +513,9 @@ public class GaleTests
         g.field = Empty(default); g.me.p = default;
         g.foes[0].body.p = new GV(-3, -1); g.foes[1].body.p = new GV(2, 1); g.foes[1].shell = 0;
         var up = new GV(0, 1);
-        var plain = Gale.Preview(g, up, 0); g.field.wisps.Add(up);
-        var shot = Gale.Shoot(g, up, 0);
+        // 12-13 (QX-A r3): Compare like-for-like open trajectories.
+        var plain = Gale.Preview(g, up, 0, true); g.field.wisps.Add(up);
+        var shot = Gale.Shoot(g, up, 0, true);
         CollectionAssert.AreEqual(plain.path, shot.path);
         Assert.AreEqual(Gale.PreviewCut(plain), Gale.PreviewCut(shot));
         Assert.AreEqual(1, g.bond);
@@ -377,7 +569,8 @@ public class GaleTests
         var hit = shot.hits.Single(h => h.kind == "body");
         Assert.IsTrue(shot.open && hit.rail && hit.halved);
         Assert.AreEqual(0, shot.cracked); Assert.AreEqual(2, g.Foe.shell);
-        Assert.AreEqual(Gale.RailSpeed * .85f, hit.speed, .0001f);
+        // 12-13 (QX-A r3): Open rail and ordinary launches use the same ratio.
+        Assert.AreEqual(Gale.RailSpeed * Gale.OpenSpeed, hit.speed, .0001f);
         Assert.Less((stroke[1] - shot.end).Len, .001f);
     }
 
@@ -882,7 +1075,8 @@ public class GaleTests
             var (mult, heal, _, _) = Gale.SkillBonuses(mate, g.Foe.mon.element);
             int plain = Gale.CalmGain(hit.speed, 0, true, mate.level, g.Foe.mon.level, Gale.SuperElementBonus, mult);
             // 12-13 (QX, battle 2.0): Apply the shell only after the original relay multiplier. 建议
-            c.Eq("伙伴属性技能和连携结算后过雾壳", hit.calm, ShellGain(hit, (int)System.Math.Round(plain * 1.25f)));
+            // 12-13 (QX-A r3): Relay's own element now carries the extra contact bonus.
+            c.Eq("伙伴属性技能和连携结算后过雾壳", hit.calm, ShellGain(hit, (int)System.Math.Round(plain * Gale.ComboBonus)));
             c.Eq("安心加在撞到的野生宠物身上", g.Foe.calm, System.Math.Min(Gale.CalmMax, shot.hits.Sum(h => h.calm)));
             c.Eq("治疗回到出力的伙伴身上", mate.hp - hp, System.Math.Min(heal, 5));
         }
@@ -924,8 +1118,10 @@ public class GaleTests
         c.Ok("主宠累了，下一只在自己原来的位置接手", change.swapped && swap.me == next && swap.me.p.Equals(pos) && swap.team[1].r == 0);
         var shy = ChargeLane(); shy.Foe.temper = "shy";
         var hop = Gale.WildActs(shy)[0];
+        // 12-13 (QX-A r3): A shy step is now short and bounded, with no teleport for clearance. 建议
         c.Ok("胆小的会背向最近的队友跳，落点避开整队", hop.act == "hop" && hop.to.y < 0
-            && shy.team.All(p => (p.p - hop.to).Len >= p.r + shy.Foe.body.r + .8f));
+            && System.Math.Abs((hop.to - hop.from).Len - .4f) < .001f
+            && shy.team.All(p => (p.p - hop.to).Len >= p.r + shy.Foe.body.r));
         c.Done();
     }
 
@@ -1039,11 +1235,13 @@ public class GaleTests
     {
         var c = new Checks(); var g = ComboLane(); g.bond = 3;
         g.me.p = new GV(-2.4f, -2); g.team[1].p = new GV(0, .1f); g.Foe.body.p = new GV(0, 2.4f);
-        var firstStep = Gale.Simulate(g.field, g.team[1], new GaleBody[0], new GV(0, 8)).path[1];
+        // 12-13 (QX-A r3): The outgoing teammate gets the same extra launch speed on a rail.
+        var firstStep = Gale.Simulate(g.field, g.team[1], new GaleBody[0], new GV(0, 8 + Gale.RelaySpeed)).path[1];
         var shot = Gale.RideRail(g, new[] { g.me.p, new GV(0, -2), new GV(0, -.6f) });
         var launch = shot.hits.Single(h => h.kind == "mate" && h.index == 1 && h.by == -1);
         int frame = (int)System.Math.Round(launch.t / Gale.Dt);
-        c.Near("转弯处的队友以每秒八米向上起步", (shot.partners[1][frame + 1] - firstStep).Len, 0, .0001f);
+        // 12-13 (QX-A r3): Include the new outgoing boost in the step check.
+        c.Near("转弯处的队友加速后向上起步", (shot.partners[1][frame + 1] - firstStep).Len, 0, .0001f);
         c.Ok("伙伴和野生宠物都逐步回放", shot.partners.All(p => p.Count == shot.path.Count) && shot.others.All(p => p.Count == shot.path.Count));
         var hit = shot.hits.First(h => h.kind == "body"); var mate = g.b.me.mons[1]; var foe = g.Foe.mon;
         int plain = Gale.CalmGain(hit.speed, hit.banks, hit.downwind, mate.level, foe.level,

@@ -366,7 +366,9 @@ public static class SceneKit
         {
             if (c == walk || c == run || c == idle || sm.states.Any(s => s.state.name == c.name)) continue;
             var st = sm.AddState(c.name); st.motion = c; st.iKOnFeet = true;   // humanoids keep their feet planted
-            if (!c.isLooping)
+            // 12-13 (QX-A r3): Seated takes are released by GaleTin, never by the standing Move transition.
+            if (!c.isLooping && !(folder.StartsWith(Chars + "P0", System.StringComparison.Ordinal) &&
+                (c.name == "tin_tuck" || c.name == "tin_pop")))
             {
                 var back = st.AddTransition(state); back.hasExitTime = true; back.exitTime = 0.95f; back.duration = 0.2f;
                 // 12-13 (QW, owner feedback): Pet return fades last the same number of seconds for very short and long actions. 建议

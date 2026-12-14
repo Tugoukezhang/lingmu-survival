@@ -39,6 +39,8 @@ namespace Lingmu.World
             // 12-13 (QX, battle 2.0): Only visible, replayed values drive mood. The shot's final calm and shell may already be in the rules. 建议
             internal Bounds tinBounds;
             internal Blink eyes;
+            // 12-13 (QX-A r3): Keep authored faces on the same model through seat changes.
+            internal PetLife life;
             internal bool shy, blinking, stagger, startled;
             internal int previousShell, idleHash, lastCalm;
             internal float soft, happy, brace, distance, squeeze, shutEyes;
@@ -118,6 +120,8 @@ namespace Lingmu.World
         // 12-12 (QT, precision round): Each existing forecast group draws a cocoa edge and a cream centre in the same mesh. 建议
         // 12-13 (QX, battle 2.0): A pooled brush holds all charge predictions.
         GaleBrush intent;
+        // 12-13 (QX-A r3): Keep the real first pull only until the player aims.
+        GaleShot demo;
         int capStart;
         readonly GaleBrush[] guide = new GaleBrush[6];
         // Billboard-plane centres and full sizes, in units of the rules body's radius.
@@ -356,7 +360,8 @@ namespace Lingmu.World
             }
             foreach (var w in g.field.wisps)
                 AddFog(new GaleBody { kind = "wisp", p = w, r = Gale.WispR }, PropFx.Ink("mist"));
-            if (!g.Boss) intent = new GaleBrush(transform, "charge preview", ink, arenaOwned, 96, 1);
+            // 12-13 (QX-A r3): Share the dashed-path mesh with the first lighthouse example. 建议
+            intent = new GaleBrush(transform, g.Boss ? "lighthouse route" : "charge preview", ink, arenaOwned, 96, 1);
             garden.Finish();
             rockSquish = new float[rockViews.Count]; rockVel = new float[rockViews.Count];
             if (g.Boss) BuildLighthouse(g);
@@ -375,7 +380,8 @@ namespace Lingmu.World
             else
             {
                 Sigh(shooter, -.09f);
-                PetClips.Play(shooter.anim, "tin_tuck");
+                // 12-13 (QX-A r3): Use the same seated envelope even before a launch.
+                shooter.tin.Tuck();
             }
         }
 
@@ -390,16 +396,82 @@ namespace Lingmu.World
                 var fog = fogViews[i];
                 if (fog.body.kind != "wisp" || !fog.body.p.Equals(at)) continue;
                 fog.renderer.gameObject.SetActive(false);
-                fogViews.RemoveAt(i);
+                // 12-13 (QX-A r3): Reuse the two summoned puff meshes instead of growing a new set every cycle.
+                fog.renderer.enabled = false;
                 return;
             }
+        }
+
+        // 12-13 (QX-A r3): Use one preview, never the live state, for the opening lesson.
+        internal bool ShowRoute(GaleState g)
+        {
+            demo = Gale.FirstRoute(g, out _);
+            Intent(g, true);
+            return demo != null;
+        }
+
+        // 12-13 (QX-A r3): Dismiss even before the first drag sample, for example when choosing an override.
+        internal void HideRoute()
+        {
+            if (demo == null) return;
+            demo = null;
+            intent.Flush();
+        }
+
+        // 12-13 (QX-A r3): Return each veil to its original shader, mesh and spoke, even after tap-to-skip. 建议
+        internal void BossField(GaleState g, Gale.WildTurn turn)
+        {
+            if (turn.veil != null)
+            {
+                foreach (var fog in fogViews)
+                {
+                    if (fog.body.kind != "fog" || !fog.body.p.Equals(turn.veil.p)) continue;
+                    fog.body = turn.veil;
+                    fog.brokenAt = -1;
+                    PropFx.Tint(fog.renderer, FogInk);
+                    fog.renderer.enabled = true;
+                    ShapeFog(fog, fx.Clock, 0);
+                    FogCount++;
+                    break;
+                }
+            }
+            if (turn.act != "招雾") return;
+            var points = g.field.wisps;
+            int slot = 0;
+            foreach (var fog in fogViews)
+            {
+                if (fog.body.kind != "wisp") continue;
+                bool show = slot < points.Count;
+                fog.renderer.enabled = show;
+                fog.renderer.gameObject.SetActive(show);
+                if (!show) continue;
+                fog.body.p = points[slot++];
+                fog.renderer.transform.position = W(fog.body.p, .31f);
+            }
+            while (slot < points.Count)
+                AddFog(new GaleBody { kind = "wisp", p = points[slot++], r = Gale.WispR }, PropFx.Ink("mist"));
         }
 
         // 12-13 (QX, battle 2.0): Dash the path by distance so a slow tail never turns into a solid stripe. 建议
         internal void Intent(GaleState g, bool visible, GaleShot after = null)
         {
+            // 12-13 (QX-A r3): Warm up the dots at the actual beam crossing and stop at the first broken veil. 建议
             if (intent == null) return;
-            if (visible) foreach (var foe in g.foes)
+            if (visible && demo != null && after == null)
+            {
+                float lit = demo.litAt[g.b.me.active];
+                float end = demo.hits.Find(h => h.kind == "fogbreak" && h.by < 0).t;
+                float walked = 0, next = Gale.PetR;
+                for (int i = 1; i < demo.path.Count && i * Gale.Dt <= end + Gale.Dt; i++)
+                {
+                    walked += (demo.path[i] - demo.path[i - 1]).Len;
+                    if (walked < next) continue;
+                    var color = i * Gale.Dt < lit ? new Color(.73f, .91f, 1, .87f) : new Color(1, .83f, .42f, .95f);
+                    intent.Stamp(Brush.Dot, W(demo.path[i], .16f), Vector3.right * .16f, Vector3.forward * .16f, color);
+                    next += .30f;
+                }
+            }
+            else if (visible && !g.Boss) foreach (var foe in g.foes)
             {
                 var shot = Gale.PredictCharge(g, foe, after);
                 if (shot == null) continue;
@@ -536,6 +608,8 @@ namespace Lingmu.World
                         if (guardian.boss)
                         {
                             var away = Vector3.ProjectOnPlane(guardian.holder.position - W(cloud.p), Vector3.up);
+                    // 12-13 (QX-A r3): Bubble shows the daze only once its last veil breaks in replay.
+                    guardian.revealedDaze = FogCount == 0;
                             React(guardian, away, FogCount == 0 ? .35f : .23f, true, FogCount == 0);
                             if (FogCount == 0) (runner ?? shooter)?.tin?.Cheer();
                             break;
@@ -549,6 +623,8 @@ namespace Lingmu.World
             for (int i = fogViews.Count - 1; i >= 0; i--)
             {
                 var fog = fogViews[i];
+                // 12-13 (QX-A r3): Sleeping veil and wisp slots cost no per-frame mesh uploads.
+                if (!fog.renderer.enabled) continue;
                 float spread = 0;
                 if (fog.brokenAt >= 0)
                 {
@@ -557,7 +633,6 @@ namespace Lingmu.World
                     {
                         // 12-12 (QR, review round 9): Retire the existing wreath with its arena instead of destroying an object on break. 建议
                         fog.renderer.enabled = false;
-                        fogViews.RemoveAt(i);
                         continue;
                     }
                     var ink = FogInk;
@@ -772,7 +847,8 @@ namespace Lingmu.World
                 if (p.reaction > 0) Settle(p, dt);
                 Prepare(p, frames);
                 Stride(p, dt);
-                if (p.anim) p.anim.speed = p.playback * fx.Rate;
+                // 12-13 (QX-A r3): A tucked rig is inactive until the next peek.
+                if (p.anim && p.anim.isActiveAndEnabled) p.anim.speed = p.playback * fx.Rate;
                 Watch(p, focus, dt);
                 // 12-13 (QX, battle 2.0): Resolve eyes and aim while the visible body still shares the frame's actor.
                 p.tin?.Tick(dt, cam, focus);
@@ -861,6 +937,8 @@ namespace Lingmu.World
             v.shy = !boss && Stealth.TemperOf(species) == "shy";
             if (model.TryGetComponent<SpringBones>(out var soft)) soft.BindArena(v);
             else if (winged && v.anim) model.gameObject.AddComponent<SpringBones>().BindArena(v);
+            // 12-13 (QX-A r3): BindArena has now installed the facial driver.
+            v.life = model.GetComponent<PetLife>();
             // 12-12 (QT, precision round): Measure the fitted rest mesh once before animation, LOD overlays or the first recoil.
             v.modelScale = model.localScale;
             // 12-13 (QX, battle 2.0): FBX axes vary. Cache which imported scale axis controls the upright silhouette.
@@ -937,10 +1015,7 @@ namespace Lingmu.World
             // 12-12 (QT, precision round): Match ModelLibrary.Lowest's scaled bake including rigs with a rotated importer root.
             pet.skin.BakeMesh(baked, true);
             var rig = pet.skin.transform;
-            var toFeet = pet.jelly.worldToLocalMatrix * Matrix4x4.TRS(rig.position, rig.rotation, Vector3.one);
-            // 12-13 (Claude, batch 9 merge): The bake leaves out the inherited import scale (Tripo rigs carry about x100), so the tin seat
-            // blew those pets up about 100x and the camera ended up inside them. Measure the seat bounds at true size. The legacy coat and
-            // soles keep their old values until QX-A round 3 re-checks avoidance and tilt with true sizes.
+            // 12-13 (QX-A r3): BakeMesh lacks inherited import scale. Fit the seat, coat and tilt supports in the same space.
             var toSeat = pet.jelly.worldToLocalMatrix * Matrix4x4.TRS(rig.position, rig.rotation, rig.lossyScale);
             var verts = baked.vertices;
             Destroy(baked);
@@ -949,13 +1024,12 @@ namespace Lingmu.World
             float widest = 0, low = float.MaxValue;
             for (int i = 0; i < verts.Length; i++)
             {
-                var seat = toSeat.MultiplyPoint3x4(verts[i]);
-                var v = verts[i] = toFeet.MultiplyPoint3x4(verts[i]);
+                // 12-13 (QX-A r3): Apply the rig matrix once, before the support sample loop.
+                var v = verts[i] = toSeat.MultiplyPoint3x4(verts[i]);
                 if (v.y < low) { low = v.y; pet.soles[0] = v; }
                 widest = Mathf.Max(widest, v.x * v.x + v.z * v.z);
-                // 12-13 (QX, battle 2.0): Keep the original fitted centre independent of the largest radius.
-                if (i == 0) pet.tinBounds = new Bounds(seat, Vector3.zero);
-                else pet.tinBounds.Encapsulate(seat);
+                if (i == 0) pet.tinBounds = new Bounds(v, Vector3.zero);
+                else pet.tinBounds.Encapsulate(v);
             }
             pet.coat = Mathf.Sqrt(widest);
             // 12-12 (QT, precision round): Fit the tilt supports once, in the same local coordinates as the upright paw. 建议
@@ -1016,7 +1090,8 @@ namespace Lingmu.World
             v.brake = Mathf.MoveTowards(v.brake, 0, dt / .24f);
             if (prior > v.drive && v.drive < 1.4f && prior >= 1.4f)
                 v.brake = Mathf.Clamp01(.55f + (prior - v.drive) * .18f);
-            if (v.speedParam && v.reaction <= 0)
+            // 12-13 (QX-A r3): Never query state on an inactive seated animator.
+            if (v.speedParam && v.anim.isActiveAndEnabled && v.reaction <= 0)
             {
                 // 12-13 (QW, owner feedback): Match the field's contact speed without changing the replay velocity. 建议
                 // 12-13 (QX, battle 2.0): A tucked pet keeps its idle and reaction clips.
@@ -1063,7 +1138,8 @@ namespace Lingmu.World
         public static void Sigh(PetView v, float amount) { if (v != null && v.jelly) v.squishVel.y -= amount * Omega(v); }
 
         public static void Twirl(PetView v) { if (v != null && v.jelly && !v.boss && v.twirlCool <= 0) { v.twirl = TwirlTime; v.twirlCool = .9f; } }
-        public static void Dizzy(PetView v, float seconds) { if (v != null && v.jelly && !v.boss) v.dizzy = Mathf.Max(v.dizzy, seconds); }
+        // 12-13 (QX-A r3): The guardian uses its own hover rig with the same timed stagger.
+        public static void Dizzy(PetView v, float seconds) { if (v != null && v.jelly) v.dizzy = Mathf.Max(v.dizzy, seconds); }
 
         // 建议: a pet rings at 4.2 Hz, the big guardian at 2.4 Hz
         static float Omega(PetView v) => 2 * Mathf.PI * (v.boss ? 2.4f : 4.2f);
@@ -1081,10 +1157,11 @@ namespace Lingmu.World
 
         // 12-13 (QX, battle 2.0): Leave attack, snack, capture and guardian takes alone. A mood owns only the quiet loop. 建议
         static readonly int HoverId = Animator.StringToHash("hover");
-        static void IdleTake(PetView p, ref bool quiet)
+        // 12-13 (QX-A r3): A completed, tagged contact can blend straight from its take into the current mood.
+        static void IdleTake(PetView p, ref bool quiet, bool recovered = false)
         {
             var an = p.anim;
-            if (!an || !an.runtimeAnimatorController) return;
+            if (!an || !an.isActiveAndEnabled || !an.runtimeAnimatorController) return;
             var state = an.IsInTransition(0) ? an.GetNextAnimatorStateInfo(0) : an.GetCurrentAnimatorStateInfo(0);
             int hash = state.shortNameHash;
             bool ours = p.idleHash != 0 && hash == p.idleHash;
@@ -1093,7 +1170,7 @@ namespace Lingmu.World
                 if (ours && (p.charging || p.gait > PetClips.Stopped)) BackToMove(p);
                 return;
             }
-            if (!ours && hash != PetClips.MoveId && hash != HoverId)
+            if (!recovered && !ours && hash != PetClips.MoveId && hash != HoverId)
             {
                 if (p.tin == null || !state.loop) quiet = false;
                 return;
@@ -1123,7 +1200,8 @@ namespace Lingmu.World
         static void Expression(PetView p, float dt)
         {
             p.shutEyes = Mathf.Max(0, p.shutEyes - dt);
-            if (!p.eyes) return;
+            // 12-13 (QX-A r3): Blink.Hold would obscure the expressive face texture on a seated friend.
+            if (!p.eyes || p.tin != null && p.life) return;
             bool closed = p.shutEyes > 0 || p.brace > .65f ||
                 (p.foe && p.happy * p.idle > .9f && Mathf.Sin(p.phase * .7f) > .986f);
             if (closed && !p.eyes.Hold) { p.blinking = true; p.eyes.Hold = true; }
@@ -1139,6 +1217,8 @@ namespace Lingmu.World
             p.soft = Mathf.MoveTowards(p.soft, p.foe && p.Mood >= 1 ? 1 : 0, dt * 4);
             p.happy = Mathf.MoveTowards(p.happy, p.foe && p.Mood >= 2 ? 1 : 0, dt * 4);
             bool incoming = p.tin != null && focus != null && focus.foe && (focus.charging || focus.tail.live) && p.dizzy <= 0;
+            // 12-13 (QX-A r3): Brace once as the wild charge starts. 建议
+            if (incoming && p.brace == 0) p.life?.Expression("squint", .4f);
             p.brace = Mathf.MoveTowards(p.brace, incoming ? 1 : 0, dt * 7);
             p.idle = Mathf.MoveTowards(p.idle, quiet ? 1 : 0, dt * 9);
             p.phase += dt * BreathRate;
@@ -1248,7 +1328,8 @@ namespace Lingmu.World
                 v.dizzy = Mathf.Max(0, v.dizzy - dt);
                 // 12-13 (QW, owner feedback): After the recoil, a long daze plays the authored dizzy take instead of the plain gait. 建议
                 // 12-13 (QX, battle 2.0): A seated wobble has priority over the free-standing dizzy take. 建议
-                if (v.dazedPose < 0 && v.dizzy > .25f && v.hitAge >= 8 && v.reaction <= 0 && !v.charging && !v.locked)
+                // 12-13 (QX-A r3): The guardian sways procedurally. Its controller has no ordinary pet daze.
+                if (!v.boss && v.dazedPose < 0 && v.dizzy > .25f && v.hitAge >= 8 && v.reaction <= 0 && !v.charging && !v.locked)
                 {
                     string daze = v.tin != null && PetClips.State(v.anim, "tin_wobble") != null ? "tin_wobble" : "dizzy";
                     if (PetClips.Play(v.anim, daze, .15f)) v.dazedPose = ++v.pose;
@@ -1292,7 +1373,9 @@ namespace Lingmu.World
                 // 12-13 (QX, battle 2.0): A struck tin rebounds as a unit before the rider gets dizzy. 建议
                 if (!striking) p.tin.Contact(true);
                 // 12-13 (QX, battle 2.0): Enter the fallback squint before the pair freezes, even on a same-frame redraw. 建议
+                // 12-13 (QX-A r3): Do not let a standing hit take lift the paws from the lip. 建议
                 p.shutEyes = striking ? .13f : .38f;
+                if (p.life && p.life.isActiveAndEnabled) p.life.Expression(striking ? "squint" : "startled", p.shutEyes);
                 Expression(p, 0);
                 return;
             }
@@ -1302,19 +1385,21 @@ namespace Lingmu.World
             if (p.speedParam) p.anim.SetFloat(PetClips.SpeedId, 0);
             // 12-13 (QX, battle 2.0): Take the flinch first, then let Settle restore the current mood, daze or friendship. 建议
             p.reactionPose = ++p.pose;
-            p.reaction = stagger ? .48f : .40f;
+            // 12-13 (QX-A r3): Release before the controller exit. Only loss of the last piece calls for the long take. 建议
+            p.reaction = stagger ? .48f : p.boss ? .40f : .28f;
+            if (stagger && p.revealedCalm < Gale.CalmMax) Dizzy(p, 1.45f);
             p.playback = 1;
             if (p.boss) PetClips.Guardian(p.anim, "hurt", fade: .08f, held: true);
             else
             {
-                var clip = stagger ? "hit_heavy" : crack ? "startle" : heavy ? "hit_heavy" : "hit_light";
+                // 12-13 (QX-A r3): The struck pet recoils, onlookers startle.
+                var clip = stagger ? "hit_heavy" : "hit_light";
                 // 12-13 (QX, battle 2.0): Keep authored eyes when available, otherwise let the existing blink texture answer immediately. 建议
                 if (!PetClips.Play(p.anim, clip, held: true))
                 {
                     p.shutEyes = .38f;
                     Expression(p, 0);
                 }
-                if (stagger && p.revealedCalm < Gale.CalmMax) Dizzy(p, 1.45f);
             }
         }
 
@@ -1370,7 +1455,21 @@ namespace Lingmu.World
             if (broke) source.tin?.Cheer();
             foreach (var friend in pets)
                 if (friend != p && friend.foe == p.foe && !friend.tail.live && friend.holder && friend.holder.gameObject.activeInHierarchy)
-                    friend.startle = 0;
+                    Startle(friend);
+        }
+
+        // 12-13 (QX-A r3): Anticipation can be preempted by a newer contact, never the other way round. 建议
+        internal static void Startle(PetView pet)
+        {
+            if (pet.reaction > 0 || pet.locked || pet.charging || pet.dizzy > 0 || pet.snackFriend != null ||
+                pet.struckBy != null || pet.Mood == 3 || !pet.holder || !pet.holder.gameObject.activeInHierarchy) return;
+            pet.startle = 0;
+            if (pet.tin != null) pet.life?.Expression("startled", .4f);
+            else if (pet.foe && !pet.boss && PetClips.Play(pet.anim, "startle"))
+            {
+                pet.reactionPose = ++pet.pose;
+                pet.reaction = .23f;
+            }
         }
 
         // 12-12 (QR, review round 9): Replay may move holders again after Update. Always start from the current feet, never the last pose.
@@ -1429,8 +1528,8 @@ namespace Lingmu.World
                 }
                 // 12-12 (QT, precision round): Keep even a shrinking farewell on the safe side of the posts until it disappears.
                 var scale = p.jelly.localScale;
-                // 12-13 (QX, battle 2.0): A hidden tail must not push the tin away from the collision.
-                float coat = p.tin != null ? Gale.PetR : p.coat;
+                // 12-13 (QX-A r3): Bound long tails to a small visual allowance. A tin always uses its physical footprint. 建议
+                float coat = p.tin != null ? Gale.PetR : Mathf.Min(p.coat, p.Footprint * 1.15f);
                 p.radius = (Mathf.Max(p.Footprint, coat * Mathf.Max(scale.x, scale.z)) + p.clearance) * p.holder.localScale.x;
                 if (p.radius > 0 && !p.locked) Constrain(p);
                 if (!cam || !moving) { p.lastPos = p.holder.position; continue; }
@@ -1471,7 +1570,8 @@ namespace Lingmu.World
                 if (fx.Beat >= p.holdUntil) continue;
                 p.frozenAt = p.jelly.position; p.frozenFacing = p.jelly.rotation;
                 p.locked = true;
-                if (p.anim) p.anim.speed = 0;
+                // 12-13 (QX-A r3): A closed tin can be frozen without its animator.
+                if (p.anim && p.anim.isActiveAndEnabled) p.anim.speed = 0;
             }
             DrawPose(cam);
         }
@@ -1649,6 +1749,14 @@ namespace Lingmu.World
 
         public static void Act(PetView v, string act)
         {
+            // 12-13 (QX-A r3): Keep all seated actions on the lip. Receive owns contact dispatch after the shell update.
+            if (v.tin != null)
+            {
+                if (act == "happy") v.tin.Cheer();
+                else if (act == "hit") v.life?.Expression("squint", .4f); // 12-13 (QX-A r3): Brace on a charge. 建议
+                return;
+            }
+            if (act == "hit" && v.struckBy != null) return;
             // 12-12 (QT, precision round): A simultaneous circle request must not skip the surprised beat or an incoming biscuit. 建议
             if (act == "happy" && v.foe)
             {
@@ -1663,8 +1771,8 @@ namespace Lingmu.World
             }
             v.pose++; v.reaction = 0; v.playback = 1;
             v.charging = act == "attack" && !v.boss;
-            // 12-13 (QW, owner feedback): Keep the wild charge planted until launch. Neither an early attack jump nor a late forward bow should double the root pose.
-            if (v.charging || (act == "hit" && v.struckBy != null))
+            // 12-13 (QX-A r3): The stride branch belongs exclusively to the charging pet.
+            if (v.charging)
             {
                 if (!v.boss) BackToMove(v);
                 return;
@@ -1679,16 +1787,22 @@ namespace Lingmu.World
         public void Soothe(PetView pet)
         {
             // 12-13 (QX, battle 2.0): Receive selects the take after Bonk. Blocked guardian contacts have no Bonk or calm award. 建议
+            // 12-13 (QX-A r3): A body grazing the newly cleared veil must not cancel its final stagger.
+            if (pet.boss && pet.stagger && pet.reaction > 0) return;
             if (pet.boss && runner != null && (pet.struckBy == null || pet.lastHit == pet.hitAt))
             {
                 React(pet, pet.impactNormal, .15f, false, false);
                 React(runner, -pet.impactNormal, .07f, false, false, true);
                 return;
             }
-            if (pet.struckBy != null && pet.lastHit != pet.hitAt) return;
-            Act(pet, "hit");
-            pet.reactionPose = pet.pose;
-            pet.reaction = .5f;
+            // 12-13 (QX-A r3): A pending or already dispatched collision always owns its own pose and timer. 建议
+            if (pet.struckBy != null || pet.reaction > 0 || pet.tin != null) return;
+            if (!pet.boss && PetClips.Play(pet.anim, "hit_light", held: pet.locked))
+            {
+                pet.reactionPose = ++pet.pose;
+                pet.reaction = .28f;
+            }
+            else if (pet.boss) Act(pet, "hit");
             // 12-12 (QT, precision round): Do not start a longer settling spring on top of the timed contact pulse. 建议
             if (!pet.boss && pet.struckBy == null) Sigh(pet, .12f);
         }
@@ -1698,25 +1812,21 @@ namespace Lingmu.World
         static void Settle(PetView pet, float dt)
         {
             if (pet.pose != pet.reactionPose) { pet.reaction = 0; return; }
-            // 12-13 (QX, battle 2.0): Keep the expression through recovery. A short snack take may still settle early. 建议
-            pet.reaction -= dt;
-            if (pet.reaction <= 0 || (pet.hitAge >= 12 && pet.reaction <= .35f))
-            {
-                if (pet.revealedCalm >= Gale.CalmMax)
-                {
-                    pet.reaction = 0;
-                    Act(pet, "happy");
-                    return;
-                }
-                // 12-13 (QW, owner feedback): Reserve the deep eating bow for an actual snack. An ordinary hit returns to alert idle.
-                if (!pet.boss) { BackToMove(pet); return; }
-            }
-            if (pet.reaction <= 0) BackToMove(pet);
+            // 12-13 (QX-A r3): Blend on the same tagged beat without a standing Move frame. 建议
+            pet.reaction = Mathf.Max(0, pet.reaction - dt);
+            if (pet.reaction > 0) return;
+            if (pet.revealedCalm >= Gale.CalmMax) { Act(pet, "happy"); return; }
+            if (pet.boss || pet.tin != null) { BackToMove(pet); return; }
+            bool quiet = true;
+            IdleTake(pet, ref quiet, true);
+            if (pet.idleHash == 0) BackToMove(pet);
         }
 
         public static void BackToMove(PetView v)
         {
             // 12-12 (QT, precision round): Restore the gait through a short blend. Preserve the launch crouch until LaunchFx. 建议
+            // 12-13 (QX-A r3): A daze ending on the rim must never restore the ground locomotion tree.
+            if (v.tin != null) { v.tin.Lounge(); return; }
             if (v.boss) { Act(v, "hover"); return; }
             v.reaction = 0;
             if (v.anim && v.anim.runtimeAnimatorController && v.anim.HasState(0, Animator.StringToHash("Move")))

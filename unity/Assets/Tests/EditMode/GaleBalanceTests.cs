@@ -42,6 +42,13 @@ public class GaleBalanceTests
         return best;
     }
 
+    // 12-13 (QX-A r3): Follow the same full-pull example as the HUD, then resume the unchanged grid search. 建议
+    internal static GV FollowRoute(GaleState g, out float power)
+    {
+        power = 1;
+        if (g.turn == 0 && Gale.FirstRoute(g, out var dir) != null) return dir;
+        return BestAim(g, Player.Combo, out power);
+    }
     // 12-13 (QX, battle 2.0): Count rail contacts in the very same per-shot denominator.
     static GaleShot RideTowardNearest(GaleState g)
     {
@@ -177,5 +184,84 @@ public class GaleBalanceTests
         string tables = table.ToString().TrimEnd();
         WriteTables(tables);
         UnityEngine.Debug.Log(tables);
+    }
+
+    // 12-13 (QX-A r3): Paired seeds share levels, starting positions and aim errors. Only the selected lid or strategy varies. 建议
+    static GaleState Trial(int seed, string wild, bool relay = false)
+    {
+        var party = new List<PetInstance> { PetMath.CreateStarter("fox", 5, "lead") };
+        if (relay) party.Add(PetMath.CreateStarter("fox", 5, "friend"));
+        var b = Battle.Create(party, new List<PetInstance> { PetMath.CreateStarter(wild, 5, "wild") }, new List<ItemStack>(), () => .5);
+        var g = Gale.Create(b, seed);
+        if (relay)
+        {
+            // 12-13 (QX-A r3): The fixed pass lane measures the second tin's benefit, without credit for a direct hit. 建议
+            g.field = new GaleField { radius = Gale.Radius, wind = g.field.wind };
+            g.me.p = new GV(0, -3);
+            g.team[1].p = new GV(0, -1);
+            g.Foe.body.p = new GV(0, 1);
+        }
+        return g;
+    }
+
+    // 12-13 (QX-A r3): Every pull uses the shipped Preview, Shoot and WildActs. Failures are counted separately from winning turns. 建议
+    static (int wins, int fled, double shots, double first) Batch(string row, int n = 200)
+    {
+        int wins = 0, fled = 0, shots = 0, first = 0;
+        for (int i = 1; i <= n; i++)
+        {
+            bool shy = row.StartsWith("shy"), boss = row.StartsWith("boss");
+            var g = boss ? Encounter(null, 5, 1, (i - 1) / 4, (i - 1) % 4, null) : Trial(i, shy ? "acorn" : "fox", row == "relay");
+            if (row.StartsWith("clear")) g.Foe.shell = 0;
+            var noise = new Mulberry32(61213 + i);
+            bool? lid = row.EndsWith("closed") ? false : row.EndsWith("open") ? true : (bool?)null;
+            while (g.turn < ShotLimit && g.b.over == null && !Gale.AllCalm(g))
+            {
+                float power = 1;
+                GV dir = g.Foe.body.p - g.me.p;
+                if (row == "relay" && g.turn == 0) dir = g.team[1].p - g.me.p;
+                if (row == "shy-noise")
+                {
+                    dir = dir.Rotate((float)((noise.Next() * 2 - 1) * Math.PI / 15));
+                    power = Gale.Clamp01(.85f * (.8f + .4f * (float)noise.Next()));
+                }
+                // 12-13 (QX-A r3): Keep the unaided search and first-route demo in separate cohorts.
+                else if (row == "boss-ghost") dir = FollowRoute(g, out power);
+                else if (row.EndsWith("route"))
+                    dir = BestAim(g, Player.Combo, out power);
+                var shot = Gale.Shoot(g, dir, power, lid);
+                if (g.turn == 1) first += shot.calmTotal;
+                if (!Gale.AllCalm(g)) Gale.WildActs(g);
+            }
+            if (Gale.AllCalm(g)) { wins++; shots += g.turn; }
+            if (g.b.over == "flee") fled++;
+        }
+        return (wins, fled, shots / (double)Math.Max(1, wins), first / (double)n);
+    }
+
+    // 12-13 (QX-A r3): Reproduce the director's two hundred ordinary and twenty route runs without a second battle implementation. 建议
+    [Test, Explicit] public void 乘风第三轮实跑()
+    {
+        // 12-13 (QX-A r3): Pin the release targets to the same seed ranges and full episodes, including failures. 建议
+        var runs = new Dictionary<string, (int wins, int fled, double shots, double first)>();
+        foreach (var row in new[] { "shell-closed", "shell-open", "shell-auto", "clear-closed", "clear-open", "relay", "shy-noise", "shy-route", "boss-direct", "boss-route", "boss-ghost" })
+        {
+            int n = row == "boss-direct" ? 60 : row.StartsWith("boss") ? 20 : 200;
+            var a = Batch(row, n);
+            runs[row] = a;
+            UnityEngine.Debug.Log(FormattableString.Invariant($"{row} n={n} win={a.wins} flee={a.fled} shots={a.shots:F3} first={a.first:F3}"));
+        }
+        // 12-13 (QX-A r3): Prevent a false improvement from counting only the survivors. 建议
+        foreach (var row in new[] { "shell-closed", "shell-open", "shell-auto", "clear-closed", "clear-open", "relay" })
+            Assert.AreEqual(200, runs[row].wins, row);
+        Assert.Less(runs["shell-closed"].shots, runs["shell-open"].shots);
+        Assert.GreaterOrEqual(runs["shell-closed"].shots - runs["shell-auto"].shots, .5);
+        Assert.LessOrEqual(runs["clear-open"].shots, .85 * runs["clear-closed"].shots);
+        Assert.That(runs["shy-noise"].fled, Is.InRange(20, 30));
+        Assert.AreEqual(200, runs["shy-route"].wins);
+        Assert.AreEqual(0, runs["boss-direct"].wins);
+        Assert.GreaterOrEqual(runs["boss-route"].wins, 18);
+        Assert.GreaterOrEqual(runs["boss-ghost"].wins, 18);
+        Assert.That(runs["boss-ghost"].shots, Is.InRange(12d, 18d));
     }
 }

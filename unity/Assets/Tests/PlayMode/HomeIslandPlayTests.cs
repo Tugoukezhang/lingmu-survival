@@ -1931,6 +1931,8 @@ public class HomeIslandPlayTests
             var count = gale.transform.Find("combo").GetComponentInChildren<TMPro.TMP_Text>(true);
             var strip = gale.transform.Find("shot tally").gameObject;
             var opened = lid.localRotation;
+            // 12-13 (QX-A r3): The folded table may raise the pelvis, so compare actual scale and visibility at the latch.
+            float openScale = seat.localScale.x;
             float initial = seat.localPosition.y, high = initial;
             int frame = 0;
             void GrabTin() => GaleFrame($"ui_tin_{frame++:00}", canvas);
@@ -1947,7 +1949,9 @@ public class HomeIslandPlayTests
             }
             Assert.Greater(high, initial + .05f, "起跳");
             yield return TinWait(() => Quaternion.Angle(opened, lid.localRotation) > 60, "盖子合拢");
-            Assert.Less(seat.localPosition.y, initial);
+            // 12-13 (QX-A r3): Require full closure and all seated renderers hidden, not a particular world-space y.
+            yield return TinWait(() => !seat.gameObject.activeInHierarchy, "合盖后隐藏整只宠物");
+            Assert.Less(seat.localScale.x, openScale);
             GrabTin();
             yield return TinWait(() => bank.activeInHierarchy, "场边反弹");
             StringAssert.Contains("1", bank.GetComponentInChildren<TMPro.TMP_Text>().text);
@@ -1964,6 +1968,10 @@ public class HomeIslandPlayTests
             // 12-13 (QX-U, battle HUD): 首帧直接给最终数字，不允许先滚过一行零。
             var first = strip.GetComponentInChildren<TMPro.TMP_Text>().text;
             StringAssert.EndsWith("+" + expected.calmTotal, first);
+            // 12-13 (QX-A r3): The second line is actionable on the first tally frame. 建议
+            var lines = strip.GetComponentsInChildren<TMPro.TMP_Text>();
+            Assert.AreEqual(2, lines.Length);
+            Assert.IsTrue(lines[1].text.Contains("开罐") || lines[1].text.Contains("画圈"));
             while (frame < 24) { GrabTin(); yield return null; }
             BattleFrame("qxu_tally", gale);
             Assert.Less(Quaternion.Angle(opened, lid.localRotation), 2, "停下探头");
@@ -2149,6 +2157,40 @@ public class HomeIslandPlayTests
             if (present) PlayerPrefs.SetString(key, previous); else PlayerPrefs.DeleteKey(key);
         }
     }
+    // 12-13 (QX-A r3): Cover the real first lighthouse pull and the saved demo flag in a fresh battle. 建议
+    [UnityTest] public IEnumerator 乘风_灯塔首弹()
+    {
+        var st = SaveRules.NewGameState(starter: "fox");
+        st.day = 9; st.clock = 21 * 60;
+        var progress = Progress.Of(st);
+        progress.bridge = progress.lighthouseLit = true;
+        progress.lighthouseStep = Lighthouse.StepCount;
+        GameSession.UseState(st);
+        yield return Load("HomeIsland");
+        GameSession.I.GoTo("town"); yield return WaitArea("town");
+        Assert.IsTrue(GameSession.I.StartBossBattle());
+        var gale = Object.FindAnyObjectByType<GaleView>();
+        var arena = Object.FindAnyObjectByType<GaleArena>();
+        yield return TinWait(() => gale.Phase == "aim", "灯塔首弹");
+        var path = arena.transform.Find("lighthouse route");
+        var coach = gale.transform.Find("coach");
+        Assert.IsTrue(path && path.gameObject.activeInHierarchy);
+        Assert.AreEqual("先擦过灯光，再撞雾罩", coach.GetComponentInChildren<TMPro.TMP_Text>().text);
+        Assert.IsTrue(GameSession.I.S.flags.galeRouteSeen);
+        StringAssert.Contains("起风", gale.transform.Find("intent 0").GetComponentInChildren<TMPro.TMP_Text>().text);
+        var pull = Gale.FirstRoute(gale.State, out var dir);
+        Assert.IsNotNull(pull);
+        GaleFrame("ui_boss_route", gale.GetComponentInParent<Canvas>().rootCanvas);
+        gale.Aim(dir, 1);
+        Assert.IsFalse(path.gameObject.activeSelf);
+        Assert.IsFalse(coach.gameObject.activeSelf);
+        gale.Fire(dir, 1);
+        yield return TinWait(() => gale.Phase == "aim", "首弹回到瞄准");
+        Assert.AreEqual(gale.State.fog.Count, arena.FogCount);
+        Assert.Less(arena.FogCount, Gale.VeilMax);
+        Assert.IsFalse(path.gameObject.activeSelf);
+    }
+
 
     [UnityTest] public IEnumerator 雾林之主_灯源雾环与出场收字()
     {
@@ -2301,13 +2343,13 @@ public class HomeIslandPlayTests
         var arena = Object.FindAnyObjectByType<GaleArena>();
         var g = gale.State; var camera = Camera.main; var canvas = gale.GetComponentInParent<Canvas>().rootCanvas;
 
-        // 12-13 (QX, battle 2.0): Clear the pup on the outward leg so the altered roll still makes a real rock pickup. 建议
-        gale.Fire((g.field.rocks[0].p - g.me.p).Rotate(-5 * Mathf.Deg2Rad), .8f);
+        // 12-13 (QX-A r3): The added relay impulse and shorter shy retreat move the return lane. Keep a real rock pickup. 建议
+        gale.Fire((g.field.rocks[0].p - g.me.p).Rotate(-4 * Mathf.Deg2Rad), .8f);
         float deadline = Time.time + 20;
         while (gale.Phase != "aim" && Time.time < deadline) yield return null;
         Assert.AreEqual("aim", gale.Phase); Assert.IsNotEmpty(g.orbs);
-        // 12-13 (QX, battle 2.0): Find the same three visible marks in the new rebound geometry. Keep the actual checks below. 建议
-        var dir = new GV(0, 1).Rotate(193 * Mathf.Deg2Rad);
+        // 12-13 (QX-A r3): This bearing sees all three marks after the new first pull. Retain the sweep for float differences. 建议
+        var dir = new GV(0, 1).Rotate(261 * Mathf.Deg2Rad);
         var preview = Gale.Preview(g, dir, 1);
         for (int bearing = 0; bearing < 360; bearing++)
         {

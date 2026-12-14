@@ -56,6 +56,8 @@ namespace Lingmu.Rules
         public int? firstWinDay;   // day of the last first-win-of-the-day exp bonus
         // 12-13 (QX-S, save/flow): Persist bell use or replacement even if the owner's roster later changes.
         [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)] public bool bellAccounted;
+        // 12-13 (QX-A r3): Old v5 saves still get one working lighthouse route. 建议
+        [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)] public bool galeRouteSeen;
         [JsonExtensionData] public IDictionary<string, JToken> extra;
     }
 

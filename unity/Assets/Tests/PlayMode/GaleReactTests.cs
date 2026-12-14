@@ -91,7 +91,8 @@ public class GaleReactTests
     }
 
     // 12-13 (QX, battle 2.0): Only the art takes the pose. Use a constant field-relative lens to measure screen travel. 建议
-    void Frame(string name, float distance, float height)
+    // 12-13 (QX-A r3): Measure the same camera image that is saved for review.
+    void Frame(string name, float distance, float height, GaleArena.PetView pet = null, bool closed = false, bool side = false)
     {
         var target = RenderTexture.active;
         var original = cam.targetTexture;
@@ -102,18 +103,65 @@ public class GaleReactTests
             Lens(distance, height);
             cam.targetTexture = rt;
             arena.PlacePets(cam);
+            // 12-13 (QX-A r3): Orbit around the bowl after placement. Do not let the seat turn toward the test camera. 建议
+            if (pet != null)
+            {
+                var front = Vector3.ProjectOnPlane(pet.jelly.Find("cloud tin").forward, Vector3.up).normalized;
+                var focus = pet.jelly.position + Vector3.up * height;
+                var view = Quaternion.AngleAxis(side ? 90 : 35, Vector3.up) * front;
+                var rot = Quaternion.LookRotation(-view) * Quaternion.Euler(side ? 8 : 21, 0, 0);
+                cam.transform.SetPositionAndRotation(focus - rot * Vector3.forward * distance, rot);
+                foreach (var renderer in pet.model.GetComponentsInChildren<Renderer>(true))
+                    Assert.IsFalse(renderer.bounds.Contains(cam.transform.position), name + " camera inside " + renderer.name);
+            }
             cam.Render();
             RenderTexture.active = rt;
             image.ReadPixels(new Rect(0, 0, rt.width, rt.height), 0, 0);
             image.Apply();
             File.WriteAllBytes(Path.Combine(DirectoryForShots, name + ".png"), image.EncodeToPNG());
+            // 12-13 (QX-A r3): Difference two actual renders. An off-screen, culled or buried pet contributes no visible pixels.
+            if (pet != null) CheckSilhouette(name, pet, closed, rt, image);
         }
         finally
         {
             RenderTexture.active = target;
             cam.targetTexture = original;
+            // 12-13 (QX-A r3): Restore the battle-facing lens before the next Update.
+            if (pet != null) Lens(distance, height);
             RenderTexture.ReleaseTemporary(rt);
             Object.DestroyImmediate(image);
+        }
+    }
+
+    // 12-13 (QX-A r3): Closed shots must show the bowl alone, open shots the pet. Ignore tiny differences from antialiasing. 建议
+    void CheckSilhouette(string name, GaleArena.PetView pet, bool closed, RenderTexture rt, Texture2D image)
+    {
+        var seat = pet.model.parent;
+        Assert.AreEqual(!closed, seat.gameObject.activeInHierarchy, name);
+        var parts = (closed ? seat.parent.Find("bowl fit") : pet.model).GetComponentsInChildren<Renderer>()
+            .Where(r => r.enabled && !r.forceRenderingOff).ToArray();
+        Assert.IsNotEmpty(parts, name);
+        var visible = image.GetPixels32();
+        try
+        {
+            foreach (var part in parts) part.forceRenderingOff = true;
+            cam.Render();
+            RenderTexture.active = rt;
+            image.ReadPixels(new Rect(0, 0, rt.width, rt.height), 0, 0);
+            var hidden = image.GetPixels32();
+            int changed = 0;
+            for (int i = 0; i < visible.Length; i += 2)
+            {
+                var a = visible[i]; var b = hidden[i];
+                if (Mathf.Abs(a.r - b.r) + Mathf.Abs(a.g - b.g) + Mathf.Abs(a.b - b.b) > 36) ++changed;
+            }
+            float area = 2f * changed / visible.Length;
+            Debug.Log($"{name} visible={area:P2} scale={seat.localScale.x:F3} coat={pet.coat:F3}");
+            Assert.That(area, Is.InRange(closed ? .025f : .006f, .28f), name);
+        }
+        finally
+        {
+            foreach (var part in parts) part.forceRenderingOff = false;
         }
     }
 
@@ -139,19 +187,40 @@ public class GaleReactTests
             Assert.LessOrEqual(parts.Sum(m => (int)m.GetComponent<MeshFilter>().sharedMesh.GetIndexCount(0) / 3), 3500);
             for (int j = 0; j < 14; ++j) yield return null;
             string prefix = "ui_tin_sp_" + sp + (evo ? "_evo" : "");
-            Frame(prefix + "_open", 4.2f, .75f);
+            // 12-13 (QX-A r3): Real paws only. The side image exposes tail/lid intersections hidden at three quarters. 建议
+            Frame(prefix + "_open", 4.2f, .68f, pet);
+            Frame(prefix + "_open_side", 4.2f, .68f, pet, side: true);
             var open = lid.localRotation;
-            Assert.AreEqual(PetClips.State(pet.anim, "tin_lounge") == null, paws.gameObject.activeSelf);
+            Assert.IsFalse(paws.gameObject.activeSelf);
+            Assert.AreEqual(seat.localScale.x, seat.localScale.z, .0001f);
+            Assert.AreEqual(seat.localScale.y, seat.localScale.z, .0001f);
+            Assert.IsTrue(pet.anim.GetCurrentAnimatorStateInfo(0).IsName("tin_lounge"));
+            var openScale = seat.localScale.x;
             for (float elapsed = 0; elapsed < GaleTin.HopTime; elapsed += Time.deltaTime)
             {
                 pet.tin.Hop(elapsed / GaleTin.HopTime, false);
                 yield return null;
             }
             pet.tin.Launch(false, new List<GV> { default, new GV(0, 1) });
-            Frame(prefix + "_closed", 4.2f, .75f);
-            Assert.Greater(Quaternion.Angle(open, lid.localRotation), 85);
+            // 12-13 (QX-A r3): The safe hinge stops at 78 degrees. A folded model is completely inactive. 建议
+            Frame(prefix + "_closed", 4.2f, .50f, pet, true);
+            Frame(prefix + "_closed_side", 4.2f, .50f, pet, true, true);
+            Assert.AreEqual(78f, Quaternion.Angle(open, lid.localRotation), .1f);
             Assert.IsFalse(paws.gameObject.activeSelf);
-            Assert.Less(seat.localPosition.y, .2f);
+            Assert.Less(seat.localScale.x, openScale);
+            Assert.IsFalse(seat.gameObject.activeSelf);
+            pet.tin.Stop();
+            bool popped = false;
+            for (int frame = 0; frame < 22; frame++)
+            {
+                yield return null;
+                var state = pet.anim.IsInTransition(0) ? pet.anim.GetNextAnimatorStateInfo(0) : pet.anim.GetCurrentAnimatorStateInfo(0);
+                popped |= state.IsName("tin_pop");
+                if (popped) Assert.IsFalse(state.IsName("Move"), prefix + " 站立闪帧");
+            }
+            Assert.IsTrue(popped, prefix);
+            Assert.IsTrue(pet.anim.GetCurrentAnimatorStateInfo(0).IsName("tin_lounge"), prefix);
+            Assert.IsFalse(paws.gameObject.activeSelf);
             pet.holder.gameObject.SetActive(false);
             Object.Destroy(pet.holder.gameObject);
             yield return null;
@@ -184,6 +253,9 @@ public class GaleReactTests
                 pet.revealedCalm = new[] { 12, 48, 82 }[mood];
                 for (int i = 0; i < 15; ++i) yield return null;
                 Assert.AreEqual(mood, pet.Mood);
+                // 12-13 (QX-A r3): Capture only after the mood clip, not merely its numeric blend, has arrived. 建议
+                var state = pet.anim.IsInTransition(0) ? pet.anim.GetNextAnimatorStateInfo(0) : pet.anim.GetCurrentAnimatorStateInfo(0);
+                Assert.IsTrue(state.IsName("idle_" + states[mood]) || mood == 0 && state.IsName(pet.shy ? "idle_shy" : "idle_bold"));
                 Assert.AreEqual(mood >= 1 ? 1f : 0f, pet.soft, .01f);
                 Assert.AreEqual(mood == 2 ? 1f : 0f, pet.happy, .01f);
                 // 12-13 (QX, battle 2.0): The idle silhouette changes while the shared spring stays within the team test's tolerance. 建议
@@ -201,7 +273,8 @@ public class GaleReactTests
     }
 
     // 12-13 (QX, battle 2.0): Drive the same Bonk and PlacePets route as GaleView, with fixed paired poses at 30 Hz. 建议
-    IEnumerator Contact(bool heavy, bool boss = false)
+    // 12-13 (QX-A r3): The dazed strip records a new impact while a previously broken foe is still swaying.
+    IEnumerator Contact(bool heavy, bool boss = false, bool dazed = false)
     {
         Stage(boss);
         var mine = arena.Spawn("fox", new GV(boss ? -1.36f : -.82f, -.1f), new GV(1, 0));
@@ -214,6 +287,25 @@ public class GaleReactTests
         arena.SetShooter(mine);
         for (int i = 0; i < 10; ++i) yield return null;
         var home = other.holder.position;
+        // 12-13 (QX-A r3): Sample the frame immediately before contact, plus seven nonuniform offsets after that. 建议
+        string prefix = boss ? "ui_boss_react" : dazed ? "ui_react_dazed" : heavy ? "ui_react_heavy" : "ui_react_light";
+        if (dazed)
+        {
+            other.revealedDaze = true;
+            GaleArena.Dizzy(other, 1.45f);
+            for (int i = 0; i < 8; i++) yield return null;
+            Assert.Greater(other.dizzy, 0);
+        }
+        if (heavy && !boss) arena.fx.ShellShow(other, 1, 3);
+        // 12-13 (QX-A r3): Reproduce the target's pre-contact anticipation, then verify the impact wins the pose tag. 建议
+        if (!boss && !dazed)
+        {
+            GaleArena.Startle(other);
+            for (int frame = 0; frame < 3; ++frame) yield return null;
+            Assert.IsTrue(other.anim.GetCurrentAnimatorStateInfo(0).IsName("startle"));
+        }
+        Frame(prefix + "_00", boss ? 8.7f : 5.8f, boss ? 1.24f : .8f);
+        yield return null;
         var along = arena.Dir(new GV(-1, 0));
         if (boss)
         {
@@ -230,7 +322,13 @@ public class GaleReactTests
             GaleArena.Bump(other, along, 0);
             if (heavy)
             {
-                other.previousShell = 2;
+                // 12-13 (QX-A r3): A single remaining pip enters the same final-piece path as GaleView. 建议
+                other.previousShell = 1;
+                hit.cracked = 1;
+                hit.broke = true;
+                arena.fx.ShellCrack(other, 1, mine.Torso);
+                arena.fx.ShellBreak(other);
+                arena.fx.ShellShow(other, 0, 3);
                 other.revealedShell = 0;
                 other.revealedDaze = true;
             }
@@ -239,12 +337,19 @@ public class GaleReactTests
             other.revealedCalm = hit.calm;
             arena.Soothe(other);
         }
-        string prefix = boss ? "ui_boss_react" : heavy ? "ui_react_heavy" : "ui_react_light";
+        // 12-13 (QX-A r3): Keep the time checks on every frame, including the frames omitted from the strip. 建议
+        int[] sample = { -1, 0, 1, 2, 3, 5, 8, 14 };
+        bool sawTake = false;
         float compression = 0, peak = 0, retreat = 0;
         int held = 0;
-        for (int i = 0; i < 8; ++i)
+        // 12-13 (QX-A r3): Place even unsaved frames to retain the original hold, recoil and root assertions. 建议
+        for (int i = 0; i <= sample[sample.Length - 1]; ++i)
         {
-            Frame($"{prefix}_{i:00}", boss ? 8.7f : 5.8f, boss ? 1.24f : .8f);
+            int index = System.Array.IndexOf(sample, i);
+            if (index >= 0) Frame($"{prefix}_{index:00}", boss ? 8.7f : 5.8f, boss ? 1.24f : .8f);
+            else arena.PlacePets(cam);
+            var state = other.anim.IsInTransition(0) ? other.anim.GetNextAnimatorStateInfo(0) : other.anim.GetCurrentAnimatorStateInfo(0);
+            sawTake |= state.IsName(boss ? "hurt" : heavy ? "hit_heavy" : "hit_light");
             if (i == 0)
             {
                 Assert.IsTrue(other.locked);
@@ -268,6 +373,8 @@ public class GaleReactTests
             Assert.AreEqual(home, other.holder.position);
             yield return null;
         }
+        // 12-13 (QX-A r3): A procedural spring alone cannot satisfy the motion integration test.
+        Assert.IsTrue(sawTake, prefix);
         Assert.That(held, Is.InRange(2, 3));
         Assert.Greater(peak, compression + .08f);
         Assert.Greater(retreat, .09f);
@@ -315,7 +422,8 @@ public class GaleReactTests
         GaleArena.Act(bold, "attack");
         for (int i = 0; i < 7; ++i) yield return null;
         Assert.Greater(mine.brace, .9f);
-        if (mine.eyes) Assert.IsTrue(mine.eyes.Hold);
+        // 12-13 (QX-A r3): Blink.Hold cancels the PetLife expression. Keep it only as the legacy fallback.
+        if (mine.eyes) Assert.AreEqual(!mine.life, mine.eyes.Hold);
         arena.LaunchFx(bold, new GV(-1, 0));
         var charge = new GaleHit { kind = "body", speed = 6, vigor = 4 };
         GaleArena.Bump(mine, -normal, 0);
@@ -338,5 +446,7 @@ public class GaleReactTests
     // 12-13 (QX, battle 2.0): One clean stage per tier so a previous spring cannot influence the next sample.
     [UnityTest] public IEnumerator 乘风_受击轻碰() => Contact(false);
     [UnityTest] public IEnumerator 乘风_受击重撞() => Contact(true);
+    // 12-13 (QX-A r3): Guard the separate dazed contact and late release.
+    [UnityTest] public IEnumerator 乘风_晕中受击() => Contact(false, dazed: true);
     [UnityTest] public IEnumerator 乘风_雾主破面() => Contact(true, true);
 }
