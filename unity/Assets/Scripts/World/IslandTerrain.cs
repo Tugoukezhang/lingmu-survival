@@ -180,6 +180,19 @@ namespace Lingmu.World
         void OnEnable() => Build();
         void OnDisable() => Release();
 
+        // 12-13 (QX-G, ground/stone): The waterline follows each tilted prop. Its baked mesh lives through ground refits and retires with this island.
+        readonly List<Mesh> shoreMeshes = new();
+        internal Mesh NewShoreMesh()
+        {
+            var mesh = new Mesh { name = "shore pebble", hideFlags = HideFlags.DontSave };
+            shoreMeshes.Add(mesh);
+            return mesh;
+        }
+        void OnDestroy()
+        {
+            foreach (var mesh in shoreMeshes) Drop(mesh);
+        }
+
         void Release()
         {
             // 12-13 (QX-G, ground/stone): Disable the whole assembly before deferred destruction on a same-frame rebuild.
@@ -848,6 +861,8 @@ namespace Lingmu.World
             var paint = new List<Color32>();
             Color Swatch(int rgb) => QualitySettings.activeColorSpace == ColorSpace.Linear ? Ink(rgb).linear : Ink(rgb);
             Color chalk = Swatch(0xe7dabe), shale = Swatch(0x918b80), joint = Swatch(0x74634e), moss = Swatch(0x798060);
+            // 12-13 (QX-G, ground/stone): A rubbed, less yellow face and one cool mineral wash for the loose flags. 建议
+            Color worn = Swatch(0xe2dcd1), vein = Swatch(0x888783);
             int index = 0;
             foreach (var s in slabs)
             {
@@ -904,9 +919,23 @@ namespace Lingmu.World
                 {
                     Color32 Wash(Color c, float amount) { c.a = amount; return c; }
                     var body = Color.Lerp(shale, chalk, s.dressed ? .38f + .26f * s.tone : s.tone);
-                    paint.Add(Wash(body, buried ? .28f : .14f));
-                    for (int i = 0; i < n; i++)
-                        paint.Add(Wash(Color.Lerp(body, chalk, .60f), .12f + .16f * Hash(index, i, S.seed)));
+                    // 12-13 (QX-G, ground/stone): Preserve the plaza and sill. Rub the path centre and let one broad second tone cross just one shoulder per slab. 建议
+                    if (Flush || s.dressed)
+                    {
+                        paint.Add(Wash(body, buried ? .28f : .14f));
+                        for (int i = 0; i < n; i++)
+                            paint.Add(Wash(Color.Lerp(body, chalk, .60f), .12f + .16f * Hash(index, i, S.seed)));
+                    }
+                    else
+                    {
+                        paint.Add(Wash(Color.Lerp(body, worn, buried ? .32f : .74f), buried ? .28f : .31f));
+                        foreach (var q in s.poly)
+                        {
+                            float side = Fade(-.23f, .65f, Turn(q - s.c).x / Mathf.Max(s.reach, .05f));
+                            var face = Color.Lerp(Color.Lerp(body, worn, .24f), vein, .83f * side);
+                            paint.Add(Wash(face, .13f + .19f * side));
+                        }
+                    }
                     foreach (var q in s.poly)
                     {
                         float lichen = Fade(.49f, .70f, Mathf.PerlinNoise(q.x * 2.7f, q.y * 2.7f));
@@ -925,6 +954,13 @@ namespace Lingmu.World
                     if (!Flush) { T(lip + i, skirt + i, skirt + j); T(lip + i, skirt + j, lip + j); }
                 }
                 index++;
+            }
+            // 12-13 (QX-G, ground/stone): Only the fixed home C15 shares this draw. Match its actual root and suppress the coat in terrain-only previews.
+            if (!ReferencePaint && S.home != null)
+            {
+                var fire = GameObject.Find("Props/C15_campfire_lit");
+                if (fire && fire.scene == gameObject.scene)
+                    StoneKit.HearthWash(transform.worldToLocalMatrix * fire.transform.localToWorldMatrix, v, uv, tri, paint);
             }
             stoneMesh = NewMesh("Stepping stones");
             stoneMesh.SetVertices(v); stoneMesh.SetUVs(0, uv); stoneMesh.SetTriangles(tri, 0);
@@ -954,6 +990,8 @@ namespace Lingmu.World
                 // 12-13 (QX-G, ground/stone): Negative coverage enables rock paint. Zero burial prevents vertex displacement in every pass. 建议
                 if (painted && !ReferencePaint) painted.SetVector("_Foot", new Vector4(0, 0, 0, -.09f));
                 if (painted) { painted.name = stoneMat.name; painted.hideFlags = HideFlags.DontSave; Drop(stoneMat); stoneMat = painted; }
+                // 12-13 (QX-G, ground/stone): The thin C15 wash wins equal depth on a 16-bit buffer. Keep home paving opaque and ahead of the cutout ground. 建议
+                if (!ReferencePaint && S.home != null) stoneMat.renderQueue = (int)UnityEngine.Rendering.RenderQueue.Geometry + 1;
             }
             var t = old ? old : new GameObject("Stepping stones").transform;
             if (!old) t.SetParent(transform, false);
@@ -1380,11 +1418,15 @@ x * .21f + 31.7f, y * .21f + 8.3f));
             if (!ReferencePaint)
             {
                 if (S.home != null)
+                {
+                    // 12-13 (QX-G, ground/stone): Ash belongs only to the permanent hearth, never to a portable camp or its expired footprint. 建议
+                    HearthBed(px, new Vector2(S.home.Campfire.x + .5f, S.home.Campfire.y + .5f));
                     foreach (var tree in S.home.Trees)
                     {
                         var at = new Vector2(tree.x + .5f, tree.y + .5f);
                         if (!pathGeometry.Exists(seg => seg.Distance(at) <= .9f)) RootBed(px, splatPx, at);
                     }
+                }
                 if (expedition != null)
                     foreach (var prop in expedition.resources)
                         if (prop.type == "tree") RootBed(px, splatPx, new Vector2(prop.tx + .5f, prop.ty + .5f));
@@ -1396,6 +1438,27 @@ x * .21f + 31.7f, y * .21f + 8.3f));
             { name = "IslandSplat", wrapMode = TextureWrapMode.Clamp, anisoLevel = 4, hideFlags = HideFlags.DontSave };
             splatMap.SetPixels32(splatPx); splatMap.Apply(true, true);
             return tex;
+        }
+
+        // 12-13 (QX-G, ground/stone): Leave charcoal under the logs and a few broken ash deposits just outside the one-metre fire ring. No walk, grass or rain mask edits. 建议
+        void HearthBed(Color32[] colour, Vector2 at)
+        {
+            int reach = Mathf.CeilToInt(.66f * PixPerTile);
+            int cx = (int)(at.x * PixPerTile), cy = (int)(at.y * PixPerTile);
+            Color ash = Ink(0xbaafa0), soot = Ink(0x554d48);
+            for (int y = Mathf.Max(0, cy - reach); y <= Mathf.Min(gh - 1, cy + reach); y++)
+                for (int x = Mathf.Max(0, cx - reach); x <= Mathf.Min(gw - 1, cx + reach); x++)
+                {
+                    var d = new Vector2(x + .5f - cx, y + .5f - cy) / PixPerTile;
+                    float patch = Mathf.PerlinNoise(d.x * 6 + 9, d.y * 6 + 3);
+                    float r = d.magnitude + .13f * (patch - .5f);
+                    int k = (gh - 1 - y) * gw + x;
+                    Color ground = colour[k];
+                    var c = Color.Lerp(ground, soot, .86f * (1 - Fade(.37f, .54f, r)));
+                    c = Color.Lerp(c, ash, .82f * Fade(.35f, .61f, patch) * (1 - Fade(.025f, .12f, Mathf.Abs(r - .49f))));
+                    c.a = ground.a;
+                    colour[k] = c;
+                }
         }
 
         // 12-13 (QX-G, ground/stone): Taper three irregular earth fingers away from the existing planted wood. Stamp only the small footprint, clear of the shore and sills. 建议

@@ -228,12 +228,101 @@ namespace Lingmu.World
                 // 12-13 (QV, review round 11): Include the low edge of tilted cobbles. Washed hulls carry no moss, even when partly immersed. 建议
                 int id = seed + i * 3;
                 bool wet = go.transform.position.y - .12f * s <= IslandTerrain.PondY;
-                var mesh = RockMesh(id % 12, i != 0, submerged: wet);
+                // 12-13 (QX-G, ground/stone): Only the bank set gets water-worn cuts. Preserve scatter, renderer bounds queries and the original reference pass. 建议
+                bool fitted = !IslandTerrain.ReferencePaint && bank && bank.gameObject.scene == go.scene;
+                var mesh = fitted ? RiverStone(bank.NewShoreMesh(), go.transform, id) : RockMesh(id % 12, i != 0, submerged: wet);
                 go.AddComponent<MeshFilter>().sharedMesh = mesh;
                 var view = go.AddComponent<MeshRenderer>(); view.sharedMaterial = stone;
-                Tint(view, mesh, id, wet);
+                Tint(view, mesh, id, wet && !fitted);
             }
             return root;
+        }
+
+        // 12-13 (QX-G, ground/stone): Five short courses replace the land boulder, its planted skirt and the wet atlas stretch. Keep the top on a tilted plane. 建议
+        static Mesh RiverStone(Mesh mesh, Transform part, int id)
+        {
+            const int sides = 14, rings = 5;
+            // 12-13 (QX-G, ground/stone): Include both poles and up to three inset lichen marks in a single allocation per stream. 建议
+            const int capacity = sides * rings + 2 + 3 * 7;
+            var v = new List<Vector3>(capacity);
+            var uv = new List<Vector2>(capacity);
+            var paint = new List<Color32>(capacity);
+            var tri = new List<int>((2 * capacity - 4) * 3);
+            var world = part.localToWorldMatrix;
+            float phase = IslandTerrain.Hash(id, 9, 31), turn = phase * 2 * Mathf.PI;
+            float top = .36f + .07f * IslandTerrain.Hash(id, 5, 13);
+            float Cap(float x, float z) => top + .087f * x - .064f * z;
+            float Dry(Vector3 p) => world.MultiplyPoint3x4(p).y - IslandTerrain.PondY;
+            Color wet = Pigment(87, 96, 99), slate = Pigment(150, 154, 153), lip = Pigment(178, 176, 161);
+            Color lichen = Pigment(185, 190, 156);
+            int Add(Vector3 p, Color tint, float cover)
+            {
+                v.Add(p);
+                uv.Add(new Vector2(phase + .35f * p.x - .12f * p.z, .28f + .19f * p.z + .14f * p.y));
+                float dry = Mathf.SmoothStep(0, 1, Mathf.InverseLerp(.008f, .058f, Dry(p)));
+                Color colour = Color.Lerp(wet, tint, dry);
+                colour.a = Mathf.Lerp(.91f, cover, dry);
+                paint.Add(colour);
+                return v.Count - 1;
+            }
+            int centre = Add(Vector3.up * top, slate, .69f);
+            int foot = Add(Vector3.down * .09f, wet, .84f);
+            // 12-13 (QX-G, ground/stone): Clip two arcs against planes. Shorten the bevel at the chip and solve the damp seam in world metres, including bank tilt. 建议
+            float invUp = 1 / Mathf.Max(.001f, world.m11);
+            for (int i = 0; i < sides; i++)
+            {
+                float a = i * (2 * Mathf.PI / sides);
+                float cut = Mathf.Max(Mathf.Cos(a - turn), .92f * Mathf.Cos(a - turn - 2.21f));
+                float r = Mathf.Min(.51f + .034f * Mathf.Sin(a * 3 + turn), .398f / Mathf.Max(.1f, cut));
+                var p = new Vector3(r * Mathf.Cos(a), 0, r * Mathf.Sin(a));
+                float shoulder = Cap(p.x, p.z) - .095f;
+                float seam = Mathf.Clamp((.008f - Dry(p)) * invUp, .035f, shoulder - .095f);
+                var rim = p * (.65f + .11f * cut);
+                rim.y = Cap(rim.x, rim.z);
+                Add(rim, Color.Lerp(slate, lip, .42f + .38f * Mathf.Sin(a + turn)), .74f);
+                Add(p * .92f + Vector3.up * shoulder, cut > .88f ? lip : slate, .70f);
+                Add(p + Vector3.up * Mathf.Min(shoulder - .028f, seam + .05f * invUp), slate, .68f);
+                Add(p + Vector3.up * seam, slate, .72f);
+                Add(p * .78f - Vector3.up * .055f, wet, .84f);
+            }
+            // 12-13 (QX-G, ground/stone): Inset tiny lichen flecks in dry crown triangles. No floating dots, extra draw or z-fighting. 建议
+            void Face(int a, int b, int c) { tri.Add(a); tri.Add(b); tri.Add(c); }
+            for (int i = 0; i < sides; i++)
+            {
+                int a = 2 + i * rings, b = 2 + ((i + 1) % sides) * rings;
+                int spot = (i + Mathf.FloorToInt(phase * sides)) % sides;
+                if ((spot == 0 || spot == 1 || (spot == 3 && phase > .42f)) &&
+                    Mathf.Min(Dry(v[centre]), Mathf.Min(Dry(v[a]), Dry(v[b]))) > .06f)
+                {
+                    // 12-13 (QX-G, ground/stone): Round each speck and interpolate its six boundary colours from the stone, avoiding triangular streaks. 建议
+                    float along = spot == 1 ? .54f : .75f, size = spot == 0 ? .098f : .072f;
+                    int Edge(float offset, float side)
+                    {
+                        float u = along + offset * size, w = .5f + side * size * 2.45f;
+                        Color c = Color32.Lerp(paint[centre], Color32.Lerp(paint[a], paint[b], w), u);
+                        return Add(Vector3.Lerp(v[centre], Vector3.Lerp(v[a], v[b], w), u), c, c.a);
+                    }
+                    int dot = Add(Vector3.Lerp(v[centre], (v[a] + v[b]) * .5f, along), lichen, .96f);
+                    int near = Edge(-1, 0), rb = Edge(-.5f, 1), rt = Edge(.5f, 1);
+                    int far = Edge(1, 0), lt = Edge(.5f, -1), lb = Edge(-.5f, -1);
+                    Face(centre, b, rb); Face(centre, rb, near); Face(rb, b, rt);
+                    Face(rt, b, far); Face(far, b, a); Face(far, a, lt);
+                    Face(lt, a, lb); Face(lb, a, centre); Face(centre, near, lb);
+                    Face(near, rb, dot); Face(rb, rt, dot); Face(rt, far, dot);
+                    Face(far, lt, dot); Face(lt, lb, dot); Face(lb, near, dot);
+                }
+                else Face(centre, b, a);
+                // 12-13 (QX-G, ground/stone): Connect neighbouring spokes from crown to foot, reusing the same waterline vertices. 建议
+                for (int ring = 1; ring < rings; ring++)
+                {
+                    Face(a, b, a + 1); Face(b, b + 1, a + 1);
+                    a++; b++;
+                }
+                Face(foot, a, b);
+            }
+            mesh.SetVertices(v); mesh.SetUVs(0, uv); mesh.SetColors(paint); mesh.SetTriangles(tri, 0);
+            mesh.RecalculateNormals(); mesh.RecalculateTangents(); mesh.UploadMeshData(true);
+            return mesh;
         }
 
         static void EnsureCrystalMaterials()
@@ -530,7 +619,8 @@ namespace Lingmu.World
                     // 12-13 (QV, review round 11): Let the brush travel diagonally over the broad crown instead of pinching to a stripe. 建议
                     float wash = Mathf.Clamp(.19f + .26f * p.y / peak + .135f * p.z + .08f * p.x, .12f, .54f);
                     uv.Add(new Vector2(phase + .42f * p.x - .31f * p.z + .10f * p.y, submerged ? p.y : wash));
-                    if (submerged) continue;
+                    // 12-13 (QX-G, ground/stone): Only the original reference pass needs the old clipped cap colours.
+                    if (submerged || !IslandTerrain.ReferencePaint) continue;
                     var c = Color32.Lerp(fern, lichen, data[k + 6] / 255f);
                     c.a = data[k + 7];
                     colors[i] = c;
@@ -562,6 +652,8 @@ namespace Lingmu.World
             var low = bounds.min; var size = bounds.size;
             var normals = new List<Vector3>(); mesh.GetNormals(normals);
             var paint = new List<Color32>(colours);
+            // 12-13 (QX-G, ground/stone): Keep the skirt outside both the crown wash and the UV seam duplicates.
+            int skirtEnd = v.Count;
             // 12-13 (QX-G, ground/stone): Shade concave lips and catch narrow worn shoulders. Ore uses paint alpha to lift grass, so leave its body untouched. 建议
             if (!wet && !ore)
             {
@@ -579,15 +671,12 @@ namespace Lingmu.World
                     float fold = Mathf.SmoothStep(0, 1, Mathf.InverseLerp(.05f, .40f, bend[i]));
                     float seat = 1 - Mathf.SmoothStep(0, 1, h * 3.7f);
                     float edge = Mathf.Clamp01(1 - Mathf.Abs(normals[i].y - .69f) * 4.8f) * (1 - seat);
-                    Color cover = colours[i];
-                    float green = Mathf.Lerp(cover.a, Mathf.SmoothStep(0, 1, cover.a), .58f);
+                    // 12-13 (QX-G, ground/stone): The old clipped patch left light RGB even at zero coverage. Keep that highlight on stone shoulders only. 建议
                     float recess = Mathf.Max(fold, seat);
                     float stain = Mathf.Lerp(.17f * edge, .36f, recess);
                     Color wash = Color.Lerp(lip, shadow, recess);
                     wash = Color.Lerp(wash, moss, fold * .58f);
-                    float alpha = green + stain * (1 - green);
-                    wash = Color.Lerp(wash, cover, green / Mathf.Max(.001f, alpha));
-                    wash.a = alpha; paint[i] = wash;
+                    wash.a = stain; paint[i] = wash;
                 }
             }
 
@@ -655,11 +744,86 @@ namespace Lingmu.World
                     for (int k = j; k < j + 3; k++) if (chart[k] > 0) paint[chart[k] - 1] = c;
                 }
             }
-            // 12-13 (QX-G, ground/stone): Cut one tapered fault into a broad dry facet. Do not mark river cobbles, ore beds or the attached grass. 建议
+            // 12-13 (QX-G, ground/stone): Lay the moss over the shared seam glaze, then cut the original tapered fault on a broad exposed facet. 建议
             if (!wet && !ore && count > 98)
+            {
+                end = Crown(v, uv, tri, normals, paint, count, skirtEnd, end, bounds, phase);
                 Inlay(v, uv, tri, normals, paint, end, phase);
+            }
             mesh.SetVertices(v); mesh.SetUVs(0, uv); mesh.SetColors(paint);
             mesh.SetNormals(normals); mesh.SetTriangles(tri, 0);
+        }
+
+        // 12-13 (QX-G, ground/stone): Give long crown spans a shared paint sample. Midpoints stay in the original plane, including both sides of each chart. 建议
+        static int Crown(List<Vector3> v, List<Vector2> uv, List<int> tri, List<Vector3> normals,
+            List<Color32> paint, int count, int skirtEnd, int end, Bounds bounds, float phase)
+        {
+            var mid = bounds.center; var size = bounds.size;
+            var cuts = new Dictionary<(int, int), int>();
+            var extra = new List<int>();
+            int Split(int a, int b)
+            {
+                if (Mathf.Min(v[a].y, v[b].y) < mid.y || normals[a].y + normals[b].y < .84f ||
+                    (v[a] - v[b]).sqrMagnitude <= .215f * .215f) return -1;
+                var key = a < b ? (a, b) : (b, a);
+                if (cuts.TryGetValue(key, out int hit)) return hit;
+                int at = v.Count; cuts.Add(key, at);
+                v.Add((v[a] + v[b]) * .5f); uv.Add((uv[a] + uv[b]) * .5f);
+                normals.Add((normals[a] + normals[b]).normalized);
+                paint.Add(Color32.Lerp(paint[a], paint[b], .5f));
+                return at;
+            }
+            // 12-13 (QX-G, ground/stone): Preserve winding for all three cut patterns, keeping the foliage indices last. 建议
+            void Add(int a, int b, int c) { extra.Add(a); extra.Add(b); extra.Add(c); }
+            for (int t = 0; t < end; t += 3)
+            {
+                int a = tri[t], b = tri[t + 1], c = tri[t + 2];
+                int ab = Split(a, b), bc = Split(b, c), ca = Split(c, a);
+                if (ab < 0 && bc < 0 && ca < 0) continue;
+                if (ab >= 0 && bc >= 0 && ca >= 0)
+                {
+                    tri[t + 1] = ab; tri[t + 2] = ca;
+                    Add(ab, b, bc); Add(ca, bc, c); Add(ab, bc, ca);
+                    continue;
+                }
+                while (ab < 0 || ca >= 0) { (a, b, c) = (b, c, a); (ab, bc, ca) = (bc, ca, ab); }
+                tri[t] = a; tri[t + 1] = ab; tri[t + 2] = c;
+                if (bc < 0) Add(ab, b, c);
+                else { Add(ab, b, bc); Add(ab, bc, c); }
+            }
+            tri.InsertRange(end, extra);
+
+            // 12-13 (QX-G, ground/stone): A soft, off-centre cushion spills over sheltered shoulders. Shade its underside instead of tracing a bright ring. 建议
+            float turn = phase * 2 * Mathf.PI, cs = Mathf.Cos(turn), sn = Mathf.Sin(turn);
+            Color foot = Pigment(76, 88, 73), tuft = Pigment(166, 181, 144);
+            for (int i = 0; i < v.Count; i++)
+            {
+                if (i >= count && i < skirtEnd) continue;
+                var d = v[i] - mid;
+                float h = .5f + d.y / size.y;
+                if (h < .32f) continue;
+                float x = 2 * d.x / size.x, z = 2 * d.z / size.z;
+                float u = x * cs + z * sn, w = z * cs - x * sn;
+                float a = d.x * 14 + d.z * 5 + turn, b = d.z * 17 - d.x * 4 - turn;
+                float curl = .50f * Mathf.Sin(a) + .37f * Mathf.Cos(b) + .24f * Mathf.Cos(d.x * 26 + d.z * 23 + turn * 2);
+                // 12-13 (QX-G, ground/stone): Keep the middle gently convex even where one curl turns away from the light. 建议
+                float radiusSq = .76f * (u + .18f) * (u + .18f) + 1.43f * (w - .075f) * (w - .075f);
+                float spread = .88f - Mathf.Sqrt(radiusSq) + .18f * curl + .085f * Mathf.Sin(7 * u + 3 * w);
+                Color stoneWash = paint[i];
+                float grip = h * .64f + normals[i].y * .36f - .505f + .105f * curl + .13f * stoneWash.a;
+                float band = Mathf.Min(spread, grip);
+                float cover = .94f * Mathf.SmoothStep(0, 1, Mathf.InverseLerp(-.20f, .18f, band));
+                float crown = Mathf.SmoothStep(0, 1, Mathf.InverseLerp(-.055f, .28f, band));
+                float alpha = cover + (1 - cover) * stoneWash.a;
+                Color moss = Color.Lerp(foot, tuft, crown * (.465f + .29f * Mathf.Clamp01(1 - radiusSq) + .18f * curl));
+                var tint = alpha > 0 ? Color.Lerp(stoneWash, moss, cover / alpha) : foot;
+                tint.a = alpha; paint[i] = tint;
+                // 12-13 (QX-G, ground/stone): Roll the lighting off the nap and lean it down the outer shoulder. No changes to the fitted Gale hull. 建议
+                var slope = new Vector3(-.15f * Mathf.Cos(a), 0, .14f * Mathf.Sin(b));
+                slope += new Vector3(x, 0, z) * (.29f * (1 - Mathf.SmoothStep(0, 1, band / .28f)));
+                normals[i] = (normals[i] + slope * cover).normalized;
+            }
+            return end + extra.Count;
         }
 
         // 12-13 (QX-G, ground/stone): Subdivide inside one triangle. Keep its three outer edges, planar depth, UV interpolation and fitted footprint intact. 建议
@@ -771,6 +935,90 @@ namespace Lingmu.World
                 Bud(chip, cap, along * (.060f * width), outward * (.042f * width), 4, slate, cream);
             }
         }
+
+        // 12-13 (QX-G, ground/stone): Batch the permanent hearth's fitted colour with the path. Its source shares a renderer with wood, leaves and hot coals. 建议
+        internal static void HearthWash(Matrix4x4 toGround, List<Vector3> v, List<Vector2> uv, List<int> tri, List<Color32> paint)
+        {
+            byte[] data = System.Convert.FromBase64String(HearthFaces);
+            int first = v.Count, count = data[0] | data[1] << 8;
+            int k = 2;
+            float Read(int i) => (short)(data[i] | data[i + 1] << 8) / 32768f;
+            for (int i = 0; i < count; i++, k += 7)
+            {
+                // 12-13 (QX-G, ground/stone): C15's root turns local -Z up. Keep the slate wash inside a single pale atlas cell. 建议
+                var p = new Vector3(Read(k), Read(k + 2), -Read(k + 4));
+                v.Add(toGround.MultiplyPoint3x4(p));
+                uv.Add(new Vector2(.75f + .18f * p.x, .75f + .18f * p.y - .11f * p.z));
+                byte tone = data[k + 6];
+                var c = Pigment(tone, (byte)(tone - 5), (byte)(tone - 12));
+                c.a = 232; paint.Add(c);
+            }
+            for (; k < data.Length; k += 2) tri.Add(first + (data[k] | data[k + 1] << 8));
+        }
+
+        // 12-13 (QX-G, ground/stone): Only tools/art/qxg_hearth.py writes these C15 stone faces. Keep the normal stone bake independent.
+        const string HearthFaces =
+            "ZwGEwDf7xhGJysBxAHwHifbCA/O4F4eyws4FDhqQbMOX/aMDi1PGmvARBoSuw04BkgOM2MMa+rEDjV7EBwSFA4r/xf8JmwSLZsatAEkmnMvEFveN" +
+            "A4iMxRgGRwN/J8ah9F8DgS/L/u86A4Sgx9/z+QKBCsnVDKoek0rKy/EMJ5emyt0NZwiNn83V7cgdiKLIoxUiEY/pynLiXwSIMcwvJuARhyXKJQnE" +
+            "An8wyvnlwxaNCczqIfEEgbPLpereCIDZzCDuJBWGB8yGFW4DjkLPIux4C4SX0PcKOSOaZdGqDIIFitPOWg2sCop2zuYMFBmS3tHu0cIOjX7Nixzz" +
+            "AnZ3zV4eKAN3UdBp1vMEjmPQ2+mHIZsR0xoO7RyNSNFxH8AmmYjSAw8nIZxU1FD+biCGlNEo7f8EhP3PTCXoA4Ar0Mrb9gJ+QNHI8XEjiIHTndWM" +
+            "HZ2D0ssH1wN3RdLO78cEf67XGQjTB2ER03IHCgR509LNKA0EkVrVUQ27BXZh08rz5ANkbNfZCbEXemvZxywTIo+T0wr1xQNhGNQ2B3kEcOTa5PHZ" +
+            "G18E1L/VhwOAeNai8AsHaBjYpQI4H3YU1bj0hgRdTtWw9X0EWJrYCvHDGWoS1rsEkAVj59jmCYIaZk/W9OmkA3LW2dvvRAheSdk/MDAGh3fW+yvc" +
+            "A3/i1ob4kQVVStlU9xoJU9rcpxj2H4pO2JDoYgNwQdi80q4Dh17Yd+tmBGY53YzjRR+XTd1kDxMfdSTd+g9eBly52dotrAN309yhzCsSkBjbl+p5" +
+            "BFvZ5QnU9iGhBt/ADEsUXDbjM81mBIyI3KLQoAOB8tweLh0DfgjmTyMeIIiS3rAUmQRjr974LecCgLLi6DAYBI1S5BMr9SOYw+Y93l0fixDvRORw" +
+            "G2h65q0yEhiK6+1jIgAfbS3kFSqgAnuM7RXMCwuK5eU1LO8Cglrmzc/zAowG6RsvJwWCS+eB0MECi7Ln3SKUA2XV50QfeQRXnewjH1EIUGPoNyPH" +
+            "A2Tu7G7QFgOC1u3AJXIGa4Hu2y5RF4Qd8FkhYRdcGepm4ogEWdHvc8+8GJXq78vg5QVZcOzRLakgk4DqxzJwCInb7Z0o1wZ4jPL12PMei0TwVCTF" +
+            "GWUC7u8uTByV9uoeLkIEd17wNzp0EZAP8Oo4+gOUPPTB2S4Gcj7zitF7B4Rf8MMzkwKCpPD+M5ACgr7w9S0QA2n68OUqwQNiAvFSNaIChgbxLTa4" +
+            "AooS8dY2wwKJd/EsKgcEXzPzPCW7B1Nw8g0uDQNunvUP4BQTWYby5ih8BFvD9W7TVReIT/Sc07IZhSf049ISBYgT9B3J6QyLzfM0OSUDiK/118vX" +
+            "AoC99rzPrR2fOvtcOY4cmgv8Xz2RBo9I9fMn6wRUbvw4KP4ehN34D9qYB2GQ+VbFsASGjvZDOlQDh5z/4iOcGFZI97jT0QN4Uf2Y2S8bcCT5tNTI" +
+            "A3R4+Y86TQN/hflD1fcDc+T5mNUGBG3z+TDIhgJ5Sfoz1dYDcgr7NtenBGj8/4bG8BqQy/vqxrcCe578Pjo8A36o/L/X7QRgQP4CxswCgQb/nzkw" +
+            "A4F8A2Am/AZVLwU6wkIPiMoAZCjaBFnqAH04AAODtARyN9kDkn0HljQgFYw7CkjEuQSJtQFoxesCjdUFWyybHI4oAk0pdgRdjAIQK8YDYD8DACv3" +
+            "A19xB1EtEAV85ARZMvMCefwEccXdAotGB/gqFBdzkwkx280UX04HHiOmDlY6BhAv/BCGtQf+KfsGbDwQftdQF4TfD5rQRB2e1wwI2rkIYvAHGMbH" +
+            "AoRbCLDXDwVixg2ayY0cmC4K1iJWFmhoC24i0wVO+g9xLT0dk3oK/Ma4An2XDfcxzQOMPg6g1aAEeQ4S4SXnHX/NCzYoIwRhuQ/lytECgpQR1DVE" +
+            "EY+gEoPIhg+KAA+G3FwSa/oNwNtWBmk0EGnW2RGMvxIh0j0HjYEX8zRbBIPtEb3a7AN2HhLA3ZkEWd8Tks+hA5XbFuzMugyShBUl27oYjUMThtpw" +
+            "A2zBExIwjQJ7ihrl05MYoIMUBTCdAnnwGUfMdgOTHB54EvsSZyobSxO0B1ikHxXmExiM3xx07JcNVWQeHBR4BF7dHGDqOwVPWx8OLtQaldAePjSJ" +
+            "DYr2GrzmUwRdIRsRMmMDeMAb1M8gAnxeIQzsCBNw8RyLzy4CeYUh1+z6B2/hHoQwogOJryU+zsYKkyQkXs0eBIqfJM0XlRyVuSD4DfkNXJMi0Aky" +
+            "BVa9IsXsvxBofCQ77YsEYvYmviwaBYoBJAMTvwV/ryLbLZADhGEq6RW1FJANIwMXAAN3CiTRCqYWcygj8/V1E15II2n2tRNd2Cv92YwTnlsjtfWz" +
+            "E2EOJcf1tRdhOSZX6O4Dbr0nAxakEoz4I930YxRg+CMf9YIUXwkkuvRzFGHQKVQWzwOB7yQA0PcCh1YpGiwcD4sbJfcEFQNWGSsjGUoDgXYrPuUX" +
+            "DoocJ8ELtQJxTi+04ysSkO8qvQiWG5Z7JzQNtgJ01ydA0x0DkZkp2+rbFoaQKknkgwOIIyq38w8XiqgoLCcsA4RHLQbqcxiRQy11H6kDkv8pyuo7" +
+            "FX5QKprqXBWAUCto6ecUi6kqb+plFXkHLrrqChiZJyv01woDg+MqSOpaFWCWLr7YhAWN4yt16WwVih0sPNr7An9BLPEB9RqWOSyQBHkago4s+QSW" +
+            "Gpk0LT0EgxqZRS09A5MamfguaefPAo3bMiMNbxyi/y1YA2EamlAwPu25GJHrMu366RmVzS576dIUj6IuAwNCGpvrLibqwxWOCi8CAz0amXUvDAM2" +
+            "Gpd/MIQYVBKR0i8QA0EalCUwCOttFpIrMAkDUhqdEDHs6qQVk6UwM+zLFoPJMZUBrxqf6TC164MWlLU1BRUtA5BeNuEVsgmOlTQR9pwYlKI0hui8" +
+            "AoRgPTz3YhOVtTbp55AOjk00AwM/GZ6CNHz7nheThDTx+6wXknQ0owHoGJuUNF78uxeSnzQ5+58Xk6Q06gHqGJxPNq707hWTvjRu808WmM00Dft+" +
+            "F5PaNPcCARmd1DQ/AtsYnPA0JvqvF5PwNEX6nxeTwzXq/ygYm/40FfqhF5QANWT6gBeT/DTx+l0Xkhw14fo9F5JqNbn4rxeUezXG+TIXlEw1wPod" +
+            "F5JtNZ76DheTuDWP+OMWjdc1F/nYFo3YNQP4VhZ6/TYY994VkFA2Z/aSFpONNpf1IRaSoDZp9jIWk6M2bgC8F5yzNt4AzBecyzZ79cUVlN42i/XB" +
+            "FZJDN/P1dxWTYTfa9BkVlfI38wx0AoJ4OukKvBKWmjlICd0CkO49QfO+BIxRPjUFoAeL4TpEBPICgOM7Pf7TAoACPDr4kQKHfD8X+iINh+sAGgHs" +
+            "ABoB6wD6APoACQEaAfoA2QDeAAkBDgEaAeYA1ADoAKkAlgCiAM4A1wDSAMEAkAC9AM0A3gDWADkBBwEXAUIBOAE5AQ8BOAFCAfAAFwEHARcB8AAP" +
+            "ATgBZgFhAWEBZgFiAWYBOAFiAV8BYgE4ASMBXwE4AU0BUgFRAVABJgFPASYBPgE8AfcACgEPAecA3gDNAI0AiwCQAFIAcQBjAFIAVgAiAIwAmQCb" +
+            "AHEAdgCKAFQAcQBSAF4AXwB2AE4AXwBeABgALwAiABUAGAAiABgAJgAvAE4ALwAmADYAPQA5AEAAPQBIAEIAMgA6AAIAAwAKADsALgA+ACoAPgAu" +
+            "AC4AEQAqAGIBXwE1ASwBNQFfAf4ALAEjAUgBWQFYAS8BMgEdASsBLQEdASMBCgH+AB0BKAEqASgBHQEkAQoB9wD+AMgA7QDcAMgA4gDtAOMA8gAE" +
+            "AQQB4gDjAMsA4wDiALEAqACyAMQAyADCAMIAugDEALcAsACtAMQAugDLAJIArACtAJQAsACYALAAlACRAG8AbQBqAEoAWQBhAGEATwBKAGEAWQBz" +
+            "ADoAMgAzAAkAEAADABwAIwAkACcAHgAQAEMAPgAnACoACgAeAGQAYgBmAHoAeAB0AIIAgwB7AHsAegB0AG4AcwBgAGAAcwBdADgAYABdAFgARgBR" +
+            "AAwBAwHsAAwB7AAaARgBDAEaARoBHAEYARoBDgEcAdkA+gDrAAkB+gDeANsA6wDsAOsA2wDVANkA6wDVAK4AzADKAMoAzADQANsA1ADVANAAxwDK" +
+            "AMwAvADQAK4AygDFAK4AvwC2ALYArwCuAJYArgCvAKYAlgCvAKkAzACuAMEAzACpAMEAqQCiAJYAqQCuAM4AzwDUAL4AxwDQAM8A1QDUAMwAvQC8" +
+            "ANkA1QDPAL4A0AC8AOEAzgDTAOQA4QDTAOEA3wDOAMAAxwC+AMAAvgCVAKUAwACVAM0AzwDOAL4AvAC4AL4AuACVAJUAuACaAJAAwQCiAMEAvQDM" +
+            "ANYA3gDZANkAzwDWAM0A1gDPAL0AkACaAJoAvAC9AJoAuAC8AAcBOQE3ASIBBwE3AWEBNwE5ATgBYQE5AUIBOQEXAQcBIgHxAP0ADgHpAA4BCQHp" +
+            "AOkACQHnAOEA/QDpAPEA8AAHAecACQHeAOkA5wDfAGUBYQFiAWQBZQFiAWMBZAFiAQUB7wDxAO4A8ADxAO8A7gDxAO4A9wDwAA8BQgEXATEBMwEw" +
+            "ASUBMAEuAREBJQEuATEBMAElAREBKQEnARsBFQERARUBGQENAREBFQENAQ0BFAETARYBDQEZARYBFAENAV0BQQFaAVoBQQFWATYBVgFBATYBXAFb" +
+            "AVwBNgFXAU0BVAFVATYBTQFVAU0BUwFUASYBTQE2AUwBTwEmAUMBSwEmAUYBTQEmAUkBTgFNASYBSgFHAUcBRgEmAUMBJgE/AT8BJgE7ASYBPAE7" +
+            "ATgBDwEKASMBOAEKAQ8B8AD3APwAAQH/AAAB/AD/APwA+wD4APkA/AD4AN8AzQDOAM0A3wDnAOEA6QDfAKYAowCWAJYAnwCPAKIAlgCNAKIAjQCQ" +
+            "AI8AjQCWAI0AjwCMAI0AjACLAH0AbABjAHEAigBjAH0AYwCKAGcAZQBWAGwAVgBjAFIAYwBWAJUAoQClAJUAngCgAJsAnQCVAIwAmwCVAJ0AngCV" +
+            "AIoAfAB9AJUAiwCMAHwAigCIAJoAiwCVAHIAfACIAIsAmgCQAHYAiACKAIgAdgBfAHYAcQBUAFQAXgB2AE4AXgBUAFYAVwBMACUAVgBMACUAIgBW" +
+            "ACUALQAVADwAJQBMACIAJQAVAFIAIgAvAFQAUgAvAC8ATgBUAHAAcgBFAFMAcABFAHIAiABFAIgAXwBBAEUAiABBAF8ATgAmAEEAXwAmAEQASwAr" +
+            "AE0AUwBFACsATQBFAD0AMQAdAB0AMQAOADsAPQAdABsAKwBFABsARQBBACsAGgAVABsAGAAVABoAGwAVAB0ADgAFAAUAEwAdABoAKwAbABMABQAC" +
+            "AEkAPQA7AEAAPwA9AEgAPQBJAEkAOwAyADIAOwBDAEIASABJADIAQgBJAAUADgAPAA0ABQAPAAsABQANAAUACwAHAAEABQAHAAEAAgAFAAAAAgAB" +
+            "AAQAAQAHAAYAAQAEAAMAAgAAAAEAAwAAACYAGwBBABMAOwAdADsAEwAuABsAJgAYABMAAgARAEMAOwA+AC4AEwARABEAAgAKAAoAKgARADQBYAFj" +
+            "AWIBNAFjATQBXgFgATUBNAFiASwBXwEjAQsBAgEIAQIB7gDvAPcA7gD+ADQBNQEsAQIBNAEsAeAABgH2AAYB8wD1AP4AAgEsAe4AAgH+AN0A8wDg" +
+            "AN0A3ADzANwA9QDzABIBBgH1AEABPQEyATIBRQFAATIBRAFFAUQBMgE6ASoBKwEdASQBHQEhAR0BHwEgAR4BHwEdAe0A9QDcAAQBEgH1APUA7QDi" +
+            "AAQB9QDiAN0A4ADDAMMAuQDdALkA3ADdALkAwgDcAMgA3ADCABABEgHyAPIAEgEEAfQA8gDRAOoA9ADRANEA8gDjANgA2gDGALsAuQDDAMkAuwDD" +
+            "AKgAqgCTAIYAqACTAMIAuQC6AJgAtwCoAMYAugC7ALoAuQC7AKgAtACzALQAqAC3ALQAtwCtAOUA6gDRAOMAywDRAMsAxgDRALQArAC1AKsArACS" +
+            "AKcAqwCSALoAxgDLALQArQCsAJIArQCRAMQA4gDIAMsA4gDEAJgAsAC3AK0AsACRAFAAVQBqAGoAVQBvAGoAaQBaAFAAagBaAG0AaQBqAG8AVQBh" +
+            "AFUATwBhAFkASgAoADAAMwAyADAAMgAfAFUAUAA1ADcAVQA1ACAANQAcAEMAHwAyACAANwA1AB8AQwAnADcAIAAhAAkAFwAfAAEABgAIAAkAAQAI" +
+            "AAgADAAJAAkAAwABAAkAHwASACcAEgAfACcAEAASABQAIQAgABAACQASACQAGQAcABQAIAAcABkAFAAcABYAFAAZACkATwA3AFUANwBPADcAIQAp" +
+            "AB4AJwA+ABQAKQAhAD4AKgAeAEoATwApABAACgADAB4ACgAQACgASgApACgAKQAUACgAFAAWAIcAgAB5AHcAmACoAIYAdwCoAJMAiQCGAIYAiQB5" +
+            "AIYAdQB3AIUAeQCJAHkAhQCBAGgAbQBrAG8AbgBtAHkAdAB1AHcAdQB0AGYAbQBuAHcAdAB4AHkAfgB/AIQAewCDAKQApwCSAJwApACSAJcAnACS" +
+            "AJEAegCSAHsAjgCXAJIAewCXAHsAkgB6AHsAdAB5AFwAZgBgAGAAZgBuAEYAXABgAEYAYAA4AJQAmAB3AJEAlAB4AJQAdwB4AHMAbgBvAGEAcwBv" +
+            "AF0AcwBZAF0AWQA4AHoAkQB4AFsAXABGAFgAWwBGACwANAAZAEcAUQBGABkANABHAEYAGQBHABYAGQBGABYARgA4ADgAKAAWAFkAKAA4AA==";
 
         #region QV stone bake
         // 12-13 (QV, review round 11): tools/blender/qvs_stones.py stores the old foot, peak and XZ rim for skirts and cobbles. 建议

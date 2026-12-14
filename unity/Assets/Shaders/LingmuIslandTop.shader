@@ -237,6 +237,8 @@ Shader "Lingmu/IslandTop"
                 float2 lawnUV = wxz + (float2(m2, m1) - 0.5f) * (2.8f * _GroundZones);
                 float2 meadowUV = lerp(wxz, float2(lawnUV.x * 0.83f - lawnUV.y * 0.55f,
                     lawnUV.x * 0.55f + lawnUV.y * 0.83f), _GroundZones);
+                // 12-13 (QX-G, ground/stone): Slide the rotated meadow across the short grass with the existing 10.5 m wash. Leave path and gravel UVs fixed. 建议
+                meadowUV += float2(m1 - m2, m1 + m2 - 1.0h) * (1.65f * _SurfaceDetail.x);
                 // 3-7: world-space tiled gouache layers (RGB=albedo, A=height)
                 half4 grassTex  = SAMPLE_TEXTURE2D(_GrassMap,  sampler_GrassMap, lawnUV * _TileScales.x);
                 half4 meadowTex = SAMPLE_TEXTURE2D(_MeadowMap, sampler_GrassMap, meadowUV * _TileScales.y);
@@ -254,6 +256,15 @@ Shader "Lingmu/IslandTop"
                     * (1.0h - splat.g * _GroundZones);
                 half3 meadowTint = lerp(half3(1, 1, 1), half3(0.76h, 0.88h, 0.78h), _GroundZones);
                 half3 grassCol = lerp(grassTex.rgb, meadowTex.rgb * meadowTint, meadowW);
+                // 12-13 (QX-G, ground/stone): Both tiles repeat dark strokes every half tile. Share their centred value signals across the two orientations, keeping the zone palette. 建议
+                #ifdef UNITY_COLORSPACE_GAMMA
+                    half3 lawnMean = half3(.489h, .633h, .349h), meadowMean = half3(.649h, .707h, .361h);
+                #else
+                    half3 lawnMean = half3(.205h, .359h, .101h), meadowMean = half3(.380h, .458h, .109h);
+                #endif
+                half dab = lerp(grassTex.a - .563h, .74h * (meadowTex.a - .677h), .23h + .54h * m1);
+                half3 undercoat = lerp(lawnMean, meadowMean * meadowTint, meadowW);
+                grassCol = lerp(grassCol, undercoat * (1.0h + .78h * dab), .84h * half(_SurfaceDetail.x));
                 grassCol = lerp(grassCol, baseMap.rgb, (0.12h + 0.08h * meadowW) * _GroundZones);
                 half grassH = lerp(grassTex.a, meadowTex.a, meadowW);
                 half3 macroShift = lerp(half3(0.94h, 0.97h, 1.00h), half3(1.06h, 1.04h, 0.94h), macro);
@@ -261,7 +272,8 @@ Shader "Lingmu/IslandTop"
                 // 12-12 (QT, precision round): Reuse the stroke noise on a rotated 5.2 x 3.9 m grid. Fray the wash with painted height. 建议
                 float2 washUV = float2(wxz.x * .16f + wxz.y * .105f, wxz.y * .215f - wxz.x * .14f);
                 half wash = VNoise(half2(washUV + float2(8.1f, -1.9f)));
-                half pigment = .88h * wash + .12h * macro + .45h * (grassTex.a - .56h);
+                // 12-13 (QX-G, ground/stone): Keep straw from redrawing the same dark ovals. Keep original heights for boundary erosion. 建议
+                half pigment = .88h * wash + .12h * macro + .45h * lerp(grassTex.a - .56h, dab, half(_SurfaceDetail.x));
                 // 12-12 (QT, precision round): Bring red toward green for straw, lifting blue too. The canopy/rim growth mask keeps cool pockets local. 建议
                 half cool = meadowW * _GroundZones * (1.0h - smoothstep(.34h, .65h, pigment));
                 half warm = smoothstep(.58h, .76h, pigment) * (1.0h - meadowW * .53h);

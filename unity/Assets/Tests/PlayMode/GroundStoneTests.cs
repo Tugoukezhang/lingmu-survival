@@ -132,7 +132,8 @@ public class GroundStoneTests
     }
 
     // 12-13 (QX-G, ground/stone): Normal orbit and a low close look at the same anchor. Pose just before Render, independent of LateUpdate. 建议
-    void Pair(Camera cam, string key, Vector3 pivot, float yaw, float arm = 6.875f)
+    // 12-13 (QX-G, ground/stone): Keep the normal orbit for small props and let just the close lens reach the stone feet. 建议
+    void Pair(Camera cam, string key, Vector3 pivot, float yaw, float arm = 6.875f, float closeArm = 0)
     {
         var t = cam.transform;
         var pos = t.position; var rot = t.rotation;
@@ -146,7 +147,8 @@ public class GroundStoneTests
                 Shot(cam, key + "_" + lens);
             }
             Frame("play", .34f, arm, 52f / 48);
-            Frame("close", .60f, arm * .60f, .33f);
+            // 12-13 (QX-G, ground/stone): Aim below the flame and above the waterline. Existing views retain both matrices. 建议
+            Frame("close", .60f, closeArm > 0 ? closeArm : arm * .60f, closeArm > 0 ? .18f : .33f);
         }
         finally { t.SetPositionAndRotation(pos, rot); }
     }
@@ -221,6 +223,9 @@ public class GroundStoneTests
                             Pair(cam, "stone_near_" + tag, centre, .16f, 4.5f);
                             Pair(cam, "stone_mid_" + tag, centre, .16f);
                             Pair(cam, "stone_far_" + tag, centre, .16f, 10.85f);
+                            // 12-13 (QX-G, ground/stone): Inspect inward soot and outer ash without the woodpile blocking the front row. 建议
+                            var fire = HomeIslandLayout.Generate().Campfire;
+                            Pair(cam, "campfire_ring_" + tag, HomeIslandLayout.TileToWorld(fire.x, fire.y), .34f, closeArm: 2.15f);
                         }
                         else if (scene == "Town")
                             Pair(cam, "town_fountain_" + tag, new Vector3(TownArea.W * .5f, 0, -TownArea.H * .5f - .77f), .21f);
@@ -230,7 +235,12 @@ public class GroundStoneTests
                             Pair(cam, "exp_landing_" + tag, HomeIslandLayout.TileToWorld(at.tx, at.ty), 3.1f);
                             // 12-13 (QX-G, ground/stone): Inspect submerged UVs only when the normal scatter actually places shore stones. 建议
                             var shore = GameObject.Find("Props")?.transform.Find("shore stones");
-                            if (shore) Pair(cam, "exp_shore_" + tag, shore.position, .36f);
+                            // 12-13 (QX-G, ground/stone): Keep the old grass view. Look back from the water to isolate the small chips and lichen. 建议
+                            if (shore)
+                            {
+                                Pair(cam, "exp_shore_" + tag, shore.position, .36f);
+                                Pair(cam, "exp_pebbles_" + tag, shore.position, -.22f, closeArm: 2.05f);
+                            }
                         }
                         yield return null;
                     }
@@ -238,8 +248,8 @@ public class GroundStoneTests
                 finally { if (row) Object.DestroyImmediate(row); }
             }
         }
-        // 12-13 (QX-G, ground/stone): The optional shoreline adds both lenses at both hours. 建议
-        Assert.That(views.Count, Is.EqualTo(36).Or.EqualTo(40));
+        // 12-13 (QX-G, ground/stone): Ten fixed anchors plus two optional bank angles, each under both lenses and at both hours. 建议
+        Assert.That(views.Count, Is.EqualTo(40).Or.EqualTo(48));
         Assert.AreEqual(views.Count, paired);
     }
 
@@ -294,6 +304,8 @@ public class GroundStoneTests
             TEXTURE2D(_Ramp); SAMPLER(sampler_Ramp);
             float4x4 _Clip, _World;
             float _Mode, _Scale, _GroundZones, _DetailTile;
+            // 12-13 (QX-G, ground/stone): The rotated grass warp in the shared UV snippet uses the live material's strength.
+            float4 _SurfaceDetail;
             struct V { float4 clipPos : SV_POSITION; float3 positionWS : TEXCOORD0; float2 uv : TEXCOORD1; };
             V vert(float4 p : POSITION, float2 uv : TEXCOORD0)
             {
@@ -342,6 +354,8 @@ public class GroundStoneTests
             probe.SetTexture("_Ramp", ramp);
             probe.SetFloat("_Mode", mode); probe.SetFloat("_Scale", scale);
             probe.SetFloat("_GroundZones", mat.HasProperty("_GroundZones") ? mat.GetFloat("_GroundZones") : 0);
+            // 12-13 (QX-G, ground/stone): Mirror the production phase without requiring this property on stones.
+            probe.SetVector("_SurfaceDetail", mat.HasProperty("_SurfaceDetail") ? mat.GetVector("_SurfaceDetail") : Vector4.zero);
             probe.SetFloat("_DetailTile", mat.HasProperty("_DetailTile") ? mat.GetFloat("_DetailTile") : 1);
             probe.SetMatrix("_World", surface.transform.localToWorldMatrix);
             var orbit = Camera.main.GetComponent<OrbitCamera>();
