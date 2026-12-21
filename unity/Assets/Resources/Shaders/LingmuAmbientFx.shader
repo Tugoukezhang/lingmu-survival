@@ -5,6 +5,11 @@ Shader "Lingmu/AmbientFx"
     Properties
     {
         [MainTexture] _BaseMap ("Ambient atlas", 2D) = "white" {}
+        _Powder ("Trail dust", 2D) = "white" {}
+        _Canopy ("Sun shafts", 2D) = "black" {}
+        _Flecks ("Dappled light", 2D) = "black" {}
+        _NightDrift ("Night mist", 2D) = "black" {}
+        _Seed ("Firefly", 2D) = "black" {}
         [HideInInspector] _Cull ("Cull", Float) = 0
     }
     SubShader
@@ -34,6 +39,13 @@ Shader "Lingmu/AmbientFx"
             half _LingmuWetness, _LingmuLamplight;
             TEXTURE2D(_BaseMap);
             SAMPLER(sampler_BaseMap);
+            TEXTURE2D(_Powder);
+            SAMPLER(sampler_Powder);
+            TEXTURE2D(_Canopy);
+            TEXTURE2D(_Flecks);
+            TEXTURE2D(_Seed);
+            TEXTURE2D(_NightDrift);
+            SAMPLER(sampler_Canopy);
             struct Attributes
             {
                 float3 positionOS : POSITION;
@@ -66,16 +78,24 @@ Shader "Lingmu/AmbientFx"
                 float phase = dot(world.xz, float2(1.71, 2.53)) - _Time.y * 1.75;
                 float wave = sin(h * 7.5 + phase);
                 float2 wind = dot(_LingmuWind.xy, _LingmuWind.xy) > .01 ? normalize(_LingmuWind.xy) : float2(.912, .41);
-                world.xz += wind * (h * h * height * uv.w * (.29 + .16 * _LingmuWetness));
+                // Outdoor plumes shear with the breeze. The crest opens before the next wisp rises.
+                float curl = uv.w * sin(h * 13.0 + phase * 1.62 + .58 * wave);
+                world.xz += wind * (h * h * height * uv.w * (.47 + .16 * _LingmuWetness + .09 * wave));
                 float width = (.115 + .37 * h) * (1.0 + .12 * wave);
-                world += UNITY_MATRIX_V[0].xyz * (height * ((uv.x - .5) * width + h * wave * .085));
+                width += uv.w * h * (.17 + .16 * curl);
+                float bend = uv.w * smoothstep(.0,.56,h) * (.061 * wave + .037 * curl);
+                world += UNITY_MATRIX_V[0].xyz * (height * ((uv.x - .5) * width + h * wave * .085 + bend));
                 float3 eye = TransformWorldToView(world);
                 o.positionCS = mul(UNITY_MATRIX_P, float4(eye, 1));
-                o.uv = float2(uv.x, h * 1.18 + phase * .13);
+                o.uv = float2(uv.x, h * 1.18 + phase * .13 + curl * .053);
                 float fade = smoothstep(0.0, .12, h) * (1.0 - smoothstep(.17, 1.0, h));
                 fade *= smoothstep(.4, 1.1, -eye.z) * (1.0 - smoothstep(18., 26., -eye.z));
                 half a = fade * lerp(.40h, .30h, _LingmuLamplight) * (1.0h - .28h * _LingmuWetness);
                 half3 grey = lerp(half3(.89,.83,.75), half3(.68,.65,.61), h);
+                // Preserve tea steam indoors. Thin out the outdoor veil and let it cool away from the coals.
+                float density = (.45 + .14 * wave + .13 * curl) * (1 - smoothstep(.47,.91,h));
+                a *= lerp(1.0, density, uv.w);
+                grey = lerp(grey, lerp(half3(.74,.60,.48), half3(.46,.48,.51), smoothstep(.08,.58,h)), uv.w);
                 o.tint = half4(grey * a, a);
                 return o;
             }
@@ -121,9 +141,17 @@ Shader "Lingmu/AmbientFx"
                 Varyings o;
                 float3 eye = TransformWorldToView(TransformObjectToWorld(v.positionOS));
                 // 12-12 (QT, precision round): Firefly cores and halos use the glow brush with matte alpha. Stacked bugs cannot add up to white. 建议
-                o.uv = float2(v.uv.x > 1.0 ? v.uv.x - 1.0 : v.uv.x, v.uv.y);
-                bool cloud = v.uv.x > .75 && v.uv.y < .5;
+                bool sun = v.uv.x > 3.5;
+                o.uv = v.uv.xy;
+                if (o.uv.x > 1 && o.uv.x < 1.5) o.uv.x -= 1;
+                bool cloud = v.uv.x > .75 && v.uv.x < 1 && v.uv.y < .5;
                 float nearFade = cloud ? smoothstep(3.5, 7.0, -eye.z) : smoothstep(.4, 1.1, -eye.z);
+                if (sun) nearFade *= smoothstep(1.45, 3.8, -eye.z);
+                // Firefly cores, halos and sun motes share one centre. Fade the whole mark
+                // before expanding it so neither half can pass over a nearby face.
+                if (v.uv.x > 1 && v.uv.x < 3.5)
+                    nearFade *= smoothstep(1.5, 3.4, -eye.z) * ClearFace(eye, _LingmuHeroView, .40)
+                        * ClearFace(eye, _LingmuPetView, 0.0);
                 // 12-12 (QS, review round 10): Soften petals near the lens or the central face. Collapse fully faded cards before rasterization. 建议
                 if (v.uv.y < .5 && v.uv.x < .5)
                     nearFade *= smoothstep(2.1, 4.8, -eye.z) * smoothstep(.07, .17, length(eye.xy) / max(.01, -eye.z));
@@ -131,7 +159,7 @@ Shader "Lingmu/AmbientFx"
                 eye.xy += v.uv.zw * saturate(a * 255.0);
                 o.positionCS = mul(UNITY_MATRIX_P, float4(eye, 1));
                 bool glow = v.uv.x < .25 && v.uv.y > .5;
-                o.tint = half4(v.tint.rgb * a, glow ? 0.0h : a);
+                o.tint = half4(v.tint.rgb * a, glow ? 0.0h : sun ? a * .24h : a);
                 return o;
                 // 12-12 (QT, precision round): End the original card path.
                 #endif
@@ -148,9 +176,30 @@ Shader "Lingmu/AmbientFx"
                 half veil = (1.0h - smoothstep(.04h, .5h, abs(flow.x))) * pigment.a;
                 return i.tint * (veil * lerp(.58h, 1.0h, pigment.r));
                 #else
+                #if defined(LINGMU_GAMEPLAY)
+                float2 dx = ddx(i.uv), dy = ddy(i.uv);
+                half4 brush;
+                UNITY_BRANCH if (i.uv.x >= 1)
+                    brush = SAMPLE_TEXTURE2D_GRAD(_Powder, sampler_Powder, i.uv - float2(1, 0), dx, dy);
+                else
+                    brush = SAMPLE_TEXTURE2D_GRAD(_BaseMap, sampler_BaseMap, i.uv, dx, dy);
+                #elif !defined(LINGMU_RAIN) && !defined(LINGMU_POOL)
+                float2 dx = ddx(i.uv), dy = ddy(i.uv);
+                half4 brush;
+                UNITY_BRANCH if (i.uv.x > 7.5)
+                    brush = SAMPLE_TEXTURE2D_GRAD(_NightDrift, sampler_Canopy, i.uv - float2(8, 0), dx, dy);
+                else if (i.uv.x > 5.5)
+                    brush = SAMPLE_TEXTURE2D_GRAD(_Flecks, sampler_Canopy, i.uv - float2(6, 0), dx, dy);
+                else if (i.uv.x > 3.5)
+                    brush = SAMPLE_TEXTURE2D_GRAD(_Canopy, sampler_Canopy, i.uv - float2(4, 0), dx, dy);
+                else if (i.uv.x > 1.5)
+                    brush = SAMPLE_TEXTURE2D_GRAD(_Seed, sampler_Canopy, i.uv - float2(2, 0), dx, dy);
+                else
+                    brush = SAMPLE_TEXTURE2D_GRAD(_BaseMap, sampler_BaseMap, i.uv, dx, dy);
+                #else
                 half4 brush = SAMPLE_TEXTURE2D(_BaseMap, sampler_BaseMap, i.uv);
+                #endif
                 return half4(brush.rgb * brush.a, brush.a) * i.tint;
-                // 12-12 (QT, precision round): Keep all remaining effects on the original one-sample path.
                 #endif
             }
             ENDHLSL

@@ -96,13 +96,13 @@ namespace Lingmu.World
             float radius = (.94f + .32f * grade) * Framing(at);
             var warm = Color.Lerp(Honey, tint, .24f);
             // 12-13 (QX, battle 2.0): Enlarge only the two harder keys. Sweep a four-frame arc across the projected contact normal. 建议
-            float diameter = grade == 0 ? .58f : grade == 1 ? 1.03f : 1.31f;
+            float diameter = grade == 0 ? .38f : grade == 1 ? .59f : .72f;
             Flash(core, diameter * Framing(core), (.49f + .18f * grade) * (1 + .16f * heat), grade > 0);
             if (!reduced)
             {
                 var axis = Vector3.ProjectOnPlane(direction, front).normalized;
-                Emit(Brush.Slash, core, axis.sqrMagnitude < .01f ? right : axis, radius * .61f,
-                    grade == 0 ? .096f : .128f, Color.Lerp(warm, Milk, .36f));
+                Emit(Brush.Slash, core, axis.sqrMagnitude < .01f ? right : axis, radius * .79f,
+                    grade == 0 ? .105f : .17f, Color.Lerp(warm, Milk, .36f));
             }
             // 12-13 (QX, battle 2.0): Clear the bowl on the first contact frame, preserving the final wave radius. 建议
             Shock(at, radius, Color.Lerp(warm, Milk, heat * .46f), .26f + .048f * grade, inner: lip);
@@ -141,6 +141,8 @@ namespace Lingmu.World
         void ElementBurst(int school, Vector3 at, float radius)
         {
             var tint = PigmentFor(school);
+            // An impact rises from the contact point. Only a teammate relay paints a radius.
+            Emit((Brush)((int)Brush.FlameArc + school), at, default, radius * .59f, .34f, Color.white, delay: .02f);
             var brush = (Brush)((int)Brush.Tongue + school);
             int count = 3 + Detail;
             float phase = R(0, Tau);

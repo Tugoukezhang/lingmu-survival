@@ -27,19 +27,47 @@ namespace Lingmu.Rules
 
     public static class Mailbox
     {
-        public class Letter { public string from, text, gift; public int minDay, n = 1; }
+        // 12-13 (QX-N, numbers/story): Event mail stays due until read, even when the ordinary forecast was opened earlier.
+        public class Letter
+        {
+            public string from, text, gift, trigger;
+            public bool beforeLight, beforeBridge;
+            public int minDay, n = 1;
+        }
+        static bool Due(GameState s, string trigger)
+        {
+            if (Guide.Stat(s, "mail." + trigger) != 0) return false;
+            if (trigger == "first_return") return Guide.Stat(s, "returns") > 0 && s.world?.lighthouseLit != true && s.world?.lighthouseBossDone != true;
+            return (trigger == "after_boss_next_morning" || trigger == "after_boss_day1") &&
+                s.world?.lighthouseBossDone == true && s.world.endingPhotoDay > 0 && s.day > s.world.endingPhotoDay;
+        }
 
         public static string Read(GameState s, IReadOnlyList<Letter> letters)
         {
-            if (s.lastMailDay == s.day) return null;
+            // 12-13 (QX-N, numbers/story): Event rows never enter the random draw. Allow both next-morning senders on one visit.
+            var eligible = letters?.Where(l => l != null && l.minDay <= s.day && !string.IsNullOrWhiteSpace(l.text)
+                && (!l.beforeLight || (s.world?.lighthouseLit != true && s.world?.lighthouseBossDone != true))
+                && (!l.beforeBridge || s.world?.bridge != true)).ToList() ?? new List<Letter>();
+            var inbox = eligible.Where(l => l.trigger != null && Due(s, l.trigger)).ToList();
+            if (s.lastMailDay == s.day && inbox.Count == 0) return null;
             s.lastMailDay = s.day;
             string forecast = Weather.Of(s, s.day + 1) switch { "rain" => "有雨", "cloudy" => "多云", _ => "晴" };
             string message = "明天：" + forecast;
-            var eligible = letters?.Where(l => l != null && l.minDay <= s.day && !string.IsNullOrWhiteSpace(l.text)).ToList();
-            if (eligible != null && eligible.Count > 0)
+            // 12-13 (QX-N, numbers/story): Use the existing gift queue, including when all bag slots are occupied.
+            eligible.RemoveAll(l => l.trigger != null);
+            if (inbox.Count == 0 && eligible.Count > 0)
             {
                 var rng = new Mulberry32((long)s.seed * 31 + (long)s.day * 1000003 + 809);
-                var letter = eligible[(int)(rng.Next() * eligible.Count)];
+                // 12-13 (QX-N, numbers/story): Ordinary mail shares the same parcel queue as story letters.
+                inbox.Add(eligible[(int)(rng.Next() * eligible.Count)]);
+            }
+            foreach (var letter in inbox)
+            {
+                if (letter.trigger != null)
+                {
+                    if (!Due(s, letter.trigger)) continue;
+                    Guide.Bump(s, "mail." + letter.trigger);
+                }
                 string sender = letter.from != null && GameData.Npcs.TryGetValue(letter.from, out var npc) ? npc.name + "：" :
                     letter.from == "innkeeper" ? "旅店老板娘：" : "";
                 message += "\n" + sender + letter.text;

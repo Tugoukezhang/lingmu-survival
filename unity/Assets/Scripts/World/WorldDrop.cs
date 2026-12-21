@@ -10,7 +10,7 @@ namespace Lingmu.World
     [DefaultExecutionOrder(270)]
     public class WorldDrop : MonoBehaviour
     {
-        const float Pop = .17f, Takeoff = .23f, Flight = .23f, Burst = .11f, Size = .46f;
+        const float Pop = .17f, Takeoff = .23f, Flight = .23f, Burst = .11f, Size = .55f;
         static readonly WorldDrop[] slots = new WorldDrop[12];
         static RectTransform bag;
         Transform target, shadow;
@@ -223,7 +223,7 @@ namespace Lingmu.World
                 float t = Mathf.Clamp01(age / Pop), u = Mathf.Clamp01((age - Pop) / (Takeoff - Pop));
                 var p = Vector3.Lerp(from, land, t * (2 - t));
                 p.y = Mathf.Lerp(from.y, land.y, t) + 4 * (.39f * t * (1 - t) + .07f * u * (1 - u));
-                Pose(p, Mathf.Lerp(.50f, 1, Mathf.Clamp01(t * 3)) - .12f * Mathf.Sin(u * Mathf.PI));
+                Pose(p, Mathf.Lerp(.50f, 1, Mathf.Clamp01(t * 3)) - .06f * Mathf.Sin(u * Mathf.PI));
                 return;
             }
             if (!launched) Launch();

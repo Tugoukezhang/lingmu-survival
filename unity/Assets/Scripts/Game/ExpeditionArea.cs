@@ -192,7 +192,7 @@ namespace Lingmu.Game
                     "tree" => ModelLibrary.Place(h % 3 == 0 ? "pine" : "tree", props, at, (h % 3 == 0 ? 3.4f : 2.8f) * (.85f + h % 30 / 100f), true, h % 360),
                     "bush" => ModelLibrary.Place("bush", props, at, .95f * (.82f + h % 29 / 80f), true, h % 360),
                     "grass" => ModelLibrary.Place("shrub", props, Gathered(at), .55f * (.8f + h % 41 / 82f), true, h % 360),
-                    "rock" => StoneKit.Rock(props, at, h, .85f + h % 25 / 100f),
+                    "rock" => StoneKit.Rock(props, at, h, .85f + h % 25 / 100f, harvest: true),
                     // 12-12 (QQ, Antigravity round 8 #6): Water contact depends on the submerged footprint, not crystal rarity; keep the original placement and seed.
                     _ => StoneKit.Crystal(props, at, h, r.rare, PondAtFoot(r))
                 };
@@ -992,7 +992,11 @@ namespace Lingmu.Game
                     wickBagFull = true; Session.Say("背包满了，捡不了狐火灯芯"); continue;
                 }
                 Session.Gained("item_foxwick", p); Destroy(wk); wicks.RemoveAt(i);
-                Session.Say($"捡到了狐火灯芯（{Inventory.CountOf(S.inventory, "item_foxwick")}/3）"); Session.AfterAction();
+                int held = Inventory.CountOf(S.inventory, "item_foxwick");
+                bool tower = S.world?.lighthouseLit != true;
+                bool wish = Town.QuestState(S, "lumi_wish") == "active";
+                string target = tower && wish ? "灯塔和委托各需 3 枚" : tower ? "点灯需 3 枚" : wish ? "委托需 3 枚" : "已收进背包";
+                Session.Say($"灯芯 ×{held} · {target}"); Session.AfterAction();
             }
             if (!nearWick) wickBagFull = false;
         }

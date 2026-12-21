@@ -1,0 +1,73 @@
+{
+ "_comment": "// 12-13 (QX-N, numbers/story): 今日风向只改本轮开放的远征收益；小课题按物种独立领。 建议",
+ "winds": [
+  {
+   "id": "wind_crystal",
+   "name": "晶石潮汐日",
+   "desc": "首次用石镐采远征岛岩石，多得两块雾晶。"
+  },
+  {
+   "id": "wind_nap",
+   "name": "贪睡暖风日",
+   "desc": "野宠心情放松，新结伴时好感额外加五。"
+  },
+  {
+   "id": "wind_tailwind",
+   "name": "顺风快帆日",
+   "desc": "顺风回家，全队返航好感多加一点。"
+  },
+  {
+   "id": "wind_treasure",
+   "name": "漂流秘宝日",
+   "desc": "今天打开的首个宝箱，多一份普通箱的收获。"
+  },
+  {
+   "id": "wind_berry",
+   "name": "甜果丰收日",
+   "desc": "远征采浆果或干草，每次多收一份。"
+  },
+  {
+   "id": "wind_wisp",
+   "name": "星火微雾日",
+   "desc": "夜雾里多一处狐火灯芯。"
+  }
+ ],
+ "tasks": [
+  {
+   "id": "dex_see",
+   "label": "初见留影",
+   "desc": "在远征岛遇见它",
+   "shards": 1
+  },
+  {
+   "id": "dex_catch",
+   "label": "结伴同行",
+   "desc": "捕获或安抚带回它",
+   "shards": 1
+  },
+  {
+   "id": "dex_sneak",
+   "label": "悄悄一兜",
+   "desc": "从背后扔网带回它",
+   "shards": 1
+  },
+  {
+   "id": "dex_fav_feed",
+   "label": "投其所好",
+   "desc": "喂一次它最爱的食物",
+   "shards": 1
+  },
+  {
+   "id": "dex_combo_calm",
+   "label": "顺风连携",
+   "desc": "借连携或反弹打破它的雾壳",
+   "shards": 2
+  },
+  {
+   "id": "dex_nap_spot",
+   "label": "生态记录",
+   "desc": "在野外观察它吃东西或打盹",
+   "shards": 1
+  }
+ ]
+}

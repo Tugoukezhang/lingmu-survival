@@ -27,6 +27,8 @@ namespace Lingmu.Player
         public static bool Close;
         float near;
         Vector3 dockAim;
+        internal Transform Placement { get; set; }
+        float drawerShift;
         bool atDock;
         float dockWeight, framedYaw;
         ExplorationOcclusion occlusion;
@@ -36,7 +38,7 @@ namespace Lingmu.Player
         Vector3 originalEye;
         double nextSample;
         float nudge, groundLimit = 1;
-        Vector3 focus; bool hasFocus; float k = 1; int dragTouch = -1; bool mouseDrag; float pinchFrom = -1;
+        Vector3 focus; bool hasFocus; float k = 1; int dragTouch = -1, pinchTouch = -1; bool mouseDrag; float pinchFrom = -1;
         // set by the UI: true when a screen point is over a button or panel (a drag starting there doesn't turn the camera)
         public static System.Func<Vector2, bool> OverUi;
         static bool Free(Vector2 p) => OverUi == null || !OverUi(p);
@@ -103,6 +105,7 @@ namespace Lingmu.Player
         {
             ClearSight();
             atDock = false; dockWeight = 0;
+            dragTouch = pinchTouch = -1; pinchFrom = -1; mouseDrag = false;
         }
 
         // 12-13 (QU, review round 10): Snap may pose a preview between samples without issuing an extra ground cast.
@@ -161,6 +164,13 @@ namespace Lingmu.Player
             k = Mathf.Lerp(k, groundLimit, 1 - Mathf.Exp(-Time.deltaTime * (groundLimit < k ? 12 : 3)));
             transform.position = eye + back * dist * k;
             transform.rotation = Quaternion.LookRotation(eye - transform.position, Vector3.up);
+            // Keep the placement footprint in the open part of the room, clear of the right drawer.
+            if (Placement || drawerShift > 0)
+            {
+                float shift = Placement ? Vector3.Dot(Placement.position - eye, transform.right) + dist * .21f : 0;
+                drawerShift = Mathf.MoveTowards(drawerShift, Mathf.Clamp(shift, 0, dist * .55f), 12 * Time.unscaledDeltaTime);
+                transform.position += transform.right * drawerShift;
+            }
             if (kick > 0.0005f)
             {
                 transform.position += transform.up * kick * Mathf.Sin(Time.time * 70f) + transform.right * kick * 0.6f * Mathf.Cos(Time.time * 53f);
@@ -171,28 +181,39 @@ namespace Lingmu.Player
         void ReadDrag()
         {
             Vector2 delta = Vector2.zero;
+            // Only claim fingers that started on open ground. A HUD press or joystick stays
+            // with its control even if the finger later slides into the camera area.
             var ts = Touchscreen.current;
+            int first = -1, second = -1;
+            Vector2 a = default, b = default;
             if (ts != null)
             {
-                // two fingers on the camera side: pinch to zoom (and no turning while pinching)
-                Vector2 a = default, b = default; int n = 0;
-                foreach (var t in ts.touches)
-                    if (t.press.isPressed && t.startPosition.ReadValue().x > Screen.width * dragZone) { if (n == 0) a = t.position.ReadValue(); else if (n == 1) b = t.position.ReadValue(); n++; }
-                if (n >= 2)
-                {
-                    float gap = Vector2.Distance(a, b);
-                    if (pinchFrom > 0) distance = Mathf.Clamp(distance * pinchFrom / Mathf.Max(gap, 1), minDistance, maxDistance);
-                    pinchFrom = gap; dragTouch = -1;
-                    return;
-                }
-                pinchFrom = -1;
                 foreach (var t in ts.touches)
                 {
-                    if (!t.press.isPressed) { if (t.touchId.ReadValue() == dragTouch) dragTouch = -1; continue; }
+                    if (!t.press.isPressed) continue;
                     int id = t.touchId.ReadValue();
-                    if (dragTouch == -1 && t.press.wasPressedThisFrame && t.startPosition.ReadValue().x > Screen.width * dragZone && Free(t.startPosition.ReadValue())) dragTouch = id;
-                    if (id == dragTouch) delta += t.delta.ReadValue();
+                    if (t.press.wasPressedThisFrame)
+                    {
+                        var start = t.startPosition.ReadValue();
+                        if (start.x <= Screen.width * dragZone || !Free(start)) continue;
+                    }
+                    else if (id != dragTouch && id != pinchTouch) continue;
+                    if (first < 0)
+                    {
+                        first = id; a = t.position.ReadValue(); delta = t.delta.ReadValue();
+                    }
+                    else { second = id; b = t.position.ReadValue(); break; }
                 }
+            }
+            // Rebase a new pair without a zoom jump. Either surviving finger can keep turning.
+            if (first != dragTouch || second != pinchTouch) pinchFrom = -1;
+            dragTouch = first; pinchTouch = second;
+            if (second >= 0)
+            {
+                float gap = Vector2.Distance(a, b);
+                if (pinchFrom > 0) distance = Mathf.Clamp(distance * pinchFrom / Mathf.Max(gap, 1), minDistance, maxDistance);
+                pinchFrom = gap;
+                return;
             }
             var m = Mouse.current;
             if (m != null)

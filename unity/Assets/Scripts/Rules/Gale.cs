@@ -90,7 +90,9 @@ namespace Lingmu.Rules
     public class GaleShot
     {
         public GaleBody mover; public bool mine;
-        public List<GV> path = new List<GV>();                // mover position every step
+        // A drag predicts all bodies at 120 Hz. Reserve the first two seconds without changing the replay length.
+        internal const int TraceCapacity = 256;
+        public List<GV> path = new List<GV>(TraceCapacity);                // mover position every step
         public List<List<GV>> others = new List<List<GV>>();  // every other body, every step
         public List<List<GV>> partners = new List<List<GV>>(); // 12-04 (WP-2C): party slots stay aligned through replay.
         public List<GaleHit> hits = new List<GaleHit>();
@@ -322,7 +324,7 @@ namespace Lingmu.Rules
             var m = new GaleBody { p = mover.p, v = launch, r = mover.r, mass = mover.mass };
             var bodies = others.Select(o => new GaleBody { p = o.p, v = new GV(0, 0), r = o.r, mass = o.mass }).ToList();
             var shot = new GaleShot { mover = m };
-            foreach (var _ in bodies) shot.others.Add(new List<GV>());
+            foreach (var _ in bodies) shot.others.Add(new List<GV>(GaleShot.TraceCapacity));
             int banks = 0; var lastTouch = new float[bodies.Count]; for (int i = 0; i < lastTouch.Length; i++) lastTouch[i] = -9;
             var windDir = f.wind.Norm;
             float t = 0;
@@ -389,11 +391,11 @@ namespace Lingmu.Rules
             foreach (var pet in team)
             {
                 pets.Add(pet == mover ? m : new GaleBody { p = pet.p, r = pet.r });
-                shot.partners.Add(pet == mover ? shot.path : new List<GV>());
+                shot.partners.Add(pet == mover ? shot.path : new List<GV>(GaleShot.TraceCapacity));
             }
             if (active < 0) { active = pets.Count; pets.Add(m); }
             var foes = others.Select(o => new GaleBody { p = o.p, r = o.r, mass = o.mass }).ToArray();
-            foreach (var _ in foes) shot.others.Add(new List<GV>());
+            foreach (var _ in foes) shot.others.Add(new List<GV>(GaleShot.TraceCapacity));
             var banks = new int[pets.Count]; var lastTouch = new float[pets.Count, pets.Count + foes.Length];
             var windDir = f.wind.Norm;
             int nextRail = 1;
@@ -744,9 +746,15 @@ namespace Lingmu.Rules
         // 12-13 (QX-A r3): Share the explanation with the HUD, including manual overrides. 建议
         public static string ModeHint(GaleState g, bool open, GaleFoe target = null)
         {
-            if (g.Boss && g.fog.Count > 0) return open ? "传光·破罩" : "沾光·破罩";
+            // An open tin can pass its light only to a teammate still on the field.
+            bool relay = false;
+            if (open)
+                foreach (var mate in g.team)
+                    if (mate != g.me && mate.r > 0) { relay = true; break; }
+            if (g.Boss && g.fog.Count > 0) return relay ? "传光·破罩" : "沾光·破罩";
             if (!open) return g.Boss ? "弹得远" : "弹远·破壳";
-            return AutoOpen(g, target) ? $"安心×{OpenCalm:0.##}" : "吸雾·传光";
+            if (AutoOpen(g, target)) return $"安心×{OpenCalm:0.##}";
+            return relay ? "吸雾·传光" : "吸雾团";
         }
 
         public static GaleShot Preview(GaleState g, GV dir, float power, bool? open = null)
@@ -1390,7 +1398,15 @@ namespace Lingmu.Rules
         // `minRadius` away from it on average: a loop round the pet, not a scribble on it or a line past it.
         public static bool Encircles(IList<GV> pts, GV centre, float minRadius)
         {
-            if (pts == null || pts.Count < 8) return false;
+            return CheckCircle(pts, centre, minRadius) == CircleStatus.Complete;
+        }
+
+        public enum CircleStatus { TooShort, Open, TooSmall, Complete }
+
+        // Keep UI feedback and capture on the same winding and radius thresholds.
+        public static CircleStatus CheckCircle(IList<GV> pts, GV centre, float minRadius)
+        {
+            if (pts == null || pts.Count < 8) return CircleStatus.TooShort;
             double wind = 0; float sum = 0;
             for (int i = 0; i < pts.Count; i++)
             {
@@ -1400,7 +1416,8 @@ namespace Lingmu.Rules
                 if (a.Len2 < 1e-6f || d.Len2 < 1e-6f) continue;
                 wind += Math.Atan2(GV.Cross(a, d), GV.Dot(a, d));
             }
-            return Math.Abs(wind) >= Math.PI * 2 * .82 && sum / pts.Count >= minRadius;
+            if (!(Math.Abs(wind) >= Math.PI * 2 * .82)) return CircleStatus.Open;
+            return sum / pts.Count >= minRadius ? CircleStatus.Complete : CircleStatus.TooSmall;
         }
     }
 }

@@ -168,7 +168,7 @@ namespace Lingmu.World
             }
         }
 
-        public static GameObject Rock(Transform parent, Vector3 at, int seed, float size = 0.9f)
+        public static GameObject Rock(Transform parent, Vector3 at, int seed, float size = 0.9f, bool harvest = false)
         {
             if (!stone) stone = StoneTpl();
             // 12-13 (QV, review round 11): A zero _Foot.y keeps painted crests fixed in the colour, depth and shadow passes, including Gale.
@@ -184,7 +184,7 @@ namespace Lingmu.World
                 bool wet = !arena && centre.y + offset.y - .02f * scale <= IslandTerrain.PondY;
                 var mesh = RockMesh(id % 12, pebble, submerged: wet);
                 var view = Piece(root.transform, mesh, stone, offset, scale);
-                Tint(view, mesh, id, wet);
+                Tint(view, mesh, id, wet, harvest && !pebble && !wet);
             }
             Place(seed, false, Vector3.zero, size * (0.9f + (float)rnd.NextDouble() * 0.25f));
             int extra = seed % 3;                                  // a smaller stone or two at its foot
@@ -336,7 +336,7 @@ namespace Lingmu.World
                     // 12-08 (QM, Antigravity round 7 #3: "fluorescent cyan prisms jump out of the matte meadow like a sci-fi ore
                     // node"): about a quarter less saturated, a soft sea-salt blue; still the coolest thing on the island 建议
                     crystal.SetColor("_BaseColor", new Color(0.58f, 0.82f, 0.90f));
-                    crystal.SetColor("_ShadowColor", new Color(0.24f, 0.44f, 0.58f));
+                    crystal.SetColor("_ShadowColor", new Color(0.13f, 0.34f, 0.53f));
                     crystal.SetColor("_EmissionColor", new Color(0.26f, 0.57f, 0.68f));
 
                     crystalRare = new Material(sh) { name = "CrystalRare faceted", enableInstancing = true };
@@ -531,7 +531,7 @@ namespace Lingmu.World
         }
 
         // 12-13 (QV, review round 11): Change the mid channel of the blue-grey wash, keeping its extrema. No material clone or placement RNG. 建议
-        static void Tint(MeshRenderer view, Mesh mesh, int id, bool wet)
+        static void Tint(MeshRenderer view, Mesh mesh, int id, bool wet, bool harvest = false)
         {
             uint h = unchecked((uint)id * 2654435761u);
             h ^= h >> 16;
@@ -540,6 +540,7 @@ namespace Lingmu.World
             float green = value * (1f + hue * (6f * (130 - 102) / 115f));
             rockTint ??= new MaterialPropertyBlock();
             rockTint.Clear();
+            if (harvest) rockTint.SetFloat("_Quarry", 1);
             rockTint.SetColor(TintId, new Color(value, green, value, 1));
             // 12-13 (QV, review round 11): Wet V is local height. Clamp to the dark bottom wash through the waterline, then run to the pale slate below the atlas moss. 建议
             if (wet)
@@ -664,7 +665,7 @@ namespace Lingmu.World
                         int a = tri[t + j], b = tri[t + (j + 1) % 3];
                         bend[a] = Mathf.Max(bend[a], Vector3.Dot(normals[a], (v[b] - v[a]).normalized));
                     }
-                Color shadow = Pigment(87, 91, 93), lip = Pigment(186, 183, 168), moss = Pigment(104, 119, 86);
+                Color shadow = Pigment(61, 71, 82), lip = Pigment(216, 195, 152), moss = Pigment(104, 119, 86);
                 for (int i = 0; i < count; i++)
                 {
                     float h = (v[i].y - low.y) / size.y;
@@ -673,7 +674,7 @@ namespace Lingmu.World
                     float edge = Mathf.Clamp01(1 - Mathf.Abs(normals[i].y - .69f) * 4.8f) * (1 - seat);
                     // 12-13 (QX-G, ground/stone): The old clipped patch left light RGB even at zero coverage. Keep that highlight on stone shoulders only. 建议
                     float recess = Mathf.Max(fold, seat);
-                    float stain = Mathf.Lerp(.17f * edge, .36f, recess);
+                    float stain = Mathf.Lerp(.36f * edge, .57f, recess);
                     Color wash = Color.Lerp(lip, shadow, recess);
                     wash = Color.Lerp(wash, moss, fold * .58f);
                     wash.a = stain; paint[i] = wash;
@@ -831,7 +832,7 @@ namespace Lingmu.World
             List<Color32> paint, int end, float phase)
         {
             int at = -1;
-            float best = .045f;
+            float best = .021f;
             for (int t = 0; t < end; t += 3)
             {
                 int p = tri[t], q = tri[t + 1], r = tri[t + 2];
@@ -843,8 +844,8 @@ namespace Lingmu.World
             }
             if (at < 0) return;
             int a = tri[at], b = tri[at + 1], c = tri[at + 2];
-            float width = Mathf.Min(.068f, .021f / Vector3.Distance(v[a], v[b]));
-            Color dark = Pigment(63, 69, 75);
+            float width = Mathf.Min(.092f, .035f / Vector3.Distance(v[a], v[b]));
+            Color dark = Pigment(46, 53, 68), rim = Pigment(239, 178, 88);
             int Point(float along, float across, float ink)
             {
                 float u = (1 - along) * (.42f + .16f * phase) + across;
@@ -853,14 +854,14 @@ namespace Lingmu.World
                 uv.Add(uv[a] * w + uv[b] * u + uv[c] * along);
                 normals.Add((normals[a] * w + normals[b] * u + normals[c] * along).normalized);
                 Color wash = (Color)paint[a] * w + (Color)paint[b] * u + (Color)paint[c] * along;
-                paint.Add(Color.Lerp(wash, dark, ink));
+                paint.Add(Color.Lerp(wash, ink < 0 ? rim : dark, Mathf.Abs(ink)));
                 return v.Count - 1;
             }
             // 12-13 (QX-G, ground/stone): Narrow the second shoulder and feather both ends. The original winding carries through both fans. 建议
             int start = Point(.06f, 0, 0), tip = Point(.79f, .013f, 0);
-            int l = Point(.29f, .047f - width, 0), m = Point(.29f, .047f, .84f), r1 = Point(.29f, .047f + width, 0);
+            int l = Point(.29f, .047f - width, 0), m = Point(.29f, .047f, 1), r1 = Point(.29f, .047f + width, -.84f);
             width *= .62f;
-            int l2 = Point(.51f, -.018f - width, 0), m2 = Point(.51f, -.018f, .72f), r2 = Point(.51f, -.018f + width, 0);
+            int l2 = Point(.51f, -.018f - width, 0), m2 = Point(.51f, -.018f, .91f), r2 = Point(.51f, -.018f + width, -.67f);
             tri[at + 2] = start;
             tri.InsertRange(end, new[] {
                 a,start,l, start,m,l, start,r1,m, start,b,r1,

@@ -23,6 +23,9 @@ namespace Lingmu.World
         public static Vector2 HomeChestCentre(HomeIslandLayout layout) =>
             new Vector2(layout.Storage.x + .68f, layout.Storage.y - .35f);
 
+        internal static Vector2 HomeWoodpileCentre(HomeIslandLayout layout) =>
+            new Vector2(layout.Campfire.x - .26f, layout.Campfire.y + .24f);
+
         public static Vector2 HomeBowlCentre(HomeIslandLayout layout)
         {
             var lot = layout.ExpandRect;
@@ -132,7 +135,7 @@ namespace Lingmu.World
         byte[] kinds; int kw, kh;
         Mesh top, cliff, water, campDetails;
         Texture2D campPalette;
-        Material campMat;
+        Material campMat, logMat;
         Material topMat, cliffMat, waterMat;
         // 12-13 (QX-G, ground/stone): The small buried endstone and its attached contact mark belong to the terrain, never the harvest list.
         GameObject sillRock;
@@ -199,8 +202,8 @@ namespace Lingmu.World
             if (sillRock) { sillRock.SetActive(false); Drop(sillRock); sillRock = null; }
             Drop(ground); Drop(splatMap);
             Drop(top); Drop(cliff); Drop(water); Drop(topMat); Drop(cliffMat); Drop(waterMat);
-            Drop(campDetails); Drop(campPalette); Drop(campMat);
-            campDetails = null; campPalette = null; campMat = null;
+            Drop(campDetails); Drop(campPalette); Drop(campMat); Drop(logMat);
+            campDetails = null; campPalette = null; campMat = logMat = null;
             Drop(stoneMesh); Drop(stoneMat); stoneMesh = null; stoneMat = null;
             ground = splatMap = null; top = cliff = water = null;
             topMat = cliffMat = waterMat = null;
@@ -240,6 +243,20 @@ namespace Lingmu.World
                 topMat.SetTexture("_ReliefMap", relief);
                 topMat.SetVector("_SurfaceDetail", new Vector4(UsesGroundZones ? 1 : .48f, S.field.HasValue ? 1 : 0,
                     Flush ? S.cols * .5f : 0, Flush ? S.rows * .5f : 0));
+            }
+            if (!ReferencePaint && UsesGroundZones && topMat.HasProperty("_Orchard"))
+            {
+                var meadow = Resources.Load<Texture2D>("Textures/Ground/SunGrass");
+                var trail = Resources.Load<Texture2D>("Textures/Ground/OrchardTrail");
+                if (meadow && trail)
+                {
+                    topMat.SetTexture("_MeadowMap", meadow);
+                    topMat.SetTexture("_PathMap", trail);
+                    var scale = topMat.GetVector("_TileScales");
+                    scale.y = 1f / 7.85f; scale.z = 1f / 3.75f;
+                    topMat.SetVector("_TileScales", scale);
+                    topMat.SetFloat("_Orchard", 1);
+                }
             }
             if (topMat.HasProperty("_GroundZones")) topMat.SetFloat("_GroundZones", UsesGroundZones ? 1 : 0);
             topMat.SetColor("_BaseColor", Color.white); topMat.SetTexture("_BaseMap", ground);
@@ -293,7 +310,9 @@ namespace Lingmu.World
                 campMat.SetTexture("_BaseMap", campPalette);
                 campMat.SetColor("_BaseColor", Color.white);
                 campMat.SetShaderPassEnabled("SRPDefaultUnlit", false);
-                Show("Camp details", campDetails, campMat);
+                logMat = new Material(campMat) { name = "Split firewood", hideFlags = HideFlags.DontSave };
+                logMat.SetTexture("_BaseMap", Resources.Load<Texture2D>("Terrain/CampTimber"));
+                Show("Camp details", campDetails, campMat).sharedMaterials = new[] { campMat, logMat };
                 // 12-13 (QX-G, ground/stone): One low natural stone beds the cut sill beside the farm corner, clear of the route and existing log. No collider or interaction. 建议
                 if (Application.isPlaying && !ReferencePaint)
                 {
@@ -319,7 +338,7 @@ namespace Lingmu.World
             }
         }
 
-        void Show(string label, Mesh mesh, Material mat)
+        MeshRenderer Show(string label, Mesh mesh, Material mat)
         {
             var t = transform.Find(label);
             if (!t) { t = new GameObject(label).transform; t.SetParent(transform, false); }
@@ -334,6 +353,7 @@ namespace Lingmu.World
                 var mc = t.GetComponent<MeshCollider>(); if (!mc) mc = t.gameObject.AddComponent<MeshCollider>();
                 mc.sharedMesh = mesh;
             }
+            return mr;
         }
 
         static float Sample(float[] a, int w, int h, float x, float y)
@@ -1088,7 +1108,7 @@ namespace Lingmu.World
             }
             void Foot(float x, float y, float rx, float ry) => Stamp(wearMap, x, y, rx, ry);
             void Corner(float x, float y) => Stamp(growthMap, x, y, 1.05f, .87f);
-            void Canopy(float x, float y) => Stamp(growthMap, x, y, 1.85f, 1.53f, true);
+            void Canopy(float x, float y) => Stamp(growthMap, x, y, 2.18f, 1.95f, true);
 
             foreach (var curve in S.curves) { Corner(curve.a.x, curve.a.y); Corner(curve.b.x, curve.b.y); }
             var home = S.home;
@@ -1101,6 +1121,9 @@ namespace Lingmu.World
                 // two smallest props' trampled patches shrink by about a quarter; the tent door and campfire keep theirs 建议
                 Foot(chest.x, chest.y + .11f, .50f, .45f);
                 Foot(home.Campfire.x + .5f, home.Campfire.y + .52f, 1.13f, .91f);
+                // The stacked logs sit outside the hearth ring. Include their cut ends in the worn patch.
+                var pile = IslandShape.HomeWoodpileCentre(home);
+                Foot(pile.x, pile.y, .89f, .86f);
                 Foot(c.x + c.w * .5f, c.y + c.h + .48f, 1.16f, .90f);
                 Foot(c.x + c.w - .5f, c.y + c.h + .52f, .48f, .40f);
                 Foot(home.ShipBox.x + .5f, home.ShipBox.y + .65f, .80f, .69f);
@@ -1139,7 +1162,12 @@ namespace Lingmu.World
                 Foot(expedition.landing.tx + .5f, expedition.landing.ty + .65f, 1.32f, .90f);
                 foreach (var camp in expedition.camps) Foot(camp.tx + .5f, camp.ty + .5f, .98f, .87f);
                 foreach (var chest in expedition.chests) Foot(chest.tx + .5f, chest.ty + .59f, .70f, .66f);
-                foreach (var prop in expedition.resources) if (prop.type == "tree") Canopy(prop.tx + .5f, prop.ty + .5f);
+                foreach (var prop in expedition.resources)
+                {
+                    if (prop.type == "tree") Canopy(prop.tx + .5f, prop.ty + .5f);
+                    else if (prop.type == "crystal" || prop.type == "rock")
+                        Foot(prop.tx + .5f, prop.ty + .53f, .71f, .52f);
+                }
             }
             var centre = new Vector2(S.cols * .5f, S.rows * .5f);
             const int reach = MaskPerTile + 2;
@@ -1714,7 +1742,7 @@ x * .21f + 31.7f, y * .21f + 8.3f));
             waterMat.SetFloat("_InvShallowWidth", 1f / width);
         }
 
-        // Both camp corners share one little opaque mesh. The palette is eight texels, sampled at face centres.
+        // One mesh with a palette for the bowl and paw prints, and the inventory painting for the logs.
         Mesh HomeCampMesh(HomeIslandLayout layout)
         {
             var vertices = new List<Vector3>(); var uvs = new List<Vector2>(); var triangles = new List<int>();
@@ -1751,22 +1779,34 @@ x * .21f + 31.7f, y * .21f + 8.3f));
                 }
             }
 
-            // 12-08 (QP, Antigravity round 8 #7: "a straight-edged plain brown box beside the campfire"): the billets lay
-            // touching, flat-shaded 7-sided, so at play distance they merged into one block. Now round (smooth sides),
-            // a hand apart, fanned a little, each cut end with a darker growth ring 建议
-            void Tube(Vector3[] a, Vector3[] b, int pigment)
+            // The timber atlas has end grain on the left and bark on the right. The cut faces
+            // have separate normals from the smooth sides and no floating, coplanar discs.
+            var logs = new List<int>();
+            void Cut(Vector3[] ring, int turn)
             {
-                int first = vertices.Count; var uv = new Vector2((pigment + .5f) / colours.Length, .5f);
-                foreach (var p in a) { vertices.Add(p); uvs.Add(uv); }
-                foreach (var p in b) { vertices.Add(p); uvs.Add(uv); }
-                int n = a.Length;
-                for (int i = 0; i < n; ++i)
+                int first = vertices.Count;
+                for (int i = 0; i < ring.Length; ++i)
                 {
-                    int j = (i + 1) % n;
-                    Tri(triangles, first + i, first + j, first + n + j); Tri(triangles, first + i, first + n + j, first + n + i);
+                    float angle = (i + turn) * Tau / ring.Length;
+                    float x = Mathf.Cos(angle), y = Mathf.Sin(angle);
+                    vertices.Add(ring[i]);
+                    uvs.Add(new Vector2(.25f + .242f * x, .5f + .484f * y));
+                    if (i >= 2) Tri(logs, first, first + i - 1, first + i);
                 }
             }
-            var fire = GroundPoint(new Vector2(layout.Campfire.x - .26f, layout.Campfire.y + .24f));
+            void Tube(Vector3[] a, Vector3[] b, int turn)
+            {
+                int first = vertices.Count, n = a.Length;
+                for (int i = 0; i < n; ++i)
+                {
+                    float stripe = .5f + .46f * Mathf.Cos((i + turn) * Tau / n);
+                    vertices.Add(a[i]); uvs.Add(new Vector2(.52f, stripe));
+                    vertices.Add(b[i]); uvs.Add(new Vector2(.98f, stripe));
+                    int v = first + 2 * i, next = first + 2 * ((i + 1) % n);
+                    Tri(logs, v, next, next + 1); Tri(logs, v, next + 1, v + 1);
+                }
+            }
+            var fire = GroundPoint(IslandShape.HomeWoodpileCentre(layout));
             var pileGrain = new Vector3(.27f, 0, -.96f).normalized;
             var pileSide = Vector3.Cross(Vector3.up, pileGrain);
             for (int i = 0; i < 4; ++i) // three billets on the soil, one left on the second row
@@ -1778,9 +1818,8 @@ x * .21f + 31.7f, y * .21f + 8.3f));
                     + Vector3.up * (i == 3 ? .256f : r * .9f);
                 var back = Ring(middle - grain * (.28f + .018f * i), side * r, Vector3.up * r, 10);
                 var cut = Ring(middle + grain * (.30f - .023f * i), side * r, Vector3.up * r, 10);
-                Tube(back, cut, i % 2); Face(2, cut);
-                Face(6, Ring(middle + grain * (.304f - .023f * i), side * (r * .52f), Vector3.up * (r * .52f), 10));
-                System.Array.Reverse(back); Face(2, back);
+                Tube(back, cut, i); Cut(cut, 3 * i);
+                System.Array.Reverse(back); Cut(back, i);
             }
 
             var bowl = GroundPoint(IslandShape.HomeBowlCentre(layout));
@@ -1811,7 +1850,8 @@ x * .21f + 31.7f, y * .21f + 8.3f));
                 }
             }
             var mesh = NewMesh("Firewood, feeding bowl and tracks");
-            mesh.SetVertices(vertices); mesh.SetUVs(0, uvs); mesh.SetTriangles(triangles, 0);
+            mesh.SetVertices(vertices); mesh.SetUVs(0, uvs); mesh.subMeshCount = 2;
+            mesh.SetTriangles(triangles, 0); mesh.SetTriangles(logs, 1);
             mesh.RecalculateNormals(); mesh.RecalculateBounds(); return mesh;
         }
 

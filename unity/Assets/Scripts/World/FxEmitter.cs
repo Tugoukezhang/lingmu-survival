@@ -110,22 +110,19 @@ namespace Lingmu.World
             var rot = smoke.rotationOverLifetime; rot.enabled = true; rot.z = new ParticleSystem.MinMaxCurve(-0.4f, 0.4f);
 
             fireSystems = new[] { embers, smoke };
-            var ftex = Resources.Load<Texture2D>("UI/Fx/flame");
-            var fmat = Mat("FxAdd");
-            if (ftex && fmat)
+            var ftex = Resources.Load<Texture2D>("Vfx/FireInk");
+            var grain = Resources.Load<Texture2D>("Vfx/GaleGrain");
+            var shader = Resources.Load<Shader>("Shaders/LingmuHearth");
+            if (ftex && grain && shader)
             {
-                flamePaint = new Material(fmat) { name = "painted fire" }; flamePaint.SetTexture("_BaseMap", ftex);
-                flamePaint.SetColor("_BaseColor", new Color(1f,.82f,.62f,.87f));
-                flameCards = new Transform[2];
-                for (int i = 0; i < flameCards.Length; i++)
-                {
-                    var q = GameObject.CreatePrimitive(PrimitiveType.Quad);
-                    var collider = q.GetComponent<Collider>(); collider.enabled = false; Destroy(collider);
-                    q.name = i == 0 ? "flame bed" : "flame tongue"; q.transform.SetParent(transform, false);
-                    var cr = q.GetComponent<Renderer>(); cr.sharedMaterial = flamePaint;
-                    cr.shadowCastingMode = ShadowCastingMode.Off; cr.receiveShadows = false;
-                    q.AddComponent<FaceCamera>(); flameCards[i] = q.transform;
-                }
+                flamePaint = new Material(shader) { name = "painted fire" };
+                flamePaint.SetTexture("_BaseMap", ftex);
+                flamePaint.SetTexture("_Grain", grain);
+                flamePaint.SetFloat("_Phase", seed);
+                // The imported plume is folded into the coals at .16 of the model height.
+                // Sink the dark margins of both strokes below that surface.
+                flameCards = new[] { FlameLayer("flame bed", 0, 1.64f, .98f, -.19f),
+                                     FlameLayer("flame tongue", 1, 1.26f, 1.64f, -.13f) };
             }
             if (transform.parent)
             {
@@ -134,6 +131,38 @@ namespace Lingmu.World
             }
             if (lit) baseIntensity = lit.intensity;
             UpdateFire();
+        }
+
+        // A curved strip per stroke. The shader bends higher rows with the wind and keeps the roots planted.
+        Transform FlameLayer(string label, int layer, float width, float height, float foot)
+        {
+            var node = new GameObject(label).transform;
+            node.SetParent(transform, false);
+            node.localScale = new Vector3(width, height, width) * size;
+            node.localPosition = Vector3.up * ((height * .5f + foot) * size);
+            const int rows = 8;
+            var v = new Vector3[(rows + 1) * 3];
+            var uv = new Vector2[v.Length];
+            var tri = new int[rows * 12];
+            int k = 0;
+            for (int y = 0; y <= rows; y++)
+                for (int x = 0; x < 3; x++)
+                {
+                    int i = y * 3 + x;
+                    v[i] = new Vector3(x * .5f - .5f, y / (float)rows - .5f, x == 1 ? .08f : -.08f);
+                    uv[i] = new Vector2(layer, 0);
+                    if (x == 2 || y == rows) continue;
+                    tri[k++] = i; tri[k++] = i + 3; tri[k++] = i + 4;
+                    tri[k++] = i; tri[k++] = i + 4; tri[k++] = i + 1;
+                }
+            var mesh = new Mesh { name = label, vertices = v, uv = uv, triangles = tri,
+                bounds = new Bounds(Vector3.zero, Vector3.one * 1.7f) };
+            owned.Add(mesh);
+            node.gameObject.AddComponent<MeshFilter>().sharedMesh = mesh;
+            var cr = node.gameObject.AddComponent<MeshRenderer>();
+            cr.sharedMaterial = flamePaint;
+            cr.shadowCastingMode = ShadowCastingMode.Off; cr.receiveShadows = false;
+            return node;
         }
 
         // 11-28 owner: "喷泉和火焰现在看起来都是不动的". The Tripo fountain and campfire carry their water jet and flames as
@@ -163,8 +192,8 @@ namespace Lingmu.World
         {
             if (flamePaint) Destroy(flamePaint);
             if (overlay) Destroy(overlay);
-            foreach (var o in fountainOwned) if (o) Destroy(o);
-            fountainOwned.Clear();
+            foreach (var o in owned) if (o) Destroy(o);
+            owned.Clear();
         }
 
         void Update()
@@ -184,19 +213,10 @@ namespace Lingmu.World
             }
             if (!burning) return;
             if (lit) lit.intensity = baseIntensity * (.83f + .17f * Mathf.PerlinNoise(Time.time * 4.6f, seed));
-            for (int i = 0; i < flameCards.Length; i++)
-            {
-                bool baseLayer = i == 0;
-                float sway = Mathf.Sin(Time.time * (baseLayer ? 4.1f : 5.7f) + seed + i);
-                float height = (baseLayer ? .70f : 1.02f) * size * (1 + .075f * sway);
-                flameCards[i].localScale = new Vector3((baseLayer ? 1.35f : .63f) * size, height, 1);
-                flameCards[i].localPosition = new Vector3((baseLayer ? 0 : .08f * sway) * size,
-                    height * .5f + (baseLayer ? .06f : .30f) * size, 0);
-            }
         }
 
         // ---------- fountain ----------
-        readonly System.Collections.Generic.List<Object> fountainOwned = new System.Collections.Generic.List<Object>();
+        readonly System.Collections.Generic.List<Object> owned = new System.Collections.Generic.List<Object>();
 
         void Fountain()
         {
@@ -258,7 +278,7 @@ namespace Lingmu.World
                 m.SetFloat("_ClipY", clipY);
                 m.SetFloat("_WaterY", waterY);
                 r.sharedMaterials = new[] { m };
-                fountainOwned.Add(m);
+                owned.Add(m);
             }
         }
 
@@ -269,7 +289,7 @@ namespace Lingmu.World
             var stoneMat = stoneTpl ? new Material(stoneTpl) { name = "fountain nozzle" } : new Material(Shader.Find("Universal Render Pipeline/Lit")) { name = "fountain nozzle" };
             stoneMat.SetColor("_BaseColor", new Color(0.84f, 0.76f, 0.62f));
             if (stoneMat.HasProperty("_Smoothness")) stoneMat.SetFloat("_Smoothness", 0.14f);
-            fountainOwned.Add(stoneMat);
+            owned.Add(stoneMat);
             void NozzlePart(string label, PrimitiveType type, Vector3 pos, Vector3 scale)
             {
                 var g = GameObject.CreatePrimitive(type);
@@ -290,7 +310,7 @@ namespace Lingmu.World
             wMat.SetColor("_ShallowColor", new Color(0.56f, 0.88f, 0.96f, 0.56f));
             wMat.SetColor("_HighlightColor", new Color(0.96f, 0.99f, 1.0f, 0.90f));
             wMat.SetFloat("_ScrollSpeed", 1.7f);
-            fountainOwned.Add(wMat);
+            owned.Add(wMat);
 
             // Upward central spout column + 4 parabolic translucent water arcs falling back into the basin
             var mesh = new Mesh { name = "fountain water streams" };
@@ -349,7 +369,7 @@ namespace Lingmu.World
 
             mesh.SetVertices(verts); mesh.SetNormals(norms); mesh.SetUVs(0, uvs); mesh.SetTriangles(tris, 0);
             mesh.RecalculateBounds();
-            fountainOwned.Add(mesh);
+            owned.Add(mesh);
 
             var streamGo = new GameObject("water streams");
             streamGo.transform.SetParent(transform, false);

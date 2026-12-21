@@ -180,11 +180,13 @@ namespace Lingmu.World
                 {
                     if (!zones) { AddBlade(leaves, x, y, h, w, yaw, lean); return; }
                     float growth = terrain.LongGrassAt(x, y), cover = terrain.PlantCoverAt(x, y);
-                    if (cover < .14f || KeepRoll(x, y) > cover * Mathf.Lerp(.10f, 1f, growth)) return;
+                    if (cover < .14f || KeepRoll(x, y) > cover * Mathf.Lerp(.062f, 1f, growth)) return;
                     float flow = Mathf.PerlinNoise(x * .29f + (seed & 63), y * .29f + 7) * 245f;
                     flow = terrain.GrassHeadingAt(x, y, flow);
-                    float size = Mathf.Lerp(.40f, 1.18f, growth);
-                    AddBlade(leaves, x, y, h * size, w * Mathf.Lerp(.53f, 1.08f, growth),
+                    // Keep the wide, crossed blades off worn shoulders while retaining the low verge.
+                    float edge = Mathf.Lerp(1f, .73f, terrain.VergeAt(x, y) * (1f - growth));
+                    float size = Mathf.Lerp(.39f, 1.32f, growth) * edge;
+                    AddBlade(leaves, x, y, h * size, w * Mathf.Lerp(.53f, 1.08f, growth) * edge,
                         Mathf.LerpAngle(flow, yaw, .24f), lean * Mathf.Lerp(.55f, 1.18f, growth));
                 }
                 void Colony(float x, float y, int count, float spread)
@@ -200,7 +202,7 @@ namespace Lingmu.World
                         float px = x + rad * Mathf.Cos(ang), py = y + rad * Mathf.Sin(ang);
                         if (!Free(px, py) || terrain.GrassAt(px, py) < .38f) continue;
                         int kind = j == 1 ? Mathf.Min(1, heads.Length - 1) : j == 2 ? accent : 0;
-                        float s = size * (.76f + R() * .47f);
+                        float s = size * (.71f + R() * .48f) * (j == 0 ? 1.26f : 1);
                         float stem = .095f + .073f * R() + (j == 0 ? .045f : 0);
                         var p = new Vector3(px, terrain.SurfaceHeightAt(px, py) + stem, -py);
                         var rot = Quaternion.Euler(0, R() * 360, 0) * Quaternion.Euler(53 + 24 * R(), 0, 0);
@@ -384,7 +386,7 @@ namespace Lingmu.World
         // 12-12 (QT, precision round): One mesh and one existing grass pass. Cap at 240 cards (480 triangles) across the whole island. 建议
         void BuildDetails(Matrix4x4 world)
         {
-            var sheet = Resources.Load<Texture2D>("Textures/Ground/meadow_scatter");
+            var sheet = Resources.Load<Texture2D>("Textures/Ground/BloomSprigs");
             if (!sheet) return;
             var shape = terrain.Layout;
             var paths = shape.PathSegments();
@@ -412,7 +414,7 @@ namespace Lingmu.World
             void Card(Vector2 p, int kind, float width, float turn)
             {
                 detailFeet.Add(p);
-                float foot = kind < 3 ? .17f : .27f;
+                float foot = kind < 3 ? .13f : .25f;
                 var side = new Vector2(Mathf.Cos(turn), Mathf.Sin(turn));
                 float ground = terrain.SurfaceHeightAt(p.x, p.y);
                 for (int j = 0; j <= 1; ++j) for (int i = 0; i <= 1; ++i)
@@ -441,16 +443,18 @@ namespace Lingmu.World
                 {
                     Tree => roll < .32f ? Mushrooms : roll < .60f ? Leaves : Clover,
                     Rock => roll < .55f ? Pebbles : Buttercups,
-                    _ => roll < .15f ? Mushrooms : roll < .35f ? Daisy : roll < .55f ? Buttercups :
-                        roll < .65f ? Leaves : roll < .84f ? Clover : Pebbles
+                    _ => roll < .08f ? Mushrooms : roll < .42f ? Daisy : roll < .73f ? Buttercups :
+                        roll < .80f ? Leaves : roll < .92f ? Clover : Pebbles
                 };
-                Card(p, kind, (kind == Leaves ? .31f : .46f) + .11f * Roll(id, 2), turn);
+                bool blossom = kind == Daisy || kind == Buttercups;
+                Card(p, kind, (kind == Leaves ? .31f : blossom ? .58f : .46f) + .11f * Roll(id, 2), turn);
                 int count = Roll(id, 3) < .36f ? 2 : 1;
                 for (int k = 0; k < count; ++k)
                 {
                     float angle = turn + k * 2.48f;
                     var q = p + new Vector2(Mathf.Cos(angle), Mathf.Sin(angle)) * (.31f + .16f * Roll(id, 4 + k));
-                    int echo = k == 0 && kind != Clover ? Clover : habitat == Tree ? Leaves : Daisy;
+                    int echo = blossom && k == 0 ? (kind == Daisy ? Buttercups : Daisy)
+                        : k == 0 && kind != Clover ? Clover : habitat == Tree ? Leaves : Daisy;
                     if (ClearAt(q)) Card(q, echo, .24f + .12f * Roll(id, 6 + k), angle);
                 }
                 return true;
@@ -465,7 +469,7 @@ namespace Lingmu.World
             {
                 if (w <= 0) continue;
                 var d = b - a; float length = d.magnitude;
-                for (float s = .72f; s < length; s += 1.19f + 1.26f * Roll(key, 9))
+                for (float s = .72f; s < length; s += .92f + .98f * Roll(key, 9))
                 {
                     key++;
                     float t = s / length;

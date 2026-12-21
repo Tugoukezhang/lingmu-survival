@@ -157,6 +157,7 @@ namespace Lingmu.World
             if (!rain && !night) Air();
             if (!rain && phase == "day" && session.Area is HomeArea or TownArea) Butterflies();
             if (!rain && (night || dusk)) Fireflies();
+            if (!rain && !night && weather == "sunny") CanopyLight();
             pool.Flush();
         }
 
@@ -326,19 +327,61 @@ namespace Lingmu.World
         static float Wrap(float value, float origin) => Mathf.Repeat(value - origin + 6, 12) + origin - 6;
 
         // 12-12 (QS, review round 10): World-space wrapping keeps the breeze independent of camera turns. Clear the player's face and soften both sides of a wrap. 建议
+        // The tree anchors both the shafts and the moving flecks at their feet.
+        void CanopyLight()
+        {
+            var cam = Camera.main;
+            if (!cam) return;
+            var ray = RenderSettings.sun ? RenderSettings.sun.transform.forward : new Vector3(.68f, -1, .2f);
+            ray = Vector3.ProjectOnPlane(ray, Vector3.up).normalized;
+            var side = Vector3.ProjectOnPlane(cam.transform.right, Vector3.up).normalized;
+            float sun = dusk ? Mathf.InverseLerp(GameTime.NightStart, GameTime.DuskStart, session.S.clock) : 1;
+            float range = DeviceTier.ReduceParticles ? 6 : 9;
+            foreach (var tree in Foliage.Crowns)
+            {
+                if (!tree || tree.gameObject.scene != gameObject.scene || !tree.gameObject.activeInHierarchy) continue;
+                var root = tree.position;
+                if ((root - focus).sqrMagnitude > (range + 3) * (range + 3)) continue;
+                float seed = Salt(Mathf.RoundToInt(root.x * 37 - root.z * 61));
+                float sway = Mathf.Sin(.86f * time + seed * Tau);
+                var p = root + ray * (1.12f + seed) + wind * (.12f * sway);
+                float d = (p - focus).sqrMagnitude;
+                float fade = sun * Mathf.InverseLerp(range * range, 14, d) * Mathf.InverseLerp(.5f, 3, d);
+                if (fade < .02f || land.GroundAt(p) == null || land.WaterDepthAt(p.x, -p.z) > .02f) continue;
+                p.y = land.FootHeightAt(p.x, -p.z) + .045f;
+                var warm = new Color(1, dusk ? .66f : .89f, dusk ? .34f : .56f, fade * (.17f + .047f * sway));
+                var across = Quaternion.AngleAxis(seed * 360 + 5 * sway, Vector3.up) * Vector3.right;
+                pool.Plane(Cell.Fleck, p, across * 3.2f, Vector3.Cross(across, Vector3.up) * 2.6f, warm);
+                if (DeviceTier.ReduceParticles) continue;
+                var span = Vector3.up * (2.92f + .48f * seed) - ray * (1.12f + seed);
+                warm.a *= .56f;
+                pool.Plane(Cell.Ray, p + span * .5f, side * (1.34f + seed), span, warm);
+                for (int j = 0; j < 2; j++)
+                {
+                    float t = Mathf.Repeat(.23f * time + seed + j * .47f, 1);
+                    var mote = p + span * (.16f + .5f * t) + side * (.34f * Mathf.Sin(t * Tau + seed));
+                    pool.Card(Cell.Seed, mote, .22f, .22f, new Color(1, .88f, .53f, fade * .68f * Mathf.Sin(t * Mathf.PI)));
+                }
+            }
+        }
+
         void Air()
         {
             float sun = dusk ? Mathf.InverseLerp(GameTime.NightStart, GameTime.DuskStart, session.S.clock % GameTime.Bedtime) : 1;
             float light = sun * (weather == "sunny" ? 1 : .45f);
-            for (int i = 0; i < (dusk ? 14 : 20); i++)
+            // Keep the near field clear. Pairs of petals ride the same gust, then separate.
+            int leaves = dusk ? 0 : DeviceTier.ReduceParticles ? 3 : 6;
+            for (int i = 0; i < 14 + leaves; i++)
             {
                 bool dust = i < 14;
-                float r = Salt(i), w = Salt(i + 21);
-                float age = Mathf.Repeat(time / (5 + 3 * w) + r, 1);
+                int lane = dust || i < 17 ? i : i - 3;
+                float r = Salt(i), w = Salt(lane + 21);
+                float age = Mathf.Repeat(time / (5 + 3 * w) + Salt(lane) - (i == lane ? 0 : .084f), 1);
                 float sway = Mathf.Sin(Tau * (age + w));
-                Vector3 p = wind * (age * (dust ? 1.2f : 3.6f));
-                p.x = Wrap(p.x + 12 * Salt(i + 42), focus.x);
-                p.z = Wrap(p.z + 12 * Salt(i + 63) + .22f * sway, focus.z);
+                Vector3 p = wind * (age * (dust ? 1.2f : 4.8f));
+                if (!dust) p += Vector3.Cross(Vector3.up, wind) * (.57f * sway + .65f * r);
+                p.x = Wrap(p.x + 12 * Salt(lane + 42), focus.x);
+                p.z = Wrap(p.z + 12 * Salt(lane + 63) + .22f * sway, focus.z);
                 Vector3 delta = p - focus;
                 float edge = Mathf.Max(Mathf.Abs(delta.x), Mathf.Abs(delta.z));
                 float a = light * Fade(age) * Mathf.Clamp01(6 - edge) * Mathf.InverseLerp(.7f, 1.6f, edge);
@@ -350,8 +393,9 @@ namespace Lingmu.World
                 }
                 else
                 {
-                    float size = .105f + .068f * r;
-                    pool.Card(i % 3 == 0 ? Cell.Leaf : Cell.Petal, p, size * (.73f + .27f * sway), size,
+                    float size = .145f + .085f * r;
+                    p.y += .25f * Mathf.Sin(age * Tau * 2 + r * Tau);
+                    pool.Card(i % 3 == 0 ? Cell.Leaf : Cell.Petal, p, size * (.31f + .69f * Mathf.Abs(sway)), size,
                         new Color(1, 1, 1, a * .92f), Tau * (age + w) + .48f * sway);
                 }
             }
@@ -380,14 +424,36 @@ namespace Lingmu.World
         // 12-13 (QV, review round 11): Keep two nearby groups. Rank live lights ahead of equally close verges without sorting or copying the swarm. 建议
         void Fireflies()
         {
+            var cam = Camera.main;
+            if (!cam) return;
+            // Anchor thin, slowly moving wisps to the middle distance, behind the party.
+            if (night && !DeviceTier.ReduceParticles)
+            {
+                foreach (var tree in Foliage.Crowns)
+                {
+                    if (!tree || tree.gameObject.scene != gameObject.scene || !tree.gameObject.activeInHierarchy) continue;
+                    var p = tree.position;
+                    float d = (p - focus).sqrMagnitude;
+                    if (d <= 10 || d >= 160 || Vector3.Dot(p - focus, cam.transform.forward) < 1) continue;
+                    float phase = .26f * time + p.x * 3 + p.z;
+                    p += wind * (.46f * Mathf.Sin(phase)) + Vector3.up * .44f;
+                    float a = Mathf.InverseLerp(10, 32, d) * Mathf.InverseLerp(160, 70, d);
+                    pool.Card(Cell.DriftLight, p, 6.8f, 2.75f, new Color(.53f, .78f, 1, a * (.21f + .04f * Mathf.Sin(phase))));
+                }
+            }
+
             Vector3 first = default, second = default;
             float best = float.MaxValue, next = float.MaxValue, cutoff = float.MaxValue;
             void Offer(Vector3 centre, bool lit)
             {
                 centre.y = focus.y;
                 float sq = (centre - focus).sqrMagnitude;
-                if (sq >= 36) return;
-                float score = lit ? sq - 9 : sq;
+                if (sq >= 49) return;
+                var screen = cam.WorldToViewportPoint(centre + Vector3.up * .70f);
+                if (screen.z <= 0) return;
+                // Prefer a pool of warm light to either side of the hero, within the camera frame.
+                float score = sq - (lit ? 4 : 0) + Mathf.Abs(screen.y - .52f) * 16
+                    + Mathf.Abs(Mathf.Abs(screen.x - .5f) - .27f) * 21;
                 if (score >= next) { cutoff = Mathf.Min(cutoff, score); return; }
                 cutoff = next;
                 if (score < best)
@@ -408,17 +474,17 @@ namespace Lingmu.World
             foreach (var site in banks) Offer(site, false);
 
             // 12-13 (QV, review round 11): Use the same seeded orbit in both slots so changing rank cannot move a group. 建议
-            int count = DeviceTier.ReduceParticles ? 3 : 4;
+            int count = DeviceTier.ReduceParticles ? 3 : 5;
             void Cluster(Vector3 centre, float score)
             {
-                float weight = Mathf.InverseLerp(36, 12, (centre - focus).sqrMagnitude);
+                float weight = Mathf.InverseLerp(49, 14, (centre - focus).sqrMagnitude);
                 // 12-13 (QV, review round 11): Fade a group as the next site catches up to avoid popping while walking. 建议
-                weight *= Mathf.Clamp01((cutoff - score) * .5f);
+                weight *= Mathf.SmoothStep(0, 1, (cutoff - score) * .84f);
                 int seedAt = Mathf.RoundToInt(centre.x * 31 - centre.z * 73);
                 for (int i = 0; i < count; i++)
                 {
                     float r = Salt(seedAt + i), angle = Tau * (i / (float)count + .18f * r);
-                    var p = centre + new Vector3(Mathf.Cos(angle), 0, Mathf.Sin(angle)) * (.59f + .45f * r);
+                    var p = centre + new Vector3(Mathf.Cos(angle), 0, Mathf.Sin(angle)) * (.77f + .66f * r);
                     Blink(p, r, weight);
                 }
             }
@@ -429,21 +495,27 @@ namespace Lingmu.World
         // 12-12 (QS, review round 10): Independent two-to-four-second breaths. Keep the darkest part of the pulse visible and the highest point below the low branches. 建议
         void Blink(Vector3 p, float r, float strength)
         {
-            float phase = Tau * r;
-            p.x += .29f * Mathf.Sin(time * .78f + phase);
-            p.z += .24f * Mathf.Cos(time * .53f + phase);
-            // 12-13 (QV, review round 11): Check the drifted position and fade at the hero instead of crossing the face. 建议
+            // Vary wing speed by insect and let the turns drift in and out of phase.
+            float phase = Tau * r, t = time * (.76f + .47f * r);
+            Vector3 Offset(float u) => new Vector3(
+                .33f * Mathf.Sin(.83f * u + phase) + .09f * Mathf.Sin(2.2f * u - phase),
+                .13f * Mathf.Sin(1.3f * u + phase) + .045f * Mathf.Sin(2.6f * u),
+                .25f * Mathf.Cos(.59f * u + phase) + .11f * Mathf.Sin(1.63f * u));
+            var offset = Offset(t);
+            p.x += offset.x; p.z += offset.z;
             if (land.GroundAt(p) == null) return;
             strength *= Mathf.InverseLerp(.36f, .81f, (p - focus).sqrMagnitude);
-            p.y = land.FootHeightAt(p.x, -p.z) + .37f + .66f * r;
-            p.y += .12f * Mathf.Sin(time * 1.3f + phase);
+            p.y = land.FootHeightAt(p.x, -p.z) + .37f + .61f * r + offset.y;
             float pulse = .5f + .5f * Mathf.Sin(time * (1.65f + 1.4f * r) + phase);
-            // 12-13 (QV, review round 11): Keep a bright pin of light at minimum pulse and let the existing soft brush carry the halo. 建议
-            float a = (.72f + .28f * pulse) * strength * (dusk ? .77f : 1);
-            float size = .075f + .025f * pulse;
-            float halo = .24f + .085f * (.5f + .5f * Mathf.Sin(time * (1.65f + 1.4f * r) + phase - .28f));
-            pool.Card(Cell.Firefly, p, halo, halo, new Color(.82f, .90f, .36f, a * .24f));
-            pool.Card(Cell.Firefly, p, size, size, new Color(1, 1, .66f, a));
+            pulse *= pulse;
+            float a = (.31f + .69f * pulse) * strength * (dusk ? .77f : 1);
+            float size = .053f + .03f * pulse;
+            float halo = (.22f + .23f * pulse) * (.83f + .34f * r);
+            if (!DeviceTier.ReduceParticles && pulse > .28f)
+                pool.Card(Cell.Firefly, p + Offset(t - .20f) - offset, size * .7f, size * .7f,
+                    new Color(.89f, .95f, .38f, a * (pulse - .28f) * .54f));
+            pool.Card(Cell.Seed, p, halo, halo, new Color(.94f, 1, .77f, .77f * a), .6f * Mathf.Sin(time + phase));
+            pool.Card(Cell.Firefly, p, size, size, new Color(1, 1, .71f, a));
         }
 
         // 12-12 (QT, precision round): Ribbons replace the old Smoke cards. The fire switch drives the plume, embers and shared light together.
@@ -456,7 +528,7 @@ namespace Lingmu.World
                 if ((basePoint - focus).sqrMagnitude > 22 * 22) continue;
                 float s = f.fire.size, t = time + basePoint.x;
                 // 12-12 (QT, precision round): Start inside the flame tip so the smoke stays attached on small campfires. 建议
-                smoke.Add(basePoint + Vector3.up * (.75f * s), 3.25f * s);
+                smoke.Add(basePoint + Vector3.up * (.59f * s), 2.96f * s);
                 float flicker = .88f + .08f * Mathf.Sin(t * 6.2f) + .04f * Mathf.Sin(t * 11.5f);
                 // 12-12 (QT, precision round): The existing coal-bed decal and actor fill only need a restrained flickering side light. 建议
                 lights.Consider(basePoint + Vector3.up * s, .84f * flicker);
@@ -469,8 +541,9 @@ namespace Lingmu.World
                     Vector3 p = basePoint + s * (Vector3.up * (.55f + age * (1.48f + r)) + wind * (.68f * age * age));
                     p.x += s * (.27f * Mathf.Sin(i * 4 + age * 7) + .6f * (r - .5f));
                     p.z += s * .32f * Mathf.Cos(i + age * 4);
-                    float d = s * (.16f - .08f * age);
-                    pool.Card(Cell.Glow, p, d, d * 1.52f, new Color(1, .76f - .43f * age, .17f, Fade(age)), -.32f);
+                    float d = s * (.075f + .04f * r) * (1 - .61f * age);
+                    pool.Card(Cell.Glow, p, d, d * 1.68f, new Color(1, .72f - .46f * age, .12f, Fade(age)),
+                        -.36f + .24f * Mathf.Sin(age * 7 + i));
                 }
             }
         }
@@ -512,6 +585,13 @@ namespace Lingmu.World
                 float diameter = .12f + .61f * (1 - (1 - f) * (1 - f));
                 float alpha = Fade(f) * (night ? .22f : rain ? .34f : .48f);
                 pool.Plane(Cell.Ring, p, Vector3.right * diameter, Vector3.forward * diameter, new Color(.9f, 1, 1, alpha));
+                if (!DeviceTier.ReduceParticles && age > .26f && age < .84f)
+                {
+                    float inner = (age - .26f) / .58f;
+                    float span = .08f + .49f * inner;
+                    pool.Plane(Cell.Ring, p, Vector3.right * span, Vector3.forward * span,
+                        new Color(.76f, .93f, 1, Fade(inner) * (night ? .12f : .26f)));
+                }
             }
         }
     }

@@ -27,6 +27,8 @@ namespace Lingmu.Game
         public bool Alarmed { get; private set; }
         string fidget;
         bool landingPose;
+        // 12-13 (QX-N, numbers/story): A sustained nap or snack can be observed once even if it began off screen.
+        bool observed;
         int minutesOffset;
         bool restingRoute, speedParam;
         float modelHeight = .65f;
@@ -147,6 +149,7 @@ namespace Lingmu.Game
         {
             if (fidget == null && !landingPose) return;
             landingPose = false;
+            observed = false;
             if (blink) blink.Hold = false;
             if (anim && anim.runtimeAnimatorController && anim.HasState(0, Animator.StringToHash("Move")))
                 // 12-13 (QW, owner feedback): Clear a fidget quickly when notice takes over. 建议
@@ -282,6 +285,20 @@ namespace Lingmu.Game
             if (fw.sqrMagnitude > .01f) transform.rotation = Quaternion.Slerp(transform.rotation, Quaternion.LookRotation(fw), 1 - Mathf.Exp(-10 * dt));
             // 12-12 (QR, review round 9): Match stride to displacement. Fidgets and the landing nibble retain their authored rate. 建议
             bool nap = fidget == "sleep", busy = fidget != null || landingPose;
+            // 12-13 (QX-N, numbers/story): Credit a nearby, on-screen action, including the landing snack. Ignore ordinary idle and menus. 建议
+            if (!observed && !paused && (nap || fidget == "eat" || landingPose) && GroundDistanceSquared(p) <= 36f)
+            {
+                var cam = Camera.main;
+                if (cam)
+                {
+                    var screen = cam.WorldToViewportPoint(transform.position + Vector3.up * (modelHeight * .5f));
+                    if (screen.z > 0 && screen.x >= 0 && screen.x <= 1 && screen.y >= 0 && screen.y <= 1)
+                    {
+                        Growth.Observe(g.S, species, nap ? "sleep" : "eat");
+                        observed = true;
+                    }
+                }
+            }
             float v = moving ? (transform.position - beforeStep).magnitude / Mathf.Max(.001f, Time.deltaTime) : 0;
             if (speedParam) PetClips.Travel(anim, species, v, modelHeight, busy);
             phase += dt * (moving ? 9 : nap ? 2.0f : 2.7f);

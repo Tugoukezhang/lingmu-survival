@@ -59,7 +59,7 @@ namespace Lingmu.UI
             game = session;
             var area = game.Area;
             int w = walk.Cols, h = walk.Rows;
-            Bounds = Rect.MinMaxRect(area is HomeArea ? -8 : -2, area is TownArea ? -5 : -2,
+            Bounds = Rect.MinMaxRect(area is HomeArea ? -8 : -2, area is TownArea ? -12 : -2,
                 w + (area is TownArea ? 11 : area is ExpeditionArea ? 5 : 2),
                 h + (area is HomeArea || area is ExpeditionArea ? 6 : 2));
             int scale = Mathf.Min(48, Mathf.FloorToInt(1536 / Mathf.Max(Bounds.width, Bounds.height)));
@@ -80,7 +80,7 @@ namespace Lingmu.UI
             paint.SetTexture("_MainTex", coverage);
             // 12-13 (QW, owner feedback): 家园单独用细笔触整张草地，小镇铺地和远征水岸继续用原色板。
             bool home = area is HomeArea;
-            paint.SetTexture("_PaperTex", Resources.Load<Texture2D>(home ? "UI/Map/HomePaper" : "UI/Map/Paper"));
+            paint.SetTexture("_PaperTex", Resources.Load<Texture2D>("UI/Map/Fieldbook"));
             // 12-13 (QW, owner feedback): Span the initial phone view with one cloud painting, leaving mirroring for overscroll. 建议
             SkyBounds = new Rect(-15, -6, w + 25, h + 11);
             // 12-13 (QW, owner feedback): 家园陆地落在 paperUV 的首个 15 格内，避开镜像折线。围绕遮罩左上角 (-1,-1) 等比换算，保持地形与云海对齐。 建议
@@ -243,10 +243,12 @@ namespace Lingmu.UI
             var (east, north) = TownArea.Bridges();
             Bridge(east.x + 1, east.y + .5f, 1);
             float nx = north.x + .5f;
+            float landing = north.y - 4.325f;
+            Put(Ink.Islet, nx, landing - 3.05f, 8.9f, 6.4f);
             if (world?.bridge == true || world?.lighthouseBossDone == true)
             {
-                Put(Ink.North, nx, north.y - 1.65f, 3.95f);
-                Put(world.lighthouseLit ? Ink.LitTower : Ink.Tower, nx, north.y - 3.1f, 3.35f);
+                Put(Ink.North, nx, north.y - 2.15f, 4.65f);
+                Put(world.lighthouseLit ? Ink.LitTower : Ink.Tower, nx, landing - LighthouseView.BankInset, 3.35f);
             }
             else Put(Ink.Broken, nx, north.y - .85f, 2.2f);
             foreach (var h in TownArea.Houses)

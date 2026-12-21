@@ -262,6 +262,14 @@ namespace Lingmu.UI
 
         Vector3 LabelAnchor(Spot s, ActorTag a, Transform owner, Vector3 feet)
         {
+            // The cottage exit is a floor threshold. Keep the sign by the mat, clear of the hero.
+            if (s?.kind == "door" && session.Area is HouseArea)
+                return feet + new Vector3(1.02f, .04f, -1.08f);
+            if (a == null && session.Area is TownArea town)
+            {
+                if (s?.kind == "lighthouse") return town.TowerFoot + Vector3.up * 1.1f;
+                if (s?.kind == "guardian") return town.GuardianAt + Vector3.up * 1.5f;
+            }
             var anchor = a != null ? a.tag.transform.position : feet + Vector3.up * AnchorHeight(s.kind);
             if (!owner) return anchor;
             float offset;

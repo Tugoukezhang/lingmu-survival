@@ -13,11 +13,33 @@ namespace Lingmu.UI
     public partial class GameUI
     {
         // 建议：一次横屏取景 640×360，JPEG 品质 75；普通存档和备份都能独立还原照片。
-        const int PrintWidth = 640, PrintHeight = 360, JpegQuality = 75;
+        const int PrintWidth = 960, PrintHeight = 540, JpegQuality = 84;
         Texture2D endingPrint;
-        RectTransform endingSafe, captionPlate, speakerPlate;
+        RectTransform endingSafe, captionPlate, speakerPlate, tailEdge, tailFill;
         TextMeshProUGUI captionText, speakerText;
         Action endingTap;
+        Transform voice;
+        RectTransform entering;
+        float entryTime;
+
+        // Follow the final camera position, even when several frames pass between lines.
+        void LateUpdate()
+        {
+            if (openPanel != "ending") return;
+            if (voice && speakerPlate && speakerPlate.gameObject.activeInHierarchy && Camera.main)
+                FollowVoice(voice);
+            if (!entering) return;
+            float t = Mathf.Clamp01((Time.unscaledTime - entryTime) / .27f);
+            float settle = (1 - t) * (1 - t) * (1 - 1.75f * t);
+            entering.localScale = Vector3.one * (1 - .085f * settle);
+            if (t >= 1) entering = null;
+        }
+
+        void Arrive(RectTransform target)
+        {
+            entering = target; entryTime = Time.unscaledTime;
+            target.localScale = Vector3.one * .915f;
+        }
         bool guardianPress;
         Vector2 pressAt;
 
@@ -60,6 +82,7 @@ namespace Lingmu.UI
 
         void EndingPage(string name, Color background, Action tap)
         {
+            voice = null; entering = null;
             ReleaseEndingPrint(); RetireBox();
             endingTap = tap; dim.color = background;
             box = Panel(modal, name, Color.clear, FlatSmall).rectTransform.Fill();
@@ -95,6 +118,8 @@ namespace Lingmu.UI
             captionText = Label(captionPlate, "", FsBody, Ivory); captionText.Pad(38, 4, 38, 4);
             speakerPlate = Panel(endingSafe, "resident bubble", Color.white, GoalWash, false).Middle(0, 0, 68 * GridStep, 12 * GridStep);
             Tail(speakerPlate, 120, Cream, WoodMid);
+            tailEdge = (RectTransform)speakerPlate.Find("tail edge");
+            tailFill = (RectTransform)speakerPlate.Find("tail");
             speakerText = Label(speakerPlate, "", FsSub, WoodDark); speakerText.Pad(24, 8, 24, 6);
             speakerPlate.gameObject.SetActive(false);
             // 12-12 (QT, precision round): Maintain the same skip path and dark quiet action on both story pages. 建议
@@ -103,17 +128,28 @@ namespace Lingmu.UI
 
         internal void EndingCaption(string line, Transform speaker = null)
         {
+            voice = speaker;
+            Arrive(speaker ? speakerPlate : captionPlate);
             captionPlate.gameObject.SetActive(!speaker);
             speakerPlate.gameObject.SetActive(speaker);
             if (!speaker) { captionText.text = line; return; }
             speakerText.text = line;
+            FollowVoice(speaker);
+        }
+
+        void FollowVoice(Transform speaker)
+        {
             var screen = Camera.main.WorldToScreenPoint(speaker.position + Vector3.up * (GameSession.HeroHeight + .25f));
             RectTransformUtility.ScreenPointToLocalPointInRectangle(endingSafe, screen, null, out var p);
             var bounds = endingSafe.rect;
             var half = speakerPlate.sizeDelta * .5f;
+            float inset = 3 * GridStep;
             speakerPlate.anchoredPosition = new Vector2(
-                Mathf.Clamp(p.x, bounds.xMin + half.x, bounds.xMax - half.x),
-                Mathf.Clamp(p.y + half.y, bounds.yMin + half.y, bounds.yMax - half.y));
+                Mathf.Clamp(p.x, bounds.xMin + half.x + inset, bounds.xMax - half.x - inset),
+                Mathf.Clamp(p.y + half.y + 14, bounds.yMin + half.y + inset, bounds.yMax - half.y - inset));
+            float tailX = Mathf.Clamp(p.x - speakerPlate.anchoredPosition.x + half.x, 48, 2 * half.x - 48);
+            tailEdge.anchoredPosition = new Vector2(tailX, -3);
+            tailFill.anchoredPosition = new Vector2(tailX, 0);
         }
 
         // 12-12 (QT, precision round): Keep the visible return pill smaller than its padded hit area. 建议
@@ -131,6 +167,7 @@ namespace Lingmu.UI
             // 12-12 (QT, precision round): Mount the untouched camera print above a soft paper shadow. 建议
             EndingPage("ending photo", Scrim, next);
             var card = Panel(endingSafe, "print", Milk, FlatSmall, false, true).Middle(0, 22, 1008, 704);
+            if (!journal) Arrive(card);
             var image = Rect("camera still", card).TopL(24, 24, 960, 540).gameObject.AddComponent<RawImage>();
             image.raycastTarget = false;
             endingPrint = new Texture2D(2, 2, TextureFormat.RGB24, false);
@@ -145,7 +182,9 @@ namespace Lingmu.UI
                 Paper(tape, inset: 4, checks: true);
             }
             Panel(card, "rule", Rule, FlatSmall, false).LowL(82, 74, 838, 2);
-            KitImage(card, "orn_cloud", 92).LowR(16, 10, 92, 64);
+            var seal = Rect(DecorationPrefix + "lighthouse seal", card).LowR(5, 4, 100, 100).gameObject.AddComponent<RawImage>();
+            seal.raycastTarget = false;
+            seal.texture = Resources.Load<Texture2D>("Vfx/MemorySeal");
             // 12-13 (QW, owner feedback): 字幕和章末操作跟随安全区，照片题签回到次标题档。 建议
             Label(card, copy.title, FsHeading, WoodDark, true).LowL(24, 77, 960, 50);
             Label(card, EndingLines.Pick(copy.lines, w.endingPhotoDay).Replace("{day}", w.endingPhotoDay.ToString()), FsSub, WoodDark)
@@ -183,6 +222,7 @@ namespace Lingmu.UI
         internal void CloseEnding()
         {
             if (openPanel != "ending" || !session || !modal) return;
+            voice = null; entering = null;
             endingTap = null; ReleaseEndingPrint(); RetireBox();
             openPanel = null; Close();
         }

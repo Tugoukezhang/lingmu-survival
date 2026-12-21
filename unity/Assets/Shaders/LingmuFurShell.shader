@@ -26,6 +26,10 @@ Shader "Lingmu/FurShell"
         _Shell ("Shell (0 root .. 1 tip)", Range(0, 1)) = 0.5
         _FurLength ("Fur length (m, World/Fur.cs sets it from the model height)", Float) = 0.01
         _Density ("Locks per model height", Float) = 80
+        [HideInInspector] _Plume ("Tufts", 2D) = "gray" {}
+        [HideInInspector] _PlumeScale ("Body tuft scale", Float) = 0
+        [HideInInspector] _Wisp ("Outer tufts", Float) = 0
+        [HideInInspector] _CombedLayers ("Painted shell count", Float) = 0
         _Comb ("Comb (tips droop)", Range(0, 1)) = 0.35
         _Inner ("Fur facing the camera", Range(0, 1)) = 0.1
         _ShadowTint ("Shadow tone (cool sky)", Color) = (0.76, 0.79, 0.96, 1)
@@ -89,10 +93,11 @@ Shader "Lingmu/FurShell"
 
             TEXTURE2D(_BaseMap); SAMPLER(sampler_BaseMap);
             TEXTURE2D(_FurMask); SAMPLER(sampler_FurMask);
+            TEXTURE2D(_Plume); SAMPLER(sampler_Plume);
             CBUFFER_START(UnityPerMaterial)
                 float4 _BaseMap_ST, _FurMask_ST;
                 half4 _BaseColor, _ShadowTint, _DeepTint;
-                float _Shell, _FurLength, _Density, _Comb;
+                float _Shell, _FurLength, _Density, _Comb, _CombedLayers, _PlumeScale;
                 half _Inner, _Step, _Soft, _Ambient;
                 // 12-12 (QQ, GPT round 8 #1): Append the wild controls without disturbing existing material offsets.
                 half _FogKeep, _Dorsal;
@@ -114,6 +119,7 @@ Shader "Lingmu/FurShell"
                 // 12-13 (QW, owner feedback): Keep contact colour in the existing material buffer.
                 half _GaleHit;
                 half4 _GaleHitTint;
+                half _Wisp;
             CBUFFER_END
 
             // 12-12 (QT, precision round): UV3 holds bind-pose object coordinates. Limit the sphere to the muzzle and cheeks, fading out towards the fringe, ears and collar. 建议
@@ -185,7 +191,7 @@ Shader "Lingmu/FurShell"
                 {
                     half band = smoothstep(0.34h, 0.98h, grazing);
                     half scatter = saturate(0.60h + 0.40h * side) * (0.48h + 0.52h * shadow);
-                    half3 wool = lerp(pigment, 1.0h, _LitRim + 0.14h);
+                    half3 wool = lerp(pigment, 1.0h, (_LitRim + .14h) * (1.0h - .75h * _Finish.y));
                     half3 fibre = sunCol * lerp(_RimColor.rgb, half3(0.86h, 0.93h, 1.0h), night);
                     half keyEdge = band * _Rim * saturate(side + 0.22h) * shadow;
                     half skyEdge = night * _SkyRim * band * saturate(up + 0.65h);
@@ -225,18 +231,38 @@ Shader "Lingmu/FurShell"
                 // 12-12 (QT, precision round): Degenerate volume tangents must not push all locks in a single direction. Grow along the surface before smoothing face light. 建议
                 float3 t = v.tangentOS.xyz;
                 float3 vol = dot(t, t) > 1e-6 ? TransformObjectToWorldNormal(t) : n;
-                half3 grow = normalize(lerp(n, vol, 0.78h));
+                // Expand painted locks along the welded normal. A split UV normal
+                // would open the same thin seam at every layer of the tuft.
+                half3 grow = _CombedLayers > .5 ? vol : normalize(lerp(n, vol, 0.78h));
                 float2 faceXY;
                 o.fogDorsal.w = FaceVolume(v.bind, vol, faceXY);
                 float k = _Shell;
+                o.bind = v.bind * _Density;
+                // Resolve individual shells as a continuous edge, even with four
+                // layers on mobile. Plum fur has greater contrast at the rim.
+                if (_CombedLayers > .5)
+                {
+                    float depth = lerp(max(.001, -TransformWorldToView(ws).z), 1, unity_OrthoParams.w);
+                    float pixel = 2 * depth / max(.001, abs(UNITY_MATRIX_P._m11) * _ScaledScreenParams.y);
+                    // The drooping tips travel farther between two layers than the roots.
+                    // Limit that interval too, but retain the bend in a close-up.
+                    float spacing = (.80 - .16 * _Finish.y) / (1 + 2 * _Comb * saturate(-grow.y));
+                    k *= min(1, pixel * spacing * _CombedLayers / max(.00001, _FurLength));
+                    // Same bind-space brush and scale as the opaque coat, across UV cuts.
+                    float2 roots = float2(v.bind.x + .78 * v.bind.y, .17 * v.bind.y - v.bind.z);
+                    // Project the second painting across the first. Bend the outer
+                    // fibres along the lock in rest space, independent of the camera.
+                    float2 tips = float2(v.bind.x - .84 * v.bind.y, -.16 * v.bind.x - v.bind.z);
+                    tips = tips * 2.05 + float2(.013, .008) * (_Shell * _Shell);
+                    o.bind.xy = lerp(roots, tips, _Wisp) * _PlumeScale;
+                }
                 ws += grow * (_FurLength * k);
-                ws.y -= _FurLength * _Comb * k * k;   // combed: the tips settle downward
+                ws.y -= _FurLength * _Comb * k * _Shell;   // combed: the tips settle downward
                 o.positionWS = ws;
                 o.positionCS = TransformWorldToHClip(ws);
                 // 12-12 (QT, precision round): Match the body's volume blend at the base of each lock. 建议
                 o.grow = lerp(n, normalize(vol), lerp(0.90h, 1.0h, o.fogDorsal.w));
                 // 12-13 (QW, owner feedback): Reuse the body's face height without adding mesh attributes.
-                o.bind = v.bind * _Density;
                 o.uv = float3(TRANSFORM_TEX(v.uv, _BaseMap), faceXY.y);
                 // 12-12 (QQ, GPT round 8 #1): Match the body's soft shape using the base object normal, independent of shell growth and combing (0.30 建议 to 0.85 建议).
                 o.fogDorsal.x = ComputeFogFactor(o.positionCS.z);
@@ -266,10 +292,28 @@ Shader "Lingmu/FurShell"
                 half k = _Shell;
                 // 12-12 (QT, precision round): The imported vertical axis is Z. Fade unresolved locks to stable coverage across all layers and keep hardware and eyelids bare. 建议
                 float3 q = i.bind * float3(1.0, 1.0, 0.72);
-                // 12-12 (QT, precision round): Skip the eight noise hashes when the projected lock has already faded to its mean. 建议
-                half fade = smoothstep(0.30, 0.95, length(fwidth(q)));
                 half s = 0.5h;
-                UNITY_BRANCH if (fade < 1.0h) s = lerp(vnoise(q), 0.5h, fade);
+                half tuft = 0.0h;
+                half fibre = 0.0h;
+                // Sample the painted strand direction instead of eight lattice hashes
+                // on brushed pets. Coverage returns to its mean when the locks get small.
+                UNITY_BRANCH if (_CombedLayers > .5)
+                {
+                    // Use the painted texture's footprint and mean, independent of shell density.
+                    // Keep the roots filled and let individual locks taper at different lengths.
+                    half fade = smoothstep(.006, .040, length(fwidth(i.bind.xy)) / (1 + _Wisp));
+                    half strokes = SAMPLE_TEXTURE2D(_Plume, sampler_Plume, i.bind.xy).r;
+                    // Wisp has a .40 mean and sparse pale marks. As the footprint
+                    // shrinks, taper smoothly to a quiet, continuous silhouette.
+                    tuft = (strokes - lerp(.58h, .40h, _Wisp)) * (1 - fade);
+                    fibre = _Wisp * smoothstep(.012h, .104h, tuft);
+                    s += tuft * (1.10h + .94h * k) + .27h * fibre - .08h * k * _Wisp;
+                }
+                else
+                {
+                    half fade = smoothstep(.30, .95, length(fwidth(q)));
+                    if (fade < 1.0h) s = lerp(vnoise(q), 0.5h, fade);
+                }
                 // 12-13 (QW, owner feedback): Spread coverage across more of the lock and ease the last layer into the background. 建议
                 half4 mask = SAMPLE_TEXTURE2D_BIAS(_FurMask, sampler_FurMask, i.uv.xy, -0.45h);
                 half pile = mask.r * lerp(1.0h, smoothstep(0.04h, 0.30h, mask.b) * (1.0h - smoothstep(0.04h, 0.19h, mask.g)), _Plush);
@@ -278,10 +322,24 @@ Shader "Lingmu/FurShell"
                 half3 n = normalize(i.grow);
                 half3 v = normalize(GetWorldSpaceViewDir(i.positionWS));
                 // 12-12 (QT, precision round): Let the outer mobile layer survive the taper, keeping the front of each face clear. 建议
-                half fres = 1.0h - saturate(abs(dot(n, v)));
+                half grazing = abs(dot(n, v));
+                half contour = 1.0h - smoothstep(0.0h, clamp(2.0h * fwidth(grazing), 0.08h, 0.45h), grazing);
+                half fres = 1.0h - saturate(grazing);
                 // 12-13 (QW, owner feedback): A lighter shoulder keeps the individual phone shells from forming rings. 建议
+                // Keep pile on the silhouette, fading it across the eyes, collar and front-facing cloth.
+                half pileEdge = smoothstep(.16h, .84h, fres);
                 a *= lerp(_Inner, 0.94h - 0.06h * _PetCoat, fres * fres) * (1.0h - 0.68h * k * k);
+                a *= lerp(1.0h, .26h + .74h * pileEdge, _PetCoat);
+                half brushEdge = saturate(_CombedLayers) * pileEdge;
+                // Feather each exposed layer across its own projected edge. Keep a little
+                // more of the brush on the broad side of a tuft, clear of face paint.
+                a *= 1 - (.23h + .54h * contour) * brushEdge;
+                // Let individual strokes wrap onto the flanks. Respect the face,
+                // straps, ornaments and the original atlas pile mask.
+                a += fibre * pile * smoothstep(.05h, .54h, fres) * (1 - i.fogDorsal.w) * (.16h - .08h * k);
                 clip(a - 0.01h);
+                // Tint only surviving fibres. Do not revive the full stack on flat front faces.
+                a *= 1 + saturate(_CombedLayers) * (1 - i.fogDorsal.w) * (1 - pileEdge) * .92h;
 
                 // 12-12 (QR, review round 9): Use the same pigment and mip bias as the body so neighbouring tufts stay distinct. 建议
                 // 12-13 (QW, owner feedback): Sample the same softer mip as the solid coat. 建议
@@ -292,9 +350,11 @@ Shader "Lingmu/FurShell"
                 half coat = smoothstep(0.05h, 0.55h, pile);
                 // 12-12 (QT, precision round): Skip the cat-only colour correction on other shell stacks.
                 UNITY_BRANCH if (_Finish.y > 0.0h) base = PlumPile(base, coat);
-                base *= lerp(0.96h, 1.035h, k);
-                // 12-13 (QW, owner feedback): Continue the belly gradient out to the tips. Missing face coordinates leave the dye untouched. 建议
-                base *= 1.0h + 0.06h * _PetCoat * coat * saturate(-i.uv.z * 0.72h);
+                base *= lerp(0.96h, 1.035h, k) + clamp(1.35h * tuft + .15h * fibre, -.26h, .37h);
+                // Match the body's under-chin shade through the silhouette. UV.z is the bind height here.
+                half bib = smoothstep(.40h, .88h, -i.uv.z);
+                base *= 1.0h - _PetCoat * bib * half3(.14h, .17h, .18h);
+                base *= 1.0h + .055h * _PetCoat * coat * smoothstep(1.28h, 1.92h, -i.uv.z);
 
                 Light sun = GetMainLight(TransformWorldToShadowCoord(i.positionWS), i.positionWS, half4(1, 1, 1, 1));
                 // 12-12 (QT, precision round): Match the opaque coat's diffuse, warm rim and sky fill. Ease up the fibre term only towards the dyed tips. 建议
@@ -314,7 +374,7 @@ Shader "Lingmu/FurShell"
                 col += base * saturate(n.y * 0.6h + 0.4h) * _TopLift * max(sh, half3(0.26h, 0.30h, 0.44h));
                 // 12-13 (QW, owner feedback): Continue the matte lobe from the roots to the brighter tips. 建议
                 half3 edge = CoatEdge(base, sunCol, side, fres, n.y, shadow, night, coat * (0.32h + 0.14h * _PetCoat + 0.08h * k));
-                col += saturate(1.0h - col) * edge;
+                col += saturate(1.0h - col) * edge * (1 - .29h * brushEdge);
                 half ear = saturate(1.5h * mask.b - 0.5h) * _Plush;
                 half through = ear * saturate(0.32h - side) * (0.38h + 0.62h * fres * fres);
                 col += sunCol * shadow * half3(0.18h, 0.063h, 0.034h) * through;
@@ -342,13 +402,13 @@ Shader "Lingmu/FurShell"
                 // 12-13 (QV, review round 11): Match the 0.3 EV lift on the opaque coat without altering coverage. 建议
                 col += _LingmuNightTone.rgb * ((value + lift) * .14h * skyFill);   // 12-13 (QV merge review): .23 made cream fur glow pale away from lights. 建议
                 col *= 1.0h - 0.14h * i.fogDorsal.y * _Dorsal;
+                // Carry the body's plum shadow into the roots. Otherwise a bright
+                // duplicate of every fold shows through the darker neighbouring lock.
+                col *= 1.0h - _Finish.y * coat * (1 - i.fogDorsal.w) * (.235h + .12h * (1 - shadow));
                 col = lerp(MixFog(col, i.fogDorsal.x), col, _FogKeep);
                 // 12-12 (QR, review round 9): Keep the ±8% cue through fog, warming only the front by 1–2% 建议
                 half front = i.fogDorsal.z;
                 col *= 1.0h + 0.08h * front + half3(0.01h, 0.0h, -0.02h) * max(front, 0.0h);
-                // 12-12 (QR, review round 9): Feather roughly one pixel inward on rounded edges, capped at 20% shade on wild coats 建议
-                half grazing = abs(dot(n, v));
-                half contour = 1.0h - smoothstep(0.0h, clamp(2.0h * fwidth(grazing), 0.08h, 0.45h), grazing);
                 // 12-13 (QW, owner feedback): Fade the same inward contour as the body. 建议
                 col *= 1.0h - (0.20h - 0.10h * _PetCoat) * contour * _OutlineFogKeep;
                 // 12-13 (QW, owner feedback): Colour only the grazing rim. Keep face-on pigment and coverage intact. 建议

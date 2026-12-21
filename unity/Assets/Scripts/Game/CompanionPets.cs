@@ -27,6 +27,8 @@ namespace Lingmu.Game
         bool speedParam, asleep, evolved, human, clip, close, hurry;
         string species, rig, gesture;
         float height, phase, gestureAge, gestureTime, interest, roll, pitch, hop, breathing, bubbleUntil;
+        bool ran, checkingBack;
+        float lookAhead;
         float lastYaw, lastSpeed, turnLean, surge, travel, idleIn, greetAfter;
         // 12-13 (QW, owner feedback): Keep a world target while the actor turns or the player moves.
         Vector3 lookAt;
@@ -106,6 +108,7 @@ namespace Lingmu.Game
             idleIn = life.Range(3.2f, 6.1f);
             clip = close = hurry = false;
             greetAfter = travel = turnLean = surge = lastSpeed = 0;
+            ran = checkingBack = false;
             lastYaw = transform.eulerAngles.y;
             if (!bubble) bubble = WorldTag.Bubble(transform, height + .22f);
             bubble.transform.localPosition = Vector3.up * (height + .22f);
@@ -136,7 +139,7 @@ namespace Lingmu.Game
         public void Warp(Vector3 p)
         {
             // 12-12 (QR, review round 9): A warp contributes no stride or launch to the new position.
-            travel = 0; hurry = false;
+            travel = 0; hurry = ran = checkingBack = false;
             transform.position = p; Speed = 0; velocity = damp = Vector3.zero;
         }
 
@@ -162,10 +165,13 @@ namespace Lingmu.Game
             transform.position = here + step;
             // 12-12 (QR, review round 9): Match the accepted step over the Animator's real frame, cue compression while velocity still ramps. 建议
             float distance = step.magnitude;
+            // The nose can find the next bend while the accepted step still carries the old momentum.
+            lookAhead = 16 * Vector3.Dot(transform.right, to) / Mathf.Max(.38f, dist);
             travel = distance / Mathf.Max(.001f, Time.deltaTime);
             hurry = travel > 0 && desired.sqrMagnitude > 1.2f * 1.2f;
             Speed = Mathf.Lerp(Speed, distance / Mathf.Max(.001f, dt), 1 - Mathf.Exp(-14 * dt));
-            if (step.sqrMagnitude > .000003f) Face(here + step.normalized, dt, 12);
+            // A damped goal can overshoot by millimetres. Do not spin to face that last backwards correction.
+            if (travel > .16f) Face(here + step.normalized, dt, 12);
             if (step.sqrMagnitude > .00001f && asleep) Sleep(false);
         }
 
@@ -201,7 +207,7 @@ namespace Lingmu.Game
             Attend(target); Face(target, dt, 5);
         }
         // 12-13 (QW, owner feedback): A loot landing can catch the companion's eye without redirecting its feet. 建议
-        internal void Attend(Vector3 target) { interest = 1; lookAt = target; }
+        internal void Attend(Vector3 target) { checkingBack = false; interest = 1; lookAt = target; }
 
         public void Gesture(string act, float seconds = 1.1f)
         {
@@ -216,8 +222,29 @@ namespace Lingmu.Game
         public void Love()
         {
             Gesture("love", 1.12f); Mark("♪", new Color(1, .62f, .71f), 1.25f);
-            PropFx.Bits(transform.position + Vector3.up * height, "heart", new Color(1, .38f, .52f),
-                new Color(1, .72f, .77f), 10, .61f, -.025f, .13f, 1.06f, .10f);
+            GameplayFx.PetJoy(transform.position, height, GameData.Species(species).element);
+            // Fan the painted hearts across the view instead of stacking them on a single spot.
+            var hearts = PropFx.Emitter(null, "heart", -.025f);
+            var eye = Camera.main;
+            var right = eye ? eye.transform.right : Vector3.right;
+            var origin = transform.position + Vector3.up * height;
+            // At island distance the hearts need to clear the low branches just above the ears.
+            float wide = eye ? Mathf.InverseLerp(3, 7, Vector3.Distance(eye.transform.position, origin)) : 0;
+            if (wide > 0) origin = Vector3.Lerp(origin, eye.transform.position, .19f * wide);
+            hearts.transform.position = origin;
+            int count = DeviceTier.ReduceParticles ? 3 : 5;
+            for (int i = 0; i < count; i++)
+            {
+                float side = i * 2f / (count - 1) - 1;
+                bool small = i % 2 == 1;
+                float lift = Mathf.Sin(1.3f + 2.17f * i);
+                var start = origin + right * ((.16f + .07f * wide) * side) + Vector3.up * (.067f * lift);
+                float rise = (small ? .53f : .78f) + .16f * lift;
+                PropFx.Emit(hearts, start, right * (.39f * side + .066f * lift) + Vector3.up * (rise * (1 - .25f * wide)),
+                    Color.white, (small ? .106f : .162f) * (1 + .65f * wide + .13f * lift),
+                    (small ? .75f : .96f) - .125f * lift, side * 14 + 8 * lift);
+            }
+            Destroy(hearts.gameObject, 1.2f);
         }
 
         // 12-12 (QR, review round 9): Greet on entry, rearm outside the normal follow slot, and count quiet time only while planted. 建议
@@ -269,7 +296,15 @@ namespace Lingmu.Game
                 {
                     joy = bell;
                     // 12-13 (QW, owner feedback): Lean into the petting hand and settle back onto the same footprints. 建议
-                    if (gesture == "love") { lean = -5 * bell; tilt = 4 * bell; stretch = .018f * bell; }
+                    if (gesture == "love")
+                    {
+                        // Nose dips at contact, chin follows the stroke, ears settle after the cheek.
+                        float dip = Mathf.Sin(Mathf.PI * Mathf.Clamp01(u / .23f));
+                        float reach = Mathf.Sin(Mathf.PI * Mathf.Clamp01((u - .12f) / .82f));
+                        lean = 10 * dip - 8 * reach;
+                        tilt = reach * (3 + 8 * Mathf.Sin(2 * Mathf.PI * (u - .08f)));
+                        stretch = .010f * reach;
+                    }
                     else if (!clip)
                     {
                         float flight = Mathf.Clamp01((u - .08f) / .42f);
@@ -318,9 +353,30 @@ namespace Lingmu.Game
             interest = Mathf.MoveTowards(interest, 0, dt * 1.4f);
             // 12-13 (QW, owner feedback): Follow a real working tool when present. Aim at the player's chest during a quiet glance. 建议
             bool free = !asleep && !clip && gesture == null;
+            if (run && v > 1.2f) ran = true;
+            if (v <= .12f && ran)
+            {
+                ran = false;
+                if (free && interest <= 0 && session.player && !session.Clock.Paused && hero.sqrMagnitude < 16)
+                {
+                    Attend(session.player.position + Vector3.up * (.66f * GameSession.HeroHeight));
+                    checkingBack = session.S.party.Count > 0 && session.S.party[0] == Uid;
+                }
+            }
             if (free && mover && mover.Acting && hero.sqrMagnitude < 9 && mover.TryWorkingTip(out var tip)) Attend(tip);
+            // After catching up, look first, then take short turning steps until the neck can finish the glance.
+            if (v > .16f || !free || interest <= 0 || session.Clock.Paused) checkingBack = false;
+            if (checkingBack && hero.x * hero.x + hero.z * hero.z > .01f)
+            {
+                lookAt = session.player.position + Vector3.up * (.66f * GameSession.HeroHeight);
+                var direction = Quaternion.LookRotation(new Vector3(hero.x, 0, hero.z));
+                float gap = Mathf.Max(0, Quaternion.Angle(transform.rotation, direction) - 18);
+                float rate = Mathf.Min(240, gap * 7) * Mathf.SmoothStep(0, 1, (.92f - interest) / .25f);
+                transform.rotation = Quaternion.RotateTowards(transform.rotation, direction, rate * dt);
+            }
             var toward = interest > 0 ? lookAt - transform.position : hero + Vector3.up * (GameSession.HeroHeight * .7f);
-            life.Aim(dt, still && free && !session.Clock.Paused, toward, free ? interest : 0, joy, pitch, roll, asleep || clip);
+            life.Aim(dt, still && free && !session.Clock.Paused, toward, free ? interest : 0, joy, pitch, roll,
+                asleep || clip, free && !still ? lookAhead : 0);
 
             // 12-12 (QR, review round 9): Apply absolute offsets at the feet. Use body tilt only when the rig has no head. 建议
             phase += dt * (7 + Speed * 2);
@@ -460,13 +516,13 @@ namespace Lingmu.Game
             }
         }
 
-        // 12-12 (QR, review round 9): Test the middle 50% of the coat against foreground segments within 5 m in screen pixels 建议
+        // 12-12 (QR, review round 9): Keep the face clear of the pier posts and hanging lanterns within five metres.
         bool BehindPost(Camera cam, Vector3 feet)
         {
-            var mid = cam.WorldToScreenPoint(feet + Vector3.up * (Actor.BodySize.y * .5f));
+            var mid = cam.WorldToScreenPoint(feet + Vector3.up * (Actor.BodySize.y * .65f));
             if (mid.z <= 0) return false;
             float pixels = cam.pixelHeight * .5f * cam.projectionMatrix.m11;
-            float middle = Actor.BodySize.x * .25f / (cam.orthographic ? 1 : mid.z);
+            float middle = Actor.BodySize.x * .38f / (cam.orthographic ? 1 : mid.z);
             foreach (var (foot, top, radius) in posts)
             {
                 if ((feet - foot).sqrMagnitude > 25f) continue;
@@ -488,9 +544,9 @@ namespace Lingmu.Game
             if (session.indoor) return goal;
             if (pickedSpot && (heroSpeed > .45f || (goal - idleAnchor).sqrMagnitude > .25f * .25f || !Actor.Fits(idleSpot)))
                 pickedSpot = false;
-            if (pickedSpot) return idleSpot;
-            if (heroSpeed > .20f || Actor.Speed > .20f || Time.time < nextPostCheck ||
-                (Actor.transform.position - goal).sqrMagnitude > .25f * .25f) return goal;
+            if (Time.time < nextPostCheck) return pickedSpot ? idleSpot : goal;
+            if (!pickedSpot && (heroSpeed > .20f || Actor.Speed > .20f ||
+                (Actor.transform.position - goal).sqrMagnitude > .25f * .25f)) return goal;
             // 12-12 (QR, review round 9): Sample at 10 Hz and defer seaward fallback if the dock camera is still swinging by over 2.6° 建议
             nextPostCheck = Time.time + .10f;
             if (posts == null) CachePosts();
@@ -500,6 +556,8 @@ namespace Lingmu.Game
             var side = Vector3.ProjectOnPlane(cam.transform.right, Vector3.up).normalized;
             bool steady = Vector3.Dot(side, lastCameraRight) > .999f;
             lastCameraRight = side;
+            if (pickedSpot && !BehindPost(cam, idleSpot)) return idleSpot;
+            pickedSpot = false;
             if (!BehindPost(cam, goal)) return goal;
 
             // 12-12 (QR, review round 9): Both piers run south. Try inland first, allowing another half width to clear a hanging lamp 建议
@@ -529,6 +587,8 @@ namespace Lingmu.Game
             if (!Actor) { EndRest(); return; }
             var hero = session.player.position;
             float dt = Mathf.Min(.06f, Time.deltaTime);
+            // TownArea supplies the accepted walking speed while the rest of the world is paused.
+            if (session.Area is TownArea town && town.DirectingLead) { lastHero = hero; return; }
             if (session.Clock.Paused || session.Battle != null || dt <= 0) { lastHero = hero; Actor.Stop(dt); return; }
             float displacement = Vector3.Distance(hero, lastHero);
             heroSpeed = Mathf.Lerp(heroSpeed, Mathf.Min(5, displacement / dt), 1 - Mathf.Exp(-12 * dt));
@@ -704,7 +764,12 @@ namespace Lingmu.Game
                     else
                     {
                         a.Face(r.field, dt, 5);
-                        if (Time.time < r.nextFx) continue;
+                        // Check the crop just before working. A nearby tool still wins the gaze.
+                        if (Time.time < r.nextFx)
+                        {
+                            if (r.nextFx - Time.time < .45f) a.Attend(r.field + Vector3.up * .16f);
+                            continue;
+                        }
                         a.Gesture(Random.value < .72f ? "work" : "hop", 1.35f);
                         bool wet = Random.value < .5f;
                         PropFx.Bits(a.transform.position + a.transform.forward * .31f + Vector3.up * .24f,

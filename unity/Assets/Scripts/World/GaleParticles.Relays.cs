@@ -1,4 +1,4 @@
-// 12-13 (QX, battle 2.0): Teammates paint the actual effect radius. Both the floor and every moving piece use the existing pool.
+﻿// 12-13 (QX, battle 2.0): Teammates paint the actual effect radius. Both the floor and every moving piece use the existing pool.
 using UnityEngine;
 
 namespace Lingmu.World
@@ -13,29 +13,25 @@ namespace Lingmu.World
             float phase = R(0, Tau);
             float scale = Mathf.Clamp(radius / 1.4f, .72f, 1.26f);
             // 12-13 (QX, battle 2.0): Stagger two rings of falling stars so the front row reads even over the pale grass. 建议
-            int count = (school == 2 ? 14 : 10) + Detail * 2;
+            int count = (school == 2 ? 8 : 6) + Detail;
+            Emit((Brush)((int)Brush.FlameArc + school), floor, default, radius, .72f, Color.white,
+                angle: phase, spin: !reduced && Vector3.Dot(wind, right) > 0 ? -1 : 1, flat: true);
             Shock(at, radius, tint, .46f);
             Sparks(floor + Up * .34f, Up, 5 + Detail, .94f, tint);
 
             // 12-13 (QX, battle 2.0): Keep the turf visible through a softly tinted wash, with a cut-out motif above it. 建议
-            var paint = school switch
-            {
-                0 => Brush.Scorch, 2 => Brush.Sunburst, 3 => Brush.HalfMoon,
-                5 => Brush.FrostFlower, _ => Brush.Glow
-            };
             var wash = school == 3 ? new Color(.48f, .32f, .69f) : tint;
             // 12-13 (QX, battle 2.0): A second warm ring outlives the first wave. Keep the pool translucent and the heart local. 建议
             Emit(Brush.Glow, floor, default, radius * 2.45f, school == 2 ? .73f : .71f,
-                Alpha(school == 2 ? Honey : wash, school == 2 ? .85f : .49f), flat: true);
+                Alpha(school == 2 ? Honey : wash, school == 2 ? .51f : .33f), flat: true);
             if (school == 2)
             {
                 Shock(at, radius * .90f, Honey, .61f, .09f, radius * .48f);
-                Emit(Brush.Sunburst, floor + Up * (.58f * scale), default, radius * 1.23f, .59f, Milk);
+                Emit(Brush.Sunburst, floor + Up * (.41f * scale), default, radius * .86f, .51f, Milk);
             }
-            if (paint != Brush.Glow)
-                Emit(paint, floor, default, radius * 2.26f, .70f, Alpha(Color.white, .80f),
-                    spin: school == 0 ? 1.6f : -.34f, angle: school == 3 ? -.66f : 0, flat: true);
-            if (school == 1)
+            // In reduced motion keep the two wakes at the centre, inside the radius marker.
+            bool spray = school == 1 && Detail > 0;
+            if (school == 1 && !spray)
             {
                 Shock(at, radius * .88f, Zephyr, .46f, .10f);
                 Shock(at, radius * .76f, Milk, .43f, .23f);
@@ -44,13 +40,20 @@ namespace Lingmu.World
                 Puffs(floor, wind * .06f, 2 + Detail, 1.10f * scale,
                     school == 3 ? new Color(.66f, .51f, 1, .74f) : new Color(.63f, .90f, 1, .77f));
 
-            // 12-13 (QX, battle 2.0): Stagger the heights and radii. The inner row fills gaps without hiding the central actor. 建议
+            // Stagger the heights and radii. The inner row fills gaps without hiding the central actor. 建议
             for (int i = 0; i < count; i++)
             {
                 float a = phase + (i + R(-.11f, .11f)) * Tau / count;
                 var dir = Radial(a);
-                float size = R(.86f, 1.13f) * scale;
-                float delay = (i % 3) * .023f;
+                float size = R(.64f, .89f) * scale;
+                // Frost grows in three steps. Water carries low, fast spray. Leaves chase the arc.
+                float delay = school switch
+                {
+                    5 => (i % 3) * .087f,
+                    1 => .055f * (1 + Vector3.Dot(dir, right)),
+                    4 => .17f * i / count,
+                    _ => (i % 3) * .034f
+                };
                 bool outer = (i & 1) == 0;
                 var foot = floor + dir * (radius * (outer ? .83f : .58f));
                 var start = foot + Up * .21f;
@@ -61,15 +64,32 @@ namespace Lingmu.World
                     case 0:
                         Emit(Brush.FireTongue, floor, radial, size * (outer ? .91f : .68f), .62f, Milk,
                             angle: a, spin: R(-.26f, .26f), delay: delay);
-                        if (outer) Emit(Brush.GoldTip, start, dir * .44f + Up * R(1.8f, 2.75f),
-                            .23f * size, .56f, Honey, 2, 3, delay: .07f + delay);
+                        if (outer)
+                        {
+                            bool drift = Detail > 0;
+                            var lift = dir * .44f + Up * R(1.8f, 2.75f);
+                            if (drift) lift += wind * .35f + Up * .74f;
+                            Emit(Brush.GoldTip, start, lift, (drift ? .40f : .23f) * size, .56f,
+                                Honey, 2, 3, delay: .07f + delay + (drift ? .06f * (1 + Mathf.Sin(a)) : 0));
+                        }
                         break;
                     // 12-13 (QX, battle 2.0): A rolling splash crown supports a second flight of ballistic drops. 建议
                     case 1:
                         Emit(outer ? Brush.Crown : Brush.Wavelet, floor, radial, size * .86f, .57f, Color.white,
                             angle: a, delay: delay);
-                        Emit(Brush.Splash, start, dir * R(.28f, .93f) + Up * R(2.55f, 3.48f),
-                            size * .32f, .59f, Color.white, 12, .84f, -.36f * Vector3.Dot(dir, right), delay: .05f + delay);
+                        var spraySpeed = dir * R(.58f, 1.19f);
+                        float liftSpeed = R(1.65f, 2.38f) + (spray ? .85f : 0);
+                        float gravity = spray ? 16 : 12;
+                        // Solve y(t) = 0 for a drop leaving the moving crest. Reuse the two wakes
+                        // for opposite landings, without adding emitters or extending the burst.
+                        float dropHeight = start.y - Ground(start).y;
+                        float flight = spray ? (liftSpeed + Mathf.Sqrt(liftSpeed * liftSpeed + 2 * gravity * dropHeight)) / gravity : .59f;
+                        Emit(Brush.Splash, start, spraySpeed + Up * liftSpeed,
+                            size * (spray ? .51f : .32f), flight, Color.white, gravity, .84f,
+                            -.36f * Vector3.Dot(dir, right), delay: .05f + delay);
+                        if (spray && (i == 0 || i == count / 2))
+                            Shock(start + spraySpeed * flight, .43f * scale, i == 0 ? Zephyr : Milk,
+                                .14f, .05f + delay + flight);
                         break;
                     // 12-13 (QX, battle 2.0): Offset the inner shower in time and height. Short golden tails give the rain a clear direction. 建议
                     case 2:
@@ -101,6 +121,179 @@ namespace Lingmu.World
                             size * .31f, .55f, Color.white, 6, 5, a, delay: .063f + delay);
                         break;
                 }
+            }
+        }
+
+        // Both inks share the dynamic mesh and age channel used for the mist.
+        void ElementStroke(int school, bool ground, Vector3 pos, Vector3 x, Vector3 y, float alpha, float age, float phase = 0, Vector3 outward = default)
+        {
+            if (alpha <= .01f) return;
+            float u = (school % 3) / 3f;
+            // The painted rings meet at row 486. Stay in the gutter, including the ice points.
+            float v = ground ? .039f : .004f;
+            float h = ground ? .466f : .492f;
+            if (school < 3) v = ground ? .529f : .504f;
+            // The first column is the source of a three-phase fire/water sheet. Floor masks and
+            // reduced motion retain the single, fully readable emblem.
+            bool fluid = !ground && !reduced && school <= 1;
+            if (fluid) { u = 0; v = school == 0 ? .504f : .004f; }
+            var mask = new Color32(0, (byte)(ground ? 255 : fluid ? 64 : 128), 255, (byte)(255 * Mathf.Clamp01(age)));
+            var ink = new Color(1, 1, 1, alpha);
+            x *= .5f; y *= .5f;
+            // Bend the airborne paint through depth. Keep ice, light, the contact flare
+            // and the radius mark rigid. Share the same edges and UVs across the strip.
+            int steps = Detail == 0 ? 3 : 5;
+            if (ground || reduced || school is 2 or 5 || !petals.CanFit(steps + 4))
+            {
+                petals.Layer(pos - x - y, pos - x + y, pos + x + y, pos + x - y, ink, ink,
+                    u + .003f, u + 1f/3 - .003f, mask, v, v + h);
+                return;
+            }
+            if (fluid && outward.sqrMagnitude > .001f && petals.CanFit(steps * 2 + 10))
+            {
+                // Wrap two wings around the pressure front. The centre of the crest travels
+                // farther than either edge. Its lower edge stays planted until the plume breaks.
+                bool fire = school == 0;
+                float half = y.magnitude;
+                float wave = 4 * age * (1 - age);
+                float detach = Mathf.SmoothStep(0, 1, (age - .36f) / .54f);
+                var foot = Vector3.Lerp(Ground(pos), pos - y, detach);
+                var rise = y + Up * (half * (fire ? 1.26f : 1.06f));
+                var crest = outward.normalized * (half * wave);
+                var wrap = crest * (fire ? .24f : .52f) + alongTurf * (.22f * half);
+                var left = foot - x;
+                var rightEdge = foot + x;
+                var mid = foot;
+                float seam = u + 1f / 6;
+                for (int i = 1; i <= steps; ++i)
+                {
+                    float t = i / (float)steps;
+                    float billow = Mathf.Sin(phase - t * 4 + age * (fire ? 14 : 6));
+                    var spine = foot + rise * t;
+                    if (fire)
+                        spine += (wind * (.10f * half * age) + x * (.42f * billow) + .31f * crest) * (t * t);
+                    else
+                    {
+                        // The lip rolls over, then falls past its own root before the mist clears.
+                        spine += crest * (t * (1.63f * t - .72f)) - Up * (half * age * t * t * .75f);
+                    }
+                    var side = x * (1 + t * (fire ? .17f * billow - .20f : .24f * wave));
+                    var back = spine - wrap * t;
+                    float low = v + h * ((i - 1f) / steps), high = v + h * t;
+                    petals.Layer(left, back - side, spine, mid, ink, ink, u + .003f, seam, mask, low, high);
+                    petals.Layer(mid, spine, back + side, rightEdge, ink, ink, seam, u + 1f/3 - .003f, mask, low, high);
+                    left = back - side;
+                    mid = spine;
+                    rightEdge = back + side;
+                }
+                return;
+            }
+            float lift = age * (2 - age);
+            float sway = school == 0 ? .36f : .24f;
+            float length = y.magnitude;
+            var tip = wind * (length * lift * (school == 1 ? .046f : .12f));
+            var bow = alongTurf * (length * .32f * Mathf.Sin(phase + 5 * age));
+            var last = pos - y;
+            for (int i = 1; i <= steps; i++)
+            {
+                float t = i / (float)steps;
+                float drift = sway * Mathf.Sin(phase + age * (school == 0 ? 12 : 8) - t * 4);
+                var next = pos + y * (2 * t - 1) + bow * (4 * t * (1 - t))
+                    + (tip + x * drift) * (t * t);
+                petals.Layer(last - x, next - x, next + x, last + x, ink, ink,
+                    u + .003f, u + 1f/3 - .003f, mask, v + h * ((i - 1f) / steps), v + h * t);
+                last = next;
+            }
+        }
+
+        void DrawElement(in Fleck f, float k)
+        {
+            int school = (int)f.brush - (int)Brush.FlameArc;
+            float r = f.size;
+            if (!f.flat)
+            {
+                // Lift a single stroke along the seam. A wide pair would pass over both faces.
+                float rise = k * (2 - k);
+                float angle = .72f - .36f * rise;
+                float span = r * Mathf.SmoothStep(.44f, 1, k * 4);
+                var pos = f.start + Up * (r * (.18f + .61f * rise));
+                var x = (right * Mathf.Cos(angle) + up * Mathf.Sin(angle)) * span;
+                var y = (up * Mathf.Cos(angle) - right * Mathf.Sin(angle)) * span;
+                ElementStroke(school, false, pos, x, y, .94f * Mathf.Clamp01(k * 10), k);
+                return;
+            }
+            {
+                float turn = reduced || school is 5 or 1 or 2 ? 0 : k * (school == 3 ? -1.4f : .91f);
+                float diameter = r * 2.20f * Mathf.SmoothStep(.42f, 1, k * 4);
+                var x = (right * Mathf.Cos(turn) + alongTurf * Mathf.Sin(turn)) * diameter;
+                var y = (alongTurf * Mathf.Cos(turn) - right * Mathf.Sin(turn)) * diameter;
+                ElementStroke(school, true, f.start, x, y, .96f * Mathf.Clamp01(k * 10), k);
+            }
+            // Two painted plumes per school. The floor above always marks the true gameplay radius.
+            // Lead from the upwind side, then carry the opposite stroke into the distance.
+            // Keep large marks off the centreline at head height even on lower particle budgets.
+            for (int side = -1; side <= 1; side += 2)
+            {
+                float lag = side == f.spin ? 0 : school switch { 1 => .13f, 2 => .10f, 3 => .18f, 5 => .21f, _ => .06f };
+                float t = Mathf.Clamp01((k - lag) / (1 - lag));
+                if (t <= 0 || t >= 1) continue;
+                float open = 1 - (1 - t) * (1 - t);
+                float swell = Mathf.SmoothStep(0, 1, t * 4);
+                float wave = 4 * t * (1 - t);
+                float offset, height, angle, width, stretch;
+                switch (school)
+                {
+                    case 1: // A long wave lifts, curls over, then sinks back onto the turf.
+                        offset = .30f + .58f * open;
+                        height = .08f + .25f * wave;
+                        angle = reduced ? -.12f : .16f - .5f * t;
+                        width = 1.27f + .20f * t;
+                        stretch = .33f + .52f * wave;
+                        break;
+                    case 2: // Short star trails descend into the existing ground burst.
+                        offset = 1.02f - .37f * open;
+                        height = .96f - .81f * open;
+                        angle = .37f;
+                        width = .68f;
+                        stretch = .90f - .48f * open;
+                        break;
+                    case 3: // Two offset crescents sweep inward from opposite corners.
+                        offset = 1.05f - .44f * open;
+                        height = .24f + .37f * wave;
+                        angle = reduced ? -.42f : .47f - 1.93f * open;
+                        width = 1;
+                        stretch = .73f;
+                        break;
+                    case 4: // Leaves spiral up over the rooted sprouts.
+                        offset = .60f + .25f * wave;
+                        height = .12f + .74f * t;
+                        angle = reduced ? .12f : -.53f + 1.62f * t;
+                        width = .83f;
+                        stretch = .84f;
+                        break;
+                    case 5: // Root the crystal fans before growing the tips, then hold their peak.
+                        offset = .72f;
+                        height = .11f + .36f * swell;
+                        angle = .22f;
+                        width = .61f;
+                        stretch = 1.14f * swell;
+                        break;
+                    default: // A base at the edge of the burn, then a flickering tip.
+                        offset = .48f + .27f * open;
+                        height = .13f + (side > 0 ? .55f : .38f) * open;
+                        angle = reduced ? .34f : -.06f + .11f * Mathf.Sin(f.angle + 10 * t + side);
+                        width = reduced ? .60f : .86f + .21f * wave;
+                        stretch = (side > 0 ? 1.29f : .93f) * (1 - .33f * t);
+                        break;
+                }
+                var axis = right * side;
+                var pos = f.start + (axis * offset + Up * height) * r;
+                float span = r * (.32f + .68f * swell);
+                var x = (axis * Mathf.Cos(angle) + up * Mathf.Sin(angle)) * (span * width);
+                var y = (up * Mathf.Cos(angle) - axis * Mathf.Sin(angle)) * (span * stretch);
+                if (!reduced && school != 5)
+                    pos += alongTurf * (side * r * wave * (school == 1 ? .21f : .13f));
+                ElementStroke(school, false, pos, x, y, Mathf.SmoothStep(0, 1, t * 7), t, f.angle + side, pos - f.start - Up * (height * r));
             }
         }
 
@@ -151,15 +344,26 @@ namespace Lingmu.World
                 // 12-13 (QX, battle 2.0): Tilt ice outwards and make the crown peak and settle with its droplets. 建议
                 case Brush.Crystal:
                     angle = Mathf.Atan2(Vector3.Dot(offset, up) + .74f, Vector3.Dot(offset, right)) - .84f;
-                    height = .12f + .48f * rise; break;
-                case Brush.Crown: width = 1.13f; stretch = .69f + .49f * rise; break;
-                case Brush.Wavelet: angle = -.69f * Vector3.Dot(offset, right); height += .22f * rise; break;
+                    open = 1; stretch = Mathf.SmoothStep(.1f, 1.15f, k * 4);
+                    height = .11f + .38f * stretch; break;
+                case Brush.Crown: width = 1.32f; stretch = .48f + .27f * rise; height = .10f + .22f * rise; break;
+                case Brush.Wavelet: angle = -.23f * Vector3.Dot(offset, right); height = .11f + .18f * rise; break;
             }
             float span = f.size * Mathf.SmoothStep(.24f, 1, k * 5) * (1 - .47f * k * k);
             var x = (right * Mathf.Cos(angle) + up * Mathf.Sin(angle)) * (span * width);
             var y = (up * Mathf.Cos(angle) - right * Mathf.Sin(angle)) * (span * stretch);
             var pos = f.start + offset * (.22f + .78f * open) + Up * height;
-            Chip(f.brush, pos, x, y, Alpha(f.tint, 1 - Mathf.SmoothStep(0, 1, (k - .49f) / .51f)));
+            // In the front row let the small pieces fade before they cross the pet's face.
+            float clear = Mathf.SmoothStep(.12f, 1, Mathf.Abs(Vector3.Dot(offset, right)) / (.71f * f.size));
+            if (!reduced && (f.brush is Brush.FireTongue or Brush.Crown or Brush.Wavelet))
+            {
+                // Lift small curls away from the impact and let the spray fall separately from the big crest.
+                bool flame = f.brush == Brush.FireTongue;
+                if (!flame && Vector3.Dot(offset, right) < 0) x = -x;
+                ElementStroke(flame ? 0 : 1, false, pos, x * 1.16f, y,
+                    clear * .84f * Mathf.Clamp01(k * 10), k + .11f * Mathf.Sin(f.angle) * rise, f.angle, offset);
+            }
+            else Chip(f.brush, pos, x, y, Alpha(f.tint, clear * (1 - Mathf.SmoothStep(0, 1, (k - .39f) / .61f))));
         }
     }
 }

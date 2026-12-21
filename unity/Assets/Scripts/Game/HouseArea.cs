@@ -17,7 +17,7 @@ namespace Lingmu.Game
 
         public IslandWalkMap walk;
         Transform furn;
-        GameObject selTile, giftView;
+        GameObject selTile, frontTile, giftView;
         LeadPetFollower lead;
         readonly List<Spot> spots = new List<Spot>();
         readonly Dictionary<Spot, GameObject> lamps = new Dictionary<Spot, GameObject>();
@@ -175,23 +175,48 @@ namespace Lingmu.Game
             return x >= min.x && x <= max.x && y >= min.y && y <= max.y;
         }
 
-        public void PlaceInFront(string id)
+        // Preview and confirm use the same nearest legal footprint, including rugs and occupied cells.
+        (int x, int y, bool ok) FrontSpace(string id, int rotation, int index)
         {
             var (fx, fy) = FrontCell();
             foreach (var (dx, dy) in Near)
+                if (House.CanPlace(S, id, fx + dx, fy + dy, rotation, index, Underfoot).ok)
+                    return (fx + dx, fy + dy, true);
+            return (Mathf.Clamp(fx, 0, House.RoomW - 1), Mathf.Clamp(fy, 0, House.RoomH - 1), false);
+        }
+
+        internal bool PreviewFront(string id, int index = -1)
+        {
+            int rot = index < 0 ? 0 : House.Of(S).items[index].rot;
+            var (x, y, ok) = FrontSpace(id, rot, index);
+            var (w, h) = House.Footprint(id, rot);
+            if (frontTile) Destroy(frontTile);
+            frontTile = FootprintTile("placement preview", x, y, w, h,
+                ok ? new Color(.41f, .91f, .66f, .54f) : new Color(.98f, .32f, .24f, .64f));
+            var cam = Camera.main;
+            if (cam && cam.TryGetComponent<Player.OrbitCamera>(out var orbit)) orbit.Placement = frontTile.transform;
+            return ok;
+        }
+
+        public void PlaceInFront(string id)
+        {
+            if (!House.IsFurniture(id)) return;
+            var (x, y, fits) = FrontSpace(id, 0, -1);
+            if (fits && Cottage.Place(S, id, x, y, Underfoot).ok)
             {
-                var r = Cottage.Place(S, id, fx + dx, fy + dy, Underfoot);
-                if (r.ok) { Session.Say($"摆好了{GameData.Item(id).name}"); Refresh(); Session.Save(); Session.AfterAction(); return; }
+                Session.Say($"摆好了{GameData.Item(id).name}"); Refresh(); Session.Save(); Session.AfterAction();
             }
-            Session.Say("面前放不下，换个空一点的地方再试");
+            else Session.Say("面前放不下，换个空一点的地方再试");
         }
 
         public void MoveInFront(int index)
         {
-            var (fx, fy) = FrontCell();
-            foreach (var (dx, dy) in Near)
-                if (House.Move(S, index, fx + dx, fy + dy, Underfoot).ok) { Refresh(); Session.Save(); Session.AfterAction(); return; }
-            Session.Say("面前放不下");
+            var items = House.Of(S).items;
+            if (index < 0 || index >= items.Count) return;
+            var it = items[index];
+            var (x, y, fits) = FrontSpace(it.id, it.rot, index);
+            if (fits && House.Move(S, index, x, y, Underfoot).ok) { Refresh(); Session.Save(); Session.AfterAction(); }
+            else Session.Say("面前放不下");
         }
 
         public void Rotate(int index)
@@ -205,22 +230,28 @@ namespace Lingmu.Game
         public void HighlightPlaced(int index)
         {
             if (selTile) Destroy(selTile);
+            if (frontTile) Destroy(frontTile);
             if (S == null) return;
             var items = House.Of(S).items;
             if (index < 0 || index >= items.Count) return;
             var it = items[index];
             var (w, h) = House.Footprint(it.id, it.rot);
-            var centre = Cell(it.x + w / 2f - 0.5f, it.y + h / 2f - 0.5f);
-            selTile = new GameObject("selected tile");
-            selTile.transform.SetParent(furn, false);
-            selTile.transform.position = centre + Vector3.up * 0.025f;
-            selTile.transform.rotation = Quaternion.Euler(90, 0, 0);
-            var sr = selTile.AddComponent<SpriteRenderer>();
+            selTile = FootprintTile("selected tile", it.x, it.y, w, h, new Color(1f, .88f, .42f, .68f));
+        }
+
+        GameObject FootprintTile(string label, int x, int y, int w, int h, Color tint)
+        {
+            var tile = new GameObject(label);
+            tile.transform.SetParent(furn, false);
+            tile.transform.position = Cell(x + (w - 1) * .5f, y + (h - 1) * .5f) + Vector3.up * .035f;
+            tile.transform.rotation = Quaternion.Euler(90, 0, 0);
+            var sr = tile.AddComponent<SpriteRenderer>();
             sr.sprite = UI.UiKit.Round;
             sr.drawMode = SpriteDrawMode.Sliced;
-            sr.size = new Vector2(w * 0.96f, h * 0.96f);
-            sr.color = new Color(1f, 0.88f, 0.42f, 0.68f);
+            sr.size = new Vector2(w * .96f, h * .96f);
+            sr.color = tint;
             sr.sortingOrder = 2;
+            return tile;
         }
 
         // 11-28 review: share the soft radial wash across lamps and furniture refreshes.

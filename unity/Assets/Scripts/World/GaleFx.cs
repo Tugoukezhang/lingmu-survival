@@ -59,6 +59,8 @@ namespace Lingmu.World
         float toolLeft, toolFloor;
         RectTransform hud, foePanel, teamPanel, hintPanel, railPanel, quickPanel;
         Vector3[] caps, wisps;
+        // 12-14 (QX-A r4): Keep the arena's rotated field transform for later summons.
+        GaleArena boundArena;
         int wispCount, limitCount;
         readonly Vector4[] limits = new Vector4[32];
         // 12-13 (QX, battle 2.0): Spawn precedes Bind. Keep these references only until the landing pose and tin anchors have been measured. 建议
@@ -80,6 +82,7 @@ namespace Lingmu.World
         float Framing(Vector3 at) => Mathf.Clamp(Vector3.Dot(lastEye - at, front) * frameSlope, 1, 1.60f);
         const float FinishTime = .40f;
         bool reduced;
+        internal bool ReducedMotion => reduced;
 
         // 12-12 (QR, review round 9): Ballistic sprites, expanding washes and flat circles all use the same bounded store. 建议
         struct Fleck
@@ -124,6 +127,8 @@ namespace Lingmu.World
         // 12-12 (QS, review round 10): Retain the original contact, progress, pull and break animations. No hierarchy searches during replay. 建议
         internal void Bind(GaleArena arena, Camera cam, Pet leadFoe)
         {
+            // 12-14 (QX-A r4): Initial framing and later wisp waves use the same mapping.
+            boundArena = arena;
             var root = arena.transform;
             shooterRing = root.Find("shooter ring");
             // 12-13 (QX, battle 2.0): Bind once after GaleView chooses yaw. Wait for the actual posed actors before fitting the lens.
@@ -157,6 +162,7 @@ namespace Lingmu.World
                 {
                     veil = new Material(ink) { name = "Gale veil" };
                     veil.EnableKeyword("GALE_VEIL");
+                    veil.SetTexture("_BaseMap", Resources.Load<Texture2D>("Vfx/VeilTufts"));
                     // 12-12 (QT, precision round): Use the same lens as the visible beam.
                     veil.SetVector("_Lamp", lamp);
                     veil.SetVector("_Beam", new Vector4(dir.x, dir.z, Gale.BeamLength, Mathf.Tan(Gale.BeamAngle * .5f * Mathf.Deg2Rad)));
@@ -307,7 +313,7 @@ namespace Lingmu.World
         [return: System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.I1)]
         static extern bool UIAccessibilityIsReduceMotionEnabled();
 #endif
-        internal void ReadMotion()
+        internal static bool MotionReduced()
         {
 #if UNITY_ANDROID && !UNITY_EDITOR
             try
@@ -316,7 +322,7 @@ namespace Lingmu.World
                 if (os.GetStatic<int>("SDK_INT") >= 26)
                 {
                     using var anim = new AndroidJavaClass("android.animation.ValueAnimator");
-                    reduced = !anim.CallStatic<bool>("areAnimatorsEnabled");
+                    return !anim.CallStatic<bool>("areAnimatorsEnabled");
                 }
                 else
                 {
@@ -324,15 +330,20 @@ namespace Lingmu.World
                     using var activity = player.GetStatic<AndroidJavaObject>("currentActivity");
                     using var resolver = activity.Call<AndroidJavaObject>("getContentResolver");
                     using var settings = new AndroidJavaClass("android.provider.Settings$Global");
-                    reduced = settings.CallStatic<float>("getFloat", resolver, "animator_duration_scale", 1f) <= 0;
+                    return settings.CallStatic<float>("getFloat", resolver, "animator_duration_scale", 1f) <= 0;
                 }
             }
-            catch (AndroidJavaException) { reduced = true; }
+            catch (AndroidJavaException) { return true; }
 #elif UNITY_IOS && !UNITY_EDITOR
-            reduced = UIAccessibilityIsReduceMotionEnabled();
+            return UIAccessibilityIsReduceMotionEnabled();
 #else
-            reduced = false;
+            return false;
 #endif
+        }
+
+        internal void ReadMotion()
+        {
+            reduced = MotionReduced();
             // 12-13 (QW, owner feedback): Discard any pending kick when the OS switches to reduced motion. 建议
             // 12-13 (QX, battle 2.0): Clear the entire push on an accessibility change, including the BREAK hold. 建议
             if (reduced) { kickAt = pushAt = -1; kickPending = false; }
@@ -390,10 +401,17 @@ namespace Lingmu.World
             quickPanel = hud.Find("button 一键安抚") as RectTransform;
             var field = battle.State.field;
             caps = new Vector3[field.bumpers.Count];
-            wisps = new Vector3[field.wisps.Count];
             for (int i = 0; i < caps.Length; i++) caps[i] = arena.W(field.bumpers[i].p, Gale.BumperR);
-            for (int i = 0; i < wisps.Length; i++) wisps[i] = arena.W(field.wisps[i], .31f);
-            wispCount = wisps.Length;
+            // 12-14 (QX-A r4): A boss starts with an empty field and replenishes it during replay.
+            SyncWisps(field);
+        }
+
+        // 12-14 (QX-A r4): Replace the live prefix at summon time. Reuse storage even after a pop swapped the last wisp in. 建议
+        internal void SyncWisps(GaleField field)
+        {
+            wispCount = boundArena ? field.wisps.Count : 0;
+            if (wisps == null || wisps.Length < wispCount) wisps = new Vector3[wispCount];
+            for (int i = 0; i < wispCount; i++) wisps[i] = boundArena.W(field.wisps[i], .31f);
         }
 
         // 12-13 (QX, battle 2.0): Physics consumes the entire shot on release. Remove a wisp from framing only on its replayed pop. 建议
@@ -732,7 +750,7 @@ namespace Lingmu.World
                     new Color(.16f, .14f, .18f, .64f * (1 - lift)));
                 // 12-12 (QS, review round 10): Non-shooters had no team marker. Centre gold on the same visible feet as the shadow. 建议
                 if (!p.foe && shooter && shooter != p.holder)
-                    paint.Stamp(Brush.Ring, Ground(feet), Vector3.right * 1.91f, Vector3.forward * 1.91f, new Color(1, .87f, .58f, .88f));
+                    paint.Stamp(Brush.Ring, Ground(feet), Vector3.right * 1.64f, Vector3.forward * 1.64f, new Color(1, .87f, .58f, .56f));
                 // 12-12 (QT, precision round): Draw from the resolved pose even while the holder advances through a pass. 建议
                 // 12-13 (QW, owner feedback): Rail drawing and wild wind-up have no pull value. Clear the stamp immediately on cancel. 建议
                 if (p.charging || p.pull > 0) Gather(p);

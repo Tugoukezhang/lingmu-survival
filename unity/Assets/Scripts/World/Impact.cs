@@ -49,16 +49,23 @@ namespace Lingmu.World
             return root;
         }
 
+        static HitReaction Reaction(GameObject target) =>
+            target.GetComponent<HitReaction>() ?? target.AddComponent<HitReaction>();
+
+        // A final swing consumes the resource before the tool lands. Keep the prop in view without
+        // starting its fall (or letting an earlier wobble expire) until Hit supplies the contact.
+        internal static void AwaitContact(GameObject target) => Reaction(target).enabled = false;
+
         public static void Hit(GameObject target, Vector3 at, string kind, bool breaks, Vector3 hero) =>
             Hit(target, at, kind, breaks, hero, null);
-        public static void Hit(GameObject target, Vector3 at, string kind, bool breaks, Vector3 hero, Vector3? spout)
+        public static void Hit(GameObject target, Vector3 at, string kind, bool breaks, Vector3 hero, Vector3? tip)
         {
             if (kind == null) return;
             if (kind == "water")
             {
                 var dir = Vector3.ProjectOnPlane(at - hero, Vector3.up).normalized;
                 if (dir.sqrMagnitude < .1f) dir = Vector3.forward;
-                var source = spout ?? (hero + dir * .27f + Vector3.up * .68f);
+                var source = tip ?? (hero + dir * .27f + Vector3.up * .68f);
                 // 12-12 (QT, F5 wiring): drops along the pour, a wet patch, a ring and a little spray (GameplayFx, pooled) replace
                 // the particle-system arc
                 GameplayFx.Water(source, new Vector3(at.x, at.y + .025f, at.z));
@@ -69,7 +76,23 @@ namespace Lingmu.World
                 var b = ModelLibrary.Bounds(target);
                 var toHero = Vector3.ProjectOnPlane(hero - b.center, Vector3.up).normalized;
                 at = new Vector3(b.center.x, Mathf.Min(b.min.y + .55f, b.center.y), b.center.z) + toHero * Mathf.Min(b.extents.x, .35f);
-                var r = target.GetComponent<HitReaction>() ?? target.AddComponent<HitReaction>();
+                if (tip.HasValue && kind is ("wood" or "stone" or "crystal"))
+                {
+                    if (kind == "wood")
+                    {
+                        var trunk = target.transform.position;
+                        var face = Vector3.ProjectOnPlane(hero - trunk, Vector3.up).normalized;
+                        at = trunk + face * .28f;
+                        at.y = Mathf.Clamp(tip.Value.y, hero.y + .36f, hero.y + .62f);
+                    }
+                    else
+                    {
+                        at = b.ClosestPoint(tip.Value);
+                        at.y = Mathf.Max(at.y, b.max.y - .04f);
+                    }
+                }
+                var r = Reaction(target);
+                r.enabled = true;
                 r.Init(kind, breaks, hero);
                 if (kind == "wood") r.CrownLeaves(b.center + Vector3.up * b.extents.y * .46f, b.extents.x * .72f);
             }

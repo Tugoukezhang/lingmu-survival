@@ -193,7 +193,7 @@ namespace Lingmu.World
             hitter.holdUntil = Mathf.Max(hitter.holdUntil, until);
             target.holdUntil = Mathf.Max(target.holdUntil, until);
             float delay = Reveal(tier);
-            WarmHit(target, Mathf.Min(1, power), ElementIndex(hitter), delay);
+            WarmHit(target, Mathf.Min(.76f, power * .83f), ElementIndex(hitter), delay);
             if (hit.calm > 0) target.tail.calmAt = clock + delay;
             if (hit.rail || !string.IsNullOrEmpty(hit.skillNote)) skillUntil = clock + SweepTime;
             // 12-13 (QW, owner feedback): Burst queues the kick after placement on this same replay tick.

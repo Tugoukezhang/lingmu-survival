@@ -46,6 +46,19 @@ Shader "Lingmu/Toon"
         // 12-12 (QS, review round 10): Pack hardware opposite the ear and lid signal to keep the same texture budget.
         _FurMask ("Pet mask (pile, iris, metal / ear or lid, value)", 2D) = "black" {}
         _PetClosed ("Closed eye reference", 2D) = "black" {}
+        _Weave ("Tailoring detail", 2D) = "gray" {}
+        _Gouache ("Gouache strokes", 2D) = "gray" {}
+        [HideInInspector] _Iris ("Iris paint", 2D) = "black" {}
+        [HideInInspector] _EyePaint ("Iris fit", Vector) = (0,0,0,0)
+        [HideInInspector] _IrisAim ("Gaze", Vector) = (0,0,0,0)
+        [HideInInspector] _Resident ("Resident mouth atlas", Float) = 0
+        [HideInInspector] _Vowels ("Watercolour mouth cels", 2D) = "black" {}
+        [HideInInspector] _Mouth ("Lower face placement", Vector) = (0,0,0,0)
+        [HideInInspector] _Speech ("Mouth, opening, mix", Vector) = (0,0,0,0)
+        [HideInInspector] _Cheek ("Cheek paint", Color) = (1,1,1,1)
+        [HideInInspector] _Plume ("Tapered brush", 2D) = "gray" {}
+        [HideInInspector] _PlumeScale ("Tuft scale", Float) = 0
+        [HideInInspector] _PaintedFace ("Expression owns eye lighting", Float) = 0
         // 12-13 (QW, owner feedback): Opt-in self-lit paint for evolved pets' glow parts (lanterns, crowns, gems). Black/zero = off.
         _EvoMask ("Evolution glow mask", 2D) = "black" {}
         [HideInInspector] _EvoGain ("Evolution glow", Range(0, 1)) = 0
@@ -66,11 +79,16 @@ Shader "Lingmu/Toon"
             // 12-12 (QR, review round 9): Use the body's filtering for both versions of the same eye. 建议
             TEXTURE2D(_FurMask); SAMPLER(sampler_FurMask);
             TEXTURE2D(_PetClosed);
+            TEXTURE2D(_Weave); SAMPLER(sampler_Weave);
+            TEXTURE2D(_Gouache); SAMPLER(sampler_Gouache);
+            TEXTURE2D(_Vowels);
+            TEXTURE2D(_Iris);
+            TEXTURE2D(_Plume);
             TEXTURE2D(_EvoMask);
             CBUFFER_START(UnityPerMaterial)
                 float4 _BaseMap_ST;
                 half4 _BaseColor, _ShadowTint, _DeepTint, _Subsurface, _RimColor, _OutlineColor, _EmissiveRim;
-                half _Step, _Soft, _Ambient, _Rim, _OutlineWidth, _Blink, _Cavity, _Volume, _Brush, _SkyRim, _TopLift, _AlwaysRim, _LitRim;
+                half _Step, _Soft, _Ambient, _Rim, _OutlineWidth, _Blink, _PaintedFace, _Cavity, _Volume, _Brush, _SkyRim, _TopLift, _AlwaysRim, _LitRim;
                 // 12-12 (QQ, GPT round 8 #1): Append to the shared layout so every Toon pass agrees without moving existing fields.
                 half _FogKeep, _Dorsal;
                 // 12-12 (QR, review round 9): Use float for the plane so imported mesh scales cancel accurately.
@@ -79,9 +97,11 @@ Shader "Lingmu/Toon"
                 // 12-12 (QR, review round 9): Keep a common material layout across all passes.
                 half _Plush;
                 // 12-13 (QW, owner feedback): Material switch shared by every pass.
-                half _PetCoat;
+                half _PetCoat, _PlumeScale;
                 // 12-12 (QT, precision round): Retain precision across differently scaled character meshes.
                 float4 _HeadSphere, _EyeLine;
+                half _Resident;
+                half4 _Mouth, _Speech, _Cheek, _EyePaint, _IrisAim;
                 // 12-12 (QT, precision round): Keep finish controls on the shared material.
                 half4 _Finish, _Fitting;
                 // 12-13 (QW, owner feedback): Keep the material layout consistent for every pass.
@@ -135,11 +155,20 @@ Shader "Lingmu/Toon"
                 face *= smoothstep(-0.44, -0.10, q.z) * (1.0 - smoothstep(0.47, 0.83, q.z));
                 // 12-13 (QW, owner feedback): Soften adjacent tufts over the cranium without turning recessed folds or distant tips outward. 建议
                 float3 radial = TransformObjectToWorldNormal(q);
-                half blend = face * 0.88h;
+                // The radial direction belongs to the resting head. Keep the skinned normal in charge
+                // when a turn brings a cheek away from its original facing.
+                half alignment = saturate(dot(volume, radial));
+                half blend = face * (.24h + .56h * alignment * alignment);
                 UNITY_BRANCH if (_PetCoat > 0.0h)
                 {
                     half crown = 1.0h - smoothstep(1.0, 2.15, dot(q, q));
-                    blend = max(blend, 0.32h * crown * smoothstep(-0.60h, 0.15h, dot(volume, radial)));
+                    blend = max(blend, 0.32h * crown * alignment);
+                }
+                // Smooth the traveller's baked lip crease while a sip replaces the smile.
+                if (_Speech.z > 0 && _Resident == 0)
+                {
+                    float2 lip = (faceXY + float2(0, _Mouth.x)) / _Mouth.zw;
+                    blend = lerp(blend, 1, face * (1 - smoothstep(.50, 1.46, dot(lip, lip))));
                 }
                 volume = lerp(volume, radial, blend);
                 return face;
@@ -191,7 +220,7 @@ Shader "Lingmu/Toon"
                 {
                     half band = smoothstep(0.34h, 0.98h, grazing);
                     half scatter = saturate(0.60h + 0.40h * side) * (0.48h + 0.52h * shadow);
-                    half3 wool = lerp(pigment, 1.0h, _LitRim + 0.14h);
+                    half3 wool = lerp(pigment, 1.0h, (_LitRim + .14h) * (1.0h - .75h * _Finish.y));
                     half3 fibre = sunCol * lerp(_RimColor.rgb, half3(0.86h, 0.93h, 1.0h), night);
                     half keyEdge = band * _Rim * saturate(side + 0.22h) * shadow;
                     half skyEdge = night * _SkyRim * band * saturate(up + 0.65h);
@@ -212,8 +241,8 @@ Shader "Lingmu/Toon"
             }
 
             // 12-12 (QT, precision round): Pack face coordinates with UV and weight with fog, keeping the interpolator count unchanged. 建议
-            struct Attributes { float4 positionOS : POSITION; float3 normalOS : NORMAL; float4 tangentOS : TANGENT; float2 uv : TEXCOORD0; float3 bind : TEXCOORD2; };
-            struct Varyings { float4 positionCS : SV_POSITION; float4 uv : TEXCOORD0; float3 positionWS : TEXCOORD1; float3 normalWS : TEXCOORD2; half4 fogDorsal : TEXCOORD3; float3 volWS : TEXCOORD4; };
+            struct Attributes { float4 positionOS : POSITION; float3 normalOS : NORMAL; float4 tangentOS : TANGENT; float4 uv : TEXCOORD0; float3 bind : TEXCOORD2; half4 relief : COLOR; };
+            struct Varyings { float4 positionCS : SV_POSITION; float4 uv : TEXCOORD0; float3 positionWS : TEXCOORD1; float3 normalWS : TEXCOORD2; half4 fogDorsal : TEXCOORD3; float4 volWS : TEXCOORD4; half3 tuft : TEXCOORD5; };
 
             Varyings vert(Attributes v)
             {
@@ -223,9 +252,20 @@ Shader "Lingmu/Toon"
                 o.normalWS = TransformObjectToWorldNormal(v.normalOS);
                 // 12-12 (QT, precision round): Small imported rigs can contain zero welded tangents. Use the skinned normal there. 建议
                 float3 t = v.tangentOS.xyz;
-                o.volWS = dot(t, t) > 1e-6 ? TransformObjectToWorldNormal(t) : o.normalWS;
+                o.volWS.w = v.relief.r - v.relief.g;
+                o.volWS.xyz = dot(t, t) > 1e-6 ? TransformObjectToWorldNormal(t) : o.normalWS;
                 o.uv.xy = TRANSFORM_TEX(v.uv, _BaseMap);
-                o.fogDorsal.w = FaceVolume(v.bind, o.volWS, o.uv.zw);
+                o.fogDorsal.w = FaceVolume(v.bind, o.volWS.xyz, o.uv.zw);
+                // Project in rest space, so the brush flows across UV cuts and bends with the tail.
+                o.tuft.xy = float2(v.bind.x + .78 * v.bind.y, .17 * v.bind.y - v.bind.z) * _PlumeScale;
+                o.tuft.z = 1.0h - smoothstep(.16h, .44h, half(v.bind.y));
+                // The dark cat carries brush coordinates on its curls. Elsewhere the
+                // two-component UV has z = 0 and retains the usual body projection.
+                if (_PetCoat > 0 && v.uv.z < 0)
+                    o.tuft = half3(-v.uv.z, v.uv.w, 2.65h);
+                // The carpenter has a separate recessed eye surface. His cheeks can share
+                // the same projected XY when he looks down. Pack depth in the unused fur lane.
+                if (_EyePaint.w > 0) o.tuft.z = (_HeadSphere.y - v.bind.y) / _HeadSphere.w;
                 // 12-12 (QQ, GPT round 8 #1): Follow the pet's own up so the painted back turns with it; feather from 0.30 建议 to 0.85 建议
                 o.fogDorsal.x = ComputeFogFactor(o.positionCS.z);
                 // 12-13 (QW, owner feedback): Use the welded shape for sky and dorsal fill too, with the existing zero-tangent fallback. 建议
@@ -239,21 +279,114 @@ Shader "Lingmu/Toon"
             {
                 // 12-12 (QR, review round 9): Bias only pet paint slightly finer to limit bleed from neighbouring islands. 建议
                 // 12-13 (QW, owner feedback): Retain the importer's sharpening but ease the second bias on noisy pigment. 建议
-                half bias = lerp(-0.35h, -0.10h, _PetCoat) * _Plush;
+                half bias = lerp(-0.35h, -0.10h - .38h * i.fogDorsal.w, _PetCoat) * _Plush;
                 // 12-12 (QT, precision round): Compare identical UVs and mip levels. Either a Blink atlas swap or a manual blink shuts the highlight. 建议
                 half4 paint = SAMPLE_TEXTURE2D_BIAS(_BaseMap, sampler_BaseMap, i.uv.xy, bias);
-                half openEye = 1.0h - _Blink;
-                UNITY_BRANCH if (_EyeLine.w > 0.0)
+                // Follow the model UVs through the pose. Mips filter the dry strokes as the actor recedes.
+                half dab = SAMPLE_TEXTURE2D(_Gouache, sampler_Gouache, i.uv.xy * 1.65).r - .50h;
+                half openEye = (1.0h - _Blink) * (1.0h - _PaintedFace);
+                UNITY_BRANCH if (_EyeLine.w > 0.0 && _PaintedFace < .5h)
                 {
                     half3 shut = SAMPLE_TEXTURE2D_BIAS(_PetClosed, sampler_BaseMap, i.uv.xy, bias).rgb;
                     half3 change = abs(paint.rgb - shut);
                     openEye *= smoothstep(0.001h, 0.012h, max(change.r, max(change.g, change.b)));
                     paint.rgb = lerp(paint.rgb, shut, _Blink);
                 }
+                // Keep the mouth on the same curved skin as the eyes. The blink
+                // atlas changes first, so a blink never replaces the spoken vowel.
+                half erased = 0;
+                UNITY_BRANCH if (_Speech.x > 0 && _Mouth.z > 0)
+                {
+                    float2 p = i.uv.zw + float2(0, _Mouth.x);
+                    half front = smoothstep(.015h, .14h, i.fogDorsal.w) * _Speech.z;
+                    float2 d = abs(p / _Mouth.zw);
+                    half remove = 1 - smoothstep(.78, 1.06, max(d.x, d.y));
+                    if (_Resident == 0)
+                    {
+                        // Keep the original cheek wash around the lip. Cover the dark smile
+                        // fully, and feather into the skin well before the edge of the patch.
+                        float r2 = dot(d, d);
+                        half lipInk = 1 - smoothstep(.48h, .94h, paint.g / max(.01h, _Cheek.g));
+                        remove = max(lipInk, 1 - smoothstep(.04, 1.14, r2)) * (1 - smoothstep(1.12, 1.48, r2));
+                    }
+                    erased = remove * front;
+                    half3 clean = lerp(paint.rgb, _Cheek.rgb, remove);
+                    float2 centre, uv;
+                    if (_Resident > 0)
+                    {
+                        // Murmur rows: smile / speech / joy, concern / warning / rounded vowel.
+                        bool resting = _Speech.x == 1 || _Speech.x == 5;
+                        bool narrow = _Speech.x == 2 || _Speech.x == 6;
+                        centre = float2(resting ? .178 : narrow ? .500 : .820,
+                            _Speech.x < 4 ? .717 : .245);
+                        float aperture = resting ? 1.05 : lerp(.40, 1.07, _Speech.y);
+                        float width = 1 + .09 * _Speech.w;
+                        if (_EyePaint.w > 0)
+                        {
+                            float2 dx = ddx(i.uv.zw), dy = ddy(i.uv.zw);
+                            float2 span = sqrt(dx * dx + dy * dy);
+                            float bow = smoothstep(.90, 1.72, span.y / max(.00001, span.x));
+                            aperture *= lerp(1.08, 1.54, bow);
+                            width *= 1 - .09 * bow;
+                        }
+                        uv = p * float2(.066 / width, .099 / aperture) / _Mouth.y;
+                        uv = clamp(uv, -.127, .127);
+                    }
+                    else
+                    {
+                        // The traveller keeps the original bowl contact through the blink.
+                        centre = float2(_Speech.x == 1 ? .250 : .747, _Speech.x == 1 ? .716 : .246);
+                        uv = p * (.089 / _Mouth.y);
+                        if (_Speech.x == 1)
+                        {
+                            uv.x *= 1 - .08 * _Speech.w - min(0, _Speech.y);
+                            uv.y -= .021 * _Speech.w * smoothstep(.014, .091, abs(uv.x));
+                        }
+                        uv.y /= _Speech.x == 1 ? .72 : lerp(.48, .92, _Speech.y);
+                        uv = clamp(uv, -.174, .174);
+                    }
+                    half4 cel = SAMPLE_TEXTURE2D(_Vowels, sampler_BaseMap, centre + uv);
+                    half3 ink = lerp(clean, cel.rgb * (1 - .44h * _Resident), cel.a);
+                    half blush = saturate(1 - 16 * dot(float2(abs(p.x) - .43, p.y - .10), float2(abs(p.x) - .43, p.y - .10)));
+                    ink.gb *= 1 - blush * (.045h + .06h * _Speech.y);
+                    paint.rgb = lerp(paint.rgb, ink, front);
+                }
+                // Cheek colour outlasts the syllable and is independent of blinks.
+                UNITY_BRANCH if (_IrisAim.w > 0 && _Mouth.z > 0)
+                {
+                    half2 delta = half2(abs(i.uv.z) - .43h, i.uv.w + .237h);
+                    half warm = _IrisAim.w * smoothstep(.07h, .42h, i.fogDorsal.w)
+                        * saturate(1 - 14 * dot(delta, delta));
+                    paint.gb *= 1 - half2(.17h, .105h) * warm;
+                }
+                // Both pupils move together in the bind space of the head. Use the
+                // existing blink mask to keep the eyelashes, fringe and glasses still.
+                UNITY_BRANCH if (_EyePaint.x > 0 && _EyeLine.w > 0)
+                {
+                    float2 socket = (i.uv.zw - float2(sign(i.uv.z) * _EyeLine.x, 0)) * _EyeLine.y / _EyePaint.xy;
+                    float2 pupil = socket - _IrisAim.xy;
+                    // The lid blend shape already compresses the eye. Keep the iris round.
+                    pupil.y *= 1 - .045 * _IrisAim.z;
+                    half4 dabEye = SAMPLE_TEXTURE2D(_Iris, sampler_BaseMap,
+                        float2(.494, .496) + clamp(pupil * .391, -.48, .48));
+                    half3 amber = dabEye.rgb;
+                    half bright = smoothstep(.18h, .42h, amber.g) * smoothstep(.092h, .18h, amber.b);
+                    half3 honey = half3(.83h * amber.r + .09h * amber.g, .14h * amber.r + .82h * amber.g,
+                        .085h * amber.r + .84h * amber.b);
+                    half3 lilac = half3(.51h * amber.r, .19h * amber.r + .39h * amber.g, .79h * amber.r + .5h * amber.b);
+                    half3 inkEye = lerp(lerp(honey, lilac, _EyePaint.z), half3(1,.96h,.88h), bright);
+                    half mask = openEye * smoothstep(.10h,.52h,i.fogDorsal.w)
+                        * (1 - smoothstep(1.34, 1.82, dot(socket,socket)));
+                    if (_EyePaint.w > 0)
+                        mask *= smoothstep(.50h, .56h, i.tuft.z) * (1 - smoothstep(.739h, .778h, i.tuft.z));
+                    half3 white = half3(.83h, .698h, .59h);
+                    paint.rgb = lerp(paint.rgb, lerp(white, inkEye, dabEye.a), mask);
+                }
                 half4 base = paint * _BaseColor;
                 // 12-12 (QT, precision round): Iris coordinates are fixed on the rest mesh. Preserve painted white dots and deepen only the upper iris. 建议
                 half face = i.fogDorsal.w;
                 half2 eye = half2(abs(i.uv.z) - _EyeLine.x, i.uv.w) * _EyeLine.y;
+                eye -= half2(sign(i.uv.z) * _IrisAim.x, _IrisAim.y);
                 half iris = 0.0h, glint = 0.0h, ear = 0.0h, coat = 1.0h, metalMask = 0.0h;
                 UNITY_BRANCH if (_Plush > 0.0h)
                 {
@@ -285,7 +418,7 @@ Shader "Lingmu/Toon"
                     // 12-12 (QT, precision round): Only the cat needs the plum floor.
                     UNITY_BRANCH if (_Finish.y > 0.0h) base.rgb = PlumPile(base.rgb, coat);
                     ear = earOrLid * (1.0h - socket);
-                    half stitch = smoothstep(0.04h, 0.74h, earOrLid) * socket * (1.0h - openEye);
+                    half stitch = smoothstep(0.04h, 0.74h, earOrLid) * socket * (1.0h - openEye) * (1.0h - _PaintedFace);
                     base.rgb = lerp(base.rgb, half3(0.042h, 0.012h, 0.007h) * _BaseColor.rgb, stitch);
                 }
                 // 12-12 (QT, precision round): On unmasked faces read the existing reflection inside the iris only. A zero iris radius leaves smiling lids alone. 建议
@@ -308,24 +441,60 @@ Shader "Lingmu/Toon"
                 // (texture minus its blur), so the terminator breaks along the brushwork instead of a smooth CG gradient.
                 // 12-12 (QT, precision round): Let the sphere suppress sharp nose normals, without smoothing clothes and accessories. 建议
                 half3 near = SAMPLE_TEXTURE2D_BIAS(_BaseMap, sampler_BaseMap, i.uv.xy, 1.5).rgb * _BaseColor.rgb;
+                // The detail pass must not sharpen the baked smile back into a closed lip.
+                near = lerp(near, base.rgb, erased);
                 // 12-13 (QW, owner feedback): Reuse the brush tap only for small colour differences within pile. Preserve seams, hardware, lids and ink. 建议
                 UNITY_BRANCH if (_PetCoat > 0.0h)
                 {
                     half3 delta = near - paint.rgb * _BaseColor.rgb;
                     half peak = max(abs(delta.r), max(abs(delta.g), abs(delta.b)));
                     half clean = 1.0h - smoothstep(0.025h, 0.11h, peak);
-                    base.rgb = max(0.0h, base.rgb + delta * (0.52h * clean * pile));
-                    base.rgb *= 1.0h + 0.06h * pile * saturate(-i.uv.w * 0.72h);
+                    // Group tiny highlights into the painted locks. Leave hard eye, lid and accessory boundaries intact.
+                    base.rgb = max(0.0h, base.rgb + delta * ((0.32h + 0.42h * face) * clean * pile));
+                    // Bind-space chin shadow separates the face from the chest, even while the neck turns.
+                    // Hold the dark paint along eyes, nose and mouth against the pale muzzle, even mid-blink.
+                    half ink = face * (1.0h - smoothstep(.055h, .36h, dot(paint.rgb, half3(.30h, .59h, .11h))));
+                    base.rgb *= 1.0h - .35h * ink * (1.0h - glint);
+                    half bib = smoothstep(0.40h, 0.88h, -i.uv.w);
+                    half chin = 1.0h - smoothstep(1.02h, 1.55h, -i.uv.w);
+                    base.rgb *= 1.0h - bib * (1.0h - iris) * (half3(.13h,.15h,.16h) + chin * half3(.16h,.20h,.19h));
+                    base.rgb *= 1.0h + 0.055h * pile * smoothstep(1.28h, 1.92h, -i.uv.w);
                 }
                 // 12-12 (QT, precision round): Soften only the blue cap's bright seams against the existing blurred tap. Warm peach skin, sparing brown hair and yellow cloth. 建议
-                half cap = 0.0h, skin = 0.0h;
+                half cap = 0.0h, skin = 0.0h, curls = 0.0h;
                 UNITY_BRANCH if (_Finish.z > 0.0h)
                 {
                     cap = smoothstep(0.055h, 0.14h, paint.b - paint.r);
-                    base.rgb -= clamp(base.rgb - near, 0.0h, 0.055h) * (0.65h * cap);
-                    skin = smoothstep(0.12h, 0.30h, paint.r - paint.b) * smoothstep(0.10h, 0.22h, paint.b) * smoothstep(0.20h, 0.36h, paint.g);
+                    // H01 only. Separate the brown locks from peach skin and the closed eye atlas.
+                    curls = smoothstep(-.48h, -.18h, i.uv.w) * smoothstep(.03h, .11h, paint.r - paint.b)
+                        * (1.0h - smoothstep(.12h, .23h, paint.g)) * smoothstep(1.15h, 2.45h, dot(eye, eye));
+                    // Keep the original marks on seams and buttons. Do not sharpen across atlas islands.
+                    half mark = dot(paint.rgb * _BaseColor.rgb - near, half3(.30h, .59h, .11h));
+                    half strokeMask = (1.0h - smoothstep(.065h, .14h, abs(mark))) * (1.0h - face);
+                    base.rgb *= 1.0h + clamp(mark, -.053h, .041h) * strokeMask * (1.85h + 1.60h * curls);
+                    base.rgb -= clamp(base.rgb - near, 0.0h, 0.055h) * (0.22h * cap);
+                    // H01. Follow the blue brim's bind height and curved brow. Fade the piping
+                    // below pixel size, keeping a darker woven band at gameplay distance.
+                    half height = i.uv.w + .12h * saturate(i.uv.z * i.uv.z);
+                    half band = cap * smoothstep(.88h, 1.02h, height) * (1.0h - smoothstep(1.15h, 1.25h, height));
+                    half seam = 1.0h - smoothstep(.008h, .033h, abs(height - 1.115h));
+                    half detail = 1.0h - smoothstep(.028h, .10h, fwidth(height));
+                    base.rgb *= 1.0h - band * half3(.41h, .31h, .18h);
+                    base.rgb += saturate(_BaseColor.rgb - base.rgb) * band * seam * detail * half3(.085h, .095h, .10h);
+                    // Give the yellow neckerchief a warm folded edge using the existing curvature.
+                    half cloth = smoothstep(.15h, .30h, paint.g - paint.b) * smoothstep(.05h, .20h, paint.r - paint.g)
+                        * (1.0h - smoothstep(.09h, .19h, paint.b))
+                        * (1.0h - smoothstep(-.62h, -.40h, i.uv.w));
+                    base.rgb *= 1.0h - cloth * (.16h + .32h * saturate(-n.y)) * half3(.14h, .62h, .83h);
+                    // Mips fade the twill at play distance. Pigment stays attached to the skinned UVs.
+                    half twill = SAMPLE_TEXTURE2D(_Weave, sampler_Weave, i.uv.xy * 2.8).r - .5h;
+                    base.rgb *= 1.0h + (cap + .62h * cloth) * twill * .80h;
+                    base.rgb *= 1.0h - cap * half3(.22h, .14h, .04h);
+                    // The cream shirt is also warm. Strong red-green separation distinguishes skin.
+                    skin = smoothstep(.16h, .32h, paint.r - paint.g) * smoothstep(.10h, .20h, paint.b)
+                        * smoothstep(.20h, .36h, paint.g) * (1.0h - iris);
                 }
-                half3 nl = normalize(lerp(n, normalize(i.volWS + 1e-5), lerp(_Volume, 1.0h, max(face, cap))));
+                half3 nl = normalize(lerp(n, normalize(i.volWS.xyz + 1e-5), lerp(_Volume, 1.0h, max(face, .40h * cap))));
                 // 12-05: clamped. The mip-biased tap reaches across UV seams into the next island of the atlas (Tripo packs
                 // them edge to edge), and the jump there drew thin dark hairlines along seams, e.g. a ring round a closed
                 // eye. Painted strokes stay inside the clamp (建议 0.08: about 90% of strokes measured on the pets).
@@ -334,7 +503,9 @@ Shader "Lingmu/Toon"
                 half stroke = clamp(dot(paint.rgb * _BaseColor.rgb - near, half3(0.3, 0.59, 0.11)), -0.08, 0.08) * coat * (1.0h - max(face, cap));
                 Light sun = GetMainLight(TransformWorldToShadowCoord(i.positionWS), i.positionWS, half4(1, 1, 1, 1));
                 half side = dot(nl, sun.direction);
-                half ndl = side * 0.5h + 0.5h + stroke * _Brush;
+                half fabric = (1.0h - face) * (1.0h - metalMask) * (1.0h - skin) * lerp(.78h, pile, _PetCoat);
+                half grain = dab * fabric;
+                half ndl = side * 0.5h + 0.5h + stroke * _Brush + .23h * grain;
                 // 12-13 (QW, owner feedback): Feather the sampled shadow and follow the real night clock even in daytime rain. 建议
                 half shoulder = 0.22h + 0.16h * _PetCoat;
                 half shadow = smoothstep(0.5h - shoulder, 0.5h + shoulder, sun.shadowAttenuation);
@@ -347,12 +518,32 @@ Shader "Lingmu/Toon"
                 {
                     half diffuse = smoothstep(0.17h, 0.82h, ndl) * lerp(0.45h, 1.0h, shadow);
                     col = lerp(col, base.rgb * lerp(_ShadowTint.rgb, 1.0h, diffuse), cap);
-                    col = lerp(col, half3(0.694h, 0.371h, 0.270h) * _BaseColor.rgb, skin * 0.58h * (1.0h - shadow * smoothstep(0.30h, 0.66h, ndl)));
+                    // Lift only the lit planes of the curls and deepen the overlaps in the original dye.
+                    half lockLight = smoothstep(-.08h, .65h, dot(n, sun.direction)) * shadow;
+                    col *= 1.0h + curls * lerp(half3(-.13h, -.18h, -.13h), half3(.32h, .16h, .05h), lockLight);
+                    col = lerp(col, half3(0.694h, 0.371h, 0.270h) * _BaseColor.rgb, skin * 0.38h * (1.0h - shadow * smoothstep(0.30h, 0.66h, ndl)));
                 }
                 // 12-13 (QU, review round 10): Compensate the capped sun only on lit planes, preserving warm cheeks. 建议
                 col *= sunCol * (1.0h + _LingmuLightShape.w * shadow * saturate(ndl));
 
                 // Soft sky ambient + gentle sunlit meadow ground bounce from below
+                // Golden lit folds against cooler, quieter shadow planes. Leave eyes, bells and painted skin clear.
+                half daylight = 1.0h - night;
+                half tuftShade = 0;
+                UNITY_BRANCH if (_PlumeScale > 0.0h)
+                {
+                    half fibre = SAMPLE_TEXTURE2D(_Plume, sampler_Gouache, i.tuft.xy).r - .5h;
+                    // Preserve a little root contrast in the sky fill on the dark cat's curls.
+                    tuftShade = clamp((fibre - .048h) * 1.8h, -.21h, .16h) * saturate(i.tuft.z - 1) * _PetCoat;
+                    half tip = lerp(curls, i.tuft.z * (1.0h - face) * (1.0h - metalMask), _PetCoat);
+                    half strokeLight = saturate(dot(n, sun.direction) + .16h) * daylight * shadow;
+                    col *= 1.0h + fibre * tip * (.70h + .66h * strokeLight);
+                    col += half3(.082h,.044h,.014h) * (tip * strokeLight * smoothstep(.08h,.32h,fibre));
+                }
+                half keyWash = smoothstep(.35h, .78h, ndl) * shadow;
+                half3 dye = lerp(half3(.82h, .86h, .99h), half3(1.18h, 1.05h, .88h), keyWash);
+                col *= lerp(1.0h, dye, fabric * daylight);
+                col *= 1.0h + grain * (.76h + .36h * daylight);
                 half3 sh = SampleSH(nl);
                 half meadow = saturate(-nl.y * 0.6 + 0.2) * 0.07;
                 // 12-12 (QT, precision round): Lift dark fabrics with the night probe before adding local warm washes. 建议
@@ -361,6 +552,16 @@ Shader "Lingmu/Toon"
                 col += base.rgb * saturate(nl.y * 0.6 + 0.4) * _TopLift * max(sh, half3(0.26, 0.30, 0.44));
 
                 // Very gentle cavity accent so fur clumps read softly without darkening painted eyes or seams
+                // Paired vertex channels give an exact zero on unpainted models and distant LODs.
+                half relief = clamp(i.volWS.w, -0.44h, 0.10h) * (1.0h - iris) * (1.0h - erased);
+                // Carved folds and hat overhangs carry more weight than relief on the soft face.
+                half folded = 1.0h - face;
+                col *= 1 + relief * (.67h + .84h * folded) * half3(.63h, .73h, .78h);
+                // Bring back the rounded underside of the cheek under a bright sky. Avoid tinting
+                // the pupil or turning the moving silhouette into a fixed, screen-space outline.
+                half turnAway = saturate(.46h - .49h * side - .28h * nl.y);
+                half cheekShade = face * (1 - iris) * turnAway * (1 - .65h * night);
+                col *= 1 - cheekShade * half3(.17h,.24h,.26h);
                 half dip = max(0, -stroke);
                 // 12-13 (QW, owner feedback): Only shaded pile gets a small ambient crease, bounded by the existing stroke clamp. 建议
                 col *= 1 - saturate(dip * 1.6) * _Cavity * (0.25h + 1.5h * _PetCoat * pile);
@@ -369,7 +570,11 @@ Shader "Lingmu/Toon"
                 half fres = 1.0h - saturate(abs(dot(nl, v)));
                 // 12-13 (QW, owner feedback): Let fibres catch more sky than fabric while leaving eye and lens reflections separate. 建议
                 half3 edge = CoatEdge(base.rgb, sunCol, side, fres, nl.y, shadow, night, pile * (0.32h + 0.14h * _PetCoat));
+                edge *= 1.0h - face * (0.80h * _PetCoat);
+                half sunward = saturate(dot(n, sun.direction) + .18h) * shadow * daylight;
+                edge += half3(.32h, .18h, .065h) * fabric * smoothstep(.30h, .84h, fres) * sunward * (1.0h - .60h * _Finish.y);
                 col += saturate(1.0h - col) * edge * (1.0h - iris) * (1.0h - metalMask);
+                col *= 1 + tuftShade;
                 UNITY_BRANCH if (_Plush > 0.0h)
                 {
                     // 12-12 (QT, precision round): Only thin ears transmit light and only fittings have a view-dependent highlight. 建议
@@ -396,7 +601,9 @@ Shader "Lingmu/Toon"
                 // 12-13 (QU, review round 10): Keep iris ink dark. A neutral toe leaves fabric detail visible before local colour. 建议
                 half value = dot(col, half3(.2126h, .7152h, .0722h));
                 half lift = max(0.0h, _LingmuLightShape.y - .65h * value) * (1.0h - iris);
-                col += lift;
+                // A little reflected lamplight on faces. Keep pupils and mouth dark.
+                half cheek = face * night * (1.0h - iris) * smoothstep(.06h, .43h, paint.g);
+                col += lift + cheek * base.rgb * half3(.22h, .155h, .10h);
                 half3 fillNormal = lerp(n, nl, max(max(face, cap), pile));
                 // 12-13 (QV, review round 11): Broaden only the actor falloff. Fade the dusk wrap into a facing key without warming the back. 建议
                 half skyFill = i.fogDorsal.y * _LingmuNightTone.w;
@@ -434,6 +641,18 @@ Shader "Lingmu/Toon"
                 // 12-13 (QW, owner feedback): Evolved glow parts climb back to their own unshaded paint (no bloom, never brighter than the paint). 建议
                 UNITY_BRANCH if (_EvoGain > 0.0h)
                     col += saturate(base.rgb - col) * saturate(_EvoGain * SAMPLE_TEXTURE2D(_EvoMask, sampler_BaseMap, i.uv.xy).r);
+                // Roll bright fur into the painted highlight instead of clipping the cheek and collar together.
+                // Leave iris glints, metal fittings, and people untouched. Ease the correction on evolutions.
+                UNITY_BRANCH if (_PetCoat > 0.0h)
+                {
+                    // Separate pale locks from cheeks and keep violet back fur behind the face.
+                    half outside = (1.0h - face) * (1.0h - metalMask) * pile;
+                    col *= 1.0h - outside * (.075h + .16h * _Finish.y + .12h * (1.0h - shadow));
+                    half coatPeak = max(col.r, max(col.g, col.b));
+                    half roll = max(0.0h, coatPeak - .66h);
+                    half wool = (1.0h - _EvoGain) * max(pile, face) * (1.0h - metalMask) * (1.0h - iris);
+                    col *= 1.0h - wool * (.90h * roll * roll) / ((.40h + roll) * max(.72h, coatPeak));
+                }
                 col = lerp(MixFog(col, i.fogDorsal.x), col, _FogKeep);
                 // 12-12 (QR, review round 9): Keep the ±8% cue through fog, warming only the front by 1–2% 建议
                 half front = i.fogDorsal.z;
@@ -442,7 +661,7 @@ Shader "Lingmu/Toon"
                 half grazing = abs(dot(nl, v));
                 half contour = 1.0h - smoothstep(0.0h, clamp(2.0h * fwidth(grazing), 0.08h, 0.45h), grazing);
                 // 12-13 (QW, owner feedback): Retain the arena's inward separation without a dark stripe under the fluff. 建议
-                col *= 1.0h - (0.20h - 0.10h * _PetCoat) * contour * _OutlineFogKeep;
+                col *= 1.0h - (0.20h + 0.035h * _PetCoat) * contour * _OutlineFogKeep;
                 // 12-13 (QW, owner feedback): Colour only the grazing rim. Keep face-on pigment and coverage intact. 建议
                 UNITY_BRANCH if (_GaleHit > 0.0h)
                 {

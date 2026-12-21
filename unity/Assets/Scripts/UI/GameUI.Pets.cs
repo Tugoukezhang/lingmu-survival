@@ -1,6 +1,6 @@
-// The partner panel (伙伴) with three tabs — 照顾 (care, party, work), 技能 (skills and skill books) and 养成
+﻿// The partner panel (伙伴) with three tabs — 照顾 (care, party, work), 技能 (skills and skill books) and 养成
 // (evolution, stars, human form) — and the pet dex (图鉴).
-// 3D pets stand on a painted meadow daisy-clover turf pad inside a storybook stage box.
+// Transparent full-body portraits share a single painted landscape with the roster.
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -39,36 +39,23 @@ namespace Lingmu.UI
             Resources.Load<Sprite>("UI/Portraits/portrait_" + sp + (form == "human" ? "_human" : evolved ? "_evo" : ""))   // the human form needs the evolution: check it first (audit #27)
             ?? Resources.Load<Sprite>("UI/Portraits/portrait_" + sp);
 
-        // 12-13 (QU, review round 10): Give the full body its own meadow beside the tabs, including the live model fallback. 建议
-        void PartyPortrait(RectTransform info, PetInstance pet, Color tint)
+        void PartyPortrait(RectTransform info, PetInstance pet)
         {
-            // 12-13 (QV, review round 11): Keep the meadow clear of the taller paper card and centre the wash behind the painting. 建议
-            // 12-13 (QW, owner feedback): 收拢立绘和头部，保证草垫、属性和页签之间的留白。 建议
-            var stage = Rect("portrait stage", info).TopL(0, 0, 42 * GridStep, 32 * GridStep);
-            var well = Medal(stage, "well", 28 * GridStep, Color.Lerp(tint, Milk, .66f)).Middle(0, GridStep, 28 * GridStep, 28 * GridStep);
-            KitImage(well, "orn_cloud", 108).TopL(-42, 46, 108, 80);
-            KitImage(well, "orn_cloud", 90).TopR(-40, 120, 90, 66);
-            // 12-13 (QV, review round 11): The turf and its shadow end on the same baseline. 建议
-            // 12-13 (QW, owner feedback): 收拢立绘和头部，保证草垫、属性和页签之间的留白。 建议
-            Panel(stage, "ground shadow", Hex("6B5140", .24f), SoftBlob, false).Middle(0, -13 * GridStep, 34 * GridStep, 4 * GridStep);
-            var turf = KitGlyph(stage, "turf", FrameArt("pet_turf_pad"));
-            turf.preserveAspect = false;
-            // 12-13 (QW, owner feedback): 收拢立绘和头部，保证草垫、属性和页签之间的留白。 建议
-            turf.Middle(0, -8 * GridStep, 34 * GridStep, 14 * GridStep);
+            const float g = GridStep;
+            // Hang the painting from its foot line. Taller touch targets leave more sky above the controls.
+            const float size = 45 * g; // Leave one grid cell before the name at x = 44g.
+            var stage = Rect("portrait stage", info).TopL(-2*g, 24*g + ControlSize - size, size, size);
+            Panel(stage, "ground shadow", Hex("51442B", .31f), SoftBlob, false).LowL((size - 33*g) * .5f, g, 33*g, 4*g);
             var portrait = Portrait(pet.species, pet.evolved, pet.form);
             if (portrait)
             {
-                // 12-13 (QV, review round 11): Preserve the painting's aspect and foot pivot inside the shorter meadow. 建议
-                Panel(stage, "portrait shadow", Hex("6b5a44", .22f), SoftBlob, false).Middle(0, -122, 244, 40);
                 var feet = new Vector2(.5f, 0);
-                // 12-13 (QW, owner feedback): 收拢立绘和头部，保证草垫、属性和页签之间的留白。 建议
-                // 12-13 (QW, owner feedback): 保留呼吸动画的顶部余量。 建议
-                Art(stage, portrait, feet, feet, new Vector2(0, GridStep), Vector2.one * (30 * GridStep)).gameObject.AddComponent<PortraitBreath>();
+                Art(stage, portrait, feet, feet, new Vector2(0, g), Vector2.one * (size - g));
                 return;
             }
             var model = PetStage.Create(stage, "pet3d"); model.Turnable = true;
             // 12-13 (QV, review round 11): Give the model fallback the same clearance. 建议
-            model.Dock(.5f, 0, .5f, 0, 0, 14, 300, 300);
+            model.Dock(.5f, 0, .5f, 0, 0, g, 41*g, 41*g);
             if (model.Show(PetStage.KeyFor(pet.species, pet.evolved, pet.form), -22)) return;
             Destroy(model.gameObject);
             Art(stage, PetSprite(pet), Vector2.one * .5f, Vector2.one * .5f, Vector2.zero, Vector2.one * 310);
@@ -133,19 +120,15 @@ namespace Lingmu.UI
             // 12-13 (QW, owner feedback): 收拢立绘和头部，保证草垫、属性和页签之间的留白。 建议
             var b = NewBox("伙伴", new Vector2(174 * GridStep, 98 * GridStep));
             if (selectedPet == null || s.Pet(selectedPet) == null) { selectedPet = s.party.FirstOrDefault() ?? s.pets.FirstOrDefault()?.uid; pendingBook = null; }
-            // 12-13 (QV, review round 11): Keep navigation neutral so the active page owns the honey key.
-            // 12-13 (QW, owner feedback): 收拢立绘和头部，保证草垫、属性和页签之间的留白。 建议
-            var dex = IconPill(b, $"图鉴 {Growth.DexCount(s)}/{GameData.Pets.Count}", Kit("hud_dex"), Cream, true, () => Open("dex"), 30 * GridStep);
-            // 12-13 (QW, owner feedback): 左侧爪印已随飘带生成，撤掉原通栏的云饰。
-            // 12-13 (QX-U r2): 分开关闭、图鉴和页签的实际热区。 建议
-            dex.TopL(55 * GridStep, 0, 32 * GridStep, ControlSize);
+            // At phone densities the heading can sit beside the dex. Keep both hit areas full size.
+            bool compact = ControlSize > 12 * GridStep;
+            float dexInset = Mathf.Max(20 * GridStep, ControlSize + 3 * GridStep);
+            float dexWidth = (compact ? 25 : 32) * GridStep;
+            var dex = IconPill(b, $"图鉴 {Growth.DexCount(s)}/{GameData.Pets.Count}", Kit("hud_dex"), Cream, true, () => Open("dex"), dexWidth);
+            dex.TopR(dexInset, 0, dexWidth, ControlSize);
 
-            // 12-13 (QW, owner feedback): 收拢立绘和头部，保证草垫、属性和页签之间的留白。 建议
             const float inset = 3 * GridStep, rosterWidth = 45 * GridStep;
-            // 12-13 (QX-U r3): Restore the patterned roster behind both groups. 建议
-            var roster = SubPanel(b, "roster").TopL(inset, 12 * GridStep, rosterWidth, b.rect.height - 12 * GridStep - inset);
-            Paper(roster, true, GridStep);
-            // 12-13 (QX-U r3): The roster frame owns the viewport and every label drawn inside it. 建议
+            var roster = Rect("roster", b).TopL(inset, 12 * GridStep, rosterWidth, b.rect.height - 12 * GridStep - inset);
             var list = ScrollList(roster, new Vector2(1.5f * GridStep, -1.5f * GridStep),
                 new Vector2(rosterWidth - 3 * GridStep, roster.rect.height - 3 * GridStep), 2 * GridStep);
             scrollPending.Add((list.GetComponentInParent<ScrollRect>(), "party/roster", false));
@@ -172,14 +155,14 @@ namespace Lingmu.UI
             // 12-13 (QV, review round 11): Use one gutter between the columns and the same bottom edge. 建议
             float infoX = rosterWidth + 2 * inset;
             // 12-13 (QW, owner feedback): 收拢立绘和头部，保证草垫、属性和页签之间的留白。 建议
-            // 12-13 (QX-U r2): 立绘随图鉴热区下移，高密度下始终保留整只伙伴。 建议
-            float infoTop = Mathf.Max(12 * GridStep, ControlSize);
+            float infoTop = Mathf.Max(12 * GridStep, ControlSize - 7 * GridStep);
             var info = Rect("info", b).TopL(infoX, infoTop, b.rect.width - infoX - inset, b.rect.height - inset - infoTop);
-            PartyPortrait(info, pet, ElementColor(sp.element));
+            PartyPortrait(info, pet);
             // 12-13 (QW, owner feedback): 收拢立绘和头部，保证草垫、属性和页签之间的留白。 建议
             const float px = 44 * GridStep;
             var name = Single(Label(info, $"{PetMath.DisplayName(pet)}  {SmallRun($"Lv.{pet.level}")}", FsTitle, WoodDark, true, TextAlignmentOptions.Left));
-            name.TopL(px, GridStep, info.rect.width - px - 2 * GridStep, 6 * GridStep);
+            float nameEnd = compact ? b.rect.width - dexInset - dexWidth - infoX - GridStep : info.rect.width - 2 * GridStep;
+            name.TopL(px, GridStep, nameEnd - px, 6 * GridStep);
             KitImage(info, ElementBadge(sp.element), 46).rectTransform.Place(new Vector2(0, 1), new Vector2(0, 1), new Vector2(px, -74), new Vector2(46, 46));
             // 12-12 (QR, review round 9): Match the starter's light element chip. 建议
             Chip(info, sp.element + "属性", Color.Lerp(ElementColor(sp.element), Milk, .56f), 112, 42).Place(new Vector2(0, 1), new Vector2(0, 1), new Vector2(px + 54, -76), new Vector2(112, 42));
@@ -202,7 +185,7 @@ namespace Lingmu.UI
             const float pad = 2 * GridStep;
             // 12-13 (QX-U r2): 高密度页签占用可滚动区上方空间，绝不压住首行。 建议
             // 12-13 (QX-U r3): Keep the adjustable height inside the original paper frame. 建议
-            var tabBody = Panel(info, "tab body", Color.white, MilkCard, false).LowL(0, 0, info.rect.width, info.rect.height - 24 * GridStep - ControlSize);
+            var tabBody = Panel(info, "tab body", Hex("FFF7E5", .96f), FlatSmall, false).LowL(0, 0, info.rect.width, info.rect.height - 24 * GridStep - ControlSize);
             var tabs = new[] { ("care", "照顾", "heart"), ("skills", "技能", "sparkle"), ("growth", "养成", "orn_sprout") };
             for (int i = 0; i < tabs.Length; i++)
             {
@@ -213,6 +196,11 @@ namespace Lingmu.UI
                     () => { partyTab = key; pendingBook = null; Fill("party"); },
                     // 12-13 (QX-U r2): 页签统一行高。 建议
                     px + i * 25 * GridStep, 24 * GridStep, 25 * GridStep, ControlSize, Kit(icon));
+                var fill = face.GetComponent<Image>();
+                fill.sprite = Capsule;
+                fill.color = active ? Hex("FFDA79") : Hex("FFFAEA", .84f);
+                float faceH = Mathf.Min(ControlSize - 2*GridStep, 10*GridStep);
+                face.Middle(0, 0, 24 * GridStep, faceH);
                 bool dot = key == "skills" ? CanLearnAny(s, pet) : key == "growth" && GrowthReady(s, pet);
                 // 12-13 (QW, owner feedback): 技能提醒不压住页签文字。 建议
                 // 12-13 (QX-U r3): Keep the notification beside the tick and clear both marks with the text inset. 建议
@@ -224,8 +212,9 @@ namespace Lingmu.UI
                 }
             }
             tabBody.SetAsLastSibling();
-            // 12-13 (QV, review round 11): All three tabs share the same inner margin.
-            var area = Rect("tab", tabBody).Fill(pad);
+            // Keep all three growth requirements in the initial viewport.
+            float verticalPad = compact ? GridStep : pad;
+            var area = Rect("tab", tabBody).Pad(pad, verticalPad, pad, verticalPad);
             switch (partyTab)
             {
                 case "skills": PartySkills(area, s, pet); break;
@@ -249,7 +238,8 @@ namespace Lingmu.UI
                 Single(Label(slot, "空位", FsSub, Muted, true)).Middle(26, 0, 76, 48);
             }
             // 12-13 (QU, review round 10): Refer to the home section in one line even at the larger text setting. 建议
-            Single(Label(row, anyoneHome ? "从「在家」选伙伴加入队伍" : "去远征岛结识更多伙伴吧", FsMin, Muted)).Pad(0, 0, 0, 106);
+            var invite = Panel(row, "invitation", Hex("26483F", .88f), Capsule, false).rectTransform.Pad(0, 0, 0, 106);
+            Single(Label(invite, anyoneHome ? "从「在家」选伙伴加入队伍" : "去远征岛结识更多伙伴吧", FsMin, Ivory)).rectTransform.Fill();
         }
 
         void PetRow(RectTransform list, GameState s, PetInstance p)
@@ -265,20 +255,23 @@ namespace Lingmu.UI
             float g = GridStep;
             row.sizeDelta = new Vector2(0, Mathf.Max(22*g, ControlSize));
             // 12-13 (QX-U r3): Keep crown and selection in separate corners and reserve space for the elemental seal. 建议
-            var paper = Panel(row, "paper", Color.white, MilkCard, false).rectTransform.Fill(sel ? 6 : 2);
-            var portrait = Medal(paper, "portrait", 12*g, Color.Lerp(ElementColor(sp.element), Milk, .68f)).TopL(g, 2*g, 12*g, 12*g);
-            KitGlyph(portrait, "bust", Bust(p.species, p.evolved, p.form) ?? PetSprite(p)).rectTransform.Fill(6);
-            Single(Label(paper, PetMath.DisplayName(p), FsBody, WoodDark, true, TextAlignmentOptions.Left)).TopL(14*g, g, 21*g, 6*g);
-            Single(Label(paper, $"Lv.{p.level}", FsSub, Ink, true, TextAlignmentOptions.Left)).TopL(14*g, 8*g, 10*g, 5*g);
-            KitImage(paper, ElementBadge(sp.element), 5*g).TopL(24*g, 8*g, 5*g, 5*g);
+            var background = row.GetComponent<Image>();
+            background.sprite = FlatSmall;
+            background.color = sel ? Hex("245950", .95f) : Hex("FFF9E9", .87f);
+            var paper = Rect("paper", row).Fill(4);
+            var portrait = Medal(paper, "portrait", 14*g, Color.Lerp(ElementColor(sp.element), Milk, .60f)).TopL(g, .5f*g, 14*g, 14*g);
+            KitGlyph(portrait, "bust", Bust(p.species, p.evolved, p.form) ?? PetSprite(p)).rectTransform.Fill(2);
+            Single(Label(paper, PetMath.DisplayName(p), FsBody, sel ? Ivory : WoodDark, true, TextAlignmentOptions.Left)).TopL(16*g, g, 19*g, 6*g);
+            Single(Label(paper, $"Lv.{p.level}", FsSub, sel ? Ivory : Ink, true, TextAlignmentOptions.Left)).TopL(16*g, 8*g, 9*g, 5*g);
+            KitImage(paper, ElementBadge(sp.element), 5*g).TopL(25*g, 8*g, 5*g, 5*g);
             if (p.shiny) Chip(paper, "异色", Hex("b9a0d0"), 9*g, 5*g).TopR(g, 8*g, 9*g, 5*g);
             if (inParty && s.party[0] == uid) KitImage(paper, "badge_leader_crown", 5*g).TopL(g, 0, 5*g, 5*g);
             string state = inParty ? (s.party[0] == uid ? "领队" : "队伍中") : p.job ? "打工中" : "在家";
-            Chip(paper, state, inParty ? LeafTint : p.job ? Picked : CreamDark, 12*g, 5*g).LowL(g, g, 12*g, 5*g);
-            Stars(paper, p.stars, 28).LowL(14*g, 2*g, 140, 28);
+            Chip(paper, state, inParty ? LeafTint : p.job ? Picked : CreamDark, 14*g, 5*g).LowL(g, g, 14*g, 5*g);
+            Stars(paper, p.stars, 28).LowL(16*g, 2*g, 140, 28);
             if (sel) SelectionMark(row);
             // 12-13 (QX-U r3): The crown, notification and selection tick have separate positions. 建议
-            if (Attention(s, p)) Badge(row, 29*g, g);
+            if (Attention(s, p)) Badge(row, 26*g, g);
         }
 
         static bool Attention(GameState s, PetInstance p) => CanLearnAny(s, p) || GrowthReady(s, p);
@@ -309,13 +302,13 @@ namespace Lingmu.UI
             bool inP = s.party.Contains(pet.uid), home = s.player.area == "home";
             var uid = pet.uid;
             var list = PartyList(area, uid);
-            var foods = PetCare.FoodsInBag(s).OrderByDescending(x => x.id == sp.food).ToList();
+            // Do not include elemental treats in automatic feeding or wild pet bait.
+            var foods = s.inventory.Where(x => PetCare.IsPetFood(x.id) || GameData.Item(x.id)?.element == sp.element)
+                .OrderByDescending(x => x.id == sp.food).ThenBy(x => GameData.Item(x.id)?.element != null).ToList();
             var food = foods.FirstOrDefault(x => x.id == selectedFood) ?? foods.FirstOrDefault();
             bool canFeed = !fed && food != null;
             bool fav = food != null && food.id == sp.food;
-            int gain = Mathf.Min(PetCare.AffectionMax - pet.affection, fav ? PetCare.FeedFav : PetCare.FeedOther);
-            int exp = pet.level >= PetMath.MaxLevel ? 0 : PetMath.CareExp(pet.level);
-            if (pet.level == PetMath.MaxLevel - 1) exp = Mathf.Min(exp, PetMath.ExpToNext(pet.level) - pet.exp);
+            var (gain, exp) = food == null ? (0, 0) : PetCare.FeedGain(pet, food.id);
             void CelebrateCare(bool ok)
             {
                 if (ok && toasts.Count > 0) Lingmu.World.GameplayFx.Celebrate(toasts[toasts.Count - 1].r);
@@ -355,9 +348,9 @@ namespace Lingmu.UI
 
             // 12-13 (QX-U r3): Fit the selected snack, actual gains and next choice above the original icon keys. 建议
             var preview = ListRow(list, "food preview", h, false);
-            KitGlyph(preview, "snack", Icon(food?.id ?? sp.food)).Dock(0, .5f, 0, .5f, g, 0, 9*g, 9*g);
+            ItemGlyph(preview, "snack", food?.id ?? sp.food).Dock(0, .5f, 0, .5f, g, 0, 9*g, 9*g);
             bool swap = foods.Count > 1 && !fed;
-            string meal = food == null ? "最爱 · " + Name(sp.food) : $"{Name(food.id)} ×{food.count}" + (fav ? " · 最爱" : "");
+            string meal = food == null ? "最爱 · " + Name(sp.food) : $"{Name(food.id)} ×{food.count}" + (fav ? " · 最爱" : GameData.Item(food.id)?.element != null ? " · 同系" : "");
             string gainText = fed ? "今天喂过了 · 明天再来" : food == null ? "没有食物 · 去采浆果" : $"好感 +{gain}　经验 +{exp}";
             Single(Label(preview, meal, FsBody, WoodDark, true, TextAlignmentOptions.Left)).TopL(11*g, 0, 38*g, h);
             Single(Label(preview, gainText, FsSub, Ink, true)).TopL(50*g, 0, 38*g, h);
@@ -382,7 +375,7 @@ namespace Lingmu.UI
             Key("摸摸", Kit("heart"), () => CelebrateCare(session.PetPet(uid)), petted ? "明天再来" : null,
                 !canFeed, $"好感 +{Mathf.Min(PetCare.PetGain, PetCare.AffectionMax - pet.affection)}");
             Key("喂食", Icon(food?.id ?? sp.food), () => CelebrateCare(session.Feed(uid, food.id)),
-                fed ? "明天再来" : food == null ? "先采浆果" : null, true);
+                fed ? "明天再来" : food == null ? "先采浆果" : null, canFeed);
             if (inP)
             {
                 if (s.party[0] != uid) Key("设为领队", Kit("star"), () => session.SetLead(uid));
@@ -539,26 +532,27 @@ namespace Lingmu.UI
             if (!string.IsNullOrEmpty(sp.humanForm) && !form.unlocked) choices.Add((form.missing.Count, 2));
             int next = choices.Count == 0 ? -1 : choices.OrderBy(x => x.rank).First().column;
             var stages = Rect("growth stages", list);
-            // 12-14 (Claude, QX-U r3 merge): With a notch safe area the tap size grows by a grid step and the tab body loses one, so
-            // the 33g + h cards were taller than the list (audit: 滚动后仍裁切). Fit the cards to the list and tighten the three
-            // condition rows instead (pitch 5g → ≥ 4.25g, pill 4.5g → ≥ 4g); portraits and the bottom button keep their places. 建议
-            float colH = Mathf.Min(33*g + h, area.rect.height - 1);
-            float rowPitch = Mathf.Clamp((colH - h - 22.5f*g) / 2, 4.25f*g, 5*g), rowH = Mathf.Min(4.5f*g, rowPitch - .25f*g);
+            // Keep the three conditions and their tap targets in separate rows. Short screens
+            // scroll the stack with PartyList, with a smaller card around each illustration.
+            float colH = 33*g + h, rowPitch = 5*g, rowH = 4.5f*g;
+            bool split = colH > area.rect.height + .01f;
             stages.sizeDelta = new Vector2(0, colH);
             float pitch = (area.rect.width + 2*g)/3, width = pitch - 2*g;
-            RectTransform Column(int i, string title)
+            (RectTransform col, RectTransform head) Column(int i, string title)
             {
-                var col = SubPanel(stages, "column").TopL(i*pitch, 0, width, colH);
-                Chip(col, (next == i ? "下一步 · " : "") + title,
-                    i == 0 ? Hex("F5CFAC") : i == 1 ? Picked : Hex("E4D7F1"), width-2*g, 5*g).TopL(g, g, width-2*g, 5*g);
-                return col;
+                var col = (split ? Rect("column", stages) : SubPanel(stages, "column").rectTransform)
+                    .TopL(i*pitch, 0, width, colH);
+                var head = split ? SubPanel(col, "stage card").TopL(0, 0, width, i == 1 ? 18*g : 16*g) : col;
+                Chip(head, (next == i ? "下一步 · " : "") + title,
+                    next == i ? Picked : CreamDark, width-2*g, 5*g).TopL(g, g, width-2*g, 5*g);
+                return (col, head);
             }
             void Requirement(RectTransform col, int line, bool ok, string text)
             {
                 var pill = Panel(col, "condition", ok ? LeafTint : RoseTint, Capsule, false).TopL(g, 16.5f*g + line*rowPitch, width-2*g, rowH);
                 float mark = Mathf.Min(4*g, rowH - .5f*g);
                 KitImage(pill, ok ? "badge_check_yellow" : "badge_lock_circle", mark).TopL(.5f*g, (rowH - mark)/2, mark, mark);
-                Single(Label(pill, text, FsMin, ok ? GrassDark : Hex("944330"), true, TextAlignmentOptions.Left)).Pad(5*g, 0, g, 0);
+                Single(Label(pill, text, FsSub, ok ? Hex("3E6033") : Hex("863524"), true, TextAlignmentOptions.Left)).Pad(5*g, 0, g, 0);
             }
             void Act(RectTransform col, int i, string label, bool enabled, Action action, float offset = 0)
             {
@@ -566,12 +560,12 @@ namespace Lingmu.UI
                 key.LowL(g + offset, g, width - 2*g - offset, h);
                 key.interactable = enabled;
             }
-            var evo = Column(0, pet.evolved ? "已进化" : "进化 → " + sp.evolution.name);
-            KitGlyph(evo, "before", SpeciesSprite(pet.species)).TopL(4*g, 6*g, 10*g, 10*g);
-            Single(Label(evo, "→", FsHeading, Ink)).TopL(15*g, 6*g, 6*g, 10*g);
-            var silhouette = KitGlyph(evo, "after", Resources.Load<Sprite>($"UI/Portraits/portrait_{pet.species}_evo") ??
+            var (evo, evoHead) = Column(0, pet.evolved ? "已进化" : "进化 → " + sp.evolution.name);
+            KitGlyph(evoHead, "before", SpeciesSprite(pet.species)).TopL(4*g, 6*g, 10*g, 10*g);
+            Single(Label(evoHead, "→", FsHeading, Ink)).TopL(15*g, 6*g, 6*g, 10*g);
+            var silhouette = KitGlyph(evoHead, "after", Resources.Load<Sprite>($"UI/Portraits/portrait_{pet.species}_evo") ??
                 Resources.Load<Sprite>($"Icons/Pets/pet_{pet.species}_evo"));
-            if (!pet.evolved) silhouette.color = WoodMid;
+            if (!pet.evolved) silhouette.color = Hex("6B5140", .68f);
             silhouette.TopR(4*g, 6*g, 10*g, 10*g);
             if (!pet.evolved)
             {
@@ -585,25 +579,26 @@ namespace Lingmu.UI
                 else if (stones == 0) ActionLine(list, Name(sp.evolution.stone), "远征岛宝箱", "进化石来源", Source, icon: Icon(sp.evolution.stone));
                 Act(evo, 0, "进化", evolution.ok, () =>
                 {
+                    int oldHP = PetMath.CalcStats(pet).hp;
                     session.Evolve(uid); var p = s.Pet(uid);
                     if (p != null && p.evolved) EvolveCeremony.Play(transform, p, () =>
                     {
-                        if (this) Celebrate(PetSprite(p), "进化成功！", $"{PetMath.DisplayName(p)}学会了「{GameData.Skill(sp.evolution.skill).name}」，属性也变强了");
+                        if (this) Celebrate(PetSprite(p), "进化成功！", $"{PetMath.DisplayName(p)}学会了「{GameData.Skill(sp.evolution.skill).name}」\n生命上限 {oldHP} → {PetMath.CalcStats(p).hp}");
                     });
                 }, offset);
             }
-            else Label(evo, sp.evolution.name + "\n学会了「" + GameData.Skill(sp.evolution.skill).name + "」", FsBody, Ink, true).Pad(g, g, g, 17*g);
+            else Label(evo, sp.evolution.name + "\n学会了「" + GameData.Skill(sp.evolution.skill).name + "」", FsBody, Ink, true).TopL(g, 17*g, width-2*g, 14*g);
 
             // 12-13 (QX-U r3): Crystals belong with the star bar. Conversion remains a separate reviewed transaction. 建议
-            var star = Column(1, "星级");
-            Stars(star, pet.stars, 5*g).Dock(.5f, 1, .5f, 1, 0, -7*g, 25*g, 5*g);
+            var (star, starHead) = Column(1, "星级");
+            Stars(starHead, pet.stars, 5*g).Dock(.5f, 1, .5f, 1, 0, -7*g, 25*g, 5*g);
             if (pet.stars < 5)
             {
-                Single(Label(star, "结晶", FsMin, Ink, true)).TopL(g, 13*g, 7*g, 5*g);
-                var bar = MakeBar(star, "crystals", Hex("b9a0d0"));
+                Single(Label(starHead, "结晶", FsMin, Ink, true)).TopL(g, 13*g, 7*g, 5*g);
+                var bar = MakeBar(starHead, "crystals", Hex("b9a0d0"));
                 bar.root.TopL(8*g, 14*g, width - 21*g, 3*g);
                 SetBar(bar, crystals / (float)need, "");
-                Single(Label(star, $"{crystals}/{need}", FsMin, Ink, true)).TopR(g, 13*g, 11*g, 5*g);
+                Single(Label(starHead, $"{crystals}/{need}", FsSub, Ink, true)).TopR(g, 13*g, 11*g, 5*g);
                 var detail = crystals >= need ? $"消耗 {need} 颗结晶\n伙伴会留在身边" : $"还差 {need-crystals} 颗结晶\n结识同种伙伴可得";
                 Label(star, detail, FsSub, WoodDark, true).TopL(g, 19*g, width-2*g, 11*g);
                 Act(star, 1, $"升至 {pet.stars+1} 星", crystals >= need, () =>
@@ -612,21 +607,21 @@ namespace Lingmu.UI
                     session.AfterAction(); Celebrate(PetSprite(pet), $"升到 {pet.stars} 星！", $"{PetMath.DisplayName(pet)}成长得更快了");
                 });
             }
-            else Label(star, "星级已满", FsBody, Ink, true).Pad(g, g, g, 14*g);
+            else Label(star, "星级已满", FsBody, Ink, true).TopL(g, 19*g, width-2*g, 11*g);
 
             // 12-13 (QX-U r3): Put the unique bell and the quest source inside the transformation panel. 建议
-            var formCard = Column(2, "化形");
+            var (formCard, formHead) = Column(2, "化形");
             if (string.IsNullOrEmpty(sp.humanForm))
-                Label(formCard, "这只伙伴不会化形哦。\n焰尾狐可以学习化形。", FsSub, WoodDark).Pad(g, g, g, 7*g);
+                Label(formHead, "这只伙伴不会化形哦。\n焰尾狐可以学习化形。", FsSub, WoodDark).Pad(g, g, g, 7*g);
             else if (form.unlocked)
             {
-                Label(formCard, "化形铃已绑定\n变身不改变属性", FsSub, Ink, true).TopL(g, 10*g, width-2*g, 16*g);
+                Label(formHead, "化形铃已绑定\n变身不改变属性", FsSub, Ink, true).TopL(g, split ? 6*g : 10*g, width-2*g, split ? 10*g : 16*g);
                 Act(formCard, 2, pet.form == "human" ? "变回原形" : "变成人形", true, () => session.ToggleForm(uid));
             }
             else
             {
                 int bells = Inventory.CountOf(s.inventory, "item_fox_bell");
-                Label(formCard, form.ok ? "消耗并绑定唯一化形铃" : "露米的委托\n「焰尾狐的心愿」", FsSub, WoodDark, true)
+                Label(formHead, form.ok ? "消耗并绑定唯一化形铃" : "露米的委托\n「焰尾狐的心愿」", FsSub, WoodDark, true)
                     .TopL(g, 6*g, width-2*g, 10*g);
                 Requirement(formCard, 0, pet.evolved, pet.evolved ? "已经进化" : "先完成进化");
                 Requirement(formCard, 1, pet.affection >= 100, $"好感 {pet.affection}/100");
@@ -665,6 +660,46 @@ namespace Lingmu.UI
             { "starbear", "胸口有星星图案的熊宝宝，夜里会微微发光，最爱星光麦。" },
             { "shadecat", "只有在月光下才看得清的狐猫，喜欢把亮晶晶的东西藏起来。" },
         };
+
+        static string NextFieldStudy(GameState s, string species)
+        {
+            foreach (var task in GameData.Tasks)
+            {
+                if (task.id == "dex_fav_feed") continue;
+                var (count, claimed) = Growth.Research(s, species, task.id);
+                if (count == 0 && !claimed) return task.desc;
+            }
+            return null;
+        }
+        void FillResearch()
+        {
+            var s = session.S;
+            var species = selectedDex;
+            string shard = Name(Growth.Shard(species));
+            float g = GridStep;
+            var b = NewBox(GameData.Species(species).name + " · 研究", new Vector2(144*g, 98*g));
+            Button(b, "返回图鉴", Cream, WoodDark, FsBody, () => Open("dex")).TopR(ControlSize + 3*g, 0, 25*g, ControlSize);
+            var list = List(b, Mathf.Max(ControlSize, 12*g));
+            scrollPending.Add((list.GetComponentInParent<ScrollRect>(), "research", false));
+            var next = NextFieldStudy(s, species);
+            if (next != null) Note(list, "下次远征 · " + next, FsBody);
+            bool primary = true;
+            foreach (var task in GameData.Tasks)
+            {
+                var (count, claimed) = Growth.Research(s, species, task.id);
+                bool ready = count > 0 && !claimed;
+                string title = $"{task.label}　{Math.Min(1, count)}/1　·　{shard} ×{task.shards}";
+                ActionLine(list, title, task.desc, claimed ? "已领取" : ready ? "领取" : "未完成", () =>
+                {
+                    if (!Growth.ClaimResearch(s, species, task.id).ok) return;
+                    GameAudio.Play("quest");
+                    session.AfterAction($"{shard} ×{task.shards} 已存入家园仓库");
+                    session.Save();
+                }, ready, ready && primary, icon: claimed ? Kit("badge_check_yellow") : Icon(Growth.Shard(species)));
+                if (ready) primary = false;
+            }
+            Note(list, "碎片存进家园仓库，在家园制作页合成进化石。");
+        }
 
         void FillDex()
         {
@@ -727,6 +762,13 @@ namespace Lingmu.UI
 
             var d = GameData.Species(selectedDex);
             bool dSeen = Seen(d.id), dCaught = Caught(d.id);
+            if (dSeen)
+            {
+                int ready = GameData.Tasks.Count(task => Growth.Research(s, d.id, task.id) is (> 0, false));
+                var research = Button(b, ready > 0 ? $"研究 · {ready} 项可领" : "查看研究", ready > 0 ? Yellow : Cream,
+                    WoodDark, FsBody, () => Open("research"));
+                research.TopR(Target + 3*GridStep, 0, 36*GridStep, Target);
+            }
             // 12-12 (QT, precision round): Give the dex page a raised info card and consistent portrait disc. 建议
             // 12-13 (QW, owner feedback): 图鉴与队伍等宽，三列卡片和资料栏留出固定间隙。 建议
             var info = SubPanel(b, "info").TopR(4 * GridStep, 12 * GridStep, 64 * GridStep, 82 * GridStep);
@@ -781,6 +823,8 @@ namespace Lingmu.UI
                     $"进化后：{(evoOwned ? d.evolution.name : "？？？")}";
             }
             // 12-12 (QR, review round 9): Keep the final dex lines above the lower rim, including when large type is enabled. 建议
+            if (dSeen && NextFieldStudy(s, d.id) is string study)
+                text = $"<color=#315E48>下次远征 · {study}</color>\n" + text.Replace("\n\n", "\n");
             var t = Label(info, text, FsSub, Ink, false, TextAlignmentOptions.TopLeft);
             // 12-13 (QW, owner feedback): 图鉴与队伍等宽，三列卡片和资料栏留出固定间隙。 建议
             t.Dock(.5f, 1, .5f, 1, 0, ty, info.rect.width - 6 * GridStep, info.rect.height - 3 * GridStep + ty); t.richText = true;
@@ -788,15 +832,13 @@ namespace Lingmu.UI
         }
     }
 
-    // a painted portrait that breathes: a slow squash and stretch from its feet, so the card feels alive without a 3D model
+    // Both cards use a foot pivot. The same slow pulse survives a tab switch
+    // without distorting the illustration or advancing the game's random stream.
     public class PortraitBreath : MonoBehaviour
     {
-        float phase;
-        void OnEnable() { phase = UnityEngine.Random.value * 6.28f; var r = (RectTransform)transform; r.pivot = new Vector2(.5f, 0); }
         void Update()
         {
-            float t = Time.unscaledTime * 1.9f + phase;
-            transform.localScale = new Vector3(1 - .012f * Mathf.Sin(t), 1 + .018f * Mathf.Sin(t), 1);
+            transform.localScale = Vector3.one * (1 + .009f * Mathf.Sin(Time.unscaledTime * 1.9f));
         }
     }
 }

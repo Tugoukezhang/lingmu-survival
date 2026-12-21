@@ -59,6 +59,35 @@ Shader "Lingmu/Foliage"
             return lerp(lerp(nx00, nx10, f.y), lerp(nx01, nx11, f.y), f.z);
         }
 
+        float4 _LingmuHeroView, _LingmuPetView;
+        float BranchClear(float3 eye, float4 actor, bool hero)
+        {
+            if (actor.w <= 0 || actor.z + eye.z < .08 || -eye.z < .05) return 1;
+            float2 gap = (eye.xy * (actor.z / -eye.z) - actor.xy) * actor.w;
+            // Clear the hat and shoulders. Spread the lower fade across the root flare
+            // so the foreground trunk cannot form a solid ledge just below the boots.
+            if (hero)
+            {
+                float root = smoothstep(1.05, 2.65, -gap.y);
+                gap.x *= 1.16 - .34 * root;
+                gap.y = max(gap.y - .72, 0.0) + .95 * root;
+            }
+            else gap.y *= .76;
+            return dot(gap, gap) - .70;
+        }
+
+        // Keep the axe target and its shadows. Only cut foreground wood across the two silhouettes.
+        void KeepTrunk(float3 ws, float2 pixel)
+        {
+            if (_BarkFlat > .5h && unity_OrthoParams.w < .5 && _LingmuHeroView.w > 0)
+            {
+                float3 eye = TransformWorldToView(ws);
+                float edge = min(BranchClear(eye, _LingmuHeroView, true), BranchClear(eye, _LingmuPetView, false));
+                // A fixed screen-space fade keeps the trunk continuous around hats and shoes.
+                float noise = frac(52.982 * frac(dot(floor(pixel), float2(.06711056, .00583715))));
+                clip(smoothstep(-.13, .72, edge) - (.001 + .998 * noise));
+            }
+        }
         float4 _LingmuWind;   // global wind override (World/WindField.cs); zero = the island's usual wind
 
         float3 Sway(float3 ws)
@@ -145,7 +174,7 @@ Shader "Lingmu/Foliage"
             half4 frag(Varyings i) : SV_Target
             {
                 UNITY_SETUP_INSTANCE_ID(i);
-                // 12-13 (QU, review round 10): Visible trunks write solid colour and matching depth.
+                KeepTrunk(i.positionWS, i.positionCS.xy);
                 // 12-12 (QS, review round 10): Blend two upright projections of the existing bark painting across the broken FBX UVs. 建议
                 half3 n = normalize(i.normalWS);
                 half crown = i.treeInfo.y;
@@ -269,8 +298,7 @@ Shader "Lingmu/Foliage"
             struct Attributes { float4 positionOS : POSITION; UNITY_VERTEX_INPUT_INSTANCE_ID };
             struct Varyings { float4 positionCS : SV_POSITION; float3 positionWS : TEXCOORD0; };
             Varyings vert(Attributes v) { Varyings o; UNITY_SETUP_INSTANCE_ID(v); o.positionWS = Sway(TransformObjectToWorld(v.positionOS.xyz)); o.positionCS = TransformWorldToHClip(o.positionWS); return o; }
-            // 12-13 (QU, review round 10): Hidden wood casts only shadows and does not enter camera depth.
-            half4 frag(Varyings i) : SV_Target { return 0; }
+            half4 frag(Varyings i) : SV_Target { KeepTrunk(i.positionWS, i.positionCS.xy); return 0; }
             ENDHLSL
         }
 
@@ -295,7 +323,7 @@ Shader "Lingmu/Foliage"
                 return o;
             }
             // 12-13 (QU, review round 10): Match the solid camera depth pass.
-            half4 frag(Varyings i) : SV_Target { return half4(normalize(i.normalWS), 0); }
+            half4 frag(Varyings i) : SV_Target { KeepTrunk(i.positionWS, i.positionCS.xy); return half4(normalize(i.normalWS), 0); }
             ENDHLSL
         }
     }

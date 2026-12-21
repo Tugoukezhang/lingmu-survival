@@ -96,20 +96,41 @@ def align(fb, take):
 def gait(m, idle, run):
     phase = 4*np.pi*m.t/m.t[-1]
     lead = phase - (1.13 if run else 1.49)
-    amp = {'H01':30, 'B01':25.5, 'B02':31, 'B03':27.5, 'B11':28.5}[ID]
-    spread = {'H01':32, 'B01':53, 'B02':33, 'B03':57, 'B11':45}[ID]
+    # H01 only: keep pelvis, foot plants, and gaze. Rotate the shoulder line against the stride. 建议
+    if HERO:
+        line = pos(m, 'Left_UpperArm') - pos(m, 'Right_UpperArm')
+        yaw = np.arctan2(line[:, 1], line[:, 0])
+        target = -np.radians(7 if run else 3.5)*np.cos(lead)
+        twist = R.from_euler('z', (target-yaw)[:, None])
+        chest = twist*m.rotation('Chest')
+        neck = m.rotation('Neck')
+        turn(m, 'Chest', m.rotation(m.parents['Chest']).inv()*chest)
+        turn(m, 'Neck', (twist*m.rotation(m.parents['Neck'])).inv()*neck)
+        m.world.clear()
+    amp = {'H01':19, 'B01':25.5, 'B02':31, 'B03':27.5, 'B11':28.5}[ID]
+    spread = {'H01':37, 'B01':53, 'B02':33, 'B03':57, 'B11':45}[ID]
     for side, suffix, sign in SIDES:
         swing = sign*np.cos(lead)
         elbow = sign*np.cos(lead-.26)
         up = (39 if run else amp)*swing - (9 if run else 2)
         fore = (41 if run else amp+3)*elbow + (39 if run else 15)
+        arm_out, wrist_out = spread, spread-9
+        if HERO:
+            # Short arms and a wide apron: let the elbow open out on the backswing.
+            if run:
+                up = 42*swing - 32
+                fore = up + 95 - 3*swing + 4.5*sign*np.sin(lead)
+                arm_out = 36 - 3*swing
+                wrist_out = 9 - 10*swing
+            else:
+                fore = 19*elbow + 18
         upper, lower, hand = [side+s for s in ('UpperArm', 'LowerArm', 'Hand')]
         q = m.rotation(side+'Shoulder')
-        for joint, end, helper, ang, out in ((upper, lower, 'shoulder_vol', up, spread),
-                                             (lower, hand, 'elbow_vol', fore, spread-9)):
+        for joint, end, helper, ang, out in ((upper, lower, 'shoulder_vol', up, arm_out),
+                                             (lower, hand, 'elbow_vol', fore, wrist_out)):
             orig = idle.rotation(joint)[0]
             ref = unit(orig.apply(idle.track(end, 0)[0]))
-            target = direction(ang, -sign*(out+2.8*swing**2+(6 if HERO and sign<0 else 0)))
+            target = direction(ang, -sign*(out+2.8*swing**2))
             desired = aim(ref, target)*orig
             rel = q.inv()*desired
             delta = rel*local(idle, joint)[0].inv()
@@ -118,19 +139,21 @@ def gait(m, idle, run):
             q = desired
         # // 12-13 (QX-H, characters): A relaxed empty hand, no edit to any of the five tool actions. 建议
         wrist = R.from_euler('x', (sign*4*np.sin(lead-.34))[:, None], degrees=True)
-        # // 12-13 (QX-H, characters): Undo the tool-specific inward wrist cant in the empty right-hand swing. 建议
         palm = local(idle, hand)[0]*wrist
-        if HERO and sign < 0:
+        if HERO:
+            # Align both palms to their forearms instead of keeping the right-hand tool grip.
             world = q*palm
-            start = unit(world.apply(m.track(side+'MiddleProximal',0)))
-            goal = start.copy()
-            goal[:,0] = -.08
-            palm = q.inv()*aim(start,unit(goal))*world
+            start = unit(world.apply(m.track(side+'MiddleProximal', 0)))
+            follow = fore - 6 + 4*sign*np.sin(lead-.3)
+            goal = direction(follow, -sign*(wrist_out-5+2.8*swing**2))
+            palm = q.inv()*aim(start, goal)*world
         turn(m, hand, palm)
         for name, curl in [('MiddleProximal', 6), ('MiddleIntermediate', 4), ('ThumbProximal', 3)]:
             b = side+name
             turn(m, b, local(m, b)*R.from_euler('x', (curl*elbow)[:, None], degrees=True))
     # // 12-13 (QX-H, characters): Retain the measured pelvis track. A two-frame lag at 30 Hz softens the twice-per-stride nod. 建议
+    if HERO:
+        return
     lag = 2/30
     z = pos(m, 'Hips')[:, 2]
     delayed = np.interp((m.t-lag*FPS) % m.t[-1], m.t, z)

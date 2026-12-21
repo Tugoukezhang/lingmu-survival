@@ -169,6 +169,8 @@ namespace Lingmu.World
                     r.forceRenderingOff || r.shadowCastingMode == ShadowCastingMode.ShadowsOnly ||
                     r.name == "contact shadow" || r.GetComponentInParent<Animator>() || r.GetComponentInParent<FxEmitter>() ||
                     r.GetComponentInParent<Game.WorldTag>()) continue;
+                // The paired columns are a single mesh. Their combined bounds include the empty doorway.
+                if (r.transform.parent.name == "北桥风铃门") continue;
                 var owner = r.transform;
                 while (owner.parent != root.transform) owner = owner.parent;
                 if (owner.name is "airship" or "C05_airship" or "C13_dock" or "dock") continue;
@@ -396,7 +398,13 @@ namespace Lingmu.World
                             var frame = b; frame.Expand(2 * Radius);
                             if (frame.Contains(chest)) hit = false;
                         }
-                        if (hit && work && r.transform.IsChildOf(work.transform)) hit = false;
+                        // The final hit loses its prompt before the axe lands. Keep the reacting
+                        // trunk and crown together, including the last swing and the whole fall.
+                        if (hit && ((work && r.transform.IsChildOf(work.transform)) || r.GetComponentInParent<HitReaction>()))
+                        {
+                            part.hold.Sample(false, now, true);
+                            continue;
+                        }
                     }
                     part.hold.Sample(hit, now, instant);
                 }

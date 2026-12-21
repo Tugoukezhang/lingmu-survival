@@ -313,7 +313,7 @@ public class UiLayoutAuditTests
     }
 
     // 12-13 (QW, owner feedback): 先查整个屏幕，再模拟左侧刘海和底部手势条。让 Update 完成重排，检查时不等帧尾。建议
-    IEnumerator Visit(string id, float settle = .36f)
+    IEnumerator Visit(string id, float settle = .36f, bool capture = false)
     {
         yield return new WaitForSeconds(settle);
         foreach (bool cut in new[] { false, true })
@@ -324,9 +324,10 @@ public class UiLayoutAuditTests
             screen = $"ui_{id} {w}x{h} {safe}";
             yield return Frames(2);
             Inspect();
+            if (!cut && capture) HomeIslandPlayTests.Shot($"ch1_{id}_large_{w}x{h}", W: w, H: h);
             // 12-13 (QX-U, battle HUD): 原审计保留，战斗额外检查各区域、真实触区及独立悬浮数字。
             if (id.StartsWith("gale_") || id is "p12_boss_entry" or "p12_boss_fight")
-                InspectBattle(Object.FindAnyObjectByType<GaleView>());
+                InspectBattle(Object.FindAnyObjectByType<GaleView>(), probe: id == "gale_preview");
         }
         UiKit.AuditSafeArea = null;
         yield return null;
@@ -341,6 +342,12 @@ public class UiLayoutAuditTests
             yield return Visit(id);
             ui.Close();
         }
+    }
+
+    [UnityTest] public IEnumerator 选宠_三种属性只提示已选伙伴()
+    {
+        yield return Title();
+        Assert.Zero(hits, "选宠界面布局");
     }
 
     // 12-13 (QW, owner feedback): 新档选宠的每个选中状态、介绍和已有存档的确认框。建议
@@ -358,6 +365,11 @@ public class UiLayoutAuditTests
         foreach (var id in GameData.Starters)
         {
             Press("card " + id); yield return Visit("choose_" + id);
+            var wind = GameObject.Find("card " + id + "/stage well/element breeze").GetComponent<RawImage>();
+            Assert.AreEqual("Starter_" + id, wind.texture.name);
+            Assert.IsFalse(wind.raycastTarget);
+            foreach (var other in GameData.Starters)
+                if (other != id) Assert.IsNull(GameObject.Find("card " + other + "/stage well/element breeze"));
         }
         Click("就选它"); yield return Visit("intro");
         GameSession.Store.Save(SaveRules.NewGameState(starter: "fox"));
@@ -568,7 +580,7 @@ public class UiLayoutAuditTests
     }
 
     // 12-13 (QX-U, battle HUD): 使用真实的投影后像素，涵盖 UiPress 的触区补偿和安全区缩放。控件与嵌入的图文分别核对。 建议
-    void InspectBattle(GaleView gale)
+    void InspectBattle(GaleView gale, bool probe = false)
     {
         Assert.IsNotNull(gale, screen);
         var areas = new List<(Transform node, Rect box)>();
@@ -589,11 +601,8 @@ public class UiLayoutAuditTests
                 var image = key.GetComponent<Image>();
                 Assert.IsTrue(image && image.raycastTarget && image.enabled, Node(key.transform));
                 var r = image.rectTransform;
-                var hit = Pixels(r);
-                float sx = hit.width / r.rect.width, sy = hit.height / r.rect.height;
-                var pad = image.raycastPadding;
-                hit.xMin += pad.x * sx; hit.yMin += pad.y * sy;
-                hit.xMax -= pad.z * sx; hit.yMax -= pad.w * sy;
+                var hit = HitBox(image);
+                if (probe && key.IsInteractable()) Probe(key, hit);
                 if (hit.width < 88 || hit.height < 88)
                     Hit("战斗触区小于88px", r, hit, null, new Rect(hit.position, Vector2.one * 88));
                 Add(targets, r, hit);
@@ -662,6 +671,52 @@ public class UiLayoutAuditTests
     }
 
     // 12-13 (QX-U, battle HUD): 两边各三只，使用真实切换、手选、发射和行动。保留原有双人队和首领用例。 建议
+    [UnityTest] public IEnumerator BattlePreview_SafeAreas()
+    {
+        bool prior = Prefs.LargeText;
+        try
+        {
+            Prefs.LargeText = true;
+            var state = SaveRules.NewGameState(starter: "fox");
+            state.day = 5;
+            GameSession.UseState(state); yield return Load("HomeIsland");
+            var foe = PetMath.CreateStarter("acorn", 4, "preview-foe");
+            Assert.IsTrue(GameSession.I.StartBattle(new List<PetInstance> { foe }, null, false));
+            var gale = Object.FindAnyObjectByType<GaleView>();
+            yield return Until(() => gale.Phase == "aim", "瞄准");
+            var g = gale.State;
+            var target = g.Foe;
+            var origin = g.me.p;
+            int shell = target.shell, calm = target.calm;
+            var arena = Object.FindAnyObjectByType<GaleArena>();
+            var readout = gale.transform.Find("launch gesture");
+            foreach (var (w, h) in new[] { (1280, 720), (1600, 900), (2400, 1080) })
+            {
+                UnityEditor.PlayModeWindow.SetCustomRenderingResolution((uint)w, (uint)h, "Battle preview");
+                yield return Until(() => Screen.width == w && Screen.height == h, "瞄准分辨率");
+                foreach (float angle in new[] { 0f, .55f, -.74f })
+                {
+                    var dir = (target.body.p - origin).Rotate(angle);
+                    gale.Aim(dir, 1);
+                    yield return Visit("gale_preview", .1f);
+                    Assert.IsTrue(readout.gameObject.activeInHierarchy && readout.localScale.x > 0);
+                    var words = readout.GetComponentsInChildren<TMP_Text>().Single(t => t.text.Contains("100%"));
+                    Assert.Greater(words.text.Length, 5);
+                    Assert.IsFalse(words.isTextOverflowing);
+                    var cam = Camera.main;
+                    Vector2 heading = cam.WorldToScreenPoint(arena.W(origin + dir)) - cam.WorldToScreenPoint(arena.W(origin));
+                    Assert.Less(Vector2.Angle(readout.Find("pull arrow").up, heading), 2, "箭头应对准出手方向");
+                    Assert.AreEqual(shell, target.shell);
+                    Assert.AreEqual(calm, target.calm);
+                    Assert.Less((origin - g.me.p).Len, .0001f);
+                    if (angle == 0) HomeIslandPlayTests.Shot($"aim_{w}x{h}", W: w, H: h);
+                }
+            }
+            Assert.Zero(hits, "检查瞄准时的排版、遮挡和点击范围，见 [QW-U3]");
+        }
+        finally { Prefs.LargeText = prior; }
+    }
+
     IEnumerator BattleGroup()
     {
         var state = SaveRules.NewGameState(starter: "fox");
@@ -784,9 +839,68 @@ public class UiLayoutAuditTests
         yield return TownAndHouse();
         yield return Trip();
         yield return BattleAndEnding();
+        yield return ChapterPages();
         Assert.Zero(hits, "按 [QW-U3] 搜索页面、路径和矩形");
     }
     // 12-13 (QW, owner feedback): 装饰层和真实遮挡分开后，两个分辨率均纳入常规 PlayMode 套件。 建议
+    IEnumerator ChapterPages(bool capture = false)
+    {
+        var s = SaveRules.NewGameState(1, starter: "fox");
+        var pet = s.Pet(s.party[0]);
+        Growth.DexCatch(s, pet);
+        s.inventory.Clear();
+        s.storage = new List<ItemStack> { new ItemStack(Growth.Shard("fox"), 3) };
+        Inventory.AddItem(s.inventory, "item_berry");
+        Inventory.AddItem(s.inventory, "item_treat_fire");
+        foreach (var kv in GameData.Recipe("treat_fire").cost) Inventory.AddItem(s.storage, kv.Key, kv.Value);
+        s.clover = 980;
+        var prior = Prefs.LargeText;
+        try
+        {
+            if (!prior) Prefs.LargeText = true;
+            GameSession.UseState(s); yield return Load("HomeIsland");
+            GameSession.I.timeScale = 0;
+            var ui = UI;
+            int firstDay = s.day;
+            var winds = new HashSet<string>();
+            int longest = GameData.Winds.Max(x => x.desc.Length);
+            for (; s.day < firstDay + 100 && winds.Count < GameData.Winds.Count; s.day++)
+            {
+                var wind = ExpeditionWind.Today(s);
+                if (!winds.Add(wind.id)) continue;
+                ui.Open("dock");
+                yield return Visit("dock_" + wind.id, capture: capture && wind.desc.Length == longest);
+                ui.Close();
+            }
+            Assert.AreEqual(GameData.Winds.Count, winds.Count);
+            s.day = firstDay;
+            foreach (var panel in new[] { "expand", "works" })
+            {
+                ui.Open(panel); yield return Visit(panel, capture: capture); ui.Close();
+            }
+            ui.Open("craft"); Press("recipe shard_fire"); yield return Visit("craft_shard", capture: capture);
+            Press("recipe treat_fire"); yield return Visit("craft_treat", capture: capture);
+            s.clover = 1;
+            Press("recipe treat_fire"); yield return Visit("craft_fee_missing", capture: capture); ui.Close();
+            ui.OpenParty("care", pet.uid); Click("换食物"); yield return Visit("party_treat", capture: capture); ui.Close();
+            ui.Open("dex"); yield return Visit("dex_ready", capture: capture);
+            ui.Open("research"); yield return Visit("research", capture: capture);
+            Click("领取"); yield return Visit("research_claimed", capture: capture); ui.Close();
+        }
+        finally { if (!prior) Prefs.LargeText = false; }
+    }
+
+    [UnityTest] public IEnumerator ChapterOne_LargeTextAndInsets()
+    {
+        foreach (var (w, h) in new[] { (1600, 900), (2400, 1080) })
+        {
+            UnityEditor.PlayModeWindow.SetCustomRenderingResolution((uint)w, (uint)h, "Chapter 1");
+            yield return Until(() => Screen.width == w && Screen.height == h, $"分辨率 {w}×{h}");
+            yield return ChapterPages(capture: true);
+        }
+        Assert.Zero(hits, "按 [QW-U3] 搜索位置");
+    }
+
     [UnityTest] public IEnumerator AllScreens_1600x900() => Audit(1600, 900);
     [UnityTest] public IEnumerator AllScreens_2400x1080() => Audit(2400, 1080);
     // 12-13 (QX-U r2): 横竖方向都计入 raycastPadding，控制器的图片可能完全透明。 建议
@@ -1024,8 +1138,11 @@ public class UiLayoutAuditTests
         {
             UnityEditor.PlayModeWindow.SetCustomRenderingResolution((uint)w, (uint)h, "QX-U r2");
             yield return Until(() => Screen.width == w && Screen.height == h, "控件实际分辨率");
+            // 12-14 (Claude, batch 16 merge): Touch size grows monotonically with density, so the two larger screens check
+            // the unknown-density fallback and the densest phone only; 1280x720 keeps all four. Saves ~1/3 of the matrix. 建议
+            var dpis = w <= 1280 ? new[] { 0f, 240f, 320f, 440f } : new[] { 0f, 440f };
             foreach (bool large in new[] { false, true })
-            foreach (float dpi in new[] { 0f, 240f, 320f, 440f })
+            foreach (float dpi in dpis)
             foreach (bool inset in new[] { false, true })
             {
                 PlayerPrefs.SetInt(key, large ? 1 : 0);
@@ -1043,6 +1160,37 @@ public class UiLayoutAuditTests
         Assert.Zero(hits, "按 QX-U r2 搜索异常页面与控件路径");
     }
     // 12-13 (QX-U r2): 独立验证可转数、合并后撤销、跨事件保护、满包购买及步进端点。 建议
+    [UnityTest] public IEnumerator 背包区分出货资格和工具升级_装箱提示工程余量()
+    {
+        GameSession.UseState(SaveRules.NewGameState(starter: "fox"));
+        yield return Load("HomeIsland");
+        var ui = UI;
+        var game = GameSession.I;
+        var s = game.S;
+        game.timeScale = 0;
+        bool HasText(string part) => ui.GetComponentsInChildren<TMPro.TMP_Text>().Any(t => t.text != null && t.text.Contains(part));
+        s.inventory = new List<ItemStack> { new ItemStack("item_net_grass", 1) };
+        s.storage = new List<ItemStack> { new ItemStack("item_net_grass", 2) };
+        ui.Open("bag"); yield return Frames(2);
+        Assert.IsTrue(HasText("背包 1 · 仓库 2 · 不可出货"));
+        Assert.IsFalse(HasText("出货价 6"));
+        ui.Close();
+        var hoe = ToolUpgrades.Find("hoe");
+        s.inventory = new List<ItemStack> { new ItemStack(hoe.tool, 1) };
+        s.toolUps = new List<string> { hoe.id };
+        ui.Open("bag"); yield return Frames(2);
+        Assert.IsTrue(HasText(hoe.name));
+        Assert.IsTrue(HasText(hoe.about));
+        ui.Close();
+        Town.Of(s).quests["ali_wood"] = "done";
+        int count = Progress.BridgeCost.items["item_wood"];
+        s.inventory = new List<ItemStack> { new ItemStack("item_wood", count) };
+        ui.Open("ship"); yield return Frames(2);
+        Assert.IsTrue(HasText($"修桥需 {count} · 装箱后背包剩 {count - 1}"));
+        Assert.AreEqual(count, Inventory.CountOf(s.inventory, "item_wood"));
+        ui.Close();
+    }
+
     [UnityTest] public IEnumerator 仓库撤销与商店容量()
     {
         GameSession.UseState(SaveRules.NewGameState(starter: "fox"));

@@ -66,8 +66,8 @@ namespace Lingmu.World
         // 12-13 (QW, owner feedback): Only living field pets are potential glance targets. Search on a gesture, never every frame. 建议
         static readonly System.Collections.Generic.List<PetLife> nearby = new(8);
         PetLife friend;
-        Bone backL, backR;
-        float height, gazePitch, lead, settle;
+        Bone backL, backR, armL, armR;
+        float height, gazePitch, lead, trail, settle, cock, brakeNod;
         // 12-13 (QW, owner feedback): The shark has a shorter support phase. The other five rigs share the same centre.
         float midStep, runContact;
         int previous = -1;
@@ -142,6 +142,8 @@ namespace Lingmu.World
                     if (!m || !m.HasProperty("_BaseMap")) { set[i][j] = m; continue; }
                     var copy = new Material(m);
                     copy.SetTexture("_BaseMap", tex);
+                    // Custom expressions paint their own eyelids and catchlights, away from the resting iris.
+                    if (key != "blink" && copy.HasProperty("_PaintedFace")) copy.SetFloat("_PaintedFace", 1);
                     set[i][j] = copy;
                 }
             }
@@ -187,7 +189,8 @@ namespace Lingmu.World
                 if (id == Lounge && Mathf.Repeat(t, 1) is >= .605f and < .705f) cue = "blink";
                 else if ((id == Light || id == Heavy || id == Hit || id == Strike) && t < .49f) cue = "squint";
                 else if (id == Surprise && t < .86f) cue = "startled";
-                else if ((id == Pop && t > .23f && t < .76f) || (id == Joy && Mathf.Repeat(t, 1) < .65f)) cue = "happy";
+                else if ((id == Pop && t > .23f && t < .76f) || (id == Joy && (springs ? springs.HappyEyes(t) : Mathf.Repeat(t, 1) < .65f))) cue = "happy";
+                else if (springs) cue = springs.WildExpression;
             }
             ShowFace(Time.time < release && requested != null ? requested : cue);
         }
@@ -211,6 +214,8 @@ namespace Lingmu.World
             "pup" => ("Head_1", "bone_18", "bone_21", "bone_29"),
             "shadecat" => ("bone_7", "bone_12", "bone_17", "bone_34"),
             "acorn" => ("Head", "Ear1.L", "Ear1.R", "Tail1"),
+            "shark" => ("Head", null, null, "CloudFin"),
+            "starbear" => ("Head", "CloudEar0", "CloudEar1", null),
             _ => ("Head", null, null, null)
         };
 
@@ -251,6 +256,8 @@ namespace Lingmu.World
                 else if (name == l) life.left.joint = t;
                 else if (name == r) life.right.joint = t;
                 else if (name == brush) life.tail.joint = t;
+                else if (life.onTwo && name.EndsWith("Left_UpperArm", System.StringComparison.Ordinal)) life.armL.joint = t;
+                else if (life.onTwo && name.EndsWith("Right_UpperArm", System.StringComparison.Ordinal)) life.armR.joint = t;
                 // 12-13 (QW, owner feedback): Some importers strip the Tripo prefix.
                 else if (frontL != null && name.EndsWith(frontL, System.StringComparison.Ordinal)) life.stepL.joint = t;
                 else if (frontR != null && name.EndsWith(frontR, System.StringComparison.Ordinal)) life.stepR.joint = t;
@@ -356,7 +363,7 @@ namespace Lingmu.World
 
         // 12-13 (QW, owner feedback): Smooth both gaze axes while the body catches up. Painted irises cannot be rotated independently. 建议
         internal void Aim(float dt, bool idle, Vector3 toward, float alert, float joy = 0, float pitch = 0, float roll = 0,
-            bool authored = false)
+            bool authored = false, float lookAhead = 0)
         {
             sampled = Time.frameCount;
             float k = 1 - Mathf.Exp(-9 * dt);
@@ -371,7 +378,12 @@ namespace Lingmu.World
             turnPhase = Mathf.Repeat(turnPhase + Mathf.Min(Mathf.Abs(step) * .079f, dt * 22), 2 * Mathf.PI);
             // 12-13 (QW, owner feedback): A new care clip can be queued before GetNextAnimatorStateInfo sees it. Never interrupt that crossfade. 建议
             if (authored) ambient = false;
-            lead = Mathf.Lerp(lead, authored ? 0 : Mathf.Clamp(step * 1.45f, -13, 13), k);
+            // Lead a turn by time, not by frame count. The same corner reads at 30 or 60 Hz.
+            float anticipation = dt > 0 ? Mathf.Clamp(.054f * step / dt, -15, 15) : 0;
+            // The head picks up the intended direction first. Carry a softer echo through the plume.
+            float cue = Mathf.Clamp(lookAhead + anticipation, -22, 22);
+            lead = Mathf.Lerp(lead, authored ? 0 : cue, 1 - Mathf.Exp(-15 * dt));
+            trail = Mathf.Lerp(trail, authored ? 0 : .52f * lead, 1 - Mathf.Exp(-6 * dt));
             bool interrupt = !idle || alert > 0 || Mathf.Abs(swivel) > .2f;
             if (Acting(interrupt) || interrupt) lookTime = swish = flick = 0;
             else if ((nextLook -= dt) <= 0) ChooseIdle(toward);
@@ -393,8 +405,14 @@ namespace Lingmu.World
             swish = Mathf.Max(0, swish - dt * 1.3f);
             flick = Mathf.Max(0, flick - dt * 4.5f);
             // 12-13 (QW, owner feedback): Bound the overlay independently of the authored neck pitch. 建议
-            nod = Mathf.Clamp(pitch + gazePitch - 3 * attention - 6 * joy, -19, 17);
-            tilt = roll + 3 * attention + 7 * joy + (onTwo ? 6 * Mathf.Sin(swish * Mathf.PI) : 0);
+            // Chin follows the last footfall, then rebounds as the animal looks up.
+            float stop = pulse / .45f;
+            brakeNod = !authored && !moving && stop < 1
+                ? settle * Mathf.Sin(stop * 2 * Mathf.PI) * (1 - stop) : 0;
+            float listen = idle && !ambient && !authored ? Mathf.Clamp(yaw * .32f, -8, 8) : 0;
+            cock = Mathf.Lerp(cock, listen, 1 - Mathf.Exp(-5 * dt));
+            nod = Mathf.Clamp(pitch + gazePitch - 3 * attention - 6 * joy + 10 * brakeNod, -19, 17);
+            tilt = roll + cock + 3 * attention + 7 * joy + (onTwo ? 6 * Mathf.Sin(swish * Mathf.PI) : 0);
             wag = joy;
         }
 
@@ -404,6 +422,7 @@ namespace Lingmu.World
             // 12-13 (QW, owner feedback): Release the last pivot even when a requested gesture is cancelled.
             head.Restore(); left.Restore(); right.Restore(); tail.Restore();
             stepL.Restore(); stepR.Restore(); backL.Restore(); backR.Restore();
+            armL.Restore(); armR.Restore();
         }
 
         // 12-13 (QW, owner feedback): Remove disabled skins immediately. OnEnable precedes Add's field assignment at initial creation.
@@ -513,23 +532,33 @@ namespace Lingmu.World
                 head.Turn(axes * Quaternion.Euler(nod, yaw, tilt) * Quaternion.Inverse(axes));
 
             // 12-12 (QR, review round 9): Prick the ears on notice and flick one outwards, relative to the animated pose. 建议
-            if (flick > 0 || attention > .01f)
+            // Catch the onset of a glance before the slower head tilt. On a stop, let the
+            // ears return to their authored pose as the shoulders finish settling.
+            float earLead = Mathf.Clamp(Mathf.Clamp(.32f * yaw, -8, 8) - cock, -5, 5) * calm;
+            if (flick > 0 || attention > .01f || wag > .01f || Mathf.Abs(brakeNod) > .01f || Mathf.Abs(earLead) > .1f)
             {
                 float kick = Mathf.Sin(flick * Mathf.PI) * 16;
                 var rightAxis = axes * Vector3.right;
                 var forward = axes * Vector3.forward;
-                if (left.joint) left.Turn(Quaternion.AngleAxis(10 * attention - (flickLeft ? kick : 0), rightAxis)
-                    * Quaternion.AngleAxis(-8 * attention, forward));
-                if (right.joint) right.Turn(Quaternion.AngleAxis(10 * attention - (flickLeft ? 0 : kick), rightAxis)
-                    * Quaternion.AngleAxis(8 * attention, forward));
+                if (armL.joint && armR.joint)
+                {
+                    float raise = 35 * wag + 8 * attention - 17 * brakeNod;
+                    armL.Turn(Quaternion.AngleAxis(-raise, rightAxis) * Quaternion.AngleAxis(-14 * wag, forward));
+                    armR.Turn(Quaternion.AngleAxis(-.78f * raise, rightAxis) * Quaternion.AngleAxis(12 * wag, forward));
+                }
+                if (left.joint) left.Turn(Quaternion.AngleAxis(10 * attention - 18 * brakeNod - (flickLeft ? kick : 0), rightAxis)
+                    * Quaternion.AngleAxis(-8 * attention - 13 * wag * wag + 2.8f * Mathf.Min(earLead, 0), forward));
+                if (right.joint) right.Turn(Quaternion.AngleAxis(10 * attention - 14 * brakeNod - (flickLeft ? 0 : kick), rightAxis)
+                    * Quaternion.AngleAxis(8 * attention + 10 * wag + 2.8f * Mathf.Max(earLead, 0), forward));
             }
             // 12-12 (QR, review round 9): Upright plumes sway sideways, the low acorn tail yaws. Keep the clip's own wag visible. 建议
-            if (tail.joint && (calm > .01f || wag > 0))
+            if (tail.joint && (calm > .01f || wag > 0 || Mathf.Abs(trail) > .1f))
             {
                 // 12-13 (QW, owner feedback): Finish the tail's sweep after the ear flick. 建议
-                float angle = swing * (calm * Mathf.Sin(phase * .72f) + 2 * wag * Mathf.Sin(phase * 6)
+                float angle = trail + swing * (calm * Mathf.Sin(phase * .72f) + 2 * wag * Mathf.Sin(phase * 6)
                     + 1.7f * Mathf.Sin(swish * Mathf.PI * 2) * swish);
-                tail.Turn(Quaternion.AngleAxis(angle, shortTail ? Vector3.up : axes * Vector3.forward));
+                if (onTwo) angle -= .34f * yaw * calm;
+                tail.Turn(Quaternion.AngleAxis(angle, shortTail || onTwo ? Vector3.up : axes * Vector3.forward));
             }
         }
     }

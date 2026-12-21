@@ -134,6 +134,7 @@ public class GaleReactTests
     }
 
     // 12-13 (QX-A r3): Closed shots must show the bowl alone, open shots the pet. Ignore tiny differences from antialiasing. 建议
+    float visibleArea;
     void CheckSilhouette(string name, GaleArena.PetView pet, bool closed, RenderTexture rt, Texture2D image)
     {
         var seat = pet.model.parent;
@@ -155,7 +156,7 @@ public class GaleReactTests
                 var a = visible[i]; var b = hidden[i];
                 if (Mathf.Abs(a.r - b.r) + Mathf.Abs(a.g - b.g) + Mathf.Abs(a.b - b.b) > 36) ++changed;
             }
-            float area = 2f * changed / visible.Length;
+            float area = visibleArea = 2f * changed / visible.Length;
             Debug.Log($"{name} visible={area:P2} scale={seat.localScale.x:F3} coat={pet.coat:F3}");
             Assert.That(area, Is.InRange(closed ? .025f : .006f, .28f), name);
         }
@@ -169,6 +170,7 @@ public class GaleReactTests
     [UnityTest] public IEnumerator 乘风_十二款趴罐()
     {
         Stage();
+        float baseArea = 0;
         foreach (string sp in new[] { "fox", "pup", "acorn", "shark", "starbear", "shadecat" })
         foreach (bool evo in new[] { false, true })
         {
@@ -189,6 +191,8 @@ public class GaleReactTests
             string prefix = "ui_tin_sp_" + sp + (evo ? "_evo" : "");
             // 12-13 (QX-A r3): Real paws only. The side image exposes tail/lid intersections hidden at three quarters. 建议
             Frame(prefix + "_open", 4.2f, .68f, pet);
+            if (!evo) baseArea = visibleArea;
+            else Assert.GreaterOrEqual(visibleArea, .80f * baseArea, prefix + " 进化后不能被罐沿吞掉");
             Frame(prefix + "_open_side", 4.2f, .68f, pet, side: true);
             var open = lid.localRotation;
             Assert.IsFalse(paws.gameObject.activeSelf);
@@ -259,6 +263,7 @@ public class GaleReactTests
                 Assert.AreEqual(mood >= 1 ? 1f : 0f, pet.soft, .01f);
                 Assert.AreEqual(mood == 2 ? 1f : 0f, pet.happy, .01f);
                 // 12-13 (QX, battle 2.0): The idle silhouette changes while the shared spring stays within the team test's tolerance. 建议
+                Assert.Greater(pet.posture.y / pet.posture.x, .90f, "紧张姿势保留身体比例");
                 if (mood == 0) low = pet.posture.y;
                 if (mood == 1) Assert.Greater(pet.posture.y, low);
                 Assert.Less((pet.jelly.localScale - Vector3.one).magnitude, .03f);
@@ -279,9 +284,10 @@ public class GaleReactTests
         Stage(boss);
         var mine = arena.Spawn("fox", new GV(boss ? -1.36f : -.82f, -.1f), new GV(1, 0));
         var other = arena.Spawn(boss ? "starbear" : "fox", new GV(boss ? .86f : .82f, 0), new GV(-1, -.7f), boss);
-        mine.element = "fire";
+        mine.element = GameData.Species(mine.species).element;
+        Assert.AreEqual(0, GaleFx.ElementIndex(mine), "焰尾狐使用火系命中特效");
         other.foe = true;
-        other.element = boss ? "light" : "fire";
+        other.element = GameData.Species(other.species).element;
         arena.Equip(mine, false);
         arena.fx.Bind(arena, cam, other);
         arena.SetShooter(mine);
@@ -296,7 +302,14 @@ public class GaleReactTests
             for (int i = 0; i < 8; i++) yield return null;
             Assert.Greater(other.dizzy, 0);
         }
-        if (heavy && !boss) arena.fx.ShellShow(other, 1, 3);
+        if (heavy && !boss)
+        {
+            var mist = arena.transform.Find("gale flecks").GetComponent<MeshRenderer>().sharedMaterial;
+            var dust = arena.transform.Find("gale dust").GetComponent<ParticleSystemRenderer>().sharedMaterial;
+            Assert.AreEqual("GaleMist", mist.GetTexture("_Mist").name);
+            Assert.AreEqual("GalePowder", dust.GetTexture("_Mist").name);
+            arena.fx.ShellShow(other, 1, 3);
+        }
         // 12-13 (QX-A r3): Reproduce the target's pre-contact anticipation, then verify the impact wins the pose tag. 建议
         if (!boss && !dazed)
         {
@@ -356,6 +369,8 @@ public class GaleReactTests
                 Assert.IsTrue(boss || mine.locked);
                 Assert.IsTrue(boss || mine.jelly.localScale.y < mine.springScale.y);
                 compression = other.jelly.localScale.y;
+                Assert.GreaterOrEqual(compression, .87f, "重叠压缩不能压扁脸");
+                Assert.GreaterOrEqual(mine.jelly.localScale.y, .90f, "罐身不能压成薄片");
                 Assert.Less(compression, other.springScale.y);
             }
             if (other.locked)
@@ -393,9 +408,9 @@ public class GaleReactTests
         Stage();
         var mine = arena.Spawn("pup", new GV(-1, 0), new GV(1, 0));
         var bold = arena.Spawn("fox", new GV(1, 0), new GV(-1, 0));
-        mine.element = "ice";
+        mine.element = GameData.Species(mine.species).element;
         bold.foe = true;
-        bold.element = "fire";
+        bold.element = GameData.Species(bold.species).element;
         arena.Equip(mine, false);
         arena.fx.Bind(arena, cam, bold);
         arena.SetShooter(mine);

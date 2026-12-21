@@ -1,5 +1,5 @@
 // The game's data tables (items, pets, skills, natures, …), read from Resources/Data/*.json.
-// Those files are copied from the web version by tools/unity/export_data.mjs, so both versions use the same numbers.
+// 12-13 (QX-N, numbers/story): Chapter one now owns its tables. A full web export would overwrite them.
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -13,7 +13,8 @@ namespace Lingmu.Rules
 
     public class ItemDef
     {
-        public string id, name, tag, icon, desc, quip, book;
+        // 12-13 (QX-N, numbers/story): Only an elemental pet treat has a feeding restriction.
+        public string id, name, tag, icon, desc, quip, book, element;
         public double? netMult;
         public int? food, heal;
         public bool tool;
@@ -46,7 +47,13 @@ namespace Lingmu.Rules
 
     public class NatureDef { public string id, name, up, down; }
 
-    public class RecipeDef { public string id, @out, station, unlock; public int n; public Dictionary<string, int> cost; }
+    // 12-13 (QX-N, numbers/story): Existing recipes have no processing fee and use only the bag.
+    public class RecipeDef { public string id, @out, station, unlock; public int n, fee; public Dictionary<string, int> cost; }
+    public class WindDef { public string id, name, desc; }
+    public class ResearchDef { public string id, label, desc; public int shards; }
+    public class ReplyChoice { public string key, label, reaction; }
+    public class LookTarget { public string area, place, caption, party, bonus; public int hour; }
+    public class WalkTarget { public string place; public string[] lines; }
     public class CropDef { public string id, name, seed, crop, color; public int days, seedPrice; }
     public class NpcDef
     {
@@ -58,6 +65,13 @@ namespace Lingmu.Rules
     public class QuestReward { public int? clover, friend; public string recipe; public Dictionary<string, int> items; }
     public class QuestDef
     {
+        // 12-13 (QX-N, numbers/story): Keep original ids, rewards and any outstanding v5 deliveries.
+        public string type = "deliver";
+        public string[] steps;
+        public ReplyChoice[] choices;
+        public LookTarget look;
+        public WalkTarget accompany;
+        public Dictionary<string, JToken> legacyNeed;
         public string id, npc, after, title, ask, thanks;
         public int? hearts;
         public Dictionary<string, JToken> need;       // item id → count, or "party" → species id
@@ -75,7 +89,10 @@ namespace Lingmu.Rules
         static Dictionary<string, NatureDef> natures;
         static List<string> natureIds, starters, elements;
         static Dictionary<string, JObject> raw = new Dictionary<string, JObject>();
-        static List<RecipeDef> recipes;
+        // 12-13 (QX-N, numbers/story): Keep pet workbench costs separate from the portable recipe list.
+        static List<RecipeDef> recipes, petRecipes;
+        static List<WindDef> winds;
+        static List<ResearchDef> tasks;
         static Dictionary<string, CropDef> crops;
         static List<string> cropIds, npcIds, shopBooks;
         static Dictionary<string, int> prices, giftGain;
@@ -85,7 +102,11 @@ namespace Lingmu.Rules
         static List<ShopEntry> shop;
 
         public static IReadOnlyList<RecipeDef> Recipes { get { Load(); return recipes; } }
-        public static RecipeDef Recipe(string id) { Load(); return recipes.Find(r => r.id == id) ?? throw new ArgumentException("unknown recipe: " + id); }
+        // 12-13 (QX-N, numbers/story): All stations still use the same id lookup and transaction.
+        public static IReadOnlyList<RecipeDef> PetRecipes { get { Load(); return petRecipes; } }
+        public static IReadOnlyList<WindDef> Winds { get { Load(); return winds; } }
+        public static IReadOnlyList<ResearchDef> Tasks { get { Load(); return tasks; } }
+        public static RecipeDef Recipe(string id) { Load(); return recipes.Find(r => r.id == id) ?? petRecipes.Find(r => r.id == id) ?? throw new ArgumentException("unknown recipe: " + id); }
         public static IReadOnlyDictionary<string, CropDef> Crops { get { Load(); return crops; } }
         public static IReadOnlyList<string> CropIds { get { Load(); return cropIds; } }
         public static CropDef CropBySeed(string seedId) { Load(); return cropIds.Select(id => crops[id]).FirstOrDefault(c => c.seed == seedId); }
@@ -146,6 +167,11 @@ namespace Lingmu.Rules
             natureIds = n["NATURE_IDS"].ToObject<List<string>>();
             elements = Read("elements")["ELEMENTS"].ToObject<List<string>>();
             recipes = Read("recipes")["RECIPES"].ToObject<List<RecipeDef>>();
+            // 12-13 (QX-N, numbers/story): Read once alongside the existing tables.
+            petRecipes = raw["recipes"]["PET_RECIPES"].ToObject<List<RecipeDef>>();
+            var research = Read("research");
+            winds = research["winds"].ToObject<List<WindDef>>();
+            tasks = research["tasks"].ToObject<List<ResearchDef>>();
             var c = Read("crops");
             crops = c["CROPS"].ToObject<Dictionary<string, CropDef>>();
             foreach (var kv in crops) kv.Value.id = kv.Key;

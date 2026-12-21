@@ -171,20 +171,36 @@ namespace Lingmu.Rules
         static int AddAffection(PetInstance pet, int n) { int before = pet.affection; pet.affection = Math.Min(AffectionMax, before + n); return pet.affection - before; }
 
         // anything edible, plus every crop (sunflower, starwheat… are pets' favourites)
+        // 12-13 (QX-N, numbers/story): Keep paid treats out of auto-feed and Gale's ordinary bait picker.
         public static bool IsPetFood(string id) => GameData.Item(id)?.food != null || GameData.Crops.Values.Any(c => c.crop == id);
 
         public class FeedResult : Res { public int gain, exp, ups; public bool favourite; }
+        // The preview and receipt both use the amount that can actually be gained.
+        public static (int bond, int exp) FeedGain(PetInstance pet, string foodId)
+        {
+            int mult = GameData.Item(foodId)?.element != null ? 2 : 1;
+            int bond = GameData.Species(pet.species).food == foodId ? FeedFav : FeedOther * mult;
+            int exp = pet.level >= PetMath.MaxLevel ? 0 : PetMath.CareExp(pet.level) * mult;
+            if (pet.level == PetMath.MaxLevel - 1) exp = Math.Min(exp, PetMath.ExpToNext(pet.level) - pet.exp);
+            return (Math.Min(AffectionMax - pet.affection, bond), exp);
+        }
+
         public static FeedResult Feed(GameState s, string uid, string foodId)
         {
             var pet = s.Pet(uid);
             if (pet == null) return new FeedResult { reason = "unknown" };
             if (pet.fedDay == s.day) return new FeedResult { reason = "fed" };
-            if (!IsPetFood(foodId)) return new FeedResult { reason = "not-food" };
+            // 12-13 (QX-N, numbers/story): Reject a mismatch before either the daily feed or the item is spent.
+            var element = GameData.Item(foodId)?.element;
+            if (element == null && !IsPetFood(foodId)) return new FeedResult { reason = "not-food" };
+            if (element != null && element != GameData.Species(pet.species).element) return new FeedResult { reason = "element" };
             if (!Inventory.RemoveItem(s.inventory, foodId, 1)) return new FeedResult { reason = "none" };
             bool fav = GameData.Species(pet.species).food == foodId;
             pet.fedDay = s.day;
-            int gain = AddAffection(pet, fav ? FeedFav : FeedOther);
-            int exp = PetMath.CareExp(pet.level), ups = PetMath.GainExp(pet, exp);
+            var (gain, exp) = FeedGain(pet, foodId);
+            AddAffection(pet, gain);
+            int ups = PetMath.GainExp(pet, exp);
+            if (fav) Growth.Record(s, pet.species, "dex_fav_feed");
             Guide.Bump(s, "feed");
             return new FeedResult { ok = true, gain = gain, favourite = fav, exp = exp, ups = ups };
         }
@@ -217,8 +233,16 @@ namespace Lingmu.Rules
                 }
             }
         }
-        public static void BondFromBattle(GameState s) => Bond(s, "battle", BondBattle);
-        public static void BondFromTrip(GameState s) => Bond(s, "trip", BondTrip);
+        // 12-13 (QX-N, numbers/story): Finish has committed the win day here. Store one shard per day without displacing battle loot. 建议
+        public static void BondFromBattle(GameState s)
+        {
+            Bond(s, "battle", BondBattle);
+            if (s.flags.firstWinDay != s.day || Guide.Stat(s, "winShardDay") == s.day) return;
+            Growth.StoreShards(s, Growth.Focus(s), 1);
+            Guide.Stats(s)["winShardDay"] = s.day;
+        }
+        // 12-13 (QX-N, numbers/story): Tailwind keeps the existing daily trip cap. 建议
+        public static void BondFromTrip(GameState s) => Bond(s, "trip", BondTrip + (ExpeditionWind.Today(s).id == "wind_tailwind" ? 1 : 0));
 
         public static Res SetJob(GameState s, string uid, bool on)
         {
@@ -387,7 +411,64 @@ namespace Lingmu.Rules
 
         static DexEntry Dex(GameState s, string sp) { s.dex ??= new Dictionary<string, DexEntry>(); if (!s.dex.TryGetValue(sp, out var e)) s.dex[sp] = e = new DexEntry(); return e; }
         public static void DexSee(GameState s, string sp) => Dex(s, sp).seen = true;
-        public static void DexCatch(GameState s, PetInstance inst) { var e = Dex(s, inst.species); e.seen = true; if (inst.shiny) e.shiny = true; else e.caught = true; }
+        // 12-13 (QX-N, numbers/story): Attach field credit to the actual catch including shinies. Nap wind only affects a new arrival. 建议
+        public static void DexCatch(GameState s, PetInstance inst)
+        {
+            var e = Dex(s, inst.species); e.seen = true; if (inst.shiny) e.shiny = true; else e.caught = true;
+            if (Guide.Stats(s).Remove("pendingBackCatch")) Record(s, inst.species, "dex_sneak");
+            if (s.player.area == "expedition" && ExpeditionWind.Today(s).id == "wind_nap")
+                inst.affection = Math.Min(PetCare.AffectionMax, inst.affection + 5);
+        }
+
+        // 12-13 (QX-N, numbers/story): Guarantee the starter's element, then switch to the current leader. Both water species share one recipe.
+        internal static string Focus(GameState s)
+        {
+            var starter = s.pets.Find(p => Starter(s, p) && !p.evolved);
+            return starter?.species ?? s.Pet(s.party.FirstOrDefault())?.species ?? s.pets.FirstOrDefault()?.species;
+        }
+        public static string Shard(string species) => GameData.Species(species).evolution.stone.Replace("item_evo_", "item_evo_shard_");
+        internal static void StoreShards(GameState s, string species, int n)
+        {
+            if (species != null) Inventory.AddItem(s.storage ??= new List<ItemStack>(), Shard(species), n, int.MaxValue);
+        }
+
+        // 12-13 (QX-N, numbers/story): Only committed, species-specific actions count. Older saves already know seen/caught.
+        static string TaskKey(string species, string id) => id + "." + species;
+        internal static void Record(GameState s, string species, string id) => Guide.Bump(s, TaskKey(species, id));
+        public static void Observe(GameState s, string species, string action)
+        {
+            if (s.player.area != "expedition" || !(action is "eat" or "sleep") || !GameData.Pets.Any(p => p.id == species)) return;
+            DexSee(s, species);
+            Record(s, species, "dex_nap_spot");
+        }
+        public static void ShellBroken(GameState s, string species, int banks, bool relay)
+        {
+            if (s.player.area == "expedition" && (banks > 0 || relay) && GameData.Pets.Any(p => p.id == species))
+                Record(s, species, "dex_combo_calm");
+        }
+        public static (int count, bool claimed) Research(GameState s, string species, string id)
+        {
+            DexEntry entry = null;
+            s.dex?.TryGetValue(species, out entry);
+            string key = TaskKey(species, id);
+            int count = id switch
+            {
+                "dex_see" => entry?.seen == true ? 1 : 0,
+                "dex_catch" => entry != null && (entry.caught || entry.shiny) ? 1 : 0,
+                _ => Guide.Stat(s, key)
+            };
+            return (count, Guide.Stat(s, "claimed." + key) != 0);
+        }
+        public static Res ClaimResearch(GameState s, string species, string id)
+        {
+            var task = GameData.Tasks.FirstOrDefault(t => t.id == id);
+            if (task == null || !GameData.Pets.Any(p => p.id == species)) return Res.No("unknown");
+            var (count, claimed) = Research(s, species, id);
+            if (claimed || count <= 0) return Res.No(claimed ? "done" : "missing");
+            StoreShards(s, species, task.shards);
+            Guide.Bump(s, "claimed." + TaskKey(species, id));
+            return Res.Ok();
+        }
         public static int DexCount(GameState s) => GameData.Pets.Count(p => (s.dex != null && s.dex.TryGetValue(p.id, out var e) && (e.caught || e.shiny)) || s.pets.Any(x => x.species == p.id));
 
         // ---------- skill books (docs/07 第 4 节) ----------

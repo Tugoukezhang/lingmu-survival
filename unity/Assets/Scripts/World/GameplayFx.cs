@@ -20,7 +20,7 @@ namespace Lingmu.World
         {
             public Cell cell;
             public Vector3 from, travel;
-            public float age, life, size, lift, roll, spin;
+            public float age, life, size, lift, roll, spin, pourHit;
             public Color tint;
             public bool flat;
         }
@@ -28,6 +28,7 @@ namespace Lingmu.World
         AmbientFxPool batch;
         static GameplayFx current;
         int count;
+        Player.PlayerMover pourer;
         Vector3 lastStep;
         float nextStep;
 
@@ -53,11 +54,11 @@ namespace Lingmu.World
 
         // 12-12 (QT, precision round): All particles of a trigger, including delayed splashes, finish within six tenths of a second. 建议
         void Put(Cell cell, Vector3 at, Vector3 travel, float lift, float size, float life, Color tint,
-            float delay = 0, float spin = 0, bool flat = false)
+            float delay = 0, float spin = 0, bool flat = false, float pourHit = 0)
         {
             if (count == marks.Length) return;
             marks[count++] = new Mark { cell = cell, from = at, travel = travel, lift = lift, size = size,
-                life = Mathf.Min(life, .60f - delay), age = -delay, tint = tint, flat = flat,
+                life = Mathf.Min(life, .60f - delay), age = -delay, tint = tint, flat = flat, pourHit = pourHit,
                 roll = spin == 0 ? 0 : (Next() - .5f) * 1.4f, spin = spin };
         }
 
@@ -84,10 +85,49 @@ namespace Lingmu.World
             Put(Cell.Dust, at, drift + Vector3.up * size * .37f, 0, size, .38f, tint, .018f, .45f);
         }
 
+        // A short bright cut at the tool tip leads the slower chips and dust.
+        void ToolContact(Vector3 at, Vector3 dir, Color light)
+        {
+            var side = Vector3.Cross(Vector3.up, Horizontal(dir));
+            Put(Cell.Star, at, Vector3.up * .045f, 0, .39f, .19f, light, spin: .48f);
+            if (DeviceTier.ReduceParticles) return;
+            for (int sign = -1; sign <= 1; sign += 2)
+            {
+                var drift = side * (sign * .31f) + Vector3.up * (sign > 0 ? .12f : .21f);
+                Put(Cell.Star, at + drift * .22f, drift, .07f, .173f, .25f, light, .038f, sign * .85f);
+            }
+        }
+
+        // Keep the centre clear for the expression. Lift the two sides on different beats.
+        internal static void PetJoy(Vector3 at, float height, string element)
+        {
+            var f = Get(); if (!f) return;
+            var camera = Camera.main;
+            var right = camera ? Horizontal(camera.transform.right) : Vector3.right;
+            var tint = Color.Lerp(UI.UiKit.ElementColor(element), Color.white, .28f);
+            var brush = element switch { "水" => Cell.Drop, "森" => Cell.Sprig, _ => Cell.Star };
+            f.Ring(at, height * 1.66f, .42f, new Color(tint.r, tint.g, tint.b, .36f));
+            for (int sign = -1; sign <= 1; sign += 2)
+            {
+                var side = right * (sign * height);
+                var origin = at + side * .49f + Vector3.up * (.33f * height);
+                float delay = sign < 0 ? .015f : .132f;
+                var rise = side * (sign < 0 ? .42f : .31f) + Vector3.up * ((sign < 0 ? .60f : .76f) * height);
+                float life = sign < 0 ? .54f : .46f;
+                f.Put(brush, origin, rise, .10f, height * .29f, life, tint, delay, sign * .96f);
+                if (!DeviceTier.ReduceParticles)
+                {
+                    f.Put(Cell.Haze, origin, rise, .10f, height * .46f, life, new Color(tint.r, tint.g, tint.b, .26f), delay);
+                    f.Put(Cell.Star, origin + side * .19f, rise * .62f, .05f, height * .17f, .32f, Honey, delay + .12f);
+                }
+            }
+        }
+
         // 12-12 (QT, precision round): Wood splinters lead. Two or three leaves turn over as they descend past the cut. 建议
         public static void Chop(Vector3 at, Vector3 dir)
         {
             var f = Get(); if (!f) return;
+            f.ToolContact(at, dir, Honey);
             f.Chips(Cell.Wood, at, dir, Mobile ? 5 : 8, .69f, .27f, .16f, Color.white);
             f.Puff(at, Horizontal(dir) * .10f, .48f, new Color(.88f, .65f, .42f));
             int n = Mobile ? 2 : 3;
@@ -103,9 +143,9 @@ namespace Lingmu.World
         public static void Mine(Vector3 at, Vector3 dir, bool crystal = false)
         {
             var f = Get(); if (!f) return;
+            f.ToolContact(at, dir, crystal ? WaterTint : Honey);
             f.Chips(Cell.Rock, at, dir, Mobile ? 5 : 8, .55f, .21f, .13f, crystal ? new Color(.66f, .87f, 1) : Color.white);
             f.Puff(at, Horizontal(dir) * .14f, .52f, new Color(.71f, .74f, .78f));
-            if (crystal) f.Put(Cell.Star, at + Vector3.up * .08f, Vector3.up * .16f, 0, .31f, .24f, WaterTint);
         }
 
         // 12-12 (QT, precision round): The scythe sends narrow blades across the contact, below the hands. 建议
@@ -141,18 +181,22 @@ namespace Lingmu.World
         public static void Water(Vector3 from, Vector3 at)
         {
             var f = Get(); if (!f) return;
+            var hero = Game.GameSession.I.player;
+            if (!f.pourer && hero) f.pourer = hero.GetComponent<Player.PlayerMover>();
             var soil = at + Vector3.up * .030f;
-            const float flight = .24f, life = .39f, hit = flight / life;
-            // 12-13 (QV, review round 11): The pool fades out at t=1. Solve its parabola at t=hit, then let depth testing hide the tail. 建议
-            float lift = Mathf.Clamp((from.y - soil.y) * .22f, 0, .16f) / (hit * hit);
-            var travel = (soil - from) / hit - Vector3.up * (4 * lift * (1 - hit));
+            const float flight = .24f, life = .39f;
+            // The rose casts a small fan from one tip. Keep the first drop and contact wash on the same frame.
             int n = Mobile ? 8 : 11;
             for (int i = 0; i < n; ++i)
             {
                 float delay = .19f * i / (n - 1);
-                float size = .044f + .014f * (i * 2 % 3);
-                var tint = i % 3 == 1 ? new Color(.97f, 1, 1, .60f) : new Color(.72f, .94f, 1, .50f);
-                f.Put(Cell.Drop, from, travel, lift, size, life, tint, delay);
+                var spread = Around(i * 2.4f) * (i == 0 ? 0 : .035f + .078f * f.Next());
+                float hit = (flight + (i == 0 ? 0 : .032f * (f.Next() - .5f))) / life;
+                float lift = Mathf.Clamp((from.y - soil.y) * .22f, 0, .16f) / (hit * hit);
+                var travel = (soil + spread - from) / hit - Vector3.up * (4 * lift * (1 - hit));
+                float size = .031f + .023f * f.Next();
+                var tint = i % 3 == 1 ? new Color(.97f, 1, 1, .67f) : new Color(.72f, .94f, 1, .56f);
+                f.Put(Cell.Drop, from, travel, lift, size, life, tint, delay, pourHit: hit);
             }
             // 12-13 (QV, review round 11): Keep the wash above the ridges and inside one plot. Use the drop's painted glint and a single splash spark. 建议
             f.Put(Cell.Haze, soil + Vector3.up * .024f, Vector3.zero, 0, .49f, .35f,
@@ -257,6 +301,17 @@ namespace Lingmu.World
                 m.age += Time.deltaTime;
                 if (m.age < 0) continue;
                 if (m.age >= m.life) { marks[i] = marks[--count]; continue; }
+                // Sample the moving rose only when a drop leaves it. Preserve its landing point and instant.
+                if (m.pourHit > 0)
+                {
+                    if (pourer && pourer.HeldTool == "tool_can" && pourer.TryWorkingTip(out var tip)
+                        && (tip - m.from).sqrMagnitude < .04f)
+                    {
+                        m.travel += (m.from - tip) / m.pourHit;
+                        m.from = tip;
+                    }
+                    m.pourHit = 0;
+                }
                 float t = m.age / m.life, arch = 4 * t * (1 - t);
                 var p = m.from + m.travel * t + Vector3.up * (m.lift * arch);
                 float size = m.size, width = 1, height = 1;
@@ -266,7 +321,7 @@ namespace Lingmu.World
                 else if (m.cell == Cell.Star || m.cell == Cell.Haze) size *= .37f + .63f * arch;
                 else if (m.cell == Cell.Sprig) width = .35f + .65f * Mathf.Abs(Mathf.Cos(5 * t));
                 else if (m.cell == Cell.Drop) height = 1 + .45f * Mathf.Abs(1 - 2 * t);
-                if (m.cell == Cell.Dust) height = .73f;
+                if (m.cell == Cell.Dust) { width = 1.22f; height = 1.08f; }
                 if (m.flat) batch.Plane(m.cell, p, Vector3.right * size, Vector3.forward * size, c);
                 else batch.Card(m.cell, p, size * width, size * height, c, m.roll + m.spin * t);
             }

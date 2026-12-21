@@ -61,6 +61,24 @@ namespace Lingmu.World
             if (s != isShut) Set(s);
         }
 
+        // One eyelid beat at a phrase break. Keep held poses and avoid a random second blink.
+        internal void CloseForBeat(float seconds)
+        {
+            if (Hold || isShut || !isActiveAndEnabled || rs == null) return;
+            until = Time.time + seconds;
+            twice = false;
+            next = Mathf.Max(next, until + 1f);
+            Set(true);
+        }
+
+        // Only finish a spontaneous blink. A held expression still belongs to the actor.
+        internal void ForPortrait()
+        {
+            if (Hold || !isShut) return;
+            until = Time.time;
+            Set(false);
+        }
+
         void OnDisable() { if (isShut) Set(false); }
 
         void Set(bool s)

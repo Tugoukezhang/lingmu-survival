@@ -21,7 +21,8 @@ public sealed class PetMotionBefore : MonoBehaviour
     public void Sample(List<Vector3> vertices)
     {
         if (!sample) sample = new Mesh();
-        skin.BakeMesh(sample);
+        // Use the fitted size once, as in ModelLibrary.Lowest. Some imported skins carry a large object scale.
+        skin.BakeMesh(sample, true);
         sample.GetVertices(vertices);
     }
     void LateUpdate() { if (skin) Sample(before); }
@@ -100,7 +101,8 @@ public class PetMotionTests
         if (probe.skin)
         {
             probe.Sample(probe.after);
-            var space = probe.skin.transform.localToWorldMatrix;
+            var t = probe.skin.transform;
+            var space = Matrix4x4.TRS(t.position, t.rotation, Vector3.one);
             for (int i = 0; i < probe.before.Count; ++i)
             {
                 var a = camera.WorldToScreenPoint(space.MultiplyPoint3x4(probe.before[i]));

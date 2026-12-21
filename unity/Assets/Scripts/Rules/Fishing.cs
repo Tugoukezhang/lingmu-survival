@@ -20,7 +20,9 @@ namespace Lingmu.Rules
         public static string Blocked(GameState s, string place)
         {
             if (place != "home" && place != "expedition") return "这里不能钓鱼";
-            if (Inventory.CountOf(s.inventory, "item_rod") == 0) return "要先做一根钓竿（营火边制作）";
+            if (Inventory.CountOf(s.inventory, "item_rod") == 0)
+                return s.storage != null && Inventory.CountOf(s.storage, "item_rod") > 0
+                    ? "先从家园仓库取出钓竿" : "打开「制作」，随身做一根钓竿";
             NewDay(s);
             return (place == "home" ? s.homeCatches : s.expeditionCatches) >= DailyLimit ? "今天鱼都不上钩了" : null;
         }

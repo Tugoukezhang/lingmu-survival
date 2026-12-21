@@ -26,6 +26,17 @@ namespace Lingmu.Rules
         public IslandMap ShallowCopy() => (IslandMap)MemberwiseClone();
     }
 
+    // 12-13 (QX-N, numbers/story): A daily stream independent of route, reloads and map generation. 建议
+    public static class ExpeditionWind
+    {
+        public static WindDef Today(GameState s)
+        {
+            var winds = GameData.Winds;
+            var rng = new Mulberry32((long)s.seed * 31 + (long)s.day * 1000003 + 863);
+            return winds[(int)(rng.Next() * winds.Count)];
+        }
+    }
+
     public static class IslandGen
     {
         public const int W = 40, H = 30, MinArea = 600, MaxAttempts = 10;

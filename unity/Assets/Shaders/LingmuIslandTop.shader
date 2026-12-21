@@ -14,6 +14,7 @@ Shader "Lingmu/IslandTop"
         _Cutoff ("Alpha Cutoff", Range(0, 1)) = 0.5
         [HideInInspector] _GroundZones ("Chapter Ground Zones", Float) = 0
 
+        [HideInInspector] _Orchard ("Painted meadow and trail", Float) = 0
         _GrassMap ("Grass Base (RGB=Albedo, A=Height)", 2D) = "white" {}
         _GrassNormal ("Grass Normal", 2D) = "bump" {}
         _MeadowMap ("Grass Meadow (RGB=Albedo, A=Height)", 2D) = "white" {}
@@ -80,7 +81,7 @@ Shader "Lingmu/IslandTop"
                 half4 _ShadowTint;
                 half4 _DeepTint;
                 half _Cutoff;
-                half _GroundZones;
+                half _GroundZones, _Orchard;
                 float _SandTile;
                 float _DetailTile;
                 half _DetailStrength;
@@ -241,10 +242,14 @@ Shader "Lingmu/IslandTop"
                 meadowUV += float2(m1 - m2, m1 + m2 - 1.0h) * (1.65f * _SurfaceDetail.x);
                 // 3-7: world-space tiled gouache layers (RGB=albedo, A=height)
                 half4 grassTex  = SAMPLE_TEXTURE2D(_GrassMap,  sampler_GrassMap, lawnUV * _TileScales.x);
-                half4 meadowTex = SAMPLE_TEXTURE2D(_MeadowMap, sampler_GrassMap, meadowUV * _TileScales.y);
+                float2 tile = meadowUV * _TileScales.y;
+                half4 meadowTex = SAMPLE_TEXTURE2D(_MeadowMap, sampler_GrassMap, tile);
                 half4 pathTex   = SAMPLE_TEXTURE2D(_PathMap,   sampler_GrassMap, wxz * _TileScales.z);
                 // 12-13 (QX-G, ground/stone): Sample each data type with its own bias.
                 half4 slotGTex  = SAMPLE_TEXTURE2D(_SlotGMap,  sampler_SlotGMap, wxz * _TileScales.w);
+                // Opaque gouache tiles carry no height. Keep relief at the grass/dirt boundary.
+                meadowTex.a = lerp(meadowTex.a, .50h + meadowTex.g * .34h, _Orchard);
+                pathTex.a = lerp(pathTex.a, .475h + pathTex.g * .26h, _Orchard);
                 half4 sandTex   = SAMPLE_TEXTURE2D(_SandMap,   sampler_GrassMap, wxz * _SandTile);
                 // 8-9: grass & soil/stone tangent-space normals
                 // 12-13 (QX-G, ground/stone): Match the unbiased tiled normal sampler across both layers.
@@ -266,6 +271,13 @@ Shader "Lingmu/IslandTop"
                 half3 undercoat = lerp(lawnMean, meadowMean * meadowTint, meadowW);
                 grassCol = lerp(grassCol, undercoat * (1.0h + .78h * dab), .84h * half(_SurfaceDetail.x));
                 grassCol = lerp(grassCol, baseMap.rgb, (0.12h + 0.08h * meadowW) * _GroundZones);
+                // The shadow side of a verge shares the tree belt's turquoise. Keep the centre open.
+                half fringe = smoothstep(.08h, .82h, meadowW);
+                // Keep the warm tips of the sprigs even in cool tree shade. Fade the sheet edges into the underpainting.
+                half2 margin = .5h - abs(frac(tile) - .5h);
+                half border = smoothstep(.0h, .036h, min(margin.x, margin.y));
+                half3 paint = meadowTex.rgb * lerp(half3(.94h, .99h, .96h), half3(.50h, .76h, 1.05h), fringe);
+                grassCol = lerp(grassCol, paint, _Orchard * border * (.75h + .17h * fringe));
                 half grassH = lerp(grassTex.a, meadowTex.a, meadowW);
                 half3 macroShift = lerp(half3(0.94h, 0.97h, 1.00h), half3(1.06h, 1.04h, 0.94h), macro);
                 grassCol *= lerp(half3(1.0h, 1.0h, 1.0h), macroShift, _MacroTint * 5.0h);
@@ -281,7 +293,7 @@ Shader "Lingmu/IslandTop"
                 half3 daylight = GetMainLight().color;
                 half amber = saturate(daylight.r - daylight.g);
                 half3 straw = lerp(grassCol, grassCol.ggg, half3(.80h, 0, .085h + .36h * amber)) * 1.15h;
-                grassCol = lerp(grassCol, straw, warm) * lerp(half3(1, 1, 1), half3(.69h, .82h, .98h), cool);
+                grassCol = lerp(grassCol, straw, warm * (1.0h - .68h * _Orchard)) * lerp(half3(1, 1, 1), half3(.69h, .82h, .98h), cool);
                 // 12-12 (QT, precision round): Stretch the existing fans along the warped mowing direction, still one detail fetch. 建议
                 float2 brushUV = float2(.84f * lawnUV.x + .54f * lawnUV.y, .55f * lawnUV.y - .35f * lawnUV.x) * _DetailTile;
                 // 12-13 (QX-G, ground/stone): The fine ticks have their own derivative fade already.
@@ -306,17 +318,31 @@ Shader "Lingmu/IslandTop"
                 half4 relief = (SAMPLE_TEXTURE2D(_ReliefMap, sampler_ReliefMap, reliefUV) * 2.0h - 1.0h)
                     * (half(_SurfaceDetail.x) * nearW);
                 half grassStroke = relief.r * (.64h + .36h * meadowW + .28h * strokePatch);
-                grassCol *= 1.0h + .27h * grassStroke + half(_SurfaceDetail.x) * .105h * (wash - .5h);
+                // Broad washes carry the lawn at play distance. Keep the fine brushwork in small groups.
+                // Follow BreezyMeadow's actual brush tips through the sun patches and the dirt shoulder.
+                half dryPaint = _Orchard * (1.0h - _LingmuNightTone.w);
+                half tuft = clamp(meadowTex.g - .49h, -.18h, .18h) * dryPaint;
+                half patchLight = smoothstep(.35h + .055h * dryPaint, .67h - .055h * dryPaint,
+                    wash * .69h + macro * .31h + dab * .24h + tuft * .91h);
+                half3 glaze = lerp(half3(.54h, .73h, .84h), half3(.97h, 1.08h, .95h), patchLight);
+                glaze *= 1.0h + tuft * half3(.86h, .42h, -.24h);
+                half daylightWeight = half(_SurfaceDetail.x) * (1.0h - .75h * _LingmuNightTone.w);
+                grassCol *= lerp(half3(1, 1, 1), glaze, daylightWeight);
+                grassCol *= 1.0h + grassStroke * lerp(.16h, .29h, strokePatch);
 
                 // Height-eroded transitions: path -> grass, slotG (farm soil / town plaza) -> grass+path, sand -> shoreline
                 // 12-13 (QX-G, ground/stone): Part the verge along tuft tips, leave path centres packed and both solid endpoints untouched. 建议
                 half shoulder = splat.r * (1.0h - splat.r) * 4.0h;
                 half wear = saturate(splat.r + shoulder * (.13h * relief.g - .31h * grassStroke));
                 half pathW = lerp(HeightMask(wear, grassH, pathTex.a, _BlendDepth), wear, 0.54h * _GroundZones);
+                pathW = lerp(pathW, smoothstep(.15h, .85h, pathW - shoulder * tuft * .68h), dryPaint * .74h);
                 half3 packedDirt = lerp(pathTex.rgb * (0.96h - 0.05h * _GroundZones + 0.08h * m1),
-                    baseMap.rgb, 0.48h * _GroundZones);
+                    baseMap.rgb, 0.48h * _GroundZones - 0.24h * dryPaint);
+                // Keep the trail's original pebble marks instead of a continuous airbrushed shoulder.
+                packedDirt *= 1.0h + dryPaint * clamp(pathTex.g - .34h, -.15h, .11h);
                 // 12-13 (QX-G, ground/stone): Short flecks accumulate in the shoulder and spare the trampled centre. 建议
                 packedDirt *= 1.0h + relief.g * (.10h + .22h * shoulder);
+                packedDirt *= lerp(half3(1,1,1), half3(1.04h,1.11h,1.36h) * (1.0h - .17h * shoulder), _Orchard);
                 half3 albedo = lerp(grassCol, packedDirt, pathW);
                 half curH = lerp(grassH, pathTex.a, pathW);
 
@@ -421,10 +447,10 @@ Shader "Lingmu/IslandTop"
                     float3 d = _LingmuFireLight.xyz - i.positionWS;
                     half falloff = 1.0h - smoothstep(.12, 1.0, dot(d, d) * _LingmuFireLight.w);
                     // 12-13 (QV, review round 11): Trade cool pigment for warm light at fixed net gain, including the signed Low fallback. 建议
-                    half replace = .375h * groundNight;
+                    half replace = .52h * groundNight;
                     half weight = abs(_LingmuPoolTint.w);
-                    half3 warmTint = lerp(_LingmuPoolTint.rgb, weight.xxx, .36h * groundNight);
-                    col += (warmTint * ((value + lift) * (.625h + replace)) - col * (weight * replace)) * falloff;
+                    half3 warmTint = lerp(_LingmuPoolTint.rgb, weight.xxx, .19h * groundNight);
+                    col += (warmTint * ((value + lift) * (.625h + replace + .31h * groundNight)) - col * (weight * replace)) * falloff;
                 }
                 #if defined(_ADDITIONAL_LIGHTS)
                 else

@@ -53,8 +53,18 @@ namespace Lingmu.World
             var chest = foe.Torso;
             var key = chest + (lastEye - chest).normalized * (foe.DisplayHeight * .64f);
             Fragments(at, default, 6 + 2 * Detail, true);
-            Flash(key, 1.58f, 1, true);
-            Sparks(key, Up, 10 + Detail * 4, 1.21f, Honey);
+            // The contact already flashes between both bodies. Release the shell at its edges,
+            // keeping the face and the recoil visible during the following frames.
+            if (!reduced)
+            {
+                for (int sign = -1; sign <= 1; sign += 2)
+                {
+                    var side = right * sign;
+                    Emit(Brush.GoldTip, key + side * (.41f * foe.DisplayHeight),
+                        side * 1.86f + Up * 1.58f, .34f, .31f, Milk, 9, 2 * sign, delay: .036f);
+                }
+            }
+            Sparks(key, Up, 7 + Detail * 3, .97f, Honey, .37f * foe.DisplayHeight);
             // 12-13 (QX, battle 2.0): A five-frame halo of staggered strokes precedes the double ground wave. 建议
             if (!reduced)
             {

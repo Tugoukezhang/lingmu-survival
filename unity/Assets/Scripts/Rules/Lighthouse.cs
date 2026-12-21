@@ -12,7 +12,14 @@ namespace Lingmu.Rules
         public const int RewardClover = 300;
         public const string RewardItem = "item_evo_light";
         public class StepText { public string title, ask, done; }
-        public class Story { public string[] intro, boss_intro, boss_calm, epilogue; public StepText[] repair_steps; }
+        // 12-13 (QX-N, numbers/story): Town and departure read the same short, speaker-tagged story beats.
+        public class Beat { public string who, text; }
+        public class Story
+        {
+            public string[] intro, boss_intro, boss_calm, epilogue;
+            public StepText[] repair_steps;
+            public Beat[] first_sail_glimpse, day2_town_prologue, bridge, soup, granny_night_sea_watch, lumi_guardian_perch_sketch;
+        }
         static Story story;
         public static Story Text
         {
@@ -34,6 +41,19 @@ namespace Lingmu.Rules
 
         // 12-13 (QX-S, save/flow): The save validator shares the actual repair limit. Also guard incomplete localized tables.
         internal static int StepCount => costs.Length;
+        // Reserve earlier unpaid stages without consuming real inventory or counting the home chest twice.
+        public static IEnumerable<Progress.Need> Estimate(GameState s, int stage)
+        {
+            foreach (var item in costs[stage].items)
+            {
+                int n = Inventory.CountOf(s.inventory, item.Key);
+                if (s.world?.bridge != true && Progress.BridgeCost.items.TryGetValue(item.Key, out var bridge)) n -= bridge;
+                for (int i = s.world?.lighthouseStep ?? 0; i < stage; ++i)
+                    if (costs[i].items.TryGetValue(item.Key, out var earlier)) n -= earlier;
+                yield return new Progress.Need { id = item.Key, name = GameData.Item(item.Key).name, have = Math.Max(0, n), need = item.Value };
+            }
+        }
+
         public static bool TryDeliver(GameState s, out string message)
         {
             var w = Progress.Of(s); int i = w.lighthouseStep; message = null;
@@ -66,6 +86,8 @@ namespace Lingmu.Rules
             w.endingPhotoDay = s.day;
             stone = Inventory.AddItem(s.inventory, RewardItem, 1, Crafting.BagSlots(s));
             if (!stone) Inventory.AddItem(s.storage ??= new List<ItemStack>(), RewardItem, 1, int.MaxValue);
+            // 12-13 (QX-N, numbers/story): The same one-time victory also sends a full matching set to the home bench. 建议
+            Growth.StoreShards(s, Growth.Focus(s), 3);
             return true;
         }
     }

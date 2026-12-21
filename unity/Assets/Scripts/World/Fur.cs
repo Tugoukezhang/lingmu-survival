@@ -16,11 +16,11 @@ namespace Lingmu.World
         {
             "pet_shark" => new Look(),
             // 12-13 (QW, owner feedback): Give the tapered edge room at battle scale without adding layers or hiding face paint. 建议
-            "pet_fox" => new Look { shells = 8, phoneShells = 4, length = .021f, density = 88, comb = .22f, inner = .035f },
-            "pet_pup" => new Look { shells = 8, phoneShells = 4, length = .022f, density = 88, comb = .26f, inner = .040f },
+            "pet_fox" => new Look { shells = 8, phoneShells = 4, length = .023f, density = 91, comb = .245f, inner = .035f },
+            "pet_pup" => new Look { shells = 8, phoneShells = 4, length = .024f, density = 90, comb = .29f, inner = .040f },
             "pet_acorn" => new Look { shells = 8, phoneShells = 4, length = .017f, density = 94, comb = .15f, inner = .025f },
-            "pet_starbear" => new Look { shells = 8, phoneShells = 4, length = .021f, density = 88, comb = .20f, inner = .040f },
-            "pet_shadecat" => new Look { shells = 8, phoneShells = 4, length = .021f, density = 88, comb = .24f, inner = .030f },
+            "pet_starbear" => new Look { shells = 8, phoneShells = 4, length = .025f, density = 94, comb = .24f, inner = .040f },
+            "pet_shadecat" => new Look { shells = 8, phoneShells = 4, length = .022f, density = 90, comb = .255f, inner = .030f },
             "boss_guardian" => new Look { shells = 12, phoneShells = 6, length = .011f, density = 112, comb = .25f, inner = .040f },
             // 12-12 (QR, review round 9): Preserve the original fallback for pets without a species profile. 建议
             _ when key.StartsWith("pet_") => new Look { shells = 8, phoneShells = 4, length = .026f, density = 80, comb = .35f, inner = .08f },
@@ -28,6 +28,7 @@ namespace Lingmu.World
         };
 
         static Material template;
+        static Texture2D wisp;
         static readonly Dictionary<(Material, int, int, int), Material> made = new Dictionary<(Material, int, int, int), Material>();
         static readonly int BaseMap = Shader.PropertyToID("_BaseMap");
 
@@ -63,8 +64,8 @@ namespace Lingmu.World
             body.SetFloat("_Volume", .90f);
             body.SetFloat("_Soft", .36f);
             body.SetFloat("_Brush", .04f);
-            body.SetColor("_ShadowTint", new Color(.86f, .825f, .94f));
-            body.SetColor("_DeepTint", new Color(.75f, .695f, .85f));
+            body.SetColor("_ShadowTint", new Color(.82f, .805f, .934f));
+            body.SetColor("_DeepTint", new Color(.68f, .635f, .835f));
             body.SetFloat("_OutlineWidth", 0f);
             body.SetShaderPassEnabled("SRPDefaultUnlit", false);
         }
@@ -129,6 +130,17 @@ namespace Lingmu.World
             m.SetFloat("_Shell", (i + 1f) / n);
             m.SetFloat("_FurLength", mm * .001f);
             m.SetFloat("_Density", l.density);
+            if (body.HasProperty("_PlumeScale") && body.GetFloat("_PlumeScale") > 0)
+            {
+                // Use the same sampler and material slots. Keep dense underfur
+                // inside, with separate tapered dry-brush strokes at the edge.
+                if (i * 2 >= n && !wisp) wisp = Resources.Load<Texture2D>("Textures/Wisp");
+                bool outer = i * 2 >= n && wisp;
+                m.SetTexture("_Plume", outer ? wisp : body.GetTexture("_Plume"));
+                m.SetFloat("_Wisp", outer ? 1 : 0);
+                m.SetFloat("_CombedLayers", n);
+                m.SetFloat("_PlumeScale", body.GetFloat("_PlumeScale"));
+            }
             m.SetFloat("_Comb", l.comb);
             m.SetFloat("_Inner", l.inner);
             // 12-12 (QT, precision round): A transparent tip must not hide the body's light direction or change its face shading.

@@ -24,25 +24,25 @@ namespace Lingmu.World
         const float PlumeMinSize = .009f, PlumeMaxSize = .016f, PlumeFadeIn = .08f, PlumeStretch = .02f, StretchLength = 1f;
         const int Arcs = 8, ArcSides = 6, ArcSegments = 14;
         // 12-13 (QW, owner feedback): Narrow the falling end to a third of the crest at the existing impact point. 建议
-        const float ArcReach = .52f, ArcRise = .10f, ArcTopRadius = .024f, ArcEndRadius = .008f, ArcEndY = -.005f;
+        const float ArcReach = .53f, ArcRise = .082f, ArcTopRadius = .016f, ArcEndRadius = .007f, ArcEndY = -.005f;
         const int CoreSides = 10, CoreRings = 8;
         // 12-13 (QW, owner feedback): Taper the rising stream into the umbrella without a thick collar. 建议
-        const float CoreHeight = .82f, CoreBaseRadius = .043f, CoreTipRadius = .024f, CoreBoundsPad = .05f;
-        const float CrownHeight = .86f, CrownRadius = .028f, CrownRate = 7f, CrownGravity = .6f;
-        const float CrownMinLife = .22f, CrownMaxLife = .32f, CrownMinSpeed = .12f, CrownMaxSpeed = .26f;
-        const float CrownMinSize = .038f, CrownMaxSize = .067f, CrownGrowth = 1.2f;
+        const float CoreHeight = .82f, CoreBaseRadius = .029f, CoreTipRadius = .022f, CoreBoundsPad = .10f;
+        const float CrownHeight = .84f, CrownRadius = .028f, CrownRate = 62f, CrownGravity = 1f;
+        const float CrownMinLife = .34f, CrownMaxLife = .46f, CrownMinSpeed = .78f, CrownMaxSpeed = 1.62f;
+        const float CrownMinSize = .013f, CrownMaxSize = .033f, CrownGrowth = .74f;
         // 12-13 (QV, review round 11): Thin the eight contact rings before the next one arrives and keep their splashes translucent. 建议
-        const float SplashY = .01f, SplashRate = 28f, SplashScatter = .14f, SplashGravity = 1.3f;
-        const float SplashMinLife = .22f, SplashMaxLife = .34f, SplashMinSpeed = .45f, SplashMaxSpeed = .85f;
-        const float SplashMinSize = .022f, SplashMaxSize = .042f, SplashStretch = .05f;
+        const float SplashY = .01f, SplashRate = 48f, SplashScatter = .27f, SplashGravity = 1.3f;
+        const float SplashMinLife = .22f, SplashMaxLife = .34f, SplashMinSpeed = .54f, SplashMaxSpeed = 1.12f;
+        const float SplashMinSize = .019f, SplashMaxSize = .039f, SplashStretch = .016f;
         // 12-13 (QW, owner feedback): Give each landing a readable small ring before it fades. Keep the same emitter and rate. 建议
-        const float RingY = .009f, RingRate = 16f, RingMinLife = .65f, RingMaxLife = .76f;
-        const float RingMinSize = .14f, RingMaxSize = .17f, RingFrom = .55f, RingTo = 1.45f, RingPeak = .55f, RingPeakTime = .16f;
+        const float RingY = .009f, RingRate = SplashRate / 3, RingMinLife = .48f, RingMaxLife = .70f;
+        const float RingMinSize = .15f, RingMaxSize = .24f, RingFrom = .17f, RingTo = 1.52f, RingPeak = .54f, RingPeakTime = .12f;
         static readonly Vector3 FaceUp = new(-90, 0, 0);
-        static readonly Color PlumeTint = new(.84f, .96f, 1, .36f), CrownTint = new(.88f, .98f, 1, .15f);
-        static readonly Color SplashTint = new(.86f, .96f, 1, .48f);
+        static readonly Color PlumeTint = new(.84f, .96f, 1, .36f), CrownTint = new(.78f, .94f, 1, .65f);
+        static readonly Color SplashTint = new(.82f, .95f, 1, .60f);
 
-        static Material mist, drop, ringMat;
+        static Material drop, ringMat;
         // 12-13 (QV, review round 11): Keep the fitted stone foot with the fountain so disabling it cannot leave a detached ring.
         Mesh mesh, core, arcs, foot;
         Material mat, footMat;
@@ -51,8 +51,9 @@ namespace Lingmu.World
         // 12-12 (QS, review round 10): Share the seeded arc layout without adding per-stream objects.
         readonly Vector3[] impacts = new Vector3[Arcs];
         ParticleSystem splash, rings;
-        float splashCount, ringCount;
-        int splashIndex, ringIndex;
+        readonly float[] arrivalPhase = new float[Arcs];
+        readonly int[] lastBeat = new int[Arcs];
+        float beatsPerSecond;
 
         // 12-12 (QT, precision round): The island creates its own Water material without a disc. Bind the same two paintings before either scene loads.
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.BeforeSceneLoad)]
@@ -101,7 +102,6 @@ namespace Lingmu.World
             float reach = ArcReach * radius;
             arcs = MakeArcs(reach);
             Part("水伞", arcs, streamMaterial);
-            if (!mist) mist = PropFx.Ink("mist");
             if (!drop) drop = PropFx.Ink("drop");   // a round drop with a soft rim
             if (!ringMat) ringMat = Resources.Load<Material>("Materials/FxRing");
 
@@ -167,7 +167,8 @@ namespace Lingmu.World
         {
             var top = CoreHeight * spoutHeight;
             var v = new List<Vector3>(); var normals = new List<Vector3>();
-            var uv = new List<Vector2>(); var tri = new List<int>();
+            var uv = new List<Vector3>(); var tri = new List<int>();
+            float climb = Mathf.Sqrt(2 * Mathf.Max(0, top - NozzleY) / Gravity);
             for (int k = 0; k < CoreRings; k++)
             {
                 var t = k / (float)(CoreRings - 1);
@@ -177,7 +178,7 @@ namespace Lingmu.World
                 {
                     var u = i / (float)CoreSides; var angle = 2f * Mathf.PI * u;
                     var n = new Vector3(Mathf.Cos(angle), 0, Mathf.Sin(angle));
-                    v.Add(p + n * r); normals.Add(n); uv.Add(new(u, t));
+                    v.Add(p + n * r); normals.Add(n); uv.Add(new(0, t, climb * (1 - Mathf.Sqrt(1 - t))));
                     if (k == 0 || i == CoreSides) continue;
                     int b = k * (CoreSides + 1) + i, a = b - CoreSides - 1;
                     tri.AddRange(new[] { a, b, a + 1, a + 1, b, b + 1 });
@@ -194,18 +195,24 @@ namespace Lingmu.World
         Mesh MakeArcs(float reach)
         {
             float top = CoreHeight * spoutHeight, rise = ArcRise * spoutHeight;
-            var v = new List<Vector3>(); var normals = new List<Vector3>(); var uv = new List<Vector2>(); var tri = new List<int>();
+            var v = new List<Vector3>(); var normals = new List<Vector3>(); var uv = new List<Vector3>(); var tri = new List<int>();
             var rnd = new System.Random(7);
+            beatsPerSecond = SplashRate / Arcs * (streamMaterial.GetFloat("_ScrollSpeed") / 1.65f);
             for (int a = 0; a < Arcs; a++)
             {
                 float yaw = (a + (float)rnd.NextDouble() * .35f) / Arcs * Mathf.PI * 2;
-                float far = reach * (.88f + .24f * (float)rnd.NextDouble()), lift = rise * (.8f + .4f * (float)rnd.NextDouble());
+                float far = reach * (.79f + .45f * (float)rnd.NextDouble()), lift = rise * (.54f + .92f * (float)rnd.NextDouble());
                 var dir = new Vector3(Mathf.Cos(yaw), 0, Mathf.Sin(yaw));
                 var p0 = Vector3.up * top + dir * CoreTipRadius;
                 // 12-12 (QS, review round 10): Store the horizontal footprint before adding the waterline offset.
                 impacts[a] = dir * far;
                 var p2 = Vector3.up * ArcEndY + impacts[a];
-                var p1 = Vector3.up * (top + lift * 2) + dir * (far * .32f);   // quadratic Bezier = a parabola, crest ≈ lift
+                // Constant horizontal speed, gravity on the vertical axis. UV0 carries stream ID, progress and travel time.
+                float flight = Mathf.Sqrt(2 * lift / Gravity) + Mathf.Sqrt(2 * (top + lift - ArcEndY) / Gravity);
+                // Match the travelling crests in LingmuFountainWater at the final vertex of this strand.
+                arrivalPhase[a] = (a + 1) * .381966f - flight * (SplashRate / Arcs);
+                lastBeat[a] = Mathf.FloorToInt(Time.time * beatsPerSecond + arrivalPhase[a]);
+                var p1 = (p0 + p2) * .5f + Vector3.up * (.25f * Gravity * flight * flight);
                 var side = Vector3.Cross(Vector3.up, dir);
                 int start = v.Count;
                 for (int k = 0; k <= ArcSegments; k++)
@@ -221,7 +228,7 @@ namespace Lingmu.World
                     {
                         float u = i / (float)ArcSides, ang = u * Mathf.PI * 2;
                         var n = side * Mathf.Cos(ang) + nrm * Mathf.Sin(ang);
-                        v.Add(p + n * r); normals.Add(n); uv.Add(new Vector2(u, t * .9f + a * .13f % 1 * .1f));
+                        v.Add(p + n * r); normals.Add(n); uv.Add(new Vector3(-1 - a, t, t * flight));
                         if (k == 0 || i == ArcSides) continue;
                         int b = start + k * (ArcSides + 1) + i, c = b - ArcSides - 1;
                         tri.AddRange(new[] { c, b, c + 1, c + 1, b, b + 1 });
@@ -250,9 +257,12 @@ namespace Lingmu.World
         void Crown()
         {
             var ps = Source("水花冠", CrownHeight * spoutHeight, CrownRate, Between(CrownMinLife, CrownMaxLife),
-                CrownMinSpeed, CrownMaxSpeed, CrownMinSize, CrownMaxSize, CrownGravity, CrownTint, mist);
-            var shape = ps.shape; shape.shapeType = ParticleSystemShapeType.Sphere; shape.radius = CrownRadius * metre; shape.enabled = true;
-            Grow(ps, 1, CrownGrowth); Alpha(ps, new(1, 0), new(0, 1));
+                CrownMinSpeed, CrownMaxSpeed, CrownMinSize, CrownMaxSize, CrownGravity, CrownTint, drop,
+                ParticleSystemRenderMode.Stretch, .007f);
+            // The outside of the cone shears into spray between the larger streams.
+            var shape = ps.shape; shape.shapeType = ParticleSystemShapeType.Cone; shape.rotation = FaceUp;
+            shape.angle = 63; shape.radius = CrownRadius * metre; shape.radiusThickness = .36f; shape.enabled = true;
+            Grow(ps, 1, CrownGrowth); Alpha(ps, new(0, 0), new(1, .18f), new(.78f, .77f), new(0, 1));
             ps.Play();
         }
 
@@ -261,10 +271,11 @@ namespace Lingmu.World
         void LandingFx()
         {
             splash = Source("落水花", SplashY, SplashRate, Between(SplashMinLife, SplashMaxLife),
-                0, 0, SplashMinSize, SplashMaxSize, SplashGravity, SplashTint, mist, ParticleSystemRenderMode.Stretch, SplashStretch);
+                0, 0, SplashMinSize, SplashMaxSize, SplashGravity, SplashTint, drop, ParticleSystemRenderMode.Stretch, SplashStretch);
             var emission = splash.emission; emission.enabled = false;
             var vel = splash.velocityOverLifetime; vel.space = ParticleSystemSimulationSpace.World;
             vel.x = vel.z = Between(0, 0); vel.y = Fitted(SplashMinSpeed, SplashMaxSpeed); vel.enabled = true;
+            Alpha(splash, new(.85f, 0), new(1, .12f), new(0, .68f));
             splash.Play();
 
             rings = Source("落点波纹", RingY, RingRate, Between(RingMinLife, RingMaxLife),
@@ -273,29 +284,26 @@ namespace Lingmu.World
             Grow(rings, RingFrom, RingTo);
             Alpha(rings, new(0, 0), new(RingPeak, RingPeakTime), new(0, 1));
             rings.Play();
-            splashCount = ringCount = 0;
-            splashIndex = ringIndex = 0;
         }
 
-        // 12-12 (QS, review round 10): Stagger neighbouring arcs and cap catch-up after a pause. Transform
-        // from basin coordinates once because both emitters simulate in world metres. 建议
+        // The bead, splash and ripple share the same impact. Skip missed beats after a pause.
         void Update()
         {
             if (!Application.isPlaying || !rings || !splash) return;
-            float dt = Mathf.Min(Time.deltaTime, .10f);
-            for (splashCount += dt * SplashRate; splashCount >= 1; splashCount--)
+            float clock = Time.time * beatsPerSecond;
+            for (int i = 0; i < Arcs; i++)
             {
-                var at = impacts[splashIndex];
-                splashIndex = (splashIndex + 3) % Arcs;
+                int beat = Mathf.FloorToInt(clock + arrivalPhase[i]);
+                if (lastBeat[i] == beat) continue;
+                lastBeat[i] = beat;
+                var at = impacts[i];
+                var outward = at.normalized;
+                var scatter = outward + Vector3.Cross(Vector3.up, outward) * (.66f * Mathf.Sin(beat * 2.4f + i));
                 splash.Emit(new ParticleSystem.EmitParams {
                     position = transform.TransformPoint(at + Vector3.up * SplashY),
-                    velocity = transform.TransformVector(at.normalized * SplashScatter)
+                    velocity = transform.TransformVector(scatter * SplashScatter)
                 }, 1);
-            }
-            for (ringCount += dt * RingRate; ringCount >= 1; ringCount--)
-            {
-                var at = impacts[ringIndex];
-                ringIndex = (ringIndex + 3) % Arcs;
+                if ((beat + i) % 3 != 0) continue;
                 rings.Emit(new ParticleSystem.EmitParams { position = transform.TransformPoint(at + Vector3.up * RingY) }, 1);
             }
         }

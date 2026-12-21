@@ -1,6 +1,8 @@
 # // 12-13 (QX, battle 2.0): Author the arena meshes in Blender. The two UV regions use painted bands and lid swatches.
 # blender -b --factory-startup -t 2 -P tools/blender/qxa_tins.py -- [fox ...]
 import bpy
+# // 12-14 (QX-A r4): The preview shares the measured seats with the battle.
+import json
 import math
 import sys
 from math import sin, cos, pi, radians
@@ -223,12 +225,38 @@ def seat_pet(species, evolved, fit, paint):
     path = folder / (folder.name + ".fbx")
     texture = next(p for p in (folder / "Textures").iterdir() if p.suffix in (".jpg", ".png") and "closed" not in p.name)
     before = set(bpy.context.scene.objects)
-    bpy.ops.import_scene.fbx(filepath=str(path), use_anim=False, use_image_search=False)
+    # // 12-14 (QX-A r4): Sample the real lounge at the same time as the PlayMode open shot. 建议
+    source = folder.with_name(folder.name.removesuffix("_evo"))
+    bpy.ops.import_scene.fbx(filepath=str(source / (source.name + ".fbx")), use_anim=True, use_image_search=False)
     objects = set(bpy.context.scene.objects) - before
+    arm = next(o for o in objects if o.type == "ARMATURE")
+    take = next(a for a in bpy.data.actions if a.name.split('|')[-1] == "tin_lounge")
+    arm.animation_data_create().action = take
+    scene = bpy.context.scene
+    frame = take.frame_range[0] + 14 / 30 * scene.render.fps / scene.render.fps_base
+    scene.frame_set(int(frame), subframe=frame - int(frame))
+    # // 12-14 (QX-A r4): SceneKit shares the base controller. Carry the joint positions in metres across differing FBX unit scales.
+    if evolved:
+        pose = {b.name: arm.matrix_world @ b.matrix for b in arm.pose.bones}
+        for ob in objects:
+            bpy.data.objects.remove(ob, do_unlink=True)
+        bpy.ops.import_scene.fbx(filepath=str(path), use_anim=False, use_image_search=False)
+        objects = set(scene.objects) - before
+        arm = next(o for o in objects if o.type == "ARMATURE")
+        inv = arm.matrix_world.inverted()
+        target = {name: (inv @ matrix).normalized() for name, matrix in pose.items()}
+        for b in arm.pose.bones:
+            parent = b.parent
+            args = dict(parent_matrix=target[parent.name], parent_matrix_local=parent.bone.matrix_local) if parent else {}
+            b.matrix_basis = b.bone.convert_local_to_pose(target[b.name], b.bone.matrix_local, invert=True, **args)
+        bpy.context.view_layer.update()
     body = max((o for o in objects if o.type == "MESH"), key=lambda o: len(o.data.vertices))
-    bpy.context.view_layer.update()
-    mesh = bpy.data.meshes.new_from_object(body.evaluated_get(bpy.context.evaluated_depsgraph_get()))
-    mesh.transform(body.matrix_world)
+    graph = bpy.context.evaluated_depsgraph_get()
+    skin = body.evaluated_get(graph)
+    # // 12-14 (QX-A r4): Copy the transform before adding the preview object invalidates the evaluated skin.
+    basis = skin.matrix_world.copy()
+    mesh = bpy.data.meshes.new_from_object(skin, depsgraph=graph)
+    mesh.transform(basis)
     for ob in objects:
         ob.hide_render = True
     pet = bpy.data.objects.new("Preview pet", mesh)
@@ -241,34 +269,29 @@ def seat_pet(species, evolved, fit, paint):
         node.image.scale(2048, 2048)
     mesh.materials.clear()
     mesh.materials.append(coat)
-    pts = [v.co.copy() for v in mesh.vertices]
+    # // 12-14 (QX-A r4): Measure the bind mesh, not the height of a curled pose. One uniform scale keeps the paws and chin together. 建议
+    pts = [basis @ v.co for v in body.data.vertices]
     a, b = (Vector([op(p[j] for p in pts) for j in range(3)]) for op in (min, max))
     centre = Vector(((a.x + b.x) / 2, (a.y + b.y) / 2, a.z))
-    # // 12-13 (QX, battle 2.0): Read the same per-skin fit as the game. The review shows pre-QX-C fallback paws. 建议
-    rim, depth, forward, height, length = fit
     yaw = Quaternion((0, 0, 1), 0 if species in ("shark", "starbear") else pi)
-    for v, p in zip(mesh.vertices, pts):
-        v.co = (yaw @ (p - centre)) * (height / (b.z - a.z))
-        v.co.y *= length * (b.z - a.z) / (height * (b.y - a.y))
-    pet.location.z = rim - depth
-    pet.location.y = -forward
-    pts = [v.co + pet.location for v in mesh.vertices]
-    lip = max((math.hypot(p.x, p.y) for p in pts if rim - .065 < p.z < rim + .02), default=0)
-    print("QXA pet", species, suffix, "lip support", round(lip, 3), "back", round(max(p.y for p in pts), 3))
+    tilt = Quaternion((1, 0, 0), radians(fit.get("pitch_deg", 0))) @ yaw
+    scale = fit["height_R"] / (b.z - a.z)
+    for v in mesh.vertices:
+        v.co = (tilt @ (v.co - centre)) * scale
+    pet.location = (fit["seat_x_R"], -fit["seat_forward_R"], fit["seat_y_R"])
     return pet
 
 # // 12-13 (QX, battle 2.0): Render the exported mesh itself, including its imported hinge and UVs, in a single small studio scene. 建议
 def studio(species, evolved, parts, mat):
-    # // 12-13 (QX, battle 2.0): A single source for all twelve seats, including the height of the lid axis. 建议
-    import re
-    code = (ROOT / "unity/Assets/Scripts/World/GaleTin.cs").read_text(encoding="utf-8")
-    row = next(line for line in code.splitlines() if f'("{species}", {str(evolved).lower()})' in line)
-    fit = tuple(float(x) for x in re.findall(r"(\d*\.\d+)f", row))
-    angle = float(re.search(r"OpenAngle = ([\d.]+)f", code)[1])
+    # // 12-14 (QX-A r4): Read the per-variant fit directly, including the sleeve and open hinge. 建议
+    table = json.loads((ROOT / "art/raw/qxc_check/tin_fit.json").read_text(encoding="utf-8"))
+    fit = table["pets"][species + ("_evo" if evolved else "")]
+    angle = table["open_angle_deg"]
+    sleeve = fit["rim_m"] / table["radius_m"] / HINGE[2]
     for part in parts:
-        part.location.z *= fit[0] / HINGE[2]
+        part.location.z *= sleeve
         for v in part.data.vertices:
-            v.co.z *= fit[0] / HINGE[2]
+            v.co.z *= sleeve
     scene = bpy.context.scene
     scene.render.engine = 'CYCLES'
     # // 12-13 (QX, battle 2.0): Direct diffuse studio lighting avoids a large CPU denoiser on the shared host. 建议
@@ -303,12 +326,17 @@ def studio(species, evolved, parts, mat):
             group = []
             q = Quaternion((1, 0, 0), radians(tilt)) @ Quaternion((0, 0, 1), radians(yaw))
             for ob in parts:
-                if not row and ob.name.startswith(("Paws", "Preview pet")):
+                # // 12-14 (QX-A r4): The real front limbs are part of the lounge. Never render the old proxy paws.
+                if ob.name.startswith("Paws") or (not row and ob.name.startswith("Preview pet")):
                     continue
                 obj = ob.copy()
                 obj.hide_render = False
                 bpy.context.collection.objects.link(obj)
-                obj.location = q @ ob.location
+                # // 12-14 (QX-A r4): Translate the open hinge along the bowl's back before applying the studio view.
+                position = ob.location.copy()
+                if row and ob.name.startswith("Lid"):
+                    position.y += fit["open_back_clearance_78_R"]
+                obj.location = q @ position
                 lid = Quaternion((1, 0, 0), radians(-angle if row and ob.name.startswith("Lid") else 0))
                 obj.rotation_mode = "QUATERNION"
                 obj.rotation_quaternion = q @ lid @ ob.rotation_euler.to_quaternion()

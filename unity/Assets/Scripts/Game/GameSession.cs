@@ -248,6 +248,7 @@ namespace Lingmu.Game
         public string LoadProblem { get; private set; }
         public BattleState Battle { get; private set; }
         internal string EndingReward { get; private set; }
+        internal (string id, int count) ShardReward { get; private set; }
         string battleWild;
         SaveStore battleStore;
         string BattleSaveLock => "battle:" + GetInstanceID();
@@ -314,14 +315,15 @@ namespace Lingmu.Game
             if (sun && !indoor) World.CloudShadows.Attach(sun);
             Shader.SetGlobalFloat("_LingmuWetness", 0);
             Shader.SetGlobalFloat("_LingmuLamplight", 0);
-            // 12-13 (QU, review round 10): Keep the existing grading pass, with a small chroma reserve for warm highlights. 建议
             ResetOutdoorLight();
             if (!indoor)
             {
                 outdoor = gameObject.AddComponent<World.OutdoorWeather>();
                 var grade = gameObject.AddComponent<UnityEngine.Rendering.Volume>();
                 grade.isGlobal = true; grade.priority = 1;
-                grade.profile.Add<UnityEngine.Rendering.Universal.ColorAdjustments>().saturation.Override(-5f);
+                var color = grade.profile.Add<UnityEngine.Rendering.Universal.ColorAdjustments>();
+                color.saturation.Override(4f);
+                color.contrast.Override(5f);
             }
             ambient = RenderSettings.ambientSkyColor; equator = RenderSettings.ambientEquatorColor;
             groundAmb = RenderSettings.ambientGroundColor; fogColor = RenderSettings.fogColor;
@@ -416,6 +418,8 @@ namespace Lingmu.Game
         {
             if (leaving) return;
             float dt = ++framesHere <= 10 || Time.timeSinceLevelLoad < .5f ? 0 : Time.deltaTime;
+            // The last hand-in locks the challenge until its captions finish. Preserve the player's night window.
+            if (Area is TownArea { ReadingLampIntro: true } && Lighthouse.CanStart(S)) dt = 0;
             foreach (var e in Clock.Advance(S, dt * 1000 * timeScale))
             {
                 if (e.type == "tick") OnTick();
@@ -513,7 +517,7 @@ namespace Lingmu.Game
             // shadows hid behind their objects and the scene read flat. From ESE (-62) shadows run visibly left across the
             // turf; house fronts keep most light (half-Lambert). Dawn now swings through the east, as a sunrise should. 建议
             // 12-13 (QU, review round 10): Recover daylight on uncapped Lit materials and cool the distant air. 建议
-            (0x468aca, 0xcadfea, 0xbacfe7, 0xa8b1bd, 0x797679, 0xfff3df, 1.78f, 49, -62, 0),
+            (0x307fc3, 0x98d5f0, 0xadc8ed, 0xa2b0c0, 0x797679, 0xfff3df, 1.78f, 49, -62, 0),
             // 12-12 (QT, precision round): Rake the sun across the far side of both dock views. Fill the near side with lavender. 建议
             (0x706f9d, 0xedba98, 0xb1abcc, 0x9d92b3, 0x756778, 0xffbf80, 1.25f, 21, -174, .36f),
             // 12-13 (QV, review round 11): Shift the night sky, haze and probe towards indigo at the same HSV value and saturation. 建议
@@ -543,7 +547,7 @@ namespace Lingmu.Game
             float fill = 1 - .12f * wetness;
             // 12-13 (QU, review round 10): Scale irradiance once in linear space. The sky gradient still uses its uncut paint. 建议
             var skyFill = Blend(a.skyFill, b.skyFill) * fill;
-            Color Diffuse(Color c) => (c.linear * (1 - .18f * day)).gamma;
+            Color Diffuse(Color c) => (c.linear * (1 - .27f * day)).gamma;
             RenderSettings.ambientSkyColor = Diffuse(skyFill);
             RenderSettings.ambientEquatorColor = Diffuse(Blend(a.sideFill, b.sideFill) * fill);
             RenderSettings.ambientGroundColor = Diffuse(Blend(a.bounce, b.bounce) * fill);
@@ -580,7 +584,7 @@ namespace Lingmu.Game
             }
             float lamps = Mathf.Lerp(a.lamps, b.lamps, t);
             // 12-13 (QU, review round 10): The same cool cast reaches paving and lawn. Wet days keep their softer shadows. 建议
-            var cast = new Vector4(.40f, .45f, .63f, 0);
+            var cast = new Vector4(.30f, .38f, .59f, 0);
             cast.w = .6f * Mathf.Lerp(lamps * (1 - day), 1, .34f * wetness);
             Shader.SetGlobalVector(CastTone, cast);
             // Keep a low amber light in wet daylight without pushing the tree crowns into their night palette.
@@ -653,14 +657,11 @@ namespace Lingmu.Game
         FishingLine fishing;
         public Spot CurrentSpot() => player && Area != null && Battle == null ? fishing?.Prompt ?? Area.CurrentSpot(player.position) : null;
 
-        // 11-29 (docs/28, Luma Island comparison): the axe, pick and hoe used to land 1.1–1.2 s after the press, with the
-        // reward showing before the hit. Each work clip now starts 0.40 s before its strike (strike at 1.45 / 1.6 / 2.55 s in
-        // the clip, see PlayerMover.PlayAction) so the tool lands at 0.40 s; the clip still ends where it did, so the follow-
-        // through plays and the next swing can start sooner.
+        // Match the first surface contact in the hero clips, before the wrist reaches its lowest pose.
         internal static (string clip, float from, float hold, string tool, float impact, float reach) ActionClip(string verb) => verb switch
         {
-            "砍树" or "开路" => ("axe_chop", 1.05f, 1.05f, "tool_axe", .4f, 1),
-            "敲石头" or "挖雾晶" => ("pick_strike", 1.2f, 1.3f, "tool_pickaxe", .4f, .95f),
+            "砍树" or "开路" => ("axe_chop", 1.05f, 1.05f, "tool_axe", .37f, 1.15f),
+            "敲石头" or "挖雾晶" => ("pick_strike", 1.2f, 1.3f, "tool_pickaxe", .31f, 1.06f),
             "摘浆果" or "割草" or "捡回" or "打开" or "收获" => ("pick_up", .2f, 1.8f, null, .8f, .6f),
             "播种" => ("dig", 1.4f, 1.6f, null, .5f, .55f), "开垦" => ("hoe_dig", 2.15f, .9f, "tool_hoe", .4f, .9f),
             "浇水" => ("water", 0, 1.6f, "tool_can", .6f, .75f), "聊天" => ("greet_01", 1, 1.7f, null, 0, 0),
@@ -703,15 +704,19 @@ namespace Lingmu.Game
             {
                 if (s.pos != Vector3.zero)
                 {
-                    m.FaceTowards(s.pos, immediate: s.kind == "npc");
-                    var away = Vector3.ProjectOnPlane(player.position - s.pos, Vector3.up);
+                    var aim = view && kind is ("wood" or "stone" or "crystal") ? view.transform.position : s.pos;
+                    m.FaceTowards(aim, immediate: s.kind == "npc");
+                    var away = Vector3.ProjectOnPlane(player.position - aim, Vector3.up);
                     // Audit #11: the next farm prompt is selected by the hero's foot tile.
                     if (s.kind == "plot") reach = Mathf.Min(reach, World.HomeIslandLayout.TileSize * .45f);
-                    if (reach > 0 && away.sqrMagnitude > .01f) m.StepTo(s.pos + away.normalized * reach);
+                    if (reach > 0 && away.sqrMagnitude > .01f) m.StepTo(aim + away.normalized * reach);
                 }
                 acted = m.PlayAction(clip, from, hold, tool: tool);
+                if (acted && view && tool is ("tool_axe" or "tool_pickaxe"))
+                    m.WorkSurface(view, impact);
             }
             bool gone = view && area.ViewOf(s) != view;
+            if (gone && kind is ("wood" or "stone" or "crystal")) World.Impact.AwaitContact(view);
             if (s.kind == "plot" && s.verb == "收获")
             {
                 view = World.Impact.HarvestSprig(s.pos); gone = true;
@@ -727,15 +732,15 @@ namespace Lingmu.Game
                 if (verbSound) Lingmu.UI.GameAudio.Verb(s.verb);
                 if (kind == null) return;
                 if (acted && m && (kind is "wood" or "stone" or "crystal" or "dirt")) m.HitStop(kind == "dirt" ? .04f : .065f);
-                Vector3? spout = null;
-                if (kind == "water" && m && m.HeldTool == "tool_can" && m.TryWorkingTip(out var tip)) spout = tip;
+                Vector3? contact = null;
+                if (acted && m && m.HeldTool == tool && m.TryWorkingTip(out var tip)) contact = tip;
                 // 12-12 (QT, F5 wiring): grass is cut (blades and a sweep); berries and crops pop with a harvest ring
                 if (kind == "leaf")
                 {
                     if (s.verb == "割草") World.GameplayFx.Cut(s.pos + Vector3.up * .12f, player ? s.pos - player.position : Vector3.forward);
                     else World.GameplayFx.Harvest(s.pos);
                 }
-                World.Impact.Hit(view, s.pos, kind, gone, player ? player.position : s.pos, spout);
+                World.Impact.Hit(view, s.pos, kind, gone, player ? player.position : s.pos, contact);
             }
             if (acted && impact > 0 && (verbSound || kind != null)) StartCoroutine(After(impact, Land));
             else Land();
@@ -789,6 +794,58 @@ namespace Lingmu.Game
         {
             leaving = true; Clock.Pause("travel"); SceneManager.LoadScene(scene);
         }
+        // 12-13 (QX-N, numbers/story): A dark tower across the sea uses the ceremony captions, scaled time and the same skip control. 建议
+        System.Collections.IEnumerator FirstSail(UI.GameUI ui, Camera eye, Lighthouse.Beat[] beats)
+        {
+            var orbit = eye.GetComponent<Player.OrbitCamera>();
+            bool resume = orbit && orbit.enabled, skip = false;
+            Vector3 origin = eye.transform.position;
+            Quaternion rotation = eye.transform.rotation;
+            var root = new GameObject("首航 · 雾林灯塔").transform;
+            root.SetParent(Area.transform);
+            try
+            {
+                if (orbit) orbit.enabled = false;
+                root.position = Area.MapSpots().First(s => s.kind == "dock").pos + new Vector3(0, -.38f, -32f);
+                // The first voyage sees the very same terrain, trees and cliff as the north crossing.
+                var shore = Instantiate(Resources.Load<GameObject>("NorthBank/NorthBank"), root);
+                shore.transform.localPosition = Vector3.back * World.LighthouseView.BankInset;
+                var view = World.LighthouseView.Place(root, false);
+                root.rotation = Quaternion.Euler(0, -39, 0);
+                var bearing = Quaternion.Euler(0, -55, 0);
+                var sky = FindAnyObjectByType<World.Backdrop>();
+                if (sky) sky.SailMist(root, Quaternion.Inverse(root.rotation) * bearing);
+                var focus = root.position + Vector3.up * (view.LampHeight * .32f);
+                // A single uninterrupted approach. As the companion notices the tower, lift the view toward the dark glass.
+                var window = root.position + Vector3.up * view.LampHeight;
+                int line = 0;
+                ui.BeginEnding(() => skip = true);
+                var lead = S.party.Count > 0 ? S.Pet(S.party[0]) : null;
+                foreach (var beat in beats)
+                {
+                    if (skip || !ui || !ui.isActiveAndEnabled || !eye) break;
+                    ui.EndingCaption(beat.text.Replace("{pet}", lead == null ? "小伙伴" : PetMath.DisplayName(lead)));
+                    for (float t = 0; t < 2.6f && !skip && ui && ui.isActiveAndEnabled && eye && Time.timeScale > 0; t += Time.deltaTime)
+                    {
+                        float u = Mathf.SmoothStep(0, 1, (line + t / 2.6f) / beats.Length);
+                        var at = focus + bearing * Vector3.Lerp(new Vector3(1.45f, 4.5f, -16.8f), new Vector3(-.55f, 2.52f, -8.25f), u);
+                        var aim = Vector3.Lerp(focus, window, Mathf.SmoothStep(0, .72f, (u - .4f) / .6f));
+                        eye.transform.SetPositionAndRotation(at, Quaternion.LookRotation(aim - at));
+                        yield return null;
+                    }
+                    line++;
+                }
+            }
+            finally
+            {
+                if (ui) ui.CloseEnding();
+                if (eye) eye.transform.SetPositionAndRotation(origin, rotation);
+                if (resume && orbit) orbit.enabled = true;
+                if (root) Destroy(root.gameObject);
+            }
+            LoadArea("expedition");
+        }
+
         public void GoTo(string where, string mode = "new")
         {
             if (leaving) return;
@@ -812,6 +869,15 @@ namespace Lingmu.Game
             if (!Store.Save(next)) { Say(Store.ReadOnly ? "只读查看中，无法保存或切换地点" : "存档失败，仍在原地"); return; }
             S = shared = next;
             PendingReport = report;
+            // 12-13 (QX-N, numbers/story): Play only the departure that Travel actually committed. A failed save keeps the first sail.
+            if (r is Travel.DepartResult trip && trip.glimpse?.Length > 0 && Area is HomeArea && Time.timeScale > 0 &&
+                Camera.main is Camera eye && FindAnyObjectByType<UI.GameUI>() is UI.GameUI ui && ui.isActiveAndEnabled)
+            {
+                leaving = true;
+                Clock.Pause("travel");
+                StartCoroutine(FirstSail(ui, eye, trip.glimpse));
+                return;
+            }
             bool door = origin == "house" || where == "house";
             if (door || origin == "town" || where == "town")
             {
@@ -854,10 +920,24 @@ namespace Lingmu.Game
             battleStore?.Unblock(BattleSaveLock);
             battleStore = null;
         }
+        // 12-13 (QX-N, numbers/story): Reward the species actually struck by the break. Retain the active battle's save lock until settlement.
+        internal void RecordShellBreaks(GaleState g, GaleShot shot)
+        {
+            if (g.Boss || g.b != Battle) return;
+            foreach (var hit in shot.hits)
+                if (hit.kind == "body" && hit.broke && hit.index >= 0 && hit.index < g.foes.Count)
+                    Growth.ShellBroken(S, g.foes[hit.index].mon.species, hit.banks, hit.combo);
+        }
+
         public BattleSummary FinishBattle()
         {
             if (Battle == null) return null;
+            // 12-13 (QX-N, numbers/story): Observe actual deposits. Battle.Finish owns first-win XP, BondFromBattle and Complete own shards.
             bool boss = Gale.IsBossBattle(Battle);
+            var species = Growth.Focus(S);
+            string shard = species != null ? Growth.Shard(species) : null;
+            int Stored() => shard == null || S.storage == null ? 0 : Inventory.CountOf(S.storage, shard);
+            int before = Stored();
             var summary = Rules.Battle.Finish(S, Battle, battleWild); Battle = null;
             // audit #02: commit now, but keep the island paused until the result card closes.
             resultOpen = true; Clock.Pause("battle-result");
@@ -870,11 +950,14 @@ namespace Lingmu.Game
                 // 12-13 (QX-S, save/flow): Report the actual destination beside the boss reward.
                 EndingReward = $"{GameData.Item(Lighthouse.RewardItem).name} ×1" + (stone ? "" : "（背包满，已送至家园仓库）");
             }
-            // 12-13 (QX-S, save/flow): The retry must persist the very same post-reward guide and daily state.
+            // 12-13 (QX-N, numbers/story): Show one combined shard count even if the tower battle also claimed today's first win.
+            bool ceremony = EndingReward != null;
+            int earned = Stored() - before;
+            ShardReward = (shard, earned);
             AfterAction();
             bool saved = TrySave();
             BattleFinished?.Invoke(summary);
-            if (EndingReward != null && Area is TownArea town) town.ShowEnding(saved);
+            if (ceremony && Area is TownArea town) town.ShowEnding(saved);
             return summary;
         }
         public void CloseBattleResult()
@@ -932,7 +1015,9 @@ namespace Lingmu.Game
             if (made > 0) Sfx("craft");
             Say(made > 0 ? $"做好了：{GameData.Item(rec.@out).name} ×{made * Math.Max(1, rec.n)}" + (made < n ? reason == "full" ? "（背包满了）" : "（材料不够了）" : "") :
                 reason switch { "missing" => "材料不够", "full" => "背包满了", "station" => "要在家园的工作台做", "locked" => "还没学会这个做法", _ => "做不了" });
-            AfterAction(); return made;
+            AfterAction();
+            if (made > 0 && GameData.PetRecipes.Contains(rec)) Save();
+            return made;
         }
         public bool BuySeed(string cropId, int n = 1)
         {
@@ -979,7 +1064,9 @@ namespace Lingmu.Game
             if (r.ok) { Sfx(r.ups > 0 ? "levelup" : "eat"); HomePetRoamer.Celebrate(uid); }
             Say(r.ok ? (r.favourite ? $"最爱吃的！好感 +{r.gain}" : $"好感 +{r.gain}") + $"，经验 +{r.exp}" + (r.ups > 0 ? $"，升到 Lv.{S.Pet(uid).level}！" : "") :
                 r.reason switch { "fed" => "今天已经喂过了", "not-food" => "这个不能喂", _ => "没有了" });
-            AfterAction(); return r.ok;
+            AfterAction();
+            if (r.ok) Save();
+            return r.ok;
         }
         public bool PetPet(string uid)
         {
@@ -1023,7 +1110,8 @@ namespace Lingmu.Game
         public void Evolve(string uid)
         {
             var r = Growth.TryEvolve(S, uid); if (r.ok) Sfx("evolve");
-            Say(r.ok ? $"进化成了{PetMath.DisplayName(S.Pet(uid))}！" : "还不能进化：" + string.Join("、", r.missing.Select(m => m switch {
+            // The ceremony reveals the new name with the evolved model.
+            else Say("还不能进化：" + string.Join("、", r.missing.Select(m => m switch {
                 "level" => $"要 {PetMath.EvolveLevel} 级", "affection" => $"好感要 {PetMath.EvolveAffection}", "stone" => "要进化石", "evolved" => "已经进化过了", _ => m })));
             AfterAction();
         }

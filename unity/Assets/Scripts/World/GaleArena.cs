@@ -41,7 +41,11 @@ namespace Lingmu.World
             internal Blink eyes;
             // 12-13 (QX-A r3): Keep authored faces on the same model through seat changes.
             internal PetLife life;
-            internal bool shy, blinking, stagger, startled;
+            internal bool shy, blinking, stagger, startled, ready;
+            internal float gather, poise, listen, tilt, cadence = 1;
+            internal float shoulderYaw, hipYaw, leap, coil;
+            internal float watchPull, watchPitch, pawLift, drawLean;
+            internal bool Wild => foe && tin == null && !boss;
             internal int previousShell, idleHash, lastCalm;
             internal float soft, happy, brace, distance, squeeze, shutEyes;
             internal Vector3 step;
@@ -122,6 +126,7 @@ namespace Lingmu.World
         GaleBrush intent;
         // 12-13 (QX-A r3): Keep the real first pull only until the player aims.
         GaleShot demo;
+        bool lampHint, markLight;
         int capStart;
         readonly GaleBrush[] guide = new GaleBrush[6];
         // Billboard-plane centres and full sizes, in units of the rules body's radius.
@@ -129,7 +134,7 @@ namespace Lingmu.World
             (0f, 0f, 3.4f, 2.1f), (-1.4f, .24f, 3.2f, 1.92f), (1.32f, -.10f, 2.95f, 1.64f),
             (-1.12f, 1.18f, 3.4f, 1.95f), (.58f, -.78f, 2.61f, 1.52f)
         };
-        static readonly Color FogInk = new Color(.78f, .75f, .84f, .37f);
+        static readonly Color FogInk = new Color(.80f, .71f, .96f, .51f);
         const float FogBreakDuration = .6f;
         class FogView
         {
@@ -145,6 +150,7 @@ namespace Lingmu.World
         const int MaxDots = 48;
         // 12-13 (QW, owner feedback): Follow the actual runner, including a wild charge, independently of the player's aim ring.
         PetView shooter, runner;
+        OutdoorFixture battleTower;
         readonly Transform[] cloudBands = new Transform[3];
         GaleCloudFloor cloudFloor;
         Vector3 windDrift;
@@ -161,7 +167,7 @@ namespace Lingmu.World
         readonly List<Renderer> activeMarks = new List<Renderer>(8);
         readonly List<Renderer> heartMarks = new List<Renderer>(3);
         readonly Renderer[] orbMarks = new Renderer[Gale.OrbMax];
-        Mesh linkLoop;
+        Material guideInk;
         // 12-12 (QT, precision round): Pull and freehand wind share a prewarmed strip, independent of the landing marker.
         GaleBrush band;
         Vector3 pullAnchor;
@@ -244,12 +250,14 @@ namespace Lingmu.World
             var grass = ground.AddComponent<GrassField>(); grass.terrain = terrain; grass.seed = seed;
             grass.quietOpenTurf = true; grass.flowersPerTile = grass.tuftsPerTile = 0; grass.lawnPerTile = 20; grass.tickContrast = .38f;
             var ink = GaleBrush.Ink(arenaOwned);
+            guideInk = ink;
             garden = new GaleGarden(transform, g.field.radius, ink, arenaOwned, g.team.Count + g.foes.Count);
             // 12-12 (QT, precision round): Reference the existing round dot cell, with two quads per point. 建议
             fx = new GaleFx(transform, seed, ink, arenaOwned);
             // 12-13 (QW, owner feedback): The arena and view use the single clock on fx.
             for (int i = 0; i < guide.Length; i++)
-                guide[i] = new GaleBrush(transform, "dot", ink, arenaOwned, MaxDots * 2 / guide.Length, 1);
+                guide[i] = new GaleBrush(transform, "dot", ink, arenaOwned,
+                    MaxDots * 2 / guide.Length + (g.Boss && i == 0 ? Gale.VeilMax * 2 : 0), 1);
 
             // 12-12 (QS, review round 10): The baked turf includes the grid's scallops. Seat each bed and post there before fading the ribbon.
             fieldRadius = g.field.radius;
@@ -359,7 +367,7 @@ namespace Lingmu.World
                 rockViews.Add((mushroom.transform, mushroom.transform.localScale));
             }
             foreach (var w in g.field.wisps)
-                AddFog(new GaleBody { kind = "wisp", p = w, r = Gale.WispR }, PropFx.Ink("mist"));
+                AddFog(new GaleBody { kind = "wisp", p = w, r = Gale.WispR }, PropFx.Ink("gale mist"));
             // 12-13 (QX-A r3): Share the dashed-path mesh with the first lighthouse example. 建议
             intent = new GaleBrush(transform, g.Boss ? "lighthouse route" : "charge preview", ink, arenaOwned, 96, 1);
             garden.Finish();
@@ -413,9 +421,18 @@ namespace Lingmu.World
         // 12-13 (QX-A r3): Dismiss even before the first drag sample, for example when choosing an override.
         internal void HideRoute()
         {
-            if (demo == null) return;
+            if (demo == null && !lampHint) return;
+            lampHint = false;
             demo = null;
             intent.Flush();
+        }
+
+        internal void ShowLampHint(GaleState g, bool beam = true)
+        {
+            if (lampHint && markLight == beam) return;
+            markLight = beam;
+            lampHint = true;
+            Intent(g, true);
         }
 
         // 12-13 (QX-A r3): Return each veil to its original shader, mesh and spoke, even after tap-to-skip. 建议
@@ -449,7 +466,9 @@ namespace Lingmu.World
                 fog.renderer.transform.position = W(fog.body.p, .31f);
             }
             while (slot < points.Count)
-                AddFog(new GaleBody { kind = "wisp", p = points[slot++], r = Gale.WispR }, PropFx.Ink("mist"));
+                AddFog(new GaleBody { kind = "wisp", p = points[slot++], r = Gale.WispR }, PropFx.Ink("gale mist"));
+            // 12-14 (QX-A r4): Reserve the new positions once the visible wave has replaced the previous one.
+            fx.SyncWisps(g.field);
         }
 
         // 12-13 (QX, battle 2.0): Dash the path by distance so a slow tail never turns into a solid stripe. 建议
@@ -460,7 +479,9 @@ namespace Lingmu.World
             if (visible && demo != null && after == null)
             {
                 float lit = demo.litAt[g.b.me.active];
-                float end = demo.hits.Find(h => h.kind == "fogbreak" && h.by < 0).t;
+                var first = demo.hits.Find(h => h.kind == "fogbreak" && h.by < 0);
+                VeilStar(intent, first);
+                float end = first.t;
                 float walked = 0, next = Gale.PetR;
                 for (int i = 1; i < demo.path.Count && i * Gale.Dt <= end + Gale.Dt; i++)
                 {
@@ -470,6 +491,30 @@ namespace Lingmu.World
                     intent.Stamp(Brush.Dot, W(demo.path[i], .16f), Vector3.right * .16f, Vector3.forward * .16f, color);
                     next += .30f;
                 }
+            }
+            else if (visible && lampHint && after == null)
+            {
+                // Dashes trace the sector. Keep the round, bright dots for the actual shot.
+                if (markLight)
+                {
+                    var gold = new Color(1, .76f, .29f, .83f);
+                    for (int i = 0; i <= 12; i++)
+                    {
+                        float angle = (i / 12f - .5f) * Gale.BeamAngle * Mathf.Deg2Rad;
+                        var ray = Gale.BeamDir.Rotate(angle);
+                        var radial = Dir(ray);
+                        var across = Vector3.Cross(Vector3.up, radial);
+                        for (int j = i is 0 or 12 ? 3 : 14; j <= 14; j++)
+                        {
+                            var point = W(Gale.BeamApex + ray * (Gale.BeamLength * j / 14), .13f);
+                            intent.Stamp(Brush.Dot, point, across * (j < 14 ? .08f : .29f),
+                                radial * (j < 14 ? .29f : .08f), gold);
+                        }
+                    }
+                }
+                foreach (var cloud in g.fog)
+                    intent.Stamp(Brush.Ring, W(cloud.p, .14f), Vector3.right * 1.54f, Vector3.forward * 1.54f,
+                        new Color(.84f, .64f, 1, .96f));
             }
             else if (visible && !g.Boss) foreach (var foe in g.foes)
             {
@@ -494,6 +539,7 @@ namespace Lingmu.World
         {
             var post = PropFx.Child(transform, "lighthouse lantern", new Vector3(Gale.BeamApex.x, 0, Gale.BeamApex.y));
             LampHeight = LighthouseView.Place(post, true).LampHeight;
+            battleTower = post.GetComponentInChildren<OutdoorFixture>(true);
 
             // Four triangles share the physical lens. The first and last rails follow the rules' sector exactly.
             var beam = PropFx.Child(transform, "灯塔光束", new Vector3(Gale.BeamApex.x, 0, Gale.BeamApex.y));
@@ -516,7 +562,7 @@ namespace Lingmu.World
             beamRenderer.sharedMaterial = LampInk(transform.TransformDirection((vertices[3] - vertices[0]).normalized));
             beamRenderer.shadowCastingMode = ShadowCastingMode.Off; beamRenderer.receiveShadows = false;
 
-            var mist = PropFx.Ink("mist");
+            var mist = PropFx.Ink("gale mist");
             foreach (var cloud in g.fog) AddFog(cloud, mist);
         }
 
@@ -539,21 +585,27 @@ namespace Lingmu.World
             arenaOwned.Add(mesh);
             var fog = new FogView { body = cloud, mesh = mesh, phase = fogViews.Count * 2.17f };
             ShapeFog(fog, Time.time, 0);
+            bool wisp = cloud.kind == "wisp";
             var uv = new Vector2[fog.vertices.Length];
             var triangles = new int[6 * FogPuffs.Length];
             for (int i = 0; i < FogPuffs.Length; i++)
             {
                 int v = 4 * i, k = 6 * i;
-                uv[v] = Vector2.zero; uv[v + 1] = Vector2.up; uv[v + 2] = Vector2.one; uv[v + 3] = Vector2.right;
+                // Wisps use one inset quadrant of GaleMist. GALE_VEIL selects a half of VeilTufts in the shader.
+                // Offset the large central curl and its neighbours for each pickup.
+                int tile = (i + fogViews.Count) & 3;
+                var origin = wisp ? new Vector2((tile & 1) * .5f, (1 - (tile >> 1)) * .5f) + Vector2.one * .006f : Vector2.zero;
+                float span = wisp ? .488f : 1f;
+                uv[v] = origin; uv[v + 1] = origin + Vector2.up * span;
+                uv[v + 2] = origin + Vector2.one * span; uv[v + 3] = origin + Vector2.right * span;
                 triangles[k] = v; triangles[k + 1] = v + 1; triangles[k + 2] = v + 2;
                 triangles[k + 3] = v; triangles[k + 4] = v + 2; triangles[k + 5] = v + 3;
             }
             mesh.uv = uv; mesh.triangles = triangles;
             // The battle scene checks locate this renderer by its original name and field position.
             // 12-13 (QX, battle 2.0): Wisps never enter the boss shield count. 建议
-            bool wisp = cloud.kind == "wisp";
             fog.renderer = Stamp(transform, wisp ? "wisp" : "fog wreath", mist,
-                wisp ? new Color(.89f, .82f, 1, .77f) : FogInk, Vector3.one * (cloud.r * (wisp ? .52f : 1)), mesh);
+                wisp ? new Color(1, .95f, 1, .72f) : FogInk, Vector3.one * (cloud.r * (wisp ? .52f : 1)), mesh);
             fog.renderer.transform.position = W(cloud.p, wisp ? .31f : .94f);
             fogViews.Add(fog);
             if (!wisp) FogCount++;
@@ -563,6 +615,7 @@ namespace Lingmu.World
         {
             // Drift the five density peaks inside the mesh so the renderer stays on its hit centre.
             float side = fog.body.p.x < 0 ? -1f : 1f;
+            bool wisp = fog.body.kind == "wisp";
             for (int i = 0; i < FogPuffs.Length; i++)
             {
                 var puff = FogPuffs[i];
@@ -573,10 +626,15 @@ namespace Lingmu.World
                 float w = .5f * puff.width * breath * (1 + .4f * spread);
                 float h = .5f * puff.height * breath * (1 - .28f * spread);
                 int v = i * 4;
-                fog.vertices[v]     = new Vector3(x - w, y - h, 0);
-                fog.vertices[v + 1] = new Vector3(x - w, y + h, 0);
-                fog.vertices[v + 2] = new Vector3(x + w, y + h, 0);
-                fog.vertices[v + 3] = new Vector3(x + w, y - h, 0);
+                // Let each curl turn through the tuft, without moving the actual pickup.
+                float roll = wisp ? .29f * Mathf.Sin(time * .94f + phase) : 0;
+                var centre = new Vector3(x, y, wisp ? .30f * Mathf.Cos(time * .94f + phase) : 0);
+                var across = new Vector3(w, w * roll, 0);
+                var rise = new Vector3(-h * roll, h, 0);
+                fog.vertices[v]     = centre - across - rise;
+                fog.vertices[v + 1] = centre - across + rise;
+                fog.vertices[v + 2] = centre + across + rise;
+                fog.vertices[v + 3] = centre + across - rise;
             }
             fog.mesh.vertices = fog.vertices;
             fog.mesh.RecalculateBounds();
@@ -677,7 +735,9 @@ namespace Lingmu.World
             var b = fx.BodyPixel(cam, target, out float hb);
             if (a.z <= 0 || b.z <= 0) return;
             Vector2 gap = b - a;
-            float span = new Vector2(gap.x / .25f, gap.y / .39f).magnitude;
+            // Two closed tins touch at the rims. Pulling their centres together like soft coats merges both lids.
+            float flank = source.tin != null && target.tin != null ? .41f : .25f;
+            float span = new Vector2(gap.x / flank, gap.y / .39f).magnitude;
             if (span <= ha + hb) return;
             var step = gap * (squeeze * (1 - (ha + hb) / span));
             float share = source.boss ? 1 : target.boss || source.foe != target.foe ? 0 : .5f;
@@ -826,6 +886,16 @@ namespace Lingmu.World
             pets.RemoveAll(p => p == null || !p.holder);
             // 12-13 (QW, owner feedback): Look up from the aim ring when a wild pet prepares to charge.
             PetView focus = runner ?? shooter;
+            if (battleTower)
+            {
+                Vector4 tin = Vector4.zero;
+                if (focus != null && focus.jelly && focus.tin != null)
+                {
+                    var c = focus.jelly.position + Vector3.up * .41f;
+                    tin = new Vector4(c.x, c.y, c.z, .82f);
+                }
+                battleTower.SetTinSight(tin);
+            }
             foreach (var p in pets) if (p.charging && p.holder.gameObject.activeInHierarchy) focus = p;
             float release = Mathf.Exp(-2f * dt / GapEase);
             foreach (var p in pets)
@@ -894,7 +964,8 @@ namespace Lingmu.World
             // 12-12 (QT, precision round): Keep the static dots cached and follow each visible head as it leans or steps away. 建议
             if (activeMarks.Count > 0)
                 foreach (var pet in pets)
-                    if (pet.aimMark && pet.aimMark.gameObject.activeSelf) pet.aimMark.transform.position = pet.Head + Vector3.up * .31f;
+                    if (pet.aimMark && pet.aimMark.gameObject.activeSelf)
+                        pet.aimMark.transform.position = AimAnchor(pet, cam);
             float breathe = .66f * (1 + .09f * Mathf.Sin(t * 6.3f));
             foreach (var mark in heartMarks) if (mark) mark.transform.localScale = Vector3.one * breathe;
         }
@@ -929,8 +1000,16 @@ namespace Lingmu.World
             v.model = model; v.jelly = jelly;
             v.skin = model.GetComponentInChildren<SkinnedMeshRenderer>();
             v.anim = model.GetComponentInChildren<Animator>();
+            // The battle camera takes over from the island. Let the rig settle before LateUpdate,
+            // including when the skinned renderer has just entered the new camera's view.
+            if (v.anim) v.anim.cullingMode = AnimatorCullingMode.AlwaysAnimate;
             // 12-13 (QW, owner feedback): Stagger the breath without drawing from gameplay random. The guardian keeps its authored wing beat. 建议
             v.phase = pets.Count * 2.4f;
+            v.cadence = boss ? .72f : species switch
+            {
+                "pup" => 1.18f, "acorn" => 1.09f, "shadecat" => .92f,
+                "shark" => 1.04f, "starbear" => .82f, _ => 1
+            };
             v.fitted = model.localPosition;
             // 12-13 (QX, battle 2.0): Cache the fallback eye switch and the same species temperament used by Gale.
             v.eyes = model.GetComponent<Blink>();
@@ -1156,10 +1235,11 @@ namespace Lingmu.World
         }
 
         // 12-13 (QX, battle 2.0): Leave attack, snack, capture and guardian takes alone. A mood owns only the quiet loop. 建议
-        static readonly int HoverId = Animator.StringToHash("hover");
+        static readonly int HoverId = Animator.StringToHash("hover"), HappyId = Animator.StringToHash("idle_happy");
         // 12-13 (QX-A r3): A completed, tagged contact can blend straight from its take into the current mood.
         static void IdleTake(PetView p, ref bool quiet, bool recovered = false)
         {
+            p.leap = p.coil = 0;
             var an = p.anim;
             if (!an || !an.isActiveAndEnabled || !an.runtimeAnimatorController) return;
             var state = an.IsInTransition(0) ? an.GetNextAnimatorStateInfo(0) : an.GetCurrentAnimatorStateInfo(0);
@@ -1176,6 +1256,26 @@ namespace Lingmu.World
                 return;
             }
             if (!p.foe) return;
+            if (p.Wild && hash == HappyId && p.Mood >= 2)
+            {
+                // The FBX lifts all paws twice per loop. Centre the short airborne arc on
+                // those authored accents (tools/blender/qxc_motion.py), including slow replay.
+                float first = p.species switch
+                {
+                    "pup" => .21f, "acorn" => .17f, "shadecat" => .41f,
+                    "shark" => .36f, "starbear" => .31f, _ => .27f
+                };
+                float t = Mathf.Repeat(state.normalizedTime, 1);
+                float second = .57f + .43f * first;
+                float seconds = (t - (t < (first + second) * .5f ? first : second)) * state.length;
+                // Use the same gravity for both accents. Load before toe-off, flex on landing.
+                float flight = Mathf.Sqrt(2 * HopHeight(p) / HopGravity);
+                float arc = seconds / flight;
+                p.leap = Mathf.Max(0, 1 - arc * arc);
+                float fold = seconds < 0 ? (seconds + flight + .075f) / .15f
+                                         : (seconds - flight - .055f) / .11f;
+                p.coil = Mathf.SmoothStep(1, 0, Mathf.Abs(fold));
+            }
             // 12-13 (QX, battle 2.0): Alternate temperament and tension on long waits. Calm thresholds always win immediately. 建议
             string act = p.Mood switch
             {
@@ -1209,7 +1309,7 @@ namespace Lingmu.World
         }
 
         // 12-13 (QX, battle 2.0): The visible mood eases over a quarter-second. Step only on the artwork, never the replay holder. 建议
-        static void Watch(PetView p, PetView focus, float dt)
+        void Watch(PetView p, PetView focus, float dt)
         {
             bool quiet = !p.tail.live && !p.charging && p.gait <= PetClips.Stopped && p.reaction <= 0 &&
                 p.hitAge >= 8 && p.crouch == 0 && p.hop <= 0 && p.twirl <= 0 && p.dizzy <= 0;
@@ -1221,36 +1321,93 @@ namespace Lingmu.World
             if (incoming && p.brace == 0) p.life?.Expression("squint", .4f);
             p.brace = Mathf.MoveTowards(p.brace, incoming ? 1 : 0, dt * 7);
             p.idle = Mathf.MoveTowards(p.idle, quiet ? 1 : 0, dt * 9);
-            p.phase += dt * BreathRate;
+            p.phase += dt * BreathRate * (p.foe ? p.cadence : 1);
+            bool wild = p.Wild;
+            if (wild)
+            {
+                // The countdown lingers between pulls. The preparatory paw press lasts just one beat.
+                float settle = p.species switch
+                {
+                    "acorn" => 2.36f, "pup" => 2.12f, "shark" => 1.72f,
+                    "shadecat" => 1.55f, "starbear" => 1.42f, _ => 1.9f
+                };
+                p.gather = Mathf.Max(0, p.gather - dt * settle);
+                float windUp = Mathf.Sin(p.gather * Mathf.PI);
+                float weight = p.ready ? .74f : 0;
+                p.poise = Mathf.MoveTowards(p.poise, quiet && !p.revealedDaze && p.Mood < 2
+                    ? Mathf.Max(weight, windUp) : 0, dt * 6);
+                // A quick ear lead, a held head cock and a slower release.
+                float t = Mathf.Repeat(p.phase + .9f, 9.6f);
+                p.listen = Mathf.SmoothStep(0,1,(t - 1.9f) / .46f) * Mathf.SmoothStep(1,0,(t - 2.85f) / 1.48f);
+                p.tilt = Mathf.Lerp(p.tilt, p.listen * (1 - p.watchPull) * (p.shy ? -12 : 9), 1 - Mathf.Exp(-dt * 8));
+            }
             p.flinch = quiet && p.startle < 9 ? Mathf.Sin(Mathf.PI * Mathf.Sqrt(p.startle / 9)) : 0;
-            float look = 0;
+            float look = 0, pitch = 0, pull = 0;
             if (quiet && focus != null && focus != p && focus.holder && focus.holder.gameObject.activeInHierarchy)
             {
                 float t = Mathf.Repeat(p.phase, 4 * Mathf.PI);
-                if (t < Mathf.PI || p.flinch > 0)
+                if (wild || t < Mathf.PI || p.flinch > 0)
                 {
                     var d = p.holder.InverseTransformDirection(focus.holder.position - p.holder.position);
+                    // Only react to what is visible now. A charging tin draws the muzzle down
+                    // and the weight back. Do not read the predicted path or the end of a shot.
+                    if (wild && !focus.foe && !p.revealedDaze)
+                    {
+                        float distance = Mathf.Max(.6f, new Vector2(d.x, d.z).magnitude);
+                        float below = .7f * (p.DisplayHeight - focus.DisplayHeight) - focus.hop;
+                        pitch = Mathf.Clamp(Mathf.Atan2(below, distance) * Mathf.Rad2Deg, -10, 9);
+                        if (focus.charging && p.Mood < 2) pull = focus.pull * Mathf.Lerp(1, .48f, p.soft);
+                    }
                     float angle = Mathf.Atan2(d.x, Mathf.Max(.1f, d.z)) * Mathf.Rad2Deg;
-                    look = Mathf.Clamp(angle, -19, 19) * Mathf.Max(p.flinch, Mathf.Sin(t));
+                    look = wild ? Mathf.Clamp(angle * .75f, -23, 23) * (1 - .48f * p.listen)
+                        : Mathf.Clamp(angle, -19, 19) * Mathf.Max(p.flinch, Mathf.Sin(t));
                 }
             }
             // 12-13 (QX, battle 2.0): Shy pets pull back and peek. Approaching and rejoicing use separate rhythms. 建议
             float tense = p.foe ? 1 - p.soft : 0;
             float peek = Mathf.Pow(Mathf.Max(0, Mathf.Sin(p.phase * .74f)), 3);
-            look += tense * (p.shy ? 24 : 12) * Mathf.Sin(p.phase * .65f);
+            look += wild ? p.listen * (1 - p.watchPull) * (p.shy ? -12 : 8) + 3 * Mathf.Sin(p.phase * .65f)
+                : tense * (p.shy ? 24 : 12) * Mathf.Sin(p.phase * .65f);
             p.glance = Mathf.MoveTowards(p.glance, look, dt * 85);
+            if (wild)
+            {
+                // Eyes lead, shoulders follow, weight settles last. Do not rotate the replay holder.
+                float tempo = dt * p.cadence;
+                float follow = 1 - Mathf.Exp(-11 * tempo);
+                p.watchPitch = Mathf.Lerp(p.watchPitch, pitch, follow);
+                // React to a change in tension, then let the paw land even on a long half-draw.
+                float arms = pull > p.watchPull ? follow : 1 - Mathf.Exp(-6 * tempo);
+                float shiftPaw = Mathf.Clamp01(2.8f * Mathf.Abs(pull - p.watchPull) * (1 - .5f * arms));
+                p.pawLift = Mathf.Lerp(p.pawLift, shiftPaw, follow);
+                p.watchPull = Mathf.Lerp(p.watchPull, pull, arms);
+                p.shoulderYaw = Mathf.Lerp(p.shoulderYaw, p.glance, follow);
+                float settle = 1 - Mathf.Exp(-7 * tempo);
+                p.hipYaw = Mathf.Lerp(p.hipYaw, p.shoulderYaw, settle);
+                // In a head-on encounter the holder already faces the shooter. Transfer weight
+                // after the ear and paw reaction, even when the gaze angle is nearly zero.
+                p.drawLean = fx.ReducedMotion ? 0 : Mathf.Lerp(p.drawLean, p.watchPull, settle);
+            }
             p.flinch += tense * p.idle * (p.shy ? .68f : .42f) + p.brace * .72f;
             float approach = (p.soft - p.happy) * (.075f + .046f * Mathf.Sin(p.phase));
             float retreat = tense * (p.shy ? .155f : .05f) * peek;
-            float shift = tense * Mathf.Sin(p.phase * (p.shy ? 12.5f : 1.21f)) * (p.shy ? .021f : .046f);
-            float joy = Mathf.Max(0, Mathf.Sin(2 * p.phase));
+            float shift = tense * Mathf.Sin(p.phase * 1.21f) * .015f;
+            if (wild) { approach *= .55f; retreat *= .54f; }
+            float joy = wild ? p.leap : Mathf.Max(0, Mathf.Sin(2 * p.phase));
             // 12-13 (QX, battle 2.0): A glance can turn away while the paws still drift toward the current shooter.
             var toward = p.holder.forward;
             if (p.foe && focus != null && !focus.foe && focus.holder)
                 toward = Vector3.ProjectOnPlane(focus.holder.position - p.holder.position, Vector3.up).normalized;
-            p.step = p.idle * (toward * (approach - retreat) + p.holder.right * shift +
-                Vector3.up * (.105f * p.happy * joy * joy + .021f * (p.soft - p.happy) * peek));
+            // A curious lean stays planted. Save the vertical push for the happy take.
+            float lift = (wild ? HopHeight(p) : .105f) * p.happy * joy;
+            if (!wild) lift = lift * joy + .021f * (p.soft - p.happy) * peek;
+            p.step = p.idle * (toward * (approach - retreat) + p.holder.right * shift + Vector3.up * lift);
         }
+        static float HopHeight(PetView p) => p.species switch
+        {
+            "pup" => .166f, "acorn" => .087f, "shadecat" => .093f,
+            "shark" => .123f, "starbear" => .101f, _ => .145f
+        };
+
         internal const float BreathRate = 2 * Mathf.PI / 1.8f;
         // 12-13 (QX, battle 2.0): Keep the fitted toes planted as the chest lowers. Use absolute scale to avoid cumulative shrink. 建议
         static void Posture(PetView p, float sink)
@@ -1264,7 +1421,7 @@ namespace Lingmu.World
         // 12-12 (QR, review round 9): Integrate the bounce separately so replay can refresh placement without stepping it twice.
         void Wobble(PetView v, float dt)
         {
-            float w = Omega(v), z = .15f;   // 建议 damping ratio: rings three or four times, settles within a second
+            float w = Omega(v), z = v.hitAge < 12 || v.tail.live ? .15f : .23f;   // 建议 damping ratio: rings three or four times, settles within a second
             for (int i = 0; i < 3; i++)
             {
                 float h = dt / 3;
@@ -1284,19 +1441,20 @@ namespace Lingmu.World
             }
             // 12-13 (QW, owner feedback): Widen a little into the crouch, keep the chest motion below the resting scale tolerance. 建议
             // 12-13 (QW, owner feedback): A deep crouch must not invert the breath. 建议
-            float breath = .02f * Mathf.Sin(v.phase) * v.idle * (1 - Mathf.Clamp01(v.crouch));
+            float breath = .014f * Mathf.Sin(v.phase) * v.idle * (1 - Mathf.Clamp01(v.crouch));
             // 12-13 (QX, battle 2.0): The belly, forepaws and tin brace together before a wild charge. 建议
-            float sink = .10f * v.crouch - breath + .135f * v.brace;
+            float sink = .047f * v.crouch - breath + .050f * v.brace;
             // 12-13 (QX, battle 2.0): A settled jelly must return to rest even while the wild pet remains tense. 建议
             if (v.foe)
-                Posture(v, .055f * v.flinch + v.idle * ((1 - v.soft) * (v.shy ? .10f : .074f) -
-                    .037f * v.soft + .043f * v.happy * Mathf.Cos(v.phase * 2)));
-            else sink += .055f * v.flinch;
+                Posture(v, .020f * v.flinch + v.idle * ((1 - v.soft) * (v.shy ? .041f : .026f) -
+                    .021f * v.soft + v.happy * (v.Wild ? .009f + .048f * v.coil - .028f * v.leap : .024f * Mathf.Cos(v.phase * 2))));
+            else sink += .019f * v.flinch;
             scale = Vector3.Scale(scale, new Vector3(1 + .45f * sink, 1 - sink, 1 + .45f * sink));
             // 12-12 (QT, precision round): The short contact pulse always works from the current unpulsed scale. 建议
             // 12-13 (QW, owner feedback): Let the brace share the same unpulsed baseline as a contact. 建议
             scale = Vector3.Scale(scale, new Vector3(1 + .04f * v.brake, 1 - .08f * v.brake, 1 + .04f * v.brake));
-            v.springScale = v.jelly.localScale = Vector3.Max(scale, Vector3.one * .55f);
+            // Keep the original spring direction without piling a full stretch on top of a crouch.
+            v.springScale = v.jelly.localScale = Vector3.one + Vector3.ClampMagnitude(scale - Vector3.one, .075f);
 
             if (v.hop > 0 || v.hopVel > 0)
             {
@@ -1312,9 +1470,19 @@ namespace Lingmu.World
             {
                 float t = v.phase;
                 roll += v.idle * ((v.soft - v.happy) * (5 + 3 * Mathf.Sin(t)) + v.happy * 5 * Mathf.Sin(t * 2) +
-                    (1 - v.soft) * (v.shy ? 1.7f * Mathf.Sin(10 * t) : 3.8f * Mathf.Sin(t)));
+                    (1 - v.soft) * (v.shy ? 1.8f : 2.4f) * Mathf.Sin(t));
                 pitch += v.idle * (7 * (1 - v.soft) - 4 * v.soft);
-                yaw += .43f * v.idle * v.glance;
+                if (v.Wild)
+                {
+                    // Shift weight onto the supporting side before the free paw comes up.
+                    float balance = Mathf.Sin(v.gather * Mathf.PI) * (v.shy ? 1 : -1);
+                    roll += v.idle * (4.4f * balance - .24f * v.tilt * (1 - v.happy));
+                    pitch += v.idle * (v.happy * (5 * v.coil - 4 * v.leap) - 3 * (1 - v.soft));
+                    // Lean onto the supporting leg, leaving the body centre and collision ring alone.
+                    roll += v.idle * v.drawLean * (v.shy ? 3.5f : -3.5f);
+                    pitch += v.idle * v.drawLean * (v.shy ? -3 : 2);
+                }
+                yaw += .22f * v.idle * (v.Wild ? v.hipYaw : v.glance);
             }
             v.twirlCool -= dt;
             if (v.twirl > 0)
@@ -1361,11 +1529,13 @@ namespace Lingmu.World
             p.stagger = stagger;
             p.startled = crack;
             p.idle = p.flinch = p.glance = 0;
+            p.shoulderYaw = p.hipYaw = p.leap = p.coil = 0;
+            p.watchPitch = p.watchPull = p.pawLift = p.drawLean = 0;
             // 12-13 (QX, battle 2.0): Release the crouch before the absolute contact pose takes over. 建议
             if (p.foe) Posture(p, 0);
             p.unpressed = Quaternion.identity;
             bool heavy = distance >= .25f || stagger;
-            p.squeeze = (heavy ? .235f : .15f) * (p.boss ? .72f : 1);
+            p.squeeze = striking ? .052f : (heavy ? .098f : .074f) * (p.boss ? .86f : 1);
             float until = fx.Beat + (heavy ? .095f : .064f);
             p.holdUntil = p.locked ? Mathf.Max(p.holdUntil, until) : until;
             if (p.tin != null)
@@ -1409,7 +1579,7 @@ namespace Lingmu.World
             if (p.hitAge >= 12) return Vector3.zero;
             float t = p.hitAge;
             float fly = Mathf.SmoothStep(0, 1, t / 3) * Mathf.SmoothStep(1, 0, (t - 3) / 9);
-            float up = p.stagger ? .17f : p.startled ? .105f : .035f;
+            float up = p.stagger ? .21f : p.startled ? .13f : .055f;
             return p.knock * (p.distance * fly) + Vector3.up * (up * Mathf.Sin(Mathf.PI * Mathf.Clamp01(t / 8)));
         }
 
@@ -1491,6 +1661,13 @@ namespace Lingmu.World
                 fx.ContactPose(pet);
                 // 12-13 (QX, battle 2.0): Rebuild from the unpressed spring, including same-frame coroutine samples.
                 ContactBody(pet);
+                // A relay and a hit can land in the same frame. Limit their combined deformation,
+                // including the frozen contact pose, without touching the collider or trajectory.
+                if (pet.jelly && (pet.hitAge < 12 || pet.struckBy != null))
+                {
+                    var delta = pet.jelly.localScale - Vector3.one;
+                    pet.jelly.localScale = Vector3.one + Vector3.ClampMagnitude(delta, pet.tin != null ? .098f : .129f);
+                }
                 pet.tin?.Pose();
                 if (pet.struckBy != null) moving = true;
             }
@@ -1583,6 +1760,8 @@ namespace Lingmu.World
             garden.Contact(pets);
             // 12-12 (QT, precision round): The same visible count drives the shield and the HUD on this exact sample.
             fx.Draw(pets, cam, FogCount);
+            foreach (var pet in pets)
+                if (pet.tin != null && pet.holder.gameObject.activeInHierarchy) pet.tin.ClearFaces(cam, pets);
             // 12-12 (QR, review round 9): A sidestepping plush still stands inside the power ring, while the anchor stays on the field sample. 建议
             if (shooter != null && shooter.jelly)
             {
@@ -1871,8 +2050,10 @@ namespace Lingmu.World
         }
 
         // 12-12 (QT, precision round): Use only this runner's recorded contact times. Breaking a fog wreath does not bounce the pet. 建议
-        void GuidePath(GaleShot shot, List<GV> path, int slot, int budget, ref int used)
+        void GuidePath(GaleShot shot, List<GV> path, int slot, int budget, ref int used, int shooterSlot = -1, GaleHit relay = null)
         {
+            int owner = slot < 0 ? shooterSlot : slot;
+            float litAt = shot.litAt?[owner] ?? -1f;
             int bounce = path.Count, end = path.Count - 1;
             foreach (var h in shot.hits)
             {
@@ -1886,7 +2067,22 @@ namespace Lingmu.World
             var cam = Camera.main;
             if (!cam) return;
             var right = cam.transform.right; var up = cam.transform.up;
-            float walked = 0, next = slot < 0 ? .55f : .38f;
+            bool shortLeg = slot < 0 && path.Count > 1 && (path[Mathf.Min(bounce, path.Count - 1)] - path[0]).Len < 2.1f;
+            bool closeRelay = shortLeg && relay != null;
+            // Keep a short pass visible below the faces. Pull the ink towards the lens along
+            // its projection ray, never changing the contact point or the stored trajectory.
+            Vector3 InFront(Vector3 at) => cam.orthographic ? at - cam.transform.forward * 1.6f :
+                Vector3.Lerp(at, cam.transform.position, .18f);
+            if (slot < 0 && bounce >= 0 && bounce < path.Count && used < budget)
+            {
+                var bend = closeRelay ? InFront(W(relay.at, .09f)) : W(path[bounce], .28f);
+                var mark = guide[used++ % guide.Length];
+                mark.Stamp(Brush.Dot, bend, right * .38f, up * .38f, new Color(.25f, .30f, .23f, .93f));
+                bool unlit = shot.litAt != null && (litAt < 0 || bounce * Gale.Dt < litAt);
+                mark.Stamp(Brush.Dot, bend, right * .29f, up * .29f, unlit ? new Color(.66f, .90f, 1) : new Color(1, .80f, .31f));
+                budget--;
+            }
+            float walked = 0, next = closeRelay ? .18f : shortLeg ? .30f : slot < 0 ? .55f : .38f;
             int limit = Mathf.Min(MaxDots, used + budget);
             for (int i = 1; i <= end && used < limit; i++)
             {
@@ -1899,19 +2095,50 @@ namespace Lingmu.World
                 while (next <= walked && used < limit)
                 {
                     if (after && next > 1.2f) return;
-                    var point = W(path[i] - step * ((walked - next) / length), .17f);
+                    var point = W(path[i] - step * ((walked - next) / length),
+                        closeRelay && !after ? .09f : shortLeg && !after ? .38f : .24f);
                     fx.windGaps.Add(point);
+                    if (closeRelay && !after) point = InFront(point);
                     // 12-12 (QT, precision round): Compensate the dot cell's padded edge. Screen-facing discs stay round on shallow cameras. 建议
-                    float fade = after ? Mathf.Lerp(.50f, .35f, (next - .40f) / .80f) : .93f;
-                    float diameter = (after ? .125f : .155f) / .78f;
+                    float fade = after ? Mathf.Lerp(.68f, .38f, (next - .40f) / .80f) : 1;
+                    float diameter = (after ? .124f : shortLeg ? .136f : .162f) / .78f;
                     var group = guide[used++ % guide.Length];
-                    var fill = slot < 0 ? new Color(1, .98f, .89f, fade) : new Color(.86f, 1, .94f, fade);
-                    float edge = diameter + .045f;
-                    group.Stamp(Brush.Dot, point, right * edge, up * edge, new Color(.36f, .28f, .24f, .68f * fade));
+                    // Against the guardian, reserve gold for light actually acquired by this runner.
+                    bool lit = litAt >= 0 && i * Gale.Dt >= litAt;
+                    var fill = lit ? new Color(1, .83f, .29f, fade) : slot >= 0 ? new Color(.68f, 1, .88f, fade) :
+                        after && shot.litAt != null ? new Color(.66f, .90f, 1, fade) :
+                        after ? new Color(1, .77f, .29f, fade) : new Color(1, .98f, .87f, fade);
+                    float edge = diameter + .052f;
+                    group.Stamp(Brush.Dot, point, right * edge, up * edge, new Color(.20f, .29f, .25f, .87f * fade));
                     group.Stamp(Brush.Dot, point, right * diameter, up * diameter, fill);
-                    next += after ? .40f : .32f;
+                    next += after ? .40f : closeRelay ? .20f : shortLeg ? .235f : .36f;
                 }
             }
+        }
+
+        // Keep the links on the receiving tin, clear of the wild pet behind its lid.
+        static Vector3 AimAnchor(PetView pet, Camera cam)
+        {
+            if (pet.tin != null && cam)
+                return pet.jelly.position + Vector3.up * .11f - cam.transform.forward * (1.45f * Gale.PetR);
+            if (pet.boss && cam)
+                return pet.Torso + cam.transform.right * 1.13f - cam.transform.forward * 1.5f;
+            return pet.Head + Vector3.up * .31f;
+        }
+
+        // The same painted light points to the actual veil in the lesson and on a live drag.
+        void VeilStar(GaleBrush batch, GaleHit hit)
+        {
+            var cam = Camera.main;
+            if (!cam || hit.fog == null) return;
+            var right = cam.transform.right;
+            var up = cam.transform.up;
+            var at = W(hit.fog.p, .86f);
+            // Project the rear veil through the guardian's wing without shifting the indicated target.
+            if (!cam.orthographic) at = Vector3.Lerp(at, cam.transform.position, .26f);
+            else at -= cam.transform.forward * 3;
+            batch.Stamp(Brush.Haze, at, right * .78f, up * .78f, new Color(.29f, .19f, .35f, .94f));
+            batch.Stamp(Brush.Star, at, right * .54f, up * .54f, new Color(1, .92f, .53f));
         }
 
         void Mark(ref Renderer mark, string shape, Vector3 at, Color ink)
@@ -1919,20 +2146,23 @@ namespace Lingmu.World
             if (!mark)
             {
                 bool link = shape == "link";
-                if (link && !linkLoop) linkLoop = Arc(0, 1, .30f, .51f);
                 mark = Stamp(aimRoot, shape + " aim mark", link ? Solid : PropFx.Ink(shape), ink, Vector3.one * .62f);
                 if (link)
                 {
-                    // Two interlocking loops on a single dark backing.
-                    var loops = mark.transform;
-                    var first = Stamp(loops, "link", Solid, ink, new Vector3(.54f, .32f, 1), linkLoop);
-                    var second = Stamp(loops, "link", Solid, ink, first.transform.localScale, linkLoop);
-                    first.transform.localPosition = new Vector3(-.14f, -.07f, -.01f);
-                    second.transform.localPosition = new Vector3(.14f, .07f, -.01f);
-                    first.transform.localRotation = second.transform.localRotation = Quaternion.Euler(0, 0, 28);
-                    first.sortingOrder = second.sortingOrder = 4; mark.enabled = false;
+                    // Two interlocking painted loops in one immutable batch.
+                    mark.enabled = false;
+                    mark.transform.rotation = Quaternion.identity;
+                    mark.transform.localScale = Vector3.one * .61f;
+                    var loops = new GaleBrush(mark.transform, "link", guideInk, arenaOwned, 2, 4);
+                    var along = new Vector3(.56f, .26f, 0);
+                    var across = new Vector3(-.18f, .38f, 0);
+                    var center = mark.transform.position;
+                    loops.Stamp(Brush.Halo, center - .24f * along, along, across, ink);
+                    loops.Stamp(Brush.Halo, center + .24f * along, along, across, ink);
+                    loops.Flush();
                 }
                 var back = Stamp(mark.transform, "ink backing", Soft, new Color(.23f, .21f, .26f, .92f), Vector3.one * 1.46f);
+                if (link) back.transform.localScale = new Vector3(1.38f, .88f, 1);
                 back.transform.localPosition = Vector3.forward * .02f; back.sortingOrder = 2;
                 mark.sortingOrder = 3;
             }
@@ -2000,16 +2230,19 @@ namespace Lingmu.World
             // 12-12 (QT, precision round): The fixed camera basis lets the guide stay resident until the next prediction. 建议
             int used = 0;
             int reserve = shot.hits.Exists(h => h.kind == "mate") ? (team.Count - 1) * 8 : 0;
-            GuidePath(shot, shot.path, -1, MaxDots - reserve, ref used);
+            var first = shot.hits.Find(h => h.by < 0 && h.kind is not ("wisp" or "fogbreak"));
+            var relay = first?.kind == "mate" ? first : null;
+            GuidePath(shot, shot.path, -1, MaxDots - reserve, ref used, g.b.me.active, relay);
             foreach (var h in shot.hits)
             {
-                if (h.kind == "body" && !g.foes[h.index].fled)
+                if (h.kind == "fogbreak") VeilStar(guide[0], h);
+                if (h.kind == "body" && !h.blocked && !g.foes[h.index].fled)
                 {
                     var pet = foes[h.index]; var hitter = g.b.me.mons[h.by < 0 ? g.b.me.active : h.by];
                     bool strong = !h.blocked && Gale.ElementFactor(hitter.element, g.foes[h.index].mon.element) > 1;
                     // 12-05 (R7-N02): hollow while it's only a prediction; the solid heart flies only on real contact
                     // 12-12 (QQ, Antigravity round 8 #8): 预测心形跟随画面里的头顶。
-                    Mark(ref pet.aimMark, "heartline", pet.Head + Vector3.up * .31f,
+                    Mark(ref pet.aimMark, "heartline", AimAnchor(pet, Camera.main),
                         strong ? PropFx.Gold : new Color(1, .70f, .77f));
                 }
             }
@@ -2024,8 +2257,9 @@ namespace Lingmu.World
                 var pet = team[slot];
                 // 12-12 (QT, precision round): Start a separate contact count for each relay receiver. 建议
                 GuidePath(shot, shot.partners[slot], slot, 8, ref used);
-                // 12-12 (QQ, Antigravity round 8 #8): 接力标记对齐队友的可见轮廓。
-                Mark(ref pet.aimMark, "link", pet.Head + Vector3.up * .31f, new Color(.72f, 1, .89f));
+                // Further relays keep their mint trajectories. Only the first receiver gets the cuff.
+                if (relay != null && relay.index != slot) continue;
+                Mark(ref pet.aimMark, "link", AimAnchor(pet, Camera.main), new Color(.72f, 1, .89f));
             }
             for (int i = 0; i < g.orbs.Count; i++)
             {

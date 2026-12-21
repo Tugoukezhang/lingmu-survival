@@ -37,7 +37,8 @@ namespace Lingmu.Rules
             new Goal { id = "water", text = "给作物浇水（每天浇一次才会长）", check = s => Stat(s, "water") > 0 || Farm.Of(s).plots.Values.Any(p => p.watered), area = "home", place = "plot:water" },
             new Goal { id = "care_pet", text = "点右上「伙伴」喂喂或摸摸伙伴（好感 + 成长）", check = s => Stat(s, "feed") > 0 || Stat(s, "pet") > 0, panel = "pets" },
             // 12-13 (QX-S, save/flow): Retain early actions even after taking goods back. Welcome furniture is not player work.
-            new Goal { id = "storage", text = "去「仓库」存一件材料，省出背包空位", check = s => Stat(s, "deposit") > 0 || s.storage?.Count > 0, area = "home", place = "storage", panel = "storage" },
+            // 12-13 (QX-N, numbers/story): Automatically banked shards don't teach a player how to deposit items.
+            new Goal { id = "storage", text = "去「仓库」存一件材料，省出背包空位", check = s => Stat(s, "deposit") > 0 || s.storage?.Any(it => !it.id.StartsWith("item_evo_shard_")) == true, area = "home", place = "storage", panel = "storage" },
             new Goal { id = "ship", text = "去「出货箱」放入浆果或材料，明早换四叶草", check = s => Stat(s, "consigned") > 0 || Stat(s, "shipped") > 0 || Stat(s, "shippedValue") > 0 || Farm.Of(s).shipping.Count > 0, area = "home", place = "ship", panel = "ship" },
             new Goal { id = "buy_book", text = "去风铃小镇或点「看看」，在杂货铺买本技能书", check = s => Stat(s, "buyBook") > 0 || Stat(s, "learn") > 0 || s.inventory.Any(st => GameData.Item(st.id)?.book != null) || (s.storage != null && s.storage.Any(st => GameData.Item(st.id)?.book != null)), panel = "shop" },
             new Goal { id = "decorate", text = "进小屋点「布置板」，摆出第一件家具", check = s => Stat(s, "decorate") > 0, area = "house", place = "decorate", panel = "decorate" },
@@ -45,7 +46,12 @@ namespace Lingmu.Rules
 
         public static Dictionary<string, int> Stats(GameState s) => s.flags.stats ??= new Dictionary<string, int>();
         public static int Stat(GameState s, string key) => Stats(s).TryGetValue(key, out var v) ? v : 0;
-        public static void Bump(GameState s, string key, int n = 1) { var st = Stats(s); st[key] = (st.TryGetValue(key, out var v) ? v : 0) + n; }
+        // 12-13 (QX-N, numbers/story): FieldCatch signals a successful back throw immediately before DexCatch supplies its species.
+        public static void Bump(GameState s, string key, int n = 1)
+        {
+            var st = Stats(s); st[key] = (st.TryGetValue(key, out var v) ? v : 0) + n;
+            if (key == "backCatches" && n > 0) st["pendingBackCatch"] = 1;
+        }
 
         public static GuideState State(GameState s) => s.flags.guide ??= new GuideState { step = 0, @base = new Dictionary<string, int>(Stats(s)), off = false };
 
@@ -103,8 +109,8 @@ namespace Lingmu.Rules
         public static readonly PoolTask[] Pool =
         {
             new PoolTask { id = "water", stat = "water", n = 4, text = "给作物浇水 4 次", minDay = 1 },
-            new PoolTask { id = "feed", stat = "feed", n = 2, text = "喂宠物 2 次", minDay = 1 },
-            new PoolTask { id = "pet", stat = "pet", n = 3, text = "摸摸宠物 3 次", minDay = 1 },
+            new PoolTask { id = "feed", stat = "feed", n = 2, text = "喂食 2 只不同的伙伴", minDay = 1 },
+            new PoolTask { id = "pet", stat = "pet", n = 3, text = "摸摸 3 只不同的伙伴", minDay = 1 },
             new PoolTask { id = "gather", stat = "gather", n = 6, text = "在远征岛采集 6 次", minDay = 1 },
             new PoolTask { id = "plant", stat = "plant", n = 3, text = "在农田播种 3 次", minDay = 1 },
             new PoolTask { id = "craft", stat = "craft", n = 1, text = "制作 1 件东西", minDay = 1 },
@@ -129,7 +135,15 @@ namespace Lingmu.Rules
             {
                 int i = (int)Math.Floor(rng.Next() * pool.Count);
                 var t = pool[i]; pool.RemoveAt(i);
-                tasks.Add(new DailyTask { id = t.id, stat = t.stat, n = t.n, text = t.text, done = false });
+                // A pet can only eat or be petted once each day. Freeze the target when the card is drawn.
+                int n = t.n;
+                string text = t.text;
+                if ((t.id is "feed" or "pet") && s.pets.Count < n)
+                {
+                    n = Math.Max(1, s.pets.Count);
+                    text = (t.id == "feed" ? "喂食" : "摸摸") + (n == 1 ? " 1 只伙伴" : $" {n} 只不同的伙伴");
+                }
+                tasks.Add(new DailyTask { id = t.id, stat = t.stat, n = n, text = text, done = false });
             }
             return s.daily = new DailyState { day = s.day, tasks = tasks, @base = new Dictionary<string, int>(Guide.Stats(s)), bonus = false };
         }

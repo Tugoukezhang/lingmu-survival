@@ -1,5 +1,4 @@
-// Copies the web version's data tables (game/src/data/*.js) into the Unity project as JSON, so both versions read the
-// same numbers while the rules move over. Only plain data is exported (helper functions stay behind).
+// 12-13 (QX-N, numbers/story): Export shared web tables only. Never replace Unity's chapter-one prices, recipes or narrative.
 //   node tools/unity/export_data.mjs   → unity/Assets/Resources/Data/<table>.json
 import { writeFileSync, mkdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -10,7 +9,8 @@ const src = join(here, '..', '..', 'game', 'src', 'data');
 const out = join(here, '..', '..', 'unity', 'Assets', 'Resources', 'Data');
 mkdirSync(out, { recursive: true });
 
-const MODULES = ['items', 'pets', 'skills', 'natures', 'elements', 'recipes', 'crops', 'npcs', 'quests'];
+// 12-13 (QX-N, numbers/story): Only these shared tables still come from the web game. Chapter-one content belongs to Unity.
+const MODULES = ['pets', 'skills', 'natures', 'elements'];
 const written = [];
 for (const m of MODULES) {
   const mod = await import(`file://${join(src, m + '.js').replace(/\\/g, '/')}`);

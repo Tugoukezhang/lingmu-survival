@@ -71,11 +71,20 @@ namespace Lingmu.Rules
         }
 
         // 仓库 panel: tap a slot to move that whole stack to the other side
-        public static Res Deposit(GameState s, string id)
+        public static Res Deposit(GameState s, string id) => Deposit(s, id, out _);
+
+        internal static Res Deposit(GameState s, string id, out int overflow)
         {
-            s.storage ??= new List<ItemStack>();
+            overflow = 0;
             int n = Inventory.CountOf(s.inventory, id);
             if (n == 0) return Res.No("none");
+            // A single tap moves the entire stack and also removes the bag's eight extra slots.
+            if (id == "item_bigbag")
+            {
+                overflow = Math.Max(0, s.inventory.Count(st => st.id != id) - Crafting.BaseBagSlots(s));
+                if (overflow > 0) return Res.No("full");
+            }
+            s.storage ??= new List<ItemStack>();
             Inventory.RemoveItem(s.inventory, id, n);
             Inventory.AddItem(s.storage, id, n, int.MaxValue);
             return Res.Ok();
@@ -95,7 +104,8 @@ namespace Lingmu.Rules
     public static class Crafting
     {
         // 20, +4 with a 驮运 pet in the party (+6 at affection 100), +8 with the big bag
-        public static int BagSlots(GameState s) => Inventory.BagSlots + Explore.CarryBonus(s) + (Inventory.CountOf(s.inventory, "item_bigbag") > 0 ? 8 : 0);
+        internal static int BaseBagSlots(GameState s) => Inventory.BagSlots + Explore.CarryBonus(s);
+        public static int BagSlots(GameState s) => BaseBagSlots(s) + (Inventory.CountOf(s.inventory, "item_bigbag") > 0 ? 8 : 0);
 
         // would all these stacks fit? (existing stacks always fit; new ones need a free slot)
         public static bool Fits(GameState s, IDictionary<string, int> gains)
@@ -121,6 +131,19 @@ namespace Lingmu.Rules
         {
             var g = Gather[type];
             bool hasTool = g.tool != null && Inventory.CountOf(s.inventory, g.tool) > 0;
+            // 12-13 (QX-N, numbers/story): Preview and collection use identical bonuses without mutating shared yields. 建议
+            if (s.player.area == "expedition" && s.flags.trips > 0)
+            {
+                var wind = ExpeditionWind.Today(s).id;
+                if (wind == "wind_berry" && (type == "bush" || type == "grass"))
+                {
+                    var gains = new Dictionary<string, int>(g.hand);
+                    gains[g.hand.Keys.First()]++;
+                    return (gains, null, null);
+                }
+                if (wind == "wind_crystal" && type == "rock" && hasTool && Guide.Stat(s, "windRockDay") != s.day)
+                    return (new Dictionary<string, int>(g.withTool) { ["item_crystal"] = 2 }, g.tool, null);
+            }
             if (hasTool) return (g.withTool, g.tool, null);
             if (g.hand == null) return (null, null, g.tool);
             return (g.hand, null, null);
@@ -144,6 +167,8 @@ namespace Lingmu.Rules
             if (!Fits(s, gains)) return new GatherResult { reason = "full" };
             foreach (var kv in gains) Inventory.AddItem(s.inventory, kv.Key, kv.Value, int.MaxValue);
             changes.collected.Add(resourceId);
+            // 12-13 (QX-N, numbers/story): Neither preview nor a full bag consumes the daily vein.
+            if (type == "rock" && gains.ContainsKey("item_crystal")) Guide.Stats(s)["windRockDay"] = s.day;
             Guide.Bump(s, "gather");
             return new GatherResult { ok = true, gains = gains, usedTool = pv.usedTool };
         }
@@ -151,10 +176,25 @@ namespace Lingmu.Rules
         public class Missing { public string id; public int need, have; }
         public class CraftResult : Res { public List<Missing> missing; }
 
+        // 12-13 (QX-N, numbers/story): Use one inventory count for the material row, quantity selector and final purchase.
+        public static int IngredientCount(GameState s, RecipeDef r, string item)
+        {
+            bool home = s.player.area == "home" && s.storage != null && GameData.PetRecipes.Contains(r);
+            return Inventory.CountOf(s.inventory, item) + (home ? Inventory.CountOf(s.storage, item) : 0);
+        }
+        public static int Makeable(GameState s, RecipeDef r)
+        {
+            int limit = r.fee > 0 ? s.clover / r.fee : int.MaxValue;
+            foreach (var kv in r.cost) limit = Math.Min(limit, IngredientCount(s, r, kv.Key) / kv.Value);
+            return limit;
+        }
         public static CraftResult CanCraft(GameState s, string recipeId)
         {
             var r = GameData.Recipe(recipeId);
-            var missing = r.cost.Select(kv => new Missing { id = kv.Key, need = kv.Value, have = Inventory.CountOf(s.inventory, kv.Key) }).Where(m => m.have < m.need).ToList();
+            // 12-13 (QX-N, numbers/story): The workbench can draw shards and treat ingredients directly from home storage.
+            var missing = r.cost.Select(kv => new Missing { id = kv.Key, need = kv.Value, have = IngredientCount(s, r, kv.Key) })
+                .Where(m => m.have < m.need).ToList();
+            if (r.fee > s.clover) missing.Add(new Missing { id = "clover", need = r.fee, have = s.clover });
             return new CraftResult { ok = missing.Count == 0, missing = missing };
         }
 
@@ -163,6 +203,11 @@ namespace Lingmu.Rules
         public static bool Unlocked(GameState s, string recipeId) { var u = GameData.Recipe(recipeId).unlock; return u == null || (s.recipes ?? new List<string>()).Contains(u); }
 
         // all-or-nothing: materials are only taken when the result fits
+        // Materials taken from storage never free a slot in the bag.
+        public static bool FitsRecipe(GameState s, RecipeDef r) =>
+            s.inventory.Count < BagSlots(s) || Inventory.CountOf(s.inventory, r.@out) > 0 ||
+            s.inventory.Any(st => r.cost.TryGetValue(st.id, out int need) && st.count <= need);
+
         public static CraftResult Craft(GameState s, string recipeId)
         {
             var r = GameData.Recipe(recipeId);
@@ -170,10 +215,15 @@ namespace Lingmu.Rules
             if (!StationOk(s, recipeId)) return new CraftResult { reason = "station" };
             var check = CanCraft(s, recipeId);
             if (!check.ok) return new CraftResult { reason = "missing", missing = check.missing };
-            var after = s.inventory.Where(st => !(r.cost.TryGetValue(st.id, out var c) && st.count == c)).ToList();
-            bool needsSlot = !after.Any(st => st.id == r.@out);
-            if (needsSlot && after.Count + 1 > BagSlots(s)) return new CraftResult { reason = "full" };
-            foreach (var kv in r.cost) Inventory.RemoveItem(s.inventory, kv.Key, kv.Value);
+            // 12-13 (QX-N, numbers/story): Check the final slot before consuming split stacks or charging the fee.
+            if (!FitsRecipe(s, r)) return new CraftResult { reason = "full" };
+            foreach (var kv in r.cost)
+            {
+                int bag = Math.Min(kv.Value, Inventory.CountOf(s.inventory, kv.Key));
+                if (bag > 0) Inventory.RemoveItem(s.inventory, kv.Key, bag);
+                if (bag < kv.Value) Inventory.RemoveItem(s.storage, kv.Key, kv.Value - bag);
+            }
+            s.clover -= r.fee;
             Inventory.AddItem(s.inventory, r.@out, r.n, int.MaxValue);
             Guide.Bump(s, "craft");
             return new CraftResult { ok = true };

@@ -241,6 +241,45 @@ public class RulesSystemsTests2
         c.Done();
     }
 
+    [TestCase(0, 20)]
+    [TestCase(1, 24)]
+    [TestCase(100, 26)]
+    public void 存大背包_按实际驮运容量检查_预演与实搬一致(int affection, int slots)
+    {
+        var s = SaveRules.NewGameState(1, starter: "fox");
+        if (affection > 0)
+        {
+            var pup = Checks.Pet("pup");
+            pup.affection = affection;
+            s.pets.Add(pup);
+            s.party.Add(pup.uid);
+        }
+        s.inventory = GameData.Items.Keys.Where(id => id != "item_bigbag").Take(slots + 7)
+            .Select(id => new ItemStack(id, 1)).ToList();
+        s.inventory.Add(new ItemStack("item_bigbag", 2));
+        s.storage = null;
+        Assert.AreEqual(slots + 8, Crafting.BagSlots(s));
+        Assert.AreEqual("full", Explore.Deposit(s, "item_bigbag", out int gap).reason);
+        Assert.AreEqual(7, gap);
+        Assert.IsFalse(Explore.Deposit(s, "item_bigbag").ok);
+        Assert.AreEqual(slots + 8, s.inventory.Count);
+        Assert.IsNull(s.storage);
+        s.inventory.RemoveRange(0, 6);
+        Assert.IsFalse(Explore.Deposit(s, "item_bigbag", out gap).ok);
+        Assert.AreEqual(1, gap);
+        s.inventory.RemoveAt(0);
+        Assert.IsTrue(Explore.Deposit(s, "item_bigbag").ok);
+        Assert.AreEqual(slots, s.inventory.Count);
+        Assert.AreEqual(slots, Crafting.BagSlots(s));
+        Assert.AreEqual(2, Inventory.CountOf(s.storage, "item_bigbag"));
+        // Older over-capacity saves can still move ordinary stacks out without losing them.
+        var extra = GameData.Items.Keys.First(id => id != "item_bigbag" && Inventory.CountOf(s.inventory, id) == 0);
+        s.inventory.Add(new ItemStack(extra, 3));
+        Assert.IsTrue(Explore.Deposit(s, extra).ok);
+        Assert.AreEqual(slots, s.inventory.Count);
+        Assert.AreEqual(3, Inventory.CountOf(s.storage, extra));
+    }
+
     [Test] public void 新手引导与保护()
     {
         var c = new Checks();
@@ -299,7 +338,7 @@ public class RulesSystemsTests2
         s.inventory.Add(new ItemStack("item_carrot", 5));
         c.Eq("带够萝卜仍指引回去提交", Goals.All(s).FirstOrDefault(g => g.line == "main")?.place, "npc:granny");
         foreach (var q in GameData.Quests) Town.Of(s).quests[q.id] = "done";
-        c.Eq("全部委托做完后主线指引扩建家园", Goals.All(s).FirstOrDefault(g => g.line == "main")?.id, "main:expand");
+        c.Eq("阿栗前置完成后可不扩田先修桥", Goals.All(s).FirstOrDefault(g => g.line == "main")?.id, "main:bridge");
         s.world.expanded = true;
         c.Eq("扩建完后主线指引修断桥", Goals.All(s).FirstOrDefault(g => g.line == "main")?.id, "main:bridge");
         s.world.bridge = true;
@@ -453,7 +492,7 @@ public class RulesSystemsTests2
         Farm.Ship(s, "item_carrot", 1);
         c.Ok("放进出货箱：明早结算价值 25", Farm.ShippingValue(s) == 25);
         c.Ok("工具不能出货", Farm.Ship(s, "item_hoe", 1).reason == "no-price");
-        c.Ok("网、种子、进化石不能出货（背包里仍显示出货价）", !Farm.Shippable("item_net_grass") && !Farm.Shippable("item_seed_carrot") && !Farm.Shippable("item_evo_fire") && Farm.PriceOf("item_net_grass") != null && Farm.Shippable("item_berry"));
+        c.Ok("网、种子、进化石不能出货（定价与可出货资格分开判断）", !Farm.Shippable("item_net_grass") && !Farm.Shippable("item_seed_carrot") && !Farm.Shippable("item_evo_fire") && Farm.PriceOf("item_net_grass") != null && Farm.Shippable("item_berry"));
         r = Settlement.Run(s, true);
         c.Ok("出货收入正确：第二天四叶草 +25，出货箱清空", s.clover == clover0 + 25 && Farm.Of(s).shipping.Count == 0 && r.lines.Any(l => l.Contains("+25")));
         c.Ok("结算顺序：出货在作物生长之前", r.order.IndexOf("shipping") < r.order.IndexOf("crops"));
@@ -565,6 +604,28 @@ public class RulesSystemsTests2
         c.Ok("只有第二只显示升级", summary.levelUps.Count == 1 && summary.levelUps[0].uid == second.uid &&
             summary.levelUps[0].level == first.level + 1);
         c.Done();
+    }
+
+    [Test] public void 照料日常_按首次抽取时的伙伴数_当天不加码不重复发奖()
+    {
+        var s = SaveRules.NewGameState(seed: 20261108, starter: "fox");
+        var pet = Daily.Ensure(s).tasks.Single(t => t.id == "pet");
+        Assert.AreEqual(1, pet.n);
+        Assert.AreEqual("摸摸 1 只伙伴", pet.text);
+        var other = Checks.Pet("acorn", "second");
+        s.pets.Add(other);
+        Assert.AreEqual(1, Daily.Ensure(s).tasks.Single(t => t.id == "pet").n);
+        PetCare.PetPet(s, s.party[0]);
+        Assert.IsTrue(Daily.Check(s).done.Contains(pet));
+        Assert.AreEqual(0, Daily.Check(s).done.Count);
+        s.day++;
+        var two = Daily.Ensure(s).tasks;
+        Assert.AreEqual(2, two.Single(t => t.id == "pet").n);
+        Assert.AreEqual(2, two.Single(t => t.id == "feed").n);
+        s.pets.Remove(other);
+        s.daily = null;
+        Assert.AreEqual(1, Daily.Ensure(s).tasks.Single(t => t.id == "feed").n);
+        CollectionAssert.AreEqual(two.Select(t => t.id), s.daily.tasks.Select(t => t.id));
     }
 
     [Test] public void 每日任务()
@@ -1187,6 +1248,88 @@ public class RulesSystemsTests2
         Assert.AreEqual("早呀！", TownLines.Greeting(s, "visitor"));
     }
 
+    [Test] public void 工程缺口_区分仓库能补和仍需收集_不重复计料()
+    {
+        var s = New();
+        Guide.SetOff(s, true);
+        s.player.area = "home";
+        Town.Of(s).quests["ali_wood"] = "done";
+        s.inventory = new List<ItemStack> { new ItemStack("item_wood", 1) };
+        s.storage = new List<ItemStack> { new ItemStack("item_wood", 3) };
+        int need = Progress.BridgeCost.items["item_wood"];
+        var gap = Goals.SupplyGap(s, "item_wood", 1, need);
+        Assert.AreEqual(3, gap.stored);
+        Assert.AreEqual(need - 4, gap.missing);
+        StringAssert.Contains($"取完还缺 {need - 4}", Goals.Pick(s, "main:bridge").text);
+        Assert.AreEqual(3, Inventory.CountOf(s.storage, "item_wood"));
+        Assert.AreEqual(1, Inventory.CountOf(s.inventory, "item_wood"));
+        Assert.AreEqual((0, 20), Goals.SupplyGap(s, "item_wood", 0, 20, gap.stored));
+        Assert.AreEqual((2, 18), Goals.SupplyGap(s, "item_wood", 0, 20, 1));
+        Assert.AreEqual((1, 0), Goals.SupplyGap(s, "item_wood", need - 1, need));
+        Assert.AreEqual((0, 0), Goals.SupplyGap(s, "item_wood", need + 1, need));
+        Assert.AreEqual((0, 4), Goals.SupplyGap(s, "clover", 1, 5));
+        Explore.Withdraw(s, "item_wood", Crafting.BagSlots(s));
+        Assert.AreEqual((0, need - 4), Goals.SupplyGap(s, "item_wood", Inventory.CountOf(s.inventory, "item_wood"), need));
+        Assert.AreEqual("north", Goals.Pick(s, "main:bridge").place);
+        s.storage = null;
+        Assert.AreEqual((0, 2), Goals.SupplyGap(s, "item_cloth", 3, 5));
+    }
+
+    [Test] public void 工程取料_仓库指引随背包与交付切换()
+    {
+        var s = New();
+        Guide.SetOff(s, true);
+        s.player.area = "home";
+        Town.Of(s).quests["ali_wood"] = "done";
+        s.inventory.Clear();
+        s.clover = Progress.BridgeCost.clover;
+        foreach (var item in Progress.BridgeCost.items)
+            Inventory.AddItem(s.inventory, item.Key, item.Value - (item.Key == "item_wood" ? 1 : 0));
+        s.storage = new List<ItemStack> { new ItemStack("item_wood", 1), new ItemStack("item_stone", 15) };
+        var goal = Goals.Pick(s, "main:bridge");
+        Assert.AreEqual("storage", goal.place);
+        Assert.IsTrue(goal.text.Contains(GameData.Item("item_wood").name));
+        Assert.AreEqual(1, Inventory.CountOf(s.storage, "item_wood"));
+        Explore.Withdraw(s, "item_wood", Crafting.BagSlots(s));
+        Assert.AreEqual("north", Goals.Pick(s, goal.id).place);
+        Assert.IsTrue(Progress.RepairBridge(s).ok);
+        goal = Goals.Pick(s, "main:lighthouse");
+        Assert.AreEqual("storage", goal.place);
+        Assert.IsTrue(goal.text.Contains(GameData.Item("item_stone").name));
+        Explore.Withdraw(s, "item_stone", Crafting.BagSlots(s));
+        Assert.AreEqual("lighthouse", Goals.Pick(s, goal.id).place);
+        Assert.IsFalse(Lighthouse.TryDeliver(s, out _));
+        Inventory.AddItem(s.inventory, "item_wood", 20);
+        Assert.IsTrue(Lighthouse.TryDeliver(s, out _));
+        s.storage.Add(new ItemStack("item_stone", 15));
+        Assert.AreEqual("lighthouse", Goals.Pick(s, goal.id).place);
+    }
+
+    [Test] public void 桥料优先_仓库不计入可交背包_预测不改存档()
+    {
+        var s = New();
+        s.inventory.Clear();
+        Town.Of(s).quests["ali_wood"] = "done";
+        Guide.SetOff(s, true);
+        Assert.AreEqual("main:bridge", Goals.Pick(s, null).id);
+        foreach (var it in Progress.BridgeCost.items) Inventory.AddItem(s.inventory, it.Key, it.Value);
+        s.storage = new List<ItemStack> { new ItemStack("item_wood", 99) };
+        var before = Lighthouse.Estimate(s, 0).ToList();
+        Assert.IsTrue(before.All(n => n.have == 0));
+        Assert.AreEqual(20, before.Single(n => n.id == "item_wood").need);
+        Assert.AreEqual(15, before.Single(n => n.id == "item_stone").need);
+        Assert.AreEqual(50, Inventory.CountOf(s.inventory, "item_wood"));
+        Assert.AreEqual(99, Inventory.CountOf(s.storage, "item_wood"));
+        foreach (var n in before) Inventory.AddItem(s.inventory, n.id, n.need);
+        Assert.IsTrue(Lighthouse.Estimate(s, 0).All(n => n.have == n.need));
+        s.clover = Progress.BridgeCost.clover;
+        Assert.IsTrue(Progress.RepairBridge(s).ok);
+        Assert.AreEqual("main:lighthouse", Goals.Pick(s, null).id);
+        Assert.IsTrue(Lighthouse.TryDeliver(s, out _));
+        Assert.AreEqual(1, s.world.lighthouseStep);
+        Assert.AreEqual(0, Inventory.CountOf(s.inventory, "item_wood"));
+    }
+
     [Test] public void 小镇便签_委托灯塔许愿果蔬筐依次出现()
     {
         var s = New();
@@ -1199,7 +1342,6 @@ public class RulesSystemsTests2
         }
         s.player.area = "town";
         var t = Town.Of(s); var w = Progress.Of(s);
-        w.bridge = true;
         void Expect(string place, string text)
         {
             var g = Goals.Pick(s, null);
@@ -1220,17 +1362,20 @@ public class RulesSystemsTests2
         s.inventory = GameData.Items.Keys.Where(id => id != "item_book_shadow" && id != "item_bigbag")
             .Take(Inventory.BagSlots).Select(id => new ItemStack(id, 1)).ToList();
         Assert.AreEqual("full", Town.Complete(s, "lumi_shadecat").reason);
-        Expect("lighthouse", Lighthouse.Text.repair_steps[0].title);
+        w.bridge = true;
+        Expect("lighthouse", "灯塔 · " + Lighthouse.Text.repair_steps[0].title);
         s.inventory.RemoveAt(0);
-        Expect("npc:lumi", "和露米聊聊（有委托）");
+        Expect("lighthouse", "灯塔 · " + Lighthouse.Text.repair_steps[0].title);
+        Guide.Bump(s, "talk");
+        Assert.AreEqual("npc:lumi", Goals.Pick(s, "town:lumi_shadecat").place);
         t.quests["lumi_shadecat"] = "done";
         for (int i = 0; i < Lighthouse.Text.repair_steps.Length; i++)
         {
             w.lighthouseStep = i;
-            Expect("lighthouse", Lighthouse.Text.repair_steps[i].title);
+            Expect("lighthouse", "灯塔 · " + Lighthouse.Text.repair_steps[i].title);
         }
         w.lighthouseLit = true; w.lighthouseStep++; s.clock = H(15);
-        Expect("lighthouse", "天黑后去灯塔驱散浓雾");
+        Expect("lighthouse", "19:00 后去灯塔驱散浓雾");
         s.clock = H(19); Expect("lighthouse", "去灯塔驱散浓雾");
         w.lighthouseBossDone = true;
         Expect("fountain", "去喷泉许个愿");
@@ -1240,6 +1385,7 @@ public class RulesSystemsTests2
         // 12-13 (QX-S, save/flow): Check both fallbacks after local tasks run out. The completed chapter must not restart teaching.
         Assert.AreEqual("main:explore", Goals.Pick(s, null).id);
         w.lighthouseBossDone = w.lighthouseLit = w.bridge = false; w.lighthouseStep = 0;
+        s.player.area = "home";
         Assert.AreEqual("guide:depart", Goals.Pick(s, null).id);
     }
 

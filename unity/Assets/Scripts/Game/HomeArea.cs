@@ -47,6 +47,8 @@ namespace Lingmu.Game
         GameSession yardSession;
         LeadPetFollower lead;
         readonly List<Spot> spots = new List<Spot>();
+        // 12-13 (QX-N, numbers/story): Reuse the HUD's single touch action on the gangplank, never add an overlapping button.
+        readonly Spot windFlag = new Spot { kind = "look", key = "ali_wood", verb = "看一眼", label = "码头风旗" };
         // 11-29 WP-2B: the trees and rocks round the island (placed by Editor/HomeIslandBuilder); kept out of MapSpots so
         // fifty trees don't crowd the map, and checked after the facilities so a tree never steals the tent's prompt
         readonly List<Spot> wildSpots = new List<Spot>();
@@ -77,6 +79,8 @@ namespace Lingmu.Game
             dockFishing = FishingLine.SpotAt(fishingFeet);
             dockFishing.key = "pier"; dockFishing.data = water;
             OpenPier(water.y);
+            // 12-13 (QX-N, numbers/story): Anchor the ring after OpenPier has moved the boarding mark onto the extended deck.
+            windFlag.pos = boarding.pos;
             Add("door", "进屋", "小屋 · 进屋", L.CottageRect.x + L.CottageRect.w / 2f - .5f, L.CottageRect.y + L.CottageRect.h);
             // 12-05 (WP-3C): the reserved tile beside the cottage steps leaves the doorway clear.
             int mailX = L.CottageRect.x + L.CottageRect.w - 1, mailY = L.CottageRect.y + L.CottageRect.h;
@@ -232,6 +236,18 @@ namespace Lingmu.Game
                 if (bark) post.GetComponent<MeshRenderer>().sharedMaterial = PaintedTimber.For(bark) ?? bark;
                 cobble.gameObject.SetActive(false);
             }
+
+            // Keep low leaf clusters against the wood, out of the planting grid and the centre path.
+            void Leaves(float x, float y, float height, float yaw)
+            {
+                var at = HomeIslandLayout.TileToWorld(x, y);
+                ModelLibrary.Place("shrub", edging.transform, at, height, true, yaw);
+            }
+            Leaves(f.x - .82f, f.y + .16f, .36f, 28);
+            Leaves(f.x - .74f, f.y + f.h - .72f, .48f, 106);
+            Leaves(f.x - .16f, f.y + f.h - .23f, .29f, 237);
+            Leaves(Layout.Tent.x - .94f, Layout.Tent.y + .22f, .43f, 204);
+            Leaves(Layout.Tent.x - .69f, Layout.Tent.y + .57f, .27f, 31);
         }
 
         // 12-08 (QP, Antigravity round 8 #7: "a blank white board stands in the middle of the empty fenced lot, it reads as
@@ -539,9 +555,11 @@ namespace Lingmu.Game
         {
             var (fish, plank, distance) = PierRange(p);
             boarding.label = fish != null && plank ? "登艇 · 朝海可钓鱼" : "飞艇码头 · 登艇";
+            // 12-13 (QX-N, numbers/story): The alternative to fishing is observation until this order is recorded.
+            bool observe = plank && Goals.CanObserve(S, windFlag.key, "dock", distance);
             if (fish != null && mover)
             {
-                fish.label = plank ? "钓鱼 · 朝艇可登艇" : "钓鱼 · 看到叹号就收竿";
+                fish.label = observe ? "钓鱼 · 面向飞艇看风旗" : plank ? "钓鱼 · 朝艇可登艇" : "钓鱼 · 看到叹号就收竿";
                 var facing = mover.Facing;
                 // South looks out to sea, east towards the moored airship. At a diagonal the nearer mark wins.
                 p.y = 0;
@@ -549,7 +567,10 @@ namespace Lingmu.Game
                 if (facing.z < -.45f && (!plank || toSea + facing.z < distance - facing.x))
                     return fish;
             }
-            return plank ? boarding : null;
+            // 12-13 (QX-N, numbers/story): Fishing facing the sea wins. Observe once facing the ship, then immediately offer boarding again.
+            if (!observe) return plank ? boarding : null;
+            windFlag.label = fish == null ? "码头风旗 · 看完可登艇" : "风旗 · 朝海可钓鱼";
+            return windFlag;
         }
 
         public List<ItemStack> AvailableSeeds() =>
@@ -598,6 +619,13 @@ namespace Lingmu.Game
                 case "seeds": return "seeds";
                 case "storage": return "storage";
                 case "campfire": return "craft";
+                // 12-13 (QX-N, numbers/story): A stale tap cannot observe off the pier or accidentally board after observing.
+                case "look":
+                    if (s != windFlag || !Session.player || PierSpot(Session.player.position) != windFlag) { ok = false; break; }
+                    string flag = Town.Look(S, windFlag.key, "dock", PierRange(Session.player.position).distance);
+                    ok = flag != null;
+                    if (ok) { Session.Save(); Session.Say(flag); }
+                    break;
                 case "dock":
                     if (Session.player && PierSpot(Session.player.position) == boarding) return "dock";
                     ok = false; break;
@@ -833,6 +861,9 @@ namespace Lingmu.Game
                 {
                     var r = Farm.Water(S, key);
                     int more = r.ok && ToolUpgrades.Has(S, "can") ? Row(s, "water", k => Farm.Water(S, k).ok, "water") : 0;
+                    // 12-13 (QX-N, numbers/story): Preserve the ordinary copper stroke and count only plots actually watered by the extension.
+                    int extra = r.ok ? Irrigation.Run(S, more + 1) : 0;
+                    if (extra > 0) { g.Say($"水管又浇了 {extra} 格，共 {extra + more + 1} 格"); return true; }
                     g.Say(r.ok ? (more > 0 ? $"铜水壶一下浇了 {more + 1} 格" : "浇好水了") : "要有水壶才能浇水"); return r.ok;
                 }
                 case "harvest":

@@ -686,4 +686,40 @@ public sealed class QxhLateCapture : MonoBehaviour
         if (pose) Destroy(pose);
         if (detail) Destroy(detail.gameObject);
     }
+    [UnityTest]
+    public IEnumerator ResidentSpeechFollowsMood()
+    {
+        GameSession.UseState(SaveRules.NewGameState(starter: "fox"));
+        SceneManager.LoadScene("Town");
+        for (int i = 0; i < 10; i++) yield return null;
+        var residents = Object.FindObjectsByType<NpcIdle>(FindObjectsSortMode.None);
+        Assert.IsNotEmpty(residents);
+        var block = new MaterialPropertyBlock();
+        foreach (var npc in residents)
+        {
+            var actor = npc.GetComponentInChildren<CharacterLife>();
+            var skin = npc.GetComponentsInChildren<SkinnedMeshRenderer>().First(s => s.name != "far" &&
+                s.sharedMaterial && s.sharedMaterial.HasProperty("_Speech"));
+            Assert.AreEqual("Murmur", skin.sharedMaterial.GetTexture("_Vowels").name, npc.name);
+            foreach (var (line, expected) in new[] { ("稳啦！", 3), ("小心！", 6) })
+            {
+                actor.StoryLook(npc.transform.position + npc.transform.forward + Vector3.up, true);
+                actor.SpeakLine(line);
+                bool opened = false;
+                for (int i = 0; i < 12; i++)
+                {
+                    yield return null;
+                    skin.GetPropertyBlock(block);
+                    var mouth = block.GetVector("_Speech");
+                    if (mouth.z <= 0 || mouth.y <= 0) continue;
+                    Assert.AreEqual((float)expected, mouth.x, npc.name + line);
+                    opened = true;
+                }
+                Assert.IsTrue(opened, npc.name + line);
+                actor.StoryLook(null, false);
+                yield return null;
+            }
+        }
+    }
+
 }

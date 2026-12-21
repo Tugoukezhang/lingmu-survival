@@ -1,12 +1,17 @@
 {
+ "_comment": "// 12-13 (QX-N, numbers/story): 保留委托编号与奖励，旧委托仍可按原条件收尾。",
  "BOOK_PRICE": 80,
  "QUESTS": [
   {
    "id": "granny_carrot",
+   "type": "deliver",
    "npc": "granny",
    "title": "萝卜汤",
-   "ask": "奶奶想做萝卜汤，能帮我带 5 根萝卜来吗？",
-   "thanks": "真水灵！这些四叶草你收着。",
+   "ask": "老岛主种的萝卜可甜啦。能带五根来炖汤吗？",
+   "steps": [
+    "收五根萝卜，交给铃奶奶"
+   ],
+   "thanks": "就是这股甜味！先坐下，咱们一起喝。",
    "need": {
     "item_carrot": 5
    },
@@ -17,15 +22,37 @@
   },
   {
    "id": "granny_fish",
+   "type": "reply",
    "npc": "granny",
    "after": "granny_carrot",
    "hearts": 2,
-   "title": "鱼汤底",
-   "ask": "汤底还差点鲜味……2 条烤鱼就够了。营火边能烤，杂货铺也买得到。",
-   "thanks": "谢谢！奶奶把蔬菜汤的做法教给你吧。",
-   "need": {
+   "title": "给大陆回信",
+   "ask": "老板娘从大陆寄了张画片。帮奶奶挑句回信吧！",
+   "steps": [
+    "替奶奶选一句回信"
+   ],
+   "thanks": "奶奶也回你一张，画的是蔬菜汤的做法。",
+   "need": {},
+   "legacyNeed": {
     "item_fish_roast": 2
    },
+   "choices": [
+    {
+     "key": "miss",
+     "label": "大家都想你，也想壁炉边的烤鱼。",
+     "reaction": "哎哟，她准会笑咱们馋！"
+    },
+    {
+     "key": "wind",
+     "label": "风铃擦亮啦，等你带新货回来。",
+     "reaction": "那我也给她留个靠窗的位子。"
+    },
+    {
+     "key": "pet",
+     "label": "画只啃萝卜叶的小刺猬寄过去。",
+     "reaction": "这可比奶奶写一整页都有趣！"
+    }
+   ],
    "reward": {
     "clover": 30,
     "recipe": "soup",
@@ -34,12 +61,23 @@
   },
   {
    "id": "ali_wood",
+   "type": "look",
    "npc": "ali",
-   "title": "工坊的木料",
-   "ask": "工坊屋顶漏雨啦，能帮我凑 20 根木材吗？",
-   "thanks": "够用了！这是工钱。",
-   "need": {
+   "title": "桥头的风向",
+   "ask": "桥桩老歪，八成怪风。去家园码头看看风旗吧！",
+   "steps": [
+    "去家园飞艇码头看一眼风旗",
+    "回镇告诉阿栗"
+   ],
+   "thanks": "风往西北拐呀！怪不得桥桩都往那头斜。",
+   "need": {},
+   "legacyNeed": {
     "item_wood": 20
+   },
+   "look": {
+    "area": "home",
+    "place": "dock",
+    "caption": "风旗朝西北扬起，系艇的绳子也跟着晃。"
    },
    "reward": {
     "clover": 80,
@@ -48,15 +86,28 @@
   },
   {
    "id": "ali_bag",
+   "type": "accompany",
    "npc": "ali",
    "after": "ali_wood",
    "hearts": 2,
-   "title": "结实的背包",
-   "ask": "想要大背包吗？带 10 块石头和 2 块雾晶来！",
-   "thanks": "图纸给你，布料备齐了就能在家园做大背包。",
-   "need": {
+   "title": "试背大背包",
+   "ask": "背包的肩带改宽了。陪我走到北桥试试吧？",
+   "steps": [
+    "陪阿栗走到小镇北桥"
+   ],
+   "thanks": "走一路也不勒肩！大背包图纸给你。",
+   "need": {},
+   "legacyNeed": {
     "item_stone": 10,
     "item_crystal": 2
+   },
+   "accompany": {
+    "place": "north",
+    "lines": [
+     "肩带松一格，走着就自在多啦。",
+     "多八格，锤子和午饭都放得下！",
+     "到桥头啦！布料和雾晶备好就能做。"
+    ]
    },
    "reward": {
     "recipe": "bigbag",
@@ -65,12 +116,26 @@
   },
   {
    "id": "lumi_shadecat",
+   "type": "look",
    "npc": "lumi",
-   "title": "月影狐猫观察",
-   "ask": "好想观察月影狐猫！队伍里带上一只来给我看看吧？",
-   "thanks": "好漂亮的毛色！这本技能书送你。",
-   "need": {
+   "title": "雾里的微光",
+   "ask": "笔记里画了团会眨眼的光。今晚去北岸找找吧！",
+   "steps": [
+    "晚上七点后，在小镇北桥看一眼",
+    "回去告诉露米"
+   ],
+   "thanks": "还真是紫白色！这本暗影弹笔记送你。",
+   "need": {},
+   "legacyNeed": {
     "party": "shadecat"
+   },
+   "look": {
+    "area": "town",
+    "place": "north",
+    "hour": 19,
+    "caption": "雾林边有团紫白的光，一闪一闪，像在打盹。",
+    "party": "shadecat",
+    "bonus": "月影狐猫也朝那边眨了眨眼。"
    },
    "reward": {
     "clover": 40,
@@ -82,10 +147,15 @@
   },
   {
    "id": "lumi_wish",
+   "type": "deliver",
    "npc": "lumi",
    "title": "焰尾狐的心愿",
-   "ask": "起雾的夜里会冒出狐火灯芯，凑齐 3 个，我就能做成化形铃啦！",
-   "thanks": "做好了！把化形铃交给进化后、好感 100 的焰尾狐吧。",
+   "ask": "远征岛夜雾里有狐火灯芯。给我三枚做化形铃吧！",
+   "steps": [
+    "晚上八点后去远征岛找三枚狐火灯芯",
+    "把灯芯交给露米"
+   ],
+   "thanks": "交给进化后、好感满百的焰尾狐试试吧！",
    "need": {
     "item_foxwick": 3
    },

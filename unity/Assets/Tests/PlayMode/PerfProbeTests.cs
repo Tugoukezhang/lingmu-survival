@@ -1,6 +1,6 @@
 // Explicit measurement (P13 round 2): triangles inside the game camera's frustum on generated expedition islands.
 // PerfReport only reads saved scenes; the expedition island is built at runtime from the save's seed.
-// Run: -testFilter PerfProbeTests.远征岛视锥三角面 ; writes D:\ClaudeTools\unity\perf_probe_expedition.md
+// Run: -testFilter PerfProbeTests.远征岛视锥三角面 ; writes art/raw/unity/perf_probe_expedition.md
 using System.Collections;
 using System.Collections.Generic;
 using System.IO;
@@ -16,7 +16,7 @@ using UnityEngine.TestTools;
 
 public class PerfProbeTests
 {
-    const string OutDir = @"D:\ClaudeTools\unity";
+    static string OutDir => Path.GetFullPath(Path.Combine(Application.dataPath, "../../art/raw/unity"));
     static readonly List<Renderer> renderers = new List<Renderer>();
     static readonly Plane[] planes = new Plane[6];
 
@@ -121,7 +121,8 @@ public class PerfProbeTests
                 int each = int.Parse(kv.Key.Substring(kv.Key.LastIndexOf('×') + 1).Replace(",", ""));
                 report.AppendLine($"| {kv.Key} | {(each > 0 ? kv.Value / each : 0)} | {kv.Value:N0} |");
             }
-        if (Directory.Exists(OutDir)) File.WriteAllText(Path.Combine(OutDir, "perf_probe_expedition.md"), report.ToString(), new UTF8Encoding(false));
+        Directory.CreateDirectory(OutDir);
+        File.WriteAllText(Path.Combine(OutDir, "perf_probe_expedition.md"), report.ToString(), new UTF8Encoding(false));
         Debug.Log(report.ToString());
         Assert.Greater(all.Count, 0);
     }

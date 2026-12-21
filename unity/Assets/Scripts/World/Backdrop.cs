@@ -34,7 +34,7 @@ namespace Lingmu.World
         static readonly int Base = Shader.PropertyToID("_BaseColor"), Map = Shader.PropertyToID("_BaseMap"), Haze = Shader.PropertyToID("_Haze");
         const float HorizonDrift = .035f;   // degrees per second, shared by the far cumulus and high streaks
         // 12-12 (QS, review round 10): Reduce the chalk-white step from the sky to the painted sea. 建议
-        const float SeaLift = 1.10f;
+        const float SeaLift = 1.03f;
         Material isles;
         static Color Lift(Color c, float k, float alpha = 1) => new Color(c.r * k, c.g * k, c.b * k, c.a * alpha);
         // 12-12 (QR, review round 9): Borrow the cool end of the horizon shelf's palette for the atmospheric wash, capped at 15% opacity. 建议
@@ -44,8 +44,9 @@ namespace Lingmu.World
         float initialTurn, cloudStart;
         Transform root;
         Mesh[] quads;
-        Material beamWash;
-        MeshRenderer townBeam;
+        Material beamWash, cumulus;
+        MeshRenderer townBeam, farBank;
+        static readonly int Sweep = Shader.PropertyToID("_LingmuBeacon");
         MaterialPropertyBlock block;
 
         static float E(float lo, float hi, float x)
@@ -147,7 +148,7 @@ namespace Lingmu.World
                 m.SetTexture(Map, tex); Melt(m); return m;
             }
             // 12-12 (QS, review round 10): Keep the island sheet so its air colour can track weather and time.
-            var cumulus = Sheet(cumTex); isles = Sheet(isleTex);
+            cumulus = Sheet(cumTex); isles = Sheet(isleTex);
             if (!cumulus) cumulus = Own(new Material(veil));
             cumulus.renderQueue = 2950;
             if (cumulus.HasProperty("_Billow")) cumulus.SetFloat("_Billow", .65f);
@@ -322,11 +323,28 @@ namespace Lingmu.World
                 haze = haze, hasHaze = mat.HasProperty(Haze), ink = mat.HasProperty(Base) ? mat.GetColor(Base) : Color.white });
         }
 
+        // Use the painted sky atlas at three depths. All cards leave with the temporary first-sail tower.
+        internal void SailMist(Transform tower, Quaternion bearing)
+        {
+            if (!cumulus) return;
+            void Bank(int tile, float x, float y, float depth, float width)
+            {
+                var t = PropFx.Child(tower, "passing cloud", bearing * new Vector3(x, y, depth));
+                t.localRotation = bearing;
+                t.localScale = new Vector3(width, width * .46f, 1);
+                t.gameObject.AddComponent<MeshFilter>().sharedMesh = quads[tile];
+                var r = t.gameObject.AddComponent<MeshRenderer>(); r.sharedMaterial = cumulus;
+                Unshadow(r);
+            }
+            Bank(1, -4.7f, -2.8f, 4.2f, 14);
+            Bank(3, 4.65f, -2.4f, 3.75f, 12);
+            Bank(0, -.8f, -4.15f, -3.6f, 10);
+        }
+
         void BuildSunbeams()
         {
             var mat = Template("FxAdd"); if (!mat) return;
-            mat.SetTexture(Map, Picture("sunbeam", 64, 128, (u, v) =>
-                new Color(1, .94f, .79f, Mathf.Exp(-20 * (u - .5f) * (u - .5f)) * E(0, .3f, v) * (1 - E(.43f, 1, v)))));
+            mat.SetTexture(Map, Resources.Load<Texture2D>("Vfx/SunThread"));
             beamWash = mat;
             var rnd = new System.Random(seed * 41 + 3);
             float R() => (float)rnd.NextDouble();
@@ -344,40 +362,96 @@ namespace Lingmu.World
 
         void NightLighthouse(Game.GameSession session, Vector3 eye, float drift)
         {
+            var town = session ? session.Area as Game.TownArea : null;
+            bool festival = town && town.SweepPhase > 0 && town.SweepPhase < 1;
             bool visible = session && session.S.world?.lighthouseBossDone == true && !KeepClear.HasValue &&
-                (session.Area is Game.HomeArea or Game.ExpeditionArea) && GameTime.PhaseAt(session.S.clock) != "day";
+                (festival || ((session.Area is Game.HomeArea or Game.ExpeditionArea) && GameTime.PhaseAt(session.S.clock) != "day"));
             if (!visible)
             {
-                if (townBeam && townBeam.gameObject.activeSelf) townBeam.gameObject.SetActive(false);
+                if (townBeam && townBeam.gameObject.activeSelf)
+                {
+                    townBeam.gameObject.SetActive(false);
+                    if (farBank) farBank.gameObject.SetActive(false);
+                    Shader.SetGlobalVector(Sweep, Vector4.zero);
+                }
                 return;
             }
             if (!townBeam)
             {
                 if (!beamWash) return;
                 var go = new GameObject("远方灯塔光"); go.transform.SetParent(root, false);
-                // The town bridge is west of home; expeditions depart from its southern dock.
-                // 建议：远征归航望西北；灯源距岛心 88 米、高 6 米，光柱 28 米、上仰 14 度，每 32 秒一圈。
-                // 12-05 review: at 2 m and level the sweep sat behind the home island's west woods; tilted up it clears them.
-                var bearing = session.Area is Game.HomeArea ? Vector3.left : (Vector3.left + Vector3.forward).normalized;
-                go.transform.position = centre + bearing * 88 + Vector3.up * 6;
-                var beam = Own(new Mesh { name = "lighthouse sweep" });
-                // 建议：灯端半宽 0.12 米，远端半宽 2 米。共用日光束的软边贴图。
-                beam.vertices = new Vector3[] {
-                    new(0,-.12f,0), new(0,.12f,0), new(0,2,28), new(0,-2,28),
-                    new(-.12f,0,0), new(.12f,0,0), new(2,0,28), new(-2,0,28) };
-                beam.uv = new[] { Vector2.zero, Vector2.right, Vector2.one, Vector2.up,
-                    Vector2.zero, Vector2.right, Vector2.one, Vector2.up };
-                beam.triangles = new[] { 0,1,2, 0,2,3, 4,5,6, 4,6,7 };
-                go.AddComponent<MeshFilter>().sharedMesh = beam;
+                var filter = go.AddComponent<MeshFilter>();
+                if (festival) filter.sharedMesh = quads[4];
+                else
+                {
+                    // A continuous strip follows the painted shaft. Its local origin stays on the lantern.
+                    var bearing = session.Area is Game.HomeArea ? (Vector3.left - Vector3.forward * .188f).normalized
+                        : (Vector3.left + Vector3.forward).normalized;
+                    go.transform.position = centre + bearing * 88 + Vector3.up * 2.1f;
+                    var beam = Own(new Mesh { name = "lighthouse sweep" });
+                    beam.vertices = new Vector3[] {
+                        new(-1.24f,0,-.8f), new(1.24f,0,-.8f), new(-2.35f,0,9),
+                        new(2.35f,0,9), new(-4.65f,0,28), new(4.65f,0,28) };
+                    beam.uv = new Vector2[] { new(0,1), new(1,1), new(0,.66f), new(1,.66f), new(0,0), new(1,0) };
+                    beam.triangles = new[] { 0,2,1, 1,2,3, 2,4,3, 3,4,5 };
+                    if (isles)
+                    {
+                        var bank = PropFx.Child(root, "远方灯塔岛", Vector3.zero);
+                        bank.gameObject.AddComponent<MeshFilter>().sharedMesh = quads[4];
+                        farBank = bank.gameObject.AddComponent<MeshRenderer>();
+                        var dusk = Own(new Material(isles));
+                        dusk.SetTexture(Map, Resources.Load<Texture2D>("Sky/BeaconIsle"));
+                        dusk.SetFloat("_SeaFade", 0);
+                        dusk.SetFloat(Haze, .21f);
+                        dusk.renderQueue = 2952;
+                        farBank.sharedMaterial = dusk; Unshadow(farBank);
+                    }
+                    filter.sharedMesh = beam;
+                }
                 var wash = Own(new Material(beamWash));
+                wash.SetTexture(Map, Resources.Load<Texture2D>("Vfx/CanopyRay"));
                 wash.SetFloat("_Cull", (float)CullMode.Off);
                 townBeam = go.AddComponent<MeshRenderer>(); townBeam.sharedMaterial = wash; Unshadow(townBeam);
             }
             if (!townBeam.gameObject.activeSelf) townBeam.gameObject.SetActive(true);
-            townBeam.transform.rotation = Quaternion.Euler(-14, drift * (360f / 32f), 0);
+            // A single camera-facing brush turns once over the near tower while the villagers look up.
+            if (festival)
+            {
+                float phase = town.SweepPhase;
+                var ray = Quaternion.Euler(-7, -83 - 194 * phase, 0) * Vector3.forward;
+                var normal = Vector3.ProjectOnPlane(eye - town.Lantern, ray);
+                if (normal.sqrMagnitude < .001f) normal = Vector3.up;
+                townBeam.transform.SetPositionAndRotation(town.Lantern + ray * 4.35f, Quaternion.LookRotation(normal, -ray));
+                townBeam.transform.localScale = new Vector3(1.68f, 9.3f, 1);
+                var ink = new Color(1, .76f, .44f);
+                ink.a = .38f * Mathf.SmoothStep(0, 1, Mathf.Min(phase, 1 - phase) * 5);
+                block.Clear(); block.SetColor(Base, ink); townBeam.SetPropertyBlock(block);
+                return;
+            }
+            var spin = Quaternion.Euler(-4, drift * (360f / 32f), 0);
+            var axis = spin * Vector3.right;
+            var origin = townBeam.transform.position;
+            var view = (eye - origin).normalized;
+            var up = Vector3.ProjectOnPlane(view, spin * Vector3.forward);
+            townBeam.transform.rotation = Quaternion.LookRotation(spin * Vector3.forward, up.sqrMagnitude > .0001f ? up : Vector3.up);
+            if (farBank)
+            {
+                if (!farBank.gameObject.activeSelf) farBank.gameObject.SetActive(true);
+                // The centre of the painted glass sits 27% above the midpoint of the square.
+                var bank = farBank.transform;
+                bank.localScale = Vector3.one * 15;
+                bank.SetPositionAndRotation(origin - Vector3.up * 4.12f, Quaternion.LookRotation(new Vector3(-view.x, 0, -view.z)));
+                block.Clear(); block.SetColor("_HazeColor", RenderSettings.fogColor);
+                block.SetColor(Base, Color.Lerp(Color.white, new Color(.63f, .71f, .89f), session.OutdoorNight));
+                farBank.SetPropertyBlock(block);
+            }
+            // The reflection depends only on bearing, independent of how the camera sees the beam.
+            float facing = Vector3.Dot(centre - origin, townBeam.transform.forward);
+            float gain = Mathf.SmoothStep(0, 1, Mathf.InverseLerp(65, 82, facing)) * session.OutdoorNight;
+            Shader.SetGlobalVector(Sweep, new Vector4(axis.x, axis.z, -Vector3.Dot(axis, origin), gain));
             float range = Vector3.Distance(eye, townBeam.transform.position);
             float fog = RenderSettings.fog ? Mathf.InverseLerp(RenderSettings.fogEndDistance, RenderSettings.fogStartDistance, range) : 1;
-            var gold = PropFx.Gold; gold.a = fog;
+            var gold = new Color(1, .81f, .52f, .64f * Mathf.Sqrt(fog) * E(.05f, .45f, up.magnitude));
             block.Clear(); block.SetColor(Base, gold); townBeam.SetPropertyBlock(block);
         }
 
@@ -411,7 +485,7 @@ namespace Lingmu.World
             // white down to about 214 grey and flattens the billows. Only the sea and its veil are lifted to make up for it
             // (still under the bloom threshold), and the veil thins so the billows show through. 建议
             if (sea) sea.SetColor(Base, Lift(seaInk * tint, SeaLift));
-            if (layer) layer.SetColor(Base, Lift(layerInk * tint, SeaLift, .80f));
+            if (layer) layer.SetColor(Base, Lift(layerInk * tint, SeaLift, .70f));
             // 12-12 (QR, review round 9): Follow the horizon's changing light so the wash cannot become a fixed patch at dusk or night.
             if (shade) shade.SetColor(Base, ShadeInk * tint);
             if (ridge) ridge.SetColor(Base, tint);
@@ -458,20 +532,24 @@ namespace Lingmu.World
                 if (!c.r.enabled) continue;
                 // 12-12 (QS, review round 10): Mix 15–35% air over 50–175 m, using the range already needed for the cards. 建议
                 block.Clear(); block.SetColor(Base, ink);
-                if (c.hasHaze) block.SetFloat(Haze, c.haze ?? Mathf.Lerp(.15f, .35f, E(50, 175, range)));
+                if (c.hasHaze) block.SetFloat(Haze, c.haze ?? Mathf.Lerp(.10f, .46f, E(48, 166, range)));
                 c.r.SetPropertyBlock(block);
             }
             foreach (var (bt, br, ph) in beams)
             {
                 var d = bt.position - cp; float near = E(6, 18, d.magnitude); d.y = 0;
                 if (cam && d.sqrMagnitude > .001f) bt.rotation = Quaternion.LookRotation(d) * Quaternion.Euler(0, 0, -24);
-                beamInk.a = strength * near * (.84f + .16f * Mathf.Sin(t * .45f + ph));
+                beamInk.a = .55f * strength * near * (.84f + .16f * Mathf.Sin(t * .45f + ph));
                 br.enabled = beamInk.a > .004f;
                 if (br.enabled) { block.Clear(); block.SetColor(Base, beamInk); br.SetPropertyBlock(block); }
             }
         }
 
-        void OnDisable() { if (root) root.gameObject.SetActive(false); }
+        void OnDisable()
+        {
+            if (townBeam && townBeam.gameObject.activeSelf) Shader.SetGlobalVector(Sweep, Vector4.zero);
+            if (root) root.gameObject.SetActive(false);
+        }
         void OnEnable() { if (root) root.gameObject.SetActive(true); }
         void OnDestroy()
         {

@@ -56,6 +56,9 @@ namespace Lingmu.World
             var shader = Resources.Load<Shader>("Shaders/OutdoorSurface");
             if (!original || !shader) return null;
             var m = new Material(shader) { name = original.name + " · " + kind };
+            if (kind == Surface.Fire) m.SetTexture("_CoalGrain", Resources.Load<Texture2D>("Vfx/GaleGrain"));
+            if (kind is Surface.Windows or Surface.Lighthouse)
+                m.SetTexture("_EaveBrush", Resources.Load<Texture2D>("Textures/Town/EaveBrush"));
             string map = original.HasProperty("_BaseMap") ? "_BaseMap" : "_MainTex";
             if (original.HasProperty(map))
             {
@@ -244,6 +247,12 @@ namespace Lingmu.World
             var r = go.GetComponent<MeshRenderer>(); r.sharedMaterial = material;
             r.shadowCastingMode = ShadowCastingMode.Off; r.receiveShadows = false;
             return r;
+        }
+
+        // The battle lamp receives its painted surfaces in Start, after the arena is built.
+        internal void SetTinSight(Vector4 tin)
+        {
+            foreach (var m in owned) m.SetVector("_ArenaTin", tin);
         }
 
         internal void SetBurning(bool on)

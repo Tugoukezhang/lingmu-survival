@@ -235,10 +235,18 @@ Shader "Lingmu/IslandCliff"
                 half groove = 1.0h - smoothstep(.49h, .64h, rockCol.a + .06h * drift2);
                 half edge = smoothstep(.06h, .18h, rockN.y);
                 stoneRGB *= 1.0h + localBed * underLip * (1.0h - rockToBase) * (.12h * edge - .15h * groove);
+                // Group painted rock planes into honey faces and cool cuts. The same chipped seam
+                // follows the whole island at a distance, without a second relief texture.
+                half daylight = _Bedding * (1.0h - _LingmuNightTone.w);
+                half sunFace = smoothstep(.54h, .76h, rockCol.a + .23h * (drift2 - .5h));
+                half3 layerTint = lerp(half3(.70h, .76h, .98h), half3(1.09h, 1.10h, 1.04h), sunFace);
+                stoneRGB *= lerp(half3(1, 1, 1), layerTint, daylight * (1.0h - rockToBase));
+                vergeCol.rgb *= lerp(half3(1, 1, 1), half3(.60h, .75h, .89h), daylight * (1.0h - crown));
                 half3 albedo = lerp(lerp(stoneRGB, vergeCol.rgb, vergeMask), bark, root) * _BaseColor.rgb;
 
                 half3 nTS = normalize(lerp(lerp(rockN, baseN, rockToBase), half3(0.0h, 0.0h, 1.0h), vergeMask * (1.0h - _VergeBump)));
                 nTS = lerp(nTS, half3(0, 0, 1), root);
+                nTS.xy *= 1.0h - daylight * .46h;
                 half3 nWS = normalize(i.normalWS + i.tangentWS * nTS.x + i.bitangentWS * nTS.y);
 
                 // Gouache Half-Lambert lighting aligned with Lingmu/Toon

@@ -8,9 +8,13 @@ Shader "Lingmu/Outdoor Surface"
         _BumpScale("Normal scale", Float) = 1
         _Smoothness("Dry smoothness", Range(0,1)) = .2
         _Metallic("Metallic", Range(0,1)) = 0
+        [HideInInspector] _Quarry("Mining rock", Float) = 0
         [HideInInspector] _Role("Surface", Float) = 0
+        [HideInInspector] _ArenaTin("Battle sightline", Vector) = (0,0,0,0)
         [HideInInspector] _Foot("Foot centre", Vector) = (0,0,0,0)
         [HideInInspector] _InvSize("Inverse dimensions", Vector) = (1,1,1,0)
+        [HideInInspector] _EaveBrush("Dry architectural colour", 2D) = "gray" {}
+        [HideInInspector] _CoalGrain("Ember grain", 2D) = "gray" {}
         [HideInInspector] _Burning("Fire lit", Float) = 1
         [HideInInspector] _Cull("Cull", Float) = 2
     }
@@ -20,11 +24,28 @@ Shader "Lingmu/Outdoor Surface"
         HLSLINCLUDE
         #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
         CBUFFER_START(UnityPerMaterial)
-            float4 _BaseMap_ST, _Foot, _InvSize;
+            float4 _BaseMap_ST, _Foot, _InvSize, _ArenaTin;
             half4 _BaseColor;
-            half _BumpScale, _Smoothness, _Metallic, _Role, _Burning;
+            half _BumpScale, _Smoothness, _Metallic, _Role, _Burning, _Quarry;
         CBUFFER_END
+        // Cut only the lantern between the camera and the moving tin. Keep its shadow and beam intact.
+        void TinSight(float3 ws, float2 pixel)
+        {
+            UNITY_BRANCH if (_ArenaTin.w > 0)
+            {
+                float3 axis = _ArenaTin.xyz - _WorldSpaceCameraPos;
+                float3 ray = ws - _WorldSpaceCameraPos;
+                float t = dot(axis, ray) / max(.0001, dot(ray, ray));
+                if (t > 1.0)
+                {
+                    float d = length(axis - t * ray) / _ArenaTin.w;
+                    float grain = frac(52.982 * frac(dot(floor(pixel), float2(.06711, .00584))));
+                    clip(d - (.77 + .48 * grain));
+                }
+            }
+        }
         half _LingmuWetness, _LingmuLamplight;
+        float4 _LingmuBeacon;
         // 12-13 (QU, review round 10): Share one cast tone, one shadow floor and the same selected light as the lawn.
         // 12-13 (QV, review round 11): Match the lawn on ground receivers without recolouring emissive glass.
         half4 _LingmuLightShape, _LingmuCastTone, _LingmuPoolTint, _LingmuNightTone;
@@ -40,8 +61,9 @@ Shader "Lingmu/Outdoor Surface"
             if (_Role > 3.5h && _Role < 4.5h)
             {
                 float3 unit = (ws - _Foot.xyz) * _InvSize.xyz;
-                float inside = 1 - smoothstep(.32, .46, length(unit.xz));
-                ws.y -= max(0, unit.y - .30) * inside * .96 / _InvSize.y;
+                // The rigid plume sits inside radius .264 in the C15 mesh. Leave the stone ring alone.
+                float inside = 1 - smoothstep(.265, .33, length(unit.xz));
+                ws.y -= max(0, unit.y - .145) * inside * .98 / _InvSize.y;
             }
             return ws;
         }
@@ -64,6 +86,8 @@ Shader "Lingmu/Outdoor Surface"
             #pragma multi_compile_fog
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
             TEXTURE2D(_BaseMap); SAMPLER(sampler_BaseMap);
+            TEXTURE2D(_CoalGrain);
+            TEXTURE2D(_EaveBrush); SAMPLER(sampler_EaveBrush);
             TEXTURE2D(_BumpMap); SAMPLER(sampler_BumpMap);
             struct Varyings {
                 // 12-12 (QT, precision round): Carry signed height in metres alongside the original UVs. 建议
@@ -102,6 +126,7 @@ Shader "Lingmu/Outdoor Surface"
             }
             half4 Frag(Varyings i, bool front : SV_IsFrontFace) : SV_Target
             {
+                TinSight(i.ws, i.pos.xy);
                 // 12-12 (QT, precision round): Fade cool contact over 28 cm from the fitted foot or individual rock pivot. Flat paving has zero weight. 建议
                 half contact = abs(_Foot.w) * (1.0h - smoothstep(0.0, 0.28, i.uvHeight.z));
                 half3 groundTint = lerp(half3(1,1,1), half3(.63h,.65h,.72h), contact);
@@ -115,6 +140,7 @@ Shader "Lingmu/Outdoor Surface"
                     return half4(MixFog((inside * half3(0.30, 0.23, 0.17) + half3(0.035, 0.022, 0.012)) * groundTint, i.fogAndLights.x), 1);
                 }
                 half3 n = normalize(i.normal);
+                half slope = n.y;
                 #ifdef _NORMALMAP
                     // 12-12 (QT, precision round): Keep the rock normal map off the small leaves and chips.
                     half3 ts = UnpackNormalScale(SAMPLE_TEXTURE2D(_BumpMap, sampler_BumpMap, i.uvHeight.xy), _BumpScale * (1 - i.skirt.a));
@@ -157,16 +183,21 @@ Shader "Lingmu/Outdoor Surface"
                             smoothstep(.32h,.66h,paint.g) * smoothstep(.68h,.85h,paint.g / max(.01h,paint.r));
                     }
                 }
-                else if (_Role < 4.5h)
+                else UNITY_BRANCH if (_Role < 4.5h)
                 {
                     float radius = length(unit.xz);
                     half inward = saturate(dot(n.xz, -unit.xz / max(radius,.001)));
                     half bed = (1-smoothstep(.26,.40,radius)) * (1-smoothstep(.34,.42,unit.y));
-                    half ember = smoothstep(.12h,.55h,s.albedo.r-s.albedo.b) * smoothstep(.22h,.72h,s.albedo.r);
-                    s.albedo *= lerp(1,.23h,bed);
-                    half flicker = .92h + .08h * sin(_Time.y * 5.6h);
-                    s.emission = (bed * ember * half3(1.5,.26,.035) +
-                        inward * smoothstep(.17,.32,radius) * (1-smoothstep(.38,.55,unit.y)) * half3(.64,.18,.04)) * _Burning * flicker;
+                    // The flattened C15 flame folds several unrelated UV islands over the same spot.
+                    // Paint the compressed centre in hearth space so its light never follows those triangles.
+                    half grain = SAMPLE_TEXTURE2D(_CoalGrain, sampler_BaseMap, unit.xz * .78 + .5).r;
+                    half coals = 1 - smoothstep(.215h,.30h,radius);
+                    s.albedo = lerp(s.albedo * (1 - .64h * bed), half3(.105,.052,.027) * (.42h + grain), coals);
+                    n = SafeNormalize(lerp(n,half3(0,1,0),coals * coals));
+                    half flicker = .88h + .12h * sin(_Time.y * 4.3 + unit.x * 19 + unit.z * 13);
+                    half heat = smoothstep(.27h,.59h,grain);
+                    s.emission = (coals * (.056h + heat * .41h) * half3(1,.21,.038) +
+                        inward * smoothstep(.255,.36,radius) * (1-smoothstep(.33,.47,unit.y)) * half3(.28,.077,.017)) * _Burning * flicker;
                 }
                 else // A03 has one painted mesh. Its glass sits between the balcony and roof.
                 {
@@ -186,6 +217,7 @@ Shader "Lingmu/Outdoor Surface"
                 input.bakedGI = SampleSH(n); input.vertexLighting = i.fogAndLights.yzw;
                 input.shadowMask = half4(1,1,1,1); input.normalizedScreenSpaceUV = GetNormalizedScreenSpaceUV(i.pos);
                 half3 rgb;
+                half moonPlane = 0;
                 // 12-13 (QU, review round 10): Paving takes the bounded ground gain. Keep emission separate throughout.
                 bool paving = _Role < .5h || (_Role > 3.5h && _Role < 4.5h);
                 if (paving)
@@ -206,6 +238,29 @@ Shader "Lingmu/Outdoor Surface"
                     half3 sunCol = half3(sun.color) / max(1.0h, max(half(sun.color.r), max(half(sun.color.g), half(sun.color.b))) * .9h);
                     rgb = s.albedo * (tone * sunCol * (1.0h + _LingmuLightShape.w) + input.bakedGI * .36h) + s.emission;
                     // wet stone keeps a soft sun sheen, as the PBR smoothness gave it
+                    // The fitted rock mesh carries moss and grass in its paint channel. Leave those
+                    // and the shared paving material alone when separating the planes of the stone.
+                    if (_Role < .5h && _Foot.w < 0)
+                    {
+                        half crown = smoothstep(.46h, .77h, slope);
+                        half sunward = smoothstep(.49h, .82h, ndl);
+                        half lip = saturate(1.0h - abs(slope - .62h) * 5.4h) * sunward * castLit;
+                        half3 planes = lerp(half3(.65h, .70h, .79h), half3(1.10h, 1.07h, 1.0h), crown);
+                        planes += half3(.22h, .19h, .14h) * lip;
+                        // Vertex paint covers moss as well as the skirt. Only the planted edge
+                        // should fade into the ground. Keep the lichen on top in the same light.
+                        half exposed = (1.0h - i.skirt.a * contact) * (1.0h - .65h * _LingmuNightTone.w);
+                        // On a dry harvest rock hold the cool foot against grass, and catch skylight
+                        // along the upper fracture, even in a cast shadow. Keep moss in the original wash.
+                        half mineral = _Quarry * (1 - i.skirt.a) * (1 - _LingmuNightTone.w);
+                        half ridge = smoothstep(.34h,.64h,slope) * (1 - smoothstep(.68h,.94h,slope));
+                        planes *= 1 + mineral * lerp(half3(-.37h,-.32h,-.23h), half3(.21h,.20h,.13h), crown);
+                        planes += mineral * ridge * (.22h + .40h * (1 - castLit)) * half3(.90h,1,1.07h);
+                        rgb *= lerp(half3(1, 1, 1), planes, exposed);
+                        // Separate the top plane from the shared night shadow floor.
+                        moonPlane = _LingmuNightTone.w * (1.0h - .84h * contact) *
+                            (crown * (.68h + .32h * sunward) + lip * .29h);
+                    }
                     half wetSheen = _LingmuWetness * smoothstep(.12h, .84h, n.y);
                     rgb += sunCol * pow(saturate(dot(n, SafeNormalize(input.viewDirectionWS + half3(sun.direction)))), 48) * .3h * wetSheen * lit * castLit;   // 建议
                     // 12-12 (QT, precision round): Quiet the blue stone wash under moonlight, before warm camp and lantern lights. Leave grass, paving and noon untouched. 建议
@@ -235,11 +290,38 @@ Shader "Lingmu/Outdoor Surface"
                 else rgb = UniversalFragmentPBR(input,s).rgb;
                 // 12-13 (QU, review round 10): Dark pigment retains detail under eaves. Do not amplify windows or coals. 建议
                 half3 diffuse = max(0.0h, rgb - s.emission) * groundTint;
+                // Brush direction stays on the building, including at UV splits. Keep the
+                // lanterns, window emission and the canvas props on their original lighting.
+                UNITY_BRANCH if ((_Role > 2.5h && _Role < 3.5h && _InvSize.y > 0) || _Role > 4.5h)
+                {
+                    float3 p = i.ws - _Foot.xyz;
+                    float2 paper = float2(p.x - .79 * p.z, p.y + .29 * p.z + .11 * p.x);
+                    half dab = SAMPLE_TEXTURE2D(_EaveBrush, sampler_EaveBrush, paper * .48).r - .51h;
+
+                    // Normal change per metre gives convex timber lips and recessed joints
+                    // opposite signs. Fade small accents before they alias at map distance.
+                    float3 dx = ddx(i.ws), dy = ddy(i.ws);
+                    float span = dot(dx, dx) + dot(dy, dy);
+                    float bend = (dot(dx, ddx(n)) + dot(dy, ddy(n))) / max(span, 1e-7);
+                    half detail = 1.0h - smoothstep(.001, .012, span);
+                    half ridge = smoothstep(1.6, 10.0, bend) * detail;
+                    half joint = smoothstep(1.4, 8.0, -bend) * detail;
+                    half sunny = smoothstep(-.18h, .74h, dot(n, GetMainLight().direction) + .55h * dab);
+                    half dry = (1 - _LingmuNightTone.w) * (1 - .58h * _LingmuWetness);
+                    half light = sunny * dry;
+                    half up = smoothstep(-.6h, .42h, n.y);
+                    half3 wash = lerp(half3(.82h, .85h, 1.04h), half3(1.12h, 1.045h, .94h), sunny);
+                    diffuse *= lerp(1.0h, wash, dry);
+                    diffuse *= 1 + dab * (.41h + .66h * dry) * (.42h + .58h * detail) - .22h * joint;
+                    diffuse += (diffuse + .035h) * half3(.67h, .44h, .18h)
+                        * (ridge * light * up * saturate(.63h + 3.2h * dab));
+                }
                 half diffuseY = dot(diffuse, half3(.2126h, .7152h, .0722h));
                 half lift = max(0.0h, _LingmuLightShape.y - .65h * diffuseY);
                 // 12-13 (QV, review round 11): Let paving share the indigo ground. Preserve the paint on upright props. 建议
                 if (paving) diffuse = lerp(diffuse, diffuseY * _LingmuNightTone.rgb, .12h * _LingmuNightTone.w);   // 12-13 (QV merge review): match the ground. 建议
                 diffuse += lift * lerp(1.0h, _LingmuNightTone.rgb, .50h);
+                diffuse += moonPlane * half3(.032h, .049h, .074h) * groundTint;
                 UNITY_BRANCH if (_LingmuFireLight.w > 0)
                 {
                     float3 d = _LingmuFireLight.xyz - i.ws;
@@ -248,10 +330,10 @@ Shader "Lingmu/Outdoor Surface"
                     // 12-13 (QV, review round 11): Replace the same fraction on stones and turf. Keep PBR's existing point-light path. 建议
                     if (paving)
                     {
-                        half replace = .375h * _LingmuNightTone.w;
+                        half replace = .52h * _LingmuNightTone.w;
                         half weight = abs(_LingmuPoolTint.w);
-                        half3 warmTint = lerp(_LingmuPoolTint.rgb, weight.xxx, .36h * _LingmuNightTone.w);
-                        diffuse += (warmTint * ((diffuseY + lift) * (.625h + replace)) - diffuse * (weight * replace)) * falloff;
+                        half3 warmTint = lerp(_LingmuPoolTint.rgb, weight.xxx, .19h * _LingmuNightTone.w);
+                        diffuse += (warmTint * ((diffuseY + lift) * (.625h + replace + .31h * _LingmuNightTone.w)) - diffuse * (weight * replace)) * falloff;
                     }
                     else
                     {
@@ -262,6 +344,13 @@ Shader "Lingmu/Outdoor Surface"
                             spill += .35h * wrap * saturate(1.0 - .25 * r2);
                         diffuse += _LingmuPoolTint.rgb * ((diffuseY + lift) * spill);
                     }
+                }
+                if (_Role > .5h && _Role < 1.5h)
+                {
+                    half sweep = saturate(1.0 - abs(dot(i.ws.xz, _LingmuBeacon.xy) + _LingmuBeacon.z) * .11);
+                    diffuse += half3(.09h, .046h, .014h) * (sweep * sweep * _LingmuBeacon.w * saturate(n.y));
+                    // Darker soaked seams keep the grain legible under a wet specular highlight.
+                    diffuse *= 1.0h - .21h * _LingmuWetness * saturate(1.0h - s.albedo.g * 2.5h);
                 }
                 return half4(MixFog(s.emission + diffuse, i.fogAndLights.x), 1);
             }
@@ -296,8 +385,16 @@ Shader "Lingmu/Outdoor Surface"
             #pragma vertex DepthVertex
             #pragma fragment Depth
             // 12-12 (QT, precision round): Keep depth coverage aligned with the planted skirt.
-            float4 DepthVertex(Vertex v) : SV_POSITION { return TransformWorldToHClip(SurfacePosition(v)); }
-            float Depth(float4 pos : SV_POSITION) : SV_Target { return pos.z; }
+            float4 DepthVertex(Vertex v, out float3 ws : TEXCOORD0) : SV_POSITION
+            {
+                ws = SurfacePosition(v);
+                return TransformWorldToHClip(ws);
+            }
+            float Depth(float4 pos : SV_POSITION, float3 ws : TEXCOORD0) : SV_Target
+            {
+                TinSight(ws, pos.xy);
+                return pos.z;
+            }
             ENDHLSL
         }
     }

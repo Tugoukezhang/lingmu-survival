@@ -3,7 +3,6 @@ using Lingmu.UI;
 using TMPro;
 using UnityEngine;
 using UnityEngine.Rendering;
-using UnityEngine.UI;
 using Pet = Lingmu.World.GaleArena.PetView;
 
 namespace Lingmu.World
@@ -14,7 +13,6 @@ namespace Lingmu.World
         const float BreakTime = .35f;
         float breakAt = -1, comboHeat;
         float ReplaySpeed => battle ? battle.Speed : 1;
-        Image warmth;
         // 12-13 (QX, battle 2.0): One faded group for all three warmed SDF layers, with a separate first-visible beat. 建议
         CanvasGroup title;
         float stampAt = -1;
@@ -86,7 +84,7 @@ namespace Lingmu.World
             state.shell.SetPropertyBlock(veilBlock);
         }
 
-        // 12-13 (QX, battle 2.0): Split along the incoming normal or release a whole crown. Each curl rolls and falls under gravity. 建议
+        // Peel away from the hit. Vapour loses momentum as it rises, sparks still fall.
         void Fragments(Vector3 at, Vector3 away, int count, bool full)
         {
             var across = Vector3.Cross(Up, away);
@@ -96,14 +94,14 @@ namespace Lingmu.World
                 float a = phase + (i + R(-.17f, .17f)) * Tau / count;
                 var dir = full ? Radial(a) : (away + across * R(-1.24f, 1.24f)).normalized;
                 float size = (full ? .61f : .46f) * R(.73f, 1.14f);
-                float spin = (i % 2 == 0 ? -1 : 1) * R(1.26f, 3.78f);
+                float spin = (i % 2 == 0 ? -1 : 1) * R(.54f, 1.36f);
                 // 12-13 (QX, battle 2.0): Throw from the outer plate to spare the eyes, with staggered falling and rising lobes. 建议
                 float lift = full ? .37f * Mathf.Cos(a * 3) : R(.08f, .44f);
                 var start = at + dir * (full ? .91f : .76f) + Up * lift;
                 var v = dir * (full ? R(2.14f, 4.12f) : R(1.26f, 2.64f)) + Up * R(.54f, full ? 3.94f : 2.14f);
                 float lag = full ? .012f * (i % 3) : .061f + .016f * (i % 3);
-                Emit((Brush)((int)Brush.CloudBall + i % 4), start, v, size, full ? .59f : .46f,
-                    Alpha(Color.white, .91f), 14, spin, R(-.52f, .52f), size * .31f, delay: lag);
+                Emit((Brush)((int)Brush.CloudBall + i % 4), start, v * .74f + wind * .12f, size, full ? .74f : .56f,
+                    Alpha(Color.white, .88f), 2.8f, spin, R(-.52f, .52f), delay: lag);
                 if ((i & 1) == 0)
                     Emit(Brush.GoldTip, start + Up * .19f, v * 1.24f, full ? .35f : .23f,
                         .37f, Milk, 10, -spin, delay: lag + .03f);
@@ -116,11 +114,8 @@ namespace Lingmu.World
             if (!battle) return;
             var plate = UiKit.Rect("gale break", battle.transform.Find("stroke") ?? battle.transform).Fill();
             owned.Add(plate.gameObject);
-            warmth = UiKit.Rect("warm pulse", plate).Fill(-256).gameObject.AddComponent<Image>();
-            warmth.raycastTarget = false;
-            warmth.enabled = false;
             // 12-13 (QX, battle 2.0): Keep the tilted lettering above the shell, below the hint and clear of its input. 建议
-            title = MakeStamp(plate, "破雾！", UiKit.FsDisplay * 2.14f);
+            title = MakeStamp(plate, "破雾！", UiKit.FsDisplay * 1.80f);
         }
 
         // 12-13 (QX, battle 2.0): Build once for any short title. A dilated backing survives stripped mobile OUTLINE_ON variants. 建议
@@ -162,15 +157,12 @@ namespace Lingmu.World
             label.ForceMeshUpdate(true);
         }
 
-        // 12-13 (QX, battle 2.0): Two warm exposures, a six-frame overshoot, a hold and a rising exit. Fade the group without remeshing text. 建议
+        // The world-space flare marks the seam. Do not tint the whole field on a shell break.
         void DrawBreak()
         {
             if (!title || stampAt < 0) return;
             if (float.IsPositiveInfinity(stampAt)) stampAt = Beat;
             float age = Beat - stampAt;
-            bool lit = !reduced && age < .065f;
-            if (warmth.enabled != lit) warmth.enabled = lit;
-            if (lit) warmth.color = new Color(1, .83f, .52f, age < .032f ? .43f : .32f);
             float scale = age < .10f ? Mathf.SmoothStep(.60f, 1.15f, age / .10f)
                 : Mathf.SmoothStep(1.15f, 1, (age - .10f) / .10f);
             float fade = Mathf.SmoothStep(0, 1, (age - .48f) / .25f);

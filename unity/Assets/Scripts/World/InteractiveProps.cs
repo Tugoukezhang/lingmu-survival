@@ -1,4 +1,4 @@
-using System.Collections.Generic;
+﻿using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.Rendering;
 
@@ -56,13 +56,6 @@ namespace Lingmu.World
             return g;
         }
 
-        static float HeartInk(float u, float v)
-        {
-            float h = v * 1.22f + .08f, w = u * 1.12f;
-            float t = w * w + h * h - .77f;
-            return Mathf.Clamp01(.5f - 35 * (t * t * t - w * w * h * h * h));
-        }
-
         public static Material Ink(string shape)
         {
             if (inks.TryGetValue(shape, out var old) && old) return old;
@@ -70,6 +63,33 @@ namespace Lingmu.World
             var mat = source ? new Material(source) :
                 new Material(Shader.Find("Sprites/Default") ?? Shader.Find("Universal Render Pipeline/Particles/Unlit"));
             mat.name = "World ink: " + shape;
+            var tex = shape switch
+            {
+                "heart" => Resources.Load<Texture2D>("Vfx/PetBlush"),
+                "heartline" => Resources.Load<Texture2D>("Vfx/AimHeart"),
+                "gale mist" => Resources.Load<Texture2D>("Vfx/GaleMist"),
+                "blade wake" => Resources.Load<Texture2D>("Vfx/ToolSweep"),
+                _ => StampTexture(shape)
+            };
+            if (!tex) throw new System.InvalidOperationException($"Missing paint for {shape}");
+            if (mat.HasProperty("_BaseMap")) mat.SetTexture("_BaseMap", tex);
+            if (mat.HasProperty("_MainTex")) mat.SetTexture("_MainTex", tex);
+            if (mat.HasProperty("_BaseColor")) mat.SetColor("_BaseColor", Color.white);
+            if (mat.HasProperty("_Color")) mat.SetColor("_Color", Color.white);
+            if (mat.HasProperty("_Surface")) mat.SetFloat("_Surface", 1);
+            if (mat.HasProperty("_Cull")) mat.SetFloat("_Cull", 0);
+            if (mat.HasProperty("_ZWrite")) mat.SetFloat("_ZWrite", 0);
+            if (mat.HasProperty("_SrcBlend")) mat.SetFloat("_SrcBlend", (float)BlendMode.SrcAlpha);
+            if (mat.HasProperty("_DstBlend")) mat.SetFloat("_DstBlend", (float)BlendMode.OneMinusSrcAlpha);
+            mat.EnableKeyword("_SURFACE_TYPE_TRANSPARENT");
+            mat.DisableKeyword("_ALPHATEST_ON");
+            mat.renderQueue = (int)RenderQueue.Transparent;
+            inks[shape] = mat;
+            return mat;
+        }
+
+        static Texture2D StampTexture(string shape)
+        {
             const int n = 48;
             var tex = new Texture2D(n, n, TextureFormat.RGBA32, false) {
                 name = shape, wrapMode = TextureWrapMode.Clamp, filterMode = FilterMode.Bilinear
@@ -85,9 +105,6 @@ namespace Lingmu.World
                         float d = Mathf.Pow(Mathf.Abs(u), .62f) + Mathf.Pow(Mathf.Abs(v), .62f);
                         a = Mathf.Clamp01((1 - d) * 14);
                     }
-                    else if (shape == "heart") a = HeartInk(u, v);
-                    // 12-05 (R7-N02): the outline only, for "this shot will reach it" (the full heart means calm gained)
-                    else if (shape == "heartline") a = HeartInk(u, v) * (1 - HeartInk(u * 1.42f, v * 1.42f + .03f));
                     else if (shape == "leaf") a = Mathf.Clamp01((1 - Mathf.Abs(v) - 1.8f * u * u) * 9);
                     else if (shape == "chip")   // docs/28 #4: a wood chip is a short slanted splinter, not a leaf
                     {
@@ -103,20 +120,7 @@ namespace Lingmu.World
                 }
             tex.SetPixels32(pixels);
             tex.Apply(false, true);
-            if (mat.HasProperty("_BaseMap")) mat.SetTexture("_BaseMap", tex);
-            if (mat.HasProperty("_MainTex")) mat.SetTexture("_MainTex", tex);
-            if (mat.HasProperty("_BaseColor")) mat.SetColor("_BaseColor", Color.white);
-            if (mat.HasProperty("_Color")) mat.SetColor("_Color", Color.white);
-            if (mat.HasProperty("_Surface")) mat.SetFloat("_Surface", 1);
-            if (mat.HasProperty("_Cull")) mat.SetFloat("_Cull", 0);
-            if (mat.HasProperty("_ZWrite")) mat.SetFloat("_ZWrite", 0);
-            if (mat.HasProperty("_SrcBlend")) mat.SetFloat("_SrcBlend", (float)BlendMode.SrcAlpha);
-            if (mat.HasProperty("_DstBlend")) mat.SetFloat("_DstBlend", (float)BlendMode.OneMinusSrcAlpha);
-            mat.EnableKeyword("_SURFACE_TYPE_TRANSPARENT");
-            mat.DisableKeyword("_ALPHATEST_ON");
-            mat.renderQueue = (int)RenderQueue.Transparent;
-            inks[shape] = mat;
-            return mat;
+            return tex;
         }
 
         public static ParticleSystem Emitter(Transform parent, string stamp, float gravity)
@@ -529,7 +533,8 @@ namespace Lingmu.World
         float start, end, lastMotion;
         Mesh mesh;
         MeshRenderer draw;
-        const float Life = .155f;
+        const float Life = .205f;
+        readonly List<Vector2> uv = new List<Vector2>(288);
 
         public void Arm(Transform grip, Vector3 tip, float delay, float duration)
         {
@@ -541,7 +546,7 @@ namespace Lingmu.World
         {
             mesh = new Mesh { name = "Swing crescent" }; mesh.MarkDynamic();
             gameObject.AddComponent<MeshFilter>().sharedMesh = mesh;
-            draw = gameObject.AddComponent<MeshRenderer>(); draw.sharedMaterial = PropFx.Ink("white");
+            draw = gameObject.AddComponent<MeshRenderer>(); draw.sharedMaterial = PropFx.Ink("blade wake");
             draw.shadowCastingMode = ShadowCastingMode.Off; draw.receiveShadows = false; draw.enabled = false;
         }
         static Vector3 Curve(Vector3 a, Vector3 b, Vector3 c, Vector3 d, float t) =>
@@ -554,7 +559,8 @@ namespace Lingmu.World
             {
                 var tip = tool.TransformPoint(tipLocal);
                 float travel = havePrevious ? Vector3.Distance(tip, previous) : 0;
-                if (travel > .65f || now - lastMotion > .075f) path.Clear();
+                // A low frame rate can put consecutive samples far apart on an otherwise continuous swing.
+                if (travel > Mathf.Max(.65f, Time.deltaTime * 18f) || now - lastMotion > .105f) path.Clear();
                 if (!havePrevious || travel > Mathf.Max(.004f, Time.deltaTime * .22f))
                 {
                     if (path.Count == 32) path.RemoveAt(0);
@@ -563,7 +569,7 @@ namespace Lingmu.World
                 previous = tip; havePrevious = true;
             }
             if (path.Count < 2) { draw.enabled = false; return; }
-            vertices.Clear(); indices.Clear(); colors.Clear();
+            vertices.Clear(); indices.Clear(); colors.Clear(); uv.Clear();
             int sections = (path.Count - 1) * 3;
             for (int i = 0; i <= sections; i++)
             {
@@ -574,13 +580,15 @@ namespace Lingmu.World
                 var grip = Curve(a.grip, b.grip, c.grip, d.grip, k);
                 float along = (float)i / sections, fresh = Mathf.Clamp01(1 - (now - Mathf.Lerp(b.at, c.at, k)) / Life);
                 float belly = Mathf.Sqrt(Mathf.Max(0, Mathf.Sin(Mathf.PI * along)));
-                var inner = Vector3.Lerp(tip, grip, .04f + .32f * belly);
-                vertices.Add(transform.InverseTransformPoint(inner));
-                vertices.Add(transform.InverseTransformPoint(Vector3.Lerp(inner, tip, .72f)));
+                // Keep the highlight on the moving tip and fade both margins into transparent paint.
+                var radius = (tip - grip).normalized * (.022f + .20f * belly);
+                vertices.Add(transform.InverseTransformPoint(tip - radius));
                 vertices.Add(transform.InverseTransformPoint(tip));
-                colors.Add(new Color(1, .77f, .42f, 0));
-                colors.Add(new Color(1, .94f, .79f, .74f * fresh * belly));
-                colors.Add(new Color(1, 1, .94f, .09f * fresh));
+                vertices.Add(transform.InverseTransformPoint(tip + radius));
+                float u = along;
+                uv.Add(new Vector2(u, .31f)); uv.Add(new Vector2(u, .49f)); uv.Add(new Vector2(u, .67f));
+                var ink = new Color(1, 1, .96f, Mathf.Sqrt(fresh) * Mathf.Clamp01(2 * belly));
+                colors.Add(ink); colors.Add(ink); colors.Add(ink);
                 if (i == 0) continue;
                 int h = (i - 1) * 3;
                 for (int q = h; q < h + 2; q++)
@@ -589,7 +597,7 @@ namespace Lingmu.World
                     indices.Add(q + 1); indices.Add(q + 3); indices.Add(q + 4);
                 }
             }
-            mesh.Clear(); mesh.SetVertices(vertices); mesh.SetColors(colors); mesh.SetTriangles(indices, 0);
+            mesh.Clear(); mesh.SetVertices(vertices); mesh.SetColors(colors); mesh.SetUVs(0, uv); mesh.SetTriangles(indices, 0);
             draw.enabled = true;
         }
         void OnDestroy() { if (mesh) Destroy(mesh); }

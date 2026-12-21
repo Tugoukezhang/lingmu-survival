@@ -1,7 +1,7 @@
 // 12-12 collision audit (owner: "模型一定要调优，还有碰撞等等"). Explicit: it never runs with the suites, only when named
 // (-testFilter CollisionAuditTests). For the home island, the town and an expedition island it finds every solid-looking
 // model whose low part (the first 0.45 m above the ground, where legs and paws are) reaches over ground the hero may stand
-// on — a spot where feet or a pet would sink into a log, a crate or a rock. It writes D:\ClaudeTools\unity\collision_audit.md
+// on — a spot where feet or a pet would sink into a log, a crate or a rock. It writes art/raw/unity/collision_audit.md
 // (worst first), a top-down map per scene (free tiles light, blocked dark, prop footprints blue, overlaps red) and a shot
 // of the hero standing on each of the worst spots.
 using System.Collections;
@@ -20,7 +20,7 @@ using UnityEngine.TestTools;
 [Timeout(900000)]
 public class CollisionAuditTests
 {
-    const string Dir = @"D:\ClaudeTools\unity";
+    static string Dir => Path.GetFullPath(Path.Combine(Application.dataPath, "../../art/raw/unity"));
     const float Low = .45f, HeroR = .25f, Cell = .5f;   // HeroR: PlayerMover pushes the hero out with .25
 
     // walkable dressing, not obstacles

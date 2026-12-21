@@ -170,9 +170,9 @@ Shader "Lingmu/Water"
                 {
                     half inland = smoothstep(.07h, .72h, i.water.g);
                     // 12-13 (QW, owner feedback): A lighter pale wash above the bed separates the shallows from the muted centre. 建议
-                    half3 shelf = lerp(shallow, half3(.72h, .80h, .70h), .32h);
+                    half3 shelf = lerp(shallow, half3(.62h, .88h, .72h), .36h);
                     // 12-13 (QV, review round 11): Keep the blue centre close to the old chroma at noon and dusk. 建议
-                    half3 centre = deep + half3(.060h, .054h, .077h);
+                    half3 centre = deep * half3(.78h, .89h, 1.05h) + half3(.017h, .028h, .046h);
                     half3 fill = lerp(light, half3(.96h, .99h, 1), .60h * daylight);
                     col = lerp(shelf, centre, .24h * submerged + .76h * inland);
                     // 12-13 (QV, review round 11): UV2.y favours real stone feet and inlets. Feather their slate wash back into the grass reflection. 建议
@@ -184,9 +184,9 @@ Shader "Lingmu/Water"
                 else
                 {
                     // 12-13 (QV, review round 11): Preserve the unfitted disc and the stone bowl's own painted rim. 建议
-                    half depth = smoothstep(.30h, .89h, d);
+                    half depth = smoothstep(.28h, .84h, d);
                     half bank = 1.0h - smoothstep(.30h, .47h, d + ripple.y * .045h);
-                    col = lerp(lerp(shallow, deep, depth * depth), _Bank.rgb, bank * .22h) * light;
+                    col = lerp(lerp(shallow, deep * half3(.82h, .94h, 1.05h), depth * (.54h + .46h * depth)), _Bank.rgb, bank * .22h) * light;
                     bed = 1.0h - depth;
                     if (pond > 0.0h)
                     {

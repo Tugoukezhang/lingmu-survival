@@ -28,19 +28,19 @@ namespace Lingmu.UI
         // 12-13 (QV, review round 11): Match the live disc's location, but use a pale face, washed can and check for watered soil. 建议
         void BuildFarmWait(RectTransform button)
         {
-            farmWait = Panel(hudRoot, "watered plot", Milk, Disc, false).rectTransform;
+            farmWait = Rect("watered plot", hudRoot);
             // 12-13 (QV, review round 11): The passive icon and its text must not intercept a camera drag.
             farmWait.gameObject.AddComponent<CanvasGroup>().blocksRaycasts = false;
             farmWait.Place(button.anchorMin, button.pivot, button.anchoredPosition, button.sizeDelta);
-            Panel(farmWait, "rest", SeaTint, FlatCircle, false).rectTransform.Fill(10);
+            ActionFace(farmWait, "rest", SeaTint);
             // 12-13 (QW, owner feedback): 已浇水图标避开下方动词，角勾挂在右侧。 建议
-            var can = KitImage(farmWait, "act_water", 84);
-            can.Middle(0, 29, 84, 84); can.color = new Color(1, 1, 1, .48f);
+            var can = KitImage(farmWait, "act_water", 10 * GridStep);
+            can.Middle(0, 2.5f * GridStep, 10 * GridStep, 10 * GridStep); can.color = new Color(1, 1, 1, .56f);
             KitImage(farmWait, "badge_check_yellow", 42).Middle(42, 15, 42, 42);
-            // 12-13 (QW, owner feedback): 田地说明在按钮上方独立占行，等待态跟随相同锚点。 建议
-            Single(Label(farmWait, spot.verb, KeyType, Muted, true)).Pad(1.5f * GridStep, 2.5f * GridStep, 1.5f * GridStep, 11 * GridStep);
-            // 12-13 (QW, owner feedback): 等待状态使用同一高对比提示纸签。 建议
-            var detail = Panel(farmWait, "plot detail", Color.white, TipCard, false).Dock(1, 1, 1, 0, GridStep, 3 * GridStep, 23 * GridStep, 5 * GridStep);
+            var caption = Single(Label(farmWait, spot.verb, KeyType, Ivory, true));
+            FieldInk(caption);
+            caption.Pad(GridStep, 0, GridStep, 14 * GridStep);
+            var detail = Panel(farmWait, "plot detail", FieldGlass, Capsule, false).Dock(1, 1, 1, 0, GridStep, 3 * GridStep, 23 * GridStep, 5 * GridStep);
             farmWaitDetail = Single(Label(detail, "", FsMin, Ivory, true));
             farmWaitDetail.Pad(18, 0, 18, 0);
         }
@@ -77,10 +77,10 @@ namespace Lingmu.UI
                 farmVerb = spot.verb;
                 // 12-13 (QW, owner feedback): 田地说明在按钮上方独立占行，等待态跟随相同锚点。 建议
                 actionHint.anchoredPosition = new Vector2(GridStep, 3 * GridStep);
-                if (!wait) actionPlate.color = farmVerb switch
+                if (!wait) actionPlate.color = ActionTint(farmVerb switch
                 {
                     "浇水" => Sky, "收获" => Picked, _ => Hex("BBD99E")
-                };
+                });
             }
             // 12-13 (QV, review round 11): Show a finishing tool in a small seal instead of a conflicting second instruction. 建议
             string hand = !wait && mover && mover.Acting ? mover.HeldTool : null;
@@ -165,9 +165,10 @@ namespace Lingmu.UI
                 case "dock": FillDock(); break;
                 case "party": FillParty(); break;
                 case "dex": FillDex(); break;
+                case "research": FillResearch(); break;
                 case "shop": FillStore("shop"); break;
-                case "expand": FillBuild("扩建家园", Progress.ExpandCost, "把家园岛东边的空地买下来，农田会变大", () => Progress.BuyExpansion(session.S), session.S.world?.expanded ?? false); break;
-                case "repair": FillBuild("修好小镇的桥", Progress.BridgeCost, "阿栗会帮你一起修，修好就能去更远的地方", () => Progress.RepairBridge(session.S), session.S.world?.bridge ?? false); break;
+                case "expand": FillBuild(false); break;
+                case "repair": FillBuild(true); break;
                 case "decorate": FillDecorate(); break;
                 case "works": FillWorks(); break;
                 case "daily": FillDaily(); break;
@@ -228,7 +229,7 @@ namespace Lingmu.UI
         // 12-13 (QX-U r2): 只设路标，材料仍由小镇互动交付。
         void ToTower()
         {
-            followGoal = "town:lighthouse"; followShip = false; Close(); RefreshGoal();
+            followGoal = "main:lighthouse"; followShip = false; Close(); RefreshGoal();
         }
 
         // 12-13 (QX-U r2): 只在背包副本上询问每阶段缺口，不复制配方，不扣玩家材料。 建议
@@ -236,10 +237,10 @@ namespace Lingmu.UI
         {
             var s = session.S;
             var w = s.world;
-            // 12-13 (QX-U r3): Keep the staged checklist on a single paper card. Only the scratch state is handed to TryDeliver. 建议
+
             if (w?.lighthouseLit == true || w?.lighthouseBossDone == true)
             {
-                ActionLine(list, "灯塔已点亮", w.lighthouseBossDone ? "浓雾已散" : "天黑后去塔前驱散浓雾",
+                ActionLine(list, "灯塔已点亮", w.lighthouseBossDone ? "浓雾已散" : "19:00 后去塔前驱散浓雾",
                     null, null, icon: Kit("hud_quest"));
                 return;
             }
@@ -247,18 +248,27 @@ namespace Lingmu.UI
             float g = GridStep;
             var tower = ListRow(list, "lighthouse checklist", (8 + 6*Lighthouse.StepCount)*g, true);
             KitImage(tower, "hud_quest", 6*g).TopL(2*g, g, 6*g, 6*g);
-            Single(Label(tower, "灯塔交付 · 修好桥后按顺序送到塔前", FsBody, WoodDark, true, TextAlignmentOptions.Left))
+            string basis = w?.bridge == true ? "背包可用" : "预留修桥材料后";
+            var reserved = new Dictionary<string, int>();
+            if (w?.bridge != true)
+                foreach (var item in Progress.BridgeCost.items)
+                    reserved[item.Key] = Goals.SupplyGap(s, item.Key, Inventory.CountOf(s.inventory, item.Key), item.Value).stored;
+            Single(Label(tower, $"灯塔 · {basis} / 所需　「取」指从仓库取出", FsBody, WoodDark, true, TextAlignmentOptions.Left))
                 .TopL(10*g, g, list.rect.width - 12*g, 6*g);
-            var preview = new GameState { world = new WorldState { bridge = true } };
             for (int i = 0; i < Mathf.Min(steps.Length, Lighthouse.StepCount); i++)
             {
                 string info = "已交付";
                 if (i >= (w?.lighthouseStep ?? 0))
                 {
-                    preview.world.lighthouseStep = i;
-                    preview.inventory = s.inventory.Select(x => x.Clone()).ToList();
-                    bool ready = Lighthouse.TryDeliver(preview, out var line);
-                    info = ready ? "本阶段材料已齐" : line?.Replace(steps[i].ask, "") ?? steps[i].ask;
+                    info = string.Join("　", Lighthouse.Estimate(s, i).Select(m =>
+                    {
+                        reserved.TryGetValue(m.id, out int used);
+                        var gap = Goals.SupplyGap(s, m.id, m.have, m.need, used);
+                        reserved[m.id] = used + gap.stored;
+                        string take = gap.stored > 0 ? $" 取{gap.stored}" : "";
+                        string missing = gap.missing > 0 ? $"<color=#963F2C> 缺{gap.missing}</color>" : "";
+                        return $"{m.name} {m.have}/{m.need}{take}{missing}";
+                    }));
                 }
                 // 12-13 (QX-U r3): The marker and text both convey the current stage. 建议
                 float y = (7 + i*6)*g;
@@ -275,13 +285,14 @@ namespace Lingmu.UI
             var b = NewBox("阿栗的工作台", new Vector2(156 * GridStep, 104 * GridStep));
             var list = List(b, Mathf.Max(ControlSize, 12 * GridStep));
             scrollPending.Add((list.GetComponentInParent<ScrollRect>(), "works", false));
-            bool bridge = s.world?.bridge == true;
+            bool bridge = s.world?.bridge == true, cleared = s.world?.lighthouseBossDone == true;
             bool ali = s.town != null && Town.QuestState(s, "ali_wood") == "done";
             // 12-13 (QX-U r3): Keep the prerequisite directly above the bridge materials.
             ProjectRow(list, "item_wood", bridge ? "小镇的桥已修好" : "修好小镇的桥",
-                bridge ? "过桥去北边的灯塔" : ali ? "阿栗的委托已完成" : "先完成阿栗的「工坊的木料」",
-                bridge ? null : Progress.BridgeCost, bridge ? "去灯塔" : "去看看",
+                cleared ? "灯塔已点亮，浓雾已散" : bridge ? "过桥去北边的灯塔" : ali ? "阿栗的委托已完成" : Goals.BridgePrerequisite(s),
+                bridge ? null : Progress.BridgeCost, cleared ? null : bridge ? "去灯塔" : "去看看",
                 () => { if (bridge) ToTower(); else Open("repair"); }, true, true);
+            TowerSteps(list);
             foreach (var up in ToolUpgrades.All)
             {
                 bool done = ToolUpgrades.Has(s, up.id), hasTool = Inventory.CountOf(s.inventory, up.tool) > 0;
@@ -297,39 +308,76 @@ namespace Lingmu.UI
                     // 12-13 (QX-U r3): Preserve the existing purchase gate. 建议
                 }, !done && hasTool && Progress.MissingFor(s, up.cost).Count == 0);
             }
-            TowerSteps(list);
+            foreach (var set in Comfort.Sets)
+            {
+                bool fitted = Comfort.Fitted(s, set.id), paired = Comfort.Paired(s, set.id);
+                bool afford = s.clover >= Comfort.FitPrice;
+                string Piece(string id)
+                {
+                    string where = Comfort.Placed(s, id) ? "已摆" : Inventory.CountOf(s.inventory, id) > 0 ? "在背包" :
+                        s.storage != null && Inventory.CountOf(s.storage, id) > 0 ? "在仓库" : "待收集";
+                    return $"{Name(id)}·{where}";
+                }
+                string effect = $"舒适度 +{Comfort.FitPoints}，{set.effect}";
+                string cost = fitted ? (paired ? "生效中" : "摆回后生效") : $"{Comfort.FitPrice} 四叶草";
+                string verb = fitted ? "已订做" : !paired ? "先摆好家具" : afford ? "订做" : $"还差 {Comfort.FitPrice - s.clover}";
+                ActionLine(list, $"{set.name}　·　{cost}", $"{Piece(set.left)}　{Piece(set.right)}\n{effect}", verb, () =>
+                {
+                    if (!Comfort.Fit(s, set.id).ok) return;
+                    GameAudio.Play("craft");
+                    session.AfterAction($"{set.name}已布置好，{effect}");
+                    session.Save();
+                }, !fitted && paired && afford, icon: Icon(set.left));
+            }
         }
 
         // 12-13 (QX-U r2): 前置未达成时直接说明原因，扩建只检查家园与材料。 建议
-        void FillBuild(string title, Progress.Cost cost, string about, Func<Progress.BuildResult> act, bool done)
+        void FillBuild(bool bridge)
         {
             var s = session.S;
-            bool bridge = openPanel == "repair";
-            // 12-13 (QX-U r3): Fit a single plan or a plan and its lighthouse card. 建议
-            var b = NewBox(title, new Vector2(156 * GridStep, Mathf.Max(ControlSize, 12*GridStep) +
-                Mathf.Max(ControlSize, 19*GridStep) + (bridge ? 32 : 5)*GridStep));
-            var list = List(b, Mathf.Max(ControlSize, 12 * GridStep));
+            bool done = bridge ? s.world?.bridge == true : s.world?.expanded == true;
+            float g = GridStep, top = Mathf.Max(ControlSize, 12*g), row = Mathf.Max(ControlSize, 19*g);
+            var b = NewBox(bridge ? "修好小镇的桥" : "扩建家园",
+                new Vector2(156*g, top + row + (bridge ? 32*g : done ? 5*g : row + 6*g)));
+            var list = List(b, top);
             if (done)
             {
-                // 12-13 (QX-U r3): The completed project keeps its illustration and the bridge route.
-                ProjectRow(list, bridge ? "item_wood" : "item_seed_carrot", "已经完成了", about, null,
-                    bridge ? "去灯塔" : null, ToTower, true, true);
+                ProjectRow(list, bridge ? "item_wood" : "item_seed_carrot", "已经完成了",
+                    !bridge ? "东边的新农田已经可以播种" : s.world?.lighthouseBossDone == true ? "灯塔已点亮，浓雾已散" : "可去北边的灯塔",
+                    null, bridge && s.world?.lighthouseBossDone != true ? "去灯塔" : null, ToTower, true, true);
+            }
+            else if (bridge)
+            {
+                bool ready = s.town != null && Town.QuestState(s, "ali_wood") == "done";
+                ProjectRow(list, "item_wood", ready ? "阿栗帮你修桥，通往北边的灯塔" : Goals.BridgePrerequisite(s),
+                    null, Progress.BridgeCost, "开工", () => Finish(Progress.RepairBridge(s)),
+                    ready && Progress.MissingFor(s, Progress.BridgeCost).Count == 0, true);
             }
             else
             {
-                bool ready = bridge ? s.town != null && Town.QuestState(s, "ali_wood") == "done" : s.player.area == "home";
-                // 12-13 (QX-U r3): Use the same material layout at confirmation.
-                ProjectRow(list, bridge ? "item_wood" : "item_seed_carrot",
-                    ready ? about : bridge ? "先完成阿栗的「工坊的木料」" : "请先回家园扩建", null, cost, "开工", () =>
-                {
-                    var r = act();
-                    session.Say(r.ok ? "完成了！" : r.reason == "ali" ? "先完成阿栗的「工坊的木料」" :
-                        r.reason == "away" ? "要在家园才能扩建" : "材料还不够");
-                    session.AfterAction();
-                }, ready && Progress.MissingFor(s, cost).Count == 0, true);
+                Offer(false);
+                Offer(true);
             }
             if (bridge) TowerSteps(list);
-        }
 
+            void Offer(bool kit)
+            {
+                var check = Progress.CheckExpansion(s, kit);
+                string what = kit ? $"东侧农田和南瓜种子 ×{Progress.ExpansionSeeds}" : "东侧农田";
+                string detail = check.reason == "full" ? "种子放不下，先腾一格" :
+                    check.reason == "away" ? "请先回家园" : kit ? "扩建后就能播种" : "自备种子";
+                ProjectRow(list, kit ? "item_seed_pumpkin" : "item_seed_carrot", what, detail,
+                    kit ? Progress.ExpansionKitCost : Progress.ExpandCost, kit ? "扩建含种子" : "只扩建",
+                    () => Finish(Progress.BuyExpansion(s, kit)), check.ok, !kit);
+            }
+
+            void Finish(Progress.BuildResult result)
+            {
+                session.AfterAction(result.ok ? (bridge ? "桥修好了！" : "东边的新农田已开垦") :
+                    result.reason switch { "ali" => Goals.BridgePrerequisite(s), "full" => "背包已满，先腾一格",
+                        "away" => "请先回家园", "done" => "已经完成了", _ => "材料还不够" });
+                if (result.ok) session.Save();
+            }
+        }
     }
 }

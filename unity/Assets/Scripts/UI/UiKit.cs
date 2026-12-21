@@ -339,8 +339,38 @@ namespace Lingmu.UI
         }
         // 12-12 (QT, precision round): Use the approved cuts where supplied, retaining legacy art for all other IDs.
         static readonly Dictionary<string, Sprite> kit6 = new Dictionary<string, Sprite>();
-        internal static Sprite Kit6(string name) => Load(kit6, "UI/Kit6/", name);
-        public static Sprite Icon(string itemId) => Kit6(itemId) ?? Load(icons, "Icons/Items/", itemId);
+        internal static Sprite Kit6(string name)
+        {
+            if (kit6.Count == 0)
+                foreach (var badge in Resources.LoadAll<Sprite>("UI/Waymarks")) kit6[badge.name] = badge;
+            if (name == "item_furn_rug") return Load(icons, "Icons/Items/", name);
+            return Load(kit6, "UI/Kit6/", name switch
+            {
+                "hud_bag" => "hud_fieldbag", "hud_map" => "hud_trailmap", _ => name
+            });
+        }
+        public static Sprite Icon(string itemId)
+        {
+            if (string.IsNullOrEmpty(itemId)) return null;
+            var art = Kit6(itemId) ?? Load(icons, "Icons/Items/", itemId);
+            if (art) return art;
+            var key = Rules.GameData.Item(itemId)?.icon;
+            return Kit6(key) ?? Load(icons, "Icons/Items/", key);
+        }
+
+        // Shared snack and crystal art needs the element as well as the item silhouette.
+        internal static Image ItemGlyph(Transform parent, string name, string id)
+        {
+            var art = KitGlyph(parent, name, Icon(id));
+            if (id != null && (id.StartsWith("item_treat_") || id.StartsWith("item_evo_shard_")))
+            {
+                var badge = KitGlyph(art.transform, "element", Kit("el_" + id.Substring(id.LastIndexOf('_') + 1)));
+                var r = badge.rectTransform;
+                r.anchorMin = new Vector2(.56f, 0); r.anchorMax = new Vector2(1, .44f);
+                r.offsetMin = r.offsetMax = Vector2.zero;
+            }
+            return art;
+        }
         public static Sprite Kit(string name) => Kit6(name) ?? Load(kit, "UI/Kit/", name);
 
         // 12-13 (QW, owner feedback): 种子标题和选中章共用边距与默认直径，避免各自估算。 建议
@@ -350,7 +380,7 @@ namespace Lingmu.UI
             KitGlyph(parent, "selection", Kit6("badge_check_yellow") ?? Kit("tick")).TopR(SelectionInset, SelectionInset, size, size);
         }
 
-        // 12-12 (QT, precision round): Limit grain to the paper, not the text. Inverse grey in alpha gives dst × (1 − .045 × (1 − grey)). 建议
+        // Put warm fibres under the type, never across the letters.
         // 12-12 (QT, precision round): Tile the approved gingham at its native repeat on textile panels. 建议
         internal static void Paper(Transform parent, bool pattern = false, float inset = 0, bool checks = false)
         {
@@ -361,7 +391,7 @@ namespace Lingmu.UI
             t.texture = art.texture;
             t.texture.wrapMode = TextureWrapMode.Repeat;
             // 12-12 (QT, precision round): Keep the gingham subordinate to overlaid type and element washes. 建议
-            t.color = checks ? new Color(1, 1, 1, .32f) : pattern ? Hex("937250", .05f) : new Color(0, 0, 0, .045f);
+            t.color = checks ? new Color(1, 1, 1, .32f) : pattern ? Hex("937250", .05f) : Hex("835735", .13f);
             t.Fit();
         }
 
@@ -456,6 +486,8 @@ namespace Lingmu.UI
             content.anchoredPosition = Vector2.zero;
             content.sizeDelta = size / fit;
             content.localScale = Vector3.one * fit;
+            // Rect callbacks can run before the final safe-area scale is applied.
+            foreach (var key in content.GetComponentsInChildren<UiPress>()) key.Fit();
         }
 
         public static RectTransform Rect(string name, Transform parent)
@@ -515,6 +547,35 @@ namespace Lingmu.UI
             return im;
         }
 
+        // Only the middle of the painting carries pigment. Keep its transparent feather on every side.
+        internal static RawImage DawnMist(RectTransform parent, float width, float y)
+        {
+            var paint = Rect("dawn mist", parent).gameObject.AddComponent<RawImage>();
+            paint.texture = Resources.Load<Texture2D>("Vfx/DawnVeil");
+            paint.raycastTarget = false;
+            paint.uvRect = new UnityEngine.Rect(0, .26f, 1, .46f);
+            paint.rectTransform.Middle(0, y, width, width * .265f);
+            paint.color = new Color(1, 1, 1, .76f);
+            return paint;
+        }
+
+        // Keep the underlying menu out of the evolution and celebration screens, even on a wide canvas.
+        internal static Image CloudSea(RectTransform screen, Color tint)
+        {
+            screen.gameObject.AddComponent<Image>().color = Hex("45577A");
+            var art = Resources.Load<Sprite>("UI/Title/title_bg");
+            var sky = Panel(screen, "cloud sea", tint, art, false);
+            if (art)
+            {
+                var fit = sky.gameObject.AddComponent<AspectRatioFitter>();
+                fit.aspectRatio = art.rect.width / art.rect.height;
+                fit.aspectMode = AspectRatioFitter.AspectMode.EnvelopeParent;
+            }
+            else sky.rectTransform.Fill();
+            Panel(screen, "edges", Hex("36294C", .32f), Vignette, false).rectTransform.Fill();
+            return sky;
+        }
+
         public static Image Panel(Transform parent, string name, Color color, Sprite sprite = null, bool raycast = true, bool shadow = false)
         {
             var im = Rect(name, parent).gameObject.AddComponent<Image>();
@@ -526,7 +587,14 @@ namespace Lingmu.UI
             switch (im.sprite.name)
             {
                 // 12-12 (QT, precision round): Match the bubble's shadow to its rim and inset the grain from the corners. 建议
-                case "panel": Cast(im, SheetCorner, 8, 18, .18f); Paper(im.transform, inset: 12); break;
+                case "panel":
+                    Cast(im, SheetCorner, 8, 18, .18f);
+                    // One print across the entire sheet. The ornaments belong in the margins.
+                    var paper = Rect("fibre", im.transform).Fill(13).gameObject.AddComponent<RawImage>();
+                    paper.texture = Kit6("island_stationery").texture;
+                    paper.color = new Color(1, 1, 1, .80f);
+                    paper.raycastTarget = false;
+                    break;
                 // 12-13 (QW, owner feedback): 姓名签投影与纸面圆角对齐，提示条用轻投影。 建议
                 case "speech": Cast(im, 36, 6, 10, .18f); Paper(im.transform, inset: 16); break;
                 case "speaker tab": Cast(im, 26, 3, 6, .16f); break;
@@ -542,7 +610,7 @@ namespace Lingmu.UI
                 case "empty":
                     // 12-13 (QW, owner feedback): 空槽水印是印在正文下方的底纹。 建议
                     var cloud = KitGlyph(im.transform, DecorationPrefix + "watermark", Kit6("orn_cloud"));
-                    cloud.rectTransform.Fill(32); cloud.color = new Color(1, 1, 1, .06f);
+                    cloud.rectTransform.Fill(32); cloud.color = new Color(1, .94f, .82f, .18f);
                     break;
                 default:
                     // 12-12 (QT, precision round): Match the non-intercepting launch plate to a real key. 建议
@@ -581,6 +649,22 @@ namespace Lingmu.UI
             t.fontSizeMin = Mathf.Min(t.fontSize, 20 * Unit);
             t.enableAutoSizing = t.fontSizeMax > t.fontSizeMin;
             return t;
+        }
+        // The field and title menus share one outlined atlas across both light skies and dark foliage.
+        static Material fieldInk;
+        internal static void FieldInk(TextMeshProUGUI t)
+        {
+            t.font = Bold;
+            t.color = Ivory;
+            // The damage-number outline swallows the strokes of small HUD text. Share a lighter variant.
+            if (!fieldInk && Resources.Load<Material>("Materials/FloatTextBold") is Material source)
+            {
+                fieldInk = new Material(source) { hideFlags = HideFlags.HideAndDontSave };
+                fieldInk.SetFloat(ShaderUtilities.ID_FaceDilate, .36f);
+                fieldInk.SetFloat(ShaderUtilities.ID_OutlineWidth, .20f);
+            }
+            if (fieldInk) t.fontSharedMaterial = fieldInk;
+            else FineEdge(t);
         }
         internal static void FineEdge(TextMeshProUGUI t)
         {
@@ -623,16 +707,36 @@ namespace Lingmu.UI
 
         // 12-13 (QW, owner feedback): 快捷键外部接收触摸，图标和名称在圆片内分行。 建议
         internal static RectTransform RoundKey(RectTransform parent, string name, Sprite sprite, string caption, Action click,
-            float x, float y, float pitch, bool right = false)
+            float x, float y, float pitch, bool right = false, bool floating = false)
         {
             var hit = Panel(parent, name, Color.clear, FlatSmall);
             var cell = right ? hit.TopR(x, y, pitch, pitch) : hit.TopL(x, y, pitch, pitch);
             // 12-13 (QW, owner feedback): 放大圆键图案，标题和图案在各自的行内。 建议
             float diameter = Mathf.Min(pitch - GridStep, 13 * GridStep);
+            if (floating)
+            {
+                // Keep the bag pickup animation on its own pivot, separate from the thumb target.
+                var face = Rect("disc", cell).Middle(0, 0, diameter, diameter);
+                var icon = KitGlyph(face, "icon", sprite);
+                icon.Middle(0, 2.25f * GridStep, 8.25f * GridStep, 8.25f * GridStep);
+                var shade = icon.GetComponent<Shadow>() ?? icon.gameObject.AddComponent<Shadow>();
+                shade.effectColor = Hex("3B271B", .44f);
+                shade.effectDistance = new Vector2(1, -3);
+                var title = Single(Label(face, caption, FsSub, Ivory, true));
+                FieldInk(title);
+                title.Middle(0, -4 * GridStep, diameter - GridStep, 3.75f * GridStep);
+                KitClick(hit, click, icon);
+                return cell;
+            }
             var disc = Panel(cell, "disc", Color.white, ButtonDisc, false, true).Middle(0, 0, diameter, diameter);
             KitClick(hit, click, disc.GetComponent<Image>());
             KitGlyph(disc, "icon", sprite).Middle(0, 1.8f * GridStep, 7 * GridStep, 7 * GridStep);
-            Single(Label(disc, caption, FsMin, WoodDark, true)).Middle(0, -3.5f * GridStep, diameter - 22, 3.5f * GridStep);
+            if (right)
+            {
+                var tab = Panel(disc, "caption", WoodMid, Capsule, false).Middle(0, -3.5f * GridStep, diameter - 24, 4 * GridStep);
+                Single(Label(tab, caption, FsMin, Ivory, true)).rectTransform.Fill(1);
+            }
+            else Single(Label(disc, caption, FsMin, WoodDark, true)).Middle(0, -3.5f * GridStep, diameter - 22, 3.5f * GridStep);
             return cell;
         }
         // 12-13 (QX-U, battle HUD): 战斗圆键把触区与圆纸面分开，图标和短名沿用 Kit6 的字号与按压反馈。 建议
@@ -775,7 +879,7 @@ namespace Lingmu.UI
         }
 
         internal static Button StepKey(RectTransform parent, string symbol, Action change) =>
-            Button(parent, symbol, Milk, WoodDark, FsHeading, change, HudFrost);
+            Button(parent, symbol, Cream, Ink, FsDisplay, change, KeyFace(Cream));
 
         // 12-13 (QW, owner feedback): 共用细滑轨，拖动范围覆盖滑块。 建议
         internal static Slider SliderRow(RectTransform row, float value)
@@ -962,7 +1066,7 @@ namespace Lingmu.UI
                     glyph.Dock(.5f, 1, .5f, 1, 0, -4, 4 * GridStep, 4 * GridStep);
                     label.Pad(4, 3, 4, 4.5f * GridStep);
                 }
-                else glyph.Dock(0, .5f, 0, .5f, GridStep, 2, 4 * GridStep, 4 * GridStep);
+                else glyph.Dock(0, .5f, 0, .5f, .5f * GridStep, 2, 4.5f * GridStep, 4.5f * GridStep);
                 key.GetComponent<UiPress>().Icon(glyph);
             // 12-13 (QW, owner feedback): 统一分段按钮、标签和提示点，留整行汉字空间。 建议
             }

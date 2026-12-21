@@ -105,13 +105,15 @@ namespace Lingmu.Game
         }
 
         // 12-13 (QX-H, characters): Shared between patrols and the ceremony. Match distance per authored 56/30-frame clip. 建议
-        internal static void SetPace(Animator actor, string key, float speed, bool smooth)
-        {
-            var (walk, run) = key switch
+        internal static (float walk, float run) Speeds(string key) => key switch
             {
                 "granny" => (.2938f, .676f), "ali" => (.585f, 1.534f),
                 "lumi" => (.4238f, 1.183f), _ => (.377f, .910f)
             };
+
+        internal static void SetPace(Animator actor, string key, float speed, bool smooth)
+        {
+            var (walk, run) = Speeds(key);
             float fraction = Mathf.Clamp01(speed / walk);
             float want = fraction * 368 / Mathf.Lerp(56, 368, fraction) + Mathf.InverseLerp(walk, run, speed);
             float param = smooth ? Mathf.MoveTowards(actor.GetFloat(Speed), want, Time.deltaTime * 14) : want;

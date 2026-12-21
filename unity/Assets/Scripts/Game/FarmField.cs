@@ -113,7 +113,7 @@ namespace Lingmu.Game
                 {
                     ripe = Farm.Ripe(p);
                     float g = p.days / (float)Mathf.Max(1, GameData.Crops[p.crop].days);
-                    int stage = ripe ? 2 : g < 0.34f ? 0 : g < 0.67f ? 1 : 2;
+                    int stage = ripe ? 2 : p.days == 0 ? 0 : g < .66f ? 1 : 2;
                     key = $"{p.crop}:{stage}:{(ripe ? 1 : 0)}";
                 }
                 if (key == v.shown) continue;
@@ -122,9 +122,14 @@ namespace Lingmu.Game
                 v.produce.gameObject.SetActive(ripe);
                 if (key == null) continue;
                 var parts = key.Split(':');
-                var (mesh, mat) = Plant(parts[0], int.Parse(parts[1]));
+                int growth = int.Parse(parts[1]);
+                var (mesh, mat) = Plant(parts[0], growth);
                 v.leafMesh.sharedMesh = mesh; v.leaves.sharedMaterial = mat;
-                mpb.Clear(); if (parts[0] == "starwheat" && ripe) mpb.SetColor("_Color", new Color(1.25f, 1.05f, 0.55f)); v.leaves.SetPropertyBlock(mpb);   // ripe starwheat turns gold
+                mpb.Clear();
+                if (parts[0] == "starwheat" && ripe) mpb.SetColor("_Color", new Color(1.25f, 1.05f, 0.55f));
+                else if (growth == 0 && mat.HasProperty("_Color"))
+                    mpb.SetColor("_Color", mat.GetColor("_Color") * new Color(1.14f, 1.08f, .94f));
+                v.leaves.SetPropertyBlock(mpb);   // ripe starwheat turns gold
                 if (ripe)
                 {
                     v.produceMesh.sharedMesh = Produce(parts[0]);

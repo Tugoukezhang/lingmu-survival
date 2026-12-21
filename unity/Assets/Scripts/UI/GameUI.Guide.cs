@@ -14,7 +14,7 @@ namespace Lingmu.UI
         static int warnedDay = -1;
         static bool followShip;
         RectTransform goalMarker, goalArrow, nightStrip, duskActions, bagCell, flyLayer;
-        TextMeshProUGUI nightText;
+        TextMeshProUGUI nightText, edgeName;
         GoalView goal;
         Vector3? goalAt;
         SpriteRenderer ring;
@@ -28,7 +28,9 @@ namespace Lingmu.UI
             goalMarker = Rect("goal mark", flyLayer).Dock(0, 0, .5f, 0, 0, 0, 65, 65);
             var mk = KitImage(goalMarker, "quest_mark", 65); mk.rectTransform.Fill(); UiMotion.Bob(mk, 5, .8f);
             goalArrow = Panel(flyLayer, "goal arrow", Yellow, Pointer, false).Dock(0, 0, .5f, .5f, 0, 0, 78, 78);
-            KitImage(goalArrow, "quest_mark", 36).Middle(-8, 0, 36, 36);
+            var badge = Panel(goalArrow, "target", Cream, FlatCircle, false).Middle(-10, 0, 58, 58);
+            edgeName = Single(Label(badge, "", FsMin, WoodDark, true));
+            edgeName.Middle(0, 0, 51, 36);
             goalMarker.gameObject.SetActive(false); goalArrow.gameObject.SetActive(false);
             var rg = new GameObject("action ring"); ring = rg.AddComponent<SpriteRenderer>();
             ring.sprite = GroundRing; ring.color = Hex("ffe29b", .89f); ring.sortingOrder = 50;
@@ -36,7 +38,7 @@ namespace Lingmu.UI
 
             // 12-12 (QT, precision round): Keep dusk copy on cocoa, with more width for the five-character return action. 建议
             // 12-13 (QW, owner feedback): 给任务条留出展开读数的高度，追踪印章不再挤压正文。 建议
-            nightStrip = Panel(statusRt, "fog strip", FloatInk, Capsule, false).Dock(1, 1, 0, 1, GridStep, 0, 36 * GridStep, 5 * GridStep);
+            nightStrip = Panel(statusRt, "fog strip", FieldGlass, Capsule, false).Dock(1, 1, 0, 1, GridStep, 0, 36 * GridStep, 5 * GridStep);
             nightText = Single(Label(nightStrip, "", FsMin, Ivory, true)); nightText.Pad(8, 0, 8, 0);
             // 12-13 (QW, owner feedback): 给任务条留出展开读数的高度，追踪印章不再挤压正文。 建议
             duskActions = Rect("dusk actions", nightStrip).Dock(0, 0, 0, 1, 0, -GridStep, 36 * GridStep, Target);
@@ -61,13 +63,8 @@ namespace Lingmu.UI
         void RefreshGoal()
         {
             var s = session.S;
-            // 12-13 (QX-U r2): 主动选择灯塔时在小镇指路，交付或离镇后恢复普通目标。
-            if (followGoal == "town:lighthouse" && (s.player.area != "town" || s.world?.lighthouseBossDone == true))
-                followGoal = null;
-            goal = followGoal == "town:lighthouse" && s.world?.bridge == true
-                ? new GoalView { id = followGoal, area = "town", line = "town", place = "lighthouse",
-                    text = s.world.lighthouseLit ? "天黑后去灯塔驱散浓雾" : "去灯塔交付材料" }
-                : Goals.Pick(s, followGoal);
+            goal = Goals.Pick(s, followGoal);
+            if (followGoal != null && goal?.id != followGoal) followGoal = null;
             if (followShip && s.player.area == "expedition")
                 goal = new GoalView { id = "ship", text = "沿路回到飞艇", line = "guide", area = "expedition", place = "airship" };
             goalAt = null; goalCard.gameObject.SetActive(goal != null);
@@ -75,6 +72,16 @@ namespace Lingmu.UI
             var area = session.Area;
             bool here = area && goal.area == area.Id;
             string place = here ? goal.place : Goals.Exit(area?.Id, goal.area);
+            edgeName.text = place switch
+            {
+                "lighthouse" => "灯塔", "north" => "北桥", "dock" => "码头", "airship" => "飞艇",
+                "bridge" => "小镇", "home" => "家园", "door" => here || area?.Id == "home" ? "小屋" : "院子",
+                "npc:ali" => "阿栗", "npc:lumi" => "露米", "npc:granny" => "奶奶",
+                "storage" => "仓库", "ship" => "出货", "gather" => "采集", "wild" => "野宠",
+                "expand" => "扩田", "decorate" => "布置", "tent" => "帐篷", "chest" => "宝箱",
+                "fountain" => "喷泉", "basket" => "果蔬", "npc" => "居民",
+                _ => place?.StartsWith("plot:") == true ? "农田" : "目标"
+            };
             if (area && session.player && place != null)
                 goalAt = area.FindPlace(place == "bridge" && here && area.Id == "town" ? "north" : place, session.player.position);
             if (goal.area != null && area && !here)
@@ -82,6 +89,9 @@ namespace Lingmu.UI
                 goalText.text = place switch
                 {
                     "dock" => spot?.kind == "dock" ? "登艇去远征岛" : "前往飞艇码头",
+                    "bridge" when goal.place == "lighthouse" && s.world?.lighthouseLit == true => "19:00 到午夜 · 去小镇灯塔",
+                    "bridge" when goal.place == "lighthouse" => "去小镇灯塔 · " + goal.text.Replace("灯塔 · ", "").Replace("去灯塔", ""),
+                    "bridge" when goal.id == "main:bridge" => goal.text,
                     "bridge" => "过吊桥去风铃小镇", "airship" => "坐飞艇回家园",
                     "door" when area.Id == "home" => "走进小屋",
                     // 12-05 (review): in the cottage the next step is the door out, not "go home" — you are home
@@ -101,6 +111,11 @@ namespace Lingmu.UI
                 "guide:water" => "给作物浇水", "guide:ship" => "把收成放入出货箱",
                 "guide:storage" => "把一件材料存入仓库", "guide:buy_book" => "在杂货铺买本技能书",
                 "guide:decorate" => "在布置板摆一件家具",
+                "main:lighthouse" when spot?.kind == "lighthouse" && spot.verb == "驱散浓雾" => "午夜前开启灯塔挑战",
+                "main:lighthouse" when here && spot?.kind == "north" => "再靠近北桥头，操作灯塔",
+                "main:lighthouse" when here && s.world?.lighthouseLit == true =>
+                    Lighthouse.CanStart(s) ? "在北桥头驱散浓雾" : "19:00 后到北桥头驱散浓雾",
+                "main:lighthouse" when here => "北桥头 · " + goal.text.Replace("灯塔 · ", ""),
                 "main:town" or "main:cozy" => "和铃奶奶聊聊", "main:explore" => "寻找野生伙伴",
                 _ => goal.text
             };
@@ -134,7 +149,12 @@ namespace Lingmu.UI
                 var target = goalAt.Value; var d = target - session.player.position;
                 float dist = new Vector2(d.x, d.z).magnitude;
                 show = dist > 2.5f;
-                if (show) PlaceMarker(cam, target + Vector3.up * 2.2f);
+                if (show)
+                {
+                    if (goal?.place == "lighthouse" && session.Area is TownArea town)
+                        PlaceMarker(cam, town.TowerFoot + Vector3.up * (Lingmu.World.LighthouseView.ModelHeight + .18f));
+                    else PlaceMarker(cam, target + Vector3.up * 2.2f);
+                }
             }
             if (!show) { goalMarker.gameObject.SetActive(false); goalArrow.gameObject.SetActive(false); }
         }
@@ -149,6 +169,12 @@ namespace Lingmu.UI
                 var at = spot.pos + Vector3.up * .06f; float size = 1.5f + .065f * Mathf.Sin(Time.unscaledTime * 4);
                 // 12-13 (QV merge review): a 1.5 m ring spilled over the neighbouring plots. A plot ring stays inside its own 1 m tile. 建议
                 if (spot.kind == "plot") { at.y += .02f; size = .88f + .04f * Mathf.Sin(Time.unscaledTime * 4); }
+                else if (session.Area is TownArea town && spot.kind is "north" or "lighthouse")
+                {
+                    // Keep each cue above the paving on its own side of the interaction boundary.
+                    at = (spot.kind == "lighthouse" ? town.BridgeApproach : spot.pos + Vector3.back * .52f) + Vector3.up * .1f;
+                    size *= .67f;
+                }
                 else Lingmu.World.OutdoorFixture.FitDeck(ref at, ref size, .48f);   // 12-07: stays on a dock's boards
                 ring.transform.position = at;
                 ring.transform.localScale = Vector3.one * size;
@@ -213,7 +239,7 @@ namespace Lingmu.UI
             if (clear != at) { at = clear; AvoidControls(); }
             goalArrow.anchoredPosition = at;
             float angle = Mathf.Atan2(d.y, d.x) * Mathf.Rad2Deg;
-            goalArrow.localEulerAngles = new Vector3(0, 0, angle); goalArrow.GetChild(0).localEulerAngles = new Vector3(0, 0, -angle);
+            goalArrow.localEulerAngles = new Vector3(0, 0, angle); edgeName.rectTransform.localEulerAngles = new Vector3(0, 0, -angle);
         }
         // 12-08 (QO, Antigravity round 7 #8: "the 起雾了 capsule's lower edge is covered by the yellow ! pointer"): the goal
         // marker and the edge arrow step down under the fog strip and any toast that is showing (both hang from the top).
@@ -260,9 +286,9 @@ namespace Lingmu.UI
         {
             var s = session.S;
             if (s.player.area != "expedition" || !(session.Area is ExpeditionArea ex) || !session.player)
-            { nightStrip.gameObject.SetActive(false); clockText.color = WoodDark; return; }
+            { nightStrip.gameObject.SetActive(false); clockText.color = Ivory; return; }
             bool fog = Night.IsFoggy(s.clock);
-            clockText.color = !fog && (s.clock >= 19 * 60 || s.clock < GameTime.DayStart) ? goldDistance : WoodDark;
+            clockText.color = !fog && (s.clock >= 19 * 60 || s.clock < GameTime.DayStart) ? Yellow : Ivory;
             if (fog)
             {
                 nightText.text = Guide.FogTip; duskActions.gameObject.SetActive(false);
@@ -289,13 +315,14 @@ namespace Lingmu.UI
             bool photo = s.world?.endingPhotoJpeg != null;
             // 12-12 (QR, review round 9): Size the goals sheet for the new two-line rows. 建议
             // 12-13 (QW, owner feedback): 将指引、地点和操作分列，长内容可换行，选中行单独强调。 建议
-            var b = NewBox("现在可以做", new Vector2(124 * GridStep, Mathf.Min(96 * GridStep, 18 * GridStep + Mathf.Max(1, all.Count) * 17 * GridStep + (photo ? TouchMin : 0))));
+            var b = NewBox("现在可以做", new Vector2(124 * GridStep, Mathf.Min(96 * GridStep, 18 * GridStep + Mathf.Max(1, all.Count) * 17 * GridStep + (photo ? TouchMin : 0) + (s.world?.lighthouseLit == true ? 10 * GridStep : 0))));
             var list = List(b, 12 * GridStep);
             if (photo)
             {
                 var link = Button(list, EndingLines.Text.photo_card.title, Cream, WoodDark, FsBody, () => Open("endingPhoto"), FlatSmall);
                 ((RectTransform)link.transform).sizeDelta = new Vector2(0, TouchMin);
             }
+            if (s.world?.lighthouseLit == true) LampNotes(list);
             if (all.Count == 0) { Label(list, "今天的事都做完了，随便逛逛吧", FsBody, Ink).rectTransform.sizeDelta = new Vector2(0, 100); return; }
             foreach (var g in all)
             {

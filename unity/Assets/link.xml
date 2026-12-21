@@ -2,4 +2,9 @@
 <linker>
   <assembly fullname="Lingmu.Runtime" preserve="all" />
   <assembly fullname="Newtonsoft.Json" preserve="all" />
+  <!-- CreatePrimitive chooses its collider at runtime, outside the C# call graph. -->
+  <assembly fullname="UnityEngine.PhysicsModule">
+    <type fullname="UnityEngine.SphereCollider" preserve="all" />
+    <type fullname="UnityEngine.CapsuleCollider" preserve="all" />
+  </assembly>
 </linker>

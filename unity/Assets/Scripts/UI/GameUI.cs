@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Linq;
@@ -36,7 +36,7 @@ namespace Lingmu.UI
         // 12-12 (QT, precision round): Keep one bite alert and ring for the lifetime of the HUD. 建议
         Image phaseIcon, actionIcon, actionPlate;
         RectTransform biteAlert, biteRing;
-        string shownVerb, shownKind, shownDetail;
+        string shownVerb, shownKind, shownDetail, shownFood;
         RectTransform actionHint;
         TextMeshProUGUI actionHintText;
         RectTransform moreTray, cloverIcon, goalCard;
@@ -51,6 +51,7 @@ namespace Lingmu.UI
         // 12-12 (QR, review round 9): Space adjacent targets for a 320 dp landscape height. 建议
         // 12-13 (QW, owner feedback): 小圆片保留独立触区，在 320 dp 屏高下也能并排点按。 建议
         const float MenuPitch = 16 * GridStep;
+        static readonly Color FieldGlass = Hex("203F39", .80f);
         Vector2 joyRest, joyOrigin;
         readonly List<(RectTransform r, CanvasGroup g, float until)> toasts = new List<(RectTransform, CanvasGroup, float)>();
         readonly List<RaycastResult> uiHits = new List<RaycastResult>();
@@ -147,9 +148,8 @@ namespace Lingmu.UI
             var north = Panel(miniRoot, "north", WoodDark, FlatCircle, false).Dock(.5f, 1, .5f, .5f, 0, -GridStep, 4 * GridStep, 4 * GridStep);
             Single(Label(north, "N", FsMin, Cream, true)).rectTransform.Fill();
 
-            // 12-12 (QT, precision round): Seat both meters beneath the same clock baseline. Leave the middle of the sky open. 建议
-            // 12-13 (QW, owner feedback): 压缩状态和菜单，按安全区网格留出世界视野。 建议
-            var status = Panel(hudRoot, "status", Color.white, GoalWash, true).TopL(21 * GridStep, 4 * GridStep, 44 * GridStep, 13 * GridStep);
+            // A transparent target still owns tap-to-peek. The clock, gauges and paper map read as one group.
+            var status = Panel(hudRoot, "status", Color.clear, FlatSmall).TopL(21 * GridStep, 4 * GridStep, 44 * GridStep, 13 * GridStep);
             statusRt = status;
             miniRoot.SetAsLastSibling();
             // 12-13 (QW, owner feedback): 查看数值时按游戏帧计时，慢速截图不会跳过提示。 建议
@@ -160,8 +160,9 @@ namespace Lingmu.UI
             clockText = Single(Label(status, "", FsHeading, WoodDark, false, TextAlignmentOptions.Left));
             clockText.TopL(11 * GridStep, GridStep, 11 * GridStep, 5 * GridStep);
             dayText = Single(Label(status, "", FsSub, Ink, true)); dayText.TopL(22 * GridStep, GridStep, 12 * GridStep, 5 * GridStep);
-            Panel(status, "rule", Rule, FlatSmall, false).TopL(34 * GridStep, 2 * GridStep, 2, 3 * GridStep);
+            Panel(status, "rule", Hex("FFF4CC", .72f), FlatSmall, false).TopL(34 * GridStep, 2 * GridStep, 2, 3 * GridStep);
             phaseText = Single(Label(status, "", FsMin, Muted, true)); phaseText.TopL(35 * GridStep, GridStep, 8 * GridStep, 5 * GridStep);
+            FieldInk(clockText); FieldInk(dayText); FieldInk(phaseText);
             KitImage(status, "heart", 4 * GridStep).TopL(5 * GridStep, 7 * GridStep, 4 * GridStep, 4 * GridStep);
             hpBar = MakeBar(status, "hp", Red); hpBar.root.TopL(10 * GridStep, 8 * GridStep, 12 * GridStep, 2 * GridStep);
             KitGlyph(status, "food", Icon("item_berry")).TopL(24 * GridStep, 7 * GridStep, 4 * GridStep, 4 * GridStep);
@@ -169,7 +170,7 @@ namespace Lingmu.UI
             foreach (var bar in new[] { hpBar, hungerBar })
             {
                 // 12-13 (QW, owner feedback): 仪表读数用高对比短提示，不和明亮场景混在一起。 建议
-                var peek = Panel(bar.root, "reading", Color.white, TipCard, false).Dock(.5f, 0, .5f, 1, 0, -6, 128, 38);
+                var peek = Panel(bar.root, "reading", FieldGlass, Capsule, false).Dock(.5f, 0, .5f, 1, 0, -6, 128, 38);
                 bar.value.rectTransform.SetParent(peek, false); bar.value.rectTransform.Fill(); bar.value.color = Ivory;
             }
             // 12-12 (QT, precision round): Hold a separate strip for dream and tap-to-peek values. 建议
@@ -177,13 +178,11 @@ namespace Lingmu.UI
             dreamChip = Chip(status, "好梦", Cream, 26 * GridStep, 4 * GridStep).TopL(0, 16 * GridStep, 26 * GridStep, 4 * GridStep);
             dreamText = dreamChip.GetComponentInChildren<TextMeshProUGUI>(); dreamChip.gameObject.SetActive(false);
 
-            // 12-12 (QT, precision round): A translucent cocoa ground holds up against clouds and a backlit forest. 建议
-            // 12-13 (QW, owner feedback): 追踪标记自带轮廓，移除多余圆底。 建议
-            // 12-13 (QW, owner feedback): 提示徽记保持在纸片内，避开文字。 建议
-            goalCard = Panel(hudRoot, "goal", Color.white, TipCard, true).TopL(65, 235, 536, 88);
-            KitImage(goalCard, "badge_exclaim_circle", 68).Dock(0, .5f, .5f, .5f, 40, 0, 68, 68);
+            // The seal and the route line float directly over the scenery. Keep the full tracker clickable.
+            goalCard = Panel(hudRoot, "goal", Color.clear, FlatSmall).TopL(65, 235, 536, 88);
+            KitImage(goalCard, "badge_exclaim_circle", 6 * GridStep).Dock(0, .5f, .5f, .5f, 4 * GridStep, 0, 6 * GridStep, 6 * GridStep);
             goalText = Label(goalCard, "", FsSub, Ivory, true, TextAlignmentOptions.Left);
-            // 12-13 (QW, owner feedback): 压缩状态和菜单，按安全区网格留出世界视野。 建议
+            FieldInk(goalText);
             goalText.Pad(8 * GridStep, GridStep * .5f, 2 * GridStep, GridStep * .5f);
             // a guide line must never end in "…" (11-27 review): shrink a little and wrap to a second line first
             // (TMP's auto-size counts an ellipsis as "fits", so the overflow mode must be Overflow for it to shrink at all)
@@ -204,18 +203,14 @@ namespace Lingmu.UI
                     UiMotion.PopOut(moreTray, moreTray);
                 else { moreTray.gameObject.SetActive(true); UiMotion.PopIn(moreTray); }
             }, 2);
-            // 12-12 (QT, precision round): The coin is inset in its own translucent counter. 建议
-            // 12-13 (QW, owner feedback): 压缩状态和菜单，按安全区网格留出世界视野。 建议
-            var clover = Panel(hudRoot, "clover", Hex("6B5140", .82f), Capsule, false).TopR(6 * GridStep, 18 * GridStep, 20 * GridStep, 6 * GridStep);
-            // 12-13 (QW, owner feedback): 货币留出上下内距。 建议
-            cloverIcon = Clover(clover, 50).TopL(6, 4, 50, 50);
-            // 12-13 (QW, owner feedback): 压缩状态和菜单，按安全区网格留出世界视野。 建议
-            cloverText = Single(Label(clover, "", FsBody, Ivory, true, TextAlignmentOptions.Right)); cloverText.Pad(62, 0, 21, 0);
-            // 12-12 (QT, precision round): Anchor the expanded sticker row to More with a contrasting paper inset. 建议
-            // 12-13 (QW, owner feedback): 压缩状态和菜单，按安全区网格留出世界视野。 建议
-            moreTray = Panel(hudRoot, "more", Color.white, PanelFrame).TopR(4 * GridStep, 26 * GridStep, MenuPitch * 5, MenuPitch);
-            Panel(moreTray, "menu inset", CreamDark, FlatSmall, false).rectTransform.Fill(10);
-            Panel(moreTray, "menu pointer", Cream, Direction, false).TopR(55, -13, 42, 22);
+            // Keep the balance and its coin together as digit count changes.
+            var clover = Rect("clover", hudRoot).TopR(6 * GridStep, 18 * GridStep, 20 * GridStep, 6 * GridStep);
+            cloverIcon = Clover(clover, 5 * GridStep).TopL(0, GridStep * .5f, 5 * GridStep, 5 * GridStep);
+            cloverText = Single(Label(clover, "", FsBody, Ivory, true, TextAlignmentOptions.Right));
+            FieldInk(cloverText);
+            cloverText.Pad(6 * GridStep, 0, 0, 0);
+            moreTray = Panel(hudRoot, "more", FieldGlass, Capsule).TopR(4 * GridStep, 26 * GridStep, MenuPitch * 5, MenuPitch);
+            Panel(moreTray, "menu pointer", FieldGlass, Direction, false).TopR(MenuPitch * .5f - 21, -13, 42, 22);
             MenuCell(moreTray, "hud_quest", "任务", () => Open("daily"), 0);
             var pets = MenuCell(moreTray, "hud_pets", "伙伴", () => OpenParty("care"), 1);
             // 12-12 (QT, precision round): A tiny cream rim keeps the coral alert legible. 建议
@@ -243,19 +238,17 @@ namespace Lingmu.UI
             joyKnobGroup = joyBase.gameObject.AddComponent<CanvasGroup>();
             joyKnobGroup.alpha = .38f;
 
-            // 12-12 (QT, precision round): Keep the hold listener on the original button and all illustrations non-raycastable. 建议
-            // 12-13 (QW, owner feedback): 交互盘和菜单使用一致的暖色下沿投影。 建议
-            actionBtn = Button(hudRoot, "互动", Color.white, WoodDark, KeyType, ClickAction, Disc);
+            // The smaller illustrated face sits within the original touch rectangle. Only the parent takes input.
+            actionBtn = Button(hudRoot, "互动", Color.clear, Ivory, KeyType, ClickAction, FlatCircle);
             actionHold = actionBtn.gameObject.AddComponent<HoldButton>(); actionHold.Down = OnActionDown;
-            // 12-13 (QW, owner feedback): 压缩状态和菜单，按安全区网格留出世界视野。 建议
             actionBtn.Dock(1, 0, .5f, .5f, -17 * GridStep, 16 * GridStep, 19 * GridStep, 19 * GridStep);
             actionText = actionBtn.GetComponentInChildren<TextMeshProUGUI>();
-            actionPlate = Panel(actionBtn.transform, "action disc", Sky, FlatCircle, false);
-            actionPlate.rectTransform.Fill(10); actionPlate.transform.SetAsFirstSibling();
-            // 12-13 (QW, owner feedback): 图标和动词的矩形分离。 建议
-            actionIcon = KitImage(actionBtn.transform, "act_pick", 84); actionIcon.Middle(0, 29, 84, 84);
-            // 12-13 (QW, owner feedback): 工具提示压暗衬底并保留左右内距。 建议
-            actionHint = Panel(actionBtn.transform, "action detail", Color.white, TipCard, false).Dock(1, 1, 1, 0, GridStep, 3 * GridStep, 23 * GridStep, 5 * GridStep);
+            FieldInk(actionText);
+            actionPlate = ActionFace(actionBtn.transform, "action disc", Sky);
+            actionBtn.targetGraphic = actionPlate;
+            actionIcon = KitImage(actionBtn.transform, "act_pick", 10 * GridStep);
+            actionIcon.Middle(0, 2.5f * GridStep, 10 * GridStep, 10 * GridStep);
+            actionHint = Panel(actionBtn.transform, "action detail", FieldGlass, Capsule, false).Dock(1, 1, 1, 0, GridStep, 3 * GridStep, 23 * GridStep, 5 * GridStep);
             actionHintText = Single(Label(actionHint, "", FsMin, Ivory, true)); actionHintText.Pad(18, 0, 18, 0);
             // 12-12 (QT, precision round): The rod operates on pointer down. Keep the hint and moving water clear of the hit surface. 建议
             actionHint.gameObject.SetActive(false); actionBtn.gameObject.SetActive(false);
@@ -515,8 +508,18 @@ namespace Lingmu.UI
         RectTransform MenuCell(RectTransform tray, string icon, string caption, Action act, int i)
         {
             // 12-13 (QW, owner feedback): 压缩状态和菜单，按安全区网格留出世界视野。 建议
-            return RoundKey(tray, "button " + caption, Kit(icon), caption, act, i * MenuPitch, 0, MenuPitch);
+            return RoundKey(tray, "button " + caption, Kit(icon), caption, act, i * MenuPitch, 0, MenuPitch, floating: true);
         }
+        static Color ActionTint(Color tint) => Color.Lerp(tint, Hex("FFF5DB", .76f), .61f);
+        static Image ActionFace(Transform parent, string name, Color tint)
+        {
+            var rim = Panel(parent, "action rim", Hex("FFF6DF", .78f), FlatCircle, false)
+                .Middle(0, 2.5f * GridStep, 13.5f * GridStep, 13.5f * GridStep);
+            var plate = Panel(rim, name, ActionTint(tint), FlatCircle, false);
+            plate.rectTransform.Fill(5);
+            return plate;
+        }
+
         void ShowVerb(string verb)
         {
             // 12-12 (QT, precision round): Clear stale pulses on a lost prompt even if the last matching spot is shown again. 建议
@@ -537,18 +540,34 @@ namespace Lingmu.UI
                     actionHint.sizeDelta = new Vector2(Mathf.Clamp(GridCeil(actionHintText.GetPreferredValues(hint).x + 4 * GridStep), 11 * GridStep, 56 * GridStep), 5 * GridStep);
                 }
             }
-            if (shownVerb == verb && shownKind == spot.kind) return;
+            // Nearby companions can offer different foods under the same verb.
+            string food = verb == "喂食" ? spot.data as string : null;
+            if (shownVerb == verb && shownKind == spot.kind && shownFood == food) return;
+            shownFood = food;
             shownKind = spot.kind;
             shownVerb = verb; actionText.text = verb;
-            bool bridge = spot?.kind is "home" or "bridge" or "north";
-            // 12-12 (QT, precision round): Show the rod on both fishing states; preserve existing verb labels. 建议
-            var s = spot.kind == "fish" ? Icon("item_rod") ?? Icon("item_fish") : Kit(bridge ? "act_build" : ActionIcon(verb));
+            var s = verb switch
+            {
+                "喝茶" => Kit("act_tea"),
+                "摸摸" => Kit("hud_pets"),
+                "喂食" => Icon(food) ?? Icon("item_berry"),
+                "陪它休息" or "起身" => Icon("item_furn_petbed"),
+                "看一眼" => Kit5("icon_compass"),
+                "看信" => Kit("hud_mail") ?? Icon("item_letter"),
+                "看手记" => Kit5("icon_book_open"),
+                "收下礼物" => Kit5("icon_gift"),
+                "开灯" or "关灯" => Icon("item_furn_lamp"),
+                "驱散" or "驱散浓雾" => Kit("sparkle"),
+                _ when spot.kind == "fish" => Icon("item_rod") ?? Icon("item_fish"),
+                _ when spot.kind is "home" or "bridge" => Kit("act_build"),
+                _ => Kit(ActionIcon(verb))
+            };
             actionIcon.sprite = s; actionIcon.enabled = s;
-            // 12-12 (QT, precision round): Theme only the inner disc and preserve variable verb text. 建议
-            actionPlate.color = spot.kind == "fish" || verb.Contains("睡") ? Sky :
-                verb.Contains("砍") || verb.Contains("敲") ? Hex("EAB477") : Hex("BBD99E");
-            // 12-13 (QW, owner feedback): 压缩状态和菜单，按安全区网格留出世界视野。 建议
-            actionText.Pad(1.5f * GridStep, s ? 2.5f * GridStep : GridStep, 1.5f * GridStep, s ? 11 * GridStep : GridStep);
+            actionPlate.color = ActionTint(spot.kind == "fish" || verb.Contains("睡") ? Sky :
+                verb.Contains("砍") || verb.Contains("敲") ? Hex("EAB477") : Hex("BBD99E"));
+            // A label-only action uses the centre of the key rather than leaving an empty picture above it.
+            ((RectTransform)actionPlate.transform.parent).anchoredPosition = s ? Vector2.up * (2.5f * GridStep) : Vector2.zero;
+            actionText.Pad(GridStep, s ? 0 : GridStep, GridStep, s ? 14 * GridStep : GridStep);
         }
         static string ActionDetail(Spot s)
         {
@@ -561,6 +580,7 @@ namespace Lingmu.UI
                 if (s.verb == "收竿") return s.label == "!" ? "现在收竿" : "等鱼咬钩";
                 return s.label?.Contains("朝艇") == true ? "转身朝飞艇可登艇" : "看到叹号时收竿";
             }
+            if (s.kind == "lighthouse" && s.verb == "驱散浓雾") return "每弹先沾光，再撞雾罩";
             string line = s.label;
             if (string.IsNullOrEmpty(line)) return null;
             int sep = line.IndexOf(" · ", StringComparison.Ordinal);
@@ -582,7 +602,12 @@ namespace Lingmu.UI
             var s = session.S; RefreshClock();
             SetBar(hpBar, s.player.hp / (float)Mathf.Max(1, s.player.hpMax), $"{s.player.hp}/{s.player.hpMax}");
             SetBar(hungerBar, s.player.hunger / (float)Mathf.Max(1, s.player.hungerMax), $"{s.player.hunger}/{s.player.hungerMax}");
-            cloverText.text = s.clover.ToString();
+            if (lastClover != s.clover)
+            {
+                cloverText.text = s.clover.ToString();
+                float width = Mathf.Clamp(GridCeil(cloverText.GetPreferredValues().x) + 7 * GridStep, 12 * GridStep, 20 * GridStep);
+                ((RectTransform)cloverText.transform.parent).SetSizeWithCurrentAnchors(RectTransform.Axis.Horizontal, width);
+            }
             // 12-13 (QW, owner feedback): 余额变化采用与 HUD 动画一致的游戏时间。 建议
             if (lastClover >= 0 && s.clover > lastClover) wiggleUntil = Time.time + .35f;
             lastClover = s.clover; UpdateBarLabels();
@@ -748,6 +773,7 @@ namespace Lingmu.UI
 
         void RetireBox()
         {
+            dim.sprite = null;
             if (box) { box.gameObject.SetActive(false); Destroy(box.gameObject); }
             box = null;
         }
@@ -758,7 +784,14 @@ namespace Lingmu.UI
             // 12-13 (QW, owner feedback): 统一弹窗边距、标题与列表纵向节奏。 建议
             size = new Vector2(GridCeil(size.x), GridCeil(size.y));
             // 12-13 (QW, owner feedback): 通知还在显示时，切换页面也重新计算留白。 建议
-            box = Framed(modalSafe, "panel").Middle(0, 0, size.x, size.y);
+            bool meadow = openPanel == "party";
+            if (meadow)
+            {
+                dim.sprite = Resources.Load<Sprite>("UI/CompanionMeadow");
+                dim.color = Color.white;
+            }
+            var sheet = meadow ? Panel(modalSafe, "panel", Color.clear, FlatSmall) : Framed(modalSafe, "panel");
+            box = sheet.Middle(0, 0, size.x, size.y);
             if (toasts.Count > 0) FitModal();
             bool store = openPanel is "shop" or "seeds";
             if (store)
@@ -769,8 +802,13 @@ namespace Lingmu.UI
                 for (int i = 0; i < n; i++)
                     Panel(box, "canopy", i % 2 == 0 ? Hex("EEAA98") : Milk, Awning, false).TopL(28 + i * w, 1, w, 68);
             }
-            // 12-13 (QW, owner feedback): 伙伴页沿用背包的浅纸和短飘带，给图鉴入口留白。
-            if (openPanel is "dex" or "settings") KitHeading(box, title, size.x);
+            if (meadow)
+            {
+                var titleBar = Panel(box, "heading", Hex("254D46", .88f), Capsule, false).TopL(3 * GridStep, GridStep, 27 * GridStep, 9 * GridStep);
+                KitImage(titleBar, "hud_pets", 6 * GridStep).Middle(-7 * GridStep, 0, 6 * GridStep, 6 * GridStep);
+                Single(Label(titleBar, title, FsTitle, Ivory, true)).Middle(3 * GridStep, 0, 12 * GridStep, 7 * GridStep);
+            }
+            else if (openPanel is "dex" or "settings") KitHeading(box, title, size.x);
             else
             {
                 bool centre = openPanel is "confirm" or "leave";
@@ -778,7 +816,7 @@ namespace Lingmu.UI
                 {
                     // 12-12 (QT, precision round): Give each remaining sheet its own existing action seal. 建议
                     // 12-13 (QW, owner feedback): 飘带用菜单里的伙伴爪印。
-                    "party" => "hud_pets", "bag" => "hud_bag", "goals" => "hud_quest", "daily" => "hud_daily", "craft" => "hud_craft",
+                    "bag" => "hud_bag", "goals" => "hud_quest", "daily" => "hud_daily", "craft" => "hud_craft",
                     "storage" => "act_chest", "ship" => "act_ship", "camp" => "act_fire", "works" => "act_build",
                     "report" => "hud_daily",
                     "confirm" or "leave" => "badge_exclaim_circle", _ => "orn_sprout"
@@ -794,7 +832,7 @@ namespace Lingmu.UI
             }
             // 12-13 (QW, owner feedback): 统一弹窗边距、标题与列表纵向节奏。 建议
             // 12-13 (QX-U r2): 关闭热区与表单共用行高，其他旧页面保留原有锚点。 建议
-            float closeSize = openPanel is "party" or "bag" or "storage" or "shop" or "craft" or "ship" or "seeds" or "settings" or "works" or "confirm" or "expand" or "repair"
+            float closeSize = openPanel is "party" or "bag" or "storage" or "shop" or "craft" or "ship" or "seeds" or "settings" or "works" or "research" or "confirm" or "expand" or "repair"
                 ? ControlSize : Target;
             if (openPanel != "report") CloseButton(box, Close, closeSize).TopR(GridStep, 0, closeSize, closeSize);
             if (poppedFor != openPanel) { UiMotion.PopIn(box); poppedFor = openPanel; }
@@ -865,7 +903,10 @@ namespace Lingmu.UI
                     Single(Label(chip, $"{label} {have}/{need}", FsSub, WoodDark, true)).TopL(g, .5f*g, pitch-3*g, 5*g);
                     var art = id == null ? Clover(chip, 4*g) : KitGlyph(chip, "material", Icon(id)).rectTransform;
                     art.LowL(2*g, g, 4*g, 4*g);
-                    Single(Label(chip, ok ? "材料已齐" : $"还差 {need-have}", FsSub, ok ? GrassDark : Hex("87382D"), true))
+                    var gap = Goals.SupplyGap(s, id, have, need);
+                    string hint = ok ? "材料已齐" : gap.stored == 0 ? $"还差 {gap.missing}" :
+                        gap.missing == 0 ? "仓库可补齐" : $"取{gap.stored}还差{gap.missing}";
+                    Single(Label(chip, hint, FsSub, ok ? GrassDark : Hex("87382D"), true))
                         .LowL(6*g, .5f*g, pitch-9*g, 5*g);
                 }
                 if (cost.clover > 0) Amount(null, s.clover, cost.clover);

@@ -34,6 +34,7 @@ Shader "Lingmu/SightlineLeaves"
             float4 _BaseMap_ST;
             half _Cutoff, _TexMix, _Underside, _Band, _TreeVary;   // the same layout as Lingmu/Leaves (its ShadowCaster is used here)
             half4 _LitColor, _MidColor, _ShadeColor, _DeepColor;
+            float4 _LingmuBeacon;
             float _Wind, _WindSpeed;
             // 12-12 (QR, review round 9): Match both leaf passes, including the shared shadow caster.
             half _Bush;
@@ -67,10 +68,24 @@ Shader "Lingmu/SightlineLeaves"
             float3 shadowAt : TEXCOORD5;   // where the card asks the shadow map (its centre, nudged towards the sun)
         };
 
-        // 12-13 (QU, review round 10): Retain only the painted leaf alpha test in both camera passes.
-        // 12-12 (QS, review round 10): Match the trunk's height-weighted gust. Only the painted tips flutter, never the cores. 建议
-        float3 CardWorld(Attributes v, out float3 centreWS)
+        // Keep the target trunk visible while individual foreground sprays open around each actor.
+        float4 _LingmuHeroView, _LingmuPetView;
+        float LeafClearance(float3 eye, float4 actor, bool hero)
         {
+            if (actor.w <= 0 || -eye.z >= actor.z || eye.z > -.1) return 1;
+            float2 gap = (eye.xy * (actor.z / -eye.z) - actor.xy) * actor.w;
+            // Match the standing capsule used by KeepTrunk. Pet clearance stays rounded.
+            gap.y = hero ? max(abs(gap.y + .10) - .82, 0.0) : gap.y * .76;
+            float cover = 1 - smoothstep(.75, 1.61, length(gap) * (hero ? 1.15 : 1.0));
+            return 1 - cover * smoothstep(.02, .42, actor.z + eye.z);
+        }
+
+        // 12-12 (QS, review round 10): Match the trunk's height-weighted gust. Only the painted tips flutter, never the cores. 建议
+        float3 CardWorld(Attributes v, out float3 centreWS, out half alpha)
+        {
+            // Solid lobes have no card corners to retract. Reuse their unused vertex
+            // alpha for foreground coverage in both camera passes, leaving shadows intact.
+            alpha = v.color.b > .5h ? 1.0h : v.color.a;
             centreWS = TransformObjectToWorld(v.positionOS.xyz);
             float3 origin = TransformObjectToWorld(float3(0, 0, 0));
             float2 dir = float2(0.912, 0.41);
@@ -93,6 +108,29 @@ Shader "Lingmu/SightlineLeaves"
                     corner *= clamp(fit * 0.38, 1.0, 1.14);
                     // 12-12 (QS, review round 10): Draw the anchored painted spray in front of its small seal in each view. 建议
                     centreWS += UNITY_MATRIX_V[2].xyz * (v.color.r * (1 - v.color.b) * fit);
+                }
+                if (unity_OrthoParams.w < .5 && _LingmuHeroView.w > 0)
+                {
+                    float3 view = TransformWorldToView(centreWS);
+                    // A tip must recede with the branch behind it, or an isolated clump remains in midair.
+                    float3 joint = view;
+                    joint.x = lerp(view.x, TransformWorldToView(origin).x, .53);
+                    float keep = min(LeafClearance(view, _LingmuHeroView, true), LeafClearance(view, _LingmuPetView, false));
+                    keep = min(keep, min(LeafClearance(joint, _LingmuHeroView, true), LeafClearance(joint, _LingmuPetView, false)));
+                    // A foreground pine has several solid tiers sharing a central spine. As the
+                    // sprays part, retire the whole spine before any bare cut face can show.
+                    if (v.color.b > .5h)
+                    {
+                        if (v.crownOS.w < 0)
+                        {
+                            float3 mid = TransformWorldToView(TransformObjectToWorld(v.crownOS.xyz));
+                            float front = smoothstep(.05, .65, _LingmuHeroView.z + mid.z);
+                            float side = abs(mid.x - _LingmuHeroView.x * (-mid.z / _LingmuHeroView.z));
+                            keep = min(keep, 1 - front * (1 - smoothstep(.62, 1.32, side)));
+                        }
+                        alpha = smoothstep(.76, .99, keep);
+                    }
+                    else corner *= keep;
                 }
             }
             else
@@ -141,17 +179,23 @@ Shader "Lingmu/SightlineLeaves"
                 UNITY_SETUP_INSTANCE_ID(v);
                 Varyings o;
                 float3 rest = TransformObjectToWorld(v.positionOS.xyz);
-                float3 centre; float3 ws = CardWorld(v, centre);
+                float3 centre; half alpha; float3 ws = CardWorld(v, centre, alpha);
                 float3 upRadius = TransformObjectToWorldDir(float3(0, v.crownOS.w, 0), false);
                 o.crownWS.xyz = TransformObjectToWorld(v.crownOS.xyz) + (centre - rest);
                 o.crownWS.w = sign(v.crownOS.w) * rsqrt(max(dot(upRadius, upRadius), FLT_EPS));
                 o.positionWS = ws; o.positionCS = TransformWorldToHClip(ws);
                 // 12-13 (QU, review round 10): The corners already have their own normals (TreeCanopy bakes the lobe ellipsoid). Synced from LingmuLeaves.
                 o.normalWS = TransformObjectToWorldNormal(v.normalOS);
-                o.uv = TRANSFORM_TEX(v.uv, _BaseMap); o.color = v.color;
+                o.uv = TRANSFORM_TEX(v.uv, _BaseMap); o.color = half4(v.color.rgb, alpha);
                 o.fogTint.x = ComputeFogFactor(o.positionCS.z);
                 // 12-12 (QT, precision round): Reuse the two tint lanes for tree lighting. Bushes keep their instance hash. 建议
-                if (_Bush < 0.5h) o.fogTint.yz = CrownTime();
+                if (_Bush < 0.5h)
+                {
+                    o.fogTint.yz = CrownTime();
+                    // CardWorld has consumed the tree offset. Reuse red for one wash per trunk.
+                    float2 trunk = TransformObjectToWorld(float3(0, 0, 0)).xz;
+                    o.color.r = 0.5h + 0.5h * sin(dot(trunk, float2(1.387, 2.027)));
+                }
                 else
                 {
                     float2 root = TransformObjectToWorld(float3(0, 0, 0)).xz;
@@ -183,17 +227,26 @@ Shader "Lingmu/SightlineLeaves"
                 // 12-13 (QU, review round 10): Keep the cool skirt under each dome. Let tier height separate distant pine skirts through the mips. 建议
                 half key = (pine ? 0.62h : 0.36h) * half(radial.y) + 0.20h * n.y + 0.14h * facing;
                 key -= 0.16h * (1.0h - ao) + 0.06h * (1.0h - sun.shadowAttenuation);
-                half bodyBand = smoothstep(-0.40h, -0.035h, key);
-                half capBand = smoothstep(0.08h, 0.46h, key);
-
-                // 12-12 (QT, precision round): Linear pigments compensate the island's Neutral, split tone and yellow-green curve. 建议
+                // Bend the light boundary along painted leaf veins. Leave cores and moonlit crowns smooth.
                 half dusk = i.fogTint.y, night = i.fogTint.z;
                 half day = 1.0h - dusk - night;
+                half dry = (day + 0.4h * dusk) * (1.0h - 0.5h * _LingmuWetness);
+                half ink = dot(paint, half3(0.30h, 0.59h, 0.11h)) - (pine ? 0.25h : 0.36h);
+                half stroke = ink * _TexMix * (1.0h - i.color.b);
+                key += dry * clamp(0.68h * stroke, -0.095h, 0.085h);
+                half bodyBand = smoothstep(-0.40h + 0.10h * dry, -0.035h - 0.06h * dry, key);
+                half capBand = smoothstep(0.08h + 0.095h * dry, 0.46h - 0.10h * dry, key);
+
                 // 12-13 (QV, review round 11): Cool grey-green under moonlight keeps the lowest leaf paint distinct from the sky. 建议
                 half3 shade = day * half3(0.071h, 0.163h, 0.135h) + dusk * half3(0.060h, 0.121h, 0.116h) + night * half3(0.045h, 0.087h, 0.103h);
                 half3 mid = day * half3(0.146h, 0.377h, 0.112h) + dusk * half3(0.141h, 0.224h, 0.103h) + night * half3(0.069h, 0.145h, 0.178h);
                 half3 top = day * half3(0.378h, 0.660h, 0.117h) + dusk * half3(0.324h, 0.346h, 0.073h) + night * half3(0.115h, 0.237h, 0.359h);
                 half3 col = lerp(lerp(shade, mid, bodyBand), top, capBand);
+                half warmth = (2.0h * i.color.r - 1.0h) * _TreeVary * dry;
+                col *= 1.0h + half3(0.32h, 0.115h, -0.15h) * warmth;
+                // Leave the reflected sky on the lower tier and separate it from the sunlit cap.
+                col *= lerp(half3(.61h, .73h, .92h), half3(1.06h, 1.045h, .94h),
+                    saturate(.62h * bodyBand + .38h * capBand));
                 if (pine) col *= lerp(half3(0.76h, 0.85h, 0.92h), half3(1, 1, 1), night);
 
                 // 12-12 (QT, precision round): Honey on the sunward silhouette, silver on upper tips. Keep the ink in the shade. 建议
@@ -201,17 +254,16 @@ Shader "Lingmu/SightlineLeaves"
                 half side = edge * smoothstep(0.0h, 0.62h, facing) * sun.shadowAttenuation;
                 col = lerp(col, half3(0.888h, 0.491h, 0.178h), 0.22h * dusk * side);
                 col = lerp(col, half3(0.170h, 0.324h, 0.657h), 0.15h * night * edge * capBand);
-                half ink = dot(paint, half3(0.30h, 0.59h, 0.11h)) - (pine ? 0.25h : 0.36h);
-                // 12-13 (QU, review round 10): A narrow scalar lift preserves the painted hue. Occluded tips stay recessed and moonlit undersides keep a cool floor. 建议
-                half stroke = ink * _TexMix * (1.0h - i.color.b);
                 half tip = smoothstep(0.55h, 0.76h, 0.75h * n.y + 0.25h * facing);
                 // 12-13 (QV, review round 11): Wrap moonlight across the shaded lobe before brushwork, including when AO bottoms out. 建议
                 ao = lerp(ao, 1.0h, night * (1.0h - bodyBand) * (0.55h + 0.12h * n.y + 0.30h * facing));
-                col *= ao * (1.0h + 0.15h * tip * sun.shadowAttenuation * ao);
+                col *= ao * (1.0h + 0.21h * tip * sun.shadowAttenuation * ao);
                 col *= (1.0h + clamp(stroke, -0.16h + 0.06h * night, 0.11h)) * (1.0h - 0.14h * _LingmuWetness * (1.0h - night));
                 // 12-13 (QV, review round 11): Keep full night dimming at the cap and half at midtone. The old night clamp erased ink below 0.80. 建议
                 col *= 1.0h - _LingmuLightShape.z * (0.5h * (bodyBand + capBand));
                 col = max(col, shade * 0.54h);
+                half sweep = saturate(1.0 - abs(dot(i.positionWS.xz, _LingmuBeacon.xy) + _LingmuBeacon.z) * .11);
+                col += half3(.13h, .074h, .024h) * (sweep * sweep * _LingmuBeacon.w * capBand);
                 return MixFog(col, i.fogTint.x);
             }
 
@@ -219,7 +271,7 @@ Shader "Lingmu/SightlineLeaves"
             half4 frag(Varyings i) : SV_Target
             {
                 half4 tex = SAMPLE_TEXTURE2D(_BaseMap, sampler_BaseMap, i.uv);
-                tex = i.color.b > 0.5h ? half4(0.5h, 0.5h, 0.5h, 1) : tex;
+                tex = i.color.b > 0.5h ? half4(0.5h, 0.5h, 0.5h, i.color.a) : tex;
                 half coverage = AlphaClip(tex.a, _Cutoff);
                 // 12-12 (QT, precision round): Keep the weather material's old lighting only on planted bushes. 建议
                 Light sun = GetMainLight(TransformWorldToShadowCoord(i.shadowAt));
@@ -282,15 +334,15 @@ Shader "Lingmu/SightlineLeaves"
             Varyings vert(Attributes v)
             {
                 Varyings o = (Varyings)0; UNITY_SETUP_INSTANCE_ID(v);
-                float3 centre; float3 ws = CardWorld(v, centre);
+                float3 centre; half alpha; float3 ws = CardWorld(v, centre, alpha);
                 o.positionCS = TransformWorldToHClip(ws); o.uv = TRANSFORM_TEX(v.uv, _BaseMap);
                 // 12-13 (QU, review round 10): Depth follows the same painted silhouette as colour.
-                o.color = v.color;
+                o.color = half4(v.color.rgb, alpha);
                 return o;
             }
             half4 frag(Varyings i) : SV_Target
             {
-                half alpha = max(SAMPLE_TEXTURE2D(_BaseMap, sampler_BaseMap, i.uv).a, i.color.b);
+                half alpha = i.color.b > 0.5h ? i.color.a : SAMPLE_TEXTURE2D(_BaseMap, sampler_BaseMap, i.uv).a;
                 half coverage = AlphaClip(alpha, _Cutoff);
                 return half4(0, 0, 0, coverage);
             }

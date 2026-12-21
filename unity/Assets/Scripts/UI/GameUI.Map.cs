@@ -158,16 +158,25 @@ namespace Lingmu.UI
             if (!goalAt.HasValue || !ex || ex.IsCharted(goalAt.Value) ||
                 ExpeditionArea.SensesMark(Explore.TreasureSense(session.S), goal?.place)) return goalAt;
             // Keep guidance at the edge of explored ground. The pin mustn't identify a hidden landmark.
-            var at = session.player.position; var to = goalAt.Value - at;
-            float step = HomeIslandLayout.TileSize * .5f; // 建议：沿目标方向每半格找已揭开的边界
-            var dir = to.normalized;
-            for (float d = step; d < to.magnitude; d += step)
+            // Check each crossed tile. Fixed distance samples can skip a sliver of fog
+            // at a diagonal corner and put the arrow on a different explored patch.
+            var from = session.player.position;
+            var a = MapPoint(from);
+            var delta = MapPoint(goalAt.Value) - a;
+            float FirstEdge(float start, float d) => d == 0 ? float.PositiveInfinity :
+                (Mathf.Floor(start) + (d > 0 ? 1 : 0) - start) / d;
+            float x = FirstEdge(a.x, delta.x), y = FirstEdge(a.y, delta.y);
+            float t = 0;
+            while (t < 1)
             {
-                var next = session.player.position + dir * d;
-                if (!ex.IsCharted(next)) break;
-                at = next;
+                float end = Mathf.Min(1, Mathf.Min(x, y));
+                if (end > t && !ex.IsCharted(Vector3.Lerp(from, goalAt.Value, (t + end) * .5f))) break;
+                t = end;
+                if (x == end) x += 1 / Mathf.Abs(delta.x);
+                if (y == end) y += 1 / Mathf.Abs(delta.y);
             }
-            return at;
+            // Stay on the known side even when the target is exactly at a tile edge.
+            return Vector3.Lerp(from, goalAt.Value, t - .01f / Mathf.Max(1, delta.magnitude));
         }
 
         void FillMap()
@@ -179,7 +188,7 @@ namespace Lingmu.UI
                 "home" => ("家园岛", "你的云上小家。种地、出货、照顾伙伴，坐飞艇去远征。"),
                 "town" => ("风铃小镇", "居民们住在这里。聊天、送礼、接委托，杂货铺每天上新技能书。"),
                 "house" => ("我的小屋", "摆上亲手做的家具，把小屋布置成喜欢的样子。"),
-                _ => ("雾林浮岛", "20 点起雾，天黑前返航或扎营")
+                _ => ("雾林浮岛", Night.IsFoggy(session.S.clock) ? "已起雾，尽快返航或扎营" : "20 点起雾，天黑前返航或扎营")
             };
             // 12-13 (QW, owner feedback): Match uncovered safe-area margins to the new pale sky paper. 建议
             var scr = NewScreen();
@@ -200,15 +209,44 @@ namespace Lingmu.UI
             float w = scr.rect.width > 64 ? scr.rect.width : 1920, h = scr.rect.height > 64 ? scr.rect.height : 1080;
             float zoom = Mathf.Clamp(mapZoom, .85f, 1.65f);
             bool town = id == "town";
-            float scale = Mathf.Min(w * .8f / (walk.Cols + 5), h * .92f / (walk.Rows + (town ? 5 : 2)));
+            float scale = Mathf.Min(w * .8f / (walk.Cols + 5), h * .92f / (walk.Rows + (town ? 10 : 2)));
             var middle = new Vector2(walk.Cols * .5f, walk.Rows * .5f);
-            var focus = middle + new Vector2(w * (town ? .02f : -.05f) / scale, town ? -1.55f : isHouse ? -.5f : .85f);
-            if (session.player && zoom > 1.05f)
-                focus = Vector2.Lerp(focus, MapPoint(session.player.position), Mathf.Clamp01((zoom - 1) * .75f));
+            var focus = middle + new Vector2(w * (town ? .02f : -.05f) / scale, town ? -4.48f : isHouse ? -.5f : .85f);
+            // 登岛初期将已走过的区域放到任务卡旁，探索范围变大后自然回到全岛。
+            var ex = session.Area as ExpeditionArea;
+            bool charted = HasChart(ex);
+            if (charted)
+            {
+                var bits = session.S.expedition.chartedCells;
+                int cols = ex.Island.cols, rows = ex.Island.rows;
+                var lo = new Vector2(cols, rows);
+                var hi = Vector2.zero;
+                for (int i = 0; i < cols * rows; i++)
+                {
+                    if ((bits[i >> 3] & (1 << (i & 7))) == 0) continue;
+                    var cell = new Vector2(i % cols, i / cols);
+                    lo = Vector2.Min(lo, cell);
+                    hi = Vector2.Max(hi, cell + Vector2.one);
+                }
+                if (hi.x > lo.x)
+                {
+                    var extent = hi - lo;
+                    float fit = Mathf.Min(w * .60f / (extent.x + 5), h * .72f / (extent.y + 4));
+                    float amount = Mathf.InverseLerp(scale, scale * 1.55f, fit);
+                    scale *= 1 + .55f * amount;
+                    focus = Vector2.Lerp(focus, (lo + hi) * .5f - Vector2.right * (.07f * w / scale), amount);
+                }
+            }
+            // Keep the point under the mouse fixed on wheel zoom, and the panned centre fixed on the rail.
+            var fitted = focus;
+            Vector2 FocusAt(float z) => session.player && z > 1.05f
+                ? Vector2.Lerp(fitted, MapPoint(session.player.position), Mathf.Clamp01((z - 1) * .75f)) : fitted;
+            focus = FocusAt(zoom);
             var span = new Vector2(w, h) / (scale * zoom);
             if (poppedFor != "map") mapPan = Vector2.zero;
             var limit = new Vector2(walk.Cols, walk.Rows) * .5f;
             Vector2 ClampPan(Vector2 p) => Vector2.Min(limit, Vector2.Max(-limit, p));
+            mapPan = ClampPan(mapPan);
             var center = focus + mapPan;
             Vector2 Uv(Vector3 p)
             {
@@ -218,10 +256,11 @@ namespace Lingmu.UI
 
             // 12-13 (QW, owner feedback): Keep existing pins and treasure sense above the clouds. Never retain the vacant-lot sign after purchase. 建议
             RefreshGoal();
-            var ex = session.Area as ExpeditionArea;
-            bool charted = HasChart(ex);
             var mapGoal = ChartGoal(charted ? ex : null);
-            Vector2? destination = mapGoal.HasValue ? Uv(mapGoal.Value) : (Vector2?)null;
+            bool frontier = mapGoal.HasValue && mapGoal != goalAt;
+            var townArea = session.Area as TownArea;
+            var mapPin = townArea && goal?.place == "lighthouse" && mapGoal.HasValue ? townArea.TowerFoot : mapGoal;
+            Vector2? destination = mapPin.HasValue ? Uv(mapPin.Value) : (Vector2?)null;
             var meUv = session.player ? Uv(session.player.position) : new Vector2(.5f, .5f);
             // 12-13 (QW, owner feedback): 目标落在可见地名上就共用一张签，屏外和迷雾边界仍走原指引。 建议
             bool Visible(Vector2 p) => p.x >= .03f && p.x <= .97f && p.y >= .04f && p.y <= .95f;
@@ -231,7 +270,7 @@ namespace Lingmu.UI
             {
                 if (sp.kind == "expand" && session.S.world?.expanded == true) continue;
                 // 12-13 (QW, owner feedback): 只匹配实际目标，不揭示雾里未探索的地点。
-                var uv = Uv(sp.pos);
+                var uv = Uv(townArea && sp.kind == "lighthouse" ? townArea.TowerFoot : sp.pos);
                 if (Visible(uv) && mapGoal.HasValue && mapGoal == goalAt && sp.pos == mapGoal.Value
                     && MapKinds.TryGetValue(sp.kind, out var mark) && mark.sign) goalSign = sp;
                 spotsProjected.Add((sp, uv));
@@ -271,7 +310,25 @@ namespace Lingmu.UI
                 var offset = (mapPan - start) * pixels;
                 marks.anchoredPosition = new Vector2(-offset.x, offset.y);
             };
-            drag.Settle = () => { if (openPanel == "map" && box == scr && mapPan != start) Fill("map"); };
+            void Settle()
+            {
+                if (openPanel == "map" && box == scr && (mapPan != start || mapZoom != zoom)) Fill("map");
+            }
+            drag.Settle = Settle;
+            void Zoom(float value, Vector2 anchor)
+            {
+                if (box != scr || openPanel != "map") return;
+                mapZoom = Mathf.Clamp(value, .85f, 1.65f);
+                var point = new Vector2(anchor.x, -anchor.y) / scale;
+                mapPan = ClampPan(focus + mapPan + point * (1 / zoom - 1 / mapZoom) - FocusAt(mapZoom));
+                Settle();
+            }
+            drag.Wheel = e =>
+            {
+                if (e.scrollDelta.y != 0 && RectTransformUtility.ScreenPointToLocalPointInRectangle(
+                    scr, e.position, e.enterEventCamera, out var cursor))
+                    Zoom(zoom + Mathf.Sign(e.scrollDelta.y) * .10f, cursor - scr.rect.center);
+            };
 
             // 12-13 (QW, owner feedback): Preserve the room's live furniture on the floor plan using the existing inventory illustrations. 建议
             if (isHouse && session.S.house?.items != null)
@@ -288,26 +345,35 @@ namespace Lingmu.UI
             var signed = new HashSet<string>(); var taken = new List<UnityEngine.Rect>(); var pins = new List<(Vector2 uv, string icon)>();
             // 12-12 (QR, review round 9): Reserve the whole inset paper including its legend when placing map labels. 建议
             // 12-12 (QT, precision round): Reserve space for the journal edge and the actual legend footprint. 建议
+            // Keep both the legend and the map pins clear of the zoom and reset controls.
+            float tap = ControlSize, rightMargin = tap + 72;
+            float railHeight = Mathf.Clamp(h - 4*tap - 92, 116, 260);
+            float barHeight = 2*tap + railHeight + 16;
+            float barTop = Mathf.Clamp((h - barHeight)*.5f + 16, tap + 40, h - barHeight - tap - 24);
             float goalOffset = 0;
-            bool cardRight = destination.HasValue && destination.Value.x * w < 632 && destination.Value.y * h < 450;
-            taken.Add(new UnityEngine.Rect(cardRight ? w - 604 : 24, 18, 580, 410));
+            // Keep the player's pin clear of the journal after a drag unless the destination needs that side.
+            bool goalLeft = destination.HasValue && destination.Value.x * w < 632 && destination.Value.y * h < 450;
+            bool goalRight = destination.HasValue && destination.Value.x * w > w - rightMargin - 610 && destination.Value.y * h < 450;
+            bool cardRight = goalLeft || (!goalRight && Visible(meUv) && meUv.x * w < 668 && meUv.y * h < 448);
+            taken.Add(new UnityEngine.Rect(cardRight ? w - rightMargin - 556 : 24, 18, 580, 410));
             // 12-13 (QW, owner feedback): 合并后的目标签参与地名避让，不再额外占用飞艇旁的一块区域。
             if (destination.HasValue && goalSign == null)
             {
                 var uv = destination.Value;
-                destination = new Vector2(Mathf.Clamp(uv.x, 68 / w, 1 - 100 / w), Mathf.Clamp(uv.y, 64 / h, 1 - 100 / h));
+                destination = new Vector2(Mathf.Clamp(uv.x, 68 / w, 1 - (rightMargin + 52) / w),
+                    Mathf.Clamp(uv.y, 64 / h, 1 - (uv.x * w < 650 ? 246 : 100) / h));
                 var p = destination.Value;
                 // 12-12 (QT, precision round): Leave a wider berth for the offset pin when the goal and player coincide. 建议
                 if (session.player && Vector2.Scale(p - meUv, new Vector2(w, h)).sqrMagnitude < 124 * 124)
-                    goalOffset = p.x * w > w - 176 || p.x < meUv.x && p.x * w > 176 ? -124 : 124;
+                    goalOffset = p.x * w > w - rightMargin - 176 || p.x < meUv.x && p.x * w > 176 ? -124 : 124;
                 taken.Add(new UnityEngine.Rect(p.x * w + Mathf.Min(0, goalOffset) - 46, p.y * h - 22, 92 + Mathf.Abs(goalOffset), 116));
             }
             if (session.player) taken.Add(new UnityEngine.Rect(meUv.x * w - 82, meUv.y * h - 18, 164, 116));
             // 12-12 (QR, review round 9): Reserve the enlarged zoom and heading targets. 建议
             // 12-12 (QT, precision round): Protect the cloud thumb and wider title scroll during sign placement. 建议
-            taken.Add(new UnityEngine.Rect(w - 188, h * .5f - 292, 188, 552));
+            taken.Add(new UnityEngine.Rect(w - rightMargin, h - barTop - barHeight - tap - 16, rightMargin, barHeight + tap + 24));
             taken.Add(new UnityEngine.Rect(24, h - 150, 568, 144));
-            taken.Add(new UnityEngine.Rect(w - 154, h - 150, 154, 150));
+            taken.Add(new UnityEngine.Rect(w - rightMargin, h - tap - 40, rightMargin, tap + 40));
             // 12-13 (QW, owner feedback): Reserve real sticker areas as well as the points at their doors.
             chart.ReserveLandmarks(taken, center, new Vector2(w, h), scale * zoom);
             // 12-13 (QW, owner feedback): 按家园道路交汇点留白，缩放和拖动后仍以同一地块为准。 建议
@@ -350,8 +416,8 @@ namespace Lingmu.UI
             if (session.player && meUv.x > .02f && meUv.x < .98f && meUv.y > .02f && meUv.y < .96f)
             {
                 // 12-12 (QT, precision round): Give the heading arrow a cream sticker edge and a readable caption. 建议
-                Medal(marks, "location", 52, Picked).Dock(meUv.x, meUv.y, .5f, .5f, 0, 18, 52, 52);
-                var you = Panel(marks, "you", Yellow, UiKit.Pointer, false).Dock(meUv.x, meUv.y, .5f, .5f, 0, 18, 46, 46);
+                Medal(marks, "location", 56, SeaTint).Dock(meUv.x, meUv.y, .5f, .5f, 0, 18, 56, 56);
+                var you = Panel(marks, "you", Hex("17677F"), UiKit.Pointer, false).Dock(meUv.x, meUv.y, .5f, .5f, 0, 18, 50, 50);
                 // 12-13 (QW, owner feedback): North is up on both maps. 建议
                 you.localEulerAngles = new Vector3(0, 0, mover ? Mathf.Atan2(mover.Facing.z, mover.Facing.x) * Mathf.Rad2Deg : 90);
                 // 12-13 (QW, owner feedback): 位置签使用浅蓝衬底，暖黄留给任务地点。
@@ -359,6 +425,7 @@ namespace Lingmu.UI
                 Single(Label(here, "你在这里", FsMin, Ink, true)).Pad(8, 0, 8, 0);
             }
 
+            float exploreAngle = 0;
             // 12-13 (QW, owner feedback): 无地名的目标保留独立指针。
             if (destination.HasValue && goalSign == null)
             {
@@ -368,27 +435,55 @@ namespace Lingmu.UI
                 // 12-12 (QT, precision round): Use the original destination anchor and displace the illustrated badge only. 建议
                 var dot = Panel(marks, "map goal", WoodDark, FlatCircle, false).Dock(uv.x, uv.y, .5f, .5f, 0, 0, 18, 18);
                 if (dx != 0) Panel(dot, "connector", WoodMid, Capsule, false).Middle(dx * .5f, 0, Mathf.Abs(dx), 3);
-                KitGlyph(dot, "goal pin", Kit6("map_pin_goal") ?? Kit("badge_exclaim_circle")).Middle(dx, 42, 78, 92);
+                if (frontier)
+                {
+                    var bearing = Vector2.Scale(Uv(goalAt.Value) - Uv(mapGoal.Value), new Vector2(w, h));
+                    // The painted cloud arrow points left in the source sprite.
+                    var arrow = KitGlyph(dot, "explore further", Kit5("btn_back")).Middle(dx, 44, 80, 70);
+                    exploreAngle = Mathf.Atan2(bearing.y, bearing.x) * Mathf.Rad2Deg + 180;
+                    arrow.localEulerAngles = Vector3.forward * exploreAngle;
+                }
+                else KitGlyph(dot, "goal pin", Kit6("map_pin_goal") ?? Kit("badge_exclaim_circle")).Middle(dx, 42, 78, 92);
             }
 
             bool hint = id == "expedition" && Explore.TreasureSense(session.S) == 0;
             // 12-12 (QT, precision round): Fold the navigation note over an oat backing, with a protruding quest seal. 建议
             float cardH = id == "expedition" ? 350 : 392;
             var card = Framed(scr, "card", false).rectTransform;
-            if (cardRight) card.LowR(48, 32, 530, cardH); else card.LowL(48, 32, 530, cardH);
+            if (cardRight) card.LowR(rightMargin, 32, 530, cardH); else card.LowL(48, 32, 530, cardH);
             Panel(card, "binding", Red, Capsule, false).TopL(10, 20, 14, cardH - 42);
             var body = card;
             // 12-13 (QW, owner feedback): 任务提示移入卡内，不让圆底压到下一行。 建议
-            KitImage(body, "badge_exclaim_circle", 52).TopL(40, 6, 52, 52);
-            Label(body, "下一步", FsSub, WoodMid, true, TextAlignmentOptions.Left).TopL(108, 10, 242, 48);
+            if (frontier) KitGlyph(body, "explore key", Kit5("btn_back")).Dock(0, 1, .5f, .5f, 66, -32, 46, 46).localEulerAngles = Vector3.forward * exploreAngle;
+            else KitImage(body, "badge_exclaim_circle", 52).TopL(40, 6, 52, 52);
+            Label(body, frontier ? "沿箭头探索" : "下一步", FsSub, WoodMid, true, TextAlignmentOptions.Left).TopL(108, 10, 242, 48);
             KitGlyph(body, "fold", Kit5("deco_corner_fold")).TopR(3, 3, 54, 54);
             var next = Label(body, goal != null ? goalText.text : "在岛上自由探索", FsBody, WoodDark, true, TextAlignmentOptions.Left);
             // 12-12 (QT, precision round): Separate wrapped guidance, area text and legend above the lower rim. 建议
-            next.TopL(44, 62, 462, 84); next.enableAutoSizing = true; next.fontSizeMin = FsMin; next.fontSizeMax = FsBody;
+            next.TopL(44, 62, 462, 84); next.enableAutoSizing = true; next.fontSizeMin = FsMin; next.fontSizeMax = FsBody * TextScale;
+            if ((id is "home" or "town") && (goal?.id is "main:bridge" or "main:lighthouse") &&
+                session.S.world?.lighthouseLit != true)
+            {
+                var s = session.S;
+                var needed = new List<string>();
+                var stored = new List<string>();
+                if (goal.id == "main:bridge" && s.clover < Progress.BridgeCost.clover)
+                    needed.Add($"四叶草{Progress.BridgeCost.clover - s.clover}");
+                foreach (var item in Goals.ProjectMaterials(s))
+                {
+                    var gap = Goals.SupplyGap(s, item.id, item.have, item.need);
+                    if (gap.stored > 0) stored.Add(item.name + gap.stored);
+                    if (gap.missing > 0) needed.Add(item.name + gap.missing);
+                }
+                var lines = new List<string>();
+                if (stored.Count > 0) lines.Add("仓库可补 · " + string.Join(" ", stored));
+                if (needed.Count > 0) lines.Add("还需备 · " + string.Join(" ", needed));
+                about = lines.Count == 0 ? "本次用料已齐，可以交付" : string.Join("\n", lines);
+            }
             var ab = Label(body, about, FsMin, Ink, false, TextAlignmentOptions.Left);
             float rule = cardH - 126;
             ab.TopL(44, 146, 462, rule - 148);
-            ab.enableAutoSizing = true; ab.fontSizeMin = FsMin; ab.fontSizeMax = FsSub;
+            ab.enableAutoSizing = true; ab.fontSizeMin = FsMin; ab.fontSizeMax = FsSub * TextScale;
             if (id == "expedition") Single(ab);
             DashedLine(body, -rule, 466);
             int count = Mathf.Min(hint ? 2 : 4, legend.Count);
@@ -402,18 +497,48 @@ namespace Lingmu.UI
             if (hint) Single(Label(body, "寻宝伙伴能标出云下的宝箱", FsMin, Muted, false, TextAlignmentOptions.Left)).LowL(42, 18, 466, 40);
 
             // 12-12 (QT, precision round): Use full-size zoom buttons with the unchanged limits and a single raised cloud thumb. 建议
-            var zoomBar = Rect("zoom bar", scr).Dock(1, .5f, 1, .5f, -52, -16, 110, 488);
-            Panel(zoomBar, "track", Milk, Capsule, false, true).Middle(0, 0, 42, 292);
-            Panel(zoomBar, "track groove", Color.white, BarTrack, false).Middle(0, 0, 24, 266);
+            var zoomText = Label(body, $"{Mathf.RoundToInt(zoom * 100)}%", FsMin, WoodMid, true);
+            Single(zoomText).TopR(62, 10, 112, 48);
+            var zoomBar = Rect("zoom bar", scr).TopR(48, barTop, tap, barHeight);
+            Panel(zoomBar, "track", Milk, Capsule, false, true).Middle(0, 0, 42, railHeight + 16);
+            Panel(zoomBar, "track groove", Color.white, BarTrack, false).Middle(0, 0, 24, railHeight + 6);
+            float travel = railHeight * .5f - 20;
             float kt = Mathf.InverseLerp(.85f, 1.65f, zoom);
-            KitGlyph(zoomBar, "knob", Kit5("slider_knob_cloud") ?? Kit("orn_cloud")).Middle(0, Mathf.Lerp(-110, 110, kt), 106, 72);
-            var plusBtn = Button(zoomBar, "+", CreamDark, Ink, FsTitle, () => { mapZoom = Mathf.Clamp(mapZoom + .20f, .85f, 1.65f); Fill("map"); });
-            plusBtn.name = "zoom in"; plusBtn.TopL(2, 0, Target, Target); plusBtn.interactable = zoom < 1.65f;
-            var minusBtn = Button(zoomBar, "−", CreamDark, Ink, FsTitle, () => { mapZoom = Mathf.Clamp(mapZoom - .20f, .85f, 1.65f); Fill("map"); });
-            minusBtn.name = "zoom out"; minusBtn.LowL(2, 0, Target, Target); minusBtn.interactable = zoom > .85f;
+            var rail = Panel(zoomBar, "zoom rail", Color.clear, FlatSmall).Middle(0, 0, tap, railHeight);
+            var thumb = KitGlyph(rail, "knob", Kit5("slider_knob_cloud") ?? Kit("orn_cloud"));
+            thumb.Middle(0, Mathf.Lerp(-travel, travel, kt), 106, 72);
+            var handle = rail.gameObject.AddComponent<MapPaintDrag>();
+            handle.Slide = e =>
+            {
+                if (box != scr || !RectTransformUtility.ScreenPointToLocalPointInRectangle(
+                    rail, e.position, e.pressEventCamera, out var point)) return;
+                float t = Mathf.InverseLerp(-travel, travel, point.y);
+                thumb.rectTransform.anchoredPosition = new Vector2(0, Mathf.Lerp(-travel, travel, t));
+                mapZoom = Mathf.Lerp(.85f, 1.65f, t);
+                zoomText.text = $"{Mathf.RoundToInt(mapZoom * 100)}%";
+                // One continuous preview. Rebuild the labels just once when the finger lifts.
+                mapPan = ClampPan(center - FocusAt(mapZoom));
+                var preview = FocusAt(mapZoom) + mapPan;
+                Window(ocean, paper, fog, preview, span * (zoom / mapZoom));
+                marks.localScale = Vector3.one * (mapZoom / zoom);
+                var shift = (center - preview) * (scale * mapZoom);
+                marks.anchoredPosition = new Vector2(shift.x, -shift.y);
+            };
+            handle.Settle = Settle;
+            var plusBtn = Button(zoomBar, "+", CreamDark, Ink, FsTitle, () => Zoom(zoom + .20f, Vector2.zero));
+            plusBtn.name = "zoom in"; plusBtn.TopL(0, 0, tap, tap); plusBtn.interactable = zoom < 1.65f;
+            var minusBtn = Button(zoomBar, "−", CreamDark, Ink, FsTitle, () => Zoom(zoom - .20f, Vector2.zero));
+            minusBtn.name = "zoom out"; minusBtn.LowL(0, 0, tap, tap); minusBtn.interactable = zoom > .85f;
+            var homeView = Button(zoomBar, "归位", Milk, Ink, FsBody, () =>
+            {
+                mapZoom = 1; mapPan = Vector2.zero; Settle();
+            });
+            homeView.name = "map reset";
+            homeView.TopL(0, barHeight + 8, tap, tap);
+            homeView.interactable = start != Vector2.zero || !Mathf.Approximately(zoom, 1);
             var heading = Ribbon(scr, "地图 · " + title, "hud_map", 548, false);
             heading.name = "map heading"; heading.TopL(36, 16, 548, 132);
-            CloseButton(scr, Close, Target).TopR(48, 30, Target, Target);
+            CloseButton(scr, Close, tap).TopR(48, 30, tap, tap);
             if (poppedFor != openPanel) UiMotion.PopIn(card);
             poppedFor = openPanel;
         }
@@ -577,13 +702,16 @@ namespace Lingmu.UI
             string pick = decoTab == "bag" ? selectedFurn : selectedPlaced >= 0 ? placed[selectedPlaced].id : null;
             if (pick == null)
             {
-                Hint(info, decoTab == "bag" ? "背包里还没有家具：在营火边制作，或去小镇杂货铺看看；已摆好的家具在「已摆好」里调整" : "还没有摆家具",
+                Hint(info, decoTab == "bag" ? "出门到家园打开「制作」，或去小镇杂货铺买家具。可在「已摆好」里调整位置。" : "还没有摆家具",
                     // 12-12 (QR, review round 9): Let the empty-state tip wrap inside the footer. 建议
                     Vector2.one * .5f, Vector2.zero, new Vector2(532, 146)); return;
             }
             // 12-12 (QR, review round 9): Centre the illustration vertically alongside the furniture description. 建议
             // 12-12 (QT, precision round): Give the selected piece its own sky seal. 建议
             // 12-13 (QW, owner feedback): 家具图标直接落在纸上，标题与舒适度收进首行，给下方放置按钮让位。 建议
+            int moving = decoTab == "bag" ? -1 : selectedPlaced;
+            var (fw, fh) = House.Footprint(pick, moving < 0 ? 0 : placed[moving].rot);
+            bool fits = room && room.PreviewFront(pick, moving);
             KitGlyph(info, "art", Icon(pick)).TopL(20, 44, 84, 84);
             Single(Label(info, Name(pick), FsBody, Ink, true, TextAlignmentOptions.Left)).TopL(124, 8, 266, 42);
             if (decoTab != "bag" && selectedPlaced >= 0 && placed[selectedPlaced].smallWelcome)
@@ -598,12 +726,13 @@ namespace Lingmu.UI
                 var bubble = Panel(scr, "placement hint", Color.white, TipCard, false).LowR(702, 76, 576, 100);
                 var cloud = KitImage(bubble, "orn_cloud", 82); cloud.TopL(10, 14, 60, 72);
                 UiMotion.Bob(cloud, 3, .55f);
-                Label(bubble, room != null ? "放在面前的格子上；放不下时换个位置再试。" : "进小屋后才能摆放", FsMin, Ivory, true).Pad(78, 4, 20, 4);
+                string tip = !room ? "进小屋后才能摆放" : fits ? $"占地 {fw} × {fh} · 将放在绿色区域" : $"占地 {fw} × {fh} · 空间不够，换个位置";
+                Label(bubble, tip, FsMin, Ivory, true).Pad(78, 4, 20, 4);
                 var put = Button(info, "放在面前", Yellow, WoodDark, FsTitle, () => room?.PlaceInFront(pick));
-                put.SetLabel("放置"); put.LowR(22, 12, 300, Target); put.interactable = room != null; return;
+                put.SetLabel("放置"); put.LowR(22, 12, 300, Target); put.interactable = fits; return;
             }
             int index = selectedPlaced; var it = placed[index];
-            Label(info, $"第 {it.x + 1} 列 · 第 {it.y + 1} 行\n用左侧工具调整位置", FsMin, Muted, false, TextAlignmentOptions.Left).TopL(124, 62, 438, 94);
+            Label(info, $"第 {it.x + 1} 列 · 第 {it.y + 1} 行 · {fw} × {fh}\n{(fits ? "可移至绿色区域" : "面前空间不够，换个位置")}", FsMin, Muted, false, TextAlignmentOptions.Left).TopL(124, 62, 438, 94);
             var strip = Framed(scr, "tool strip").Dock(0, .5f, 0, .5f, 30, 0, 166, 486);
             var tools = new (string label, string icon, Action act)[]
             {
@@ -615,6 +744,7 @@ namespace Lingmu.UI
                 var (label, icon, act) = tools[i];
                 // 12-12 (QT, precision round): Keep the tool strip on the same four-state family as the tabs. 建议
                 var bt = Button(strip, label, CreamDark, Ink, FsMin, act);
+                if (i == 0) bt.interactable = fits;
                 bt.TopL(10, 16 + i * 152, 146, 132);
                 KitImage(bt.transform, icon, 52).Middle(0, 24, 52, 52);
                 // 12-13 (QW, owner feedback): 布置按钮的图标结束后才显示说明。 建议

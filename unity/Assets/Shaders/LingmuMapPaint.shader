@@ -90,19 +90,19 @@ Shader "Hidden/Lingmu/MapPaint"
 
                 // 12-13 (QW, owner feedback): Keep the brush grain and soften the meadow behind the original landmarks. 建议
                 half3 grass = swatch(p, float2(0, .5), 15.0);
-                grass = lerp(grass, grass.ggg, .06h);
+                grass = lerp(grass, grass.ggg, .12h) * half3(.94h, .98h, 1.07h);
                 float2 skyUV = (p - _SkyBounds.xy) / _SkyBounds.zw;
                 half3 sky = SAMPLE_TEXTURE2D(_Sea, sampler_Sea, float2(skyUV.x, 1.0 - skyUV.y)).rgb;
                 #if defined(UNITY_COLORSPACE_GAMMA)
                     half fleck = (grass.g - .79h) * .45h + (sand.g - .88h) * .36h;
-                    half2 earthValues = half2(.72h, 1.12h);
+                    half2 earthValues = half2(.79h, 1.03h);
                 #else
                     half fleck = (grass.g - .59h) * .26h + (sand.g - .75h) * .19h;
-                    half2 earthValues = half2(.49h, 1.26h);
+                    half2 earthValues = half2(.60h, 1.07h);
                 #endif
 
                 // 12-13 (QW, owner feedback): One bounded edge for both pond and sand. Switch pigments inside the opaque bank. 建议
-                half grain = clamp(fleck, -.035h, .035h);
+                half grain = clamp(fleck, -.044h, .044h);
                 half wet = mask.g + grain;
                 float2 strip = paperUV(p, 5.0) * float2(1.0, .5) + float2(.5, .5 + .25 * step(.365h, wet));
                 half3 pigment = SAMPLE_TEXTURE2D_LOD(_PaperTex, sampler_PaperTex, strip, 0).rgb;
@@ -112,8 +112,11 @@ Shader "Hidden/Lingmu/MapPaint"
                 half lip = mask.r + grain * 2.2h;
                 half light = smoothstep(.40h, .45h, edge) * (1.0h - .48h * smoothstep(.52h, .57h, lip));
                 half3 earth = lerp(pigment, pigment.ggg, .2h) * lerp(earthValues.x, earthValues.y, light);
-                half3 land = lerp(earth, grass, smoothstep(.58h, .65h, lip));
-                land = lerp(land, sand, smoothstep(.23h, .71h, mask.b + fleck));
+                // A narrow cream edge separates the painted island from the clouds.
+                half3 trim = lerp(sand, 1.0h, .55h);
+                half3 land = lerp(trim, earth, smoothstep(.38h, .46h, edge));
+                land = lerp(land, grass, smoothstep(.54h, .66h, lip));
+                land = lerp(land, sand, smoothstep(.22h, .66h, mask.b + fleck * 1.55h));
                 if (_Grid.z > .5)
                     land = lerp(land, paving, 1.0h - smoothstep(3.52, 3.74, length(p - .5 * _Grid.xy) + fleck));
                 // 12-13 (QW, owner feedback): Keep a thin sand ribbon along the fitted waterline as it bends around inlets. 建议

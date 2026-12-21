@@ -20,6 +20,17 @@ namespace Lingmu.World
         // 12-13 (QW, owner feedback): Only the title's private sky needs to meet the fogged edge of the cloud sea. 建议
         void Awake()
         {
+            // A full-bleed painted title needs neither an animated island nor its camera effects.
+            if (Resources.Load<Sprite>("UI/Title/Voyage") && Camera.main)
+            {
+                cam = Camera.main;
+                cam.cullingMask = 0;
+                cam.clearFlags = CameraClearFlags.SolidColor;
+                cam.backgroundColor = new Color32(226, 241, 239, 255);
+                if (cam.TryGetComponent<UniversalAdditionalCameraData>(out var data)) data.renderPostProcessing = false;
+                enabled = false;
+                return;
+            }
             if (!RenderSettings.skybox) return;
             var sky = new Material(RenderSettings.skybox);
             if (RenderSettings.fog && sky.HasProperty("_FogHorizon")) sky.SetFloat("_FogHorizon", 1);

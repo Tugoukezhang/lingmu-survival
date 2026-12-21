@@ -17,6 +17,15 @@ namespace Lingmu.UI
     public partial class GameUI
     {
         // 12-13 (QX-U r2): 避开共用消息行的名称。
+        // The old letter and tower captions stay readable even if the night was interrupted.
+        // Read the source text directly. Reopening a page never runs mail or delivery.
+        static void LampNotes(RectTransform list)
+        {
+            var letter = IslandNotes.Letters.FirstOrDefault(l => l.trigger == "first_return");
+            string intro = string.Join("\n", Lighthouse.Text.intro);
+            Note(list, "灯塔旧笔记\n" + (letter == null ? "" : letter.text + "\n") + intro, fold: true);
+        }
+
         static readonly Color NoteInk = Hex("75604d");
 
         // a small chip with an icon and a few words (info strips)
@@ -76,7 +85,7 @@ namespace Lingmu.UI
             bool hasLast = s.expedition != null;
             // one route -> a narrow ticket, two routes -> side by side (11-27 review: one card floated in a 1400-wide box)
             // 12-13 (QW, owner feedback): 码头单航线收窄，双航线等分，营火状态与操作分行。 建议
-            var b = NewBox("飞艇码头", new Vector2((hasLast ? 132 : 82) * GridStep, 88 * GridStep));
+            var b = NewBox("飞艇码头", new Vector2((hasLast ? 132 : 82) * GridStep, 98 * GridStep));
             var strip = Rect("info", b).Place(new Vector2(0.5f, 1), new Vector2(0.5f, 1), new Vector2(0, -11 * GridStep), new Vector2(b.rect.width - 6 * GridStep, 6 * GridStep));
             var hl = strip.gameObject.AddComponent<HorizontalLayoutGroup>(); hl.spacing = 2 * GridStep; hl.childAlignment = TextAnchor.MiddleCenter; hl.childControlWidth = false; hl.childControlHeight = false; hl.childForceExpandWidth = false;
             // Audit #29: the flight keeps its full duration across midnight; Format wraps the display clock.
@@ -110,7 +119,15 @@ namespace Lingmu.UI
             }
             else Route(0, "新的浮岛", "随机的雾林浮岛\n资源、宝箱、野生宠物都是新的", false, "出发", Yellow, WoodDark, newAct);
             // 12-13 (QX-U r2): 沿用原来的提示色。
-            var tip = Label(b, "带上木材和帐篷，也可以在岛上过夜", FsSub, NoteInk); tip.rectTransform.Place(new Vector2(0.5f, 0), new Vector2(0.5f, 0), new Vector2(0, 40), new Vector2(hasLast ? 1000 : 780, 50));
+            var wind = ExpeditionWind.Today(s);
+            float g = GridStep;
+            var weather = Panel(b, "daily wind", SeaTint, FlatSmall, false).LowL(3*g, 8*g, b.rect.width - 6*g, 11*g);
+            KitImage(weather, "act_airship", 7*g).Middle(-32*g, 0, 7*g, 7*g);
+            Single(Label(weather, $"今日风向 · {wind.name}", FsBody, WoodDark, true)).Middle(4*g, 2.5f*g, 64*g, 5*g);
+            Single(Label(weather, wind.desc, FsSub, Ink)).Middle(4*g, -2.5f*g, 64*g, 5*g);
+            bool needWicks = (s.world?.bridge == true && !s.world.lighthouseLit) || Town.QuestState(s, "lumi_wish") == "active";
+            string tip = needWicks ? "夜雾里找灯芯，带木材给营火添柴" : "带上木材和帐篷，也可以在岛上过夜";
+            Single(Label(b, tip, FsSub, NoteInk)).LowL(3*g, 2*g, b.rect.width - 6*g, 5*g);
         }
 
         // ---------- campfire on an expedition island ----------
@@ -351,27 +368,17 @@ namespace Lingmu.UI
         // ---------- the celebration card ----------
         RectTransform celebration;
 
-        // full screen: soft turning rays behind the pet, a honey title, one line, 继续
         public void Celebrate(Sprite art, string title, string line)
         {
             if (celebration) Destroy(celebration.gameObject);
             celebration = Rect("celebration", transform).Fill();
-            // 12-12 (QT, precision round): Replace hard rotating rays with stationary, layered painted clouds and a warm feathered centre. 建议
-            var dimC = celebration.gameObject.AddComponent<Image>(); dimC.color = Scrim;
-            Panel(celebration, "gold wash", Hex("F5CE80", .16f), Vignette, false).rectTransform.Fill();
-            // 12-13 (QW, owner feedback): 庆祝动效沿用全屏背景，立绘和操作移入安全区。 建议
+            CloudSea(celebration, new Color(.85f, .91f, 1));
             var content = Rect("safe", celebration);
             FitSafe(content);
             var halo = Rect("rays", content).Dock(.5f, .56f, .5f, .5f, 0, 3 * GridStep, 84 * GridStep, 84 * GridStep);
             Panel(halo, "glow", Hex("FFF1C9", .88f), SoftBlob, false).rectTransform.Fill();
-            for (int i = 0; i < 8; i++)
-            {
-                float angle = i * Mathf.PI * .25f;
-                var cloud = KitImage(halo, "orn_cloud", 246);
-                cloud.Middle(Mathf.Cos(angle) * 236, Mathf.Sin(angle) * 196, 246, 154);
-                cloud.color = new Color(1, 1, 1, .64f);
-            }
-            // 12-13 (QW, owner feedback): 庆祝动效沿用全屏背景，立绘和操作移入安全区。 建议
+            var nest = DawnMist(halo, 880, -162);
+            UiMotion.Bob(nest, 7, .6f);
             var pet = Rect("art", content).Place(new Vector2(0.5f, 0.56f), new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(440, 440)).gameObject.AddComponent<Image>();
             pet.sprite = art; pet.preserveAspect = true; pet.raycastTarget = false;
             UiMotion.PopIn(pet); UiMotion.Bob(pet, 10, 0.6f);

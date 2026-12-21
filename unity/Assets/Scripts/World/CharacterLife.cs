@@ -1,4 +1,4 @@
-// 12-13 (QX-H, characters): Attach to the Animator itself so Unity dispatches the humanoid IK pass.
+﻿// 12-13 (QX-H, characters): Attach to the Animator itself so Unity dispatches the humanoid IK pass.
 using Lingmu.Game;
 using Lingmu.Player;
 using Lingmu.Rules;
@@ -15,6 +15,8 @@ namespace Lingmu.World
         static readonly int Move = Animator.StringToHash("Move");
         Animator anim;
         Transform root, head, left, right;
+        Transform upperL, upperR, lipNeck, lipChest;
+        float armReach;
         PlayerMover hero;
         NpcIdle resident;
         LeadPetFollower pet;
@@ -22,12 +24,131 @@ namespace Lingmu.World
         Camera cam;
         SkinnedMeshRenderer face;
         static readonly int BaseMap = Shader.PropertyToID("_BaseMap");
-        Material neutral, smile, surprise;
+        Material neutral, smile, surprise, storyFace;
+        Blink blink;
+        public enum Reaction { Neutral, Smile, Surprise }
         CharacterSprings springs;
-        float happyEnd, ahaEnd, greetEnd;
+        float happyEnd, ahaEnd, greetEnd, giveStart = -10, support;
         public float LookWeight => gazeWeight;
         public int LastGroundedFrame { get; private set; } = -1;
-        float gazeWeight, yaw, pitch, talk, angle, turn, lastHeading, pivotTime;
+        float gazeWeight, yaw, pitch, talk, angle, turn, lastHeading, pivotTime, lead;
+        Vector3? storyTarget;
+        bool storySpeaking, phraseBlink;
+        float emphasisAt = -10;
+        float serving, afterSip;
+        Vector3 wristReach, sipReach;
+        Transform handL, handR, soupBowl;
+        // Residents use generic clips, so OnAnimatorIK never reaches their hands.
+        // Unwind only our own last pose when Unity skipped sampling this frame.
+        struct Accent
+        {
+            public Transform bone;
+            Quaternion sample, result;
+            bool written;
+
+            Vector3 wanted, pose, rate;
+            public void Aim(float bend, float twist, float lean) => wanted = new Vector3(bend, twist, lean);
+            public void Inhale(float degrees) => wanted.x -= degrees;
+            public void Clear() => wanted = pose = rate = default;
+
+            // Blend offsets only. A new clip or page still owns the underlying skeleton.
+            public void Settle(Quaternion basis, float ease, float dt)
+            {
+                if (!bone) return;
+                if (ease <= 0) { pose = wanted; rate = default; }
+                else if (dt > 0) pose = Vector3.SmoothDamp(pose, wanted, ref rate, ease, 450, dt);
+                wanted = default;
+                if (pose.sqrMagnitude < .0001f && rate.sqrMagnitude < .01f) { Clear(); return; }
+                sample = bone.localRotation;
+                bone.rotation = basis * Quaternion.Euler(pose) * Quaternion.Inverse(basis) * bone.rotation;
+                result = bone.localRotation;
+                written = true;
+            }
+
+            public void Restore()
+            {
+                if (written && bone && bone.localRotation.Equals(result)) bone.localRotation = sample;
+                written = false;
+            }
+        }
+        // The old mitten clips drive only Middle. Other tracks can have unrelated
+        // offsets (especially Lumi). Start the phalanges in the skin's wrist space
+        // and let the clip keep the wrist, sleeve and arm.
+        Accent[] knuckles;
+        (Transform bone, Vector3 position, Quaternion rotation)[] fingerRest;
+        void BindHands(SkinnedMeshRenderer skin)
+        {
+            var bones = skin.bones;
+            var bind = skin.sharedMesh.bindposes;
+            if (bones.Length != bind.Length) return;
+            var rest = new System.Collections.Generic.List<(Transform, Vector3, Quaternion)>(30);
+            var roots = new Accent[8];
+            string[] digits = { "Index", "Middle", "Ring", "Pinky", "Thumb" };
+            for (int hand = 0; hand < 2; ++hand)
+                for (int d = 0; d < digits.Length; ++d)
+                {
+                    string name = (hand == 0 ? "Left_" : "Right_") + digits[d];
+                    foreach (string joint in new[] { "Proximal", "Intermediate", "Distal" })
+                    {
+                        string id = name + joint;
+                        int i = System.Array.FindIndex(bones, t => t && t.name == id);
+                        if (i < 0) continue;
+                        int parent = System.Array.IndexOf(bones, bones[i].parent);
+                        if (parent < 0) continue;
+                        Matrix4x4 local = bind[parent] * bind[i].inverse;
+                        rest.Add((bones[i], local.GetColumn(3), local.rotation));
+                        if (d < 4 && joint == "Proximal") roots[hand * 4 + d].bone = bones[i];
+                    }
+                }
+            foreach (var joint in roots) if (!joint.bone) return;
+            fingerRest = rest.ToArray();
+            knuckles = roots;
+        }
+
+        void GestureHands()
+        {
+            if (knuckles == null || !anim.isActiveAndEnabled) return;
+            foreach (var joint in fingerRest)
+                joint.bone.SetLocalPositionAndRotation(joint.position, joint.rotation);
+            if (!nearby || reduced) return;
+            float beat = talk * Pulse(Time.time - lineStart, .21f, .44f, 1.26f);
+            float offer = Mathf.Max(serving, Exchange);
+            float response = Pulse(Time.time - reactionStart, .24f, .36f, .94f);
+            float ease = tone == Mood.Joy || tone == Mood.Wonder ? -1 : 1;
+            for (int k = 0; k <= 4; k += 4)
+            {
+                var mid = knuckles[k + 1].bone;
+                var outwards = mid.position - mid.parent.position;
+                var across = knuckles[k].bone.position - knuckles[k + 3].bone.position;
+                var up = Vector3.Cross(outwards, across);
+                if (up.sqrMagnitude < 1e-10f) continue;
+                var frame = Quaternion.LookRotation(outwards, up);
+                float sign = k == 0 ? 1 : -1;
+                for (int j = 0; j < 4; j++)
+                {
+                    float fold = 2 + j + beat * ease * (2 + .4f * j) + 2 * response;
+                    fold = Mathf.Lerp(fold, 1 + .54f * j, offer);
+                    if (habit == Habit.Lumi) fold *= .32f;
+                    ref var finger = ref knuckles[k + j];
+                    finger.Aim(sign * fold, 0, 0);
+                    finger.Settle(frame, .075f + .014f * j, Mathf.Min(Time.deltaTime, .1f));
+                }
+            }
+        }
+
+        Accent spine, chest, sleeve, forearm, otherSleeve, otherForearm;
+        enum Habit { None, Granny, Ali, Lumi }
+        Habit habit;
+        enum Mood { Plain, Wonder, Joy, Thanks, Quiet, Rest }
+        Mood tone;
+        float storyCueStart;
+        Quaternion neck = Quaternion.identity;
+        float resting;
+        float quietFor, adjust, reactionStart = -5, reactionDelay;
+        bool questioning, emphatic, reduced;
+        internal float AdjustingStrap => adjust;
+        float lineStart, listenStart = -2;
+        bool listening;
         Quaternion gaze = Quaternion.identity;
         bool nearby, pending, handIn, human, wroteHead;
         int lastIK = -1;
@@ -35,6 +156,7 @@ namespace Lingmu.World
         struct Foot
         {
             public bool planted;
+            public float release, heading, settle;
             public Vector3 pin;
             public Quaternion rotation;
             public Transform thigh, knee;
@@ -54,6 +176,18 @@ namespace Lingmu.World
             if (a.human)
             {
                 a.head = animator.GetBoneTransform(HumanBodyBones.Head);
+                if (player)
+                {
+                    a.lipNeck = animator.GetBoneTransform(HumanBodyBones.Neck);
+                    a.lipChest = animator.GetBoneTransform(HumanBodyBones.UpperChest);
+                    a.upperL = animator.GetBoneTransform(HumanBodyBones.LeftUpperArm);
+                    a.upperR = animator.GetBoneTransform(HumanBodyBones.RightUpperArm);
+                    var elbow = animator.GetBoneTransform(HumanBodyBones.RightLowerArm);
+                    a.handL = animator.GetBoneTransform(HumanBodyBones.LeftHand);
+                    var wrist = a.handR = animator.GetBoneTransform(HumanBodyBones.RightHand);
+                    if (a.upperR && elbow && wrist)
+                        a.armReach = Vector3.Distance(a.upperR.position, elbow.position) + Vector3.Distance(elbow.position, wrist.position);
+                }
                 a.left = animator.GetBoneTransform(HumanBodyBones.LeftFoot);
                 a.right = animator.GetBoneTransform(HumanBodyBones.RightFoot);
                 a.l.thigh = animator.GetBoneTransform(HumanBodyBones.LeftUpperLeg);
@@ -61,7 +195,30 @@ namespace Lingmu.World
                 a.r.thigh = animator.GetBoneTransform(HumanBodyBones.RightUpperLeg);
                 a.r.knee = animator.GetBoneTransform(HumanBodyBones.RightLowerLeg);
             }
-            else foreach (var joint in joints) if (joint.name == "Head") a.head = joint;
+            else foreach (var joint in joints)
+            {
+                switch (joint.name)
+                {
+                    case "Head": a.head = joint; break;
+                    case "Spine": a.spine.bone = joint; break;
+                    case "Chest": a.chest.bone = joint; break;
+                    case "Left_UpperArm": a.sleeve.bone = joint; break;
+                    case "Left_LowerArm": a.forearm.bone = joint; break;
+                    case "Right_UpperArm": a.otherSleeve.bone = joint; break;
+                    case "Right_LowerArm": a.otherForearm.bone = joint; break;
+                }
+            }
+            // Same resident suffixes as TownArea. Resolve once, before the patrol starts.
+            if (npc)
+            {
+                var id = actor.name;
+                if (id.EndsWith("_granny", System.StringComparison.Ordinal)) a.habit = Habit.Granny;
+                else if (id.EndsWith("_ali", System.StringComparison.Ordinal)) a.habit = Habit.Ali;
+                else if (id.EndsWith("_lumi", System.StringComparison.Ordinal)) a.habit = Habit.Lumi;
+            }
+            a.reduced = GaleFx.MotionReduced();
+            a.reactionDelay = .14f + Mathf.Repeat(actor.position.x * .41f + actor.position.z * .19f, .29f);
+            a.blink = actor.GetComponentInChildren<Blink>();
             a.lastHeading = a.ForwardAngle();
             var props = new MaterialPropertyBlock();
             foreach (var skin in animator.GetComponentsInChildren<SkinnedMeshRenderer>(true))
@@ -74,6 +231,16 @@ namespace Lingmu.World
                 skin.SetPropertyBlock(props);
                 // 12-13 (QX-H, characters): Only the original big atlas has these UV islands. Keep fallback meshes and far LOD untouched.
                 var mat = skin.sharedMaterial;
+                if (!a.lips && mat && mat.HasProperty("_Mouth") && mat.GetVector("_Mouth").z > 0)
+                {
+                    a.lips = skin;
+                    if (a.habit != Habit.None) a.BindHands(skin);
+                    a.speechSurface = skin.sharedMesh.GetBlendShapeIndex("SpeechSurface");
+                    a.lidAccent = skin.sharedMesh.GetBlendShapeIndex("LidAccent");
+                    a.cheekLift = skin.sharedMesh.GetBlendShapeIndex("CheekLift");
+                    a.jawOpen = skin.sharedMesh.GetBlendShapeIndex("JawOpen");
+                    a.expression = props;
+                }
                 if (!player || a.face || !mat || !mat.HasProperty(BaseMap)) continue;
                 var map = mat.GetTexture(BaseMap);
                 if (!map || map.name != "H01_hero_big") continue;
@@ -88,7 +255,7 @@ namespace Lingmu.World
                 a.session.ItemGained += a.Picked;
             }
             a.springs = animator.gameObject.AddComponent<CharacterSprings>();
-            a.springs.Bind(joints, actor, player, animator);
+            a.springs.Bind(joints, actor, player, animator, a);
             return a;
         }
 
@@ -99,6 +266,7 @@ namespace Lingmu.World
             if (!tex) return null;
             var mat = new Material(neutral) { name = path };
             mat.SetTexture(BaseMap, tex);
+            mat.SetVector("_EyePaint", Vector4.zero); // Authored smile and surprise include their own eyelids.
             return mat;
         }
         void Display(Material want)
@@ -136,8 +304,11 @@ namespace Lingmu.World
         // 12-13 (QX-H, characters): If a request card covers the pair, start the smile when the actors are visible again.
         internal void HandedIn()
         {
-            if (hero && hero.Speaker) Smile();
-            else handIn = true;
+            if (!hero || !hero.Speaker) { handIn = true; return; }
+            Smile();
+            giveStart = Time.time;
+            var receiver = hero.Speaker.GetComponentInChildren<CharacterLife>();
+            if (receiver) receiver.giveStart = giveStart + .12f;
         }
         public void Action(string clip)
         {
@@ -146,6 +317,230 @@ namespace Lingmu.World
             else if (clip == "cheer") Smile();
         }
         // 12-13 (QX-H, characters): A new expression wins over an unfinished one, on the scaled animation clock. 建议
+        // Let the hero follow the lens instead of looking down at the pet in the front row.
+        public void LookAtLens(float seconds) => greetEnd = Time.time + seconds;
+
+        // A skip can reach the shutter before the first gaze update.
+        public void PhotoPose()
+        {
+            // A skipped ceremony may capture before LateUpdate can select the expression.
+            Display(smile);
+            if (!head || !root || !anim || !anim.isActiveAndEnabled || !anim.runtimeAnimatorController) return;
+            angle = ForwardAngle();
+            listening = false;
+            gazeWeight = 1;
+            yaw = 0;
+            pitch = -16;
+            gaze = Quaternion.Euler(pitch, 0, 0);
+            anim.Update(0);
+            if (!human) ApplyHeadPose();
+        }
+
+        // Let the second thought arrive after the first punctuation, even for consecutive lines
+        // from the same resident. A brief eye closure leads the new shoulder and hand accent.
+        // This chapter has captions without a recorded voice track. Keep short closed
+        // beats at punctuation and vary the opening within each phrase.
+        SkinnedMeshRenderer lips;
+        int speechSurface = -1, lidAccent = -1, cheekLift = -1, jawOpen = -1;
+        Vector2 relief;
+        MaterialPropertyBlock expression;
+        string words;
+        Vector4 priorSpeech;
+        Vector2 gazeShift;
+        Vector3 feeling; // Lid squeeze, smile and cheek flush.
+        Vector4 priorShift;
+        static readonly int IrisAim = Shader.PropertyToID("_IrisAim");
+        static readonly int Speech = Shader.PropertyToID("_Speech");
+
+        void React(bool talking)
+        {
+            if (!nearby || !isActiveAndEnabled || reduced || (hero && serving > 0))
+            {
+                feeling = Vector3.zero;
+                return;
+            }
+            Vector3 next = default;
+            if (talking && !string.IsNullOrEmpty(words))
+            {
+                float t = Time.time - lineStart;
+                next = tone switch
+                {
+                    Mood.Wonder => new Vector3(-.62f, -.23f, .13f),
+                    Mood.Joy => new Vector3(.95f, .91f, 1),
+                    Mood.Thanks => new Vector3(.65f, .56f, .78f),
+                    Mood.Quiet => new Vector3(.32f, -.75f, 0),
+                    _ => new Vector3(.15f, .1f, .16f)
+                };
+                // Keep the thought through the last word, after the initial change of gaze.
+                float hold = Mathf.Clamp(words.Length * .17f - .32f, .68f, 2.06f);
+                next *= Pulse(t, .22f, hold, hold + .52f);
+            }
+            else if (hero)
+            {
+                var cue = storyFace ? storyFace : Time.time < ahaEnd ? surprise : Time.time < happyEnd ? smile : null;
+                if (cue)
+                {
+                    float t = storyFace ? Time.time - storyCueStart
+                        : cue == smile ? Time.time - happyEnd + 1.55f : Time.time - ahaEnd + .95f;
+                    next = cue == smile ? new Vector3(.72f, 0, .84f) * Pulse(t, .32f, .68f, 1.54f)
+                        : new Vector3(-.93f, 0, 0) * Pulse(t, .14f, .3f, .84f);
+                }
+            }
+            else if (storyTarget.HasValue && habit != Habit.None && serving == 0)
+            {
+                float answer = Pulse(Time.time - reactionStart, .24f, .39f, .84f);
+                next = (habit == Habit.Granny ? new Vector3(.34f, .37f, .39f)
+                    : habit == Habit.Ali ? new Vector3(-.39f, .11f, .08f)
+                    : new Vector3(-.28f, .18f, .16f)) * answer;
+            }
+            if (feeling == next) return;
+            float dt = Time.deltaTime;
+            feeling.x = Mathf.Lerp(feeling.x, next.x, 1 - Mathf.Exp(-dt * 18));
+            feeling.y = Mathf.Lerp(feeling.y, next.y, 1 - Mathf.Exp(-dt * 12));
+            feeling.z = Mathf.Lerp(feeling.z, next.z, 1 - Mathf.Exp(-dt * 6));
+            if (feeling.sqrMagnitude < .00001f) feeling = Vector3.zero;
+        }
+
+        void ShapeFace(Vector4 cue)
+        {
+            if (cheekLift < 0 || jawOpen < 0) return;
+            bool on = nearby && isActiveAndEnabled && !reduced && serving == 0;
+            // The chin trails fast syllable changes. A closed syllable can still be smiling.
+            float smile = hero ? .92f * feeling.z : Mathf.Clamp(.80f * feeling.y + .19f * feeling.z, -.32f, .90f);
+            float open = hero ? Mathf.Max(0, -feeling.x) * .88f : cue.y * cue.z * .86f;
+            var next = on ? new Vector2(smile, Mathf.Lerp(relief.y, open, 1 - Mathf.Exp(-21 * Time.deltaTime))) : default;
+            if (afterSip > 0 && nearby && isActiveAndEnabled && !reduced)
+            {
+                // The chin starts back before the cheeks lift. Both settle before the pet interrupts.
+                next.x = .37f * Pulse(afterSip, .39f, .45f, .68f);
+                next.y = .10f * Pulse(afterSip, .08f, .11f, .27f);
+            }
+            if (Mathf.Abs(next.y) < .001f) next.y = 0;
+            if (next.x != relief.x) lips.SetBlendShapeWeight(cheekLift, 100 * next.x);
+            if (next.y != relief.y) lips.SetBlendShapeWeight(jawOpen, 100 * next.y);
+            relief = next;
+        }
+
+        void Articulate(bool talking)
+        {
+            if (!lips) return;
+            React(talking);
+            var cue = Vector4.zero;
+            if (talking && !string.IsNullOrEmpty(words))
+            {
+                float elapsed = Time.time - lineStart;
+                float duration = Mathf.Clamp(words.Length * .17f, .75f, 2.38f);
+                if (elapsed >= 0 && elapsed < duration)
+                {
+                    float u = elapsed / duration;
+                    int index = Mathf.Min(words.Length - 1, (int)(words.Length * u));
+                    char c = words[index];
+                    // Keep rapid text readable: use a speech pulse instead of flipping
+                    // shapes at the UI's character reveal rate.
+                    float beat = elapsed * (questioning ? 4.05f : emphatic ? 3.85f : 3.55f);
+                    float pulse = Mathf.Sin(Mathf.PI * (beat - Mathf.Floor(beat)));
+                    float openness = pulse * (tone == Mood.Quiet ? .63f : tone == Mood.Joy ? .94f : .75f);
+                    if (habit == Habit.Granny) openness *= .83f;
+                    bool rest = char.IsPunctuation(c) || char.IsWhiteSpace(c);
+                    bool round = "我么哦好过多说要做风路走有呜喔".IndexOf(c) >= 0;
+                    // Keep a consistent contour through each syllable. The shader varies its height.
+                    bool close = rest || pulse < .21f;
+                    bool warm = tone == Mood.Joy || tone == Mood.Thanks;
+                    int shape = tone == Mood.Quiet ? (close ? 5 : 6)
+                        : close ? 1 : round ? 4 : warm ? 3 : 2;
+                    cue = new Vector4(shape, close ? 0 : openness, 1, feeling.y);
+                }
+            }
+            else if (hero && storyTarget.HasValue && (serving > .65f || afterSip > 0))
+            {
+                // Keep a single painted lip through the blink. A round vowel at zero is still
+                // nearly half open, so compress it to a line before relaxing the corners.
+                if (afterSip < .18f)
+                {
+                    float round = .241f * Mathf.SmoothStep(0, 1, (serving - .65f) * 4);
+                    cue = new Vector4(4, Mathf.SmoothStep(round, -.79f, afterSip / .18f), 1, 0);
+                }
+                else
+                {
+                    float release = Mathf.SmoothStep(0, 1, (afterSip - .18f) / .39f);
+                    float lift = reduced ? 0 : .44f * Pulse(afterSip - .2f, .22f, .26f, .47f);
+                    cue = new Vector4(1, Mathf.Lerp(-.89f, 0, release), 1, lift - .95f * (1 - release));
+                }
+            }
+            if (!nearby || !isActiveAndEnabled) gazeShift = Vector2.zero;
+            // Do not crossfade back to Ali's recessed smile between syllables or speakers.
+            if (resident && cue.x == 0 && nearby && isActiveAndEnabled && (talk > 0 || storyTarget.HasValue || habit == Habit.Ali))
+                cue = new Vector4(feeling.y < -.3f ? 5 : 1, 0, 1, feeling.y);
+            ShapeFace(cue);
+            var eyes = new Vector4(gazeShift.x, gazeShift.y, feeling.x, feeling.z);
+            if (cue == priorSpeech && eyes == priorShift) return;
+            if (lidAccent >= 0 && priorShift.z != eyes.z)
+                lips.SetBlendShapeWeight(lidAccent, 100 * eyes.z);
+            if (speechSurface >= 0 && cue.z != priorSpeech.z)
+                lips.SetBlendShapeWeight(speechSurface, 100 * cue.z);
+            lips.GetPropertyBlock(expression);
+            expression.SetVector(Speech, cue);
+            expression.SetVector(IrisAim, eyes);
+            priorShift = eyes;
+            lips.SetPropertyBlock(expression);
+            priorSpeech = cue;
+        }
+
+
+        internal void SpeakLine(string line)
+        {
+            words = line;
+            lineStart = Time.time;
+            questioning = line.Contains('？') || line.Contains('?');
+            emphatic = line.Contains('！') || line.Contains('!');
+            // A thank-you or a warning can end with an exclamation too.
+            tone = line.Contains("谢") || line.Contains("辛苦") || line.Contains("帮了") ? Mood.Thanks
+                : line.Contains("嘘") || line.Contains("小心") || line.Contains("担心") || line.Contains("熄了") || line.Contains("……") ? Mood.Quiet
+                : questioning ? Mood.Wonder : emphatic ? Mood.Joy : Mood.Plain;
+            float split = .5f;
+            for (int i = 1; i + 1 < line.Length; ++i)
+                if (line[i] is '，' or '。' or '！' or '？' or '、')
+                {
+                    split = (i + 1f) / line.Length;
+                    break;
+                }
+            emphasisAt = lineStart + Mathf.Clamp(split * 2.3f, .72f, 1.48f);
+            phraseBlink = true;
+        }
+
+        // Film actors can still listen while their patrol or movement script is paused.
+        public void StoryLook(Vector3? point, bool speak, float offer = 0, Reaction faceCue = Reaction.Neutral, float sipRelease = 0)
+        {
+            var previous = storyFace;
+            storyFace = faceCue == Reaction.Smile ? smile : faceCue == Reaction.Surprise ? surprise : null;
+            if (previous != storyFace) storyCueStart = Time.time;
+            if (!speak) { words = null; phraseBlink = questioning = emphatic = false; emphasisAt = -10; }
+            // A listener answers a change of speaker just once, not every time the lens pans.
+            if (resident && !speak && !reduced && point.HasValue && storyTarget.HasValue
+                && (storySpeaking || (point.Value - storyTarget.Value).sqrMagnitude > .49f)
+                && Time.time - reactionStart > .85f)
+                reactionStart = Time.time + reactionDelay;
+            if (!point.HasValue || speak) reactionStart = -5;
+            if (hero && blink && serving < .9f && offer >= .9f) blink.CloseForBeat(.21f);
+            serving = point.HasValue ? offer : 0;
+            afterSip = hero && serving > 0 ? sipRelease : 0;
+            if (hero && serving > 0 && !soupBowl && handL && handR && !hero.Acting && hero.HeldTool == null)
+                soupBowl = Instantiate(Resources.Load<GameObject>("Vfx/SoupBowl"), root).transform;
+            if (soupBowl && serving <= 0)
+            {
+                Destroy(soupBowl.gameObject);
+                soupBowl = null;
+                wristReach = sipReach = default;
+            }
+            // The camera supplies the target every frame. React once when attention changes hands.
+            if (hero && point.HasValue && storyTarget.HasValue && (point.Value - storyTarget.Value).sqrMagnitude > .49f)
+                listenStart = Time.time;
+            storyTarget = point;
+            bool next = point.HasValue && speak;
+            if (next && !storySpeaking) lineStart = Time.time;
+            storySpeaking = next;
+        }
+
         public void Smile() { ahaEnd = 0; happyEnd = Time.time + 1.55f; }
         public void Surprise() { happyEnd = 0; ahaEnd = Time.time + .95f; }
         float ForwardAngle()
@@ -164,18 +559,31 @@ namespace Lingmu.World
             angle = ForwardAngle();
             float delta = Mathf.DeltaAngle(lastHeading, angle);
             lastHeading = angle;
-            turn = Mathf.MoveTowards(turn, Mathf.Clamp01((Mathf.Abs(delta) / Mathf.Max(.001f, dt) - 170) / 250), dt * 12);
-            pivotTime += dt * 4 * turn;
+            bool staged = hero && storyTarget.HasValue;
+            bool attend = staged || (hero && hero.Speaker);
+            if (attend && !listening) listenStart = Time.time;
+            listening = attend;
+            float rate = Mathf.Abs(delta) / Mathf.Max(.001f, dt);
+            turn = Mathf.MoveTowards(turn, Mathf.InverseLerp(staged ? 90 : 170, staged ? 225 : 420, rate), dt * 12);
+            pivotTime += staged ? Mathf.Min(Mathf.Abs(delta), 18) / 145 : dt * 4 * turn;
             if (handIn && hero && (hero.Speaker || hero.isActiveAndEnabled))
             { Smile(); handIn = false; }
             if (pending && hero && hero.isActiveAndEnabled && session && !session.BattleResultOpen && !session.Clock.Paused)
             { Smile(); pending = false; }
             nearby = cam && (cam.transform.position - root.position).sqrMagnitude <= 900 && session && session.Battle == null;
-            if (!nearby || !head) { l.planted = r.planted = false; gazeWeight = talk = 0; return; }
+            if (!nearby || !head) { Articulate(false); ClearFeet(); gazeWeight = talk = quietFor = adjust = resting = 0; return; }
+            if (hero && (!hero.isActiveAndEnabled || hero.Acting || hero.HeldTool != null || attend))
+                quietFor = adjust = 0;
             Vector3 target = default;
             bool looking = false;
             bool speaking = false;
-            if (hero)
+            if (storyTarget.HasValue)
+            {
+                target = storyTarget.Value;
+                looking = true;
+                speaking = storySpeaking;
+            }
+            else if (hero)
             {
                 var spot = hero.Prompt;
                 // 12-13 (QX-H, characters): TalkFocus places the visual pair independently of the gameplay prompt. 建议
@@ -195,7 +603,11 @@ namespace Lingmu.World
                     if ((p - root.position).sqrMagnitude < 5 && (!looking || (p-head.position).sqrMagnitude < (target-head.position).sqrMagnitude))
                     { target = p; looking = true; }
                 }
-                if (hero.Acting && !speaking) looking = false;
+                if (hero.Acting && !speaking)
+                {
+                    if (hero.WorkTarget is Vector3 contact) { target = contact; looking = true; }
+                    else looking = false;
+                }
                 if (Time.time < greetEnd && !speaking) { target = cam.transform.position; looking = true; }
             }
             else if (resident && resident.isActiveAndEnabled && session.player)
@@ -205,16 +617,82 @@ namespace Lingmu.World
                 looking = (session.player.position-root.position).sqrMagnitude <= 9;
                 speaking = looking && resident.Speaking;
             }
-            talk = Mathf.MoveTowards(talk, speaking && !hero ? 1 : 0, dt*5);
+            float blinkAt = !reduced && tone == Mood.Thanks ? lineStart + (habit == Habit.Ali ? .49f : .60f)
+                : !reduced && tone == Mood.Joy ? lineStart + .51f : emphasisAt - .08f;
+            if ((storySpeaking || (speaking && !reduced && (tone == Mood.Thanks || tone == Mood.Joy))) && phraseBlink && Time.time >= blinkAt)
+            {
+                phraseBlink = false;
+                if (blink) blink.CloseForBeat(!reduced && tone == Mood.Thanks ? .32f
+                    : !reduced && tone == Mood.Joy ? .24f : .115f);
+            }
+            if (serving > 0) target.y -= serving * .45f;
+            else if (speaking && !storyTarget.HasValue) target.y -= Exchange * .41f;
+            if (speaking && resident && !storyTarget.HasValue && talk == 0) lineStart = Time.time;
+            talk = Mathf.MoveTowards(talk, speaking && (!hero || storySpeaking) ? 1 : 0, dt*5);
             var d = Quaternion.Euler(0, -angle, 0) * (target - head.position);
             float side = Mathf.Atan2(d.x,d.z)*Mathf.Rad2Deg;
             float down = -Mathf.Atan2(d.y, new Vector2(d.x,d.z).magnitude)*Mathf.Rad2Deg;
             looking &= d.sqrMagnitude > .04f && Mathf.Abs(side) < 105;
-            float fade = 1 - Mathf.Exp(-dt * 9);
-            yaw = Mathf.Lerp(yaw, looking ? Mathf.Clamp(side,-46,46) : 0, fade);
-            pitch = Mathf.Lerp(pitch, looking ? Mathf.Clamp(down,-20,22) : 0, fade);
-            gazeWeight = Mathf.MoveTowards(gazeWeight, looking ? 1 : 0, dt*4);
-            gaze = Quaternion.Euler(pitch, yaw, 0);
+            // Look into a turn before the stride catches up. Interactions keep their own target.
+            bool turning = !storyTarget.HasValue && hero && hero.isActiveAndEnabled && !hero.Acting && !speaking && PlayerMover.LastPush > .1f;
+            float ahead = turning ? Mathf.Clamp(delta / Mathf.Max(dt, .001f) * .051f, -25, 25) : 0;
+            lead = Mathf.Lerp(lead, ahead, 1 - Mathf.Exp(-dt * (turning ? 18 : 10)));
+            float intent = Mathf.SmoothStep(0, 1, Mathf.Abs(lead) / 15f);
+            // The eyes find a new speaker before the slower neck turn catches up.
+            if (!reduced && (hero || habit == Habit.Ali || habit == Habit.Lumi))
+            {
+                Vector2 aim = Vector2.zero;
+                if (looking || turning)
+                {
+                    float dx = (looking ? side : ahead) - yaw * .67f;
+                    float dy = looking ? down - pitch * .65f : 0;
+                    aim = new Vector2(-Mathf.Clamp(dx * .009f, -.20f, .20f),
+                        -Mathf.Clamp(dy * .007f, -.14f, .13f));
+                }
+                // Follow the carpenter's hands across the span and Lumi's raised cuff.
+                if (!looking && resting > 0)
+                {
+                    float t = resting - (habit == Habit.Ali ? 2.34f : 2.84f);
+                    float study = Mathf.SmoothStep(0, 1, t / .35f) * Mathf.SmoothStep(1, 0, (t - 1.05f) / .44f);
+                    float across = habit == Habit.Ali ? Mathf.SmoothStep(-.16f, .16f, (t - .43f) / .25f) : .13f;
+                    aim = new Vector2(across, -.135f) * study;
+                }
+                // A single glance per thought. Reacquire the listener before the head settles.
+                if (speaking && resident && !string.IsNullOrEmpty(words))
+                {
+                    float t = Time.time - lineStart;
+                    var glance = tone switch
+                    {
+                        Mood.Wonder => new Vector2(.13f, .085f),
+                        Mood.Thanks => new Vector2(0, -.105f),
+                        Mood.Joy => new Vector2(0, .065f),
+                        Mood.Quiet => new Vector2(-.14f, -.14f),
+                        _ => Vector2.zero
+                    };
+                    if (glance != Vector2.zero)
+                    {
+                        float delay = tone == Mood.Thanks ? .24f : 0;
+                        aim = Vector2.Lerp(aim, glance, Pulse(t - delay, .16f, tone == Mood.Quiet ? .86f : .37f, 1.04f));
+                    }
+                }
+                if (adjust > 0) aim = Vector2.Lerp(aim, new Vector2(-.15f, -.14f), adjust);
+                if (serving > 0) aim = Vector2.Lerp(aim, new Vector2(0, -.14f), serving);
+                if (habit == Habit.Ali) aim *= .75f;
+                gazeShift = Vector2.Lerp(gazeShift, aim, 1 - Mathf.Exp(-dt * 19));
+            }
+            Articulate(speaking && resident);
+            float fade = 1 - Mathf.Exp(-dt * (9 + 10 * intent));
+            yaw = Mathf.Lerp(yaw, Mathf.Lerp(looking ? Mathf.Clamp(side,-46,46) : 0, lead, intent), fade);
+            float dip = turning ? Mathf.Lerp(22, 8, Mathf.Clamp01(anim.GetFloat(Speed))) : 22;
+            pitch = Mathf.Lerp(pitch, looking ? Mathf.Clamp(down,-20,dip) * (1 - intent) : 0, fade);
+            gazeWeight = Mathf.MoveTowards(gazeWeight, looking ? 1 : intent, dt * (4 + 5 * intent));
+            // A listening dip follows the eye shift and settles before the next line.
+            float beat = Mathf.Clamp01((Time.time - listenStart - .12f) / .67f);
+            float nod = listening ? Mathf.Sin(beat * Mathf.PI) : 0;
+            // Briefly glance at the strap, keeping conversations and tools in control.
+            gaze = Quaternion.Euler(pitch + 7 * nod * nod, yaw, 0);
+            if (adjust > 0 && !listening && hero && !hero.Acting)
+                gaze = Quaternion.Slerp(gaze, Quaternion.Euler(22, 15, -4), adjust * .78f);
         }
 
         // 12-13 (QX-H, characters): Use the same terrain and dock heights as the existing root correction, plus physical steps. 建议
@@ -227,6 +705,12 @@ namespace Lingmu.World
             return h;
         }
 
+        void ClearFeet()
+        {
+            l.planted = r.planted = false;
+            l.release = r.release = l.settle = r.settle = 0;
+        }
+
         // 12-13 (QX-H, characters): Anchor the stance in world space. Swing follows the clip, with an extra lift for a planted pivot. 建议
         float Ground(AvatarIKGoal leg, Transform ankle, ref Foot foot, float cycle, float speed, float shift, float bottom, float ground)
         {
@@ -235,9 +719,20 @@ namespace Lingmu.World
             float run = Mathf.Clamp01(speed - 1);
             float start = Mathf.Lerp(-.14f, -.074f, run), end = Mathf.Lerp(.31f, .124f, run);
             float lift = Mathf.Max(0, Mathf.Sin((pivotTime + shift) * Mathf.PI * 2)) * turn;
+            // A short turn can finish before the second boot lifts. Step that boot round once
+            // rather than leaving its toe pointed at the previous speaker for the whole shot.
+            if (hero && speed < .04f && turn < .05f && foot.settle <= 0 && foot.planted && (shift == 0 ? r.planted : l.planted)
+                && Mathf.Abs(Mathf.DeltaAngle(foot.heading, angle)) > 42)
+                foot.settle = .16f;
+            if (foot.settle > 0)
+            {
+                foot.settle = speed < .04f ? Mathf.Max(0, foot.settle - Mathf.Min(.05f, Time.deltaTime)) : 0;
+                lift = Mathf.Max(lift, .76f * Mathf.Sin(foot.settle * Mathf.PI / .16f));
+            }
             bool planted = (speed < .04f || (phase >= start && phase <= end)) && lift < .05f;
             if (planted && (!foot.planted || (foot.pin - p).sqrMagnitude > .16f))
             {
+                foot.heading = angle;
                 foot.pin = p;
                 float y = Floor(p);
                 var normal = new Vector3(y - Floor(p + Vector3.right * .1f), .1f, y - Floor(p + Vector3.forward * .1f)).normalized;
@@ -245,47 +740,190 @@ namespace Lingmu.World
                 foot.rotation = Quaternion.FromToRotation(Vector3.up, normal) * anim.GetIKRotation(leg);
                 foot.pin.y = y + bottom;
             }
+            // Ease the boot away from its last contact only after toe-off. Keep stance pins exact.
+            foot.release = planted ? 1 : hero ? Mathf.MoveTowards(foot.release, 0, (12 + 5 * run) * Time.deltaTime) : 0;
             foot.planted = planted;
             var goal = foot.pin;
             if (!planted)
             {
                 goal = p;
-                float y = Floor(p);
+                if (foot.release > 0)
+                {
+                    var trail = foot.pin - p;
+                    trail.y = 0;
+                    goal += Vector3.ClampMagnitude(trail, .11f) * foot.release;
+                }
+                float y = Floor(goal);
                 goal.y = Mathf.Max(y + bottom, p.y + y - ground) + .045f * lift;
             }
             anim.SetIKPositionWeight(leg, 1);
             anim.SetIKPosition(leg, goal);
-            anim.SetIKRotationWeight(leg, planted ? 1 : 0);
+            anim.SetIKRotationWeight(leg, foot.release);
+            if (foot.release > 0) anim.SetIKRotation(leg, foot.rotation);
             if (!planted) return 0;
-            anim.SetIKRotation(leg, foot.rotation);
 
             // 12-13 (QX-H, characters): Let the pelvis yield on the downhill leg so an extended knee cannot drag a pinned boot. 建议
             if (!foot.thigh || !foot.knee) return 0;
             var hip = foot.thigh.position;
             var knee = foot.knee.position;
-            float length = (hip - knee).magnitude + (knee - ankle.position).magnitude - .002f;
+            // Keep a little knee flex after the moving pelvis shifts onto the stance leg.
+            float flex = hero ? .009f * Mathf.Clamp01(speed) : 0;
+            float length = (hip - knee).magnitude + (knee - ankle.position).magnitude - .002f - flex;
             var d = hip - goal;
             float reach = Mathf.Sqrt(Mathf.Max(0, length * length - d.x * d.x - d.z * d.z));
-            return Mathf.Clamp(d.y - reach, 0, .065f);
+            return Mathf.Clamp(d.y - reach, 0, .065f + flex);
         }
 
-        // 12-13 (QX-H, characters): Only touch Animator goals here. Leave jump, sit, tools and every other action alone. 建议
+        // The visible exchange is local to this conversation. Follow the hands down, then
+        // return to eye contact without touching prompts, camera framing or item counts.
+        float Exchange
+        {
+            get
+            {
+                float t = Time.time - giveStart;
+                return Mathf.SmoothStep(0, 1, t / .27f) * Mathf.SmoothStep(1, 0, (t - .39f) / .45f);
+            }
+        }
+
+        // H01 contains two full strides per loop. The right wrist leads at .75
+        // of a walking stride and about .66 running. The shoulder starts first.
+        internal static float Swing(float cycle, float run, float lead = 0) =>
+            -Mathf.Sin(cycle * Mathf.PI * 2 + .56f * run + lead);
+
+        void OffsetHand(AvatarIKGoal hand, Vector3 offset)
+        {
+            anim.SetIKPositionWeight(hand, 1);
+            anim.SetIKPosition(hand, anim.GetIKPosition(hand) + offset);
+        }
+
+        // Apply hand recoil only during a confirmed tool contact. Feet remain controlled by locomotion.
         void OnAnimatorIK(int layer)
         {
             if (layer != 0 || !human || !nearby || !head) return;
-            if (lastIK != Time.frameCount - 1) l.planted = r.planted = false;
+            if (lastIK != Time.frameCount - 1)
+            {
+                ClearFeet();
+                support = 0;
+            }
             lastIK = Time.frameCount;
-            anim.SetLookAtWeight(gazeWeight,.08f,.78f,.65f,.52f);
+            var forward = Quaternion.Euler(0, angle, 0) * Vector3.forward;
+            var side = Vector3.Cross(Vector3.up, forward);
+            float lift = hero ? hero.WorkLift : 0;
+            float elbow = hero ? hero.WorkElbow : 0;
+            var balance = hero ? hero.WorkBalance : Vector3.zero;
+            if (balance.sqrMagnitude > 0)
+                OffsetHand(AvatarIKGoal.LeftHand, side * balance.x + Vector3.up * balance.y + forward * balance.z);
+            if (lift > 0 || elbow > 0)
+                OffsetHand(AvatarIKGoal.RightHand, Vector3.up * lift + side * elbow);
+            else if (soupBowl && armReach > 0 && upperR && upperL)
+            {
+                var liftReach = (forward * (.79f + .17f * serving)
+                    + Vector3.up * (-.39f + .307f * serving)) * armReach;
+                float sip = Mathf.SmoothStep(0, 1, (serving - .72f) / .28f);
+                wristReach = sipReach == Vector3.zero ? liftReach : Vector3.Lerp(liftReach, sipReach, sip);
+                var centre = (upperR.position + upperL.position) * .5f + wristReach;
+                anim.SetIKPositionWeight(AvatarIKGoal.RightHand, 1);
+                anim.SetIKPositionWeight(AvatarIKGoal.LeftHand, 1);
+                anim.SetIKPosition(AvatarIKGoal.RightHand, centre + side * .124f);
+                anim.SetIKPosition(AvatarIKGoal.LeftHand, centre - side * .124f);
+            }
+            else if (!storyTarget.HasValue && Exchange > 0 && (hero ? hero.Speaker != null : resident && resident.Speaking))
+            {
+                OffsetHand(hero ? AvatarIKGoal.RightHand : AvatarIKGoal.LeftHand,
+                    (forward * .17f + Vector3.up * .10f) * Exchange);
+            }
+            // Keep the work wrist on its clip. A listener can turn chest and neck together.
+            float body = hero && hero.HeldTool != null ? 0 : listening ? .23f : .08f;
+            anim.SetLookAtWeight(Mathf.Max(gazeWeight, adjust),body,.78f,.65f,.52f);
             anim.SetLookAtPosition(head.position + Quaternion.Euler(0, angle, 0)*gaze*Vector3.forward*2);
             var state = anim.GetCurrentAnimatorStateInfo(0);
-            if (!left || !right || state.shortNameHash != Move || anim.IsInTransition(0) || (hero && (!hero.enabled || hero.Acting)))
-            { l.planted = r.planted = false; return; }
+            // StoryLook drives an in-place turn while input is disabled. Keep the support leg active.
+            if (!left || !right || state.shortNameHash != Move || anim.IsInTransition(0)
+                || (hero && (hero.Acting || (!hero.enabled && !storyTarget.HasValue))))
+            { ClearFeet(); support = quietFor = adjust = 0; return; }
             float cycle = state.normalizedTime * 2;
             float speed = anim.GetFloat(Speed);
             float ground = Floor(root.position);
             float a = Ground(AvatarIKGoal.LeftFoot, left, ref l, cycle, speed, 0, anim.leftFeetBottomHeight, ground);
             float b = Ground(AvatarIKGoal.RightFoot, right, ref r, cycle, speed, .5f, anim.rightFeetBottomHeight, ground);
-            anim.bodyPosition -= Vector3.up * Mathf.Max(a, b);
+            var pelvis = anim.bodyPosition - Vector3.up * Mathf.Max(a, b);
+            if (hero)
+            {
+                // Transfer weight to the actual planted boot. Never offset a world-space
+                // foot pin, or force a second step after the player releases the stick.
+                float stride = Mathf.Clamp01(speed);
+                float run = Mathf.Clamp01(speed - 1);
+                float stance = l.planted == r.planted ? 0 : l.planted ? -1 : 1;
+                // Reversing in place has no forward speed, but the lifted boot still needs a support leg.
+                float pivot = turn * (1 - stride);
+                support = Mathf.Lerp(support, stance * (stride + .85f * pivot), 1 - Mathf.Exp(-Time.deltaTime * 23));
+                float idle = 1 - Mathf.Max(stride, turn);
+                // Take a breath, hitch the right strap once, then leave room for look_around.
+                bool free = !reduced && !storyTarget.HasValue && !hero.Speaker && hero.HeldTool == null
+                    && upperL && upperR && armReach > 0 && Time.time >= greetEnd;
+                quietFor = free && speed < .03f && turn < .05f ? quietFor + Time.deltaTime : 0;
+                float t = quietFor - 1.76f;
+                float reach = Mathf.SmoothStep(0, 1, t / .61f) * Mathf.SmoothStep(1, 0, (t - 1.06f) / .72f);
+                adjust = free ? Mathf.MoveTowards(adjust, reach, Time.deltaTime * 5) : 0;
+                float settle = Mathf.Sin(state.normalizedTime * 2 * Mathf.PI);
+                float rest = Mathf.Lerp(.75f * settle + .25f * Mathf.Sin(3 * settle), .88f, adjust);
+                float land = Mathf.Cos((cycle - .03f) * Mathf.PI * 4);
+                // H01's idle holds the pelvis at one height for 368 frames. Settle onto
+                // each foot in turn, keeping both world-space pins. Compress on run contacts.
+                pelvis += side * (.021f * support - .034f * idle * rest)
+                    - Vector3.up * (.032f * hero.Braking + .017f * pivot + .014f * idle * rest * rest
+                        + .012f * run * (1 + land));
+                // React once to a discovery or good news. The ceremony supplies its own
+                // expression clock. Never add movement over work, a hand-off or the bowl.
+                bool staged = storyTarget.HasValue && storyFace && serving == 0;
+                float startle = 0, cheer = 0;
+                if ((free || staged) && !reduced && speed < .03f && hero.HeldTool == null && adjust == 0)
+                {
+                    float elapsed = Time.time - storyCueStart;
+                    if (staged ? storyFace == surprise : Time.time < ahaEnd)
+                        startle = Pulse(staged ? elapsed : Time.time - ahaEnd + .95f, .22f, .35f, .86f);
+                    if (staged ? storyFace == smile : Time.time < happyEnd)
+                        cheer = Pulse(staged ? elapsed : Time.time - happyEnd + 1.55f, .4f, .66f, 1.4f);
+                    pelvis += Vector3.up * (.014f * cheer - .012f * startle);
+                    if (staged)
+                        pelvis += idle * (forward * (.012f * cheer - .014f * startle)
+                            + side * (.016f * Mathf.Clamp(yaw / 25, -1, 1) * (cheer + startle)));
+                }
+                // Let the arms settle at rest. Walking arms follow the final shoulder pose in CharacterSprings.
+                if (startle > 0 || cheer > 0 || (stride < 1 && !hero.Speaker && !hero.Acting && hero.HeldTool == null && !storyTarget.HasValue))
+                {
+                    float brake = hero.Braking;
+                    var carry = (forward * .032f + Vector3.up * .026f) * brake;
+                    var spread = side * (.024f * pivot + .012f * brake) + forward * (idle * .022f * rest);
+                    // Rest the wrist below its shoulder. Let the authored idle take
+                    // over before looking around, and leave gestures and tools alone.
+                    var rightHand = carry + spread;
+                    if (free)
+                    {
+                        var wrist = anim.GetIKPosition(AvatarIKGoal.RightHand);
+                        float settleArm = Mathf.SmoothStep(0, .86f, quietFor / .54f)
+                            * Mathf.SmoothStep(1, 0, (quietFor - 5.74f) / .68f);
+                        var restHand = upperR.position + armReach *
+                            (side * .16f + forward * (.115f + .05f * rest) - Vector3.up * .925f);
+                        rightHand = Vector3.Lerp(rightHand, restHand - wrist, settleArm);
+                        if (adjust > 0)
+                        {
+                            var shoulder = (upperR.position + upperL.position) * .5f;
+                            float tug = Mathf.SmoothStep(0, 1, (t - .61f) / .2f) * Mathf.SmoothStep(1, 0, (t - .86f) / .34f);
+                            var strap = shoulder + armReach * (forward * .45f + side * .37f + Vector3.up * (-.32f + .11f * tug));
+                            rightHand = Vector3.Lerp(rightHand, strap - wrist, adjust);
+                        }
+                        anim.SetIKHintPositionWeight(AvatarIKHint.RightElbow, .75f * Mathf.Max(adjust, settleArm));
+                        anim.SetIKHintPosition(AvatarIKHint.RightElbow, upperR.position + armReach *
+                            (side * (.29f + .18f * adjust) - Vector3.up - .28f * forward));
+                    }
+                    var open = side * (.078f * startle + .033f * cheer);
+                    var raise = forward * (.065f * startle + .12f * cheer) + Vector3.up * (.061f * startle + .14f * cheer);
+                    OffsetHand(AvatarIKGoal.RightHand, rightHand + raise + open);
+                    OffsetHand(AvatarIKGoal.LeftHand, carry - spread + raise * (.94f - .56f * cheer) - open);
+                }
+            }
+            anim.bodyPosition = pelvis;
             LastGroundedFrame = Time.frameCount;
         }
 
@@ -293,6 +931,8 @@ namespace Lingmu.World
         void Restore()
         {
             if (springs) springs.Restore();
+            otherForearm.Restore(); otherSleeve.Restore();
+            forearm.Restore(); sleeve.Restore(); chest.Restore(); spine.Restore();
             if (wroteHead && head && head.localRotation.Equals(headResult)) head.localRotation = headSample;
             wroteHead = false;
         }
@@ -300,21 +940,302 @@ namespace Lingmu.World
         {
             Restore();
             Display(neutral);
-            l.planted = r.planted = false;
-            gazeWeight = talk = turn = 0;
+            ClearFeet();
+            gazeWeight = talk = turn = lead = support = quietFor = adjust = resting = 0;
+            giveStart = -10;
+            ClearAccents();
+            listening = false;
+            StoryLook(null, false);
+            words = null;
+            Articulate(false);
         }
 
         // 12-13 (QX-H, characters): Generic rigs use the same clamped target after their animation is written. Never change a root here. 建议
         void LateUpdate()
         {
-            Display(Time.time < ahaEnd ? surprise : Time.time < happyEnd ? smile : neutral);
+            Display(storyFace ? storyFace : Time.time < ahaEnd ? surprise : Time.time < happyEnd ? smile : neutral);
+            ApplyHeadPose();
+            GestureHands();
+            // Use the actual line between the wrists. During a quick turn the
+            // shoulders can rotate again after the IK targets have been set.
+            Vector3 carry = soupBowl ? Vector3.Cross(handR.position - handL.position, Vector3.up).normalized : Vector3.zero;
+            if (soupBowl)
+            {
+                var wrists = (handL.position + handR.position) * .5f;
+                float reach = .082f + .005f * serving;
+                if (serving > .55f && lastIK == Time.frameCount && lipChest && lipNeck && upperR && upperL)
+                {
+                    // H01: barycentric sample of the lower edge of the round vowel on the
+                    // skinned cheek. All three bones move relative to the wrists during a nod.
+                    var lip = head.TransformPoint(.071999f, .063062f, .050621f) * .722198f
+                        + lipNeck.TransformPoint(.107778f, .054540f, .007034f) * .216471f
+                        + lipChest.TransformPoint(.116311f, .101548f, -.035546f) * .061331f;
+                    // Contact the outside of the rounded rim between the shoulder and the crown.
+                    var rim = wrists + carry * (reach - .1425f) + Vector3.up * .0768f;
+                    var error = lip - rim;
+                    var nominal = (carry * .905f - Vector3.up * .068f) * armReach;
+                    sipReach = nominal + Vector3.ClampMagnitude(wristReach + error - nominal, .055f);
+
+                    // The look-at pass finishes after hand IK. Take up its small vertical
+                    // residual on both arms now, leaving the larger reach to the IK goals.
+                    float contact = Mathf.SmoothStep(0, 1, (serving - .92f) / .08f);
+                    float rise = Mathf.Clamp(error.y, -.004f, .004f) * contact;
+                    if (Mathf.Abs(rise) > .00001f)
+                    {
+                        FollowRim(upperL, handL, rise);
+                        FollowRim(upperR, handR, rise);
+                        wrists = (handL.position + handR.position) * .5f;
+                        carry = Vector3.Cross(handR.position - handL.position, Vector3.up).normalized;
+                    }
+                    // When the head tilts away, seat the rounded edge a little deeper
+                    // in both palms. Only close a gap, never push through the lower lip.
+                    float depth = Vector3.Dot(lip - wrists, carry) - (reach - .1425f);
+                    reach += Mathf.Clamp(depth, -.0012f, 0) * contact;
+                }
+                soupBowl.position = wrists + carry * reach + Vector3.up * .005f;
+            }
+            if (hero && nearby) hero.PoseHands(carry, adjust, !storyTarget.HasValue);
+        }
+
+        static void FollowRim(Transform shoulder, Transform hand, float rise)
+        {
+            var arm = hand.position - shoulder.position;
+            var grip = hand.rotation;
+            shoulder.rotation = Quaternion.FromToRotation(arm, arm + Vector3.up * rise) * shoulder.rotation;
+            hand.rotation = grip;
+        }
+
+        static float Pulse(float t, float peak, float hold, float end) =>
+            Mathf.SmoothStep(0, 1, t / peak) * Mathf.SmoothStep(1, 0, (t - hold) / (end - hold));
+
+        // Lead with the eyes and spine. The second arm follows the first, then settles last.
+        void Express(Mood mood, float t, ref Quaternion offset)
+        {
+            bool granny = habit == Habit.Granny, ali = habit == Habit.Ali;
+            float pace = granny ? .86f : ali ? 1.12f : 1;
+            t *= pace;
+            float lead = Pulse(t, .38f, .72f, 1.52f);
+            float follow = Pulse(t - .16f, .45f, .74f, 1.62f);
+            Vector3 spine = default, neck = default, l = default, r = default;
+            switch (mood)
+            {
+                case Mood.Wonder:
+                    // Offer one hand, pause with the head over the opposite shoulder.
+                    spine = new Vector3(6, ali ? -9 : 6, -4) * lead;
+                    neck = new Vector3(-7, 0, granny ? 9 : ali ? -10 : 14) * follow;
+                    r = new Vector3(ali ? 34 : 22, granny ? 32 : 49, ali ? 18 : 5) * lead;
+                    l = new Vector3(8, ali ? 27 : 10, 4) * follow;
+                    break;
+                case Mood.Joy:
+                    // Granny welcomes with both hands, Ali throws one high, Lumi draws hers in.
+                    spine = new Vector3(-4, 5, ali ? -6 : 3) * lead;
+                    neck = new Vector3(6, -6, granny ? 2 : 6) * follow;
+                    l = new Vector3(granny ? 26 : ali ? 49 : 18, ali ? 56 : 37, granny ? 22 : ali ? 18 : -7) * lead;
+                    r = new Vector3(ali ? 14 : 22, granny ? 30 : 42, granny ? 21 : ali ? 9 : -8) * follow;
+                    break;
+                case Mood.Thanks:
+                    // Hands draw together before the bow. Ali's is short, Granny's deeper.
+                    spine = new Vector3(granny ? 11 : 7, 0, ali ? 4 : 0) * follow;
+                    // The bow starts in the chest. Keep the face visible above the hands.
+                    neck = new Vector3(granny ? 4 : ali ? -1 : 1, 0, granny ? -3 : 3) * follow;
+                    l = new Vector3(13, ali ? 42 : 32, -15) * lead;
+                    r = new Vector3(10, ali ? 16 : 35, -13) * lead;
+                    break;
+                case Mood.Quiet:
+                    spine = new Vector3(5, -6, 2) * lead;
+                    // Ali's idle clip already drops his chin. Let the eyes lead a quiet aside.
+                    neck = new Vector3(ali ? -10 : 1, 6, -4) * follow;
+                    r = new Vector3(12, ali ? 21 : 46, -8) * follow;
+                    break;
+                case Mood.Rest:
+                    // After a longer pause: loosen the shoulders, bask or peer into the distance.
+                    if (ali)
+                    {
+                        spine = new Vector3(-6, 12, -6) * lead;
+                        l = new Vector3(-9, 8, 24) * lead;
+                        r = new Vector3(8, 18, 19) * follow;
+                    }
+                    else if (granny)
+                    {
+                        neck = new Vector3(-10, 12, -7) * lead;
+                        r = new Vector3(12, 33, -9) * follow;
+                    }
+                    else
+                    {
+                        spine = new Vector3(5, -14, -4) * lead;
+                        neck = new Vector3(-13, -6, 2) * follow;
+                        r = new Vector3(28, 39, 8) * follow;
+                    }
+                    break;
+            }
+            // Lumi's wide cuffs already sit high. Clear her glasses and lips.
+            if (habit == Habit.Lumi)
+            {
+                l.x *= .68f; l.y *= .69f;
+                r.x *= .6f; r.y *= .64f;
+            }
+            chest.Aim(spine.x, spine.y, spine.z);
+            offset *= Quaternion.Euler(neck);
+            sleeve.Aim(-l.x, 0, -l.z);
+            forearm.Aim(-l.y, 0, 0);
+            otherSleeve.Aim(-r.x, 0, r.z);
+            otherForearm.Aim(-r.y, 0, 0);
+        }
+
+        // The spine pivots above the pelvis. Both feet and the navigation root keep
+        // their authored positions. Move over the loaded side before the arm reaches.
+        void ShiftWeight(float t, float listen, bool talking)
+        {
+            float direction = Mathf.Clamp(yaw / 26, -1, 1);
+            if (talking)
+            {
+                float press = Pulse(t, .24f, .58f, 1.32f);
+                float release = Pulse(t - .67f, .48f, .62f, 1.45f);
+                bool joy = tone == Mood.Joy, thanks = tone == Mood.Thanks;
+                float side = joy ? -1 : tone == Mood.Wonder ? 1 : habit == Habit.Lumi ? -.62f : .54f;
+                float tilt = (thanks ? .25f : 1) * side * (4.6f * press - 1.8f * release);
+                spine.Aim((joy ? -1.6f : 2.6f) * press, 3 * direction * press, -tilt);
+            }
+            else if (listen > 0)
+            {
+                // Follow the new voice, then a small reply after the initial glance.
+                spine.Aim(3.7f * listen, 6 * direction * listen, -4 * direction * listen);
+                if (habit == Habit.Granny)
+                    forearm.Aim(-17 * listen, 0, -4 * listen);
+                else if (habit == Habit.Ali)
+                    otherForearm.Aim(-24 * listen, 0, 5 * listen);
+                else
+                {
+                    sleeve.Aim(-9 * listen, 0, 6 * listen);
+                    forearm.Aim(-23 * listen, 0, 0);
+                }
+            }
+        }
+
+        void ClearAccents()
+        {
+            neck = Quaternion.identity;
+            if (knuckles != null) for (int i = 0; i < knuckles.Length; ++i) knuckles[i].Clear();
+            spine.Clear(); chest.Clear(); sleeve.Clear(); forearm.Clear(); otherSleeve.Clear(); otherForearm.Clear();
+        }
+
+        void ApplyHeadPose()
+        {
             Restore();
-            if (!head || !nearby || !anim || !anim.isActiveAndEnabled) return;
+            if (!head || !nearby || !anim || !anim.isActiveAndEnabled) { ClearAccents(); return; }
             if (lastIK == Time.frameCount && talk <= 0) return;
             headSample = head.localRotation;
             Quaternion offset = lastIK == Time.frameCount ? Quaternion.identity : Quaternion.Slerp(Quaternion.identity,gaze,gazeWeight*.7f);
-            if (talk > 0) offset *= Quaternion.Euler(4*talk*Mathf.Sin(Time.time*6),0,3*talk*Mathf.Sin(Time.time*3));
+            // Weight shift, then forearm, then a release. Use the speech clock, not a looping idle.
+            float phrase = storySpeaking || (resident && !reduced && talk > 0 && !string.IsNullOrEmpty(words))
+                ? Time.time - emphasisAt : -1;
+            float accent = Mathf.SmoothStep(0, 1, phrase / .32f) * Mathf.SmoothStep(1, 0, (phrase - .38f) / .52f);
+            float reply = Time.time - reactionStart;
+            float listen = Mathf.SmoothStep(0, 1, reply / .23f) * Mathf.SmoothStep(1, 0, (reply - .25f) / .44f);
+            if (listen > 0) offset *= Quaternion.Euler(7 * listen, 0, -3 * listen);
+            if (talk > 0)
+            {
+                // A short nod at the start of the line, then let the authored gesture speak.
+                float t = Time.time - lineStart;
+                float nod = (storyTarget.HasValue ? 7f : 5f) * Mathf.Sin(9 * t) * Mathf.Exp(-3 * t);
+                float tilt = 3f * Mathf.SmoothStep(0, 1, t / .38f) * Mathf.SmoothStep(1, 0, (t - .62f) / .8f);
+                // Lift the chin on a question. A call gets a short downbeat instead.
+                float inflection = !reduced && tone != Mood.Plain ? .4f * accent : accent;
+                offset *= Quaternion.Euler(talk * nod + (emphatic ? 4 : -6) * inflection, 0,
+                    talk * tilt + (questioning ? 8 : -5) * inflection);
+            }
             var facing = Quaternion.Euler(0,angle,0);
+            if (!human && resident)
+            {
+                // Let a sentence open the elbow once. Do not add a second wave over the happy clip.
+                float t = Time.time - lineStart;
+                float beat = talk * Mathf.SmoothStep(0, 1, t / .34f) * Mathf.SmoothStep(1, 0, (t - .51f) / .65f);
+                float give = storyTarget.HasValue ? serving : resident.Speaking ? Exchange : 0;
+                bool movingArms = anim.GetCurrentAnimatorStateInfo(0).shortNameHash == Move && !anim.IsInTransition(0);
+                bool personal = habit != Habit.None && !reduced && movingArms && anim.GetFloat(Speed) < .03f;
+                // A longer pause allows a second pose. Walking, greetings and hand-offs take priority.
+                bool free = personal && !storyTarget.HasValue && resident.isActiveAndEnabled && !session.Clock.Paused
+                    && talk == 0 && give == 0 && turn < .05f;
+                resting = free ? resting + Time.deltaTime : 0;
+                float wait = resting - (habit == Habit.Granny ? 2 : habit == Habit.Ali ? 2.5f : 3);
+                float idle = Mathf.SmoothStep(0, 1, wait / .58f) * Mathf.SmoothStep(1, 0, (wait - .86f) / .74f);
+                float lift = Mathf.Max(give, beat * .44f + (emphatic ? .94f : .72f) * accent);
+                bool talking = storyTarget.HasValue ? storySpeaking : resident.Speaking;
+                bool express = talking && tone != Mood.Plain && !string.IsNullOrEmpty(words);
+                bool linger = free && wait > 3.38f && wait < 5.8f;
+                if (personal && give == 0 && (express || linger))
+                {
+                    Express(linger ? Mood.Rest : tone, linger ? wait - 3.38f : t, ref offset);
+                }
+                else if (idle > 0 || lift > 0 || listen > 0)
+                {
+                    bool reverse = questioning && otherSleeve.bone && otherForearm.bone && give == 0;
+                    float hand = reverse ? -1 : 1;
+                    float bend = 6 * lift + 2.5f * listen, twist = hand * (-5 * lift - 5 * accent), lean = hand * 3 * lift;
+                    float follow = Mathf.SmoothStep(0, 1, (phrase - .08f) / .28f);
+                    float armLift = 28 * lift, elbow = 38 * lift + 17 * follow * accent, spread = -5 * lift;
+                    float second = 0, open = 0;
+                    if (personal)
+                    {
+                        // Keep the other hand behind the first. The bowl and exchange still use their own reach.
+                        float show = (1 - Mathf.SmoothStep(0, 1, give * 3)) * Mathf.Max(beat, accent);
+                        float late = idle * Mathf.SmoothStep(0, 1, (wait - .18f) / .51f)
+                            + show * Mathf.SmoothStep(0, 1, (t - .12f) / .37f);
+                        if (habit == Habit.Granny)
+                        {
+                            // Check the apron, then open the other palm to welcome a visitor.
+                            bend += 7 * idle; twist += 5 * idle;
+                            offset *= Quaternion.Euler(9 * idle, -8 * idle, 5 * (show + listen));
+                            armLift += 16 * idle; elbow += 27 * idle; spread -= 14 * idle;
+                            second = .70f * late; open = 8 * show - 13 * idle;
+                        }
+                        else if (habit == Habit.Ali)
+                        {
+                            // A carpenter judging a span. Set one end, then mark the width with the other hand.
+                            twist -= 9 * idle; lean -= 4 * idle;
+                            offset *= Quaternion.Euler(-7 * show - 4 * listen, 12 * idle - 19 * late, -5 * idle);
+                            armLift += 25 * idle; elbow += 44 * idle; spread += 13 * idle + 14 * show;
+                            second = late; open = 16 * late;
+                        }
+                        else
+                        {
+                            // Study a small detail with a tipped head and one forearm drawn in under the bow.
+                            bend += 8 * idle; lean += 6 * idle;
+                            offset *= Quaternion.Euler(5 * idle, 9 * idle, 12 * idle + 9 * listen + 5 * show);
+                            armLift += 8 * idle; elbow += 31 * late; spread -= 6 * idle;
+                        }
+                    }
+                    chest.Aim(bend, twist, lean);
+                    if ((lift > 0 || idle > 0) && movingArms)
+                    {
+                        ref var arm = ref (reverse ? ref otherSleeve : ref sleeve);
+                        ref var lower = ref (reverse ? ref otherForearm : ref forearm);
+                        arm.Aim(-armLift, 0, -hand * spread);
+                        lower.Aim(-elbow, 0, hand * 11 * lift);
+                        if (second > 0)
+                        {
+                            ref var upper = ref (reverse ? ref sleeve : ref otherSleeve);
+                            ref var lowerOther = ref (reverse ? ref forearm : ref otherForearm);
+                            upper.Aim(-23 * second, 0, hand * open);
+                            lowerOther.Aim(-42 * second, 0, -hand * 6 * second);
+                        }
+                    }
+                }
+                // Keep momentum on a cut, even between a personal gesture and a plain reply.
+                // The neck catches the gaze, then the chest, then the hands come to rest.
+                float dt = Mathf.Min(Time.deltaTime, .1f);
+                bool ease = !reduced && habit != Habit.None && give == 0;
+                if (ease && talking && movingArms) chest.Inhale(2.8f * Pulse(t, .13f, .17f, .5f));
+                neck = ease ? Quaternion.Slerp(neck, offset, 1 - Mathf.Exp(-23 * dt)) : offset;
+                offset = neck;
+                if (personal && give == 0 && storyTarget.HasValue) ShiftWeight(t, listen, talking && !string.IsNullOrEmpty(words));
+                spine.Settle(facing, ease ? .12f : 0, dt);
+                chest.Settle(facing, ease ? .072f : 0, dt);
+                sleeve.Settle(facing, ease ? .09f : 0, dt);
+                forearm.Settle(facing, ease ? .108f : 0, dt);
+                otherSleeve.Settle(facing, ease ? .09f : 0, dt);
+                otherForearm.Settle(facing, ease ? .108f : 0, dt);
+            }
             head.rotation = facing * offset * Quaternion.Inverse(facing) * head.rotation;
             headResult = head.localRotation; wroteHead = true;
         }

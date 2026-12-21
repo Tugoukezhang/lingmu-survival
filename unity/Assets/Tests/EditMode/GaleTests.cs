@@ -205,6 +205,18 @@ public class GaleTests
     }
 
     // 12-13 (QX-A r3): Verify the actual HUD strings, preview order, mode identity and transfer, not just the selected lid. 建议
+    [Test] public void 传光提示只在开罐且有伙伴接应时出现()
+    {
+        Assert.AreEqual("沾光·破罩", Gale.ModeHint(Boss(), true));
+        var g = Boss(party: true);
+        Assert.AreEqual("传光·破罩", Gale.ModeHint(g, true));
+        Assert.AreEqual("沾光·破罩", Gale.ModeHint(g, false));
+        foreach (var mate in g.team) if (mate != g.me) mate.r = 0;
+        Assert.AreEqual("沾光·破罩", Gale.ModeHint(g, true));
+        g.fog.Clear();
+        StringAssert.Contains("安心", Gale.ModeHint(g, true));
+    }
+
     [Test] public void 首领按雾罩推荐_首弹示范先沾光再破罩()
     {
         foreach (bool party in new[] { false, true })
@@ -794,6 +806,10 @@ public class GaleTests
             for (int i = 0; i <= 48; i++) { float a = i / 48f * turns * 6.2832f; l.Add(centre + new GV((float)System.Math.Cos(a) * r, (float)System.Math.Sin(a) * r * squash)); }
             return l;
         }
+        Assert.AreEqual(Gale.CircleStatus.TooShort, Gale.CheckCircle(Loop(100, 1).Take(7).ToList(), centre, 40));
+        Assert.AreEqual(Gale.CircleStatus.TooSmall, Gale.CheckCircle(Loop(10, 1), centre, 40));
+        Assert.AreEqual(Gale.CircleStatus.Open, Gale.CheckCircle(Loop(100, .8f), centre, 40));
+        Assert.AreEqual(Gale.CircleStatus.Complete, Gale.CheckCircle(Loop(100, .84f), centre, 40));
         c.Ok("一整圈：算", Gale.Encircles(Loop(120, 1), centre, 40));
         c.Ok("扁一点的圈也算", Gale.Encircles(Loop(120, 1, .55f), centre, 40));
         c.Ok("反着画也算", Gale.Encircles(Loop(120, 1).AsEnumerable().Reverse().ToList(), centre, 40));

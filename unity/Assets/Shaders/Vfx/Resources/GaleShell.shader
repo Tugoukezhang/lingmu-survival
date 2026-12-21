@@ -5,7 +5,7 @@ Shader "Lingmu/Vfx/GaleShell"
     {
         _Grain ("Dry gouache", 2D) = "gray" {}
         // 12-13 (QX, battle 2.0): Painted curls follow the plates. The eye centre is relative to this particular pet. 建议
-        _Flourish ("Cloud tile", 2D) = "white" {}
+        _Mist ("Cloud tile", 2D) = "white" {}
         _PlateData ("Previous, face XY, motion", Vector) = (0,0,0,1)
         _ShellData ("Left, total, age since crack, replay", Vector) = (0,1,1,0)
     }
@@ -25,8 +25,8 @@ Shader "Lingmu/Vfx/GaleShell"
             TEXTURE2D(_Grain);
             SAMPLER(sampler_Grain);
             // 12-13 (QX, battle 2.0): Curl coverage and colour come from the same atlas as the falling knots.
-            TEXTURE2D(_Flourish);
-            SAMPLER(sampler_Flourish);
+            TEXTURE2D(_Mist);
+            SAMPLER(sampler_Mist);
             CBUFFER_START(UnityPerMaterial)
                 float4 _ShellData, _PlateData;
             CBUFFER_END
@@ -76,16 +76,18 @@ Shader "Lingmu/Vfx/GaleShell"
                 half lip = 1.0h - smoothstep(.03, .115 + aa, boundary);
                 float scroll = sin(time * .78 + tile * 2.1) * .086 * _PlateData.w;
                 float2 uv = saturate(float2(x + scroll + (r - .67) * .31, (r - .26) * 1.31 + .11 * (fog - .5)));
-                uv = (float2(1,3) + .055 + .89 * uv) * .25;
-                half4 curl = SAMPLE_TEXTURE2D_LOD(_Flourish, sampler_Flourish, uv, 1.0);
+                uv = (float2(1,1) + .055 + .89 * uv) * .5;
+                half4 curl = SAMPLE_TEXTURE2D_LOD(_Mist, sampler_Mist, uv, 1.0);
                 half volume = saturate(.53h * fog + .54h * curl.a + .10h * sin(tile * 3.4 + 1.1));
                 half fresnel = 1.0h - saturate(dot(normalize(i.sight), normalize(i.normal)));
                 half edge = smoothstep(.24h, .81h, fresnel);
-                float rim = .911 + .052 * volume + .025 * sin(8 * angle + 3 * r) + .018 * sin(13 * angle - 2 * r);
-                half silhouette = 1.0h - smoothstep(rim - .047, rim + .025, r);
+                // The outer mist rolls in two currents. Tile seams and the clear eye window stay put.
+                float rim = .885 + .083 * volume + .032 * sin(8 * angle + 3 * r - 1.2 * time)
+                    + .020 * sin(13 * angle - 2 * r + .83 * time);
+                half silhouette = 1.0h - smoothstep(rim - .079, min(.997, rim + .043), r);
                 half inner = 1.0h - smoothstep(.012, .086, abs(r - rim + .072));
-                half eyes = smoothstep(.31, .62, length((p - _PlateData.yz) * float2(.91, 1.09)));
-                half window = min(eyes, smoothstep(.32, .76, r));
+                half eyes = smoothstep(.44, .82, length((p - _PlateData.yz) * float2(.87, .96)));
+                half window = min(eyes, smoothstep(.40, .83, r));
 
                 // 12-13 (QX, battle 2.0): The vanished plate first bruises violet, then forks and erodes into the falling puffs. 建议
                 half lost = step(_ShellData.x, tile);
@@ -102,8 +104,8 @@ Shader "Lingmu/Vfx/GaleShell"
                 hue = lerp(hue, half3(.32h,.16h,.57h), seam * .94h);
                 hue *= 1.0h - fresh * .44h;
                 half density = .84h + .16h * saturate(_ShellData.x / pieces);
-                half mantle = saturate(.32h + .40h * volume + .15h * edge + .20h * lip + .11h * inner);
-                half alpha = lerp(.059h + .064h * fog, mantle, window) * silhouette * density * remains;
+                half mantle = saturate(.20h + .54h * volume + .10h * edge + .20h * lip + .11h * inner);
+                half alpha = lerp(.009h + .014h * fog, mantle * .88h, window) * silhouette * density * remains;
                 return half4(hue * alpha, alpha);
             }
             ENDHLSL

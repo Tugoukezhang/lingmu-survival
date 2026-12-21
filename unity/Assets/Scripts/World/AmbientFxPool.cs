@@ -8,7 +8,7 @@ namespace Lingmu.World
     {
         // 12-12 (QS, review round 10): Atlas order is top left first. Count wings separately and cap even a crowded campsite. 建议
         // 12-12 (QT, precision round): A separate action batch reuses the fixed buffers without displacing fireflies or weather.
-        internal enum Cell { Firefly = -1, Glow, Glint, Ring, Puff, Petal, Leaf, Butterfly, Cloud, Wood, Rock, Blade, Sprig, Drop, Dust, Star, Ripple, Haze }
+        internal enum Cell { DriftLight = -5, Fleck, Ray, Seed, Firefly = -1, Glow, Glint, Ring, Puff, Petal, Leaf, Butterfly, Cloud, Wood, Rock, Blade, Sprig, Drop, Dust, Star, Ripple, Haze }
         // 12-12 (QT, precision round): Reserve one extra halo for each of the sixteen bank sites and twenty swarm poses. 建议
         internal const int Capacity = 96 + 36;
         readonly Vector3[] positions = new Vector3[Capacity * 4];
@@ -35,7 +35,18 @@ namespace Lingmu.World
             mesh.MarkDynamic();
             paint = new Material(shader) { name = "ambient gouache", mainTexture = atlas, enableInstancing = true };
             // 12-12 (QT, precision round): Skip the ambient cell-specific glow and face fade for action sprites.
-            if (gameplay) paint.EnableKeyword("LINGMU_GAMEPLAY");
+            if (gameplay)
+            {
+                paint.EnableKeyword("LINGMU_GAMEPLAY");
+                paint.SetTexture("_Powder", Resources.Load<Texture2D>("Vfx/GalePowder"));
+            }
+            else
+            {
+                paint.SetTexture("_Canopy", Resources.Load<Texture2D>("Vfx/CanopyRay"));
+                paint.SetTexture("_Flecks", Resources.Load<Texture2D>("Vfx/SunFleck"));
+                paint.SetTexture("_NightDrift", Resources.Load<Texture2D>("Vfx/NightDrift"));
+                paint.SetTexture("_Seed", Resources.Load<Texture2D>("Vfx/LanternMote"));
+            }
             go.AddComponent<MeshFilter>().sharedMesh = mesh;
             view = go.AddComponent<MeshRenderer>();
             view.sharedMaterial = paint;
@@ -80,7 +91,17 @@ namespace Lingmu.World
             float left = wing > 0 ? cx : cx - 56f / 512, right = wing < 0 ? cx : cx + 56f / 512;
             float bottom = cy - 56f / 256, top = cy + 56f / 256;
             // 12-12 (QT, precision round): Keep the wing halves and ambient UVs unchanged.
-            if ((int)cell >= (int)Cell.Wood)
+            // Offset the standalone powder texture by one sheet, keeping one action batch.
+            if ((int)cell < (int)Cell.Firefly)
+            {
+                // 2..3 for firefly, 4..5 for shafts, 6..7 for sun flecks, 8..9 for mist.
+                left = -2 * ((int)cell + 1); right = left + 1; bottom = 0; top = 1;
+            }
+            else if (cell == Cell.Dust)
+            {
+                left = 1; right = 2; bottom = 0; top = 1;
+            }
+            else if ((int)cell >= (int)Cell.Wood)
             {
                 var rect = Stamp(cell);
                 left = rect.xMin; right = rect.xMax; bottom = rect.yMin; top = rect.yMax;

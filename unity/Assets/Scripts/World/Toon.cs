@@ -53,6 +53,43 @@ namespace Lingmu.World
             bool bind = mesh.HasVertexAttribute(UnityEngine.Rendering.VertexAttribute.TexCoord2) && size.y > 0 && size.z > 0;
             m.SetVector("_EyeLine", new Vector4(h.gap / h.radius, bind && h.iris > 0 ? h.radius / h.iris : 0, front, closed ? 1 : 0));
             if (!bind) return;
+            // Rest-space offset below the eyes, half-width of the new opening and
+            // the area occupied by the painted smile. Measurements in head radii.
+            Vector4 lips = key switch
+            {
+                "hero" => new Vector4(.343f, .124f, .258f, .120f),
+                "npc_granny" => new Vector4(.352f, .136f, .245f, .084f),
+                "npc_ali" => new Vector4(.396f, .165f, .345f, .191f),
+                "npc_lumi" => new Vector4(.352f, .123f, .182f, .076f),
+                "npc_innkeeper" => new Vector4(.403f, .195f, .244f, .146f),
+                _ => default
+            };
+            if (lips.z > 0)
+            {
+                Color32 cheek = key switch
+                {
+                    "npc_ali" => new Color32(243,198,166,255),
+                    "npc_innkeeper" => new Color32(237,189,157,255),
+                    "npc_granny" => new Color32(243,198,166,255),
+                    _ => new Color32(245,202,172,255)
+                };
+                bool villager = key != "hero";
+                m.SetTexture("_Vowels", Resources.Load<Texture2D>(villager ? "Textures/Murmur" : "Textures/Vowels"));
+                m.SetFloat("_Resident", villager ? 1 : 0);
+                m.SetVector("_Mouth", lips);
+                if (key is "hero" or "npc_ali" or "npc_lumi")
+                {
+                    m.SetTexture("_Iris", Resources.Load<Texture2D>("Textures/Iris"));
+                    // Horizontal and vertical iris radii, violet wash, Ali's low lip.
+                    m.SetVector("_EyePaint", key switch
+                    {
+                        "npc_lumi" => new Vector4(.96f, 1.06f, 1, 0),
+                        "npc_ali" => new Vector4(1.045f, 1.105f, 0, 1),
+                        _ => new Vector4(.99f, 1.13f, 0, 0)
+                    });
+                }
+                m.SetColor("_Cheek", cheek);
+            }
             float scale = size.z / size.y;
             m.SetVector("_HeadSphere", new Vector4(size.x * .5f / size.y - front * h.x * scale,
                 .5f + h.depth * scale, (1f - h.y) * scale, h.radius * scale));
@@ -83,12 +120,20 @@ namespace Lingmu.World
                         if (tex) t.SetTexture(BaseMap, tex);
                         // 11-28 matte painterly pass (owner: "油亮而不是吉卜力那种手绘风"): light the overall mass (volume
                         // normals), a narrower light edge broken by the painted strokes, and only a faint shadow-side bounce
-                        t.SetFloat("_Soft", pet ? 0.12f : 0.11f);
+                        t.SetFloat("_Soft", .105f);
                         t.SetFloat("_Volume", pet ? 0.7f : 0.55f);
                         t.SetFloat("_Brush", pet ? 0.9f : 0.7f);
-                        t.SetFloat("_OutlineWidth", pet ? 0.00075f : 0.00085f);
+                        t.SetTexture("_Gouache", Resources.Load<Texture2D>("Textures/WoolPaint"));
+                        t.SetFloat("_OutlineWidth", pet ? .00115f : .00125f);
                         // 12-12 (QT, precision round): One key edge per role. LitRim mixes pale pigment into it, SkyRim only fills night shadows. Keep the guardian's battle overrides. 建议
                         bool hero = key == "hero" || key == "player", boss = key == "boss_guardian";
+                        if (hero || key.StartsWith("pet_fox") || key.StartsWith("pet_pup") ||
+                            key.StartsWith("pet_acorn") || key.StartsWith("pet_shadecat"))
+                        {
+                            bool down = key.StartsWith("pet_pup") || key.StartsWith("pet_shadecat");
+                            t.SetTexture("_Plume", Resources.Load<Texture2D>(down ? "Textures/Down" : "Textures/Plume"));
+                            t.SetFloat("_PlumeScale", hero ? 1.12f : .93f);
+                        }
                         t.SetFloat("_Rim", boss ? .32f : pet ? .38f : hero ? .36f : .34f);
                         t.SetFloat("_LitRim", boss ? .24f : pet ? .28f : hero ? .38f : .32f);
                         t.SetFloat("_SkyRim", boss ? .07f : pet ? .09f : hero ? .10f : .08f);
@@ -99,6 +144,7 @@ namespace Lingmu.World
                         string paint = key.EndsWith("_evolved", System.StringComparison.Ordinal) ? key.Substring(0, key.Length - "_evolved".Length) : key;
                         t.SetVector("_Finish", new Vector4(paint == "pet_shark" ? 1 : 0, paint == "pet_shadecat" ? 1 : 0,
                             paint == "hero" ? 1 : 0, paint == "pet_acorn" ? 1 : 0));
+                        if (paint == "hero") t.SetTexture("_Weave", Resources.Load<Texture2D>("Textures/Herringbone"));
                         SetFace(t, r, key);
                         // 12-13 (QW, owner feedback): Bind the opt-in glow mask only for a matching evolution texture. 建议
                         if (tex && key.EndsWith("_evolved", System.StringComparison.Ordinal) && t.HasProperty("_EvoMask"))

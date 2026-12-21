@@ -153,7 +153,8 @@ namespace Lingmu.UI
         // 12-13 (QX-U r2): 用设备密度及实际父级缩放换算射线，按压位移仍由 Fit 抵消。 建议
         public bool IsPrimary => !tab && !choice && normal.a > 0 && UiKit.Same(normal, UiKit.Yellow);
         internal static float TapSize(Transform parent) =>
-            Mathf.Max(UiKit.Target, UiKit.TapPixels / Mathf.Max(.001f, parent.lossyScale.x));
+            // Round outward in canvas units so subpixel projection cannot shrink the hit box.
+            Mathf.Max(UiKit.Target, Mathf.Ceil(UiKit.TapPixels / Mathf.Max(.001f, parent.lossyScale.x)));
         // 12-13 (QX-U r2): 只在图面外的补边命中时比较同级控件，无需逐帧搜集按钮。 建议
         public bool IsRaycastLocationValid(Vector2 point, Camera camera)
         {

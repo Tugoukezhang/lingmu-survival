@@ -10,7 +10,7 @@ namespace Lingmu.World
         public bool crystal, rare;
         void Start()
         {
-            var g = crystal ? StoneKit.Crystal(transform, transform.position, seed, rare) : StoneKit.Rock(transform, transform.position, seed, size);
+            var g = crystal ? StoneKit.Crystal(transform, transform.position, seed, rare) : StoneKit.Rock(transform, transform.position, seed, size, harvest: !rare);
             g.transform.localPosition = Vector3.zero;
         }
     }

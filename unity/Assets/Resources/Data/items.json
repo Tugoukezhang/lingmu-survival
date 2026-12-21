@@ -1,4 +1,5 @@
 {
+ "_comment": "// 12-13 (QX-N, numbers/story): 五种同系碎片和果酥，标明家具、料理和铜具用途，技能书说明收至两行。 建议",
  "ITEMS": {
   "item_net_grass": {
    "name": "草编网",
@@ -20,7 +21,7 @@
    "name": "营火",
    "tag": "装置",
    "icon": "item_campfire",
-   "desc": "在远征岛使用可生火，\n照亮 4 格，雾怪不敢靠近。\n能烧 2 小时，每添 1 木材 +2 小时。",
+   "desc": "远征点火照亮四格，驱散雾怪。\n能烧两小时，每添一木再烧两小时。",
    "quip": "夜晚的安心小角落。"
   },
   "item_wood": {
@@ -79,7 +80,7 @@
    "tag": "工具",
    "tool": true,
    "icon": "item_hoe",
-   "desc": "在家园农田开垦土地。",
+   "desc": "开垦农田。阿栗的铜锄头一次开三格。",
    "quip": "一下一下，松松土。"
   },
   "item_can": {
@@ -87,7 +88,7 @@
    "tag": "工具",
    "tool": true,
    "icon": "item_can",
-   "desc": "给作物浇水。每块地每天浇一次，\n不浇水作物就不长。",
+   "desc": "每天给作物浇水。铜壶一次浇三格。",
    "quip": "咕嘟咕嘟～"
   },
   "item_bigbag": {
@@ -153,7 +154,7 @@
    "tag": "技能书",
    "icon": "item_book_bubble",
    "book": "bubble",
-   "desc": "学会「泡泡弹」（水）。\n本属性或状态技能才能学；\n不能替换进化技能。",
+   "desc": "学会「泡泡弹」（水）。\n同属性伙伴能学，不能替换进化技能。",
    "quip": "读着读着，差点吐出泡泡。"
   },
   "item_book_ember": {
@@ -161,7 +162,7 @@
    "tag": "技能书",
    "icon": "item_book_ember",
    "book": "ember",
-   "desc": "学会「小火苗」（火）。\n本属性或状态技能才能学；\n不能替换进化技能。",
+   "desc": "学会「小火苗」（火）。\n同属性伙伴能学，不能替换进化技能。",
    "quip": "翻太快会冒出小火星哦！"
   },
   "item_book_leafy": {
@@ -169,7 +170,7 @@
    "tag": "技能书",
    "icon": "item_book_leafy",
    "book": "leafy",
-   "desc": "学会「叶片旋风」（森）。\n本属性或状态技能才能学；\n不能替换进化技能。",
+   "desc": "学会「叶片旋风」（森）。\n同属性伙伴能学，不能替换进化技能。",
    "quip": "风一吹，书页哗啦啦直转！"
   },
   "item_book_twinkle": {
@@ -177,7 +178,7 @@
    "tag": "技能书",
    "icon": "item_book_twinkle",
    "book": "twinkle",
-   "desc": "学会「闪闪光」（光）。\n本属性或状态技能才能学；\n不能替换进化技能。",
+   "desc": "学会「闪闪光」（光）。\n同属性伙伴能学，不能替换进化技能。",
    "quip": "亮晶晶的，字都在发光！"
   },
   "item_book_shadow": {
@@ -185,7 +186,7 @@
    "tag": "技能书",
    "icon": "item_book_shadow",
    "book": "shadow",
-   "desc": "学会「暗影弹」（暗）。\n本属性或状态技能才能学；\n不能替换进化技能。",
+   "desc": "学会「暗影弹」（暗）。\n同属性伙伴能学，不能替换进化技能。",
    "quip": "看久了，影子好像会动……"
   },
   "item_book_heal": {
@@ -193,7 +194,7 @@
    "tag": "技能书",
    "icon": "item_book_heal",
    "book": "heal",
-   "desc": "学会「治愈之歌」（状态）。\n本属性或状态技能才能学；\n不能替换进化技能。",
+   "desc": "学会「治愈之歌」（状态）。\n各属性都能学，不能替换进化技能。",
    "quip": "温柔的调子，听完不疼啦！"
   },
   "item_book_shell": {
@@ -201,7 +202,7 @@
    "tag": "技能书",
    "icon": "item_book_shell",
    "book": "shell",
-   "desc": "学会「刺球」（状态）。\n本属性或状态技能才能学；\n不能替换进化技能。",
+   "desc": "学会「刺球」（状态）。\n各属性都能学，不能替换进化技能。",
    "quip": "第一课就是先缩成一团！"
   },
   "item_book_puff": {
@@ -209,7 +210,7 @@
    "tag": "技能书",
    "icon": "item_book_puff",
    "book": "puff",
-   "desc": "学会「毛茸茸」（状态）。\n本属性或状态技能才能学；\n不能替换进化技能。",
+   "desc": "学会「毛茸茸」（状态）。\n各属性都能学，不能替换进化技能。",
    "quip": "毛茸茸一团，谁忍心打呀！"
   },
   "item_foxwick": {
@@ -251,42 +252,42 @@
    "name": "木椅",
    "tag": "家具",
    "icon": "item_furn_chair",
-   "desc": "一把小木椅（1×1）。\n在小屋的「布置家具」里摆放。",
+   "desc": "木椅 1×1 · 舒适度 +2\n配木桌可订做早餐角，醒来额外饱食 +5。",
    "quip": "坐上去刚刚好，稳稳当当！"
   },
   "item_furn_table": {
    "name": "木桌",
    "tag": "家具",
    "icon": "item_furn_table",
-   "desc": "长木桌（2×1，可以旋转）。\n在小屋的「布置家具」里摆放。",
+   "desc": "木桌 2×1 · 舒适度 +3\n配木椅可订做早餐角，醒来额外饱食 +5。",
    "quip": "桌面宽宽的，看着就踏实。"
   },
   "item_furn_plant": {
    "name": "盆栽",
    "tag": "家具",
    "icon": "item_furn_plant",
-   "desc": "绿油油的盆栽（1×1）。\n在小屋的「布置家具」里摆放。",
+   "desc": "盆栽 1×1 · 舒适度 +3\n达到温馨档，醒来饱食 +5，全队好感 +1。",
    "quip": "不用操心浇水也绿油油～"
   },
   "item_furn_rug": {
    "name": "小地毯",
    "tag": "家具",
    "icon": "item_furn_rug",
-   "desc": "软软的地毯（2×2），\n上面还能再放家具。\n在小屋「布置」里摆放。",
+   "desc": "可叠放地毯 2×2 · 舒适度 +3\n达到舒适档，醒来饱食 +10，上午走得快。",
    "quip": "光脚踩上去，像踩在云上～"
   },
   "item_furn_shelf": {
    "name": "书架",
    "tag": "家具",
    "icon": "item_furn_shelf",
-   "desc": "书架（2×1，可以旋转）。\n在小屋的「布置家具」里摆放。",
+   "desc": "书架 2×1 · 舒适度 +2\n配夜灯可订做共读角，醒来全队好感 +1。",
    "quip": "摆上后，屋里多了书香气～"
   },
   "item_furn_lamp": {
    "name": "台灯",
    "tag": "家具",
    "icon": "item_furn_lamp",
-   "desc": "台灯（1×1），晚上会亮。\n在小屋的「布置家具」里摆放。",
+   "desc": "夜灯 1×1 · 舒适度 +3\n配书架可订做共读角，醒来全队好感 +1。",
    "quip": "入夜就亮，一直等你回家。"
   },
   "item_strawberry": {
@@ -384,7 +385,7 @@
    "icon": "item_berry_roast",
    "food": 20,
    "heal": 5,
-   "desc": "在营火旁烤得软软的浆果。\n饱食 +20　生命 +5",
+   "desc": "烤软的浆果，适合出门垫肚子。\n饱食 +20，生命 +5。",
    "quip": "暖乎乎的。"
   },
   "item_fish_roast": {
@@ -402,7 +403,7 @@
    "icon": "item_soup",
    "food": 40,
    "heal": 20,
-   "desc": "萝卜和南瓜熬的浓汤。\n饱食 +40　生命 +20",
+   "desc": "铃奶奶最爱的礼物。\n喝下饱食 +40，生命 +20。",
    "quip": "一碗下肚，浑身暖烘烘！"
   },
   "item_rod": {
@@ -426,6 +427,81 @@
    "icon": "item_fish_gold",
    "price": 60,
    "desc": "鱼鳞在阳光下一闪一闪。"
+  },
+  "item_evo_shard_forest": {
+   "name": "森之石碎片",
+   "tag": "碎片",
+   "icon": "item_crystal",
+   "desc": "家园工作台集齐三枚，合成一颗森之石。",
+   "quip": "合在一起，光就亮了。"
+  },
+  "item_treat_forest": {
+   "name": "森味果酥",
+   "tag": "零食",
+   "icon": "item_berry_roast",
+   "desc": "喂给森系伙伴，好感加十。\n本次喂食经验翻倍。",
+   "quip": "只给同属性的伙伴吃。",
+   "element": "森"
+  },
+  "item_evo_shard_water": {
+   "name": "水之石碎片",
+   "tag": "碎片",
+   "icon": "item_crystal",
+   "desc": "家园工作台集齐三枚，合成一颗水之石。",
+   "quip": "合在一起，光就亮了。"
+  },
+  "item_treat_water": {
+   "name": "水味果酥",
+   "tag": "零食",
+   "icon": "item_berry_roast",
+   "desc": "喂给水系伙伴，好感加十。\n本次喂食经验翻倍。",
+   "quip": "只给同属性的伙伴吃。",
+   "element": "水"
+  },
+  "item_evo_shard_fire": {
+   "name": "火之石碎片",
+   "tag": "碎片",
+   "icon": "item_crystal",
+   "desc": "家园工作台集齐三枚，合成一颗火之石。",
+   "quip": "合在一起，光就亮了。"
+  },
+  "item_treat_fire": {
+   "name": "火味果酥",
+   "tag": "零食",
+   "icon": "item_berry_roast",
+   "desc": "喂给火系伙伴，好感加十。\n本次喂食经验翻倍。",
+   "quip": "只给同属性的伙伴吃。",
+   "element": "火"
+  },
+  "item_evo_shard_light": {
+   "name": "光之石碎片",
+   "tag": "碎片",
+   "icon": "item_crystal",
+   "desc": "家园工作台集齐三枚，合成一颗光之石。",
+   "quip": "合在一起，光就亮了。"
+  },
+  "item_treat_light": {
+   "name": "光味果酥",
+   "tag": "零食",
+   "icon": "item_berry_roast",
+   "desc": "喂给光系伙伴，好感加十。\n本次喂食经验翻倍。",
+   "quip": "只给同属性的伙伴吃。",
+   "element": "光"
+  },
+  "item_evo_shard_dark": {
+   "name": "暗之石碎片",
+   "tag": "碎片",
+   "icon": "item_crystal",
+   "desc": "家园工作台集齐三枚，合成一颗暗之石。",
+   "quip": "合在一起，光就亮了。"
+  },
+  "item_treat_dark": {
+   "name": "暗味果酥",
+   "tag": "零食",
+   "icon": "item_berry_roast",
+   "desc": "喂给暗系伙伴，好感加十。\n本次喂食经验翻倍。",
+   "quip": "只给同属性的伙伴吃。",
+   "element": "暗"
   }
  }
 }

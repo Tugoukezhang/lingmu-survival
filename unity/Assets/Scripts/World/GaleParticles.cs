@@ -29,18 +29,22 @@ namespace Lingmu.World
             return mat;
         }
 
-        // 12-13 (QX, battle 2.0): Separate hard caps for sparks, flipbooks and mesh marks keep a relay from evicting the core. 建议
+        // 12-13 (QX, battle 2.0): Separate hard caps for sparks, dust and mesh marks keep a relay from evicting the core. 建议
         void PrepareParticles(Transform root)
         {
             var atlas = Resources.Load<Texture2D>("Vfx/GalePetals");
             var grain = Resources.Load<Texture2D>("Vfx/GaleGrain");
             flowInk = Pigment("GaleFlow", grain, true);
             shellInk = Pigment("GaleShell", grain, true);
-            // 12-13 (QX, battle 2.0): Share the painted purple curls between the surface and its fragments without another draw batch.
-            var flourish = Resources.Load<Texture2D>("Vfx/GaleFlourish");
-            shellInk.SetTexture("_Flourish", flourish);
+            var mist = Resources.Load<Texture2D>("Vfx/GaleMist");
+            shellInk.SetTexture("_Mist", mist);
             var flecks = Pigment("GalePaint", atlas);
-            flecks.SetTexture("_Flourish", flourish);
+            flecks.SetTexture("_Flourish", Resources.Load<Texture2D>("Vfx/GaleFlourish"));
+            flecks.SetTexture("_Mist", mist);
+            flecks.SetTexture("_Plumes", Resources.Load<Texture2D>("Vfx/ElementPlumes"));
+            flecks.SetTexture("_Wakes", Resources.Load<Texture2D>("Vfx/ElementWakes"));
+            flecks.SetTexture("_Surge", Resources.Load<Texture2D>("Vfx/PetalSurge"));
+            flecks.SetTexture("_Grain", grain);
             dome = MakeDome();
             owned.Add(dome);
             glow = DeviceTier.CoreBloom(root);
@@ -48,7 +52,7 @@ namespace Lingmu.World
             // 12-13 (QX, battle 2.0): The extra core star uses the existing paired-quad reserve. 建议
             petals = new GaleBrush(root, "gale flecks", flecks, owned, ComboLimit * 2, 6);
             sparks = Emitter(root, atlas, true, Detail == 0 ? 18 : Detail == 1 ? 36 : 56);
-            dust = Emitter(root, Resources.Load<Texture2D>("Vfx/GaleDust"), false, Detail == 0 ? 6 : Detail == 1 ? 12 : 18);
+            dust = Emitter(root, Resources.Load<Texture2D>("Vfx/GalePowder"), false, Detail == 0 ? 6 : Detail == 1 ? 12 : 18);
             PrepareBreak();
         }
 
@@ -76,12 +80,11 @@ namespace Lingmu.World
             size.size = new ParticleSystem.MinMaxCurve(1, AnimationCurve.EaseInOut(0, streak ? 1 : .76f, 1, streak ? .08f : 1.16f));
             var gradient = new Gradient();
             gradient.SetKeys(new[] { new GradientColorKey(Color.white, 0), new GradientColorKey(streak ? Apricot : Milk, 1) },
-                new[] { new GradientAlphaKey(streak ? 1 : .42f, 0), new GradientAlphaKey(1, .22f), new GradientAlphaKey(0, 1) });
+                new[] { new GradientAlphaKey(streak ? 1 : .55f, 0), new GradientAlphaKey(streak ? 1 : .80f, .18f), new GradientAlphaKey(0, 1) });
             var color = ps.colorOverLifetime;
             color.enabled = true;
             color.color = gradient;
 
-            // 12-13 (QX, battle 2.0): The widening cloud plays all sixteen painted phases. Soft depth is optional on phones. 建议
             var mat = Pigment("GalePaint", texture);
             mat.SetFloat("_Mode", streak ? 2 : 1);
             var renderer = ps.GetComponent<ParticleSystemRenderer>();
@@ -100,15 +103,9 @@ namespace Lingmu.World
                 renderer.renderMode = ParticleSystemRenderMode.Billboard;
                 if (GraphicsSettings.currentRenderPipeline is UniversalRenderPipelineAsset rp && rp.supportsCameraDepthTexture)
                     mat.SetFloat("_DepthFade", 1);
-                var sheet = ps.textureSheetAnimation;
-                sheet.enabled = true;
-                sheet.mode = ParticleSystemAnimationMode.Grid;
-                sheet.timeMode = ParticleSystemAnimationTimeMode.Lifetime;
-                sheet.numTilesX = sheet.numTilesY = 4;
-                sheet.animation = ParticleSystemAnimationType.WholeSheet;
-                sheet.startFrame = 0;
-                sheet.frameOverTime = new ParticleSystem.MinMaxCurve(1, AnimationCurve.Linear(0, 0, 1, .999f));
-                sheet.cycleCount = 1;
+                // Reuse the painted mist's erosion pass for the thin brush of dust.
+                mat.SetTexture("_Mist", texture);
+                mat.SetTexture("_Grain", Resources.Load<Texture2D>("Vfx/GaleGrain"));
             }
             ps.Play(false);
             ps.Pause(false);
@@ -124,7 +121,7 @@ namespace Lingmu.World
         }
 
         // 12-13 (QX, battle 2.0): Distribute streaks in the contact plane, with irregular lengths and a little forward momentum. 建议
-        void Sparks(Vector3 at, Vector3 direction, int count, float power, Color tint)
+        void Sparks(Vector3 at, Vector3 direction, int count, float power, Color tint, float radius = 0)
         {
             count = Mathf.Min(count, sparks.main.maxParticles - sparks.particleCount);
             if (count <= 0) return;
@@ -136,7 +133,7 @@ namespace Lingmu.World
                 var axis = right * Mathf.Cos(angle) + up * Mathf.Sin(angle);
                 var v = (axis + bias * .33f) * (R(3.3f, 6.4f) * power);
                 sparks.Emit(new ParticleSystem.EmitParams {
-                    position = at + axis * R(.035f, .16f), velocity = v,
+                    position = at + axis * (radius + R(.035f, .16f)), velocity = v,
                     startLifetime = R(.14f, .29f), startSize = R(.108f, .184f) * power,
                     startColor = Color.Lerp(tint, Milk, R(.25f, .82f))
                 }, 1);
@@ -155,23 +152,26 @@ namespace Lingmu.World
                 dust.Emit(new ParticleSystem.EmitParams {
                     position = at + dir * size * .39f + Up * size * .13f,
                     velocity = drift + dir * R(.61f, 1.24f) + Up * R(.32f, .61f),
-                    startLifetime = R(.46f, .62f), startSize = size * R(.78f, 1.14f),
+                    startLifetime = R(.46f, .62f), startSize = size * R(1.04f, 1.42f),
                     // 12-13 (QX, battle 2.0): Per-particle rotation is in degrees, unlike the main module. 建议
-                    rotation = R(-15, 15), startColor = tint
+                    rotation = R(-24, 24), startColor = tint
                 }, 1);
             }
         }
 
         // 12-13 (QX, battle 2.0): Guttered cells are single ingredients. Energy travels separately from the LDR vertex colour. 建议
-        void Chip(Brush brush, Vector3 at, Vector3 x, Vector3 y, Color color, float energy = 0)
+        void Chip(Brush brush, Vector3 at, Vector3 x, Vector3 y, Color color, float energy = 0, float age = 0)
         {
-            // 12-13 (QX, battle 2.0): The green mask picks a second painted sheet without changing any old UVs. 建议
             bool extra = (int)brush >= (int)Brush.CloudBall;
             int index = (int)brush - (int)(extra ? Brush.CloudBall : Brush.Tongue);
-            float u = (index % 4) * .25f, v = (3 - index / 4) * .25f;
+            bool mist = extra && index < 4;
+            int cols = mist ? 2 : 4;
+            float cell = 1f / cols, u = (index % cols) * cell, v = 1 - (1 + index / cols) * cell;
+            var mask = new Color32((byte)(255 * Mathf.Clamp01(energy)), (byte)(extra && !mist ? 255 : 0),
+                (byte)(mist ? 255 : 0), (byte)(255 * Mathf.Clamp01(age)));
             x *= .5f; y *= .5f;
             petals.Layer(at - x - y, at - x + y, at + x + y, at + x - y, color, color,
-                u, u + .25f, new Color32((byte)(255 * Mathf.Clamp01(energy)), (byte)(extra ? 255 : 0), 0, 0), v, v + .25f);
+                u, u + cell, mask, v, v + cell);
         }
 
         // 12-13 (QX, battle 2.0): Build only the thin visible band. Reuse the same ends for a seamless join. 建议
@@ -216,23 +216,31 @@ namespace Lingmu.World
         // 12-13 (QX, battle 2.0): Bend the stroke around the common tangent, taper both ends and sweep towards the exit. 建议
         void DrawSlash(in Fleck f, float k)
         {
-            const int steps = 10;
-            if (!streams.CanFit(steps)) return;
+            // Split the original ten quads around the silhouette. Both tapered arcs follow
+            // the projected impact normal. They open outwards as the victim recoils.
+            const int steps = 5;
+            if (!streams.CanFit(steps * 2)) return;
             var axis = f.velocity;
             var tangent = Vector3.Cross(axis, front);
-            float extent = f.size * (.67f + .45f * k);
-            var last = Vector3.zero;
-            var edge = Vector3.zero;
-            Color ink = default;
-            for (int i = 0; i <= steps; i++)
+            float open = k * (2 - k);
+            for (int side = -1; side <= 1; side += 2)
             {
-                float u = i / (float)steps, s = 2 * u - 1, arc = 1 - s * s;
-                var next = f.start + (tangent * (s + .38f * k - .16f) + axis * (.16f + .37f * k - .52f * s * s)) * extent;
-                var wide = axis * (arc * (.19f - .11f * k) * extent);
-                var tint = Alpha(f.tint, Mathf.Clamp01(arc * 2) * (1 - k * k));
-                if (i > 0) streams.Layer(last - edge, last + edge, next + wide, next - wide, ink, tint,
-                    u - 1f / steps, u, new Color32(255, (byte)(k * 126), 92, 0));
-                last = next; edge = wide; ink = tint;
+                var last = Vector3.zero;
+                var edge = Vector3.zero;
+                Color ink = default;
+                for (int i = 0; i <= steps; i++)
+                {
+                    float u = i / (float)steps;
+                    float arc = 4 * u * (1 - u);
+                    float along = .22f + .70f * open - .70f * u * u;
+                    float across = .09f + .48f * open + (.62f + .18f * open) * u;
+                    var next = f.start + (axis * along + tangent * (side * across)) * f.size;
+                    var wide = axis * (arc * (.14f - .09f * k) * f.size);
+                    var tint = Alpha(f.tint, Mathf.Clamp01(arc * 2) * (1 - k * k));
+                    if (i > 0) streams.Layer(last - edge, last + edge, next + wide, next - wide, ink, tint,
+                        u - 1f / steps, u, new Color32(255, (byte)(k * 126), 92, 0));
+                    last = next; edge = wide; ink = tint;
+                }
             }
         }
 
@@ -244,11 +252,11 @@ namespace Lingmu.World
             if (f.brush == Brush.Flare)
             {
                 float span = f.size * (1 - .31f * k);
-                Chip(Brush.Glow, f.start, right * span * 1.4f, up * span * 1.4f, Alpha(Apricot, .56f - .24f * k));
+                Chip(Brush.Glow, f.start, right * span * 1.16f, up * span, Alpha(Apricot, .42f - .19f * k));
                 // 12-13 (QX, battle 2.0): Keep the long painted gold points below bloom. Only the smaller heart burns white. 建议
                 Chip(Brush.GoldTip, f.start, right * span * 1.42f, up * span * 1.56f, Milk);
-                Chip(Brush.Wish, f.start, right * span * .68f, up * span * .78f, Milk, f.angle);
-                if (glow && !reduced) glow.weight = 1;
+                Chip(Brush.Wish, f.start, right * span * .58f, up * span * .63f, Milk, f.angle);
+                if (glow && !reduced) glow.weight = .65f;
                 return;
             }
             // 12-13 (QX, battle 2.0): Short accents move on the beat, independent of slow motion. Keep rays outside the facial disc. 建议
@@ -281,6 +289,7 @@ namespace Lingmu.World
                 Chip(Brush.CloudBall, f.start + Up * (.21f * k), right * swell, up * swell, Alpha(Milk, 1 - k * k));
                 return;
             }
+            if ((int)f.brush >= (int)Brush.FlameArc) { DrawElement(f, k); return; }
             // 12-13 (QX, battle 2.0): Keep floor paintings horizontal and the outer relay wave anchored to the actual hit area.
             if (f.flat) { DrawRelayMark(f, k); return; }
             // 12-13 (QX, battle 2.0): A separate upright star rises above the painted ground star, including across stones.
@@ -311,18 +320,18 @@ namespace Lingmu.World
             }
             var pos = f.start + f.velocity * t - Up * (.5f * f.gravity * t * t);
             float angle = f.angle + f.spin * t;
-            float size = Mathf.Lerp(f.size, f.end, k * k);
+            bool mist = f.brush is Brush.CloudBall or Brush.CloudWave or Brush.CloudTail or Brush.CloudTuft;
+            float size = mist ? f.size * (1 + .68f * k * (2 - k)) : Mathf.Lerp(f.size, f.end, k * k);
             var x = (right * Mathf.Cos(angle) + up * Mathf.Sin(angle)) * size;
             var y = (up * Mathf.Cos(angle) - right * Mathf.Sin(angle)) * size;
             if (f.brush is Brush.Porcelain or Brush.Sliver or Brush.Gravel or Brush.Blade)
                 x *= .34f + .66f * Mathf.Abs(Mathf.Cos(angle * 1.27f));
             if (f.brush == Brush.Tongue) y *= .8f + .56f * Mathf.Sin(Mathf.PI * k);
-            // 12-13 (QX, battle 2.0): Cloud chunks breathe as they roll downward instead of turning edge-on like paper. 建议
-            if (f.brush is Brush.CloudBall or Brush.CloudWave or Brush.CloudTail or Brush.CloudTuft)
+            // Let moving air spread out. Thin strokes erode first in GalePaint.
+            if (mist)
             {
-                float curl = Mathf.Sin(k * Mathf.PI);
-                x *= .81f + .43f * curl;
-                y *= 1.02f - .19f * curl;
+                Chip(f.brush, pos, x, y * .83f, Alpha(f.tint, .90f - .33f * k), age: k);
+                return;
             }
             if (f.brush is Brush.Wish or Brush.Twinkle or Brush.GoldTip) x *= .84f + .16f * Mathf.Cos(15 * k);
             Chip(f.brush, pos, x, y, Alpha(f.tint, 1 - Mathf.SmoothStep(0, 1, (k - .52f) / .48f)));

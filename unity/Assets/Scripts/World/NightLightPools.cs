@@ -15,6 +15,7 @@ namespace Lingmu.World
         readonly List<Light> fuel = new(), accents = new(), nearby = new();
         readonly List<ChestProp> chests = new();
         readonly Transform area;
+        readonly Game.TownArea town;
         readonly IslandTerrain land;
         readonly Camera eye;
         readonly Material wash;
@@ -36,6 +37,7 @@ namespace Lingmu.World
         // 12-12 (QT, precision round): Use the existing glow brush, below action rings. Never parent a point light to the street or a fuel-controlled prop. 建议
         internal NightLightPools(Game.GameSession game, IslandTerrain island, Transform props, Shader shader, Texture2D atlas)
         {
+            town = game.Area as Game.TownArea;
             area = game.Area.transform; land = island; eye = Camera.main;
             // 12-13 (QV, review round 11): Route fitted pools through the ground shader to replace more of the lawn. Keep the original brush and fallback. 建议
             var ground = Resources.Load<Shader>("Shaders/OutdoorGround");
@@ -236,7 +238,9 @@ namespace Lingmu.World
         internal void Finish()
         {
             RefreshAccents();
-            bool local = gain > 0 && dusk > 0;
+            // During an evening dialogue the actors take the existing light slot, even off the player's route.
+            bool stage = town && town.StoryLight.HasValue && dusk > 0;
+            bool local = stage || (gain > 0 && dusk > 0);
             bool torch = !local && carried && carried.enabled;
             if (point && point.enabled != local) point.enabled = local;
             bool allowCarried = point && !local;
@@ -244,11 +248,17 @@ namespace Lingmu.World
             if (local)
             {
                 float weight = dusk * (1 - Mathf.SmoothStep(0, 1, Mathf.InverseLerp(.36f, 1, best / (Reach * Reach))));
-                Publish(nearest, Reach, warm, weight);
+                if (stage)
+                {
+                    nearest = town.StoryLight.Value;
+                    weight = .94f * dusk;
+                    Publish(nearest, 5.6f, new Color(1, .79f, .62f), weight);
+                }
+                else Publish(nearest, Reach, warm, weight);
                 if (point)
                 {
                     point.transform.position = nearest;
-                    point.intensity = gain * weight;
+                    point.intensity = (stage ? .62f : gain) * weight;
                 }
             }
             // 12-13 (QU, review round 10): The carried light already yielded its slot, including when Low has no point.

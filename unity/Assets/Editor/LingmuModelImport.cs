@@ -21,7 +21,7 @@ public class LingmuModelImport : AssetPostprocessor
     // 9: cottage interior textures (Art/House) + crisp HD NPC portraits (Resources/UI/Portraits)
     // 10: characters carry "volume normals" in their tangents for the soft painterly shading (OnPostprocessModel, 11-28)
     // 11: Kit5 uncompressed 9-slice UI parts (slices.json) + crisp Kit/Icons sprites
-    public override uint GetVersion() => 11;
+    public override uint GetVersion() => 12;
 
     static System.Collections.Generic.Dictionary<string, Vector4> kit5Slices;
     static System.Collections.Generic.Dictionary<string, Vector4> Kit5Slices()
@@ -160,32 +160,62 @@ public class LingmuModelImport : AssetPostprocessor
     // Tripo delivers 4096 x 4096 textures. Phones (and the dev PC's 1 GB integrated GPU) want far less:
     // 2048 for every model texture (ASTC 6×6 on Android), compressed, with mipmaps. The original file is left untouched.
     // Ground detail textures (Art/Ground) tile across the islands: grayscale detail and a normal map.
+    static void WebSize(TextureImporter texture, int pixels, bool crunch = false)
+    {
+        var web = texture.GetPlatformTextureSettings("WebGL");
+        web.overridden = true;
+        web.maxTextureSize = pixels;
+        if (crunch)
+        {
+            web.format = TextureImporterFormat.Automatic;
+            web.textureCompression = TextureImporterCompression.Compressed;
+            web.crunchedCompression = true;
+            web.compressionQuality = 76;
+        }
+        texture.SetPlatformTextureSettings(web);
+    }
+
     void OnPreprocessTexture()
     {
+        // Budget for the 1280 x 720 browser preview only. Leave the source, phone
+        // settings, UI lettering, small glyphs and the hand-painted mouth sheets intact.
+        if (assetPath.StartsWith("Assets/Art/Ground/") || assetPath.StartsWith("Assets/Resources/Terrain/") ||
+            assetPath.StartsWith("Assets/Resources/Tins/") || assetPath.StartsWith("Assets/Resources/Vfx/") ||
+            assetPath.StartsWith("Assets/Generated/House/") || assetPath.StartsWith("Assets/Art/House/") ||
+            assetPath == "Assets/Resources/UI/Frame/panel_frame.png" || assetPath.EndsWith("_mask.png"))
+            WebSize((TextureImporter)assetImporter, 512);
+        else if (assetPath is "Assets/Resources/UI/Title/FirstLight.png" or "Assets/Resources/UI/Title/Voyage.png"
+            or "Assets/Resources/UI/CompanionMeadow.png" or "Assets/Resources/UI/Frame/expedition_cloud_sea.png")
+            WebSize((TextureImporter)assetImporter, 1024);
+
         if (assetPath.StartsWith("Assets/Resources/Icons/") || assetPath.StartsWith("Assets/Resources/UI/"))
         {
             // UI icons (128 px): sprites, no mipmaps, crisp on phones. The UI kit (192 px parts, tools/art/sprite_sheet.py
             // bleeds their edges) keeps mipmaps: its icons are shown 2–3× smaller and would shimmer without them.
             var ui = (TextureImporter)assetImporter;
-            ui.textureType = TextureImporterType.Sprite; ui.spriteImportMode = SpriteImportMode.Single;
+            ui.textureType = TextureImporterType.Sprite;
+            ui.spriteImportMode = assetPath == "Assets/Resources/UI/Waymarks.png"
+                ? SpriteImportMode.Multiple : SpriteImportMode.Single;
             // Full-screen art (UI/Title: background, island, logo; UI/Battle: the battle backdrop; UI/Frame & UI/Portraits: crisp UI frames & HD NPC portraits) keeps up to 2048 px and skips mipmaps.
             bool isKit5 = assetPath.StartsWith("Assets/Resources/UI/Kit5/");
-            bool title = isKit5 || assetPath.StartsWith("Assets/Resources/UI/Title/") || assetPath.StartsWith("Assets/Resources/UI/Battle/") || assetPath.StartsWith("Assets/Resources/UI/Frame/") || assetPath.StartsWith("Assets/Resources/UI/Portraits/") || assetPath.StartsWith("Assets/Resources/UI/Kit4/");   // Kit4/Kit5: 2x paper parts, no mipmap blur
+            bool title = isKit5 || assetPath == "Assets/Resources/UI/CompanionMeadow.png" || assetPath.StartsWith("Assets/Resources/UI/Title/") || assetPath.StartsWith("Assets/Resources/UI/Battle/") || assetPath.StartsWith("Assets/Resources/UI/Frame/") || assetPath.StartsWith("Assets/Resources/UI/Portraits/") || assetPath.StartsWith("Assets/Resources/UI/Kit4/");   // Kit4/Kit5: 2x paper parts, no mipmap blur
             ui.mipmapEnabled = assetPath.StartsWith("Assets/Resources/UI/") && !title && !assetPath.StartsWith("Assets/Resources/UI/Kit/");
             ui.alphaIsTransparency = true; ui.maxTextureSize = title ? 2048 : 512;
             if (isKit5)
             {
                 ui.textureCompression = TextureImporterCompression.Uncompressed;
                 ui.filterMode = FilterMode.Bilinear;
-                ui.spritePixelsToUnits = 200;
+                ui.spritePixelsPerUnit = 200;
                 var key = System.IO.Path.GetFileNameWithoutExtension(assetPath);
                 if (Kit5Slices().TryGetValue(key, out var b)) ui.spriteBorder = b;
             }
             var a = ui.GetPlatformTextureSettings("Android");
             a.overridden = true; a.maxTextureSize = title ? 2048 : 512;
             a.format = isKit5 ? TextureImporterFormat.RGBA32 : title ? TextureImporterFormat.ASTC_6x6 : TextureImporterFormat.ASTC_4x4;
-            // 12-13 (QW, owner feedback): The home map paper is one 1024 painting shown near full screen. Keep its mipmaps for zooming. 建议
-            if (assetPath == "Assets/Resources/UI/Map/HomePaper.png") { ui.maxTextureSize = 1024; a.maxTextureSize = 1024; }
+            // Painted map textures and multi-icon sheets need more pixels than a single glyph.
+            if (assetPath is "Assets/Resources/UI/Waymarks.png" or "Assets/Resources/UI/Map/Fieldbook.png" or
+                "Assets/Resources/UI/Map/HomePaper.png" or "Assets/Resources/UI/Kit6/island_stationery.png")
+                ui.maxTextureSize = a.maxTextureSize = 1024;
             // 12-13 (QX-G, ground/stone): Keep just the two full-bleed replacements above the title cap. The small sun fits the existing kit cap. 建议
             if (assetPath == "Assets/Resources/UI/Frame/expedition_cloud_sea.png" ||
                 assetPath == "Assets/Resources/UI/Title/title_leaves.png")
@@ -408,10 +438,12 @@ public class LingmuModelImport : AssetPostprocessor
         // fabric; props and scenery stay 6x6
         bool character = assetPath.StartsWith("Assets/Art/Characters/");
         android.overridden = true; android.maxTextureSize = 2048; android.format = character ? TextureImporterFormat.ASTC_4x4 : TextureImporterFormat.ASTC_6x6;
+        if (character) android.compressionQuality = 100;
         ti.SetPlatformTextureSettings(android);
-        var web = ti.GetPlatformTextureSettings("WebGL");
-        web.overridden = true; web.maxTextureSize = 2048;
-        ti.SetPlatformTextureSettings(web);
+        // Each pet has several full-body expressions. Keep the entire set at
+        // one resolution so the coat does not change detail when the eyes close.
+        bool closeUp = character && (assetPath.Contains("/H01_") || assetPath.Contains("_npc_"));
+        WebSize(ti, closeUp ? 1024 : 512, !closeUp);
     }
 
     // 12-04: run the texture rules again on every character texture (after changing them, or after new textures arrive)

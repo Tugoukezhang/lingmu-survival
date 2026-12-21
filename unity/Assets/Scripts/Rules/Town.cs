@@ -53,7 +53,11 @@ namespace Lingmu.Rules
             var tier = f >= 60 ? "high" : f >= 30 ? "mid" : "low";
             var rng = new Mulberry32((long)s.day * 131 + npc.Length * 7);
             var lines = n.lines[tier];
-            var line = lines[(int)Math.Floor(rng.Next() * lines.Count)];
+            // 12-13 (QX-N, numbers/story): Let the first post-clear greetings reach real conversations as well as street bubbles.
+            var line = Greeting(s, npc, lines[(int)Math.Floor(rng.Next() * lines.Count)]);
+            // 12-13 (QX-N, numbers/story): Preserve Ali's promise until the repair; don't offer to fix an already solid bridge.
+            if (npc == "ali" && s.world?.bridge == true && line.Contains("断桥"))
+                line = "北桥的风铃可牢了。下回咱们一起去听！";
             int gain = 0;
             if (!(t.talkDay.TryGetValue(npc, out var d) && d == s.day)) { t.talkDay[npc] = s.day; gain = GameData.TalkGain; AddFriend(s, npc, gain); Guide.Bump(s, "talk"); }
             var present = ClaimHeartGift(s, npc);
@@ -90,6 +94,29 @@ namespace Lingmu.Rules
         }
 
         // ---------- quests ----------
+        // 12-13 (QX-N, numbers/story): Rotate the two new lines before returning to the ordinary resident pool. 建议
+        public static string Greeting(GameState s, string npc, string fallback)
+        {
+            if (s.world?.lighthouseBossDone != true || s.day <= s.world.endingPhotoDay) return fallback;
+            int offset = (s.day - s.world.endingPhotoDay - 1) % 4;
+            return offset < 2 ? TownLines.Pick(s, "post_lighthouse_greetings." + npc, fallback) : fallback;
+        }
+
+        // 12-13 (QX-N, numbers/story): A late visit must not replay the dark-tower prologue in a restored town. 建议
+        public static bool PrologueDue(GameState s) => s.day >= 2 && s.player.area == "town" && s.world?.lighthouseLit != true
+            && s.world?.lighthouseBossDone != true && Guide.Stat(s, "prologue") == 0;
+
+        // 12-13 (QX-N, numbers/story): Both optional encounters wait for the next day and a visit within three metres. 建议
+        public static string EchoScene(GameState s, float shore, float guardian, float lumi)
+        {
+            if (s.player.area != "town" || s.world?.lighthouseBossDone != true || s.day <= s.world.endingPhotoDay) return null;
+            string phase = GameTime.PhaseAt(s.clock);
+            if (phase == "night" && shore >= 0 && shore <= 3 && Guide.Stat(s, "seaWatch") == 0) return "seaWatch";
+            if (phase == "day" && s.party.Count > 0 && Guide.Stat(s, "sketch") == 0 &&
+                ((guardian >= 0 && guardian <= 3) || (lumi >= 0 && lumi <= 3))) return "sketch";
+            return null;
+        }
+
         public static string QuestState(GameState s, string id) => Of(s).quests.TryGetValue(id, out var v) ? v : null;
         static bool AfterDone(GameState s, QuestDef q) => q.after == null || QuestState(s, q.after) == "done";
 
@@ -104,16 +131,85 @@ namespace Lingmu.Rules
             if (!AfterDone(s, q)) return Res.No("locked");
             if (Hearts(FriendOf(s, q.npc)) < (q.hearts ?? 0)) return Res.No("hearts");
             Of(s).quests[id] = "active";
+            // 12-13 (QX-N, numbers/story): Physical town offers use the new objectives. Unmarked v5 and old remote hand-ins keep their original option.
+            if (s.player.area == "town" && q.type != "deliver") Guide.Bump(s, "accepted." + id);
             return Res.Ok();
         }
 
-        public class MissingNeed { public string id, party; public int need, have; }
+        // 12-13 (QX-N, numbers/story): Save small, monotonic per-quest milestones in the existing optional v5 stats map.
+        public class MissingNeed { public string id, party, step; public int need, have; }
+        public static int QuestStep(GameState s, string id) => Guide.Stat(s, "step." + id);
+        // 12-13 (QX-N, numbers/story): The quest card can show the same saved hand-in choice as the transaction.
+        public static bool Legacy(GameState s, QuestDef q) => q.legacyNeed != null && QuestState(s, q.id) == "active" &&
+            QuestStep(s, q.id) == 0 && Guide.Stat(s, "accepted." + q.id) == 0;
+        public static bool CanLook(GameState s, string id, string place, float distance)
+        {
+            // 12-13 (QX-N, numbers/story): Keep the per-frame spot probe allocation-free outside the ring.
+            if (!(distance >= 0 && distance <= QuestRadius)) return false;
+            var look = GameData.Quest(id)?.look;
+            return look != null && QuestState(s, id) == "active" && QuestStep(s, id) == 0 && s.player.area == look.area &&
+                place == look.place &&
+                (look.hour == 0 || (s.clock >= look.hour * 60 && s.clock < GameTime.Bedtime));
+        }
+        // 12-13 (QX-N, numbers/story): Match the town interaction ring. Only the explicit tap records an observation. 建议
+        public const float QuestRadius = 70f / 48f;
+        public static string Look(GameState s, string id, string place, float distance)
+        {
+            if (!CanLook(s, id, place, distance)) return null;
+            var target = GameData.Quest(id).look;
+            Guide.Bump(s, "step." + id);
+            bool bonus = target.party != null && s.party.Any(u => s.Pet(u)?.species == target.party);
+            return target.caption + (bonus ? "\n" + target.bonus : "");
+        }
+
+        // 12-13 (QX-N, numbers/story): A bad or repeated selection cannot grant anything. Store only a committed choice.
+        public static CompleteResult Reply(GameState s, string id, string key)
+        {
+            var q = GameData.Quest(id);
+            int index = q?.choices == null ? -1 : Array.FindIndex(q.choices, c => c.key == key);
+            if (index < 0 || q.type != "reply") return new CompleteResult { reason = "choice" };
+            if (QuestState(s, id) != "active") return new CompleteResult { reason = "not-active" };
+            Guide.Stats(s)["step." + id] = index + 1;
+            var result = Complete(s, id);
+            if (result.ok) result.reaction = q.choices[index].reaction;
+            else Guide.Stats(s).Remove("step." + id);
+            return result;
+        }
+
+        // 12-13 (QX-N, numbers/story): A noon offer can start right at the bridge. Leave room to walk three thirds before the first line. 建议
+        public const float WalkOut = 3 * QuestRadius;
+        // 12-13 (QX-N, numbers/story): The first two lines play while walking. The last belongs inside the endpoint circle. 建议
+        public static bool WalkReached(int step, float start, float remaining, float npcDistance)
+        {
+            if (step == 0 && start < WalkOut) return false;
+            if (remaining <= QuestRadius && npcDistance <= QuestRadius) return true;
+            return step < 2 && remaining <= start * (2 - step) / 3;
+        }
+        public static CompleteResult Accompany(GameState s, string id, string place, float startDistance, float remaining, float npcDistance)
+        {
+            var walk = GameData.Quest(id)?.accompany;
+            if (walk == null || QuestState(s, id) != "active" || s.player.area != "town" || walk.place != place ||
+                !(startDistance >= 0 && remaining >= 0 && npcDistance >= 0)) return new CompleteResult { reason = "route" };
+            int step = QuestStep(s, id), count = walk.lines.Length;
+            // 12-13 (QX-N, numbers/story): Check both walkers at the end. Standing at the start cannot advance a fresh walk.
+            if (step == 0 && startDistance < WalkOut) return new CompleteResult { reason = "start" };
+            if (step >= count || !WalkReached(step, startDistance, remaining, npcDistance))
+                return new CompleteResult { reason = "walking" };
+            Guide.Bump(s, "step." + id);
+            var result = step + 1 == count ? Complete(s, id) : new CompleteResult { ok = true };
+            result.reaction = walk.lines[step];
+            return result;
+        }
 
         // what is still missing to hand the quest in
         public static List<MissingNeed> Missing(GameState s, string id)
         {
             var q = GameData.Quest(id); var output = new List<MissingNeed>();
-            foreach (var kv in q.need)
+            // 12-13 (QX-N, numbers/story): An empty item list is not proof of replying, looking or walking.
+            bool old = Legacy(s, q);
+            if (!old && q.type != "deliver" && QuestStep(s, id) < (q.accompany?.lines.Length ?? 1))
+                output.Add(new MissingNeed { id = q.steps[0], step = q.type, need = 1 });
+            foreach (var kv in old ? q.legacyNeed : q.need)
             {
                 if (kv.Key == "party")
                 {
@@ -128,7 +224,8 @@ namespace Lingmu.Rules
             return output;
         }
 
-        public class CompleteResult : Res { public QuestReward reward; }
+        // 12-13 (QX-N, numbers/story): The reply and walk use the same single receipt as deliveries.
+        public class CompleteResult : Res { public QuestReward reward; public string reaction; }
 
         // takes the items, gives the reward — exactly once
         public static CompleteResult Complete(GameState s, string id)
@@ -139,15 +236,23 @@ namespace Lingmu.Rules
             if (Missing(s, id).Count > 0) return new CompleteResult { reason = "missing" };
             var items = (q.reward.items ?? new Dictionary<string, int>()).ToList();
             int fresh = items.Count(kv => Inventory.CountOf(s.inventory, kv.Key) == 0);
-            int freed = q.need.Count(kv => kv.Key != "party" && Inventory.CountOf(s.inventory, kv.Key) == (int)kv.Value);
+            // 12-13 (QX-N, numbers/story): A legacy delivery must actually pay the original cost; new actions take no goods.
+            var needs = Legacy(s, q) ? q.legacyNeed : q.need;
+            int freed = needs.Count(kv => kv.Key != "party" && Inventory.CountOf(s.inventory, kv.Key) == (int)kv.Value);
             if (s.inventory.Count - freed + fresh > Crafting.BagSlots(s)) return new CompleteResult { reason = "full" };
-            foreach (var kv in q.need) if (kv.Key != "party") Inventory.RemoveItem(s.inventory, kv.Key, (int)kv.Value);
+            foreach (var kv in needs) if (kv.Key != "party") Inventory.RemoveItem(s.inventory, kv.Key, (int)kv.Value);
             foreach (var kv in items) Inventory.AddItem(s.inventory, kv.Key, kv.Value, int.MaxValue);
             if (q.reward.clover != null) s.clover += q.reward.clover.Value;
             s.recipes ??= new List<string>();
             if (q.reward.recipe != null && !s.recipes.Contains(q.reward.recipe)) s.recipes = new List<string>(s.recipes) { q.reward.recipe };
             if (q.reward.friend != null) AddFriend(s, q.npc, q.reward.friend.Value);
             Of(s).quests[id] = "done";
+            // 12-13 (QX-N, numbers/story): Apply the soup once with the hand-in. Skipping the scene cannot change hunger. 建议
+            if (id == "granny_carrot")
+            {
+                s.player.hunger = Math.Min(s.player.hungerMax, s.player.hunger + 10);
+                Guide.Stats(s)["soupPending"] = 1;
+            }
             Guide.Bump(s, "quests");
             return new CompleteResult { ok = true, reward = q.reward };
         }
@@ -331,15 +436,32 @@ namespace Lingmu.Rules
 
         public class BuildResult : Res { public List<Need> missing; }
 
-        public static BuildResult BuyExpansion(GameState s)
+        // 12-13 (QX-N, numbers/story): Offer enough seeds for half the new field at the regular seed price. Land alone stays affordable. 建议
+        public const int ExpansionSeeds = Farm.FarmW * Farm.FarmH / 2;
+        public static Cost ExpansionKitCost => new Cost {
+            clover = ExpandCost.clover + GameData.Crops["pumpkin"].seedPrice * ExpansionSeeds, items = ExpandCost.items
+        };
+        public static BuildResult CheckExpansion(GameState s, bool withSeeds)
         {
-            var w = Of(s);
-            if (w.expanded) return new BuildResult { reason = "done" };
+            if (s.world?.expanded == true) return new BuildResult { reason = "done" };
             if (s.player.area != "home") return new BuildResult { reason = "away" };
-            var miss = MissingFor(s, ExpandCost);
+            // 12-13 (QX-N, numbers/story): One transaction. A material stack consumed in full frees a slot for the seeds.
+            var cost = withSeeds ? ExpansionKitCost : ExpandCost;
+            var miss = MissingFor(s, cost);
             if (miss.Count > 0) return new BuildResult { reason = "missing", missing = miss };
-            Pay(s, ExpandCost);
-            w.expanded = true;
+            var seed = GameData.Crops["pumpkin"].seed;
+            if (withSeeds && s.inventory.Count >= Crafting.BagSlots(s) && Inventory.CountOf(s.inventory, seed) == 0 &&
+                !cost.items.Any(kv => Inventory.CountOf(s.inventory, kv.Key) == kv.Value)) return new BuildResult { reason = "full" };
+            return new BuildResult { ok = true };
+        }
+
+        public static BuildResult BuyExpansion(GameState s, bool withSeeds = false)
+        {
+            var check = CheckExpansion(s, withSeeds);
+            if (!check.ok) return check;
+            Pay(s, withSeeds ? ExpansionKitCost : ExpandCost);
+            if (withSeeds) Inventory.AddItem(s.inventory, GameData.Crops["pumpkin"].seed, ExpansionSeeds, Crafting.BagSlots(s));
+            Of(s).expanded = true;
             Guide.Bump(s, "expand");
             return new BuildResult { ok = true };
         }
@@ -354,6 +476,8 @@ namespace Lingmu.Rules
             if (miss.Count > 0) return new BuildResult { reason = "missing", missing = miss };
             Pay(s, BridgeCost);
             w.bridge = true;
+            // 12-13 (QX-N, numbers/story): Queue the chime after payment, never re-charge on a reload.
+            Guide.Stats(s)["bridgePending"] = 1;
             Guide.Bump(s, "bridge");
             return new BuildResult { ok = true };
         }
@@ -365,6 +489,31 @@ namespace Lingmu.Rules
     // a night in the cottage bed. The first piece of each kind counts fully, more of the same count half.
     public static class Comfort
     {
+        // 12-13 (QX-N, numbers/story): Order matching fittings from Ali. Only a full-size pair in the room gives its benefit. 建议
+        public const int FitPrice = 280, FitPoints = 2;
+        public static readonly (string id, string name, string left, string right, string effect)[] Sets =
+        {
+            ("breakfast", "早餐角", "item_furn_table", "item_furn_chair", "睡醒额外饱食 +5"),
+            ("reading", "共读角", "item_furn_lamp", "item_furn_shelf", "睡醒全队好感 +1")
+        };
+        public static bool Fitted(GameState s, string id) => Guide.Stat(s, "fitted." + id) > 0;
+        public static bool Placed(GameState s, string item) =>
+            s.house?.items?.Exists(i => !i.smallWelcome && i.id == item) == true;
+
+        public static bool Paired(GameState s, string id)
+        {
+            var pair = Array.Find(Sets, x => x.id == id);
+            return pair.id != null && Placed(s, pair.left) && Placed(s, pair.right);
+        }
+        public static Res Fit(GameState s, string id)
+        {
+            if (Fitted(s, id)) return Res.No("done");
+            if (!Paired(s, id)) return Res.No("pair");
+            if (s.clover < FitPrice) return Res.No("clover");
+            s.clover -= FitPrice;
+            Guide.Bump(s, "fitted." + id);
+            return Res.Ok();
+        }
         public static readonly Dictionary<string, int> Points = new Dictionary<string, int>
         {
             { "item_furn_chair", 2 }, { "item_furn_table", 3 }, { "item_furn_plant", 3 }, { "item_furn_rug", 3 }, { "item_furn_shelf", 2 },
@@ -380,6 +529,9 @@ namespace Lingmu.Rules
                 seen.TryGetValue(it.id, out var n);
                 c += n == 0 ? p : p / 2; seen[it.id] = n + 1;
             }
+            // 12-13 (QX-N, numbers/story): A second copy of a set never doubles the bonus.
+            foreach (var set in Sets)
+                if (seen.ContainsKey(set.left) && seen.ContainsKey(set.right) && Fitted(s, set.id)) c += FitPoints;
             return Math.Min(Max, c);
         }
         public static (string name, int hunger) Level(int c) => c >= 18 ? ("超舒适", 15) : c >= 11 ? ("舒适", 10) : c >= 5 ? ("温馨", 5) : ("简朴", 0);
@@ -402,7 +554,23 @@ namespace Lingmu.Rules
                     if (s.party.Contains(p.uid)) p.affection = Math.Min(PetCare.AffectionMax, p.affection + 1);
             string morning = hunger == 5 ? "队伍里的伙伴好感 +1" : hunger == 10 ? "今天上午走路更轻快" :
                 "今天走路更轻快，到下午两点" + (s.bedsideGift != null ? "，床边有份小礼物" : "");
-            return $"睡得很香（{name}）：{morning}";
+            // 12-13 (QX-N, numbers/story): The morning receipt explains both optional bonuses even above the top tier. 建议
+            string extra = "";
+            if (Fitted(s, "breakfast") && Paired(s, "breakfast"))
+            {
+                s.player.hunger = Math.Min(s.player.hungerMax, s.player.hunger + 5);
+                extra = "早餐角饱食 +5";
+            }
+            if (Fitted(s, "reading") && Paired(s, "reading"))
+            {
+                foreach (var p in s.pets)
+                    if (s.party.Contains(p.uid)) p.affection = Math.Min(PetCare.AffectionMax, p.affection + 1);
+                extra += (extra == "" ? "" : " · ") + "共读角好感 +1";
+            }
+            // 12-13 (QX-N, numbers/story): Keep the full top-tier receipt and both corners inside two short lines. 建议
+            if (extra == "") return $"睡得很香（{name}）：{morning}";
+            if (hunger == 15) morning = "两点前走得快" + (s.bedsideGift != null ? "，床边有礼物" : "");
+            return $"睡得很香（{name}）：{morning}\n{extra}";
         }
     }
 

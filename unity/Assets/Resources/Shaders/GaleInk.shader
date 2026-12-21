@@ -125,8 +125,9 @@ Shader "Lingmu/GaleInk"
                     half core = v.color.r;
                     p.xy *= lerp(float2(.76,.67), float2(1.04,1.23), core);
                     p.xy += float2(0,.12) + v.color.g * float2(.63,-.34);
-                    o.uv = (lerp(float2(1,3), float2(6,3), core) + .032 + .936 * v.uv) / float2(8,4);
-                    o.tint.a *= lerp(.32, 2.15, core);
+                    // Left half is a thin wisp, right half is the breakable core.
+                    o.uv = float2((core + .012 + .976 * v.uv.x) * .5, .012 + .976 * v.uv.y);
+                    o.tint.a *= lerp(.53, 1.42, core);
                 // 12-12 (QT, precision round): The pooled flash now uses the same UV and tint stream as other marks.
                 #else
                     o.uv = v.uv;
@@ -149,6 +150,8 @@ Shader "Lingmu/GaleInk"
                     // 12-13 (QU, review round 10): Keep the unscrolled edge mask and move only the dash grain along its length. 建议
                     if (v.masks.b > .5h)
                         o.uv.x = (v.uv.x * 3 - 2) * 1.6 - frac(_Time.y * 2.4);
+                #elif defined(GALE_VEIL)
+                    o.card.xy = (v.uv - .5) * .81;
                 #else
                     o.card.xy = (frac(o.uv * float2(8,4)) - .5) * guard;
                 #endif
@@ -174,7 +177,7 @@ Shader "Lingmu/GaleInk"
                 half3 rgb = tex.rgb * i.tint.rgb;
                 #if defined(GALE_VEIL)
                     // 12-13 (QU, review round 10): Lose the bottom of the wreaths in the same soft wash as the body fog. 建议
-                    fade *= smoothstep(-.32h, -.09h, i.card.y);
+                    fade *= smoothstep(-.37h, -.13h, i.card.y);
                     float d = length(i.fromLamp);
                     float along = dot(i.fromLamp, _Beam.xy);
                     float side = abs(dot(i.fromLamp, float2(-_Beam.y, _Beam.x)));

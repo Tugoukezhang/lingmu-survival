@@ -1,7 +1,7 @@
 // Plays the real scenes for a moment, the way a player would go through them with one save: the title page, the home
 // island (farm, panels stop the clock, sleeping), an expedition island (gathering, a chest, a battle on 自动, the night),
 // the airship home, 风铃小镇 (talking to a resident) and the cottage room (placing furniture).
-// Screenshots go to D:\ClaudeTools\unity\ui_*.png (dev PC only) so the layout can be checked without a phone.
+// Screenshots go to art/raw/unity/ui_*.png (dev PC only) so the layout can be checked without a phone.
 using System.Collections;
 using System.IO;
 using System.Linq;
@@ -21,11 +21,66 @@ using UnityEngine.UI;
 [Timeout(420000)]
 public class HomeIslandPlayTests
 {
-    const string ShotDir = @"D:\ClaudeTools\unity";
+    [Test] public void 双指镜头_排除按键与摇杆_抬指接续转向()
+    {
+        var old = Lingmu.Player.OrbitCamera.OverUi;
+        var screen = UnityEngine.InputSystem.InputSystem.AddDevice<UnityEngine.InputSystem.Touchscreen>();
+        var go = new GameObject("gesture test");
+        try
+        {
+            var orbit = go.AddComponent<Lingmu.Player.OrbitCamera>();
+            float initial = orbit.distance;
+            int hits = 0;
+            Lingmu.Player.OrbitCamera.OverUi = p => { hits++; return p.x > .9f * Screen.width; };
+            void Touch(int id, UnityEngine.InputSystem.TouchPhase phase, float x)
+            {
+                UnityEngine.InputSystem.InputSystem.QueueStateEvent(screen,
+                    new UnityEngine.InputSystem.LowLevel.TouchState
+                    {
+                        touchId = id, phase = phase, pressure = 1,
+                        position = new Vector2(x * Screen.width, .5f * Screen.height)
+                    });
+                UnityEngine.InputSystem.InputSystem.Update();
+                orbit.SendMessage("ReadDrag");
+            }
+            const UnityEngine.InputSystem.TouchPhase down = UnityEngine.InputSystem.TouchPhase.Began,
+                move = UnityEngine.InputSystem.TouchPhase.Moved,
+                up = UnityEngine.InputSystem.TouchPhase.Ended;
+            Touch(11, down, .96f); // UI
+            Touch(12, down, .2f);  // joystick
+            Touch(13, down, .64f);
+            Touch(11, move, .78f);
+            Touch(12, move, .72f);
+            Touch(13, move, .58f);
+            Assert.AreEqual(initial, orbit.distance, .001f, "按键和摇杆不参与捏合");
+            Assert.Greater(orbit.yaw, .001f, "空白处的单指仍然能转镜");
+            float yaw = orbit.yaw;
+            Touch(14, down, .78f);
+            Assert.AreEqual(initial, orbit.distance, .001f);
+            Touch(14, move, .83f);
+            Assert.AreEqual(initial * .8f, orbit.distance, .01f);
+            Assert.AreEqual(yaw, orbit.yaw, .001f, "捏合时不转镜");
+            Touch(13, up, .58f);
+            Touch(14, move, .76f);
+            Assert.Greater(orbit.yaw, yaw + .001f, "抬起第一指后第二指可接续转镜");
+            Assert.AreEqual(3, hits, "只在右侧新触点按下时查询 UI");
+        }
+        finally
+        {
+            Lingmu.Player.OrbitCamera.OverUi = old;
+            Object.DestroyImmediate(go);
+            UnityEngine.InputSystem.InputSystem.RemoveDevice(screen);
+        }
+    }
+
+
+
+    static string ShotDir => Path.GetFullPath(Path.Combine(Application.dataPath, "../../art/raw/unity"));
     string saveDir;
 
     [SetUp] public void UseTempSave()
     {
+        Directory.CreateDirectory(ShotDir);
         PhoneScreen();
         saveDir = Path.Combine(Path.GetTempPath(), "lingmu-playtest-" + System.Guid.NewGuid().ToString("N"));
         GameSession.SaveDirOverride = saveDir;
@@ -57,11 +112,10 @@ public class HomeIslandPlayTests
     // (the old way) graded the UI too and made every panel look grey. Now the scene is rendered on its own, the UI is
     // rendered by a plain camera once over black and once over white, and the two give each pixel's colour and
     // coverage exactly, so the UI is laid over the scene the way the player sees it.
-    static void Shot(string name, Canvas canvas = null)
+    internal static void Shot(string name, Canvas canvas = null, int W = 1600, int H = 900)
     {
-        if (!Directory.Exists(ShotDir)) return;
+        Directory.CreateDirectory(ShotDir);
         canvas ??= Object.FindAnyObjectByType<GameUI>()?.canvas;
-        const int W = 1600, H = 900;
         var px = Grab(Camera.main, W, H);
         if (canvas)
         {
@@ -410,6 +464,27 @@ public class HomeIslandPlayTests
         Assert.IsTrue(ready(), "等候 P12 画面超时");
     }
 
+    [UnityTest] public IEnumerator 午夜前点灯_读完字幕仍可挑战_随后时间恢复()
+    {
+        var s = LighthouseNight();
+        s.world.lighthouseLit = false;
+        s.world.lighthouseStep = Lighthouse.StepCount - 1;
+        foreach (var item in Lighthouse.Estimate(s, s.world.lighthouseStep))
+            Inventory.AddItem(s.inventory, item.id, item.need);
+        yield return Load("Town");
+        var session = GameSession.I;
+        var town = (TownArea)session.Area;
+        var tower = town.MapSpots().Single(p => p.kind == "lighthouse");
+        int night = GameTime.Bedtime - 5;
+        s.clock = night;
+        town.Act(tower);
+        Assert.IsTrue(town.ReadingLampIntro && Lighthouse.CanStart(s));
+        yield return UntilP12(() => !town.ReadingLampIntro, 100);
+        Assert.AreEqual(night, s.clock);
+        Assert.IsTrue(Lighthouse.CanStart(s));
+        yield return UntilP12(() => s.clock > night, 12);
+    }
+
     [UnityTest] public IEnumerator P12_BossEntryAndFight()
     {
         LighthouseNight(); yield return Load("Town");
@@ -471,6 +546,13 @@ public class HomeIslandPlayTests
         var s = LighthouseNight(); yield return Load("Town"); yield return WinLighthouse();
         string stone = GameData.Item(Lighthouse.RewardItem).name + " ×1";
         Assert.AreEqual(1, Object.FindObjectsByType<TMPro.TMP_Text>(FindObjectsSortMode.None).Count(t => t.text == stone));
+        var shard = Growth.Shard("fox");
+        int received = Inventory.CountOf(s.storage, shard);
+        Assert.GreaterOrEqual(received, 3);
+        var lines = Object.FindObjectsByType<TMPro.TMP_Text>(FindObjectsSortMode.None);
+        Assert.AreEqual(1, lines.Count(t => t.text.StartsWith($"{GameData.Item(shard).name} ×{received}（")));
+        Assert.AreEqual(1, lines.Count(t => t.text.Contains("在塔下等你合影")));
+        Shot("ch1_lighthouse_rewards");
         var granny = GameObject.Find("B01_npc_granny").transform; var porch = granny.position;
         Click("继续");
         yield return UntilP12(() => GameObject.Find("ending captions"), 3);
@@ -505,6 +587,16 @@ public class HomeIslandPlayTests
         var session = GameSession.I;
         var journal = session.Area.MapSpots().Single(p => p.kind == "journal");
         var ui = Object.FindAnyObjectByType<GameUI>(); ui.Open(session.Area.Act(journal));
+        var notes = ui.GetComponentsInChildren<TMPro.TMP_Text>().Single(t => t.text.StartsWith("灯塔旧笔记"));
+        var toggle = notes.GetComponentInParent<Button>();
+        Assert.IsNotNull(toggle);
+        int letters = Guide.Stat(saved, "mail.first_return"), clover = saved.clover;
+        toggle.onClick.Invoke();
+        StringAssert.Contains(IslandNotes.Letters.First(l => l.trigger == "first_return").text, notes.text);
+        StringAssert.Contains(Lighthouse.Text.intro.Last(), notes.text);
+        toggle.onClick.Invoke();
+        Assert.AreEqual(letters, Guide.Stat(saved, "mail.first_return"));
+        Assert.AreEqual(clover, saved.clover);
         Click("雾散灯明那天");
         card = GameObject.Find("ending photo");
         Assert.IsTrue(card.GetComponentsInChildren<TMPro.TMP_Text>().Any(t => t.text.Contains($"第{s.day}天")));
@@ -796,7 +888,56 @@ public class HomeIslandPlayTests
         Assert.Less(mask.GetPixel(start.x, start.y).a, .01f);
         Assert.Greater(mask.GetPixel(chest.tx, chest.ty).a, .99f);
         Assert.IsFalse(ex.ChartSpots().Any(p => p.kind == "chest" && p.pos == treasure));
-        Shot("p10_map_fog_start"); ui.Close();
+        var pin = (RectTransform)GameObject.Find("marks/you").transform;
+        Assert.That(pin.anchorMin.x, Is.InRange(.38f, .72f), "登陆点避开左下任务卡");
+        Assert.That(pin.anchorMin.y, Is.InRange(.26f, .74f));
+        Shot("p10_map_fog_start");
+        // Verify camera gestures against the actual chart, cloud mask and the position marker.
+        RawImage Chart() => GameObject.Find("island chart").GetComponent<RawImage>();
+        var paper = Chart();
+        var original = paper.uvRect;
+        var startUv = pin.anchorMin;
+        var known = g.S.expedition.chartedCells.ToArray();
+        var input = new PointerEventData(EventSystem.current) { delta = new Vector2(48, -32) };
+        var moved = pin.position;
+        ExecuteEvents.Execute(paper.gameObject, input, ExecuteEvents.dragHandler);
+        Assert.Less(Vector2.Distance((Vector2)(pin.position - moved), input.delta), 1);
+        var shifted = paper.uvRect;
+        ExecuteEvents.Execute(paper.gameObject, input, ExecuteEvents.endDragHandler);
+        yield return Frames(2);
+        Assert.Less(Vector2.Distance(shifted.center, Chart().uvRect.center), .001f);
+        paper = Chart();
+        var anchor = new Vector2(.64f, .46f);
+        var r = paper.rectTransform;
+        input.position = RectTransformUtility.WorldToScreenPoint(null, r.TransformPoint(Rect.NormalizedToPoint(r.rect, anchor)));
+        input.scrollDelta = Vector2.up;
+        ExecuteEvents.Execute(paper.gameObject, input, ExecuteEvents.scrollHandler);
+        yield return Frames(3);
+        var enlarged = Chart().uvRect;
+        Assert.Less(enlarged.width, shifted.width);
+        Assert.Less(Vector2.Distance(Rect.NormalizedToPoint(shifted, anchor),
+            Rect.NormalizedToPoint(enlarged, anchor)), .002f, "滚轮缩放不挪动光标下的地块");
+        Shot("amber_map_pan");
+        var rail = (RectTransform)GameObject.Find("zoom rail").transform;
+        input.position = RectTransformUtility.WorldToScreenPoint(null, rail.TransformPoint(Vector3.down * 54));
+        ExecuteEvents.Execute(rail.gameObject, input, ExecuteEvents.pointerDownHandler);
+        Assert.Greater(Chart().uvRect.width, enlarged.width);
+        input.position = RectTransformUtility.WorldToScreenPoint(null, rail.TransformPoint(Vector3.up * 98));
+        ExecuteEvents.Execute(rail.gameObject, input, ExecuteEvents.dragHandler);
+        Assert.Less(Chart().uvRect.width, enlarged.width);
+        var preview = Chart().uvRect;
+        ExecuteEvents.Execute(rail.gameObject, input, ExecuteEvents.pointerUpHandler);
+        yield return Frames(2);
+        Assert.Less(Vector2.Distance(preview.center, Chart().uvRect.center), .001f);
+        Assert.AreEqual(preview.width, Chart().uvRect.width, .001f);
+        Shot("amber_map_rail");
+        GameObject.Find("map reset").GetComponent<Button>().onClick.Invoke();
+        yield return Frames(2);
+        Assert.AreEqual(original.width, Chart().uvRect.width, .001f);
+        Assert.Less(Vector2.Distance(startUv, ((RectTransform)GameObject.Find("marks/you").transform).anchorMin), .001f);
+        CollectionAssert.AreEqual(known, g.S.expedition.chartedCells);
+        Assert.Greater(mask.GetPixel(chest.tx, chest.ty).a, .99f);
+        Shot("amber_map_reset"); ui.Close();
         var partner = g.S.Pet(g.S.party[0]); string species = partner.species; int affection = partner.affection;
         partner.species = "shadecat"; partner.affection = 0;
         Assert.IsTrue(ex.ChartSpots().Any(p => p.kind == "chest" && p.pos == treasure));
@@ -1191,8 +1332,7 @@ public class HomeIslandPlayTests
         // partner panel: the three tabs, learning from a skill book, the dex
         s.S.inventory.Add(new ItemStack("item_book_puff", 1));
         ui.OpenParty("care"); yield return new WaitForSeconds(0.3f); Shot("party");
-        // 11-28: the partner panel shows the hand-painted portrait (owner: the 3D model looked out of place there)
-        Assert.IsTrue(Object.FindObjectsByType<Lingmu.UI.PortraitBreath>(FindObjectsSortMode.None).Any(x => x.GetComponent<Image>().sprite != null), "伙伴面板：手绘立绘");
+        CheckPartyArtwork(ui);
         ui.OpenParty("skills"); yield return null; Shot("party_skills");
         var lead = s.S.Pet(s.S.party[0]); int known = lead.skills.Count;
         s.LearnSkill(lead.uid, "item_book_puff", known);
@@ -1389,15 +1529,24 @@ public class HomeIslandPlayTests
         var gale = Object.FindAnyObjectByType<GaleView>();
         var g = gale.State;
         Assert.AreEqual(3, g.team.Count, "三只伙伴都在场上");
+        var arena = Object.FindAnyObjectByType<GaleArena>();
+        var paint = arena.transform.Find("gale flecks").GetComponent<MeshRenderer>().sharedMaterial;
+        Assert.AreEqual("ElementPlumes", paint.GetTexture("_Plumes").name);
+        Assert.AreEqual("ElementWakes", paint.GetTexture("_Wakes").name);
         Assert.IsTrue(g.team.All(b => b.r > 0), "三只都站着");
         // 12-13 (QX-U, battle HUD): 三人队的完整状态和实际瞄准各采一张，原有样张保留。 建议
         BattleFrame("gale_team", gale);
         var mate = g.team.First(b => b != g.me); var mateStart = mate.p;
         gale.Aim(mate.p - g.me.p, .85f); yield return null;
+        var readout = gale.transform.Find("launch gesture");
+        var caption = readout.GetComponentsInChildren<TMPro.TMP_Text>().Single(t => t.text.Contains("85%"));
+        StringAssert.Contains("伙伴接力", caption.text);
+        Assert.Greater(readout.localScale.x, 0);
         BattleFrame("gale_team_aim", gale);
         BattleFrame("qxu_team", gale);
         Assert.IsTrue(gale.transform.Find("launch gesture/power").gameObject.activeInHierarchy);
         gale.Fire(mate.p - g.me.p, .85f);
+        Assert.IsFalse(readout.gameObject.activeSelf, "松手后不残留预演");
         // 12-06 (QB-3): every pet's body sits on a spring ("jelly" between the holder and the model); the kick-off and
         // the bump squash it, and it rings back to its own shape once the shot is over
         var jellies = Object.FindObjectsByType<Transform>(FindObjectsSortMode.None).Where(t => t.name == "jelly").ToArray();
@@ -1457,6 +1606,11 @@ public class HomeIslandPlayTests
         Assert.IsNotNull(GameObject.Find("gale arena"), "云海上的小擂台");
         Assert.IsTrue(s.Clock.Paused, "对战中时间暂停");
         var g = gale.State;
+        gale.Aim(g.Foe.body.p - g.me.p, .16f); yield return null;
+        var readout = gale.transform.Find("launch gesture");
+        Assert.IsTrue(readout.GetComponentsInChildren<TMPro.TMP_Text>().Any(t => t.text.Contains("16%")));
+        Assert.IsTrue(gale.transform.Find("goals/step 1/goal icon").GetComponent<Image>().sprite);
+        BattleFrame("amber_lightpull", gale);
         gale.Aim((g.Foe.body.p - g.me.p).Rotate(0.3f), 0.8f); yield return null;
         Assert.IsTrue(Object.FindObjectsByType<Renderer>(FindObjectsSortMode.None).Count(r => r.name == "dot" && r.gameObject.activeInHierarchy) > 5, "瞄准虚线");
         // 12-13 (QX-U, battle HUD): 远征正常遭遇必须显示轨迹力度，底部不再需要独立发射卡。
@@ -1736,7 +1890,7 @@ public class HomeIslandPlayTests
     // 12-05 (polish): use the same view for both hours so changes of place are visible at a glance.
     static void TownPhoto(string name, Vector3 focus, Vector3 cameraOffset)
     {
-        const string dir = ShotDir;
+        string dir = ShotDir;
         if (!Directory.Exists(dir)) return;
         var cam = Camera.main; var t = cam.transform;
         var pos = t.position; var rotation = t.rotation;
@@ -2123,6 +2277,10 @@ public class HomeIslandPlayTests
             Assert.AreEqual(0f, shut.targetGraphic.color.a);
             Assert.Greater(tag.position.x, shut.transform.position.x);
             var expected = Gale.Preview(g, dir, 1, true);
+            yield return null;
+            var readout = gale.transform.Find("launch gesture");
+            Assert.IsTrue(readout.GetComponentsInChildren<TMPro.TMP_Text>().Any(t => t.text.Contains("100%")));
+            BattleFrame("preview_open", gale);
             var arena = Object.FindAnyObjectByType<GaleArena>();
             Assert.Less((arena.F(GameObject.Find("wind landing").transform.position) - expected.end).Len, .002f);
             // 12-13 (QX-U, battle HUD): 两段都要能直接命中。
@@ -2172,6 +2330,10 @@ public class HomeIslandPlayTests
         var gale = Object.FindAnyObjectByType<GaleView>();
         var arena = Object.FindAnyObjectByType<GaleArena>();
         yield return TinWait(() => gale.Phase == "aim", "灯塔首弹");
+        var post = arena.transform.Find("lighthouse lantern");
+        var paint = post.GetComponentsInChildren<MeshRenderer>().SelectMany(r => r.sharedMaterials)
+            .FirstOrDefault(m => m && m.HasProperty("_ArenaTin"));
+        Assert.IsTrue(paint && paint.GetVector("_ArenaTin").w > 0, "灯塔材质必须收到当前出手伙伴的视线范围");
         var path = arena.transform.Find("lighthouse route");
         var coach = gale.transform.Find("coach");
         Assert.IsTrue(path && path.gameObject.activeInHierarchy);
@@ -2184,6 +2346,8 @@ public class HomeIslandPlayTests
         gale.Aim(dir, 1);
         Assert.IsFalse(path.gameObject.activeSelf);
         Assert.IsFalse(coach.gameObject.activeSelf);
+        yield return null;
+        BattleFrame("preview_beam", gale);
         gale.Fire(dir, 1);
         yield return TinWait(() => gale.Phase == "aim", "首弹回到瞄准");
         Assert.AreEqual(gale.State.fog.Count, arena.FogCount);
@@ -2725,6 +2889,133 @@ public class HomeIslandPlayTests
         Assert.IsFalse(Farm.PlotOf(g.S, wet).watered); Assert.AreSame(d.sharedMaterial, w.sharedMaterial, "晴天早晨恢复干土");
     }
 
+    [UnityTest] public IEnumerator ChapterOne_FlagThenBridge()
+    {
+        var s = SaveRules.NewGameState(1, starter: "fox");
+        Travel.GoTown(s);
+        Assert.IsTrue(Town.Accept(s, "ali_wood").ok);
+        Travel.LeaveTown(s);
+        GameSession.UseState(s);
+        yield return Load("HomeIsland");
+        var g = GameSession.I; g.timeScale = 0;
+        var dock = ((HomeArea)g.Area).Layout.DockTile;
+        Stand(HomeIslandLayout.TileToWorld(dock.x, dock.y) + Vector3.back * .3f);
+        var mover = g.player.GetComponent<Lingmu.Player.PlayerMover>();
+        mover.FaceTowards(g.player.position + Vector3.back, true);
+        Assert.AreEqual("fish", g.CurrentSpot()?.kind);
+        mover.FaceTowards(g.player.position + Vector3.right, true);
+        var mark = g.CurrentSpot();
+        Assert.AreEqual("look", mark?.kind);
+        g.Act(mark);
+        Assert.AreEqual("dock", g.CurrentSpot()?.kind);
+        Assert.AreEqual(1, Town.QuestStep(GameSession.Store.Load().state, "ali_wood"));
+        Travel.GoTown(g.S);
+        Assert.IsTrue(Town.Complete(g.S, "ali_wood").ok);
+        Assert.IsFalse(Town.Complete(g.S, "ali_wood").ok);
+        foreach (var kv in Progress.BridgeCost.items) Inventory.AddItem(g.S.inventory, kv.Key, kv.Value);
+        g.S.clover = Progress.BridgeCost.clover;
+        var ui = Object.FindAnyObjectByType<GameUI>();
+        ui.Open("repair"); yield return Frames(3);
+        Click("开工"); yield return Frames(2);
+        Assert.IsTrue(g.S.world.bridge);
+        Assert.IsTrue(GameSession.Store.Load().state.world.bridge);
+    }
+
+    [UnityTest] public IEnumerator ChapterOne_PagesAndPurchases()
+    {
+        GameSession.UseState(SaveRules.NewGameState(1, starter: "fox"));
+        yield return Load("HomeIsland");
+        var g = GameSession.I; g.timeScale = 0;
+        var s = g.S;
+        var ui = Object.FindAnyObjectByType<GameUI>();
+        var pet = s.Pet(s.party[0]);
+        Button[] Keys() => ui.GetComponentsInChildren<Button>().Where(b => b.isActiveAndEnabled && b.interactable).ToArray();
+        void Tap(string prefix)
+        {
+            var btn = Keys().FirstOrDefault(b => b.name.StartsWith(prefix));
+            Assert.IsNotNull(btn, "缺少可点击控件 " + prefix);
+            btn.onClick.Invoke();
+        }
+        void Visible(string text)
+        {
+            Assert.IsTrue(ui.GetComponentsInChildren<TMPro.TMP_Text>().Any(t => t.text.Contains(text)), text);
+        }
+        void Primary()
+        {
+            Assert.AreEqual(1, Keys().Count(b => b.image && b.image.sprite == UiKit.BtnYellow), "每页只突出一个主操作");
+        }
+        ui.Open("dock"); yield return Frames(4);
+        Visible(ExpeditionWind.Today(s).name); Visible(ExpeditionWind.Today(s).desc);
+        Primary(); Shot("ch1_wind"); ui.Close();
+        s.inventory.Clear();
+        Growth.DexCatch(s, pet);
+        string shard = Growth.Shard(pet.species);
+        s.storage = new System.Collections.Generic.List<ItemStack> { new ItemStack(shard, 1) };
+        ui.Open("dex"); yield return Frames(3);
+        Tap("button 研究"); yield return Frames(3);
+        Primary(); Visible("初见留影"); Visible("生态记录"); Shot("ch1_research");
+        var claim = Keys().First(b => b.name == "button 领取");
+        claim.onClick.Invoke(); claim.onClick.Invoke();
+        yield return Frames(3);
+        Visible("已领取"); Assert.AreEqual(2, Inventory.CountOf(s.storage, shard));
+        Tap("button 返回图鉴"); yield return Frames(2); ui.Close();
+        Inventory.AddItem(s.inventory, shard);
+        ui.Open("craft"); yield return Frames(3);
+        Tap("recipe shard_fire"); yield return Frames(4);
+        foreach (var recipe in GameData.PetRecipes)
+        {
+            Assert.IsTrue(UiKit.Icon(recipe.@out), recipe.@out);
+            foreach (string id in recipe.cost.Keys) Assert.IsTrue(UiKit.Icon(id), id);
+        }
+        Visible("火之石碎片"); Visible("先用背包"); Visible("有 3"); Primary(); Shot("ch1_shards");
+        Tap("button 制作 1 次"); yield return Frames(3);
+        Assert.AreEqual(1, Inventory.CountOf(s.inventory, GameData.Recipe("shard_fire").@out));
+        Assert.AreEqual(0, Inventory.CountOf(s.storage, shard));
+        ui.Close();
+        var treat = GameData.Recipe("treat_fire");
+        foreach (var kv in treat.cost) Inventory.AddItem(s.storage, kv.Key, kv.Value);
+        s.clover = treat.fee;
+        ui.Open("craft"); yield return Frames(3); Tap("recipe treat_fire"); yield return Frames(4);
+        Assert.IsTrue(ui.GetComponentsInChildren<Image>().Any(i => i.name == "element" && i.sprite == UiKit.Kit("el_fire")));
+        Visible($"手续费 {treat.fee}"); Primary(); Shot("ch1_treat");
+        Tap("button 制作 1 次"); yield return Frames(2);
+        Assert.AreEqual(0, s.clover);
+        Assert.AreEqual(1, Inventory.CountOf(s.inventory, treat.@out));
+        var saved = GameSession.Store.Load().state;
+        Assert.AreEqual(0, saved.clover);
+        Assert.AreEqual(1, Inventory.CountOf(saved.inventory, treat.@out)); ui.Close();
+        Inventory.AddItem(s.inventory, "item_berry");
+        Inventory.AddItem(s.inventory, "item_treat_water");
+        ui.OpenParty("care", pet.uid); yield return Frames(3); Tap("button 换食物"); yield return Frames(3);
+        Visible("同系"); Visible("好感 +10"); Primary(); Shot("ch1_feed");
+        Tap("button 喂食"); yield return Frames(3);
+        Assert.AreEqual(0, Inventory.CountOf(s.inventory, treat.@out));
+        saved = GameSession.Store.Load().state;
+        Assert.AreEqual(0, Inventory.CountOf(saved.inventory, treat.@out));
+        Assert.AreEqual(s.day, saved.Pet(pet.uid).fedDay);
+        Assert.AreEqual(1, Inventory.CountOf(s.inventory, "item_berry"));
+        Assert.AreEqual(1, Inventory.CountOf(s.inventory, "item_treat_water")); ui.Close();
+        foreach (var kv in Progress.ExpandCost.items) Inventory.AddItem(s.inventory, kv.Key, kv.Value);
+        s.clover = Progress.ExpansionKitCost.clover;
+        ui.Open("expand"); yield return Frames(4);
+        Visible("南瓜种子"); Primary(); Shot("ch1_expand");
+        Tap("button 扩建含种子"); yield return Frames(2);
+        Assert.IsTrue(s.world.expanded); Assert.AreEqual(0, s.clover);
+        Assert.AreEqual(Progress.ExpansionSeeds, Inventory.CountOf(s.inventory, GameData.Crops["pumpkin"].seed));
+        ui.Close();
+        s.clover = Comfort.FitPrice;
+        foreach (string id in new[] { "item_furn_table", "item_furn_chair" })
+            House.Of(s).items.Add(new HouseItem { id = id, x = id == "item_furn_table" ? 0 : 3, y = 4 });
+        ui.Open("works"); yield return Frames(4);
+        Visible("早餐角"); Visible("共读角"); Primary();
+        var list = ui.GetComponentsInChildren<ScrollRect>().First(x => x.content && x.content.name == "content");
+        list.verticalNormalizedPosition = 0; yield return Frames(2); Shot("ch1_comfort");
+        Tap("button 订做"); yield return Frames(3);
+        Assert.IsTrue(Comfort.Fitted(s, "breakfast")); Assert.AreEqual(0, s.clover);
+        Assert.IsTrue(Comfort.Fitted(GameSession.Store.Load().state, "breakfast"));
+        ui.Close();
+    }
+
     [UnityTest] public IEnumerator P11_码头按站位与朝向选按钮()
     {
         GameSession.UseState(SaveRules.NewGameState(1, starter: "fox"));
@@ -2767,6 +3058,212 @@ public class HomeIslandPlayTests
         Shot("home_pier_choice");
         Assert.AreEqual("dock", g.Act(board));
         Face(Vector3.back); Assert.IsNull(g.Act(board), "转身后旧登艇按钮不能打开面板");
+    }
+
+    [UnityTest] public IEnumerator 敲石_镐头停在石面附近()
+    {
+        GameSession.UseState(SaveRules.NewGameState(1, starter: "fox"));
+        yield return Load("HomeIsland");
+        var g = GameSession.I;
+        Inventory.AddItem(g.S.inventory, "item_pickaxe", 1, 99);
+        Spot stone = null;
+        foreach (Transform t in GameObject.Find("Props").transform)
+        {
+            if (!t.GetComponent<RockView>()) continue;
+            Stand(t.position + Vector3.back * .95f);
+            var spot = g.CurrentSpot();
+            if (spot?.kind == "wild" && spot.key.StartsWith("rock:")) { stone = spot; break; }
+        }
+        Assert.IsNotNull(stone);
+        var mover = g.player.GetComponent<Lingmu.Player.PlayerMover>();
+        var surface = ModelLibrary.Bounds(g.Area.ViewOf(stone));
+        var prior = Time.captureDeltaTime;
+        try
+        {
+            Time.captureDeltaTime = 1f / 30;
+            Camera.main.GetComponent<Lingmu.Player.OrbitCamera>().Snap();
+            yield return Frames(19);
+            g.Act(stone);
+            yield return Frames(13);
+            for (int i = 0; i < 4; i++)
+            {
+                Assert.IsTrue(mover.TryWorkingTip(out var tip));
+                Assert.GreaterOrEqual(tip.y, surface.max.y - .09f, "镐头不应没入石块");
+                Assert.Less(surface.SqrDistance(tip), .20f * .20f, "落镐时靠近石面");
+                yield return null;
+            }
+            Assert.AreEqual(1, HomeWild.HitsSoFar(g.S, stone.key));
+        }
+        finally { Time.captureDeltaTime = prior; }
+    }
+
+    [UnityTest] public IEnumerator 砍树_最后一斧到倒地都能看到树()
+    {
+        GameSession.UseState(SaveRules.NewGameState(1, starter: "fox"));
+        yield return Load("HomeIsland");
+        var g = GameSession.I;
+        Inventory.AddItem(g.S.inventory, "item_axe", 1, 99);
+        Spot tree = null;
+        foreach (Transform t in GameObject.Find("Props").transform)
+        {
+            if (!t.name.StartsWith("C38-C40_tree_round")) continue;
+            Stand(t.position + Vector3.back * .95f);
+            var spot = g.CurrentSpot();
+            if (spot?.kind == "wild" && spot.key.StartsWith("tree:")) { tree = spot; break; }
+        }
+        Assert.IsNotNull(tree);
+        var target = g.Area.ViewOf(tree);
+        var crown = target.GetComponentsInChildren<Renderer>().First(r => r.name == "crown");
+        var orbit = Camera.main.GetComponent<Lingmu.Player.OrbitCamera>();
+        orbit.distance = 4.6f; orbit.pitch = .25f; orbit.yaw = .95f; orbit.Snap();
+        var prior = Time.captureDeltaTime;
+        try
+        {
+            Time.captureDeltaTime = 1f / 30;
+            yield return Frames(14);
+            int stock = Inventory.CountOf(g.S.inventory, "item_wood");
+            for (int i = 0; i < HomeWild.TreeHits - 1; i++) { g.Act(tree); yield return Frames(22); }
+            g.Act(tree);
+            Assert.IsNull(g.Area.ViewOf(tree));
+            for (int i = 0; i < 35; ++i)
+            {
+                yield return null;
+                Assert.IsTrue(target.activeSelf && crown.enabled && !crown.forceRenderingOff, $"最后一斧第 {i} 帧");
+            }
+            Assert.AreEqual(stock + 4, Inventory.CountOf(g.S.inventory, "item_wood"));
+            yield return Frames(25);
+            Assert.IsFalse(target.activeSelf);
+        }
+        finally { Time.captureDeltaTime = prior; }
+    }
+
+    [UnityTest] public IEnumerator 进化跳过与触物反馈()
+    {
+        GameSession.UseState(SaveRules.NewGameState(1, starter: "fox"));
+        yield return Load("HomeIsland");
+        var ui = Object.FindAnyObjectByType<GameUI>();
+        var g = GameSession.I;
+        var prior = Time.captureDeltaTime;
+        try
+        {
+            Time.captureDeltaTime = 1f / 30;
+            var spot = g.player.position + new Vector3(-1.60f, .47f, -1.55f);
+            GameplayFx.Chop(spot, Vector3.forward);
+            yield return Frames(3);
+            var layer = g.transform.Find("gameplay effects").GetComponent<MeshRenderer>();
+            Assert.IsTrue(layer.enabled);
+            Assert.AreEqual("GalePowder", layer.sharedMaterial.GetTexture("_Powder").name);
+            Shot("life_wood");
+            yield return Frames(18);
+            Assert.IsFalse(layer.enabled);
+            GameplayFx.Mine(spot, Vector3.right, true);
+            yield return Frames(3);
+            Assert.IsTrue(layer.enabled);
+            Shot("life_ore");
+            yield return Frames(18);
+            Assert.IsFalse(layer.enabled);
+            int callbacks = 0;
+            foreach (var def in GameData.Pets)
+            {
+                var pet = PetMath.CreateStarter(def.id, 12, "skip");
+                pet.evolved = true;
+                EvolveCeremony.Play(ui.transform, pet, () => callbacks++);
+                yield return Frames(3);
+                var show = ui.GetComponentInChildren<EvolveCeremony>();
+                Assert.IsTrue(show);
+                Assert.IsTrue(show.GetComponentInChildren<PetStage>().Image.enabled);
+                int before = callbacks;
+                if (def.id == "pup")
+                {
+                    yield return Frames(50);
+                    Shot("life_pup");
+                }
+                show.OnPointerClick(null);
+                Assert.AreEqual(before + 1, callbacks, "跳过时同一帧交接，不闪回养成菜单");
+                Assert.IsFalse(show.gameObject.activeSelf);
+                show.OnPointerClick(null);
+                yield return Frames(2);
+                Assert.AreEqual(before + 1, callbacks);
+                Assert.IsFalse(show);
+            }
+        }
+        finally { Time.captureDeltaTime = prior; }
+    }
+
+    [UnityTest] public IEnumerator 伙伴互动与进化演出()
+    {
+        var st = SaveRules.NewGameState(1, starter: "fox");
+        var pet = st.Pet(st.party[0]);
+        pet.level = PetMath.EvolveLevel; pet.affection = PetMath.EvolveAffection;
+        string stone = GameData.Species(pet.species).evolution.stone;
+        Inventory.AddItem(st.inventory, stone, 1);
+        int stock = Inventory.CountOf(st.inventory, stone);
+        GameSession.UseState(st); yield return Load("HomeIsland");
+        var g = GameSession.I; g.timeScale = 0;
+        var lead = g.GetComponent<LeadPetFollower>().Actor;
+        var ui = Object.FindAnyObjectByType<GameUI>();
+        var prior = Time.captureDeltaTime;
+        try
+        {
+            Time.captureDeltaTime = 1f / 30;
+            yield return Frames(8);
+            lead.Love();
+            Assert.AreEqual("PetBlush", PropFx.Ink("heart").GetTexture("_BaseMap").name);
+            yield return Frames(10); Shot("life_love");
+            yield return Frames(12); Shot("life_love_end");
+            ui.OpenParty("growth", pet.uid);
+            yield return Frames(13); Shot("life_growth");
+            Assert.IsTrue(Growth.EvolveCheck(g.S, pet.uid).ok);
+            Click("进化");
+            yield return Frames(2);
+            var show = ui.GetComponentInChildren<EvolveCeremony>();
+            Assert.IsTrue(show);
+            Assert.IsTrue(pet.evolved);
+            int at = 2;
+            foreach (int frame in new[] { 14, 36, 43, 50, 63, 84 })
+            {
+                yield return Frames(frame - at); at = frame;
+                Assert.IsTrue(show);
+                Assert.AreEqual(frame >= 43, show.transform.Find("safe/name").gameObject.activeSelf);
+                var stage = show.GetComponentInChildren<PetStage>();
+                Assert.IsTrue(stage.Image.enabled && stage.Image.texture);
+                Assert.AreEqual(stage.transform.localScale.x, stage.transform.localScale.y, .001f);
+                Shot($"life_evo_{frame:00}");
+                if (frame == 14)
+                {
+                    var arcs = show.GetComponentsInChildren<EvolutionOrbit>();
+                    Assert.AreEqual(2, arcs.Length);
+                    Assert.IsTrue(arcs.All(arc => arc.texture && arc.texture.name == "DawnTrail"));
+                    Assert.AreEqual("DawnVeil", show.transform.Find("safe/pet/dawn mist").GetComponent<RawImage>().texture.name);
+                    foreach (var arc in arcs) arc.enabled = false;
+                    Shot("life_evo_without_arcs");
+                    foreach (var arc in arcs) arc.enabled = true;
+                    var probe = new Texture2D(2, 2);
+                    Color32[] Read(string key)
+                    {
+                        probe.LoadImage(File.ReadAllBytes(Path.Combine(ShotDir, $"ui_life_evo_{key}.png")));
+                        return probe.GetPixels32();
+                    }
+                    var a = Read("14"); var b = Read("without_arcs");
+                    Object.Destroy(probe);
+                    int changed = 0;
+                    for (int i = 0; i < a.Length; i++)
+                        if (Mathf.Abs(a[i].g - b[i].g) > 12) ++changed;
+                    Debug.Log($"Evolution arcs changed {changed} pixels");
+                    Assert.Greater(changed, 450, "前后两层光带要实际出现在画面里");
+                }
+            }
+            yield return Frames(15);
+            Assert.IsFalse(show);
+            Assert.AreEqual(stock - 1, Inventory.CountOf(g.S.inventory, stone));
+            Assert.IsTrue(ui.transform.Find("celebration/cloud sea"));
+            Shot("life_result");
+            Click("继续");
+            yield return Frames(15);
+            Assert.IsFalse(ui.transform.Find("celebration"));
+            Assert.AreEqual(stock - 1, Inventory.CountOf(g.S.inventory, stone));
+        }
+        finally { Time.captureDeltaTime = prior; }
     }
 
     [UnityTest] public IEnumerator P11_队内队外伙伴白天散步_夜里围火睡()
@@ -2939,6 +3436,11 @@ public class HomeIslandPlayTests
             Assert.Less(slip.magnitude, .08f, actor.name);
         }
         var daySun = g.sun.intensity; var dayAngle = g.sun.transform.rotation;
+        var air = GameObject.Find("island ambience").GetComponent<MeshRenderer>();
+        Assert.AreEqual("CanopyRay", air.sharedMaterial.GetTexture("_Canopy").name);
+        Assert.AreEqual("SunFleck", air.sharedMaterial.GetTexture("_Flecks").name);
+        Assert.AreEqual("LanternMote", air.sharedMaterial.GetTexture("_Seed").name);
+        Assert.AreEqual("NightDrift", air.sharedMaterial.GetTexture("_NightDrift").name);
         var lead = g.GetComponent<LeadPetFollower>().Actor;
         Assert.IsTrue(lead);
         CheckFeet(g.player); CheckFeet(lead.transform);
@@ -2974,6 +3476,9 @@ public class HomeIslandPlayTests
         Assert.IsTrue(highPool.enabled && shorePool.enabled);
         var splashes = GameObject.Find("rain splashes").GetComponent<ParticleSystem>();
         Assert.Greater(splashes.particleCount, 0);
+        var cards = air.GetComponent<MeshFilter>().sharedMesh;
+        var uv = cards.uv;
+        Assert.IsFalse(air.enabled && cards.triangles.Any(i => uv[i].x >= 2), "雨天避免晴天光斑与萤火");
         DockShot("light_rain_pier");
         state.day = dryDay; g.ApplyLight();
         Assert.Greater(Shader.GetGlobalFloat("_LingmuWetness"), .9f);
@@ -3026,6 +3531,24 @@ public class HomeIslandPlayTests
 #if UNITY_EDITOR
     // 12-13 (QX-U r3): Fixed batch-12 sprite census for these fixtures. Count Image.sprite under the dialog only,
     // 12-13 (QX-U r3): including the scroll content and component shadows. See report_r3.md for the breakdown. 建议
+    // A still portrait must be visible in the active stage. A breathing script elsewhere is not proof.
+    static void CheckPartyArtwork(GameUI ui)
+    {
+        var modal = ui.transform.Find("modal");
+        var info = modal.Find("panel safe area/panel/info");
+        var art = info.Find("portrait stage/art").GetComponent<Image>();
+        Assert.IsTrue(art.isActiveAndEnabled && art.preserveAspect && art.color.a > .99f && art.sprite, "伙伴面板：手绘立绘");
+        Assert.AreSame(Resources.Load<Sprite>("UI/Portraits/portrait_fox"), art.sprite);
+        var backdrop = modal.GetComponent<Image>();
+        Assert.IsTrue(backdrop.isActiveAndEnabled && backdrop.sprite && backdrop.color.a > .99f);
+        Assert.AreSame(Resources.Load<Sprite>("UI/CompanionMeadow"), backdrop.sprite);
+        foreach (string tab in new[] { "care", "skills", "growth" })
+        {
+            var glyph = info.Find("tab " + tab + "/face/icon").GetComponent<Image>();
+            Assert.IsTrue(glyph.isActiveAndEnabled && glyph.sprite, "伙伴页签 " + tab);
+        }
+    }
+
     static void CheckQxuSprites(GameUI ui, string page)
     {
         int before = page switch
@@ -3037,9 +3560,11 @@ public class HomeIslandPlayTests
             "seeds" => 85,
             "craft" => 125,
             "settings" => 67,
-            "party" => 103,
-            "party_skills" => 100,
-            "party_growth" => 112,
+            // One shared landscape replaces the frames and turf. The former screens used
+            // 111, 102 and 122 images including 13 removed decorative layers.
+            "party" => 98,
+            "party_skills" => 89,
+            "party_growth" => 109,
             "town_works" => 35,
             "battle_result" => 31,
             "gale_result" => 40,
@@ -3075,6 +3600,7 @@ public class HomeIslandPlayTests
             Assert.AreEqual(1, Count("save stamp"), page);
             Assert.IsNull(dialog.GetComponentInChildren<ScrollRect>(), "设置须完整显示");
         }
+        if (page is "party" or "party_skills" or "party_growth") CheckPartyArtwork(ui);
         if (page == "party") Assert.AreEqual(1, Count("facts card"), page);
         if (page == "party_skills") Assert.AreEqual(2, Count("empty skill"), page);
         if (page == "party_growth") Assert.AreEqual(3, Count("column"), page);

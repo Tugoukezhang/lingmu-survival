@@ -73,12 +73,15 @@ namespace Lingmu.Rules
         {
             var ex = s.expedition;
             if (ex.wickDay == s.day && ex.wickTiles != null) return ex.wickTiles;
-            var tiles = new List<int>(2);
+            // 12-13 (QX-N, numbers/story): Add one distinct wick on wisp days, keeping persisted remaining tiles authoritative. 建议
+            int limit = ExpeditionWind.Today(s).id == "wind_wisp" ? 3 : 2;
+            var tiles = new List<int>(limit);
             var rng = new Mulberry32((long)island.seed * 13 + (long)s.day * 101);
-            for (int tries = 0; tiles.Count < 2 && tries < 60; tries++)
+            for (int tries = 0; tiles.Count < limit && tries < 60; tries++)
             {
                 int x = (int)(rng.Next() * island.cols), y = (int)(rng.Next() * island.rows);
-                if (eligible(x, y)) tiles.Add(y * island.cols + x);
+                // 12-13 (QX-N, numbers/story): Two rolls of the same tile still produce only one pickup.
+                if (eligible(x, y) && !tiles.Contains(y * island.cols + x)) tiles.Add(y * island.cols + x);
             }
             ex.wickDay = s.day;
             return ex.wickTiles = tiles;
@@ -250,7 +253,19 @@ namespace Lingmu.Rules
             var ch = s.expedition?.changes;
             if (ch == null || ch.chests.Contains(chestId)) return new ChestResult { reason = "opened" };
             var loot = ChestLoot(s.expedition.seed, chestId, bonus);
+            // 12-13 (QX-N, numbers/story): Keep saved chest ids and map collision stable. Fold a windfall into the first successful opening. 建议
+            bool drift = s.flags.trips > 0 && ExpeditionWind.Today(s).id == "wind_treasure" && Guide.Stat(s, "windChestDay") != s.day;
+            if (drift)
+            {
+                var extra = ChestLoot(s.expedition.seed, "c" + (s.day + 100));
+                loot.clover += extra.clover;
+                foreach (var kv in extra.items)
+                    loot.items[kv.Key] = (loot.items.TryGetValue(kv.Key, out int n) ? n : 0) + kv.Value;
+            }
+            if (bonus && Growth.Focus(s) is string sp) loot.items[Growth.Shard(sp)] = 1;
             if (!Crafting.Fits(s, loot.items)) return new ChestResult { reason = "full" };
+            // 12-13 (QX-N, numbers/story): A full bag leaves the windfall available.
+            if (drift) Guide.Stats(s)["windChestDay"] = s.day;
             foreach (var kv in loot.items) Inventory.AddItem(s.inventory, kv.Key, kv.Value, Crafting.BagSlots(s));
             s.clover += loot.clover;
             ch.chests.Add(chestId);
@@ -284,7 +299,9 @@ namespace Lingmu.Rules
 
         static void Arrive(GameState s, string area, string at = null) { s.player.area = area; s.player.x = null; s.player.y = null; if (at != null) s.flags.arriveAt = at; }
 
-        public class DepartResult : Res { public int seed; }
+        // 12-13 (QX-N, numbers/story): Preview is read-only. Only a successful first launch carries the beat list.
+        public static bool FirstSail(GameState s) => s.player.area == "home" && (s.flags.trips ?? 0) == 0 && s.world?.lighthouseLit != true;
+        public class DepartResult : Res { public int seed; public Lighthouse.Beat[] glimpse; }
         // 12-13 (QX-S, save/flow): Older lost bags can contain bound rewards. Rescue those before replacing the island or bag.
         static void KeepUnique(GameState s)
         {
@@ -304,11 +321,14 @@ namespace Lingmu.Rules
                 KeepUnique(s);
                 s.expedition = new ExpeditionState { seed = NewIslandSeed(s), biome = "mistwood", changes = new IslandChanges(), lostBag = null };
             }
+            // 12-13 (QX-N, numbers/story): Snapshot the hook before incrementing trips.
+            var glimpse = FirstSail(s) ? Lighthouse.Text.first_sail_glimpse : null;
             s.flags.trips = (s.flags.trips ?? 0) + 1;
             Guide.Bump(s, "trips");
             PassTime(s, TravelMin);
             Arrive(s, "expedition");
-            return new DepartResult { ok = true, seed = s.expedition.seed };
+            // 12-13 (QX-N, numbers/story): Only a committed departure should play the supplied lines.
+            return new DepartResult { ok = true, seed = s.expedition.seed, glimpse = glimpse };
         }
 
         public static Res GoTown(GameState s) { if (s.player.area != "home") return Res.No("not-home"); PassTime(s, BridgeMin); Arrive(s, "town"); return Res.Ok(); }

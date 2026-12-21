@@ -182,5 +182,108 @@
     "item_cloth": 1
    }
   }
+ ],
+ "_comment": "// 12-13 (QX-N, numbers/story): 伙伴工作台从背包和家仓取材，三碎合一，果酥收加工费。 建议",
+ "PET_RECIPES": [
+  {
+   "id": "shard_forest",
+   "out": "item_evo_forest",
+   "station": "workbench",
+   "n": 1,
+   "cost": {
+    "item_evo_shard_forest": 3
+   }
+  },
+  {
+   "id": "treat_forest",
+   "out": "item_treat_forest",
+   "station": "workbench",
+   "n": 1,
+   "fee": 60,
+   "cost": {
+    "item_berry": 2,
+    "item_grass": 2
+   }
+  },
+  {
+   "id": "shard_water",
+   "out": "item_evo_water",
+   "station": "workbench",
+   "n": 1,
+   "cost": {
+    "item_evo_shard_water": 3
+   }
+  },
+  {
+   "id": "treat_water",
+   "out": "item_treat_water",
+   "station": "workbench",
+   "n": 1,
+   "fee": 60,
+   "cost": {
+    "item_berry": 2,
+    "item_grass": 2
+   }
+  },
+  {
+   "id": "shard_fire",
+   "out": "item_evo_fire",
+   "station": "workbench",
+   "n": 1,
+   "cost": {
+    "item_evo_shard_fire": 3
+   }
+  },
+  {
+   "id": "treat_fire",
+   "out": "item_treat_fire",
+   "station": "workbench",
+   "n": 1,
+   "fee": 60,
+   "cost": {
+    "item_berry": 2,
+    "item_grass": 2
+   }
+  },
+  {
+   "id": "shard_light",
+   "out": "item_evo_light",
+   "station": "workbench",
+   "n": 1,
+   "cost": {
+    "item_evo_shard_light": 3
+   }
+  },
+  {
+   "id": "treat_light",
+   "out": "item_treat_light",
+   "station": "workbench",
+   "n": 1,
+   "fee": 60,
+   "cost": {
+    "item_berry": 2,
+    "item_grass": 2
+   }
+  },
+  {
+   "id": "shard_dark",
+   "out": "item_evo_dark",
+   "station": "workbench",
+   "n": 1,
+   "cost": {
+    "item_evo_shard_dark": 3
+   }
+  },
+  {
+   "id": "treat_dark",
+   "out": "item_treat_dark",
+   "station": "workbench",
+   "n": 1,
+   "fee": 60,
+   "cost": {
+    "item_berry": 2,
+    "item_grass": 2
+   }
+  }
  ]
 }

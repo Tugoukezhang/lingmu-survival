@@ -3,6 +3,7 @@
     "rootNamespace": "",
     "references": [
         "Lingmu.Runtime",
+        "Unity.InputSystem",
         "UnityEngine.TestRunner",
         "Unity.TextMeshPro",
         "UnityEngine.UI"

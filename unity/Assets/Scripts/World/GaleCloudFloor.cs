@@ -16,7 +16,7 @@ namespace Lingmu.World
         static readonly float[] Depth = { 10.8f, UpperDepth };
         static readonly float[] Tile = { 53f, 34f };
         static readonly float[] Drift = { .2f, .45f };    // 建议: m/s along the wind (parallax: the near layer runs faster)
-        static readonly float[] Alpha = { 1f, .42f };     // 建议
+        static readonly float[] Alpha = { 1f, .32f };     // 建议
         static readonly float[] Light = { .6f, .75f };    // 建议: how far each layer leans from the fog colour to cloud white
         static readonly Color Warm = new Color(1f, .97f, .91f);
         static readonly int BaseColor = Shader.PropertyToID("_BaseColor");

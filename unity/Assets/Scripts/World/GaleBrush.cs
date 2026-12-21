@@ -27,7 +27,9 @@ namespace Lingmu.World
         // 12-13 (QX, battle 2.0): Match the new four-row sheet. Mesh-only commands have no atlas cells. 建议
         CloudBall, CloudWave, CloudTuft, CloudTail, FrostFlower, Scorch, Seedling, Crown,
         FireTongue, Crystal, WindLeaf, Wavelet, HalfMoon, Sunburst, PinkPetal, GoldTip,
-        Slash, Ray, Boing, WispBud
+        Slash, Ray, Boing, WispBud,
+        // Same six slots as School and the two 3 by 2 elemental paintings.
+        FlameArc, WaveArc, SunArc, MoonArc, LeafArc, IceArc
     }
 
     // 12-12 (QS, review round 10): Keep the arena batch, with a separate height mask for airborne ink.

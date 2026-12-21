@@ -34,14 +34,16 @@ Shader "Lingmu/FountainWater"
 
             // 12-13 (QV, review round 11): Use the same dusk clock as the pool without adding a light or another pass.
             half _LingmuLamplight, _LingmuWetness;
+            TEXTURE2D(_LingmuCaustics); SAMPLER(sampler_LingmuCaustics);
+            float _LingmuBedReady;
             CBUFFER_START(UnityPerMaterial)
                 half4 _ShallowColor, _HighlightColor;
                 float _ScrollSpeed, _Wobble, _EndFade, _Strokes;
             CBUFFER_END
 
             // 12-13 (QV, review round 11): Only GaleArena supplies an occlusion coordinate. Never trust UV2 on a jet.
-            struct Attributes { float4 positionOS : POSITION; float3 normalOS : NORMAL; float2 uv : TEXCOORD0; float2 uv1 : TEXCOORD1; };
-            struct Varyings { float4 positionCS : SV_POSITION; float3 uv : TEXCOORD0; float3 positionWS : TEXCOORD1; float3 normalWS : TEXCOORD2; half fog : TEXCOORD3; };
+            struct Attributes { float4 positionOS : POSITION; float3 normalOS : NORMAL; float3 uv : TEXCOORD0; float2 uv1 : TEXCOORD1; };
+            struct Varyings { float4 positionCS : SV_POSITION; float4 uv : TEXCOORD0; float3 positionWS : TEXCOORD1; float3 normalWS : TEXCOORD2; half fog : TEXCOORD3; };
 
             float Hash(float2 p) { return frac(sin(dot(p, float2(127.1, 311.7))) * 43758.5453); }
             float Noise(float2 p)
@@ -57,11 +59,26 @@ Shader "Lingmu/FountainWater"
                 float3 positionOS = v.positionOS.xyz;
                 float y = positionOS.y;
                 float2 sway = float2(sin(_Time.y * 3.1), cos(_Time.y * 2.7)) * (.006 * y * _Wobble);
+                o.uv = float4(v.uv.xy, saturate(v.uv1.x), 0);
                 if (_Strokes < .5)
                 {
-                    float motion = saturate(y * 5.0);
-                    positionOS.xz += sway * motion;
-                    positionOS += v.normalOS * (.0025 * sin(y * 14.0 - _Time.y * 5.0) * _Wobble * motion);
+                    // Travel time advances slowly near the crest, then speeds up in projection on the way down.
+                    float id = max(0, -v.uv.x);
+                    float arc = saturate(id);
+                    float progress = v.uv.y;
+                    float age = v.uv.z > 0 || id > 0 ? v.uv.z : progress * .27;
+                    float flow = _Time.y * (_ScrollSpeed / 1.65) - age;
+                    float phase = id * 2.39996;
+                    float pulse = .62 * sin(19.0 * flow + phase) + .38 * sin(33.1 * flow - phase * .73);
+                    float span = 4 * progress * (1 - progress) * _Wobble;
+                    // Width and lift travel down each strand. Keep the nozzle and landing points fixed.
+                    float roll = 8.0 * flow + phase;
+                    positionOS.xz += sway * saturate((y - .11) * 4) * 2.4;
+                    positionOS.xz += span * float2(sin(roll), cos(roll * .83)) * lerp(.011, .024, arc);
+                    positionOS.y += span * .028 * sin(roll * 1.17) * arc;
+                    float thickness = lerp(.009, lerp(.003, .005, progress), arc);
+                    positionOS += v.normalOS * (thickness * pulse * _Wobble);
+                    o.uv = float4(id, progress, flow, pulse);
                 }
                 else
                 {
@@ -73,8 +90,6 @@ Shader "Lingmu/FountainWater"
                 o.positionWS = TransformObjectToWorld(positionOS);
                 o.positionCS = TransformWorldToHClip(o.positionWS);
                 o.normalWS = TransformObjectToWorldNormal(v.normalOS);
-                // 12-13 (QV, review round 11): A missing channel can alias the primary UV and cut holes in the column. 建议
-                o.uv = float3(v.uv, _Strokes >= .5 ? saturate(v.uv1.x) : 0.0);
                 o.fog = ComputeFogFactor(o.positionCS.z);
                 return o;
             }
@@ -83,26 +98,42 @@ Shader "Lingmu/FountainWater"
             {
                 float t = _Time.y * _ScrollSpeed;
                 float u = i.uv.x, v = i.uv.y;
-                // 12-13 (QV, review round 11): Both tube faces blend. Give the centre a continuous luminous thread and feather the silhouette. 建议
                 if (_Strokes < .5)
                 {
                     half3 normal = SafeNormalize(i.normalWS);
                     half3 view = SafeNormalize(GetWorldSpaceViewDir(i.positionWS));
-                    half through = saturate(abs(dot(normal, view)));
-                    half core = smoothstep(.16h, .96h, through);
-                    float phase = v * 2.1 - t * .68 + dot(i.positionWS.xz, float2(.61, .38));
-                    half glint = smoothstep(.35h, .49h, abs(frac(phase) - .5)) * core;
-                    half pearl = .09h + .45h * core + .34h * glint;
-                    half3 tint = lerp(_ShallowColor.rgb, _HighlightColor.rgb, pearl);
+                    half facing = saturate(abs(dot(normal, view)));
+                    half core = smoothstep(.18h, .93h, facing);
+                    half arc = saturate(u);
+                    half pulse = i.uv.w;
+                    // Reuse the basin's painted web as narrow sliding highlights, not a constant white wire.
+                    float2 flowUV = float2(i.uv.z * .49 + u * .27, u * .381 + .14 * v + .06 * normal.x);
+                    // Recover the fine painted filaments from the sRGB swatch at small screen sizes.
+                    half glint = sqrt(SAMPLE_TEXTURE2D(_LingmuCaustics, sampler_LingmuCaustics, flowUV).r) * _LingmuBedReady;
+                    half swell = smoothstep(-.55h, .82h, pulse);
+                    // Tint the clear centre with the basin colour. Keep white only on a moving refractive edge.
+                    half edge = smoothstep(.18h, .55h, facing) * (1 - smoothstep(.55h, .95h, facing));
+                    half pearl = saturate(.035h + .43h * edge * swell + .96h * glint);
+                    half3 tint = lerp(_ShallowColor.rgb * half3(.19h, .54h, .91h), _HighlightColor.rgb, pearl);
                     // 12-13 (QV, review round 11): Moonlight carries the column between highlights. Rain alone must not trigger the night lift. 建议
                     half rain = .34h * saturate(_LingmuWetness);
                     half night = saturate((_LingmuLamplight - rain) / (1.0h - rain));
                     Light key = GetMainLight();
                     half3 light = saturate(key.color * .50h + SampleSH(half3(0, 1, 0)) * .62h);
+                    // Under the midday key, let the underside of each moving bead carry the pool's blue.
+                    // Keep the clear gaps between beads and the moonlit profile.
+                    half sunlit = arc * (1.0h - night) * smoothstep(.48h, .90h, light.g);
+                    half underside = sunlit * (1 - smoothstep(-.55h, .45h, normal.y)) * (1 - glint);
+                    tint *= 1 - half3(.74h, .36h, .12h) * underside;
                     tint *= max(light, half3(.39h, .55h, .73h) * night);
-                    half coverage = lerp(1.0h, .78h + .22h * smoothstep(0.0, .08, v), _EndFade);
-                    half alpha = lerp(_ShallowColor.a, _HighlightColor.a, pearl) * (.105h + .22h * core + .11h * glint);
-                    return half4(MixFog(tint, i.fog), saturate(alpha * coverage));
+                    // Air gaps open as water accelerates. Leave a connected root above the spout.
+                    // One arriving crest per WaterDisc splash. Keep a thin tail between travelling highlights.
+                    half breakup = arc * smoothstep(.18h, .68h, v);
+                    half beads = smoothstep(-.55h, .91h, cos(6.2831853 * (i.uv.z * 6.0 + u * .381966)));
+                    half coverage = lerp(.86h, .07h + .89h * beads + .10h * glint, breakup);
+                    half alpha = lerp(_ShallowColor.a, _HighlightColor.a, pearl) *
+                        (.03h + core * (.14h + .25h * swell) + .28h * edge + .43h * glint + .22h * breakup * beads);
+                    return half4(MixFog(tint, i.fog), saturate((alpha + .16h * underside + .12h * sunlit * glint) * coverage));
                 }
 
                 // 12-08 (QP, GPT round 8 #7: "the parallel white arcs read as track lanes rather than wind; one tapered

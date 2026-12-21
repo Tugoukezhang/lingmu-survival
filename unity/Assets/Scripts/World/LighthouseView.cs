@@ -5,6 +5,8 @@ namespace Lingmu.World
     public sealed class LighthouseView : MonoBehaviour
     {
         // 建议：两地塔高 4.2 米。A03 网格的灯室中心在塔高 73.5%，环形平台在 65%。
+        // Distance from the north island's landing to the level clearing between its trees.
+        internal const float BankInset = 2.375f;
         public const float ModelHeight = 4.2f;
         public float LampHeight { get; private set; }
         public Vector3 Ledge { get; private set; }

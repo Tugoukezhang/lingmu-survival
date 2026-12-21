@@ -1,6 +1,4 @@
-// Stone-only base shader for the Tripo fountain (C06_fountain): keeps the carved stone basin, moss and
-// central dish intact while clipping away the sculpted solid-blue water column above _ClipY so FxEmitter
-// can replace it with translucent flowing water ribbons and splash particles.
+// Keep the carved outer basin. WaterDisc supplies the nozzle and the falling streams.
 Shader "Lingmu/FountainBase"
 {
     Properties
@@ -26,6 +24,17 @@ Shader "Lingmu/FountainBase"
             // 12-13 (QV, review round 11): Gate the extra coordinates per material, including the old FxEmitter bowl.
             float _ClipY, _WaterY, _CourseWidth;
         CBUFFER_END
+
+        void ClipBasin(float3 world)
+        {
+            clip(_ClipY - world.y);
+            // The old jet skirt protrudes through the pool inside the first stone course.
+            // Measure it relative to the fitted C06 pivot in both the colour and shadow passes.
+            float2 d = world.xz - TransformObjectToWorld(float3(0, 0, 0)).xz;
+            float cut = 6 * (_ClipY - _WaterY);
+            if (_CourseWidth == 0 && world.y > _WaterY - .04)
+                clip(dot(d, d) - cut * cut);
+        }
         ENDHLSL
 
         Pass
@@ -59,7 +68,7 @@ Shader "Lingmu/FountainBase"
 
             half4 frag(Varyings i) : SV_Target
             {
-                clip(_ClipY - i.positionWS.y);
+                ClipBasin(i.positionWS);
                 // 12-13 (QV, review round 11): The whole plinth uses one planar sample. Feather the joints in metres and roll a little light off the inner lip. 建议
                 half4 c = SAMPLE_TEXTURE2D(_BaseMap, sampler_BaseMap, i.uv.xy) * _BaseColor;
                 if (_CourseWidth > 0.0)
@@ -122,7 +131,7 @@ Shader "Lingmu/FountainBase"
 
             half4 frag(Varyings i) : SV_Target
             {
-                clip(_ClipY - i.positionWS.y);
+                ClipBasin(i.positionWS);
                 return 0;
             }
             ENDHLSL

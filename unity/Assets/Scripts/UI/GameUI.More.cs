@@ -102,7 +102,9 @@ namespace Lingmu.UI
             Choice(Row("画质"), new[] { "标准", "精美" }, Prefs.Quality, k => Prefs.Quality = k);
             var frame = Row("帧率");
             // 12-13 (QX-U r3): In a paired row put the battery note under the frame label. 建议
-            if (paired) frame.GetComponentInChildren<TextMeshProUGUI>().TopL(9*g, 2*g, 20*g, 6*g);
+            var frameLabel = frame.GetComponentInChildren<TextMeshProUGUI>();
+            frameLabel.text = "目标帧率";
+            if (paired) frameLabel.TopL(9*g, 2*g, 20*g, 6*g);
             Single(Label(frame, "30 省电 · 60 更流畅", FsSub, Ink)).TopL(paired ? 9*g : 21*g, paired ? 8*g : 0, paired ? 26*g : 40*g, paired ? 6*g : rowHeight);
             Choice(frame, new[] { "30", "60" }, Prefs.Fps60 ? 1 : 0, k => Prefs.Fps60 = k == 1);
             // 12-13 (QX-U r3): Keep both switches positive and reserve a separate footer for confirmed exit. 建议

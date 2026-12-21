@@ -202,13 +202,17 @@ namespace Lingmu.UI
                 Single(Label(row, $"四叶草合计 +{s.clover - coins}　余额 {s.clover}", FsBody, Ink, true, TextAlignmentOptions.Left))
                     .Pad(174, 4, 196, 0);
             }
-            if (session.EndingReward != null)
+            void Reward(string key, string item, string text)
             {
-                var row = Row("ending", 13*g, SeaTint);
-                Stamp(row, "icon_trophy", Picked);
-                Label(row, session.EndingReward, FsBody, WoodDark, true, TextAlignmentOptions.Left).Pad(174, 4, 24, 0);
+                if (string.IsNullOrEmpty(text)) return;
+                var row = Row(key, 12*g, SeaTint);
+                var med = Medal(row, "medallion", 92, Picked).Dock(0, .5f, .5f, .5f, 75, 2, 92, 92);
+                ItemGlyph(med, "reward", item).rectTransform.Fill(6);
+                Label(row, text, FsBody, WoodDark, true, TextAlignmentOptions.Left).Pad(174, 4, 24, 0);
             }
-            // 12-13 (QX-U r3): Retain the heart stamp on a loss. 建议
+            Reward("ending", Lighthouse.RewardItem, session.EndingReward);
+            var (shard, count) = session.ShardReward;
+            if (count > 0) Reward("shards", shard, $"{GameData.Item(shard).name} ×{count}（已存入家园仓库）");
             if (over == "lose")
             {
                 var row = Row("rest", 13*g, Milk);
@@ -216,7 +220,6 @@ namespace Lingmu.UI
                 Label(row, "野生宠物跑开了。回家让伙伴们休息一下吧", FsSub, Ink).Pad(144, 4, 26, 0);
             }
             // 12-13 (QX-U r2): 主线独占一行，每日与全勤合并为明细，保留奖励落点。
-            var main = Goals.All(s).FirstOrDefault(x => x.line == "guide" || x.line == "main");
             // 12-13 (QX-U r3): Measure one shared receipt, with a separate row for the main goal and merged dailies. 建议
             RectTransform progress = null;
             float y = g;
@@ -231,7 +234,13 @@ namespace Lingmu.UI
                 y += height;
                 progress.sizeDelta = new Vector2(0, y + g);
             }
-            if (main != null) Entry("主线 · " + main.text, "hud_quest", true);
+            if (session.EndingReward != null)
+                Entry("灯塔亮了 · 大家在塔下等你合影", "hud_quest", true);
+            else
+            {
+                var main = Goals.All(s).FirstOrDefault(x => x.line == "guide" || x.line == "main");
+                if (main != null) Entry("主线 · " + main.text, "hud_quest", true);
+            }
             bool DailyLine(string item) => item.StartsWith("每日完成") || item.StartsWith("全勤");
             foreach (var msg in receipts.Where(x => !DailyLine(x) && !x.StartsWith("接下来 ")).Distinct())
                 Entry(msg, "sparkle");

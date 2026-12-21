@@ -19,6 +19,8 @@ namespace Lingmu.UI
         public const int Layer = 29;            // drawn by stage cameras only
         public bool Turnable;
         public RawImage Image { get; private set; }
+        internal float PawY { get; private set; }
+        internal float HeartY { get; private set; }
 
         static int made;
         static readonly System.Collections.Generic.HashSet<Camera> stageCams = new System.Collections.Generic.HashSet<Camera>();
@@ -108,6 +110,9 @@ namespace Lingmu.UI
             down = true;
         }
 
+        // The evolution stage floats on painted mist. A floor shadow clips at the render target edge.
+        internal void HideFloorShadow() { if (shadow) shadow.gameObject.SetActive(false); }
+
         public void Tint(Color c) { if (Image) Image.color = c; }
 
         void Stand()
@@ -163,7 +168,9 @@ namespace Lingmu.UI
             float scale = canvas ? canvas.rootCanvas.scaleFactor : 1;
             int w = Mathf.Clamp(Mathf.RoundToInt(r.width * scale), 128, 1024), h = Mathf.Clamp(Mathf.RoundToInt(r.height * scale), 128, 1024);
             rt = new RenderTexture(w, h, 24, RenderTextureFormat.ARGB32) { antiAliasing = 4, name = "PetStage" };
-            cam.targetTexture = rt; cam.aspect = w / (float)h;
+            cam.targetTexture = rt;
+            // The displayed rectangle can differ from the capped texture resolution.
+            cam.aspect = r.width > 0 && r.height > 0 ? r.width / r.height : w / (float)h;
             Image.texture = rt;
         }
 
@@ -178,6 +185,10 @@ namespace Lingmu.UI
             var aim = feet + Vector3.up * need * 0.42f;
             cam.transform.position = aim + Quaternion.Euler(pitch, 180, 0) * new Vector3(0, 0, -dist);
             cam.transform.rotation = Quaternion.LookRotation(aim - cam.transform.position);
+            // Project the fitted model in stage-local units. The six shapes have different aspect ratios.
+            float height = Image.rectTransform.rect.height;
+            PawY = (cam.WorldToViewportPoint(feet).y - .5f) * height;
+            HeartY = (cam.WorldToViewportPoint(feet + Vector3.up * (.44f * hgt)).y - .5f) * height;
             shadow.position = feet + Vector3.up * 0.004f;
             shadow.localScale = new Vector3(wid * 0.95f, Mathf.Min(b.size.z, wid) * 0.8f + 0.1f, 1);
         }
@@ -211,6 +222,15 @@ namespace Lingmu.UI
         {
             if (Turnable && dragged < 8) { Act("happy"); GameAudio.Play("happy"); }
             dragged = 0;
+        }
+
+        void OnRectTransformDimensionsChange()
+        {
+            if (!cam || !model) return;
+            var r = ((RectTransform)transform).rect;
+            if (r.height <= 0 || r.width <= 0 || Mathf.Approximately(cam.aspect, r.width / r.height)) return;
+            cam.aspect = r.width / r.height;
+            Frame();
         }
 
         void OnEnable() { if (cam && model) cam.enabled = true; }

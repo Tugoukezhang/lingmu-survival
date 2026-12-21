@@ -188,7 +188,10 @@ namespace Lingmu.World
                     float spread = low ? 1.55f : 1.18f;
                     end.x *= spread; end.z *= spread;
                 }
-                var bend = Vector3.Lerp(start, end, .62f) - up * (pine ? .047f : .068f);
+                // Lift the low elbows and tuck the tips into the upper half of the same leaf clusters.
+                else if (low) end.y += .066f;
+                var bend = Vector3.Lerp(start, end, .62f);
+                bend.y += pine ? -.047f : low ? .061f : -.068f;
                 Shoot(new[] { start, bend, end }, new[] { .046f * girth, .031f * girth, .012f }, 6, default);
             }
 

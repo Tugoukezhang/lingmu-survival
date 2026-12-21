@@ -19,7 +19,7 @@ namespace Lingmu.Player
         public string HeldTool => held ? heldKey : null;
 
         FootDust dust;
-        float walk, bob, yaw, bank, spring, springV, previousPush, idleFor, nextFidget = 6.5f;
+        float walk, bob, yaw, bank, runLean, spring, springV, previousPush, idleFor, nextFidget = 6.5f;
         bool fidgeting;
         Animator animator;
         float actionUntil = -1, nextFrom, nextHold, turnTo = float.NaN, frozenUntil;
@@ -30,9 +30,66 @@ namespace Lingmu.Player
         GameObject held;
         string heldKey;
         Quaternion heldAlign;
-        Vector3 heldScale, tipLocal;
+        Vector3 heldScale, tipLocal, canHandle;
         float appear;
+        float strikeTime = -1, surfaceY;
+        Vector3 workPoint;
+        // Cache the contact while the tree or ore still exists. Keep watching through the first recoil.
+        internal Vector3? WorkTarget => held && strikeTime >= 0 && Time.time <= strikeTime + .32f ? workPoint : null;
+        internal float Braking => Mathf.Clamp01(-8 * spring);
+        public void WorkSurface(GameObject target, float delay)
+        {
+            strikeTime = Time.time + delay;
+            surfaceY = transform.position.y + .36f;
+            if (heldKey == "tool_pickaxe")
+                surfaceY = Mathf.Clamp(ModelLibrary.Bounds(target).max.y - .04f,
+                    transform.position.y + .24f, transform.position.y + .65f);
+            workPoint = target.transform.position;
+            workPoint.y = surfaceY;
+        }
+        // Lift the hand slightly as the blow stops. The built-in arm solver keeps the elbow connected.
+        internal float WorkLift
+        {
+            get
+            {
+                if (strikeTime < 0 || !held) return 0;
+                float t = Time.time - strikeTime;
+                return (heldKey == "tool_pickaxe" ? .115f : .05f)
+                    * Mathf.SmoothStep(0, 1, (t + .045f) / .17f) * Mathf.SmoothStep(1, 0, (t - .24f) / .42f);
+            }
+        }
+        // Open the elbow slightly in the approach, then clear the head on recoil.
+        // The hand reaches its authored hit position at the instant the gameplay cue lands.
+        internal float WorkElbow
+        {
+            get
+            {
+                if (!held || strikeTime < 0) return 0;
+                float t = Time.time - strikeTime;
+                float open = Mathf.SmoothStep(0, 1, (t + .28f) / .14f)
+                    * Mathf.SmoothStep(1, 0, (t + .14f) / .12f);
+                return .053f * open + .032f * Mathf.SmoothStep(0, 1, (t - .055f) / .12f)
+                    * Mathf.SmoothStep(1, 0, (t - .19f) / .24f);
+            }
+        }
+        // H01's off hand is free in both swings. Reach while winding up and
+        // draw it clear as the tool falls, without changing the striking wrist.
+        internal Vector3 WorkBalance
+        {
+            get
+            {
+                if (!held || strikeTime < 0) return Vector3.zero;
+                float t = Time.time - strikeTime;
+                float wind = Mathf.SmoothStep(0, 1, (t + .30f) / .13f) * Mathf.SmoothStep(1, 0, (t + .17f) / .15f);
+                float counter = Mathf.SmoothStep(0, 1, (t + .14f) / .19f) * Mathf.SmoothStep(1, 0, (t - .05f) / .34f);
+                return new Vector3(-.068f * counter, .038f * wind + .054f * counter, .044f * wind - .082f * counter);
+            }
+        }
+
         Transform hand, handMid, handIndex, handLittle, forearm;
+        Fingers leftFingers, rightFingers;
+        const float PickGrip = .58f, CanGrip = .22f;
+        float grasp, gripWidth, relaxedHands;
         ToolTrail trail;
         // 12-13 (QX-H, characters): Consume the already chosen interaction instead of scanning the scene twice.
         Lingmu.UI.GameUI hud;
@@ -58,13 +115,19 @@ namespace Lingmu.Player
             // 12-13 (QX-H, characters): Awake has already swapped in H01. Use the measured contact velocity of its feet. 建议
             hud = FindAnyObjectByType<Lingmu.UI.GameUI>();
             life = CharacterLife.Bind(animator, transform, this, null);
-            if (animator && animator.isHuman) { walkRef = .66f; runRef = 1.8f; }
+            if (animator && animator.isHuman)
+            {
+                walkRef = .66f; runRef = 1.8f;
+                leftFingers = new Fingers(animator, false);
+                rightFingers = new Fingers(animator, true);
+            }
         }
         public bool PlayAction(string clip, float from, float hold, string then = null, float thenFrom = 0,
             float thenHold = 0, string tool = null)
         {
             if (!animator || !animator.runtimeAnimatorController || string.IsNullOrEmpty(clip) ||
                 !animator.HasState(0, Animator.StringToHash(clip))) return false;
+            strikeTime = -1;
             frozenUntil = 0; animator.speed = 1; animator.CrossFadeInFixedTime(clip, .15f, 0, from);
             actionUntil = Time.time + hold; nextAction = then; nextFrom = thenFrom; nextHold = thenHold;
             // 12-13 (QX-H, characters): Start expressions only for an action actually accepted by this controller.
@@ -75,9 +138,12 @@ namespace Lingmu.Player
             {
                 if (!trail) trail = PropFx.Child(transform, "tool afterimage", Vector3.zero).gameObject.AddComponent<ToolTrail>();
                 float strike = clip == "axe_chop" ? 1.45f : clip == "pick_strike" ? 1.6f : 2.55f;
-                // docs/28 #5: the arc only draws the downswing, from 0.16 s before the strike to just after it
-                float delay = clip == "net_throw" ? .10f : Mathf.Max(.02f, strike - from - .16f);
-                trail.Arm(held.transform, tipLocal, delay, clip == "net_throw" ? Mathf.Max(.2f, hold - delay - .08f) : .22f);
+                // Sample the downswing, including the fast approach just before the head meets the surface.
+                float lead = clip == "hoe_dig" ? .16f : .21f;
+                float delay = clip == "net_throw" ? .10f : Mathf.Max(.02f, strike - from - lead);
+                float duration = clip == "net_throw" ? Mathf.Max(.2f, hold - delay - .08f)
+                    : clip == "hoe_dig" ? .22f : lead + .014f;
+                trail.Arm(held.transform, tipLocal, delay, duration);
             }
             else if (trail) trail.Release();
             return true;
@@ -126,7 +192,12 @@ namespace Lingmu.Player
             { along = Vector3.up; work = Vector3.forward; }
             heldAlign = Quaternion.Inverse(Quaternion.LookRotation(work, along));
             // 12-13 (QV, review round 11): Turn the wide can away from the thigh around its spout axis, keeping the handle pivot. 建议
-            if (key == "tool_can") heldAlign = Quaternion.AngleAxis(46f, Vector3.up) * heldAlign;
+            if (key == "tool_can")
+            {
+                heldAlign = Quaternion.AngleAxis(46f, Vector3.up) * heldAlign;
+                // The wooden grip spans the short axis, across the spout and body axes.
+                canHandle = Vector3.Cross(along, work).normalized;
+            }
             // 12-13 (QV, review round 11): Seat the handle diagonally across the palm without bending the wrist back. The can uses -f. 建议
             float gripSign = key == "tool_can" ? -1f : 1f;
             heldAlign = Quaternion.AngleAxis(-39f * gripSign, Vector3.forward) *
@@ -142,7 +213,7 @@ namespace Lingmu.Player
         {
             if (trail) trail.Release();
             if (held) { held.SetActive(false); Destroy(held); }
-            held = null; heldKey = null;
+            held = null; heldKey = null; strikeTime = -1;
         }
 
         void PositionTool()
@@ -158,11 +229,183 @@ namespace Lingmu.Player
             across.Normalize();
             var palm = Vector3.Cross(f, across);
             held.transform.rotation = Quaternion.LookRotation(heldKey == "tool_can" ? -f : f, across) * heldAlign;
-            held.transform.position = h + f * len * .55f + palm * len * .28f;
+            held.transform.position = h + f * len * (heldKey == "tool_pickaxe" ? .36f : .55f) + palm * len * .28f;
+            // Slide the ferrule past the index finger without widening the grip.
+            if (heldKey == "tool_can") held.transform.position += held.transform.rotation * canHandle * (.146f * len);
             float age = Time.time - appear;
             float pop = age < .105f ? 1.12f * (1 - Mathf.Pow(1 - Mathf.Clamp01(age / .105f), 2)) :
                 Mathf.SmoothStep(1.12f, 1, (age - .105f) / .095f);
             held.transform.localScale = heldScale * pop;
+            if (strikeTime < 0 || Time.time < strikeTime - .08f) return;
+            // Pivot the rigid head around the real grip instead of letting it plunge through the rock.
+            float after = Time.time - strikeTime;
+            float y = surfaceY + .055f * Mathf.Sin(Mathf.PI * Mathf.Clamp01((after - .045f) / .27f));
+            var shaft = held.transform.TransformPoint(tipLocal) - held.transform.position;
+            float lift = y - held.transform.position.y;
+            if (shaft.y >= lift || shaft.sqrMagnitude < .001f) return;
+            lift = Mathf.Min(lift, shaft.magnitude * .78f);
+            var level = Vector3.ProjectOnPlane(shaft, Vector3.up).normalized;
+            if (level.sqrMagnitude < .1f) level = Facing;
+            var stop = level * Mathf.Sqrt(Mathf.Max(0, shaft.sqrMagnitude - lift * lift)) + Vector3.up * lift;
+            held.transform.rotation = Quaternion.FromToRotation(shaft, stop) * held.transform.rotation;
+        }
+
+        // Only the middle finger and thumb have Humanoid tracks. Use the
+        // authored motion as the neighbours' starting pose, never last frame.
+        readonly struct Digit
+        {
+            public readonly Transform root, hinge, tip;
+            readonly Quaternion rootOffset, hingeOffset, tipOffset;
+
+            public Digit(Transform wrist, string name, Transform source, Transform joint, Transform end)
+            {
+                root = wrist.Find(name + "Proximal");
+                hinge = root ? root.Find(name + "Intermediate") : null;
+                tip = hinge ? hinge.Find(name + "Distal") : null;
+                rootOffset = root ? Quaternion.Inverse(source.rotation) * root.rotation : Quaternion.identity;
+                hingeOffset = hinge ? Quaternion.Inverse(joint.rotation) * hinge.rotation : Quaternion.identity;
+                tipOffset = tip ? Quaternion.Inverse(end.rotation) * tip.rotation : Quaternion.identity;
+            }
+
+            public void Follow(Digit middle)
+            {
+                root.rotation = middle.root.rotation * rootOffset;
+                hinge.rotation = middle.hinge.rotation * hingeOffset;
+                tip.rotation = middle.tip.rotation * tipOffset;
+            }
+
+            public void Pose(float order, Vector3 f, Vector3 a, Vector3 p, bool bowl, float grip, float loose, float width)
+            {
+                // Index rests nearer the rim. Ring and little finger scoop
+                // under the bowl. Keep the webbing between digits continuous.
+                if (bowl)
+                {
+                    Curl(root, f + (.045f * order - .02f) * p - (.06f + .036f * order) * a, 1);
+                    Curl(hinge, f + (.5f + .14f * order) * p - .11f * a, 1);
+                    Curl(tip, f + (1 + .19f * order) * p, 1);
+                    return;
+                }
+                if (loose > 0)
+                {
+                    Curl(root, f + (.21f + .067f * order) * p - .04f * order * a, loose);
+                    Curl(hinge, f + (.6f + .13f * order) * p, loose);
+                    Curl(tip, f + (1.07f + .22f * order) * p, loose);
+                }
+                if (grip <= 0) return;
+                // Middle finger finds the handle first. Delay the two ends
+                // of the grip slightly and close the tips after the knuckles.
+                float delay = .084f * Mathf.Abs(order);
+                float press = Mathf.Clamp01((grip - delay) / (1 - delay));
+                float wrap = Mathf.SmoothStep(0, 1, (press - .16f) / .84f);
+                // A long handle runs diagonally away from the ring and little
+                // fingers. Leave room under those pads before curling the tips.
+                float radius = width + (width >= .5f ? .16f : -.078f) * order;
+                bool pick = width == PickGrip;
+                if (pick) radius += .50f + .36f * order;
+                // Leave room under the index pad at the brass collar and roll
+                // the little finger in under the narrower part of the handle.
+                if (width == CanGrip) radius += .044f - .032f * order;
+                var around = width >= .5f ? Quaternion.AngleAxis(pick ? 22f : 23 + 9 * width, f) * p : p;
+                Curl(root, around + (.08f + .41f * radius) * f, press);
+                Curl(hinge, (.59f + 1.06f * radius) * around - f, press);
+                Curl(tip, (.12f + .38f * radius) * around - f, wrap);
+            }
+        }
+
+        struct Fingers
+        {
+            Transform wrist, thumb, pad, end;
+            Quaternion palmFrame;
+            float side;
+            Digit[] fingers;
+
+            public Fingers(Animator rig, bool right)
+            {
+                side = right ? 1 : -1;
+                wrist = rig.GetBoneTransform(right ? HumanBodyBones.RightHand : HumanBodyBones.LeftHand);
+                thumb = rig.GetBoneTransform(right ? HumanBodyBones.RightThumbProximal : HumanBodyBones.LeftThumbProximal);
+                pad = rig.GetBoneTransform(right ? HumanBodyBones.RightThumbIntermediate : HumanBodyBones.LeftThumbIntermediate);
+                end = rig.GetBoneTransform(right ? HumanBodyBones.RightThumbDistal : HumanBodyBones.LeftThumbDistal);
+                var baseJoint = rig.GetBoneTransform(right ? HumanBodyBones.RightMiddleProximal : HumanBodyBones.LeftMiddleProximal);
+                var middle = rig.GetBoneTransform(right ? HumanBodyBones.RightMiddleIntermediate : HumanBodyBones.LeftMiddleIntermediate);
+                var tip = rig.GetBoneTransform(right ? HumanBodyBones.RightMiddleDistal : HumanBodyBones.LeftMiddleDistal);
+                palmFrame = Quaternion.identity;
+                fingers = null;
+                if (!wrist || !baseJoint || !middle || !tip || !thumb || !pad || !end)
+                { wrist = null; return; }
+                var names = new[] { "Index", "Middle", "Ring", "Pinky" };
+                fingers = new Digit[4];
+                for (int i = 0; i < fingers.Length; i++)
+                {
+                    fingers[i] = new Digit(wrist, (right ? "Right_" : "Left_") + names[i], baseJoint, middle, tip);
+                    if (!fingers[i].tip) { wrist = null; return; }
+                }
+                palmFrame = Quaternion.LookRotation(baseJoint.localPosition, fingers[0].root.localPosition - fingers[3].root.localPosition);
+            }
+
+            public void Pose(Vector3 forward, bool bowl, float grip, float loose, float width)
+            {
+                if (!wrist) return;
+                if (bowl)
+                {
+                    var outward = Vector3.Cross(Vector3.up, forward) * side;
+                    wrist.rotation = Quaternion.LookRotation(forward - .16f * Vector3.up,
+                        Vector3.up + .60f * outward) * Quaternion.Inverse(palmFrame);
+                }
+                for (int i = 0; i < fingers.Length; i++)
+                    if (i != 1) fingers[i].Follow(fingers[1]);
+                if (!bowl && grip <= 0 && loose <= 0) return;
+                var frame = wrist.rotation * palmFrame;
+                var f = frame * Vector3.forward;
+                var a = frame * Vector3.up;
+                var p = -side * (frame * Vector3.right);
+                for (int i = 0; i < fingers.Length; i++)
+                    fingers[i].Pose(i - 1, f, a, p, bowl, grip, loose, width);
+                if (bowl)
+                {
+                    Curl(thumb, .38f * f + a + .12f * p, 1);
+                    Curl(pad, .83f * f + a + .28f * p, 1);
+                    Curl(end, f + .34f * a + .48f * p, 1);
+                    return;
+                }
+                if (loose > 0)
+                {
+                    Curl(thumb, f + .62f * a + .35f * p, loose);
+                    Curl(pad, f + .24f * a + .52f * p, loose);
+                    Curl(end, f - .08f * a + .48f * p, loose);
+                }
+                if (grip <= 0) return;
+                float wrap = Mathf.SmoothStep(0, 1, (grip - .16f) / .84f);
+                Curl(thumb, .22f * f + .66f * a + p, grip);
+                Curl(pad, f - .08f * a + (.28f + .42f * width) * p, wrap);
+                float thumbReach = width == PickGrip ? .58f : .71f;
+                Curl(end, thumbReach * f - .76f * a - .15f * p, wrap);
+            }
+        }
+
+
+        // Called after arm IK, including story frames where input is disabled.
+        internal void PoseHands(Vector3 carry, float strap, bool free)
+        {
+            bool bowl = carry.sqrMagnitude > .5f;
+            bool relaxed = free && isActiveAndEnabled && !held && !Acting && !Speaker && !fidgeting && walk < .05f;
+            relaxedHands = Mathf.MoveTowards(relaxedHands, relaxed ? 1 : 0, Time.deltaTime * 6);
+            float loose = free && !held && !Acting ? relaxedHands : 0;
+            if (held)
+            {
+                gripWidth = heldKey is "tool_axe" or "tool_hoe" ? 1 : heldKey == "tool_pickaxe" ? PickGrip : CanGrip;
+                grasp = Mathf.SmoothStep(0, 1, (Time.time - appear) / .12f);
+            }
+            else grasp = Mathf.MoveTowards(grasp, 0, Time.deltaTime * 7);
+            float pinch = Mathf.SmoothStep(0, .84f, (strap - .46f) / .54f);
+            leftFingers.Pose(carry, bowl, 0, loose, 0);
+            rightFingers.Pose(carry, bowl, Mathf.Max(grasp, pinch), loose, pinch > 0 ? 0 : gripWidth);
+        }
+
+        static void Curl(Transform joint, Vector3 toward, float weight)
+        {
+            var turn = Quaternion.FromToRotation(joint.up, toward);
+            joint.rotation = Quaternion.Slerp(Quaternion.identity, turn, weight) * joint.rotation;
         }
         // 12-13 (QX-H, characters): CharacterLife owns the head. Keep grip placement after animation.
         void LateUpdate() => PositionTool();
@@ -200,7 +443,7 @@ namespace Lingmu.Player
         // 12-13 (QX-H, characters): Do not leave a running pose on the dialogue actor after the UI disables input. 建议
         void OnDisable()
         {
-            pivot = false; drive = walk = previousPush = 0;
+            pivot = false; drive = walk = previousPush = bank = runLean = spring = springV = 0;
             if (animator && animator.isActiveAndEnabled && animator.runtimeAnimatorController)
             {
                 animator.SetFloat(SpeedParam, 0);
@@ -266,8 +509,11 @@ namespace Lingmu.Player
             bank = Mathf.Lerp(bank, roll, 1 - Mathf.Exp(-dt * 10));
             // 12-13 (QX-H, characters): Brake into a pivot and spring forward on actual departure, never move off the interaction tile. 建议
             springV += (walk - previousPush) * 3.0f; previousPush = walk;
-            float h = Mathf.Min(dt, .05f) * .5f;
-            for (int i = 0; i < 2; i++) { springV += (-150 * spring - 14 * springV) * h; spring += springV * h; }
+            // Keep the same spring step at 30, 60 and 120 Hz, including the instant of release.
+            float span = Mathf.Min(dt, .1f);
+            int steps = Mathf.Max(1, Mathf.CeilToInt(span * 120));
+            float h = span / steps;
+            for (int i = 0; i < steps; i++) { springV += (-150 * spring - 14 * springV) * h; spring += springV * h; }
             if (!dust) { dust = FootDust.Add(transform); FootSteps.Add(this); }
             // 12-12 (QT, F5 wiring): run dust only kicks up from dirt, gated by distance inside GameplayFx (the old FootDust stays idle)
             if (walk * groundSpeed > 2 && actionUntil < 0 && move.sqrMagnitude > 0) GameplayFx.Dust(transform.position, move);
@@ -277,13 +523,16 @@ namespace Lingmu.Player
             model.localScale = Vector3.Scale(bindScale, new Vector3(1 + squash * .5f, 1 - squash, 1 + squash * .5f));
             model.localPosition = bindPos + Vector3.up * (animator ? 0 : Mathf.Abs(Mathf.Sin(bob)) * .07f * walk);
             // 12-13 (QX-H, characters): Let the torso lean as the walking clip crosses over into the running clip. 建议
-            float runLean = Mathf.InverseLerp(walkRef, speed, walk * groundSpeed) * 4f;
+            // Stop the root immediately, but let the shoulders finish the lean over the braking step.
+            float lean = Mathf.InverseLerp(walkRef, speed, walk * groundSpeed) * 4f;
+            runLean = Mathf.Lerp(runLean, lean, 1 - Mathf.Exp(-dt * 17));
             model.localRotation = Quaternion.Euler(0, yaw, 0) * Quaternion.Euler(spring * 15 + runLean + (animator ? 0 : 6 * walk), 0, bank) * baseRotation;
             if (!animator || actionUntil >= 0) { idleFor = 0; fidgeting = false; return; }
             float v = walk * groundSpeed;
             if (push > .06f || v > .08f)
             {
                 idleFor = 0;
+                nextFidget = 6.5f;
                 if (fidgeting) { fidgeting = false; animator.CrossFadeInFixedTime("Move", .12f); }
             }
             else

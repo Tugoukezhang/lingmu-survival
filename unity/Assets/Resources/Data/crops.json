@@ -1,4 +1,5 @@
 {
+ "_comment": "// 12-13 (QX-N, numbers/story): 即使把原料分日卖给果蔬筐，料理出货仍多赚至少一成半。 建议",
  "CROPS": {
   "carrot": {
    "name": "萝卜",
@@ -62,9 +63,9 @@
   "item_cloth": 15,
   "item_berry": 3,
   "item_fish": 10,
-  "item_berry_roast": 8,
+  "item_berry_roast": 13,
   "item_fish_roast": 20,
-  "item_soup": 60,
+  "item_soup": 210,
   "item_net_grass": 6,
   "item_net_vine": 30,
   "item_torch": 4,

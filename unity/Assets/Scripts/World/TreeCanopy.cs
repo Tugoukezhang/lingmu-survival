@@ -56,7 +56,8 @@ namespace Lingmu.World
             {
                 // 12-13 (QU, review round 10): Load the baked variants with the existing atlas, shared by near and far materials.
                 string atlas = "Trees/" + (!string.IsNullOrEmpty(spec.texture) ? spec.texture : key == "bush" ? "leaves_bush" : key == "pine" ? "leaves_pine" : "leaves_broad");
-                var tex = Resources.Load<Texture2D>(atlas);
+                // Crown meshes and pruning sectors still come from their original bake.
+                var tex = Resources.Load<Texture2D>(atlas == "Trees/leaves_broad" ? "Trees/SunCrown" : atlas);
                 if (key == "tree" || key == "pine")
                     foreach (var baked in Resources.LoadAll<Mesh>(atlas))
                     {
