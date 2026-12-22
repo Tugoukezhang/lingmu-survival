@@ -454,6 +454,16 @@ namespace Lingmu.Game
             if (!chatter[i]) chatter[i] = WorldTag.Bubble(residents[i], 1.30f);
             chatter[i].SetMood(text, PropFx.Cream);
             hushAt[i] = Time.time + Beat;
+            var life = residents[i].GetComponentInChildren<CharacterLife>();
+            if (!life || string.IsNullOrEmpty(text)) return;
+            if (i == Ali && escort != null)
+            {
+                // The last receipt holds the walk on the next frame, so start the line here.
+                if (GaleFx.MotionReduced()) return;
+                life.StoryLook(Session.player.position + Vector3.up, true);
+                life.SpeakLine(text);
+            }
+            else life.Greet(text, hushAt[i]);
         }
         void Silence(int i)
         {
@@ -548,7 +558,11 @@ namespace Lingmu.Game
                 }
                 travel -= Vector3.Distance(next, body.position);
                 body.position = next;
-                if (next == point) { trail.Dequeue(); approachingBridge = false; }
+                // MoveTowards spends the frame's remaining distance on a partial step.
+                // A rounding residue can be too small to change the position again.
+                if (next != point) break;
+                trail.Dequeue();
+                approachingBridge = false;
             }
             carpenter.pos = body.position;
             var delta = body.position - from;
@@ -651,9 +665,9 @@ namespace Lingmu.Game
                     // Three-quarter view of the speaker. Bring the companion slightly forward
                     // so the traveller can look at it without turning away from the audience.
                     var lens = back * .90f - across * .436f;
-                    soupOffset = lens * 3.32f + Vector3.up * 1.42f;
-                    open = -Mathf.Sign(side) * Vector3.Cross(lens, Vector3.up);
-                    mark = hero + open * .98f + lens * .39f;
+                    soupOffset = lens * 3.64f + Vector3.up * 1.34f;
+                    // Approach the bowl from the side facing the camera, within a head turn.
+                    mark = hero + back * .70f + across * .77f;
                 }
                 if (soupPet) soupMark = soupPet.SafeNear(mark, soupPet.transform.position);
                 return;
@@ -730,7 +744,16 @@ namespace Lingmu.Game
                 }
                 var toward = Vector3.ProjectOnPlane(point - hero, Vector3.up);
                 if (toward.sqrMagnitude > .01f && Session.player.TryGetComponent(out Lingmu.Player.PlayerMover mover))
-                    mover.FaceTowards(hero + Vector3.RotateTowards(mover.Facing, toward.normalized, 3.8f * Time.deltaTime, 0), true);
+                {
+                    float speed = 3.8f;
+                    if (!quietStory && line == 1 && soupPet)
+                    {
+                        // Only turn the feet if SafeNear had to put the pet beyond the neck's range.
+                        float excess = Mathf.Max(0, Vector3.Angle(mover.Facing, toward) - 46);
+                        speed = Mathf.Min(2.7f, 6 * Mathf.Deg2Rad * excess) * Mathf.SmoothStep(0, 1, t / .26f);
+                    }
+                    mover.FaceTowards(hero + Vector3.RotateTowards(mover.Facing, toward.normalized, speed * Time.deltaTime, 0), true);
+                }
                 var eyes = hero + Vector3.up * .86f;
                 focus = Vector3.MoveTowards(eyes, Vector3.Lerp(eyes, point, .4f), .78f);
                 offset = soupOffset;

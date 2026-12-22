@@ -45,6 +45,8 @@ namespace Lingmu.Game
         readonly Dictionary<string, YardPet> yard = new Dictionary<string, YardPet>();
         readonly Dictionary<string, (int? fed, int? petted)> lastCare = new Dictionary<string, (int?, int?)>();
         GameSession yardSession;
+        internal bool TracksCare => yardSession;
+        bool careAfterMenu;
         LeadPetFollower lead;
         readonly List<Spot> spots = new List<Spot>();
         // 12-13 (QX-N, numbers/story): Reuse the HUD's single touch action on the gangplank, never add an overlapping button.
@@ -420,6 +422,11 @@ namespace Lingmu.Game
             s?.kind == "wild" && s.key != null && HomeWild.Standing(S, s.key) && wild.TryGetValue(s.key, out var g) && g && g.activeSelf ? g : null;
         void Update()
         {
+            if (careAfterMenu && !Session.Clock.Paused && Session.Battle == null)
+            {
+                careAfterMenu = false;
+                SyncYard();
+            }
             if (yard.Count > 0 && !Session.Clock.Paused && Session.Battle == null) WalkYard();
             if (!lotBlocked || !(S.world?.expanded ?? false)) return;
             var r = Layout.ExpandRect;
@@ -701,7 +708,10 @@ namespace Lingmu.Game
                 if (lastCare.TryGetValue(pet.uid, out var prev) && actor && actor.Uid == pet.uid &&
                     ((pet.fedDay == S.day && prev.fed != pet.fedDay) || (pet.pettedDay == S.day && prev.petted != pet.pettedDay)))
                 {
-                    using (new PetVisualRandom(seed + (pet.fedDay == S.day ? 1 : 2))) actor.Love();
+                    // Keep the previous care dates while the party panel covers the world.
+                    if (Session.Clock.Paused) { careAfterMenu = true; continue; }
+                    bool feeding = pet.fedDay == S.day && prev.fed != pet.fedDay;
+                    using (new PetVisualRandom(seed + (feeding ? 1 : 2))) actor.RespondToCare(feeding);
                     if (yard.TryGetValue(pet.uid, out var r)) r.chooseAt = Time.time + 1.5f;
                 }
                 lastCare[pet.uid] = (pet.fedDay, pet.pettedDay);
@@ -719,6 +729,7 @@ namespace Lingmu.Game
             foreach (var r in yard.Values)
             {
                 var a = r.actor;
+                if (a.Caring) { a.CareStep(hero, dt); continue; }
                 if (r.night != night)
                 {
                     a.Sleep(false); r.night = night; r.chooseAt = r.stalled = 0; r.bestDistance = float.MaxValue;

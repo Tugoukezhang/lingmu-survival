@@ -7,7 +7,7 @@ using UnityEngine;
 
 public class LingmuFurBake : AssetPostprocessor
 {
-    public override uint GetVersion() => 14;
+    public override uint GetVersion() => 18;
     // Apply after LingmuModelImport's volume normals and the hero's deterministic re-unwrap.
     public override int GetPostprocessOrder() => 100;
 
@@ -342,6 +342,104 @@ public class LingmuFurBake : AssetPostprocessor
         mesh.bounds = box;
     }
 
+
+
+    // Paint across the original UV seams. Blue is free on the humanoid meshes
+    // (red minus green carries relief). Keep UV3 as the undeformed bind surface.
+    static void Portrait(Mesh mesh, Vector3[] vertices, string id)
+    {
+        (float eye, float gap, float forehead, float slope, float edge, float top, float chin) = id switch
+        {
+            "H01_hero"       => (727, 47, 137, .0037f, 95, 86, 88),
+            "B01_npc_granny" => (748, 55, 144, .00246f, 111, 88, 109),
+            "B02_npc_ali"    => (770, 55, 148, .0025f, 104, 98, 103),
+            "B03_npc_lumi"   => (727, 59, 137, .0021f, 112, 98, 96),
+            _ => default
+        };
+        var b = mesh.bounds;
+        float unit = b.size.z * .001f;
+        if (eye == 0 || unit <= 0) return;
+        var colour = mesh.colors32;
+        var normals = mesh.normals;
+        var broad = mesh.tangents;
+        if (colour.Length != vertices.Length || normals.Length != vertices.Length || broad.Length != vertices.Length) return;
+        bool ali = id == "B02_npc_ali", lumi = id == "B03_npc_lumi", granny = id == "B01_npc_granny";
+        for (int i = 0; i < vertices.Length; ++i)
+        {
+            colour[i].b = 0;
+            var p = (vertices[i] - b.center) / unit;
+            float x = Mathf.Abs(p.x), h = 500 - p.z - eye, d = -p.y;
+            if (x >= edge || h >= top || h <= -chin || d <= 48) continue;
+            // Stop at the fringe and the two wire frames, including Lumi's
+            // small floating nose pads. The lower cheek sits ahead of the brow.
+            float front = forehead - slope * x * x + 17 * Fade((6 - h) / 36);
+            if (lumi)
+            {
+                float limit = x < 16 && h < -8 ? 146 : x < 30 && h > -24 && h < -8 ? 125.5f : 130.6f;
+                front = Mathf.Min(front, limit);
+            }
+            if (granny)
+            {
+                // The old raised lashes reach the rim but remain behind the new gold wire.
+                bool lash = x > 26 && x < 95 && h > -8 && h < 22;
+                front = lash ? 140 : Mathf.Min(front, 139);
+            }
+            float skin = Fade((top - h) / 20) * Fade((h + chin) / 20) * Fade((edge - x) / 16)
+                * Fade((d - 48) / 19) * Fade((front + 2 - d) / 4);
+            // The lower side locks cross the jawline in projection.
+            if (lumi) skin *= 1 - Fade((x - 53) / 16) * Fade((-h - 43) / 11);
+            if (ali) skin *= 1 - Fade((x - 84) / 10) * Fade((-h - 20) / 12);
+            if (skin <= 0) continue;
+            colour[i].b = (byte)Mathf.RoundToInt(255 * skin);
+
+            // Fit the whites and recessed pupils to one arc without changing
+            // the frontal projection. Keep a small depth separation between layers.
+            float dx = (x - gap) / 33, dy = (h - 2) / 34;
+            float socket = Fade((1.60f - dx * dx - dy * dy) / .56f);
+            float arc = (ali ? 135 - .00225f * x * x : 129 - .0036f * x * x) - .065f * h;
+            float fill = ali ? .95f : lumi ? .72f : granny ? 0 : .58f;
+            vertices[i].y -= unit * fill * skin * socket * Mathf.Max(0, arc - d);
+
+            // A single continuous volume for the lids and cheeks, skinned with
+            // the head. Keep the small nose ridge, even under a side light.
+            float nose = Fade(1 - x / 20) * Fade(1 - Mathf.Abs(h + 25) / 18);
+            float blend = skin * (Mathf.Lerp(.77f, 1, socket) - .44f * nose);
+            var arcNormal = new Vector3(.0062f * p.x, -1, -.006f * h - .045f).normalized;
+            normals[i] = Vector3.Lerp(normals[i], arcNormal, blend).normalized;
+            var n = Vector3.Lerp((Vector3)broad[i], arcNormal, blend).normalized;
+            broad[i] = new Vector4(n.x, n.y, n.z, broad[i].w);
+        }
+        mesh.vertices = vertices;
+        mesh.bounds = b;
+        mesh.normals = normals;
+        mesh.tangents = broad;
+        mesh.colors32 = colour;
+
+        if (granny && mesh.subMeshCount == 1)
+        {
+            // Two stray crescents branch off the glasses. Clip only their faces,
+            // keeping the bridge, temples, hinges and all skinning indices intact.
+            int Temple(int index)
+            {
+                var q = (vertices[index] - b.center) / unit;
+                float x = Mathf.Abs(q.x), y = 500 - q.z - eye;
+                if (x <= 102 || x >= 119 || q.y <= -159 || q.y >= -149 || y <= -31 || y >= 5) return 0;
+                return y < -16 || y > -11 ? 2 : 1;
+            }
+            var triangles = mesh.triangles;
+            int count = 0;
+            for (int i = 0; i < triangles.Length; i += 3)
+            {
+                int a = Temple(triangles[i]), c = Temple(triangles[i + 1]), d = Temple(triangles[i + 2]);
+                if (a != 0 && c != 0 && d != 0 && (a == 2 || c == 2 || d == 2)) continue;
+                for (int j = 0; j < 3; j++) triangles[count++] = triangles[i + j];
+            }
+            if (count < triangles.Length) mesh.SetTriangles(triangles, 0, count, 0, false);
+        }
+
+        static float Fade(float t) => Mathf.SmoothStep(0, 1, t);
+    }
+
     // Ali and the innkeeper have deep, permanently open mouths. When the speech
     // cels are active, bring just the recessed surface up to the curve between
     // the two lips. Keep the original topology, weights and smile at rest.
@@ -368,7 +466,8 @@ public class LingmuFurBake : AssetPostprocessor
             float surface = (ali ? .943f : .795f) - slope * (p.z - .40f) - .74f * p.x * p.x;
             float depth = surface + p.y;
             if (depth <= -.035f) continue;
-            dv[i].y = -Mathf.Max(depth, 0) * radius * weight;
+            // Leave the inner mouth behind the lip instead of collapsing every layer onto it.
+            dv[i].y = -Mathf.Max(depth, 0) * radius * weight * (ali ? .98f : 1f);
             var normal = new Vector3(1.48f * p.x, -1, slope).normalized;
             weight *= Mathf.SmoothStep(0, 1, (depth + .035f) / .06f);
             dn[i] = (normal - normals[i]) * weight;
@@ -394,11 +493,29 @@ public class LingmuFurBake : AssetPostprocessor
         var centre = mesh.bounds.center;
         var lift = new Vector3[vertices.Length];
         bool closed = id == "B01_npc_granny";
+        var raise = closed ? null : new Vector3[lift.Length];
+        var knit = closed ? null : new Vector3[lift.Length];
         for (int i = 0; i < lift.Length; ++i)
         {
             var p = (vertices[i] - centre) / unit;
             float x = Mathf.Abs(p.x) - gap, h = 500 - p.z - eye;
-            if (Mathf.Abs(x) >= 47 || h < -48 || h > 65 || p.y >= -39) continue;
+            if (Mathf.Abs(x) >= 47 || h < -48 || p.y >= -39) continue;
+            // The upper lash is at +27. Follow the original painted arch above
+            // it, stopping short of Lumi's separate frames and the front curls.
+            if (!closed && h > 26)
+            {
+                float arch = id == "B03_npc_lumi" ? 69 : 56;
+                float surface = id == "B02_npc_ali" ? 141 : id == "B03_npc_lumi" ? 131 : 134;
+                float pad = Mathf.SmoothStep(0, 1, (42 - Mathf.Abs(x)) / 25)
+                    * Mathf.SmoothStep(0, 1, (31 - Mathf.Abs(h - arch)) / 23)
+                    * Mathf.SmoothStep(0, 1, (-p.y - 85) / 22)
+                    * Mathf.SmoothStep(0, 1, (surface + 6 + p.y) / 10);
+                float inner = Mathf.SmoothStep(1, 0, (x + 22) / 43);
+                float side = Mathf.Sign(p.x);
+                raise[i].z = -unit * pad * (7.6f + 1.2f * side);
+                knit[i] = unit * pad * new Vector3(-side * inner * 3, -inner, 5 - 10 * inner);
+            }
+            if (h > 65) continue;
             float face = Mathf.SmoothStep(0, 1, (47 - Mathf.Abs(x)) / 25)
                 * Mathf.SmoothStep(0, 1, (-p.y - 39) / 25) * Mathf.SmoothStep(0, 1, (depth + 12 + p.y) / 16);
             // The upper edge of Ali's recessed mouth is already flattened by SpeechSurface.
@@ -406,9 +523,13 @@ public class LingmuFurBake : AssetPostprocessor
                 face *= Mathf.SmoothStep(0, 1, Mathf.Max((Mathf.Abs(p.x) - 36) / 36, (h + 35) / 18));
             float cheek = Mathf.SmoothStep(0, 1, (29 - Mathf.Abs(h + 19)) / 21);
             float brow = Mathf.SmoothStep(0, 1, (38 - Mathf.Abs(h - 27)) / 31) * Mathf.Clamp(1 - x * .012f, .5f, 1.2f);
-            lift[i].z = -unit * face * (closed ? .6f * cheek + 3 * brow : 4.4f * cheek - 3.5f * brow);
+            if (!closed) brow *= Mathf.SmoothStep(1, 0, (h - 30) / 16);
+            lift[i].z = -unit * face * (closed ? .6f * cheek + 3 * brow : 5.6f * cheek - 4.3f * brow);
         }
         mesh.AddBlendShapeFrame("LidAccent", 100, lift, null, null);
+        if (closed) return;
+        mesh.AddBlendShapeFrame("BrowLift", 100, raise, null, null);
+        mesh.AddBlendShapeFrame("BrowKnit", 100, knit, null, null);
     }
 
 
@@ -427,6 +548,7 @@ public class LingmuFurBake : AssetPostprocessor
         if (eye == 0 || unit <= 0) return;
         var centre = mesh.bounds.center;
         var cheek = new Vector3[v.Length];
+        var roll = id == "B01_npc_granny" ? null : new Vector3[v.Length];
         var jaw = new Vector3[v.Length];
         for (int i = 0; i < v.Length; i++)
         {
@@ -438,15 +560,20 @@ public class LingmuFurBake : AssetPostprocessor
             if (id == "B02_npc_ali")
                 front *= Mathf.SmoothStep(0, 1, Mathf.Max((x - 36) / 36, (-h - 76) / 30));
             float skin = glasses == 0 ? front : front * Mathf.SmoothStep(0, 1, (glasses + 15 + p.y) / 15);
-            float bulge = skin * Pad((x - 1.08f * halfSpan) / 63, (h + mouth - 19) / 43);
+            float dx = (x - 1.08f * halfSpan) / 63, dy = (h + mouth - 19) / 43;
+            float bulge = skin * Pad(dx, dy);
+            // Tilt both the fine and welded lighting normals with the slope of
+            // the cheek pad. Only the skin outside the recessed lips rolls out.
+            if (roll != null && bulge > 0)
+                roll[i] = 16 * Mathf.Sqrt(skin * bulge) * new Vector3(Mathf.Sign(p.x) * dx / 63, 0, -dy / 43);
             float corner = skin * Mathf.SmoothStep(0, 1, (x - 4) / 22) * Pad((x - 25) / 46, (h + mouth) / 32);
             cheek[i] = unit * new Vector3(Mathf.Clamp(p.x / 20, -1, 1) * (3 * bulge + 1.4f * corner),
-                -3.5f * bulge, -4.6f * bulge - 3.1f * corner);
+                (roll == null ? -3.5f : -4f) * bulge, -4.6f * bulge - 3.1f * corner);
             float lower = front * Mathf.SmoothStep(0, 1, (109 - x) / 44)
                 * Mathf.SmoothStep(0, 1, (-h - mouth + 26) / 51) * Mathf.SmoothStep(0, 1, (h + mouth + 70) / 34);
             jaw[i] = unit * lower * new Vector3(-.026f * p.x, (-h - 25) * .064f, (35 - p.y) * .084f);
         }
-        mesh.AddBlendShapeFrame("CheekLift", 100, cheek, null, null);
+        mesh.AddBlendShapeFrame("CheekLift", 100, cheek, roll, roll);
         mesh.AddBlendShapeFrame("JawOpen", 100, jaw, null, null);
 
         static float Pad(float x, float y)
@@ -493,6 +620,7 @@ public class LingmuFurBake : AssetPostprocessor
             mesh.SetUVs(2, bind);
             if (r is not SkinnedMeshRenderer) continue;
             string id = System.IO.Path.GetFileNameWithoutExtension(assetPath);
+            Portrait(mesh, v, id);
             if (id is "B02_npc_ali" or "B11_npc_innkeeper") SpeechSurface(mesh, v, id == "B02_npc_ali");
             else Sculpt(mesh, v, id);
             LidAccent(mesh, v, id);

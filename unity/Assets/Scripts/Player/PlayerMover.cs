@@ -443,7 +443,7 @@ namespace Lingmu.Player
         // 12-13 (QX-H, characters): Do not leave a running pose on the dialogue actor after the UI disables input. 建议
         void OnDisable()
         {
-            pivot = false; drive = walk = previousPush = bank = runLean = spring = springV = 0;
+            pivot = false; drive = walk = previousPush = LastPush = bank = runLean = spring = springV = 0;
             if (animator && animator.isActiveAndEnabled && animator.runtimeAnimatorController)
             {
                 animator.SetFloat(SpeedParam, 0);
@@ -529,7 +529,7 @@ namespace Lingmu.Player
             model.localRotation = Quaternion.Euler(0, yaw, 0) * Quaternion.Euler(spring * 15 + runLean + (animator ? 0 : 6 * walk), 0, bank) * baseRotation;
             if (!animator || actionUntil >= 0) { idleFor = 0; fidgeting = false; return; }
             float v = walk * groundSpeed;
-            if (push > .06f || v > .08f)
+            if (push > .06f || v > .08f || (life && life.Caring))
             {
                 idleFor = 0;
                 nextFidget = 6.5f;

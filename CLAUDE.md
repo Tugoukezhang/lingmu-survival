@@ -1,5 +1,13 @@
 # 项目接续入口（每次会话先读）
 
+## 2026-12-19 接手状态
+
+- 当前开发副本在 D:\Codex\lingmu-survival，分支 codex/chapter1。Unity 6000.3.28f1，第一章优先，战斗为「乘风 · 罐罐弹」。下方旧记录中的回合制、进度、分工和目录只供回溯。
+- 第十五批 4de8d322 是原试玩版基线。第十六批已恢复在此副本。新旧修桥提示、图鉴研究、码头风向、扩建、家具套组、碎片和果酥、结算以及主角走跑已更新。详见 docs/31_第一章打磨计划.md 和 docs/05_开发日志.md 最新记录。尚未推送或覆盖原试玩目录。
+- 本次产生的文件统一放在 D:\Codex 下。原桌面开发目录和 D:\lingmu-play 保持原样。旧脚本会切回桌面或向其他位置写文件，运行前先确认输出位置。
+- 本次 Unity 运行获准使用必需的系统缓存和授权日志。主测试日志和结果在 D:\Codex\work\lingmu-20261219\ch1。隔离的 Library 缓存已将性能测试包额外的 TestResults.xml 指到同处。重建缓存后要重新核对该路径。
+- 游戏界面实拍见 art/raw/ref_qxn/report_n3.md，动作对比见 art/raw/qxh_check/report_r4.md。这些是本地验收材料，不随 Git 同步。
+
 ## 项目一句话
 横屏 2.5D 手游《暖云》（英文 Warm Cloud【建议】，2026-11-21 负责人定名），**饥荒 + 浮岛 + 星露谷 + 宝可梦**：在云海上的家园浮岛种田、照顾宠物、和居民来往；带着宠物乘飞艇去随机生成的远征浮岛采集、制作、熬过有雾怪的夜晚（中度生存）；遇到野生宠物进行回合制对战，打弱后用捕宠网捕捉。画面和 UI 以负责人自己的 7 张风格示例为准。
 
@@ -12,7 +20,7 @@
 - 负责人授权（2026-11-08）：玩法细节和数值由 AI 判断，写进文档标【建议】并在汇报里说明；只有方向性问题（美术风格、商业化、范围取舍、花钱的事）才停下来问。
 - **三方分工（负责人 2026-11-27 定）**：Claude 总负责（代码、数值、玩法、全量测试和严格审核，助手的产出都要过 Claude 才进仓库）；**Antigravity**（Gemini，负责人选的 Neon 高思考，模型 id `M535`）负责文风、内容填充、提示词和生图提示词——`python tools/ai/agy.py ask <brief.txt> --out reply.md`（要先开着 Antigravity 桌面程序；它能读项目文件，但我们让它把结果写到 `D:\ClaudeTools\agy\`，不直接改仓库）；**GPT**（Codex 命令行，`gpt-6.2-astra`，走负责人的 ChatGPT 订阅出图）负责出图、贴图、模型贴图细化和多视图——`python tools/ai/codex.py <brief.txt> --cwd <输出目录> [--img 参考图]`（Codex 程序复制在 `D:\ClaudeTools\codex\`，要明确让它用内置 image_gen 画，否则它会用代码画）。3D 模型仍走 Tripo 网页（Chrome）。
 
-## 当前状态（2026-11-26）
+## 历史状态（2026-11-26）
 - **主线已转 Unity（负责人 2026-11-14 决定）**：工程在 `unity/`（Unity 6000.3.28f1 + URP，编辑器在 `D:\Program Files\Unity 6000.3.28f1\Editor\Unity.exe`）。规则在 `Assets/Scripts/Rules`（从网页版逐项移植，`RulesParityTests` 对照）；5 个场景（标题、家园岛、远征岛、小镇、小屋）全部由代码生成：`-executeMethod LingmuScenes.BuildAll`。测试：EditMode 45 项、PlayMode 6 个流程（截图在 `D:\ClaudeTools\unity\ui_*.png`）。11-26（晚）完成全栈“去 AI 鼓包感”界面重构与四图一室精修：`UiKit` 改为 4×4 超采样哑光纸感程序面板与燕麦色无描边方格，双行磨砂深橄榄 HUD 状态卡、归一化视口 UV 锚定的世界交互标牌与零偏移云海拍立得大地图、`5×4` 背包排布、高清居民半身立绘与横向错位景深对话；地面重绘多层阳光草甸、不规则折面踏脚石、杉木农田包边与放射砖广场，云脊填平地平线断层，实装 Tripo 4K 智能网格 `C20_bed` / `C29_fence` / `C30_bridge`（含岩石云雾桥台）与 3D 迷雾精灵 `C43_fog_spirit` 及无遮挡剖切精装小屋；新增真合页开箱光效（`ChestProp`）、工具挥砍弧光轨迹（`ToolTrail`）、全场景领队宠物跟随与家园漫步打工互动（`CompanionPets.cs`）及野生宠物昼夜生态（`20_玩法内容计划.md` 第 2 批已落地）。外置浏览器操作固定走本机 Edge CDP `9222`（`D:\ClaudeTools\edge_external`），AI 审稿与协同脚本 `tools/ai/gpt.py` 默认走 `gpt-6.2-astra` 流式最高思考（`effort=max`）。下一步：按 `docs/20_玩法内容计划.md` 推进第 3–6 批玩法内容（分次交材料与小镇告示板 → 图鉴调查与研究员星级 → 雾林灯塔主线）。批处理命令和踩过的坑见 `docs/05_开发日志.md`。
 - **界面约定（2026-11-21）**：字号表和点击区在 `UiKit`（`FsTitle 40 / FsBody 32 / FsSub 28 / FsMin 26`、`TouchMin 88`），Label 低于 26 自动抬到 26；本机设置（字号、画质、帧率、音量）在 `UI/Prefs.cs`，不进存档。伙伴面板（照顾 / 技能 / 养成）和图鉴在 `UI/GameUI.Pets.cs`。界面美术走"暖云手绘"：平涂哑光、暖可可手绘线、奶油底、低饱和粉彩，大框稳内容轻；负责人否掉了厚重的木框、黄铜、高光（`docs/18` 视觉主题）。零件图在 `Resources/UI/Kit`（`UiKit.Kit / KitImage / IconButton / CloseButton / ActionIcon / ElementBadge`），标题页美术在 `Resources/UI/Title`；`Panel` 的描边烘在运行时贴图里（`CreamDark` 和半透明自动平涂），`Button` 自动选可读的字色；动效用 `UiMotion`（Bob / Drift / Pulse / PopIn）和 `UiPress`，同一个物体不要既 Pulse 又 UiPress（用 `TitleUI.Wrap` 包一层）。物品类界面共用 `GameUI.Items.cs`（`ItemTabsRow / SlotGrid / Slot / ProductCard / DetailCard / Stepper / MainButton / HowTo`），格子重填时保留滚动位置（`Fill` 末尾 `ApplyScrolls`），面板只在第一次打开时弹出（`poppedFor`）；选中的页签用 `UiKit.Picked`，实心 `Yellow` 只给动作按钮；`Panel` 里的圆形贴图按整张画（九宫格会变圆角方块）。卡片类面板在 `GameUI.Cards.cs`（`Ask` 确认框、`Celebrate` 庆祝卡），居民在 `GameUI.Talk.cs`，地图 / 布置在 `GameUI.Map.cs`。流程测试截图把界面按游戏里的真实方式叠在场景上（`Shot`），别再把画布切到 3D 相机里截。改规则时网页版 `game/src/systems/` 一起改，再跑 `node tools/logic-test.mjs`、`node tools/unity/export_data.mjs`、`node tools/unity/export_parity.mjs`。
 - **声音全部由程序合成**（2026-11-21，负责人同意先由 AI 生成）：`python tools/audio/make_audio.py [sfx|music|ambience]` → `unity/Assets/Resources/Audio/`；`UI/GameAudio.cs` 按地图、昼夜、对战自动切换音乐和环境音，一次性音效用 `GameAudio.Play("名字")`。不要放进来路不明的音频。

@@ -44,6 +44,325 @@ public sealed class CharacterTests
         GameSession.ForgetState();
     }
 
+    [UnityTest]
+    public IEnumerator ResidentSpeechFollowsMood()
+    {
+        GameSession.UseState(SaveRules.NewGameState(starter: "fox"));
+        SceneManager.LoadScene("Town");
+        for (int i = 0; i < 10; i++) yield return null;
+        var residents = Object.FindObjectsByType<NpcIdle>(FindObjectsSortMode.None);
+        Assert.IsNotEmpty(residents);
+        var block = new MaterialPropertyBlock();
+        foreach (var npc in residents)
+        {
+            var actor = npc.GetComponentInChildren<CharacterLife>();
+            var skin = npc.GetComponentsInChildren<SkinnedMeshRenderer>().First(s => s.name != "far" &&
+                s.sharedMaterial && s.sharedMaterial.HasProperty("_Speech"));
+            Assert.AreEqual("Murmur", skin.sharedMaterial.GetTexture("_Vowels").name, npc.name);
+            Assert.AreEqual("FaceBrush", skin.sharedMaterial.GetTexture("_FaceBrush").name, npc.name);
+            foreach (var (line, expected) in new[] { ("稳啦！", 3), ("小心！", 6) })
+            {
+                actor.StoryLook(npc.transform.position + npc.transform.forward + Vector3.up, true);
+                actor.SpeakLine(line);
+                bool opened = false;
+                float eye = 0;
+                for (int i = 0; i < 12; i++)
+                {
+                    yield return null;
+                    skin.GetPropertyBlock(block);
+                    if (i >= 7) eye = Mathf.Max(eye, block.GetFloat("_LidOpening"));
+                    var mouth = block.GetVector("_Speech");
+                    if (mouth.z <= 0 || mouth.y <= 0) continue;
+                    Assert.AreEqual((float)expected, mouth.x, npc.name + line);
+                    opened = true;
+                }
+                Assert.IsTrue(opened, npc.name + line);
+                if ((npc.name.EndsWith("_ali") || npc.name.EndsWith("_lumi")) && !GaleFx.MotionReduced())
+                {
+                    int knit = skin.sharedMesh.GetBlendShapeIndex("BrowKnit");
+                    Assert.GreaterOrEqual(knit, 0, npc.name);
+                    if (expected == 6) Assert.Greater(skin.GetBlendShapeWeight(knit), 50, npc.name);
+                    else Assert.Less(skin.GetBlendShapeWeight(knit), 2, npc.name);
+                }
+                if (npc.name.EndsWith("_granny") && !GaleFx.MotionReduced())
+                {
+                    Assert.AreEqual("Iris", skin.sharedMaterial.GetTexture("_Iris").name);
+                    if (expected == 6) Assert.Greater(eye, .25f, "Warning should be visible through the glasses");
+                    else Assert.Less(eye, .15f, "Welcome should keep her smiling eyes");
+                }
+                actor.StoryLook(null, false);
+                yield return null;
+            }
+        }
+    }
+
+    [UnityTest]
+    public IEnumerator CareReactionsFollowTheSelectedPet()
+    {
+        var state = SaveRules.NewGameState(starter: "fox");
+        string food = GameData.Species(state.Pet(state.party[0]).species).food;
+        Inventory.AddItem(state.inventory, food, 1);
+        GameSession.UseState(state);
+        SceneManager.LoadScene("HomeIsland");
+        for (int i = 0; i < 12; i++) yield return null;
+        var game = GameSession.I;
+        var mover = game.player.GetComponent<PlayerMover>();
+        var actor = game.GetComponent<LeadPetFollower>().Actor;
+        game.player.position += Vector3.back * 1.65f;
+        var face = mover.model.GetComponentInChildren<CharacterLife>();
+        var skin = face.GetComponentsInChildren<SkinnedMeshRenderer>()
+            .First(r => r.name != "far" && r.sharedMaterial.HasProperty("_Speech"));
+        var pet = actor.GetComponentsInChildren<SkinnedMeshRenderer>()
+            .First(r => r.name != "far" && r.sharedMaterial.HasProperty("_BaseMap"));
+        var block = new MaterialPropertyBlock();
+        // Batch mode may never render a camera. Evaluate the same bone passes
+        // as on screen and sample before PetLife restores the clip in Update.
+        face.GetComponent<Animator>().cullingMode = AnimatorCullingMode.AlwaysAnimate;
+        actor.GetComponentInChildren<Animator>().cullingMode = AnimatorCullingMode.AlwaysAnimate;
+        var sample = Camera.main.gameObject.AddComponent<QxhLateCapture>();
+        sample.Partner = actor;
+        bool Happy() => pet.sharedMaterial.GetTexture("_BaseMap").name.EndsWith("_happy");
+        void Place()
+        {
+            mover.FaceTowards(game.player.position + Vector3.back, true);
+            actor.Warp(game.player.position + Vector3.back * .9f + Vector3.right * .48f);
+        }
+        Place();
+        game.Act(new Spot { kind = "companion", key = actor.Uid, verb = "摸摸", pos = actor.transform.position });
+        Assert.IsTrue(actor.Caring);
+        Assert.IsFalse(mover.Acting, "A gathering clip must not override pet care");
+        for (int i = 0; i < 16; i++) yield return null;
+        Assert.IsTrue(Happy());
+        skin.GetPropertyBlock(block);
+        if (!GaleFx.MotionReduced())
+        {
+            Assert.Greater(block.GetVector("_IrisAim").x, .015f);
+            Assert.Greater(block.GetVector("_IrisAim").w, .22f);
+            Assert.AreEqual(2f, block.GetVector("_Speech").x);
+            Assert.Greater(skin.GetBlendShapeWeight(skin.sharedMesh.GetBlendShapeIndex("CheekLift")), 10);
+            for (int i = 0; i < 8; i++) yield return null;
+            var wrist = face.GetComponent<Animator>().GetBoneTransform(HumanBodyBones.LeftHand);
+            var hand = wrist.TransformPoint(.00102f, .0343f, .01441f);
+            pet.GetPropertyBlock(block);
+            var contact = block.GetVector("_FurPress");
+            Assert.Greater(contact.w, .15f, $"Expected contact at {hand}, forehead {sample.Crown}, pet {actor.transform.position}");
+            Assert.Less(Vector3.Distance(hand, (Vector3)contact), .009f, "Pressure must follow the moving palm");
+            Assert.Less(Vector3.Distance(hand, sample.Crown), .02f, "The actual palm must reach the head");
+        }
+        // A cut to another actor must release the gaze even during a happy response.
+        face.StoryLook(game.player.position + Vector3.up + Vector3.back - Vector3.right, false);
+        for (int i = 0; i < 10; i++) yield return null;
+        skin.GetPropertyBlock(block);
+        Assert.AreEqual(0f, block.GetVector("_Speech").z);
+        if (!GaleFx.MotionReduced()) Assert.Less(block.GetVector("_IrisAim").x, -.02f);
+        pet.GetPropertyBlock(block);
+        Assert.AreEqual(0f, block.GetVector("_FurPress").w, "A cut must release the coat");
+        face.StoryLook(null, false);
+        for (int i = 0; i < 20; i++) yield return null;
+        Assert.IsFalse(actor.Caring);
+        Assert.IsFalse(Happy());
+        Assert.IsFalse(game.PetPet(actor.Uid));
+        Assert.IsFalse(actor.Caring);
+
+        game.PauseFor("care-test");
+        try
+        {
+            Place();
+            Assert.IsTrue(game.Feed(actor.Uid, food));
+            for (int i = 0; i < 5; i++) yield return null;
+            Assert.IsFalse(actor.Caring);
+        }
+        finally { game.ResumeFor("care-test"); }
+        for (int i = 0; i < 14; i++) yield return null;
+        Assert.IsTrue(actor.Caring);
+        Assert.IsFalse(Happy(), "Still taking the bite");
+        for (int i = 0; i < 10; i++) yield return null;
+        Assert.IsTrue(Happy(), "Smile after the bite");
+        pet.GetPropertyBlock(block);
+        Assert.AreEqual(0f, block.GetVector("_FurPress").w, "Feeding must not flatten the coat");
+        for (int i = 0; i < 30; i++) yield return null;
+        Assert.IsFalse(actor.Caring);
+        Assert.IsFalse(Happy());
+    }
+
+    [UnityTest]
+    public IEnumerator YardPetReceivesTheStrokeAndReleasesItsCoat()
+    {
+        var state = SaveRules.NewGameState(starter: "fox");
+        var cat = PetMath.CreateStarter("shadecat", 2, "yard-cat");
+        state.pets.Add(cat);
+        GameSession.UseState(state);
+        SceneManager.LoadScene("HomeIsland");
+        for (int i = 0; i < 12; ++i) yield return null;
+        var game = GameSession.I;
+        var player = game.player;
+        player.position += Vector3.back * 1.65f;
+        player.GetComponent<PlayerMover>().FaceTowards(player.position + Vector3.back, true);
+        var lead = game.GetComponent<LeadPetFollower>().Actor;
+        var yard = game.Area.GetComponentsInChildren<CompanionActor>().First(a => a.Uid == cat.uid);
+        lead.Warp(player.position + Vector3.right * 1.6f);
+        yard.Warp(player.position + Vector3.back * .81f - Vector3.right * .63f);
+        var block = new MaterialPropertyBlock();
+        player.GetComponent<PlayerMover>().model.GetComponentInChildren<Animator>().cullingMode = AnimatorCullingMode.AlwaysAnimate;
+        yard.GetComponentInChildren<Animator>().cullingMode = AnimatorCullingMode.AlwaysAnimate;
+        var coat = yard.GetComponentsInChildren<SkinnedMeshRenderer>().First(r => r.name != "far");
+        game.Act(new Spot { kind = "companion", key = cat.uid, verb = "摸摸", pos = yard.transform.position });
+        Assert.IsTrue(yard.Caring);
+        float peak = 0;
+        for (int i = 0; i < 52; ++i)
+        {
+            yield return null;
+            coat.GetPropertyBlock(block);
+            peak = Mathf.Max(peak, block.GetVector("_FurPress").w);
+            Assert.IsFalse(lead.Caring);
+        }
+        if (!GaleFx.MotionReduced()) Assert.Greater(peak, .55f, "The selected resident should come within reach");
+        Assert.AreEqual(0f, block.GetVector("_FurPress").w);
+    }
+
+    [UnityTest]
+    public IEnumerator SurpriseKeepsItsMouthThroughABlink()
+    {
+        GameSession.UseState(SaveRules.NewGameState(starter: "fox"));
+        SceneManager.LoadScene("HomeIsland");
+        for (int i = 0; i < 12; i++) yield return null;
+        var model = GameSession.I.player.GetComponent<PlayerMover>().model;
+        var face = model.GetComponentInChildren<CharacterLife>();
+        var skin = face.GetComponentsInChildren<SkinnedMeshRenderer>()
+            .First(r => r.name != "far" && r.sharedMaterial.HasProperty("_Speech"));
+        var blink = model.GetComponentInChildren<Blink>();
+        face.Surprise();
+        blink.ForPortrait();
+        blink.CloseForBeat(.21f);
+        for (int i = 0; i < 3; i++) yield return null;
+        Assert.AreEqual("H01_hero_big_surprise", skin.sharedMaterial.GetTexture("_BaseMap").name);
+        Assert.AreEqual(1f, skin.sharedMaterial.GetFloat("_Blink"));
+        if (!GaleFx.MotionReduced())
+        {
+            int lift = skin.sharedMesh.GetBlendShapeIndex("BrowLift");
+            Assert.GreaterOrEqual(lift, 0);
+            Assert.Greater(skin.GetBlendShapeWeight(lift), 15, "The brow stays raised through a startled blink");
+        }
+        for (int i = 0; i < 8; i++) yield return null;
+        Assert.AreEqual("H01_hero_big_surprise", skin.sharedMaterial.GetTexture("_BaseMap").name);
+        Assert.AreEqual(0f, skin.sharedMaterial.GetFloat("_Blink"));
+        Assert.Greater(skin.sharedMaterial.GetVector("_EyePaint").x, 0);
+        Assert.AreEqual(4f, skin.sharedMaterial.GetFloat("_HeroPose"));
+        Assert.AreEqual("FaceBrush", skin.sharedMaterial.GetTexture("_FaceBrush").name);
+        var block = new MaterialPropertyBlock();
+        blink.CloseForBeat(.21f);
+        bool partial = false;
+        for (int i = 0; i < 5; i++)
+        {
+            yield return null;
+            skin.GetPropertyBlock(block);
+            float amount = block.GetFloat("_Curtain");
+            partial |= amount > .01f && amount < .99f;
+        }
+        Assert.IsTrue(partial, "A blink must have an intermediate eyelid pose");
+        Assert.Greater(block.GetFloat("_Curtain"), .95f);
+        blink.ForPortrait();
+        skin.GetPropertyBlock(block);
+        Assert.AreEqual(0f, block.GetFloat("_Curtain"), "The shutter must reopen the eyes immediately");
+    }
+
+    [UnityTest]
+    public IEnumerator BrothStaysLevelWhileDrinking()
+    {
+        GameSession.UseState(SaveRules.NewGameState(starter: "fox"));
+        SceneManager.LoadScene("HomeIsland");
+        for (int i = 0; i < 10; i++) yield return null;
+        var mover = GameSession.I.player.GetComponent<PlayerMover>();
+        var hero = mover.model.GetComponentInChildren<CharacterLife>();
+        var target = mover.transform.position + mover.Facing + Vector3.up;
+        foreach (float offer in new[] { .5f, 1f, .5f })
+        {
+            hero.StoryLook(target, false, offer);
+            for (int i = 0; i < 5; i++) yield return null;
+            var bowl = GameObject.Find("SoupBowl(Clone)");
+            Assert.IsTrue(bowl);
+            var shell = bowl.transform.Find("Bowl");
+            var fill = bowl.transform.Find("Broth");
+            Assert.IsTrue(shell && fill);
+            // The Blender mesh was exported with its vertical axis along local Z.
+            Assert.Greater(Mathf.Abs(Vector3.Dot(fill.forward, Vector3.up)), .9999f);
+            Assert.AreEqual(offer == 1 ? 8 : 0, Vector3.Angle(shell.forward, fill.forward), .1f);
+        }
+        hero.StoryLook(null, false);
+        yield return null;
+        Assert.IsFalse(GameObject.Find("SoupBowl(Clone)"));
+    }
+
+    [UnityTest]
+    public IEnumerator TownGreetingAndEscortSpeech()
+    {
+        var state = SaveRules.NewGameState(starter: "fox");
+        Assert.IsTrue(Travel.GoTown(state).ok);
+        state.clock = 15 * 60;
+        GameSession.UseState(state);
+        SceneManager.LoadScene("Town");
+        for (int i = 0; i < 10; i++) yield return null;
+        var session = GameSession.I;
+        session.timeScale = 0;
+        var town = (TownArea)session.Area;
+        var people = Object.FindObjectsByType<NpcIdle>(FindObjectsSortMode.None);
+        NpcIdle Person(string key) => people.Single(n => n.name.EndsWith("_" + key));
+        void Stand(Vector3 at) => session.player.position = new Vector3(at.x, session.player.position.y, at.z);
+        var block = new MaterialPropertyBlock();
+        float Opening(NpcIdle npc)
+        {
+            var skin = npc.GetComponentsInChildren<SkinnedMeshRenderer>().First(r => r.name != "far" &&
+                r.sharedMaterial && r.sharedMaterial.HasProperty("_Speech"));
+            skin.GetPropertyBlock(block);
+            return block.GetVector("_Speech").y;
+        }
+        IEnumerator CheckBubble(NpcIdle npc, string line)
+        {
+            float peak = 0;
+            for (int i = 0; i < 16; i++)
+            {
+                yield return null;
+                peak = Mathf.Max(peak, Opening(npc));
+            }
+            var text = npc.GetComponentsInChildren<TMPro.TextMeshPro>().FirstOrDefault(t => t.text == line);
+            Assert.IsTrue(text, npc.name + " missing visible line " + line);
+            Assert.Greater(peak, .1f, npc.name + " did not speak " + line);
+            Assert.IsFalse(npc.Speaking, "A passing line must not take dialogue focus");
+        }
+
+        var granny = Person("granny");
+        Stand(granny.transform.position + Vector3.back * 1.2f);
+        yield return CheckBubble(granny, TownLines.Greeting(state, "granny"));
+        Assert.AreEqual(0, Town.FriendOf(state, "granny"));
+        session.PauseFor("greeting test");
+        try
+        {
+            yield return null;
+            yield return null;
+            Assert.AreEqual(0, Opening(granny));
+        }
+        finally { session.ResumeFor("greeting test"); }
+        yield return null;
+        Assert.AreEqual(0, Opening(granny), "An interrupted greeting must not restart");
+
+        // Resume a walk with two milestones already recorded. The real TownArea owns the last line.
+        var ali = Person("ali");
+        state.town.quests["ali_wood"] = "done";
+        state.town.friend["ali"] = 40;
+        Assert.IsTrue(Town.Accept(state, "ali_bag").ok);
+        Assert.IsTrue(Town.Accompany(state, "ali_bag", "north", 9, 6, 6).ok);
+        Assert.IsTrue(Town.Accompany(state, "ali_bag", "north", 9, 3, 3).ok);
+        yield return null;
+        var mark = town.BridgeApproach + Vector3.back * .45f;
+        Stand(mark + Vector3.left * .5f);
+        ali.transform.position = mark + Vector3.right * .6f;
+        yield return CheckBubble(ali, GameData.Quest("ali_bag").accompany.lines.Last());
+        Assert.AreEqual("done", Town.QuestState(state, "ali_bag"));
+        Assert.AreEqual(50, Town.FriendOf(state, "ali"));
+        yield return new WaitForSeconds(2.7f);
+        Assert.AreEqual(0, Opening(ali), "The receipt must not repeat its last syllable");
+    }
+
     // 12-13 (QX-H, characters): Locate a straight unobstructed track in the actual map, in camera space. 建议
     static Vector2 Lane(PlayerMover mover, Camera cam)
     {
@@ -435,6 +754,8 @@ public sealed class CharacterTests
 [DefaultExecutionOrder(800)]
 public sealed class QxhLateCapture : MonoBehaviour
 {
+    public CompanionActor Partner;
+    public Vector3 Crown { get; private set; }
     public int Remaining { get; private set; }
     Camera cam;
     // 12-13 (QX-H, characters): A disabled test-only camera renders both angles of the same late pose independently of OrbitCamera. 建议
@@ -638,6 +959,7 @@ public sealed class QxhLateCapture : MonoBehaviour
     // 12-13 (QX-H, characters): Isolate the near skin during the two synchronous renders only. Leave gameplay layers, target and FOV intact. 建议
     void LateUpdate()
     {
+        if (Partner && Partner.Coat) Crown = Partner.Crown;
         Measure();
         if (Remaining == 0) return;
         // 12-13 (QX-H, characters): Expose both views on the same measured stance, facing the current shuttle direction. 建议
@@ -686,40 +1008,4 @@ public sealed class QxhLateCapture : MonoBehaviour
         if (pose) Destroy(pose);
         if (detail) Destroy(detail.gameObject);
     }
-    [UnityTest]
-    public IEnumerator ResidentSpeechFollowsMood()
-    {
-        GameSession.UseState(SaveRules.NewGameState(starter: "fox"));
-        SceneManager.LoadScene("Town");
-        for (int i = 0; i < 10; i++) yield return null;
-        var residents = Object.FindObjectsByType<NpcIdle>(FindObjectsSortMode.None);
-        Assert.IsNotEmpty(residents);
-        var block = new MaterialPropertyBlock();
-        foreach (var npc in residents)
-        {
-            var actor = npc.GetComponentInChildren<CharacterLife>();
-            var skin = npc.GetComponentsInChildren<SkinnedMeshRenderer>().First(s => s.name != "far" &&
-                s.sharedMaterial && s.sharedMaterial.HasProperty("_Speech"));
-            Assert.AreEqual("Murmur", skin.sharedMaterial.GetTexture("_Vowels").name, npc.name);
-            foreach (var (line, expected) in new[] { ("稳啦！", 3), ("小心！", 6) })
-            {
-                actor.StoryLook(npc.transform.position + npc.transform.forward + Vector3.up, true);
-                actor.SpeakLine(line);
-                bool opened = false;
-                for (int i = 0; i < 12; i++)
-                {
-                    yield return null;
-                    skin.GetPropertyBlock(block);
-                    var mouth = block.GetVector("_Speech");
-                    if (mouth.z <= 0 || mouth.y <= 0) continue;
-                    Assert.AreEqual((float)expected, mouth.x, npc.name + line);
-                    opened = true;
-                }
-                Assert.IsTrue(opened, npc.name + line);
-                actor.StoryLook(null, false);
-                yield return null;
-            }
-        }
-    }
-
 }

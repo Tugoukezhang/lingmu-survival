@@ -19,6 +19,11 @@ namespace Lingmu.Game
         // 12-12 (QR, review round 9): One shared bone layer per skin, independent of the feet and clip controller.
         Transform pose;
         PetLife life;
+        CharacterLife carer;
+        Vector3 crown;
+        internal PetLife Coat => life && life.HeadJoint && crown != Vector3.zero ? life : null;
+        internal bool SoftCrown => rig is "fox" or "pup" || (!evolved && rig == "shadecat");
+        internal Vector3 Crown => life.HeadJoint.TransformPoint(crown);
         GameObject skin;
         WorldTag bubble;
         Animator anim;
@@ -27,7 +32,9 @@ namespace Lingmu.Game
         bool speedParam, asleep, evolved, human, clip, close, hurry;
         string species, rig, gesture;
         float height, phase, gestureAge, gestureTime, interest, roll, pitch, hop, breathing, bubbleUntil;
-        bool ran, checkingBack;
+        bool ran, checkingBack, quietCare;
+        internal bool Caring => gesture is "stroke" or "feed";
+        internal float CareProgress => Caring ? gestureAge / gestureTime : 0;
         float lookAhead;
         float lastYaw, lastSpeed, turnLean, surge, travel, idleIn, greetAfter;
         // 12-13 (QW, owner feedback): Keep a world target while the actor turns or the player moves.
@@ -105,6 +112,18 @@ namespace Lingmu.Game
             // 12-12 (QR, review round 9): Stagger idle actions across the yard and clear the previous skin's reaction. 建议
             // 12-13 (QW, owner feedback): Scale the gaze and pivot arcs to the actual placed skin, including an evolved companion.
             life = PetLife.Add(skin, rig, transform, height);
+            // Points on the forehead in the imported head joint's local units.
+            bool upgraded = e && key != "pet_" + species;
+            crown = rig switch
+            {
+                "fox" => upgraded ? new(-0.0000681f, 0.0027487f, 0.0018052f) : new(.000381f, .0027918f, .000101f),
+                "shadecat" => upgraded ? new(-.0012011f, .0056361f, -.0012528f) : new(-.0004529f, .0027045f, -.0004691f),
+                "pup" => upgraded ? new(0.0004485f, 0.0049759f, 0.0016746f) : new(.0019216f, .0046866f, -.0004177f),
+                "acorn" => upgraded ? new(-0.1047722f, 0.5265640f, 0.0402928f) : new(-0.1427526f, 0.3685142f, 0.0984763f),
+                "starbear" => upgraded ? new(-0.0004368f, 0.0042984f, -0.0037206f) : new(-0.0012170f, 0.0028388f, -0.0026111f),
+                "shark" => upgraded ? new(-0.0014317f, 0.0061476f, -0.0013097f) : new(-0.0011862f, 0.0044928f, -0.0016667f),
+                _ => default
+            };
             idleIn = life.Range(3.2f, 6.1f);
             clip = close = hurry = false;
             greetAfter = travel = turnLean = surge = lastSpeed = 0;
@@ -211,17 +230,66 @@ namespace Lingmu.Game
 
         public void Gesture(string act, float seconds = 1.1f)
         {
-            if (gesture == "love" && gestureAge < gestureTime && act != "love") return;
+            if ((gesture == "love" || Caring) && act is not ("love" or "stroke" or "feed")) return;
             // 12-12 (QR, review round 9): Coalesce yard greetings and proximity. Direct care always wins. Defer clip choice until after Walk. 建议
             if (act == "hop" && Time.time < greetAfter) return;
-            if (act is "love" or "hop") greetAfter = Time.time + 6;
+            if (act is "love" or "hop" or "stroke" or "feed") greetAfter = Time.time + 6;
             if (clip) MoveClip();
             clip = false;
             Sleep(false); gesture = act; gestureAge = 0; gestureTime = seconds;
         }
         public void Love()
         {
-            Gesture("love", 1.12f); Mark("♪", new Color(1, .62f, .71f), 1.25f);
+            Gesture("love", 1.12f);
+            Celebrate();
+        }
+
+        // Scripted affection still uses Love. Only a successful care action invites the player to look back.
+        public void RespondToCare(bool feeding)
+        {
+            if (!session || session.Battle != null || !session.player) return;
+            quietCare = GaleFx.MotionReduced();
+            carer = null;
+            Gesture(feeding ? "feed" : "stroke", feeding ? 1.42f : 1.44f);
+            ran = checkingBack = false;
+            interest = 0;
+            if (mover && (session.player.position - transform.position).sqrMagnitude <= 1.65f * 1.65f)
+            {
+                carer = mover.GetComponentInChildren<CharacterLife>();
+                if (carer) carer.WatchPet(this, feeding);
+            }
+            Celebrate();
+        }
+
+        internal void CareStep(Vector3 hero, float dt)
+        {
+            // Both the lead and yard companions use the ordinary collision-checked stride.
+            if (gesture == "stroke" && carer && carer.Stroking(this) && Coat && CareProgress < .55f)
+            {
+                var away = Vector3.ProjectOnPlane(transform.position - hero, Vector3.up);
+                // The hat grows upwards on evolution. Use the planted footprint
+                // and the forward offset of the brow rather than scaling by height.
+                float gap = rig switch
+                {
+                    "fox" => evolved ? .475f : .45f,
+                    "shadecat" => evolved ? .515f : .528f,
+                    "acorn" or "pup" => evolved ? .389f : .36f,
+                    "starbear" => .32f,
+                    _ => evolved ? .374f : .35f
+                };
+                if (away.magnitude > gap + .015f)
+                {
+                    Walk(hero + away.normalized * gap, 2.8f, dt);
+                    return;
+                }
+            }
+            Stop(dt);
+        }
+
+        void Celebrate()
+        {
+            Mark("♪", new Color(1, .62f, .71f), 1.25f);
+            if (Caring && quietCare) return;
             GameplayFx.PetJoy(transform.position, height, GameData.Species(species).element);
             // Fan the painted hearts across the view instead of stacking them on a single spot.
             var hearts = PropFx.Emitter(null, "heart", -.025f);
@@ -270,7 +338,7 @@ namespace Lingmu.Game
         {
             joy = stretch = 0;
             float lean = 0, tilt = 0, lift = 0;
-            bool happy = gesture is "hop" or "love";
+            bool happy = Caring || gesture is "hop" or "love";
             if (!still && clip) { MoveClip(.08f); clip = false; }
             if (!still && !happy) gesture = null;
             if (gesture != null)
@@ -281,7 +349,7 @@ namespace Lingmu.Game
                     if (happy)
                     {
                         // 12-13 (QW, owner feedback): Stay on the ground for stroking. Let the greeting keep the hop. 建议
-                        if (gesture != "love") clip = PetClips.Play(anim, "happy", .12f);
+                        if (gesture == "hop") clip = PetClips.Play(anim, "happy", .12f);
                         if (clip) gestureTime = Mathf.Max(gestureTime, rig is "shark" or "starbear" ? 1.4f : 1.2f);
                     }
                     // 12-13 (QW, owner feedback): Sitting no longer shares the feeding take on the two upright pets. 建议
@@ -296,7 +364,20 @@ namespace Lingmu.Game
                 {
                     joy = bell;
                     // 12-13 (QW, owner feedback): Lean into the petting hand and settle back onto the same footprints. 建议
-                    if (gesture == "love")
+                    if (Caring)
+                    {
+                        // Follow the hand first. A bite dips further and finishes with a small swallow.
+                        bool bite = gesture == "feed";
+                        float weight = quietCare ? .24f : 1;
+                        float dip = Mathf.Sin(Mathf.PI * Mathf.Clamp01((u - .09f) / (bite ? .43f : .24f)));
+                        float liftChin = Mathf.Sin(Mathf.PI * Mathf.Clamp01((u - (bite ? .44f : .2f)) / (bite ? .48f : .72f)));
+                        float swallow = bite ? Mathf.Sin(Mathf.PI * Mathf.Clamp01((u - .59f) / .19f)) : 0;
+                        joy = weight * Mathf.Sin(Mathf.PI * Mathf.Clamp01((u - (bite ? .32f : .15f)) / (bite ? .68f : .85f)));
+                        lean = weight * ((bite ? 17 : 9) * dip - 5 * liftChin + 7 * swallow);
+                        tilt = weight * (bite ? -4 * dip : 6 * liftChin - 4 * dip);
+                        stretch = weight * (.012f * liftChin - .014f * dip);
+                    }
+                    else if (gesture == "love")
                     {
                         // Nose dips at contact, chin follows the stroke, ears settle after the cheek.
                         float dip = Mathf.Sin(Mathf.PI * Mathf.Clamp01(u / .23f));
@@ -375,7 +456,31 @@ namespace Lingmu.Game
                 transform.rotation = Quaternion.RotateTowards(transform.rotation, direction, rate * dt);
             }
             var toward = interest > 0 ? lookAt - transform.position : hero + Vector3.up * (GameSession.HeroHeight * .7f);
-            life.Aim(dt, still && free && !session.Clock.Paused, toward, free ? interest : 0, joy, pitch, roll,
+            float alert = free ? interest : 0;
+            bool pivotToHero = false;
+            float progress = CareProgress;
+            bool bite = gesture == "feed";
+            life.EnjoyingCare = progress >= (bite ? .45f : .24f) && progress < (bite ? .73f : .64f);
+            if (Caring && session.player && hero.sqrMagnitude <= 1.95f * 1.95f && progress < .84f)
+            {
+                alert = quietCare ? .25f : 1;
+                float targetY = bite && progress < .43f ? .54f * height : .84f * height;
+                if (!bite && carer && carer.Stroking(this))
+                    targetY -= .28f * height * Mathf.SmoothStep(0, 1, (progress - .18f) / .21f);
+                toward = hero + Vector3.up * targetY;
+                if (quietCare) toward = Vector3.Lerp(transform.forward + Vector3.up * (.7f * height), toward, .25f);
+                // Let the head lead. Turn the planted paws only if the player is beyond the neck arc.
+                var flat = new Vector3(hero.x, 0, hero.z);
+                if (still && !quietCare && !session.Clock.Paused && flat.sqrMagnitude > .01f)
+                {
+                    var goal = Quaternion.LookRotation(flat);
+                    float gap = Mathf.Max(0, Quaternion.Angle(transform.rotation, goal) - 14);
+                    float rate = Mathf.Min(215, gap * 7) * Mathf.SmoothStep(0, 1, (progress - .04f) / .16f);
+                    transform.rotation = Quaternion.RotateTowards(transform.rotation, goal, rate * dt);
+                    pivotToHero = gap > .1f;
+                }
+            }
+            life.Aim(dt, still && (free || pivotToHero) && !session.Clock.Paused, toward, alert, joy, pitch, roll,
                 asleep || clip, free && !still ? lookAhead : 0);
 
             // 12-12 (QR, review round 9): Apply absolute offsets at the feet. Use body tilt only when the rig has no head. 建议
@@ -590,6 +695,10 @@ namespace Lingmu.Game
             // TownArea supplies the accepted walking speed while the rest of the world is paused.
             if (session.Area is TownArea town && town.DirectingLead) { lastHero = hero; return; }
             if (session.Clock.Paused || session.Battle != null || dt <= 0) { lastHero = hero; Actor.Stop(dt); return; }
+            if (Actor.Caring && (hero - Actor.transform.position).sqrMagnitude <= 1.75f * 1.75f)
+            {
+                lastHero = hero; Actor.CareStep(hero, dt); return;
+            }
             float displacement = Vector3.Distance(hero, lastHero);
             heroSpeed = Mathf.Lerp(heroSpeed, Mathf.Min(5, displacement / dt), 1 - Mathf.Exp(-12 * dt));
             if (RestingAt != null)
@@ -732,6 +841,7 @@ namespace Lingmu.Game
             {
                 var a = r.actor;
                 float dist = Vector3.Distance(hero, a.transform.position);
+                if (a.Caring && dist <= 1.75f) { a.CareStep(hero, dt); continue; }
                 int mode = night ? 2 : a.Pet.job == true ? 1 : 0;
                 if (mode != r.mode)
                 {
@@ -827,11 +937,12 @@ namespace Lingmu.Game
             if (now == null || now.key != s.key || now.verb != s.verb) return false;
             return now.verb == "摸摸" ? r.session.PetPet(now.key) : r.session.Feed(now.key, (string)now.data);
         }
-        public static void Celebrate(string uid)
+        public static void Celebrate(string uid, bool feeding = false)
         {
             var r = active; if (!r || r.session != GameSession.I) return;
-            if (r.residents.TryGetValue(uid, out var a)) { a.actor.Love(); a.nextFx = Time.time + 1.5f; }
-            else if (r.lead && r.lead.Actor && r.lead.Actor.Uid == uid) r.lead.Actor.Love();
+            if (r.home && r.home.TracksCare) return;
+            if (r.residents.TryGetValue(uid, out var a)) { a.actor.RespondToCare(feeding); a.nextFx = Time.time + 1.5f; }
+            else if (r.lead && r.lead.Actor && r.lead.Actor.Uid == uid) r.lead.Actor.RespondToCare(feeding);
         }
     }
 }

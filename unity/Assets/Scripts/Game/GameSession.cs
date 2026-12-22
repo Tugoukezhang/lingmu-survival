@@ -700,7 +700,9 @@ namespace Lingmu.Game
             var (clip, from, hold, tool, impact, reach) = ActionClip(s.verb);
             var m = player ? player.GetComponent<Player.PlayerMover>() : null;
             bool acted = false;
-            if (m && clip != null)
+            // A successful companion action already owns both actors. Leave the
+            // guardian's story gesture and the ordinary gathering clips intact.
+            if (m && clip != null && s.kind != "companion")
             {
                 if (s.pos != Vector3.zero)
                 {
@@ -1061,7 +1063,7 @@ namespace Lingmu.Game
         public bool Feed(string uid, string food)
         {
             var r = PetCare.Feed(S, uid, food);
-            if (r.ok) { Sfx(r.ups > 0 ? "levelup" : "eat"); HomePetRoamer.Celebrate(uid); }
+            if (r.ok) { Sfx(r.ups > 0 ? "levelup" : "eat"); HomePetRoamer.Celebrate(uid, true); }
             Say(r.ok ? (r.favourite ? $"最爱吃的！好感 +{r.gain}" : $"好感 +{r.gain}") + $"，经验 +{r.exp}" + (r.ups > 0 ? $"，升到 Lv.{S.Pet(uid).level}！" : "") :
                 r.reason switch { "fed" => "今天已经喂过了", "not-food" => "这个不能喂", _ => "没有了" });
             AfterAction();

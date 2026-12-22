@@ -86,7 +86,10 @@ namespace Lingmu.Game
             {
                 gestureUntil = Time.time + 2.6f; greeting = true;
                 if (!bubble) bubble = WorldTag.Bubble(transform, 1.30f);
-                bubble.SetMood(TownLines.Greeting(session.S, talk.key), PropFx.Cream);
+                var line = TownLines.Greeting(session.S, talk.key);
+                bubble.SetMood(line, PropFx.Cream);
+                var life = GetComponentInChildren<CharacterLife>();
+                if (life) life.Greet(line, gestureUntil);
                 if (wave != 0) anim.CrossFadeInFixedTime(wave, .16f, 0, 0);
             }
             nearby = close;

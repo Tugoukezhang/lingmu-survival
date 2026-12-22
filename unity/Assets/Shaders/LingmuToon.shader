@@ -39,6 +39,7 @@ Shader "Lingmu/Toon"
         _Plush ("Pet paint", Range(0, 1)) = 0
         // 12-13 (QW, owner feedback): Keep the guardian and people on their original lighting even when they use masks. 建议
         [HideInInspector] _PetCoat ("Pet light", Float) = 0
+        [HideInInspector] _FurPress ("Palm and pressure", Vector) = (0, 0, 0, 0)
         // 12-13 (QW, owner feedback): Only the struck renderer opts into this short warm pulse. 建议
         // 12-13 (QW, owner feedback): Default to the old apricot hue. Zero strength leaves non-arena pets untouched. 建议
         [HideInInspector] _GaleHit ("Gale contact light", Range(0, 1)) = 0
@@ -48,9 +49,13 @@ Shader "Lingmu/Toon"
         _PetClosed ("Closed eye reference", 2D) = "black" {}
         _Weave ("Tailoring detail", 2D) = "gray" {}
         _Gouache ("Gouache strokes", 2D) = "gray" {}
+        [HideInInspector] _FaceBrush ("Brow, lids and cheek", 2D) = "black" {}
+        [HideInInspector] _Curtain ("Blink progress", Float) = 0
+        [HideInInspector] _HeroPose ("Traveller expression", Float) = 0
         [HideInInspector] _Iris ("Iris paint", 2D) = "black" {}
         [HideInInspector] _EyePaint ("Iris fit", Vector) = (0,0,0,0)
         [HideInInspector] _IrisAim ("Gaze", Vector) = (0,0,0,0)
+        [HideInInspector] _LidOpening ("Painted lid opening", Float) = 0
         [HideInInspector] _Resident ("Resident mouth atlas", Float) = 0
         [HideInInspector] _Vowels ("Watercolour mouth cels", 2D) = "black" {}
         [HideInInspector] _Mouth ("Lower face placement", Vector) = (0,0,0,0)
@@ -83,6 +88,7 @@ Shader "Lingmu/Toon"
             TEXTURE2D(_Gouache); SAMPLER(sampler_Gouache);
             TEXTURE2D(_Vowels);
             TEXTURE2D(_Iris);
+            TEXTURE2D(_FaceBrush);
             TEXTURE2D(_Plume);
             TEXTURE2D(_EvoMask);
             CBUFFER_START(UnityPerMaterial)
@@ -98,9 +104,10 @@ Shader "Lingmu/Toon"
                 half _Plush;
                 // 12-13 (QW, owner feedback): Material switch shared by every pass.
                 half _PetCoat, _PlumeScale;
+                float4 _FurPress;
                 // 12-12 (QT, precision round): Retain precision across differently scaled character meshes.
                 float4 _HeadSphere, _EyeLine;
-                half _Resident;
+                half _Resident, _LidOpening, _Curtain, _HeroPose;
                 half4 _Mouth, _Speech, _Cheek, _EyePaint, _IrisAim;
                 // 12-12 (QT, precision round): Keep finish controls on the shared material.
                 half4 _Finish, _Fitting;
@@ -242,13 +249,12 @@ Shader "Lingmu/Toon"
 
             // 12-12 (QT, precision round): Pack face coordinates with UV and weight with fog, keeping the interpolator count unchanged. 建议
             struct Attributes { float4 positionOS : POSITION; float3 normalOS : NORMAL; float4 tangentOS : TANGENT; float4 uv : TEXCOORD0; float3 bind : TEXCOORD2; half4 relief : COLOR; };
-            struct Varyings { float4 positionCS : SV_POSITION; float4 uv : TEXCOORD0; float3 positionWS : TEXCOORD1; float3 normalWS : TEXCOORD2; half4 fogDorsal : TEXCOORD3; float4 volWS : TEXCOORD4; half3 tuft : TEXCOORD5; };
+            struct Varyings { float4 positionCS : SV_POSITION; float4 uv : TEXCOORD0; float3 positionWS : TEXCOORD1; float3 normalWS : TEXCOORD2; half4 fogDorsal : TEXCOORD3; float4 volWS : TEXCOORD4; half4 tuft : TEXCOORD5; };
 
             Varyings vert(Attributes v)
             {
                 Varyings o;
                 o.positionWS = TransformObjectToWorld(v.positionOS.xyz);
-                o.positionCS = TransformWorldToHClip(o.positionWS);
                 o.normalWS = TransformObjectToWorldNormal(v.normalOS);
                 // 12-12 (QT, precision round): Small imported rigs can contain zero welded tangents. Use the skinned normal there. 建议
                 float3 t = v.tangentOS.xyz;
@@ -256,16 +262,30 @@ Shader "Lingmu/Toon"
                 o.volWS.xyz = dot(t, t) > 1e-6 ? TransformObjectToWorldNormal(t) : o.normalWS;
                 o.uv.xy = TRANSFORM_TEX(v.uv, _BaseMap);
                 o.fogDorsal.w = FaceVolume(v.bind, o.volWS.xyz, o.uv.zw);
+                if (_EyePaint.x > 0 && dot(t,t) > 1e-6)
+                    o.volWS.xyz = lerp(o.volWS.xyz, TransformObjectToWorldNormal(t), v.relief.b);
+                // The painted root follows the same palm footprint as the outer coat.
+                o.tuft.w = 0;
+                UNITY_BRANCH if (_FurPress.w > 0)
+                {
+                    float3 d = o.positionWS - _FurPress.xyz;
+                    o.tuft.w = (1 - smoothstep(.0004, .005625, dot(d, d) + 2 * d.y * d.y))
+                        * smoothstep(.04, .50, o.volWS.y) * (1 - o.fogDorsal.w) * _FurPress.w;
+                    o.positionWS.y -= .004 * o.tuft.w;
+                }
+                o.positionCS = TransformWorldToHClip(o.positionWS);
                 // Project in rest space, so the brush flows across UV cuts and bends with the tail.
                 o.tuft.xy = float2(v.bind.x + .78 * v.bind.y, .17 * v.bind.y - v.bind.z) * _PlumeScale;
                 o.tuft.z = 1.0h - smoothstep(.16h, .44h, half(v.bind.y));
                 // The dark cat carries brush coordinates on its curls. Elsewhere the
                 // two-component UV has z = 0 and retains the usual body projection.
                 if (_PetCoat > 0 && v.uv.z < 0)
-                    o.tuft = half3(-v.uv.z, v.uv.w, 2.65h);
-                // The carpenter has a separate recessed eye surface. His cheeks can share
-                // the same projected XY when he looks down. Pack depth in the unused fur lane.
-                if (_EyePaint.w > 0) o.tuft.z = (_HeadSphere.y - v.bind.y) / _HeadSphere.w;
+                    o.tuft.xyz = half3(-v.uv.z, v.uv.w, 2.65h);
+                if (_EyePaint.x > 0)
+                {
+                    o.tuft.w = v.relief.b;
+                    o.tuft.z = (_HeadSphere.y - v.bind.y) / _HeadSphere.w;
+                }
                 // 12-12 (QQ, GPT round 8 #1): Follow the pet's own up so the painted back turns with it; feather from 0.30 建议 to 0.85 建议
                 o.fogDorsal.x = ComputeFogFactor(o.positionCS.z);
                 // 12-13 (QW, owner feedback): Use the welded shape for sky and dorsal fill too, with the existing zero-tangent fallback. 建议
@@ -273,6 +293,90 @@ Shader "Lingmu/Toon"
                 // 12-12 (QR, review round 9): Sample the same unexpanded vertex for the body and every fur layer.
                 o.fogDorsal.z = clamp(dot(float4(v.positionOS.xyz, 1.0), _WildAxis), -1.0, 1.0);
                 return o;
+            }
+
+            // Local head coordinates stay fixed to the skinned surface when a cheek or lid moves.
+            // The four transparent brush cells are open lash, closed lash, brow and cheek.
+            half4 FaceDab(float2 center, float2 delta, float2 bound)
+            {
+                float2 uv = center + clamp(delta, -bound, bound);
+                half4 stroke = SAMPLE_TEXTURE2D(_FaceBrush, sampler_BaseMap, uv);
+                float2 edge = bound - abs(delta);
+                stroke.a *= smoothstep(0, .012, min(edge.x,edge.y));
+                return stroke;
+            }
+
+            half3 Portrait(float2 p, half grain, out half iris, out half glint)
+            {
+                bool elder = _EyePaint.w < 0;
+                half joy = saturate(_IrisAim.w * 1.2h);
+                half worry = saturate(-_Speech.w - max(0, -_IrisAim.z) * .4h);
+                half surprise = saturate(-_IrisAim.z);
+                float2 at = float2(abs(p.x), p.y);
+                float2 offset = at - float2(elder ? .350 : _EyeLine.x, elder ? -.041 : -.012);
+                float2 e = offset / _EyePaint.xy;
+                float shut = elder ? 1 - _LidOpening : _Curtain;
+                float squeeze = saturate(_IrisAim.z);
+                float arch = elder ? 1 : smoothstep(.18, .59, joy);
+                float width = 1 + .045 * joy - .09 * shut;
+                float open = (1 - shut) * (1 + .16 * surprise - .27 * squeeze);
+
+                half3 skin = _Cheek.rgb * (1 + .126h * grain);
+                half temple = smoothstep(.32, .82, at.x) + 1.55h * smoothstep(.12, .45, at.y) + .75h * smoothstep(.40, .72, -at.y);
+                skin *= 1 - half3(.072h, .164h, .176h) * temple;
+                // A gentle warm turn under the fringe and the chin, away from the eye ink.
+                half shade = smoothstep(.08, .43, at.y + .107 - .21 * saturate(3 * at.x)) * (elder ? .21h : 1);
+                shade += .76h * smoothstep(.34, .76, -at.y + .30 * at.x * at.x);
+                skin *= 1 - half3(.064h,.135h,.126h) * shade;
+                half4 cheek = FaceDab(float2(.743,.250), (at - float2(.481, -.258 + .019 * joy))
+                    * float2(.99, 1.33), float2(.239,.205));
+                half pigment = saturate((cheek.r - cheek.g) * 1.64h) * cheek.a;
+                skin *= 1 - half3(.011h, .34h, .273h) * pigment * (.82h + .44h * joy);
+                float2 nose = (at - float2(0, -_Mouth.x * .510)) * float2(19, 38);
+                skin *= 1 - half3(.11h,.37h,.35h) * saturate(1 - dot(nose,nose));
+
+                // The brow's inner end lifts on a question and pinches on a warning.
+                float height = (elder ? .298 : .315 + .065 * _EyePaint.z) + .048 * surprise - .027 * joy;
+                float slope = (.31 * worry + .093 * joy) * offset.x;
+                half4 brow = FaceDab(float2(.251,.265),
+                    float2((offset.x + .028 + .028 * worry) * 1.32, (at.y - height + slope) * (1.68 - .27 * max(0, _EyePaint.w))),
+                    float2(.239,.123));
+                half3 tint = lerp(half3(.87h,.83h,.76h), half3(.76h,1.12h,2.33h), _EyePaint.z);
+                skin = lerp(skin, elder ? half3(.33h,.236h,.187h) : brow.rgb * tint, brow.a * (elder ? .68h : .94h));
+
+                // The sclera contracts with the lid, while the iris keeps its full radius.
+                // Let the lashes clip over it, even if the gaze turns to the corner.
+                float y = e.y + .12 * worry * e.x;
+                float seam = lerp(-.27, .035, arch);
+                float2 lid = float2(e.x / width, (y - seam * shut) / max(.13, open));
+                half4 rim = FaceDab(float2(.229,.728), lid * float2(.149,.176), float2(.203,.214));
+                half white = smoothstep(.10h, .44h, rim.g);
+                rim.a *= 1 - smoothstep(.73,1.00,-lid.y) * (1 - white);
+                float2 pupil = float2(e.x * sign(p.x), y - .075) - _IrisAim.xy;
+                pupil *= float2(1.255 + .08 * surprise, 1.082 + .075 * surprise);
+                // Read the painted reflection separately so only one catchlight travels
+                // under the lid. The unlit half supplies the pigment behind the old glint.
+                float2 dye = float2(abs(pupil.x), pupil.y);
+                half4 dotPaint = SAMPLE_TEXTURE2D(_Iris, sampler_BaseMap, float2(.494,.496) + clamp(dye * .391, -.486, .486));
+                half3 amber = dotPaint.rgb;
+                half3 lilac = half3(.53h * amber.r, .19h * amber.r + .39h * amber.g, .79h * amber.r + .5h * amber.b);
+                float2 pin = float2(pupil.x + .339, pupil.y - (.306 - .28 * squeeze - .164 * shut));
+                half fleck = SAMPLE_TEXTURE2D(_Iris, sampler_BaseMap,
+                    float2(.310,.690) + clamp(pin * .367, -.090, .09)).b;
+                half bright = smoothstep(.16h, .64h, fleck) * (1 - smoothstep(.034, .072, dot(pin,pin)));
+                half3 ink = lerp(amber * half3(.81h,.90h,1), lilac, _EyePaint.z);
+                ink = lerp(ink, half3(1,.986h,.91h), bright);
+                half visible = smoothstep(.08, .32, open) * rim.a;
+                half3 lash = lerp(rim.rgb * tint * .70h, rim.rgb, white);
+                lash = lerp(lash, ink, dotPaint.a * white);
+                skin = lerp(skin, lash, visible);
+                iris = visible * white * dotPaint.a;
+                glint = iris * bright;
+
+                // An ordinary blink closes downward. A held smile closes upward.
+                float arc = (y - seam) * (arch > .5 ? 1.13 : -1.51);
+                half4 closed = FaceDab(float2(.750,.740), float2(e.x * .202, arc * .204), float2(.231,.143));
+                return lerp(skin, closed.rgb * tint * .70h, closed.a * (1 - smoothstep(.10, .42, open)));
             }
 
             half4 frag(Varyings i) : SV_Target
@@ -285,106 +389,91 @@ Shader "Lingmu/Toon"
                 // Follow the model UVs through the pose. Mips filter the dry strokes as the actor recedes.
                 half dab = SAMPLE_TEXTURE2D(_Gouache, sampler_Gouache, i.uv.xy * 1.65).r - .50h;
                 half openEye = (1.0h - _Blink) * (1.0h - _PaintedFace);
-                UNITY_BRANCH if (_EyeLine.w > 0.0 && _PaintedFace < .5h)
+                UNITY_BRANCH if (_EyePaint.x == 0 && _EyeLine.w > 0.0 && _PaintedFace < .5h)
                 {
                     half3 shut = SAMPLE_TEXTURE2D_BIAS(_PetClosed, sampler_BaseMap, i.uv.xy, bias).rgb;
                     half3 change = abs(paint.rgb - shut);
                     openEye *= smoothstep(0.001h, 0.012h, max(change.r, max(change.g, change.b)));
-                    paint.rgb = lerp(paint.rgb, shut, _Blink);
+                    // Preserve H01's surprised or smiling mouth when closing just the eyes.
+                    half lids = _Mouth.z > 0 && _Resident == 0 ? smoothstep(-.225h, -.171h, i.uv.w) : 1;
+                    paint.rgb = lerp(paint.rgb, shut, _Blink * lids);
                 }
-                // Keep the mouth on the same curved skin as the eyes. The blink
-                // atlas changes first, so a blink never replaces the spoken vowel.
-                half erased = 0;
-                UNITY_BRANCH if (_Speech.x > 0 && _Mouth.z > 0)
+                half portrait = _EyePaint.x > 0 ? smoothstep(.026h,.62h,i.tuft.w) : 0;
+                // The frames stand in front of the old painted glasses and outer lashes.
+                if (_EyePaint.z > 0)
+                {
+                    float2 spot = float2(abs(i.uv.z), i.uv.w);
+                    float depth = i.tuft.z;
+                    float limit = .795;
+                    half corner = smoothstep(.41, .50, spot.x) * (1 - smoothstep(.65, .755, spot.x))
+                        * (1 - smoothstep(.119, .195, abs(spot.y - .039)));
+                    portrait = max(portrait, corner * smoothstep(.36, .48, depth) * (1 - smoothstep(limit-.015, limit, depth)));
+                }
+                half paintedIris = 0, paintedGlint = 0;
+                UNITY_BRANCH if (portrait > 0)
+                {
+                    half3 skinPaint = Portrait(i.uv.zw, dab, paintedIris, paintedGlint);
+                    paint.rgb = lerp(paint.rgb, skinPaint, portrait);
+                }
+                // Keep the painted syllable on the same skin even through a blink.
+                half erased = portrait;
+                UNITY_BRANCH if (_Mouth.z > 0 && (portrait > 0 || (_EyePaint.x == 0 && _Speech.x > 0)))
                 {
                     float2 p = i.uv.zw + float2(0, _Mouth.x);
-                    half front = smoothstep(.015h, .14h, i.fogDorsal.w) * _Speech.z;
-                    float2 d = abs(p / _Mouth.zw);
-                    half remove = 1 - smoothstep(.78, 1.06, max(d.x, d.y));
-                    if (_Resident == 0)
+                    half front = portrait;
+                    half4 speech = _Speech;
+                    if (_EyePaint.x == 0)
                     {
-                        // Keep the original cheek wash around the lip. Cover the dark smile
-                        // fully, and feather into the skin well before the edge of the patch.
-                        float r2 = dot(d, d);
-                        half lipInk = 1 - smoothstep(.48h, .94h, paint.g / max(.01h, _Cheek.g));
-                        remove = max(lipInk, 1 - smoothstep(.04, 1.14, r2)) * (1 - smoothstep(1.12, 1.48, r2));
+                        // Legacy innkeeper still has a baked smile.
+                        float2 d = abs(p / _Mouth.zw);
+                        front = smoothstep(.015h,.14h,i.fogDorsal.w) * speech.z;
+                        erased = front * (1 - smoothstep(.78, 1.06, max(d.x, d.y)));
+                        paint.rgb = lerp(paint.rgb, _Cheek.rgb, erased);
                     }
-                    erased = remove * front;
-                    half3 clean = lerp(paint.rgb, _Cheek.rgb, remove);
+                    else if (speech.z <= 0)
+                        speech = half4(max(1, _HeroPose), .9h, 1, 0);
                     float2 centre, uv;
                     if (_Resident > 0)
                     {
                         // Murmur rows: smile / speech / joy, concern / warning / rounded vowel.
-                        bool resting = _Speech.x == 1 || _Speech.x == 5;
-                        bool narrow = _Speech.x == 2 || _Speech.x == 6;
-                        centre = float2(resting ? .178 : narrow ? .500 : .820,
-                            _Speech.x < 4 ? .717 : .245);
-                        float aperture = resting ? 1.05 : lerp(.40, 1.07, _Speech.y);
-                        float width = 1 + .09 * _Speech.w;
-                        if (_EyePaint.w > 0)
+                        bool resting = speech.x == 1 || speech.x == 5;
+                        bool narrow = speech.x == 2 || speech.x == 6;
+                        centre = float2(resting ? .166 : narrow ? .498 : .832,
+                            speech.x < 4 ? (narrow ? .710 : .724) : .237);
+                        float aperture = resting ? 1 : lerp(.32, 1.055, speech.y);
+                        float width = 1 + .12 * speech.w;
+                        // Let a raised cheek pull one corner, but flatten a questioning smile.
+                        uv = p * float2(resting ? .132 : .118, .206) / (float)_Mouth.y;
+                        uv /= float2(width, aperture);
+                        float corner = clamp(uv.x / .116, -1, 1);
+                        if (speech.x == 1 || speech.x == 3)
                         {
-                            float2 dx = ddx(i.uv.zw), dy = ddy(i.uv.zw);
-                            float2 span = sqrt(dx * dx + dy * dy);
-                            float bow = smoothstep(.90, 1.72, span.y / max(.00001, span.x));
-                            aperture *= lerp(1.08, 1.54, bow);
-                            width *= 1 - .09 * bow;
+                            float smile = saturate(speech.w);
+                            uv.y += corner * corner * (lerp(.026, -.002, smile) + .038 * saturate(-speech.w * 4))
+                                - .009 * corner * smile * max(0, _EyePaint.w);
                         }
-                        uv = p * float2(.066 / width, .099 / aperture) / _Mouth.y;
-                        uv = clamp(uv, -.127, .127);
+                        uv = clamp(uv, float2(-.149,-.18), float2(.149,.18));
                     }
                     else
                     {
                         // The traveller keeps the original bowl contact through the blink.
-                        centre = float2(_Speech.x == 1 ? .250 : .747, _Speech.x == 1 ? .716 : .246);
+                        centre = float2((speech.x == 1 || speech.x == 3) ? .250 : .747, speech.x <= 2 ? .716 : .246);
                         uv = p * (.089 / _Mouth.y);
-                        if (_Speech.x == 1)
+                        if (speech.x == 1)
                         {
-                            uv.x *= 1 - .08 * _Speech.w - min(0, _Speech.y);
-                            uv.y -= .021 * _Speech.w * smoothstep(.014, .091, abs(uv.x));
+                            uv.x *= 1 - .08 * speech.w - min(0, speech.y);
+                            uv.y -= .021 * speech.w * smoothstep(.014, .091, abs(uv.x));
                         }
-                        uv.y /= _Speech.x == 1 ? .72 : lerp(.48, .92, _Speech.y);
+                        uv.y /= speech.x == 1 ? .72 : lerp(.48, .92, speech.y);
                         uv = clamp(uv, -.174, .174);
                     }
                     half4 cel = SAMPLE_TEXTURE2D(_Vowels, sampler_BaseMap, centre + uv);
-                    half3 ink = lerp(clean, cel.rgb * (1 - .44h * _Resident), cel.a);
-                    half blush = saturate(1 - 16 * dot(float2(abs(p.x) - .43, p.y - .10), float2(abs(p.x) - .43, p.y - .10)));
-                    ink.gb *= 1 - blush * (.045h + .06h * _Speech.y);
-                    paint.rgb = lerp(paint.rgb, ink, front);
-                }
-                // Cheek colour outlasts the syllable and is independent of blinks.
-                UNITY_BRANCH if (_IrisAim.w > 0 && _Mouth.z > 0)
-                {
-                    half2 delta = half2(abs(i.uv.z) - .43h, i.uv.w + .237h);
-                    half warm = _IrisAim.w * smoothstep(.07h, .42h, i.fogDorsal.w)
-                        * saturate(1 - 14 * dot(delta, delta));
-                    paint.gb *= 1 - half2(.17h, .105h) * warm;
-                }
-                // Both pupils move together in the bind space of the head. Use the
-                // existing blink mask to keep the eyelashes, fringe and glasses still.
-                UNITY_BRANCH if (_EyePaint.x > 0 && _EyeLine.w > 0)
-                {
-                    float2 socket = (i.uv.zw - float2(sign(i.uv.z) * _EyeLine.x, 0)) * _EyeLine.y / _EyePaint.xy;
-                    float2 pupil = socket - _IrisAim.xy;
-                    // The lid blend shape already compresses the eye. Keep the iris round.
-                    pupil.y *= 1 - .045 * _IrisAim.z;
-                    half4 dabEye = SAMPLE_TEXTURE2D(_Iris, sampler_BaseMap,
-                        float2(.494, .496) + clamp(pupil * .391, -.48, .48));
-                    half3 amber = dabEye.rgb;
-                    half bright = smoothstep(.18h, .42h, amber.g) * smoothstep(.092h, .18h, amber.b);
-                    half3 honey = half3(.83h * amber.r + .09h * amber.g, .14h * amber.r + .82h * amber.g,
-                        .085h * amber.r + .84h * amber.b);
-                    half3 lilac = half3(.51h * amber.r, .19h * amber.r + .39h * amber.g, .79h * amber.r + .5h * amber.b);
-                    half3 inkEye = lerp(lerp(honey, lilac, _EyePaint.z), half3(1,.96h,.88h), bright);
-                    half mask = openEye * smoothstep(.10h,.52h,i.fogDorsal.w)
-                        * (1 - smoothstep(1.34, 1.82, dot(socket,socket)));
-                    if (_EyePaint.w > 0)
-                        mask *= smoothstep(.50h, .56h, i.tuft.z) * (1 - smoothstep(.739h, .778h, i.tuft.z));
-                    half3 white = half3(.83h, .698h, .59h);
-                    paint.rgb = lerp(paint.rgb, lerp(white, inkEye, dabEye.a), mask);
+                    cel.rgb += _Resident * half3(.022h,.008h,.006h);
+                    paint.rgb = lerp(paint.rgb, cel.rgb, cel.a * front);
                 }
                 half4 base = paint * _BaseColor;
                 // 12-12 (QT, precision round): Iris coordinates are fixed on the rest mesh. Preserve painted white dots and deepen only the upper iris. 建议
-                half face = i.fogDorsal.w;
+                half face = max(i.fogDorsal.w, portrait);
                 half2 eye = half2(abs(i.uv.z) - _EyeLine.x, i.uv.w) * _EyeLine.y;
                 eye -= half2(sign(i.uv.z) * _IrisAim.x, _IrisAim.y);
                 half iris = 0.0h, glint = 0.0h, ear = 0.0h, coat = 1.0h, metalMask = 0.0h;
@@ -422,6 +511,11 @@ Shader "Lingmu/Toon"
                     base.rgb = lerp(base.rgb, half3(0.042h, 0.012h, 0.007h) * _BaseColor.rgb, stitch);
                 }
                 // 12-12 (QT, precision round): On unmasked faces read the existing reflection inside the iris only. A zero iris radius leaves smiling lids alone. 建议
+                else if (_EyePaint.x > 0)
+                {
+                    iris = paintedIris * portrait;
+                    glint = paintedGlint * portrait;
+                }
                 else if (_EyeLine.y > 0.0)
                 {
                     iris = openEye * face * (1.0h - smoothstep(0.65h, 1.30h, dot(eye, eye)));
@@ -451,6 +545,7 @@ Shader "Lingmu/Toon"
                     half clean = 1.0h - smoothstep(0.025h, 0.11h, peak);
                     // Group tiny highlights into the painted locks. Leave hard eye, lid and accessory boundaries intact.
                     base.rgb = max(0.0h, base.rgb + delta * ((0.32h + 0.42h * face) * clean * pile));
+                    base.rgb *= 1.0h - i.tuft.w * pile * half3(.20h, .24h, .26h);
                     // Bind-space chin shadow separates the face from the chest, even while the neck turns.
                     // Hold the dark paint along eyes, nose and mouth against the pale muzzle, even mid-blink.
                     half ink = face * (1.0h - smoothstep(.055h, .36h, dot(paint.rgb, half3(.30h, .59h, .11h))));
@@ -492,7 +587,7 @@ Shader "Lingmu/Toon"
                     base.rgb *= 1.0h - cap * half3(.22h, .14h, .04h);
                     // The cream shirt is also warm. Strong red-green separation distinguishes skin.
                     skin = smoothstep(.16h, .32h, paint.r - paint.g) * smoothstep(.10h, .20h, paint.b)
-                        * smoothstep(.20h, .36h, paint.g) * (1.0h - iris);
+                        * smoothstep(.20h, .36h, paint.g) * (1.0h - iris) * (1 - portrait);
                 }
                 half3 nl = normalize(lerp(n, normalize(i.volWS.xyz + 1e-5), lerp(_Volume, 1.0h, max(face, .40h * cap))));
                 // 12-05: clamped. The mip-biased tap reaches across UV seams into the next island of the atlas (Tripo packs

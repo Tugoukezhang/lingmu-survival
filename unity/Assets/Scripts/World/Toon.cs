@@ -68,7 +68,7 @@ namespace Lingmu.World
             {
                 Color32 cheek = key switch
                 {
-                    "npc_ali" => new Color32(243,198,166,255),
+                    "npc_ali" => new Color32(246,197,161,255),
                     "npc_innkeeper" => new Color32(237,189,157,255),
                     "npc_granny" => new Color32(243,198,166,255),
                     _ => new Color32(245,202,172,255)
@@ -77,15 +77,18 @@ namespace Lingmu.World
                 m.SetTexture("_Vowels", Resources.Load<Texture2D>(villager ? "Textures/Murmur" : "Textures/Vowels"));
                 m.SetFloat("_Resident", villager ? 1 : 0);
                 m.SetVector("_Mouth", lips);
-                if (key is "hero" or "npc_ali" or "npc_lumi")
+                if (key is "hero" or "npc_ali" or "npc_lumi" or "npc_granny")
                 {
+                    m.SetTexture("_FaceBrush", Resources.Load<Texture2D>("Textures/FaceBrush"));
                     m.SetTexture("_Iris", Resources.Load<Texture2D>("Textures/Iris"));
-                    // Horizontal and vertical iris radii, violet wash, Ali's low lip.
+                    // Lid radii in head space, violet tint, and resident profile.
                     m.SetVector("_EyePaint", key switch
                     {
-                        "npc_lumi" => new Vector4(.96f, 1.06f, 1, 0),
-                        "npc_ali" => new Vector4(1.045f, 1.105f, 0, 1),
-                        _ => new Vector4(.99f, 1.13f, 0, 0)
+                        // Keep the lashes within the wire frames.
+                        "npc_granny" => new Vector4(.142f, .132f, 0, -1),
+                        "npc_lumi" => new Vector4(.172f, .184f, 1, 0),
+                        "npc_ali" => new Vector4(.181f, .171f, 0, 1),
+                        _ => new Vector4(.158f, .171f, 0, 0)
                     });
                 }
                 m.SetColor("_Cheek", cheek);

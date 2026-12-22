@@ -87,6 +87,7 @@ namespace Lingmu.World
         int sampled;
         static readonly int MoveId = Animator.StringToHash("Move");
         internal bool HasHead => head.joint;
+        internal Transform HeadJoint => head.joint;
         internal float Range(float min, float max) => Mathf.Lerp(min, max, (float)random.Next());
 
         // 12-13 (QX-C, pet motion): Resolve hashes once. Read the incoming state during crossfades so a flinch does not miss its peak.
@@ -104,6 +105,46 @@ namespace Lingmu.World
         string shown, requested;
         float release;
         bool resumeBlink;
+        internal bool EnjoyingCare;
+
+        static readonly int FurPress = Shader.PropertyToID("_FurPress");
+        Renderer coat;
+        MaterialPropertyBlock pressBlock;
+        Vector3 pressLocal;
+        float pressure, pressedAt;
+        bool ownsBlock;
+
+        // CharacterLife resolves the palm after this pet's late bone pass.
+        // Apply contact immediately and leave the relaxing print on the moving head.
+        internal void PressFur(Vector3 palmWorld, float force)
+        {
+            if (!isActiveAndEnabled || !head.joint || force <= 0) return;
+            if (pressBlock == null)
+            {
+                pressBlock = new MaterialPropertyBlock();
+                // ModelLibrary appends far after near. The smooth shark has no shell slots.
+                var near = GetComponentInChildren<SkinnedMeshRenderer>(true);
+                var slots = near ? near.sharedMaterials : null;
+                if (slots != null && slots.Length > 1 && slots[1] && slots[1].HasProperty(FurPress)) coat = near;
+            }
+            if (!coat) return;
+            pressLocal = head.joint.InverseTransformPoint(palmWorld);
+            pressedAt = Time.time;
+            if (pressure <= 0)
+            {
+                coat.GetPropertyBlock(pressBlock);
+                ownsBlock = pressBlock.isEmpty;
+            }
+            pressure = Mathf.Clamp01(force);
+            WritePress(palmWorld, pressure);
+        }
+
+        void WritePress(Vector3 point, float amount)
+        {
+            if (amount <= 0) pressure = 0;
+            pressBlock.SetVector(FurPress, new Vector4(point.x, point.y, point.z, amount));
+            coat.SetPropertyBlock(amount <= 0 && ownsBlock ? null : pressBlock);
+        }
 
         // 12-13 (QX-C, pet motion): Use the same component for battle eyes without enrolling a parented pet in field gaze or breathing.
         internal static PetLife BindFace(GameObject model, Animator an)
@@ -192,6 +233,7 @@ namespace Lingmu.World
                 else if ((id == Pop && t > .23f && t < .76f) || (id == Joy && (springs ? springs.HappyEyes(t) : Mathf.Repeat(t, 1) < .65f))) cue = "happy";
                 else if (springs) cue = springs.WildExpression;
             }
+            if (EnjoyingCare && sampled == Time.frameCount) cue = "happy";
             ShowFace(Time.time < release && requested != null ? requested : cue);
         }
 
@@ -433,6 +475,7 @@ namespace Lingmu.World
 
         void OnDisable()
         {
+            if (pressure > 0 && coat) WritePress(Vector3.zero, 0);
             // 12-13 (QX-C, pet motion): Do not leak a dazed expression into a pooled actor or a later model preview.
             requested = null;
             ShowFace(null);
@@ -468,6 +511,12 @@ namespace Lingmu.World
         void LateUpdate()
         {
             if (animator && (!springs || !springs.isActiveAndEnabled)) ApplyPose();
+            if (pressure > 0 && coat)
+            {
+                float t = (Time.time - pressedAt) / .22f;
+                if (!head.joint || t >= 1) WritePress(Vector3.zero, 0);
+                else WritePress(head.joint.TransformPoint(pressLocal), Mathf.SmoothStep(pressure, 0, t));
+            }
         }
 
         // 12-13 (QW, owner feedback): Lift diagonal pairs on a turn. Put the planted leg back before sampling a new stride. 建议

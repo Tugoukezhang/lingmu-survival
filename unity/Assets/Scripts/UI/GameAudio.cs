@@ -55,6 +55,7 @@ namespace Lingmu.UI
             for (int i = 0; i < notes.Length; i++) { notes[i] = gameObject.AddComponent<AudioSource>(); notes[i].playOnAwake = false; }
             // the generated scenes have no AudioListener; all our sounds are 2D, so one on this object is enough
             if (!FindAnyObjectByType<AudioListener>()) gameObject.AddComponent<AudioListener>();
+            if (Application.platform == RuntimePlatform.WebGLPlayer) Prepare(Clip("Sfx/click"));
         }
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
@@ -244,6 +245,14 @@ namespace Lingmu.UI
             ApplyVolumes();
         }
 
+        // The browser decodes on a separate thread. Reading length before it has a buffer returns zero.
+        static bool Prepare(AudioClip clip)
+        {
+            if (!clip) return false;
+            if (clip.loadState == AudioDataLoadState.Unloaded) clip.LoadAudioData();
+            return clip.loadState == AudioDataLoadState.Loaded;
+        }
+
         void UpdateNear()
         {
             float step = Time.unscaledDeltaTime / NearFadeTime;
@@ -254,8 +263,13 @@ namespace Lingmu.UI
                 var s = near[i];
                 if (nearLevel[i] > 0 && !s.isPlaying)
                 {
-                    if (!s.clip) s.clip = Clip("Ambience/" + NearClips[i]);
-                    if (!s.clip) { nearLevel[i] = 0; continue; }
+                    var clip = s.clip ? s.clip : Clip("Ambience/" + NearClips[i]);
+                    if (!clip || (Application.platform == RuntimePlatform.WebGLPlayer && !Prepare(clip)))
+                    {
+                        nearLevel[i] = 0;
+                        continue;
+                    }
+                    if (!s.clip) s.clip = clip;
                     s.time = Random.Range(0, s.clip.length * .9f);   // not always the same bar of the loop
                     s.Play();
                 }

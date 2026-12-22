@@ -57,7 +57,7 @@ namespace Lingmu.UI
             // 12-12 (QT, precision round): Cache the speech paper, medal and pointer with the pooled world label. 建议
             public Image plate, icon, tail;
             // 12-13 (QW, owner feedback): 物件图标直接使用标签底色，移除多余底座节点。 建议
-            public RectTransform speech, nameTint;
+            public RectTransform speech, speechTip, nameTint;
             public RectTransform meter;
             public TextMeshProUGUI text;
             public CanvasGroup group;
@@ -121,7 +121,8 @@ namespace Lingmu.UI
                 v.tail = Panel(v.plate.transform, "tail", FloatInk, Direction, false);
                 v.tail.Dock(.5f, 0, .5f, .5f, 0, -4, 26, 12).localRotation = Quaternion.Euler(0, 0, 180);
                 v.speech = Panel(v.plate.transform, "speech", Color.white, GoalWash, false).rectTransform.Fill();
-                Tail(v.speech, 46, Cream, WoodMid);
+                v.speechTip = Rect("speech tip", v.speech).Dock(.5f, 0, .5f, 0, 0, 0, 52, 25);
+                Tail(v.speechTip, 26, Cream, WoodMid);
                 v.nameTint = Panel(v.speech, "name tint", Picked, Capsule, false).rectTransform;
                 // 12-13 (QW, owner feedback): 图标和文本共用同一张标签，留足左边距。 建议
                 v.icon = KitImage(v.plate.transform, "quest_mark", 36);
@@ -552,6 +553,12 @@ namespace Lingmu.UI
             float reach = Mathf.Max(0, (rect.width - rect.height) * .5f);
             float dx = PropSpot(item.spot) ? Mathf.Clamp(item.screen.x - rect.center.x, -reach, reach) : 0;
             slot.tail.rectTransform.anchoredPosition = new Vector2(dx, -4);
+            if (item.spot?.kind == "npc")
+            {
+                // Point at the speaker even when another label shifts the bubble sideways.
+                float limit = Mathf.Max(0, rect.width * .5f - 40);
+                slot.speechTip.anchoredPosition = new Vector2(Mathf.Clamp(item.screen.x - rect.center.x, -limit, limit), 0);
+            }
         }
 
         bool TryLabelRect(WorldLabel item, Vector2 size, UnityEngine.Rect head, out UnityEngine.Rect rect)

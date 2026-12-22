@@ -7,7 +7,7 @@ using UnityEngine;
 // longitudinal knuckle falloffs and share the skin only between adjacent digits.
 public class LingmuHandBake : AssetPostprocessor
 {
-    public override uint GetVersion() => 9;
+    public override uint GetVersion() => 11;
     public override int GetPostprocessOrder() => 70;
 
     void OnPostprocessModel(GameObject model)
@@ -148,6 +148,32 @@ public class LingmuHandBake : AssetPostprocessor
         var shading = new List<Vector3>(mesh.normals);
         var volume = new List<Vector4>(mesh.tangents);
         var colors = new List<Color32>(mesh.colors32);
+        // H01's new fingers sample a single UV triangle per hand. Carry their
+        // broad skin values in the existing signed toon relief (R minus G).
+        bool hero = id == "H01_hero" && colors.Count == v.Length;
+        void Relief(int i, float value)
+        {
+            var c = colors[i];
+            int level = Mathf.RoundToInt(Mathf.Clamp(value, -.30f, .09f) * 255);
+            c.r = (byte)Mathf.Max(0, level);
+            c.g = (byte)Mathf.Max(0, -level);
+            colors[i] = c;
+        }
+        // Grade the original palm and thumb before duplicating the UV rim.
+        if (hero)
+            for (int i = 0; i < v.Length; ++i)
+            {
+                float x = Mathf.Abs(v[i].x) / unit;
+                if (x <= 258) continue;
+                float y = v[i].y / unit;
+                float back = Mathf.SmoothStep(0, 1, (Mathf.Abs(v[i].z) / unit - 562) / 24);
+                float thumb = Mathf.SmoothStep(0, 1, (-y - 53) / 22);
+                float pad = Mathf.Clamp01(1 - Mathf.Abs(y + 28) / 28);
+                float tone = Mathf.Lerp(-.056f - .10f * pad, .049f * pad, back) + thumb * .047f;
+                var c = colors[i];
+                float old = (c.r - c.g) / 255f;
+                Relief(i, Mathf.Lerp(old, old * .58f + tone, Mathf.SmoothStep(0, 1, (x - 258) / 28)));
+            }
         var uv = new List<Vector2>(mesh.uv);
         if (lumi)
         {
@@ -264,6 +290,13 @@ public class LingmuHandBake : AssetPostprocessor
                 int seam = Vertex(points[next], shading[next], rig[next]);
                 volume[seam] = volume[next];
                 if (colors.Count > 0) colors[seam] = colors[next];
+                if (hero)
+                {
+                    // The finger island is slightly darker than the original back of H01's hand.
+                    float back = Mathf.SmoothStep(0, 1, (Mathf.Abs(points[next].z) / unit - 574) / 10);
+                    var shade = colors[next];
+                    Relief(seam, (shade.r - shade.g) / 255f + .04f * back);
+                }
                 palm.Add(seam);
                 if (!chain.TryGetValue(points[next], out var b) || !chain.TryGetValue(b, out var c)) return false;
                 next = rim[(b,c)];
@@ -355,6 +388,18 @@ public class LingmuHandBake : AssetPostprocessor
                         }
                         n.z *= heightSign;
                         ring[k] = Vertex(new Vector3(x*sign, py, pz*heightSign) * unit, n, w);
+                        if (hero)
+                        {
+                            // Keep the outside silhouette clean. Only facing sides cast
+                            // a soft shadow into the gaps and it falls off towards the tip.
+                            bool inside = c > 0 ? digit < 3 : digit > 0;
+                            float gap = inside ? c * c * (1 - f * f) : 0;
+                            float tipLight = Mathf.SmoothStep(0, 1, (f - .72f) / .28f);
+                            // Round each pad into the light, with a shallow fold before the fingertip.
+                            float fold = Mathf.Max(0, 1 - Mathf.Abs(f - .59f) * 6);
+                            float roll = .085f * s - .043f - .23f * gap - .056f * fold;
+                            Relief(ring[k], Mathf.Lerp(roll, .062f, tipLight));
+                        }
                         if (i == 0) web[digit,k] = ring[k];
                     }
                     if (prior != null)
@@ -366,6 +411,7 @@ public class LingmuHandBake : AssetPostprocessor
                     prior = ring;
                 }
                 int apex = Vertex(new Vector3(end*sign,y + away[digit],z[digit]*heightSign) * unit, Vector3.right * sign, weight);
+                if (hero) Relief(apex, .062f);
                 for (int k = 0; k < 12; ++k) Face(prior[k], prior[(k+1)%12], apex);
             }
             // Follow the palm's broad light at the knuckles. The original lighting

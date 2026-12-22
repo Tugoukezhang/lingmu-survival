@@ -258,6 +258,8 @@ namespace Lingmu.World
                 SwingArm(9, handL, -right, ahead, -swing, -follow, run, weight);
                 SwingArm(11, handR, right, ahead, swing, follow, run, weight);
             }
+            // Pin the palm after breathing and the final shoulder roll.
+            if (hero && life && life.Caring) life.StrokeCoat();
         }
     }
 }

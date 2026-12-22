@@ -23,6 +23,7 @@ Shader "Lingmu/FurShell"
         // 12-13 (QW, owner feedback): Default to the old apricot hue. Zero strength leaves non-arena pets untouched. 建议
         [HideInInspector] _GaleHit ("Gale contact light", Range(0, 1)) = 0
         [HideInInspector] _GaleHitTint ("Gale element light", Vector) = (1, 0.51, 0.18, 1)
+        [HideInInspector] _FurPress ("Palm and pressure", Vector) = (0, 0, 0, 0)
         _Shell ("Shell (0 root .. 1 tip)", Range(0, 1)) = 0.5
         _FurLength ("Fur length (m, World/Fur.cs sets it from the model height)", Float) = 0.01
         _Density ("Locks per model height", Float) = 80
@@ -120,6 +121,7 @@ Shader "Lingmu/FurShell"
                 half _GaleHit;
                 half4 _GaleHitTint;
                 half _Wisp;
+                float4 _FurPress;
             CBUFFER_END
 
             // 12-12 (QT, precision round): UV3 holds bind-pose object coordinates. Limit the sphere to the muzzle and cheeks, fading out towards the fringe, ears and collar. 建议
@@ -220,7 +222,7 @@ Shader "Lingmu/FurShell"
                 // 12-12 (QQ, GPT round 8 #1): Share the fog interpolator with the dorsal mask to keep the mobile slot count unchanged.
                 // 12-12 (QR, review round 9): Pack facing into the existing fog interpolator.
                 // 12-12 (QT, precision round): Carry cheek weight with fog, leaving the strand coordinates intact. 建议
-                half3 grow : TEXCOORD2; float3 bind : TEXCOORD3; half4 fogDorsal : TEXCOORD4;
+                half3 grow : TEXCOORD2; float4 bind : TEXCOORD3; half4 fogDorsal : TEXCOORD4;
             };
 
             Varyings vert(Attributes v)
@@ -237,7 +239,7 @@ Shader "Lingmu/FurShell"
                 float2 faceXY;
                 o.fogDorsal.w = FaceVolume(v.bind, vol, faceXY);
                 float k = _Shell;
-                o.bind = v.bind * _Density;
+                o.bind = float4(v.bind * _Density, 0);
                 // Resolve individual shells as a continuous edge, even with four
                 // layers on mobile. Plum fur has greater contrast at the rim.
                 if (_CombedLayers > .5)
@@ -255,6 +257,21 @@ Shader "Lingmu/FurShell"
                     float2 tips = float2(v.bind.x - .84 * v.bind.y, -.16 * v.bind.x - v.bind.z);
                     tips = tips * 2.05 + float2(.013, .008) * (_Shell * _Shell);
                     o.bind.xy = lerp(roots, tips, _Wisp) * _PlumeScale;
+                }
+                // The whole strand samples one palm footprint at its unexpanded root.
+                // Keep the painted face, roots and existing mobile layer spacing intact.
+                UNITY_BRANCH if (_FurPress.w > 0)
+                {
+                    float3 d = ws - _FurPress.xyz;
+                    float touch = (1 - smoothstep(.0004, .005625, dot(d, d) + 2 * d.y * d.y))
+                        * smoothstep(.04, .50, grow.y) * (1 - o.fogDorsal.w);
+                    o.bind.w = touch * _FurPress.w;
+                    ws.y -= .004 * o.bind.w;
+                    float lengthUp = max(.00001, _FurLength * (1 - _Comb));
+                    float sink = touch * min(.78 * lengthUp * k, .006 * _Shell * _FurPress.w);
+                    k -= sink / lengthUp;
+                    // A little sideways yield at the edge of the palm, mostly at the tips.
+                    ws += (d - grow * dot(d, grow)) * (14 * sink * _Shell);
                 }
                 ws += grow * (_FurLength * k);
                 ws.y -= _FurLength * _Comb * k * _Shell;   // combed: the tips settle downward
@@ -291,7 +308,7 @@ Shader "Lingmu/FurShell"
             {
                 half k = _Shell;
                 // 12-12 (QT, precision round): The imported vertical axis is Z. Fade unresolved locks to stable coverage across all layers and keep hardware and eyelids bare. 建议
-                float3 q = i.bind * float3(1.0, 1.0, 0.72);
+                float3 q = i.bind.xyz * float3(1.0, 1.0, 0.72);
                 half s = 0.5h;
                 half tuft = 0.0h;
                 half fibre = 0.0h;
@@ -405,6 +422,7 @@ Shader "Lingmu/FurShell"
                 // Carry the body's plum shadow into the roots. Otherwise a bright
                 // duplicate of every fold shows through the darker neighbouring lock.
                 col *= 1.0h - _Finish.y * coat * (1 - i.fogDorsal.w) * (.235h + .12h * (1 - shadow));
+                col *= 1.0h - i.bind.w * pile * half3(.20h, .24h, .26h);
                 col = lerp(MixFog(col, i.fogDorsal.x), col, _FogKeep);
                 // 12-12 (QR, review round 9): Keep the ±8% cue through fog, warming only the front by 1–2% 建议
                 half front = i.fogDorsal.z;

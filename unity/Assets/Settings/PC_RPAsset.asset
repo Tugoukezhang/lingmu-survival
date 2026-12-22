@@ -27,7 +27,6 @@ MonoBehaviour:
   m_HDRColorBufferPrecision: 0
   m_MSAA: 4
   m_RenderScale: 1
-  # // 12-13 (QX, battle 2.0): Mild native-resolution FSR1 sharpening after SMAA on desktop. Keep overlay HUD out of the post chain. 建议
   m_UpscalingFilter: 3
   m_FsrOverrideSharpness: 1
   m_FsrSharpness: 0.22
@@ -44,7 +43,6 @@ MonoBehaviour:
   m_ProbeVolumeSHBands: 1
   m_MainLightRenderingMode: 1
   m_MainLightShadowsSupported: 1
-  # // 12-13 (QX, battle 2.0): Retain four cascades and give each a sharper edge on desktop. 建议
   m_MainLightShadowmapResolution: 4096
   m_AdditionalLightsRenderingMode: 1
   m_AdditionalLightsPerObjectLimit: 4

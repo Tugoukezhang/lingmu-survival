@@ -10,7 +10,16 @@ namespace Lingmu.World
     {
         public bool Hold;                       // eyes stay closed while set
         Renderer[] rs; Material[][] open, shut;
-        float next, until; bool isShut, twice;
+        float next, started = -1, until = -1;
+        bool isShut, twice;
+        // The character shader draws a travelling lid. Keep atlas swaps for held poses,
+        // portrait fallback, and pets, which do not use this channel.
+        internal float Curtain => Hold ? 1 : Mathf.SmoothStep(0, 1, (Time.time - started) / .08f)
+            * Mathf.SmoothStep(1, 0, (Time.time - until) / .10f);
+
+        internal void DeferUntil(float time) => next = Mathf.Max(next, time);
+
+        internal bool Closed => isShut;
         static readonly Dictionary<(Material, Texture), Material> closedOf = new Dictionary<(Material, Texture), Material>();
         static readonly int BaseMap = Shader.PropertyToID("_BaseMap");
 
@@ -53,6 +62,7 @@ namespace Lingmu.World
             float t = Time.time;
             if (!Hold && t >= next)
             {
+                started = t;
                 until = t + Random.Range(0.09f, 0.13f);
                 twice = !twice && Random.value < 0.2f;
                 next = until + (twice ? Random.Range(0.1f, 0.16f) : Random.Range(2f, 6f));
@@ -64,22 +74,26 @@ namespace Lingmu.World
         // One eyelid beat at a phrase break. Keep held poses and avoid a random second blink.
         internal void CloseForBeat(float seconds)
         {
-            if (Hold || isShut || !isActiveAndEnabled || rs == null) return;
-            until = Time.time + seconds;
+            if (Hold || !isActiveAndEnabled || rs == null) return;
+            if (!isShut) started = Time.time;
+            until = Mathf.Max(until, Time.time + seconds);
             twice = false;
             next = Mathf.Max(next, until + 1f);
-            Set(true);
+            if (!isShut) Set(true);
         }
 
         // Only finish a spontaneous blink. A held expression still belongs to the actor.
         internal void ForPortrait()
         {
-            if (Hold || !isShut) return;
-            until = Time.time;
-            Set(false);
+            if (Hold) return;
+            until = -1;
+            if (isShut) Set(false);
+            // The shutter can fire between Update and rendering, during either part of a blink.
+            var actor = GetComponentInChildren<CharacterLife>();
+            if (actor) actor.OpenForPortrait();
         }
 
-        void OnDisable() { if (isShut) Set(false); }
+        void OnDisable() { until = -1; if (isShut) Set(false); }
 
         void Set(bool s)
         {
