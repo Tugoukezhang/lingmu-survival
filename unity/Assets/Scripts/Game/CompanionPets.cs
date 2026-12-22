@@ -85,14 +85,15 @@ namespace Lingmu.Game
             // 12-12 (QR, review round 9): Disabling the old skin restores its bones before deferred destruction.
             if (skin) { skin.SetActive(false); Destroy(skin); }
             Uid = p.uid; species = p.species; evolved = e; human = h;
-            // 12-13 (QW, owner feedback): Per-species evolved display height from the approved design (evo_design.md). 建议
-            float growth = species switch { "pup" or "shadecat" => 1.25f, "acorn" => 1.20f, "shark" => 1.30f, "starbear" => 1.28f, _ => 1.22f };
-            height = h ? 1.04f : (species is "starbear" or "shark" ? .71f : .59f) * (e ? growth : 1);
             pose.localPosition = Vector3.zero; pose.localRotation = Quaternion.identity; pose.localScale = Vector3.one;
             // 12-12 (QR, review round 9): Use the rig actually placed, even when a human skin falls back to the animal. Preserve facing on a swap.
             string key = SkinKey(species, e, h);
             rig = key.EndsWith("_human", System.StringComparison.Ordinal) ? "human" : species;
-            skin = ModelLibrary.Place(key, pose, transform.position, height, true, transform.eulerAngles.y);
+            // Only a grown model shows the grown size.
+            bool grown = e && key != "pet_" + species;
+            height = rig == "human" ? 1.04f : PetClips.Height(species, grown);
+            skin = rig == "human" ? ModelLibrary.Place(key, pose, transform.position, height, true, transform.eulerAngles.y)
+                : ModelLibrary.PlacePet(key, pose, transform.position, PetClips.Body(species, grown), transform.eulerAngles.y);
             // 12-12 (QR, review round 9): Size the idle step to the pet, excluding the contact shadow and mood tag.
             var body = skin.GetComponentInChildren<SkinnedMeshRenderer>();
             var size = body ? body.bounds.size : Vector3.one * height;
@@ -113,15 +114,14 @@ namespace Lingmu.Game
             // 12-13 (QW, owner feedback): Scale the gaze and pivot arcs to the actual placed skin, including an evolved companion.
             life = PetLife.Add(skin, rig, transform, height);
             // Points on the forehead in the imported head joint's local units.
-            bool upgraded = e && key != "pet_" + species;
             crown = rig switch
             {
-                "fox" => upgraded ? new(-0.0000681f, 0.0027487f, 0.0018052f) : new(.000381f, .0027918f, .000101f),
-                "shadecat" => upgraded ? new(-.0012011f, .0056361f, -.0012528f) : new(-.0004529f, .0027045f, -.0004691f),
-                "pup" => upgraded ? new(0.0004485f, 0.0049759f, 0.0016746f) : new(.0019216f, .0046866f, -.0004177f),
-                "acorn" => upgraded ? new(-0.1047722f, 0.5265640f, 0.0402928f) : new(-0.1427526f, 0.3685142f, 0.0984763f),
-                "starbear" => upgraded ? new(-0.0004368f, 0.0042984f, -0.0037206f) : new(-0.0012170f, 0.0028388f, -0.0026111f),
-                "shark" => upgraded ? new(-0.0014317f, 0.0061476f, -0.0013097f) : new(-0.0011862f, 0.0044928f, -0.0016667f),
+                "fox" => grown ? new(-.0000562f, .0022666f, .0014886f) : new(.000381f, .0027918f, .000101f),
+                "shadecat" => grown ? new(-.0009652f, .0045292f, -.0010067f) : new(-.0004529f, .0027045f, -.0004691f),
+                "pup" => grown ? new(.0003610f, .0040046f, .0013477f) : new(.0019216f, .0046866f, -.0004177f),
+                "acorn" => grown ? new(-.0878340f, .4414361f, .0337788f) : new(-0.1427526f, 0.3685142f, 0.0984763f),
+                "starbear" => grown ? new(-.0003433f, .0033783f, -.0029242f) : new(-0.0012170f, 0.0028388f, -0.0026111f),
+                "shark" => grown ? new(-.0011079f, .0047573f, -.0010135f) : new(-0.0011862f, 0.0044928f, -0.0016667f),
                 _ => default
             };
             idleIn = life.Range(3.2f, 6.1f);

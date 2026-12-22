@@ -103,10 +103,10 @@ namespace Lingmu.Game
             area = a; id = wildId; species = sp; level = lv; temper = Stealth.TemperOf(sp);
             home = target = at; transform.position = at;
             float angle = Random.value * Mathf.PI * 2; face = new Vector2(Mathf.Cos(angle), Mathf.Sin(angle));
-            float h = modelHeight = sp is "starbear" or "shark" ? .75f : .65f;
+            float h = modelHeight = PetClips.Height(sp, false);   // the size it keeps at home
             // 12-12 (QR, review round 9): Scale about the planted feet. Leave the collider, notice ring and tag on the logical root.
             pose = PropFx.Child(transform, "pose", Vector3.zero);
-            model = ModelLibrary.Place("pet_" + sp, pose, at, h, true, 0).transform;
+            model = ModelLibrary.PlacePet("pet_" + sp, pose, at, PetClips.Body(sp, false), 0).transform;
             // 12-13 (QW, owner feedback): Normalize gaze and turn steps to the actual wild size.
             life = PetLife.Add(model.gameObject, sp, transform, h);
             // 12-12 (QQ, GPT round 8 #1): Opt in once after placement has built the model and its initial shell slots, never from Update.
@@ -117,7 +117,7 @@ namespace Lingmu.Game
                 anim.applyRootMotion = false;
                 foreach (var p in anim.parameters) if (p.name == "Speed" && p.type == AnimatorControllerParameterType.Float) speedParam = true;
             }
-            SolidBody.Add(gameObject, h * .45f);
+            SolidBody.Add(gameObject, sp is "starbear" or "shark" ? .34f : .29f);
             DisplayName = GameData.Species(sp).name;
             WorldTag.ForWild(this, h + .32f);
             noticeRing = ExpeditionRing.Create(transform, "notice ring", at + Vector3.up * ExpeditionRing.GroundLift,

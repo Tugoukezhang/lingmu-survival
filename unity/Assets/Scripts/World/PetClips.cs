@@ -47,92 +47,72 @@ namespace Lingmu.World
             return null;
         }
 
-        // How fast each rig's walk / run clip carries the body over the ground at playback speed 1, in body heights per second
-        // (how fast a planted paw slides back in the in-place clip: tools/blender/pet_qa.py "ground"). Stride() plays the Move
-        // state faster or slower with it, so the feet keep pace with the ground instead of skating. Measure again whenever a
-        // pet's walk or run is remade; unmeasured rigs use the fallback.
-        static readonly System.Collections.Generic.Dictionary<string, (float walk, float run)> Ground = new()
+        // 12-22 (Claude, owner: "动起来很死板"): walk, trot and gallop (the two upright pets: walk, jog, run), authored in
+        // tools/blender/pet_gait.py, whose GAITS holds the same numbers; the shadow cat's are divided by its .873 height here.
+        // speed: body heights a second at normal playback, where the paws stand still on the ground; frames: 1/30 s, one stride.
+        static readonly System.Collections.Generic.Dictionary<string, Gait[]> Gaits = new()
         {
-            // 11-28 (2nd round, owner: "步频过快，像开了 2 倍速"): Antigravity remade every walk / run with long, slow strides
-            // (walk loop 0.8 s, run loop 0.5 s with a flight phase), measured every frame by Claude (tools/blender/pet_qa.py)
-            ["fox"] = (.912f, 5.63f),
-            // 12-13 (QW, owner feedback): Shorter contact windows reach the existing catch-up speed without exceeding the playback cap. 建议
-            ["pup"] = (1.013f, 5.55f),
-            ["acorn"] = (.895f, 5.55f),
-            ["shadecat"] = (1.077f, 5.55f),
-            ["shark"] = (.977f, 5.814f),       // two-legged
-            ["starbear"] = (1.392f, 4.62f),
-            ["human"] = (.49f, 1.33f),     // the human forms use the same kind of clips as the hero (PlayerMover walkRef / runRef)
+            ["fox"] = Set(102, (.92f, 15), (2.05f, 12), (4.05f, 12)),
+            ["pup"] = Set(94, (.92f, 16), (2.05f, 12), (4.05f, 12)),
+            ["acorn"] = Set(97, (.60f, 11), (1.60f, 9), (3.30f, 10)),
+            ["shadecat"] = Set(118, (.985f, 17), (2.234f, 12), (4.296f, 12)),
+            ["shark"] = Set(102, (.60f, 13), (1.65f, 11), (3.30f, 9)),
+            ["starbear"] = Set(112, (.70f, 15), (1.75f, 12), (3.20f, 11)),
         };
-        // 11-28 owner: pets "步频过快，像开了 2 倍速". Following the hero (2.4 m/s) the old short-stride runs played at up to
-        // 2.2x. With the long-stride runs a pet following the hero plays its run at about 1.2x; never above the hero's cap.
-        public const float MaxPlayback = 1.35f;
 
-        // Speed parameter (Move blend tree: idle 0, walk 1, run 2) and playback rate for a pet h metres tall moving at v m/s.
-        public static (float param, float rate) Stride(string rig, float v, float h)
+        // 12-22 (Claude): how big a pet stands outside the arena, in metres for one unit of its model. A young pet is one unit tall,
+        // the shadow cat .873. The grown form is the same animal, bigger; growth from the approved design (evo_design.md). 建议
+        public static float Body(string species, bool grown) => species switch
         {
-            var (gw, gr) = Ground.TryGetValue(rig ?? "", out var g) ? g : (.3f, .9f);
-            float walk = gw * h, run = Mathf.Max(gr, gw * 1.5f) * h;
-            float walkTop = Mathf.Min(walk * 1.6f, run * .8f), runFrom = run * 1.15f;
-            float param = v < walk ? v / walk : v <= walkTop ? 1 : 1 + Mathf.Clamp01((v - walkTop) / Mathf.Max(.01f, runFrom - walkTop));
-            float reference = param <= 1 ? walk : Mathf.Lerp(walk, run, param - 1);
-            return (param, v > .05f ? Mathf.Clamp(v / reference, .8f, MaxPlayback) : 1);
-        }
+            "fox" => .55f, "pup" => .52f, "acorn" => .47f, "shark" => .60f, "starbear" => .63f, "shadecat" => .61f, _ => .55f
+        } * (!grown ? 1 : species switch { "pup" or "shadecat" => 1.25f, "acorn" => 1.20f, "shark" => 1.30f, "starbear" => 1.28f, _ => 1.22f });
+        public static float Height(string species, bool grown) => Body(species, grown) * (species == "shadecat" ? .873f : 1);
 
-        // 12-12 (QR, review round 9): Follow the accepted step. Limit pose jumps on gait changes without filtering speed twice. 建议
-        // 12-13 (QW, owner feedback): Compare state hashes during travel without allocating per frame.
+        static Gait[] Set(float idle, (float v, float n) walk, (float v, float n) trot, (float v, float n) run) =>
+            new Gait[] { new(0, 0, idle), new(1, walk.v, walk.n), new(1.5f, trot.v, trot.n), new(2, run.v, run.n) };
+        // the human forms use the same kind of clips as the old hero
+        static readonly Gait[] Human = { new(0, 0, 368), new(1, .49f, 56), new(2, 1.33f, 30) };
+        internal static Gait[] GaitsOf(string rig) => rig != null && Gaits.TryGetValue(rig, out var set) ? set : Human;
+
+        // 11-28 owner: pets "步频过快，像开了 2 倍速". Above this the body outruns the paws a little instead.
+        public const float MaxPlayback = 1.5f;
+
         internal static readonly int MoveId = Animator.StringToHash("Move");
         internal static readonly int SpeedId = Animator.StringToHash("Speed");
         internal const float Stopped = .04f;
-        // 12-13 (QW, owner feedback): Ratios of the authored cycle lengths. Unity blends normalized phases, not velocities. 建议
-        static (float idle, float run) Periods(string rig) => rig switch
-        {
-            "fox" => (90f / 22, 12f / 22),
-            "pup" => (81f / 20, 12f / 20),
-            "acorn" => (78f / 18, 10f / 18),
-            "shark" => (84f / 18, 10f / 18),
-            "starbear" => (102f / 16, 14f / 16),
-            _ => (93f / 20, 12f / 20)
-        };
 
-        // 12-13 (QW, owner feedback): Ease into and out of contact. Match the distance of the blend actually being played, including slow approaches. 建议
-        internal static void Travel(Animator an, string rig, float v, float height, bool acting)
+        // Animals change gait instead of mixing two: halfway between a trot and a gallop the legs of a blend cancel each other
+        // out. The change comes a little before midway (as a ratio), so that steps get longer rather than hurried, and later on
+        // the way up than on the way down. Below a walk the stride shortens into standing.
+        static float Pick(Gait[] set, float speed, float now)
         {
-            if (rig == "human" || height <= 0 || !Ground.TryGetValue(rig ?? "", out var g))
-            {
-                var (param, rate) = GroundStride(rig, v, height);
-                an.SetFloat(SpeedId, Mathf.MoveTowards(an.GetFloat(SpeedId), param, 12 * Time.deltaTime));
-                an.speed = acting ? 1 : rate;
-                return;
-            }
-            var (idle, run) = Periods(rig);
-            float speed = v <= Stopped ? 0 : v / height;
-            float wanted = speed < g.walk ? idle * speed / (idle * speed + g.walk - speed)
-                : speed >= g.run ? 2 : 1 + (speed - g.walk) / (speed - g.walk + run * (g.run - speed));
-            // 12-13 (QX-C, pet motion): The shark's long walk plant skates when a trace of sprint enters. Carry the first 15% with playback rate. 建议
-            if (rig == "shark" && speed >= g.walk && speed <= g.walk * 1.15f) wanted = 1;
-            float mix = Mathf.MoveTowards(an.GetFloat(SpeedId), wanted, 12 * Time.deltaTime);
-            an.SetFloat(SpeedId, mix);
-            float support = mix <= 1 ? mix * g.walk / Mathf.Lerp(idle, 1, mix)
-                : Mathf.Lerp(g.walk, run * g.run, mix - 1) / Mathf.Lerp(1, run, mix - 1);
-            an.speed = acting || speed == 0 || support == 0 || an.IsInTransition(0)
-                ? 1 : Mathf.Clamp(speed / support, .75f, MaxPlayback);
+            if (speed <= 0) return 0;
+            if (speed < set[1].speed) return Gait.Blend(set, speed);
+            int i = 1;
+            while (i < set.Length - 1 && speed > Mathf.Sqrt(set[i].speed * set[i + 1].speed) * (now > set[i].at + .01f ? .85f : 1)) i++;
+            return set[i].at;
         }
 
-        // 12-13 (QW, owner feedback): Gale keeps its existing pose policy while sharing the measured cycle lengths.
-        internal static (float param, float rate) GroundStride(string rig, float v, float height)
-        {
-            if (v <= Stopped || height <= 0) return (0, 1);
-            if (rig == "human" || !Ground.TryGetValue(rig ?? "", out var g)) return Stride(rig, v, height);
-            float speed = v / height;
-            if (speed <= g.walk * MaxPlayback) return (1, speed / g.walk);
-            if (speed >= g.run) return (2, Mathf.Min(speed / g.run, MaxPlayback));
+        static float Rate(Gait[] set, float speed, float blend) =>
+            speed > 0 && blend > 0 ? Mathf.Clamp(speed / Mathf.Max(.01f, Gait.Pace(set, blend)), .6f, MaxPlayback) : 1;
 
-            // 12-13 (QW, owner feedback): Blend distance and duration separately. Avoid holding the low weights where the two stances diverge. 建议
-            float ratio = Periods(rig).run;
-            float mix = Mathf.Max(.65f, (speed - g.walk) / (speed - g.walk + ratio * (g.run - speed)));
-            float reference = Mathf.Lerp(g.walk, ratio * g.run, mix) / Mathf.Lerp(1, ratio, mix);
-            return (1 + mix, speed / reference);
+        // The Move tree (idle 0, walk 1, trot 1.5, run 2) and the playback rate for a pet `height` metres tall doing v m/s.
+        internal static void Travel(Animator an, string rig, float v, float height, bool acting)
+        {
+            var set = GaitsOf(rig);
+            float speed = v <= Stopped || height <= 0 ? 0 : v / height, now = an.GetFloat(SpeedId);
+            // through a gait change in an eighth of a second; stand still the moment the body does
+            float mix = Mathf.MoveTowards(now, Pick(set, speed, now), (speed == 0 || now < 1 ? 12 : 4) * Time.deltaTime);
+            an.SetFloat(SpeedId, mix);
+            an.speed = acting || an.IsInTransition(0) ? 1 : Rate(set, speed, mix);
+        }
+
+        // The same for the slingshot field, which eases the parameter and applies the playback itself.
+        internal static (float param, float rate) GroundStride(string rig, float v, float height, float now)
+        {
+            var set = GaitsOf(rig);
+            float speed = v <= Stopped || height <= 0 ? 0 : v / height, param = Pick(set, speed, now);
+            return (param, Rate(set, speed, param));
         }
 
         // The guardian's controller exposes the eight authored takes directly. The star bear uses its own equivalents.

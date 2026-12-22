@@ -310,6 +310,7 @@ public static class SceneKit
         AnimationClip Find(params string[] keys) => clips.FirstOrDefault(c => keys.Any(k => c.name.ToLowerInvariant().Contains(k)));
         var walk = Find("walk") ?? Find("run", "跑") ?? clips[0];
         var run = Find("run", "跑");
+        var trot = clips.FirstOrDefault(c => c.name == "trot");
         // 12-13 (QW, owner feedback): Keep dizzy_idle and look_around out of the pet's default Move slot regardless of FBX subasset order. 建议
         var idle = folder.StartsWith(Chars + "P0", System.StringComparison.Ordinal)
             ? clips.FirstOrDefault(c => c.name == "idle") ?? Find("idle", "breath", "look")
@@ -331,6 +332,7 @@ public static class SceneKit
         {
             tree.AddChild(idle ?? walk, 0);
             tree.AddChild(walk, 1);
+            if (trot) tree.AddChild(trot, 1.5f);
             if (run != null && run != walk) tree.AddChild(run, 2);          // Speed 2: fleeing / charging pets
         }
         if (idle == null) { var ch = tree.children; ch[0].timeScale = 0.12f; tree.children = ch; }
@@ -339,7 +341,7 @@ public static class SceneKit
         var sm = ctrl.layers[0].stateMachine;
         foreach (var c in clips)
         {
-            if (c == walk || c == run || c == idle || sm.states.Any(s => s.state.name == c.name)) continue;
+            if (c == walk || c == trot || c == run || c == idle || sm.states.Any(s => s.state.name == c.name)) continue;
             var st = sm.AddState(c.name); st.motion = c; st.iKOnFeet = true;   // humanoids keep their feet planted
             // 12-13 (QX-A r3): Seated takes are released by GaleTin, never by the standing Move transition.
             if (!c.isLooping && !(folder.StartsWith(Chars + "P0", System.StringComparison.Ordinal) &&
@@ -371,6 +373,32 @@ public static class SceneKit
         if (shared && clips.All(c => c)) return clips;
         Debug.LogError($"[SceneKit] H01 motion unusable (hero avatar {shared}, clips {string.Join(", ", clips.Select(c => c ? c.name : "missing"))})");
         return null;
+    }
+
+    // new pet clips from tools/blender/pet_build.py: import them and put the trot into the existing controllers
+    //   Unity.exe -batchmode -projectPath unity -executeMethod SceneKit.UpdatePetGait -quit
+    [MenuItem("Lingmu/Update Pet Gait")]
+    public static void UpdatePetGait()
+    {
+        AssetDatabase.Refresh();
+        foreach (var fbx in AssetDatabase.FindAssets("t:Model", new[] { Chars.TrimEnd('/') }).Select(AssetDatabase.GUIDToAssetPath).Where(p => p.StartsWith(Chars + "P0", System.StringComparison.Ordinal)))
+            if (((ModelImporter)AssetImporter.GetAtPath(fbx)).animationRotationError > .2f) AssetDatabase.ImportAsset(fbx, ImportAssetOptions.ForceUpdate);   // rules older than LingmuModelImport's
+        LingmuModelImport.FixClips();
+        foreach (var folder in AssetDatabase.GetSubFolders(Chars.TrimEnd('/')).Where(f => Path.GetFileName(f).StartsWith("P0", System.StringComparison.Ordinal)))
+        {
+            var name = Path.GetFileName(folder);
+            var ctrl = AssetDatabase.LoadAssetAtPath<AnimatorController>($"{Folder("Animators")}/{name}.controller");
+            if (!ctrl) { Debug.LogWarning("[SceneKit] no controller for " + name); continue; }
+            var clips = AssetDatabase.LoadAllAssetsAtPath($"{folder}/{name}.fbx").OfType<AnimationClip>().ToDictionary(c => c.name.StartsWith("__preview") ? c.name + c.GetInstanceID() : c.name);
+            var gait = new[] { "walk", "trot", "run" }.Select(n => clips[n]).ToArray();
+            var tree = (BlendTree)ctrl.layers[0].stateMachine.states.First(s => s.state.name == "Move").state.motion;
+            SetGait(tree, clips["idle"], gait);
+            foreach (var s in ctrl.layers[0].stateMachine.states)
+                if (s.state.motion is not BlendTree && (!s.state.motion || clips.TryGetValue(s.state.name, out var same) && s.state.motion != same)) s.state.motion = clips[s.state.name];
+            EditorUtility.SetDirty(tree); EditorUtility.SetDirty(ctrl);
+            Debug.Log($"[SceneKit] {name}: idle {clips["idle"].length:0.000} s, " + string.Join(", ", gait.Select(c => $"{c.name} {c.length:0.000} s{(c.isLooping ? "" : " NOT LOOPING")}")) + $", {ctrl.animationClips.Distinct().Count()} clips");
+        }
+        AssetDatabase.SaveAssets();
     }
 
     static void SetGait(BlendTree tree, AnimationClip idle, AnimationClip[] gait)

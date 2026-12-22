@@ -22,7 +22,12 @@ namespace Lingmu.World
         public static GameObject Place(string key, Transform parent, Vector3 at, float size, bool fitHeight, float yaw) =>
             Place(key, parent, at, size, fitHeight, yaw, blink: true);
 
-        internal static GameObject Place(string key, Transform parent, Vector3 at, float size, bool fitHeight, float yaw, bool blink)
+        // 12-22 (Claude): a pet is sized by its body, `body` metres for one unit of its model (PetClips.Body). Fitted by their
+        // bounds the grown forms, with their manes and crests, came out no bigger than the young, and no paw kept its pace.
+        public static GameObject PlacePet(string key, Transform parent, Vector3 at, float body, float yaw) =>
+            Place(key, parent, at, body, true, yaw, blink: true, fit: false);
+
+        internal static GameObject Place(string key, Transform parent, Vector3 at, float size, bool fitHeight, float yaw, bool blink, bool fit = true)
         {
             var e = Get ? Get.Find(key) : null;
             if (e == null || !e.model) { var miss = new GameObject("missing " + key); miss.transform.SetParent(parent, false); miss.transform.position = at; return miss; }
@@ -33,7 +38,7 @@ namespace Lingmu.World
             if (key == "thorn") DressThorn(g, at.y);
             g.transform.rotation = Quaternion.Euler(0, yaw + e.yaw, 0) * e.model.transform.rotation;
             var b = Bounds(g);
-            float now = fitHeight ? b.size.y : Mathf.Max(b.size.x, b.size.z);
+            float now = !fit ? 1 : fitHeight ? b.size.y : Mathf.Max(b.size.x, b.size.z);
             g.transform.localScale = e.model.transform.localScale * (size / Mathf.Max(now, 1e-4f));
             b = Bounds(g);
             float sink = key == "tree" ? -0.052f * size : 0f;   // sink the round tree's Tripo root disc just below the turf
@@ -255,7 +260,7 @@ namespace Lingmu.World
 
         // 12-07 (GPT review "the hero floats ~10 cm above his shadow"; the feet test measured 0.107 m): a skinned model's
         // renderer bounds reach below its soles, so a character stood on them hung in the air. Characters stand on their
-        // lowest skinned vertex in the pose they are made in instead (BakeMesh with scale: placed without the scale again).
+        // lowest skinned vertex in the pose they are made in instead (a bake with scale is in the renderer's own space).
         static float Lowest(GameObject g, float fallback)
         {
             float low = float.MaxValue; var baked = new Mesh();
@@ -263,7 +268,7 @@ namespace Lingmu.World
             {
                 if (!s.sharedMesh || s.name == "far") continue;
                 s.BakeMesh(baked, true);
-                var m = Matrix4x4.TRS(s.transform.position, s.transform.rotation, Vector3.one);
+                var m = s.transform.localToWorldMatrix;
                 foreach (var v in baked.vertices) low = Mathf.Min(low, m.MultiplyPoint3x4(v).y);
             }
             if (Application.isPlaying) Destroy(baked); else DestroyImmediate(baked);

@@ -25,19 +25,6 @@ namespace Lingmu.World
                 applied = true;
             }
 
-            // 12-13 (QW, owner feedback): Lift the whole weighted limb without changing its knee flexion or saving a pivot twice.
-            public void Lift(float up)
-            {
-                if (!joint || up <= 0) return;
-                if (!applied)
-                {
-                    original = joint.localRotation;
-                    origin = joint.localPosition;
-                    applied = true;
-                }
-                joint.position += Vector3.up * up;
-            }
-
             public void Restore()
             {
                 // 12-13 (QW, owner feedback): Restore before the next Animator sample, including culled and disabled poses.
@@ -68,8 +55,6 @@ namespace Lingmu.World
         PetLife friend;
         Bone backL, backR, armL, armR;
         float height, gazePitch, lead, trail, settle, cock, brakeNod;
-        // 12-13 (QW, owner feedback): The shark has a shorter support phase. The other five rigs share the same centre.
-        float midStep, runContact;
         int previous = -1;
         bool ambient;
         static readonly int listenId = Animator.StringToHash("listen"), stretchId = Animator.StringToHash("stretch");
@@ -277,9 +262,6 @@ namespace Lingmu.World
             life.height = height;
             if (owner && life.isActiveAndEnabled) nearby.Add(life);
             life.onTwo = species is "shark" or "starbear";
-            // 12-13 (QW, owner feedback): Contact half-widths from the measured stance windows in qwa2_motion.py. 建议
-            life.midStep = species == "shark" ? .22f : .255f;
-            life.runContact = species switch { "fox" => .095f, "pup" => .091f, "shark" => .09f, _ => .083f };
             var (frontL, frontR) = life.onTwo ? ("Left_UpperLeg", "Right_UpperLeg") : PetClips.Forelegs(species);
             // 12-13 (QW, owner feedback): The fox and shadecat have one numbered hip each. Pair the rear step with the opposite shoulder. 建议
             var (hindL, hindR) = species switch
@@ -528,39 +510,6 @@ namespace Lingmu.World
             leg.joint.position += Vector3.up * (.041f * height * lift * Mathf.Abs(swivel));
         }
 
-        // 12-13 (QW, owner feedback): Two individually clean arcs can drag when blended. Clear only the outgoing swing and leave the shared plant alone. 建议
-        void Swing(ref Bone leg, float phase, float contact, float heightGain)
-        {
-            float distance = Mathf.Abs(Mathf.Repeat(phase + .5f, 1) - .5f);
-            float t = Mathf.Clamp01((distance - contact) / .085f);
-            leg.Lift(heightGain * t * t * (3 - 2 * t));
-        }
-
-        // 12-13 (QW, owner feedback): Read the actual normalized phase after evaluation. Both end clips already have full clearance. 建议
-        void ClearSwing()
-        {
-            if (!stepL.joint || !animator || !animator.isInitialized || preview || animator.IsInTransition(0)) return;
-            var state = animator.GetCurrentAnimatorStateInfo(0);
-            if (state.shortNameHash != MoveId) return;
-            float speed = animator.GetFloat(PetClips.SpeedId);
-            float u = speed <= 1 ? speed : speed - 1;
-            if (u <= 0 || u >= 1) return;
-            float lift = height * (speed < 1 ? .048f : .037f) * 4 * u * (1 - u);
-            float phase = state.normalizedTime - midStep;
-            float contact = speed < 1 ? midStep - .021f : runContact;
-            // 12-13 (QX-C, pet motion): Broad soles on the upright pets and acorn drag at toe-off. Start clearance earlier, fading to zero on pure gaits. 建议
-            if (onTwo || shortTail)
-            {
-                lift = height * (speed < 1 ? .056f : .049f) * 4 * u * (1 - u);
-                contact = speed < 1 ? .17f : .064f;
-            }
-            Swing(ref stepL, onTwo ? phase - .5f : phase, contact, lift);
-            Swing(ref stepR, onTwo ? phase : phase - .5f, contact, lift);
-            if (onTwo) return;
-            Swing(ref backL, phase - .57f, contact, lift);
-            Swing(ref backR, phase - .07f, contact, lift);
-        }
-
         internal void ApplyPose()
         {
             if (sampled != Time.frameCount || (GameSession.I && GameSession.I.Battle != null)) return;
@@ -575,8 +524,6 @@ namespace Lingmu.World
                 Step(ref stepR, -cycle, 1, axes);
                 Step(ref backL, -cycle, -1, axes);
             }
-            // 12-13 (QW, owner feedback): The gait correction belongs to the late bone pass, never the mover's root.
-            ClearSwing();
             if (head.joint && Mathf.Abs(yaw) + Mathf.Abs(nod) + Mathf.Abs(tilt) > .05f)
                 head.Turn(axes * Quaternion.Euler(nod, yaw, tilt) * Quaternion.Inverse(axes));
 

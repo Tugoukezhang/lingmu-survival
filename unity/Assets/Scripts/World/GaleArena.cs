@@ -26,6 +26,8 @@ namespace Lingmu.World
             // holder and the artwork, at the feet; Wobble() rings its scale after every knock and adds the bounce, the
             // twirl, the dizzy sway and the lean into speed (QB-4: "宠物动作多样化")
             internal Transform jelly;
+            // 12-22 (Claude): the height its walk is measured in. DisplayHeight is the space it fills, crest and all.
+            internal float stride;
             // 12-12 (QT, precision round): Only the art root carries hit stretch, with a snapshot of the ordinary spring and its renderers. 建议
             internal PetView struckBy, relayFrom;
             internal float hitAt, press;
@@ -990,6 +992,7 @@ namespace Lingmu.World
             var model = ModelLibrary.Place(winged ? "boss_guardian" : skinKey ?? "pet_" + species, holder, holder.position,
                 winged ? GuardianSpan : v.DisplayHeight, !winged, holder.eulerAngles.y).transform;
             if (winged) v.height = ModelLibrary.Bounds(model.gameObject).size.y;
+            v.stride = model.localScale.y * (PetClips.Height(species, false) / PetClips.Body(species, false));
             var jelly = new GameObject("jelly").transform; jelly.SetParent(holder, false);
             // 12-12 (QR, review round 9): Replace the model's LateUpdate blob with a pooled ground wash that stays on the turf through jumps. 建议
             // 12-12 (QT, precision round): The arena supplies its own level ground and shadow. The exploration ground probe runs after capture.
@@ -1174,7 +1177,7 @@ namespace Lingmu.World
             {
                 // 12-13 (QW, owner feedback): Match the field's contact speed without changing the replay velocity. 建议
                 // 12-13 (QX, battle 2.0): A tucked pet keeps its idle and reaction clips.
-                var (param, rate) = PetClips.GroundStride(v.species, v.tin != null ? 0 : Mathf.Min(v.drive, 6f), v.DisplayHeight);
+                var (param, rate) = PetClips.GroundStride(v.species, v.tin != null ? 0 : Mathf.Min(v.drive, 6f), v.stride, v.anim.GetFloat(PetClips.SpeedId));
                 // 12-13 (QW, owner feedback): Finish the walking blend on the same sample as the recorded stop. 建议
                 float value = param == 0 ? 0 : Mathf.MoveTowards(v.anim.GetFloat(PetClips.SpeedId), param, dt * 12);
                 v.anim.SetFloat(PetClips.SpeedId, value);

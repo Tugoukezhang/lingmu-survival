@@ -115,7 +115,21 @@ public class HomeIslandPlayTests
     internal static void Shot(string name, Canvas canvas = null, int W = 1600, int H = 900)
     {
         Directory.CreateDirectory(ShotDir);
-        canvas ??= Object.FindAnyObjectByType<GameUI>()?.canvas;
+        var tex = Compose(canvas ? canvas : Object.FindAnyObjectByType<GameUI>()?.canvas, W, H);
+        File.WriteAllBytes(Path.Combine(ShotDir, $"ui_{name}.png"), tex.EncodeToPNG());
+        Object.Destroy(tex);
+    }
+
+    // 12-22 (Claude): the same picture to any path (JPG), with the interface or without it (Showcase)
+    internal static void Photo(string path, bool hud, int W = 1600, int H = 900)
+    {
+        var tex = Compose(hud ? Object.FindAnyObjectByType<GameUI>()?.canvas : null, W, H);
+        File.WriteAllBytes(path, tex.EncodeToJPG(92));
+        Object.Destroy(tex);
+    }
+
+    static Texture2D Compose(Canvas canvas, int W, int H)
+    {
         var px = Grab(Camera.main, W, H);
         if (canvas)
         {
@@ -141,8 +155,7 @@ public class HomeIslandPlayTests
         }
         var tex = new Texture2D(W, H, TextureFormat.RGB24, false);
         tex.SetPixels32(px); tex.Apply();
-        File.WriteAllBytes(Path.Combine(ShotDir, $"ui_{name}.png"), tex.EncodeToPNG());
-        Object.Destroy(tex);
+        return tex;
     }
 
     static Color32[] Grab(Camera cam, int w, int h)

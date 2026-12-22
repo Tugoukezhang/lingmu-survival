@@ -35,35 +35,35 @@ namespace Lingmu.World
         internal float Height => Gale.PetR * Mathf.Lerp(1.69f, rim + 1.73f, open);
 
         // QX-C tin_fit.json defines the folded pose and hinge clearance, in units of PetR.
-        // Open poses are fitted separately so evolved plumes don't bury the chin under the lip.
+        // Open poses are fitted separately. A grown pet is 3 to 6 % bigger than the young one and lays its paws on the same
+        // spots of the rim (12-22 Claude: measured on the posed skin; both forms play the same takes in the same unit).
         static (float rim, float height, Vector3 at, float folded, Vector3 inside, float back70, float back78) Fit(string species, bool evolved) =>
             (species, evolved) switch
             {
                 ("fox", false) => (0.86f, 1.794521f, new Vector3(0.16848f, 0.147702f, 0.090157f),
                     0.770146f, new Vector3(0.011224f, 0.221147f, 0.03205f), 0.11397f, 0.057707f),
-                ("fox", true) => (0.89f, 1.934f, new Vector3(.269f, .365f, .179f),
+                ("fox", true) => (0.89f, 1.907f, new Vector3(.268f, .136f, .014f),
                     0.812412f, new Vector3(0.013787f, 0.228445f, 0.045502f), 0.090822f, 0.043338f),
                 ("pup", false) => (0.84f, 1.77027f, new Vector3(0.103739f, 0.089713f, 0.122203f),
                     0.925391f, new Vector3(0.023213f, 0.178426f, 0.041231f), 0.121767f, 0.067885f),
-                ("pup", true) => (0.88f, 1.97f, new Vector3(.218f, .365f, .226f),
+                ("pup", true) => (0.88f, 1.873f, new Vector3(.232f, .083f, .048f),
                     0.919165f, new Vector3(0.021865f, 0.178354f, 0.037595f), 0.129018f, 0.081289f),
                 ("acorn", false) => (0.82f, 1.654737f, new Vector3(-0.004625f, 0.224305f, 0.214205f),
                     0.659331f, new Vector3(-0.001168f, 0.198045f, 0.062254f), 0f, 0f),
-                ("acorn", true) => (0.85f, 1.79f, new Vector3(-.008f, .347f, .29f),
+                ("acorn", true) => (0.85f, 1.731f, new Vector3(.003f, .228f, .213f),
                     0.693783f, new Vector3(-0.000728f, 0.203844f, 0.076284f), 0f, 0f),
                 // 12-14 (QX-A r4): Rest the forefins over the gold roll and bring the muzzle down with the chest. 建议
                 ("shark", false) => (0.89f, 1.90f, new Vector3(0f, 0.44f, 0.084f),
                     0.827995f, new Vector3(-0.002425f, 0.246725f, 0.04097f), 0.266081f, 0.0203f),
-                ("shark", true) => (0.91f, 2.00f, new Vector3(-0.060938f, 0.59f, 0.112f),
+                ("shark", true) => (0.91f, 2.005f, new Vector3(-.046f, .411f, -.063f),
                     0.872098f, new Vector3(-0.012622f, 0.255063f, -0.001964f), 0.182769f, 0.030454f),
                 ("starbear", false) => (0.89f, 1.98433f, new Vector3(0f, 0.08f, 0.354665f),
                     0.839412f, new Vector3(-0.002707f, 0.248649f, 0.036844f), 0f, 0f),
-                // 12-14 (QX-A r4): Raise the evolved bear's wrists to the rim under its shared base controller. 建议
-                ("starbear", true) => (0.92f, 2.147f, new Vector3(.014f, .365f, .429f),
+                ("starbear", true) => (0.92f, 2.109f, new Vector3(.020f, .027f, .414f),
                     0.874763f, new Vector3(-0.000756f, 0.255341f, 0.037463f), 0f, 0f),
                 ("shadecat", false) => (0.84f, 1.731278f, new Vector3(.020f, .214f, .183f),
                     0.702403f, new Vector3(0.006618f, 0.189558f, 0.027277f), 0.094529f, 0f),
-                ("shadecat", true) => (0.87f, 1.85f, new Vector3(.019f, .31f, .168f),
+                ("shadecat", true) => (0.87f, 1.778f, new Vector3(.006f, .220f, .163f),
                     0.722052f, new Vector3(0.005145f, 0.192503f, -0.00492f), 0.227028f, 0.149189f),
                 _ => Fit("fox", false)
             };
@@ -117,10 +117,8 @@ namespace Lingmu.World
             // 12-14 (QX-A r4): Positive local X tips the chin toward the near lip. Other open seats keep their authored pose. 建议
             pitch = view.species switch
             {
-                "shark" => evolved ? 19f : 21f,
+                "shark" => 21f,
                 "shadecat" => -5f,
-                "fox" or "pup" when evolved => -4f,
-                "starbear" when evolved => 8f,
                 _ => 0f
             };
             back70 = fit.back70;
