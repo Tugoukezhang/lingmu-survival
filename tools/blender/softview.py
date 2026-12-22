@@ -1,7 +1,8 @@
 """Quick look at a skinned FBX clip without Blender or a GPU: numpy skinning and point splats into a z-buffer.
 
-python -B tools/blender/softview.py <io_scene_fbx folder> <model.fbx> <motion.fbx|-> <clip> <out.jpg> [frames] [views]
-Views: side, front, back, three. Also prints heel / toe height, foot slip and how far each limb bends.
+python -B tools/blender/softview.py <io_scene_fbx folder> <model.fbx> <motion.fbx|-> <clip> <out.jpg> [frames] [views] [speed] [strides]
+Views: side, front, back, three. Draws one stride; strides = how many the clip holds (2 for people, 1 for pets). For rigs
+with boots it also prints heel / toe height, foot slip and how far each limb bends.
 """
 from pathlib import Path
 import sys
@@ -49,8 +50,8 @@ class Skin:
         size = np.linalg.norm(np.cross(p[:, 1] - p[:, 0], p[:, 2] - p[:, 0]), axis=1) ** .5
         density = max(2, 330)
         rows, bary = [], []
-        for n in range(1, 13):
-            hit = np.flatnonzero(np.clip(np.ceil(size * density), 1, 12).astype(int) == n)
+        for n in range(1, 41):
+            hit = np.flatnonzero(np.clip(np.ceil(size * density), 1, 40).astype(int) == n)
             if not len(hit): continue
             g = [((i + .33) / n, (j + .33) / n) for i in range(n) for j in range(n - i)]
             for u, v in g:
@@ -83,7 +84,7 @@ class Skin:
             out[:, hit] += self.w[hit, i][None, :, None] * (np.einsum('tij,vj->tvi', rot, local) + pos(b)[at][:, None])
         return out
 
-    def draw(self, v, view, h=300, w=230, lift=0.):
+    def draw(self, v, view, h=300, w=230, lift=0., zoom=.82, mid=(0, -.05, 0)):
         p = v[self.tri]
         n = np.cross(p[:, 1] - p[:, 0], p[:, 2] - p[:, 0]); n /= np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-12)
         a = {'side': (1, 0), 'front': (0, -1), 'back': (0, 1), 'three': (.72, -.69)}[view]       # where the camera stands
@@ -91,8 +92,8 @@ class Skin:
         right = np.cross([0, 0, 1.], a); right /= np.linalg.norm(right)
         up = np.cross(a, right)
         q = np.einsum('ij,ijk->ik', self.bary, p[self.row])
-        x = ((q @ right) - (np.array([0, -.05, 0]) @ right)) * h * .82 + w / 2
-        y = h * .93 - (q @ up + lift) * h * .82
+        x = ((q @ right) - (np.array(mid) @ right)) * h * zoom + w / 2
+        y = h * .93 - (q @ up + lift) * h * zoom
         z = q @ a
         light = np.clip(n @ np.array([.45, -.45, .77]), -1, 1) * .28 + .80
         c = np.clip(self.colour * light[self.row][:, None], 0, 255)
@@ -143,6 +144,7 @@ if __name__ == '__main__':
     frames = int(sys.argv[6]) if len(sys.argv) > 6 else 10
     views = (sys.argv[7] if len(sys.argv) > 7 else 'side,three').split(',')
     speed = float(sys.argv[8]) if len(sys.argv) > 8 else 0
+    strides = float(sys.argv[9]) if len(sys.argv) > 9 else 2
     folder = Path(model).parent / 'Textures'
     tex = next(iter(sorted(folder.glob('tripo*0.jpg')) + sorted(folder.glob('*albedo.jpg')) + sorted(folder.glob('*.jpg'))), None)
     skin = Skin(model, tex)
@@ -153,13 +155,16 @@ if __name__ == '__main__':
     m = Motion(source, take)
     idle = next((t for t in skin.fb.stacks if t.split('|')[-1].split('.')[0] == 'idle'), None)
     skin.rest = skin.pose(Motion(skin.fb, idle) if idle else m, [0])[0]
-    patches = np.concatenate([p for s in ('Left_', 'Right_') for p in sole(skin, s)])
-    for line in report(skin, m, skin.pose(m, only=patches), speed): print(clip, line)
+    if 'Left_Foot' in skin.names and 'Left_Toes' in skin.names:
+        patches = np.concatenate([p for s in ('Left_', 'Right_') for p in sole(skin, s)])
+        for line in report(skin, m, skin.pose(m, only=patches), speed): print(clip, line)
     n = len(m.ticks) - 1
-    pick = [round(n / 2 * k / frames) for k in range(frames)]       # one stride
+    pick = [round(n / strides * k / frames) for k in range(frames)]   # one stride
     v = dict(zip(pick, skin.pose(m, pick)))
-    sheet = np.concatenate([np.concatenate([skin.draw(v[k], view) for k in pick], axis=1) for view in views], axis=0)
+    wide = 'Left_Foot' not in skin.names or 'CloudFin' in skin.names          # an animal, or the shark's tail
+    look = dict(w=300, zoom=.74, mid=(skin.rest.min(0) + skin.rest.max(0)) / 2) if wide else {}
+    sheet = np.concatenate([np.concatenate([skin.draw(v[k], view, **look) for k in pick], axis=1) for view in views], axis=0)
     im = Image.fromarray(sheet); d = ImageDraw.Draw(im)
-    for i in range(frames): d.text((i * 230 + 6, 4), f'{clip} {i / frames:.2f}', fill=(255, 255, 255))
-    if im.width > 2300: im = im.resize((2300, int(im.height * 2300 / im.width)))
+    for i in range(frames): d.text((i * look.get('w', 230) + 6, 4), f'{clip} {i / frames:.2f}', fill=(255, 255, 255))
+    if im.width > 3000: im = im.resize((3000, int(im.height * 3000 / im.width)))
     im.save(out, quality=90)

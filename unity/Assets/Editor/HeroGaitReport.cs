@@ -49,7 +49,8 @@ public static class HeroGaitReport
         var go = (GameObject)PrefabUtility.InstantiatePrefab(model, holder);
         var probe = SoleProbe.On(go);
         idle.SampleAnimation(go, 0); probe.Bake();
-        holder.localScale = Vector3.one * (Height / probe.Body().size.y);
+        float size = name switch { "B01_npc_granny" => 1.2851f, "B02_npc_ali" => 1.3034f, "B03_npc_lumi" => 1.3257f, _ => Height / probe.Body().size.y };
+        holder.localScale = Vector3.one * size;   // the residents: their scale in Town.unity
         probe.Bake(); holder.position -= Vector3.up * probe.Body().min.y;
         // which way he faces: ankle to toe
         var toe = go.GetComponentsInChildren<Transform>().First(t => t.name == "Left_Toes");

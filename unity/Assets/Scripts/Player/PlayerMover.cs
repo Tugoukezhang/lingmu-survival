@@ -14,10 +14,7 @@ namespace Lingmu.Player
         public static float LastPush;
         public static float SpeedMultiplier = 1f;
         public float walkRef = .66f, runRef = 1.8f, maxPlayback = 2.1f;   // walkRef, runRef: only a stand-in model without the hero's gaits
-        // 12-22 (Claude): the clips behind "Speed": blend value, metres a second, frames (24 a second) for two strides.
-        // tools/blender/hero_gait.py holds the same numbers for H01.
-        static readonly (float at, float speed, float frames)[] HeroGaits = { (0, 0, 368), (1, .74f, 38), (1.5f, 1.5f, 26), (2, 2.4f, 22) };
-        (float at, float speed, float frames)[] gaits;
+        Gait[] gaits;
         public Vector3 Facing => Quaternion.Euler(0, yaw, 0) * Vector3.forward;
         public bool Acting => Time.time < actionUntil;
         public string HeldTool => held ? heldKey : null;
@@ -119,7 +116,7 @@ namespace Lingmu.Player
             // 12-13 (QX-H, characters): Awake has already swapped in H01. Use the measured contact velocity of its feet. 建议
             hud = FindAnyObjectByType<Lingmu.UI.GameUI>();
             life = CharacterLife.Bind(animator, transform, this, null);
-            gaits = animator && animator.isHuman ? HeroGaits : new[] { (0f, 0f, 368f), (1f, walkRef, 56f), (2f, runRef, 30f) };
+            gaits = animator && animator.isHuman ? Gait.Hero : new Gait[] { new(0, 0, 368), new(1, walkRef, 56), new(2, runRef, 30) };
             if (animator && animator.isHuman)
             {
                 leftFingers = new Fingers(animator, false);
@@ -550,32 +547,13 @@ namespace Lingmu.Player
                 }
             }
             // 12-13 (QX-H, characters): Damp release while the root stays put. 建议
-            float param = Blend(v);
+            float param = Gait.Blend(gaits, v);
             float prior = animator.GetFloat(SpeedParam);
             float blend = Mathf.MoveTowards(prior, param, dt * (param > prior ? 16f : 12f));
             animator.SetFloat(SpeedParam, blend);
             // 12-13 (QX-H, characters): A good-dream speed bonus scales the playback ceiling as well as world speed. 建议
             float limit = maxPlayback * Mathf.Max(1, SpeedMultiplier);
-            animator.speed = v > .05f ? Mathf.Clamp(v / Mathf.Max(.01f, Pace(blend)), .55f, limit) : 1;
-        }
-
-        // Two clips in a blend tree share one cycle: its length in seconds and the ground it covers both blend evenly.
-        // Blend: the value whose feet cover v metres a second at normal playback. Pace: the metres a second of a value.
-        float Blend(float v)
-        {
-            int i = 1;
-            while (i < gaits.Length - 1 && v > gaits[i].speed) i++;
-            var (a, b) = (gaits[i - 1], gaits[i]);
-            float near = a.speed * a.frames, far = b.speed * b.frames;
-            return Mathf.Lerp(a.at, b.at, (v * a.frames - near) / Mathf.Max(.0001f, far - near - v * (b.frames - a.frames)));
-        }
-        float Pace(float blend)
-        {
-            int i = 1;
-            while (i < gaits.Length - 1 && blend > gaits[i].at) i++;
-            var (a, b) = (gaits[i - 1], gaits[i]);
-            float t = Mathf.InverseLerp(a.at, b.at, blend);
-            return Mathf.Lerp(a.speed * a.frames, b.speed * b.frames, t) / Mathf.Lerp(a.frames, b.frames, t);
+            animator.speed = v > .05f ? Mathf.Clamp(v / Mathf.Max(.01f, Gait.Pace(gaits, blend)), .55f, limit) : 1;
         }
 
         static Vector2 ReadInput()

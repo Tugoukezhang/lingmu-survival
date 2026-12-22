@@ -11,6 +11,7 @@ namespace Lingmu.World
     {
         struct Pair
         {
+            public bool arm;
             public Transform joint, helper;
             public Quaternion jointRest, helperRest;
         }
@@ -21,9 +22,9 @@ namespace Lingmu.World
             ("elbow_vol.L", "Left_LowerArm"), ("elbow_vol.R", "Right_LowerArm"), ("shoulder_vol.L", "Left_UpperArm"), ("shoulder_vol.R", "Right_UpperArm")
         };
 
-        public static void Add(Animator actor)
+        public static JointVolume Add(Animator actor)
         {
-            if (actor.GetComponent<JointVolume>()) return;
+            if (actor.TryGetComponent(out JointVolume own)) return own;
             foreach (var skin in actor.GetComponentsInChildren<SkinnedMeshRenderer>(true))
             {
                 if (!skin.sharedMesh || skin.name == "far") continue;
@@ -38,20 +39,31 @@ namespace Lingmu.World
                     int p = System.Array.IndexOf(bones, bones[j].parent);
                     if (p < 0) continue;
                     // the skin's own rest pose: the model file may stand in another one
-                    found.Add(new Pair { joint = bones[j], helper = bones[h],
+                    found.Add(new Pair { joint = bones[j], helper = bones[h], arm = !helper.StartsWith("knee") && !helper.StartsWith("hip"),
                         jointRest = (bind[p] * bind[j].inverse).rotation, helperRest = (bind[p] * bind[h].inverse).rotation });
                 }
                 if (found.Count == 0) continue;
-                actor.gameObject.AddComponent<JointVolume>().pairs = found.ToArray();
-                return;
+                own = actor.gameObject.AddComponent<JointVolume>();
+                own.pairs = found.ToArray();
+                return own;
             }
+            return null;
         }
 
         void LateUpdate()
         {
             if (pairs == null) return;
-            foreach (var p in pairs)
-                p.helper.localRotation = Quaternion.Slerp(Quaternion.identity, p.joint.localRotation * Quaternion.Inverse(p.jointRest), .5f) * p.helperRest;
+            foreach (var p in pairs) Follow(p);
         }
+
+        // Stroking a pet solves the arm after the springs, so its helpers have to follow once more.
+        internal void Arms()
+        {
+            if (pairs == null) return;
+            foreach (var p in pairs) if (p.arm) Follow(p);
+        }
+
+        static void Follow(in Pair p) =>
+            p.helper.localRotation = Quaternion.Slerp(Quaternion.identity, p.joint.localRotation * Quaternion.Inverse(p.jointRest), .5f) * p.helperRest;
     }
 }

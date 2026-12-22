@@ -8,7 +8,6 @@ namespace Lingmu.Game
     [DefaultExecutionOrder(-10)]
     public class NpcIdle : MonoBehaviour
     {
-        const float Pace = .82f;
         static readonly int Speed = Animator.StringToHash("Speed");
         TownArea.Waypoint[] path;
         TownArea town;
@@ -50,6 +49,7 @@ namespace Lingmu.Game
             move = State("Move"); wave = State("greet_01", "happy", "wave"); fidget = State("look_around", "look_around_01", "idle_02");
             // 12-13 (QX-H, characters): Register the resident after Toon and Blink have bound the materials.
             CharacterLife.Bind(anim, transform, null, this);
+            if (anim) GroundContact.Add(anim.gameObject);   // on top of the paving stones, not in them
             corner = destination = Stop(GameSession.I.S.clock);
             var at = path[corner];
             // 12-05 (polish): on entry they're already at today's post. Only a clock change sends them walking.
@@ -107,24 +107,23 @@ namespace Lingmu.Game
             talk.pos = transform.position;
         }
 
-        // 12-13 (QX-H, characters): Shared between patrols and the ceremony. Match distance per authored 56/30-frame clip. 建议
-        internal static (float walk, float run) Speeds(string key) => key switch
-            {
-                "granny" => (.2938f, .676f), "ali" => (.585f, 1.534f),
-                "lumi" => (.4238f, 1.183f), _ => (.377f, .910f)
-            };
+        // 12-22 (Claude): Everyone has a walk and a run of their own (tools/blender/hero_gait.py FOLK, same numbers). The old
+        // walks covered so little ground that a patrol was played mostly from the old run: bent double, arms straight ahead.
+        static readonly Gait[] Granny = { new(0, 0, 368), new(1, .58f, 34), new(2, 1.15f, 26) },
+            Ali = { new(0, 0, 368), new(1, .86f, 32), new(2, 2.4f, 22) },
+            Lumi = { new(0, 0, 368), new(1, .82f, 32), new(2, 1.9f, 22) },
+            Other = { new(0, 0, 368), new(1, .377f, 56), new(2, .910f, 30) };
+        internal static Gait[] Gaits(string key) => key switch { "granny" => Granny, "ali" => Ali, "lumi" => Lumi, _ => Other };
+        // Metres a second for somebody who is expected at the ceremony.
+        internal static float Hurry(string key) => key switch { "granny" => .80f, "ali" => 1.81f, "lumi" => 1.40f, _ => 1.07f };
 
         internal static void SetPace(Animator actor, string key, float speed, bool smooth)
         {
-            var (walk, run) = Speeds(key);
-            float fraction = Mathf.Clamp01(speed / walk);
-            float want = fraction * 368 / Mathf.Lerp(56, 368, fraction) + Mathf.InverseLerp(walk, run, speed);
+            var set = Gaits(key);
+            float want = Gait.Blend(set, speed);
             float param = smooth ? Mathf.MoveTowards(actor.GetFloat(Speed), want, Time.deltaTime * 14) : want;
             actor.SetFloat(Speed, param);
-            float blend = Mathf.Clamp01(param - 1);
-            float rate = param < 1 ? walk * 56 * param / Mathf.Lerp(368, 56, param)
-                : Mathf.Lerp(walk * 56, run * 30, blend) / Mathf.Lerp(56, 30, blend);
-            actor.speed = speed > 0 ? Mathf.Clamp(speed / Mathf.Max(.01f, rate), .55f, 1.35f) : 1;
+            actor.speed = speed > 0 ? Mathf.Clamp(speed / Mathf.Max(.01f, Gait.Pace(set, param)), .55f, 1.35f) : 1;
         }
 
         bool Walk()
@@ -147,7 +146,7 @@ namespace Lingmu.Game
             var heading = Quaternion.LookRotation(stop.pos - here);
             Turn(heading);
             if (Quaternion.Angle(transform.rotation, heading) > 60 || Time.deltaTime <= 0) return false;
-            var next = Vector3.MoveTowards(here, stop.pos, Pace * Time.deltaTime);
+            var next = Vector3.MoveTowards(here, stop.pos, Gaits(talk.key)[1].speed * Time.deltaTime);
             if (!town.walk.FootFits(next)) return false;
             travel = Vector3.Distance(here, next) / Time.deltaTime;
             transform.position = next;

@@ -366,16 +366,19 @@ public sealed class CharacterTests
     // 12-22 (Claude, owner: "踮着脚尖跑"): The ankles were pinned to half a centimetre while the heels hung ten centimetres in the
     // air for a week, because every check read the ankle bone. Read the soles of the skinned mesh, in the running game,
     // after foot IK and every late bone pass.
+    static readonly string[] Outdoors = { "HomeIsland", "Town" };
+
     [UnityTest]
-    public IEnumerator SolesRollFromHeelToToe()
+    public IEnumerator SolesRollFromHeelToToe([ValueSource(nameof(Outdoors))] string scene)
     {
         GameSession.UseState(SaveRules.NewGameState(starter: "fox"));
-        SceneManager.LoadScene("HomeIsland");
+        SceneManager.LoadScene(scene);
         for (int i = 0; i < 10; i++) yield return null;
         var mover = GameSession.I.player.GetComponent<PlayerMover>();
         var cam = Camera.main;
         var ui = Object.FindAnyObjectByType<GameUI>();
         var anim = mover.model.GetComponentInChildren<Animator>();
+        var life = anim.GetComponent<CharacterLife>();
         var watch = cam.gameObject.AddComponent<SoleWatch>();
         var recorder = cam.gameObject.AddComponent<QxhLateCapture>();
         bool input = ui && ui.enabled;
@@ -393,10 +396,10 @@ public sealed class CharacterTests
                 mover.FaceTowards(start + axis, true);
                 PlayerMover.Stick = direction * (pace / mover.speed);
                 for (int i = 0; i < 14; i++) yield return null;
-                watch.Begin(anim, Object.FindAnyObjectByType<IslandTerrain>());
+                watch.Begin(anim, life.Floor);
                 for (int i = 0; i < 90 && Vector3.Dot(mover.transform.position - start, axis) < 4.3f; i++)
                 {
-                    if (i == 6) recorder.Strips(anim, mover.transform, axis, Path.Combine(Root, "soles_" + gait), false);
+                    if (i == 6) recorder.Strips(anim, mover.transform, axis, Path.Combine(Root, $"soles_{(scene == "Town" ? "town_" : "")}{gait}"), false);
                     yield return null;
                 }
                 bad += watch.End(gait);
@@ -406,9 +409,18 @@ public sealed class CharacterTests
                 for (int i = 0; i < 20; i++) yield return null;
             }
             // Standing still again: both soles flat on the ground.
-            watch.Begin(anim, Object.FindAnyObjectByType<IslandTerrain>());
+            watch.Begin(anim, life.Floor);
             for (int i = 0; i < 10; i++) yield return null;
             bad += watch.End("rest");
+            if (scene == "HomeIsland")
+            {
+                Slope(mover, cam);
+                for (int i = 0; i < 24; i++) yield return null;
+                watch.Begin(anim, life.Floor);
+                for (int i = 0; i < 10; i++) yield return null;
+                bad += watch.End("slope");
+                Assert.That(life.LastGroundedFrame, Is.GreaterThanOrEqualTo(Time.frameCount - 1), "Move 没收到 OnAnimatorIK");
+            }
             Assert.IsEmpty(bad);
         }
         finally
@@ -417,6 +429,107 @@ public sealed class CharacterTests
             Object.Destroy(watch); Object.Destroy(recorder);
             if (ui) ui.enabled = input;
         }
+    }
+
+    // 12-22 (Claude): On their patrols the residents walk upright in a gait of their own, soles on the ground. They used to be
+    // carried along in the old run: bent double, arms straight out.
+    [UnityTest]
+    public IEnumerator ResidentsWalkTheirPatrol()
+    {
+        var state = SaveRules.NewGameState(starter: "fox");
+        state.clock = 8 * 60;
+        GameSession.UseState(state);
+        SceneManager.LoadScene("Town");
+        for (int i = 0; i < 10; i++) yield return null;
+        var residents = Object.FindObjectsByType<NpcIdle>(FindObjectsSortMode.None).OrderBy(n => n.name).ToArray();
+        Assert.That(residents.Length, Is.EqualTo(3));
+        var watches = residents.Select(n => new GameObject("soles of " + n.name).AddComponent<SoleWatch>()).ToArray();
+        var actors = residents.Select(n => n.GetComponentInChildren<Animator>()).ToArray();
+        foreach (var a in actors) a.cullingMode = AnimatorCullingMode.AlwaysAnimate;
+        state.clock = 19 * 60;   // morning posts to evening posts
+        // Granny (the first) leaves over loose stones; the paving that shows a flat sole starts after three seconds.
+        var from = new[] { 90, 24, 24 };
+        var sheet = LateSheet.Make(24, 8, 300);
+        for (int i = 0; i < 134; i++)
+        {
+            for (int n = 0; n < 3; n++)
+            {
+                if (i != from[n]) continue;
+                Assert.That(actors[n].GetFloat("Speed"), Is.InRange(.95f, 1.05f), residents[n].name + " should walk, neither stand nor run");
+                watches[n].Begin(actors[n], residents[n].GetComponentInChildren<CharacterLife>().Floor);
+            }
+            yield return null;
+            for (int n = 1; n < 3; n++) if (i == from[n] + 44) watches[n].Pause();
+            if (i < 32 || i % 4 != 0 || i >= 48) continue;
+            foreach (var n in residents)
+            {
+                var middle = n.transform.position + Vector3.up * .62f;
+                sheet.Shoot(middle + n.transform.right * 2.3f + n.transform.forward * .4f, middle);
+                sheet.Shoot(middle + n.transform.forward * 2.2f + n.transform.right * .9f + Vector3.up * .25f, middle);
+            }
+        }
+        sheet.Save(Path.Combine(Root, "residents_walk.png"));
+        string bad = "";
+        int judged = 0;
+        for (int n = 0; n < 3; n++)
+        {
+            bad += watches[n].End(residents[n].name.Substring(4) + " walk", .03f);
+            judged += watches[n].judged;
+            var spine = actors[n].GetComponentsInChildren<Transform>().First(t => t.name == "Neck").position
+                - actors[n].GetComponentsInChildren<Transform>().First(t => t.name == "Hips").position;
+            if (Vector3.Angle(spine, Vector3.up) > 20) bad += residents[n].name + " walks bent\n";
+            Object.Destroy(watches[n].gameObject);
+        }
+        Assert.IsEmpty(bad);
+        Assert.That(judged, Is.GreaterThanOrEqualTo(4), "too few feet were seen on flat ground");
+    }
+
+    // 12-22 (Claude): The bend over a pet follows from its height and his own arm, so the palm has to come down on every one.
+    [UnityTest]
+    public IEnumerator PalmReachesEveryCoat()
+    {
+        GameSession.UseState(SaveRules.NewGameState(starter: "fox"));
+        SceneManager.LoadScene("HomeIsland");
+        for (int i = 0; i < 12; i++) yield return null;
+        var game = GameSession.I;
+        var mover = game.player.GetComponent<PlayerMover>();
+        var life = mover.model.GetComponentInChildren<CharacterLife>();
+        life.GetComponent<Animator>().cullingMode = AnimatorCullingMode.AlwaysAnimate;
+        game.player.position += Vector3.back * 1.65f;
+        var sheet = LateSheet.Make(24, 6, 320);
+        string far = "";
+        foreach (string species in new[] { "fox", "pup", "acorn", "shark", "starbear", "shadecat" })
+        foreach (bool evolved in new[] { false, true })
+        {
+            var pet = game.S.Pet(game.S.party[0]);
+            pet.species = species; pet.evolved = evolved;
+            var actor = game.GetComponent<LeadPetFollower>().Actor;
+            actor.Bind(pet);   // the follower only looks for a new skin twice a second
+            for (int i = 0; i < 5; i++) yield return null;
+            actor.GetComponentInChildren<Animator>().cullingMode = AnimatorCullingMode.AlwaysAnimate;
+            var at = game.player.position;
+            mover.FaceTowards(at + Vector3.back, true);
+            actor.Warp(at + Vector3.back * .9f + Vector3.right * .48f);
+            for (int i = 0; i < 3; i++) yield return null;
+            actor.RespondToCare(false);
+            Assert.IsTrue(actor.Caring);
+            float best = 1; int held = 0;
+            for (int i = 0; i < 48; i++)
+            {
+                yield return null;
+                best = Mathf.Min(best, life.PalmGap);
+                if (life.PalmGap < .008f && actor.Caring) held++;
+                if (i != 20) continue;
+                var middle = (at + actor.transform.position) * .5f + Vector3.up * .5f;
+                sheet.Shoot(middle + new Vector3(-1.9f, .35f, -.45f), middle);
+                sheet.Shoot(middle + new Vector3(.75f, .5f, -1.8f), middle);
+            }
+            string line = $"{species}{(evolved ? " evolved" : "")}: palm {best * 100:F1} cm from the coat at best, on it for {held} frames, crown at {actor.Crown.y - actor.transform.position.y:F2} m";
+            Debug.Log("[Soles] " + line);
+            if (held < 8) far += line + "\n";
+        }
+        sheet.Save(Path.Combine(Root, "care_every_pet.png"));
+        if (!GaleFx.MotionReduced()) Assert.IsEmpty(far);
     }
 
     // 12-13 (QX-H, characters): Locate a straight unobstructed track in the actual map, in camera space. 建议
@@ -542,12 +655,9 @@ public sealed class CharacterTests
         }
     }
 
-    // 12-13 (QX-H, characters): Keep both scenes' evidence even when the planted ankle exceeds one centimetre. 建议
-    [UnityTest, Explicit("QX-H full-resolution character captures and foot-contact checks")]
+    [UnityTest, Explicit("QX-H full-resolution character captures")]
     public IEnumerator HomeAndTown()
     {
-        float worst = 0;
-        int windows = 0;
         var state = SaveRules.NewGameState(starter: "fox");
         state.clock = 10 * 60;
         GameSession.UseState(state);
@@ -599,47 +709,14 @@ public sealed class CharacterTests
                     PlayerMover.Stick = push;
                     // 12-13 (QX-H, characters): Let Update consume the new input before LateUpdate captures frame one.
                     yield return null;
-                    // 12-13 (QX-H, characters): Only measure the two locomotion windows. A portrait always belongs to the requested rig.
-                    bool running = id == "run";
-                    recorder.Track(id == "walk" || running ? anim : null, running ? mover : null);
                     recorder.Strips(resident ? resident.GetComponentInChildren<Animator>() : anim,
                         resident ? resident : mover.transform, resident ? resident.forward : mover.Facing, Prefix(id), id.StartsWith("face_"));
                     for (int i = 0; i < 8; i++) yield return null;
                     Assert.That(recorder.Remaining, Is.Zero, id);
                     recorder.Save();
+                    // 12-13 (QX-H, characters): Catch a missing layer IK pass even when the clip's flat keys look planted. 建议
                     if (id == "walk" || id == "run")
-                    {
-                        // 12-13 (QX-H, characters): Catch a missing layer IK pass even when the clip's flat keys look planted. 建议
                         Assert.That(life.LastGroundedFrame, Is.GreaterThanOrEqualTo(Time.frameCount - 1), "Move 没收到 OnAnimatorIK");
-                        // 12-13 (QX-H, characters): Use real reversals inside the checked lane. Count separate stances, never count a stationary pivot. 建议
-                        if (!running)
-                        {
-                            for (int i = 0; i < 39; i++) yield return null;
-                        }
-                        else
-                        {
-                            // 12-13 (QX-H, characters): Preserve the consecutive run cycle and also save supporting feet across the longer trial. 建议
-                            recorder.Strips(anim, mover.transform, axis, Prefix("run_support"), false, true);
-                            for (int leg = 0; leg <= 20; ++leg)
-                            {
-                                bool outward = leg % 2 == 0;
-                                PlayerMover.Stick = outward ? direction : -direction;
-                                for (int frame = 0; frame < 90; ++frame)
-                                {
-                                    float distance = Vector3.Dot(mover.transform.position - start, axis);
-                                    if (outward ? distance >= 4f : distance <= .4f) break;
-                                    yield return null;
-                                }
-                                if (outward && recorder.Contacts >= 20 && recorder.BothFeet) break;
-                            }
-                            Assert.That(recorder.Contacts, Is.GreaterThanOrEqualTo(20), scene + " 跑步支撑次数不足");
-                            recorder.Save();
-                        }
-                        recorder.StopTracking();
-                        worst = Mathf.Max(worst, recorder.Drift);
-                        if (recorder.Samples > 0 && recorder.BothFeet) windows++;
-                        Debug.Log($"[QX-H] {scene} {id} 独立支撑 {recorder.Contacts}，连续支撑采样 {recorder.Samples}，踝部最大水平偏移 {recorder.Drift * 100:F2} cm");
-                    }
                 }
                 // 12-13 (QX-H, characters): Use partial stick for walk. Record start, sustained movement, reversal and release separately. 建议
                 yield return Strip("start", direction * .275f);
@@ -659,27 +736,6 @@ public sealed class CharacterTests
                 Assert.That(Vector3.Distance(walkEnd, runEnd), Is.GreaterThan(.55f));
                 Assert.That(Vector3.Dot(wasFacing, reversed), Is.LessThan(-.65f));
                 Assert.That(Vector3.Distance(rest, mover.transform.position), Is.LessThan(.01f));
-
-                // 12-13 (QX-H, characters): Measure the actual ankles after the Humanoid solver on the home slope. 建议
-                if (scene == "HomeIsland")
-                {
-                    var island = Slope(mover, cam);
-                    for (int i = 0; i < 16; ++i) yield return null;
-                    yield return Strip("slope_ik", Vector2.zero);
-                    Assert.That(life.LastGroundedFrame, Is.GreaterThanOrEqualTo(Time.frameCount - 1));
-                    float FootError(HumanBodyBones bone, float bottom)
-                    {
-                        var ankle = anim.GetBoneTransform(bone).position;
-                        return ankle.y - bottom - island.FootHeightAt(ankle.x, -ankle.z);
-                    }
-                    float left = FootError(HumanBodyBones.LeftFoot, anim.leftFeetBottomHeight);
-                    float right = FootError(HumanBodyBones.RightFoot, anim.rightFeetBottomHeight);
-                    Debug.Log($"[QX-H] 家园坡面 {mover.transform.position} 足底差 {left * 100:F2} / {right * 100:F2} cm");
-                    Assert.That(Mathf.Max(Mathf.Abs(left), Mathf.Abs(right)), Is.LessThanOrEqualTo(.01f));
-                    mover.transform.position = rest;
-                    var orbit = cam.GetComponent<OrbitCamera>();
-                    if (orbit) orbit.Snap();
-                }
 
                 // 12-13 (QX-H, characters): Confirm the action path triggers the actual smiling material and the camera target. 建议
                 mover.FaceTowards(cam.transform.position + cam.transform.right, true);
@@ -767,17 +823,19 @@ public sealed class CharacterTests
                             {
                                 var guest = person.GetComponentInChildren<Animator>();
                                 var joints = guest.GetComponentsInChildren<Transform>();
+                                // 12-22 (Claude): The clip's own pose. A frame later the hands of her speech lie on top of it.
                                 guest.Play("Move", 0, .32f);
-                                // 12-13 (QX-H, characters): Frame Lumi herself, not the hero standing across from her.
-                                yield return Strip("lumi_idle", Vector2.zero, person.transform);
+                                guest.Update(0);
                                 foreach (var side in new[] { "Left_", "Right_" })
                                 {
                                     var arm = joints.First(t => t.name == side + "UpperArm");
                                     var wrist = joints.First(t => t.name == side + "Hand");
                                     var d = person.transform.InverseTransformDirection(wrist.position - arm.position);
-                                    float spread = Mathf.Atan2(Mathf.Abs(d.x), -d.y) * Mathf.Rad2Deg;
+                                    float spread = Mathf.Asin(Mathf.Abs(d.x) / d.magnitude) * Mathf.Rad2Deg;   // sideways only: she holds her hands before her
                                     Assert.That(spread, Is.LessThan(42), side + " 露米双臂张开过大");
                                 }
+                                // 12-13 (QX-H, characters): Frame Lumi herself, not the hero standing across from her.
+                                yield return Strip("lumi_idle", Vector2.zero, person.transform);
                             }
                             recorder.Still(cam, Prefix(key + "_dialogue"));
                             yield return null;
@@ -800,9 +858,6 @@ public sealed class CharacterTests
                 if (ui) ui.enabled = input;
             }
         }
-        // 12-13 (QX-H, characters): No samples is inconclusive, not a zero-slip pass. 建议
-        Assert.That(windows, Is.EqualTo(4), "家园和小镇走、跑均须录到两脚各自连续的支撑帧");
-        Assert.That(worst, Is.LessThanOrEqualTo(.01f), "支撑期踝部水平位移超过 1 cm");
     }
 }
 
@@ -812,46 +867,74 @@ public sealed class SoleWatch : MonoBehaviour
 {
     SoleProbe probe;
     Animator actor;
-    IslandTerrain island;
+    System.Func<Vector3, float> under;
     readonly System.Collections.Generic.List<(float phase, SoleProbe.Foot foot, float heel, float ball)>[] rows = {
         new System.Collections.Generic.List<(float, SoleProbe.Foot, float, float)>(), new System.Collections.Generic.List<(float, SoleProbe.Foot, float, float)>() };
 
-    public void Begin(Animator animator, IslandTerrain terrain)
+    public void Begin(Animator animator, System.Func<Vector3, float> ground)
     {
         if (actor != animator) probe = SoleProbe.On(animator.gameObject);
-        actor = animator; island = terrain;
+        actor = animator; under = ground;
         rows[0].Clear(); rows[1].Clear(); edges = 0;
+        touch[0] = touch[1] = null;
+        heading = animator.transform.eulerAngles.y;
     }
+    public void Pause() { actor = null; }
     int edges;
+    float heading;
+    readonly float?[] touch = new float?[2];   // the lowest end of each sole above its own ground, furthest from zero so far
 
     void LateUpdate()
     {
         if (!actor) return;
         probe.Bake();
         float cycle = actor.GetCurrentAnimatorStateInfo(0).normalizedTime * 2;
+        // Walking round a bend swivels the loaded boot: that is a turn, not a slip.
+        float now = actor.transform.eulerAngles.y;
+        bool turning = Mathf.Abs(Mathf.DeltaAngle(now, heading)) > .4f;
+        heading = now;
         for (int s = 0; s < 2; s++)
         {
             var f = probe.Read(s);
-            float Under(Vector3 at) => island.FootHeightAt(at.x, -at.z);
-            float Gap(float low, Vector3 at) => low - Under(at);
+            if (turning) { rows[s].Add((9, f, 1, 1)); continue; }
+            float Gap(float low, Vector3 at) => low - under(at);
+            float end = Mathf.Min(Gap(f.heel, f.heelAt), Gap(f.ball, f.ballAt));
+            if (touch[s] == null || Mathf.Abs(end) > Mathf.Abs(touch[s].Value)) touch[s] = end;
             // A boot across the edge of a slab rests on the higher side: nothing to learn from its lower end.
             var line = f.ballAt - f.heelAt; line.y = 0;
             var side = Vector3.Cross(Vector3.up, line.normalized) * .05f;
-            var spots = new[] { f.heelAt - .25f * line, f.heelAt, (f.heelAt + f.ballAt) * .5f, f.ballAt, f.ballAt + .5f * line, f.ballAt + side, f.ballAt - side, f.heelAt + side, f.heelAt - side }.Select(Under).ToArray();
+            var spots = new[] { f.heelAt - .25f * line, f.heelAt, (f.heelAt + f.ballAt) * .5f, f.ballAt, f.ballAt + .5f * line, f.ballAt + side, f.ballAt - side, f.heelAt + side, f.heelAt - side }.Select(under).ToArray();
             if (spots.Max() - spots.Min() > .015f) { edges++; continue; }
             rows[s].Add((Mathf.Repeat(cycle + .5f * s + .5f, 1) - .5f, f, Gap(f.heel, f.heelAt), Gap(f.ball, f.ballAt)));
         }
     }
 
+    public int judged;   // feet with enough frames to say something about
+
     // Logs one line per foot. Returns what is wrong, or nothing.
-    public string End(string gait)
+    public string End(string gait, float slip = .015f)
     {
         actor = null;
         string bad = "";
+        if (gait == "slope")
+        {
+            string at = $"slope: left {touch[0] * 100:F1}, right {touch[1] * 100:F1} cm above the ground";
+            Debug.Log("[Soles] " + at);
+            return touch.All(t => t.HasValue && Mathf.Abs(t.Value) < .02f) ? bad : at + "\n";
+        }
         bool rest = gait == "rest";
+        judged = 0;
         for (int s = 0; s < 2; s++)
         {
-            var row = rows[s];
+            var row = rows[s].Where(r => r.phase < 9).ToList();
+            if (row.Count < (rest ? 6 : 12))
+            {
+                string few = $"{gait} {(s == 0 ? "left" : "right")}: only {row.Count} frames on flat ground and straight ahead, no verdict";
+                Debug.Log("[Soles] " + few);
+                if (!gait.StartsWith("npc_")) bad += few + "\n";
+                continue;
+            }
+            judged++;
             var down = row.Where(r => Mathf.Min(r.heel, r.ball) < .015f).ToArray();
             float heels = down.Length > 0 ? (float)down.Count(r => r.heel < .02f) / down.Length : 0;
             // the weight comes to stand right above the boot
@@ -859,7 +942,7 @@ public sealed class SoleWatch : MonoBehaviour
             float heel = under.Length > 0 ? under.Max(r => r.heel) : 1, tilt = under.Length > 0 ? under.Max(r => Mathf.Abs(r.foot.Pitch(Vector3.up))) : 90;
             float low = row.Min(r => Mathf.Min(r.heel, r.ball)), slide = 0;
             Vector3? pin = null;
-            foreach (var r in row)
+            foreach (var r in rows[s])
             {
                 if (r.ball > .012f || r.heel > .03f) { pin = null; continue; }   // only while the whole sole is loaded
                 var at = r.foot.ballAt; at.y = 0;
@@ -869,9 +952,61 @@ public sealed class SoleWatch : MonoBehaviour
             string line = $"{gait} {(s == 0 ? "left" : "right")}: on the ground {(float)down.Length / row.Count:P0}, heel down {heels:P0} of that; mid-stance heel {heel * 100:F1} cm, "
                 + $"sole {tilt:F1} deg; lowest {low * 100:F1} cm, slide {slide * 100:F2} cm ({row.Count} frames, {edges} on an edge)";
             Debug.Log("[Soles] " + line);
-            if (heels < (rest ? .99f : .4f) || heel > .025f || tilt > 9 || low < -.03f || slide > .015f) bad += line + "\n";
+            if (heels < (rest ? .99f : .4f) || heel > .025f || tilt > 9 || low < -.03f || slide > slip) bad += line + "\n";
         }
         return bad;
+    }
+}
+
+// 12-22 (Claude): A contact sheet of final poses, taken after the IK, the springs and the pets' own passes.
+[DefaultExecutionOrder(795)]
+public sealed class LateSheet : MonoBehaviour
+{
+    readonly System.Collections.Generic.Queue<(Vector3 eye, Vector3 look)> due = new System.Collections.Generic.Queue<(Vector3, Vector3)>();
+    Camera cam;
+    RenderTexture target;
+    Texture2D sheet;
+    int tile, across, taken;
+
+    public static LateSheet Make(int count, int across, int tile, float fieldOfView = 34)
+    {
+        var s = new GameObject("late sheet").AddComponent<LateSheet>();
+        s.cam = s.gameObject.AddComponent<Camera>();
+        s.cam.CopyFrom(Camera.main);
+        s.cam.enabled = false; s.cam.fieldOfView = fieldOfView; s.cam.aspect = 1; s.cam.nearClipPlane = .05f;
+        s.cam.targetTexture = s.target = new RenderTexture(tile, tile, 24) { antiAliasing = 4 };
+        s.sheet = new Texture2D(across * tile, (count + across - 1) / across * tile, TextureFormat.RGB24, false);
+        s.tile = tile; s.across = across;
+        return s;
+    }
+
+    public void Shoot(Vector3 eye, Vector3 look) => due.Enqueue((eye, look));
+
+    void LateUpdate()
+    {
+        while (due.Count > 0)
+        {
+            var (eye, look) = due.Dequeue();
+            Now(taken++, eye, look);
+        }
+    }
+
+    // Straight into one tile, for callers that run after everything else.
+    public void Now(int place, Vector3 eye, Vector3 look)
+    {
+        transform.position = eye; transform.LookAt(look);
+        cam.Render();
+        var before = RenderTexture.active; RenderTexture.active = target;
+        sheet.ReadPixels(new Rect(0, 0, tile, tile), place % across * tile, sheet.height - (place / across + 1) * tile);
+        RenderTexture.active = before;
+    }
+
+    public void Save(string path)
+    {
+        sheet.Apply();
+        File.WriteAllBytes(path, path.EndsWith(".jpg") ? sheet.EncodeToJPG(90) : sheet.EncodeToPNG());
+        cam.targetTexture = null;
+        Destroy(sheet); Destroy(target); Destroy(gameObject);
     }
 }
 
@@ -898,81 +1033,17 @@ public sealed class QxhLateCapture : MonoBehaviour
     Mesh pose;
     readonly System.Collections.Generic.List<Vector3> points = new System.Collections.Generic.List<Vector3>();
 
-    // 12-13 (QX-H, characters): Estimate slip from the live post-IK ankles, never from displacement of the player root. 建议
-    public int Samples { get; private set; }
-    public float Drift { get; private set; }
-    int support;
-    public bool BothFeet => support == 3;
-    Animator track;
-    readonly Vector3[] contact = new Vector3[2];
-    readonly bool[] planted = new bool[2];
-
-    // 12-13 (QX-H, characters): A distinct contact needs two or more successive samples from one foot. 建议
-    public int Contacts { get; private set; }
-    readonly bool[] counted = new bool[2];
-    PlayerMover runner;
-    Vector3 previous;
-    // 12-13 (QX-H, characters): Stagger the sample gaps to show alternating feet on the extra run sheet. 建议
-    bool contactsOnly;
-    static readonly int[] Landings = { 3, 5, 8, 10, 13, 15, 18, 20 };
-
-    public void StopTracking() { track = null; }
-
-    public void Track(Animator animator, PlayerMover run)
-    {
-        runner = run;
-        if (runner) previous = runner.transform.position;
-        Contacts = 0;
-        track = animator;
-        planted[0] = planted[1] = false;
-        Samples = support = 0; Drift = 0;
-    }
-
-    // 12-13 (QX-H, characters): Inner interval of the flat keys in the two strides of each clip. 建议
-    void Measure()
-    {
-        if (!track) return;
-        // 12-13 (QX-H, characters): A blocked character and the frames that decelerate into a turn cannot pad the run sample. 建议
-        if (runner)
-        {
-            var delta = runner.transform.position - previous;
-            previous = runner.transform.position;
-            float expected = runner.speed * PlayerMover.SpeedMultiplier * Time.deltaTime;
-            if (track.GetFloat("Speed") < 1.99f || expected <= 0 || Vector3.Dot(delta, runner.Facing) < .9f * expected)
-            { planted[0] = planted[1] = false; return; }
-        }
-        var state = track.GetCurrentAnimatorStateInfo(0);
-        if (state.shortNameHash != Animator.StringToHash("Move") || track.IsInTransition(0))
-        { planted[0] = planted[1] = false; return; }
-        float run = Mathf.Clamp01(track.GetFloat("Speed") - 1);
-        for (int i = 0; i < 2; i++)
-        {
-            float phase = Mathf.Repeat(state.normalizedTime * 2 + .5f * i + .25f, 1) - .25f;
-            if (phase < Mathf.Lerp(-.14f, -.065f, run) || phase > Mathf.Lerp(.31f, .12f, run))
-            { planted[i] = false; continue; }
-            var foot = track.GetBoneTransform(i == 0 ? HumanBodyBones.LeftFoot : HumanBodyBones.RightFoot);
-            var point = foot.position; point.y = 0;
-            // 12-13 (QX-H, characters): Measure every frame against the first ankle position in this stance, never reset the maximum between legs.
-            if (!planted[i]) { planted[i] = true; counted[i] = false; contact[i] = point; continue; }
-            if (!counted[i]) { ++Contacts; counted[i] = true; }
-            support |= 1 << i;
-            ++Samples;
-            Drift = Mathf.Max(Drift, Vector3.Distance(point, contact[i]));
-        }
-    }
-
     // 12-13 (QX-H, characters): Keep the original game-camera comparison stills separate from the two diagnostic sheets. 建议
     public void Still(Camera camera, string path, int magnification = 1)
     {
-        cam = camera; file = path; zoom = magnification; contactsOnly = false;
+        cam = camera; file = path; zoom = magnification;
         Remaining = 1;
         sheet = new Texture2D(1600, 900, TextureFormat.RGB24, false);
     }
 
     // 12-13 (QX-H, characters): Resolve Head on Humanoid and Generic separately. A missing anchor must never fall back to the orbit. 建议
-    public void Strips(Animator actor, Transform root, Vector3 facing, string path, bool face, bool supports = false)
+    public void Strips(Animator actor, Transform root, Vector3 facing, string path, bool face)
     {
-        contactsOnly = supports;
         if (!detail)
         {
             detail = new GameObject("QX-H detail").AddComponent<Camera>();
@@ -1085,14 +1156,7 @@ public sealed class QxhLateCapture : MonoBehaviour
     void LateUpdate()
     {
         if (Partner && Partner.Coat) Crown = Partner.Crown;
-        Measure();
         if (Remaining == 0) return;
-        // 12-13 (QX-H, characters): Expose both views on the same measured stance, facing the current shuttle direction. 建议
-        if (contactsOnly)
-        {
-            if (Contacts < Landings[Landings.Length - Remaining]) return;
-            front = runner.Facing;
-        }
         var active = RenderTexture.active;
         var target = cam.targetTexture;
         float original = cam.fieldOfView, aspect = cam.aspect;

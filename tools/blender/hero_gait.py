@@ -1,4 +1,5 @@
-"""python -B tools/blender/hero_gait.py <Blender 4.2 io_scene_fbx folder> <out.fbx> [--sheet folder]
+"""python -B tools/blender/hero_gait.py <Blender 4.2 io_scene_fbx folder> <out.fbx>                 the hero
+python -B tools/blender/hero_gait.py <Blender 4.2 io_scene_fbx folder> <out.fbx> B02_npc_ali     a resident: FOLK
 
 2026-12-22 (Claude): H01's walk / jog / run, authored from scratch instead of patching the old captured presets.
 The old clips never rolled the foot, and the motion file's own avatar took a mid-stride frame for the T-pose, so the
@@ -11,6 +12,9 @@ clip's own speed (GAITS[..]['speed'], metres per second in the game). PlayerMove
 Units: 1 = the hero's height (1.183 m in the game: ModelLibrary.Place fits the pose the model file opens in, arms and
 all, into HeroHeight 1.35, which leaves the standing boy that tall). Armature space: +x his left, -y forward, +z up.
 Only curves are written; the bones, their rest pose and their names are H01_hero.fbx's own. No mesh goes into the file.
+
+The residents share those bone names, so FOLK gives each of them a walk and a run of their own. Their clips live inside
+their model file: the result is the whole file with those two takes replaced. NpcIdle.Gaits holds the same numbers.
 """
 from array import array
 from collections import Counter
@@ -50,6 +54,33 @@ GAITS = {
                 reach=-.022, spread=.053, toe_out=5, sway=.007, pelvis=(9.0, 1.5, 9.5, 3.6), chest=(11.5, -12.5, 2.2),
                 head=(-.5, 2.2), arm=(-11, 43, 74, 15, 7), shoulder=(6.5, 2.1), fist=.82,
                 swing=[(.27, -.178, .222, -85), (.55, .024, .186, -54), (.81, .152, .138, -6)]),
+}
+
+
+# The residents. Feet: swing keys come from the hero's clip named in 'like', scaled to the resident's leg.
+# lift = how much of the hero's step height; the rest as above. metres = the model's scale in Town.unity.
+FOLK = {
+    # short legs under a wide skirt, a stiff ankle joint high in the sock: small quick steps, elbows bent, rocking a little
+    'B01_npc_granny': dict(metres=1.2851, walk=dict(like='walk', lift=.72, turn=.36, frames=34, speed=.58, duty=.66, drop=.010, bob=(.0065, 0),
+        strike=7, flat=.2, rise=.62, off=-17, reach=.004, spread=.076, toe_out=9, sway=.017, pelvis=(1.5, .6, 4.5, 3.8), chest=(6.5, -3.5, 2.6),
+        head=(-1.0, 1.5), arm=(7, 14, 38, 21, 2), shoulder=(1.8, .6), fist=.22),
+        run=dict(like='jog', lift=.62, turn=.36, frames=26, speed=1.15, duty=.52, drop=.018, bob=(-.0050, .02), strike=5, flat=.18, rise=.5,
+        off=-23, reach=-.004, spread=.074, toe_out=8, sway=.013, pelvis=(3, .8, 5.5, 3.6), chest=(9.5, -5, 2.4), head=(.5, 1.6),
+        arm=(3, 19, 62, 22, 6), shoulder=(2.6, 1.0), fist=.35)),
+    # a carpenter: long arms swinging from square shoulders, heavy boots set down wide
+    'B02_npc_ali': dict(metres=1.3034, walk=dict(like='walk', lift=1.0, turn=1, frames=32, speed=.86, duty=.61, drop=.016, bob=(.0100, 0),
+        strike=15, flat=.17, rise=.54, off=-40, reach=-.004, spread=.086, toe_out=12, sway=.014, pelvis=(2.0, 1.1, 7.5, 3.8), chest=(2.0, -8.5, 2.6),
+        head=(0, 1.6), arm=(-2, 31, 15, 15, -8), shoulder=(4.0, 1.3), fist=.46),
+        run=dict(like='run', lift=1.0, turn=1, frames=22, speed=2.4, duty=.34, drop=.038, bob=(-.0165, .025), strike=7, flat=.13, rise=.42,
+        off=-52, reach=-.022, spread=.078, toe_out=9, sway=.009, pelvis=(8.0, 1.5, 10, 3.8), chest=(10, -13, 2.6), head=(-.5, 2.4),
+        arm=(-10, 46, 70, 17, 5), shoulder=(6.5, 2.0), fist=.80)),
+    # light on her feet, elbows tucked, hands a little in front of the wide cuffs and skirt
+    'B03_npc_lumi': dict(metres=1.3257, walk=dict(like='walk', lift=.9, turn=1, frames=32, speed=.82, duty=.60, drop=.012, bob=(.0100, 0),
+        strike=13, flat=.16, rise=.52, off=-44, reach=-.004, spread=.066, toe_out=4, sway=.010, pelvis=(1.5, 1.0, 6.5, 3.4), chest=(1.5, -5, 1.6),
+        head=(.5, 2.0), arm=(3, 17, 30, 18, 6), shoulder=(2.4, .8), fist=.26),
+        run=dict(like='run', lift=.86, turn=.9, frames=22, speed=1.9, duty=.37, drop=.030, bob=(-.0145, .025), strike=8, flat=.13, rise=.42,
+        off=-50, reach=-.018, spread=.060, toe_out=3, sway=.007, pelvis=(6.5, 1.3, 8.5, 3.6), chest=(8, -9, 2.0), head=(-.5, 2.4),
+        arm=(-3, 29, 74, 19, 9), shoulder=(4.6, 1.8), fist=.48)),
 }
 
 
@@ -143,8 +174,8 @@ def stance(g, rig, side):
     ankle, toe = rig.p[side + 'Foot'], rig.p[side + 'Toes']
     tall = ankle[2]
     ball = np.array([ankle[1] - toe[1], toe[2]])                    # ahead of the ankle, height
-    heel = np.array([-.045, 0.])                                    # the rounded back edge of the boot
-    travel = g['speed'] / METRES * g['time']                        # ground covered in one stride
+    heel = np.array([g['heel'], 0.])                                # the rounded back edge of the boot
+    travel = g['speed'] / g['metres'] * g['time']                   # ground covered in one stride
     half = g['duty'] / 2
 
     def pitch(s):
@@ -378,6 +409,8 @@ def write(node, ticks, values):
 
 
 def prepare(g):
+    g.setdefault('metres', METRES)
+    g.setdefault('heel', -.045)
     g['time'] = g['frames'] / FPS / 2                               # seconds per stride
     g['per'] = g['frames'] * OVER / 2                               # samples per stride
     g['n'] = g['frames'] * OVER + 1
@@ -427,9 +460,28 @@ def build(out):
     return names, rig
 
 
+def build_folk(name, out):
+    """A resident's own model file with new walk and run takes; mesh, skin and every other take stay as they are."""
+    who = FOLK[name]
+    fb = AnimationFile(SOURCE.parents[1] / name / (name + '.fbx'))
+    rig, hero = Rig(fb), Rig(AnimationFile(SOURCE))
+    def leg(r): return sum(np.linalg.norm(r.p[b] - r.p[a]) for a, b in (('Left_UpperLeg', 'Left_LowerLeg'), ('Left_LowerLeg', 'Left_Foot')))
+    k, tall, was = leg(rig) / leg(hero), rig.p['Left_Foot'][2], hero.p['Left_Foot'][2]
+    clips = {}
+    for clip in ('walk', 'run'):
+        g = dict(who[clip], metres=who['metres'], heel=.8 * min(rig.soles[s][0][:, 0].min() for s, _, _ in SIDES))
+        g['swing'] = [(s, x * k, tall + (z - was) * k * g['lift'], a * g['turn']) for s, x, z, a in GAITS[g['like']]['swing']]
+        clips[clip] = prepare(g)
+        bake(fb, 'Armature|' + clip, rig, g)
+    encode_bin.write(str(out), encode_element(fb.root), fb.version)
+    return clips
+
+
 if __name__ == '__main__':
-    names, rig = build(Path(sys.argv[2]))
-    for clip, g in GAITS.items():
+    clips = GAITS
+    if len(sys.argv) > 3: clips = build_folk(sys.argv[3], Path(sys.argv[2]))
+    else: build(Path(sys.argv[2]))
+    for clip, g in clips.items():
         step = g['speed'] * g['time'] / 2
         print(f"{clip}: {g['frames']} frames, stride {g['time']:.4f} s, {2 / g['time']:.2f} steps/s, step {step:.3f} m, duty {g['duty']}")
     print('wrote', sys.argv[2])

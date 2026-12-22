@@ -94,7 +94,7 @@ ModelImporter:
       takeName: Armature|run
       internalID: 1303299601406483602
       firstFrame: 0
-      lastFrame: 30
+      lastFrame: 22
       wrapMode: 0
       orientationOffsetY: 0
       level: 0
@@ -123,7 +123,7 @@ ModelImporter:
       takeName: Armature|walk
       internalID: -4799524434163024911
       firstFrame: 0
-      lastFrame: 56
+      lastFrame: 32
       wrapMode: 0
       orientationOffsetY: 0
       level: 0

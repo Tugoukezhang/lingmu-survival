@@ -180,7 +180,7 @@ namespace Lingmu.Game
                 foreach (var bubble in actor.GetComponentsInChildren<WorldTag>(true)) bubble.SetMood(null, PropFx.Cream);
                 for (int i = 1; i < path.Count; i++) length += Vector3.Distance(path[i - 1], path[i]);
                 // Start offscreen on the last walkable part of the route. A distant porch must not force a sliding sprint.
-                approach = Mathf.Min(length, WalkTime * (1 - Ramp) * NpcIdle.Speeds(key).run * 1.18f);
+                approach = Mathf.Min(length, WalkTime * (1 - Ramp) * NpcIdle.Hurry(key));
                 anim = actor.GetComponentInChildren<Animator>();
                 if (!anim || !anim.runtimeAnimatorController) return;
                 // 12-13 (QX-N, numbers/story): Only the three patrolling residents appear in this chapter.

@@ -28,6 +28,7 @@ namespace Lingmu.World
         Transform root;
         PlayerMover hero;
         CharacterLife life;
+        internal JointVolume volume;
         SkinnedMeshRenderer fringe;
         int liftIndex = -1;
         float lift;
@@ -96,7 +97,7 @@ namespace Lingmu.World
         {
             float adjust = life.AdjustingStrap;
             float twist = 8f * torso.x - 4 * adjust;
-            float pitch = 4f * torso.y - 2f * breath;
+            float pitch = 4f * torso.y - 2f * breath + life.Bow;
             float side = i is 5 or 7 ? -1 : 1;
             Vector3 turn;
             if (i == 5 || i == 6)
@@ -116,7 +117,7 @@ namespace Lingmu.World
                 turn = new Vector3(pitch, twist, -3f * torso.x - 3 * adjust) * (chain[2].bone ? 1f / 3f : .5f);
             else
                 // Let the cap dip once at a stop but keep the previous look target through a sharp turn.
-                turn = new Vector3(-.29f * pitch + 1.6f * hem.y, -.42f * twist, .6f * torso.x);
+                turn = new Vector3(-.29f * pitch - .45f * life.Bow + 1.6f * hem.y, -.42f * twist, .6f * torso.x);
             node.bone.rotation = basis * Quaternion.Euler(turn) * Quaternion.Inverse(basis) * node.bone.rotation;
         }
 
@@ -200,7 +201,11 @@ namespace Lingmu.World
                 n.written = true;
             }
             // Pin the palm after breathing and the final shoulder roll.
-            if (hero && life && life.Caring) life.StrokeCoat();
+            if (hero && life && life.Caring)
+            {
+                life.StrokeCoat();
+                if (volume) volume.Arms();
+            }
         }
     }
 }

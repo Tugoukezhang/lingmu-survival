@@ -25,6 +25,9 @@ namespace Lingmu.World
         internal bool Stroking(CompanionActor actor) => partner == actor && !feeding && isActiveAndEnabled;
         internal bool Caring => partner;
         float stroke;
+        Vector3 crouch, creep;               // hips forward and down so that the stroking hand reaches; what the arm still lacked
+        internal float Bow { get; private set; }      // degrees the trunk bends over the pet; CharacterSprings applies it
+        internal float PalmGap { get; private set; } = 1;   // metres between the palm and the coat on the last stroke frame
         Vector3 faceAxis;
         GameSession session;
         Camera cam;
@@ -287,7 +290,7 @@ namespace Lingmu.World
             }
             a.springs = animator.gameObject.AddComponent<CharacterSprings>();
             a.springs.Bind(joints, actor, player, animator, a);
-            if (a.human) JointVolume.Add(animator);
+            if (a.human) a.springs.volume = JointVolume.Add(animator);
             return a;
         }
 
@@ -689,6 +692,7 @@ namespace Lingmu.World
                 || storyTarget.HasValue || Time.time < greetEnd || PlayerMover.LastPush > .1f) return;
             partner = actor;
             feeding = bite;
+            PalmGap = 1; creep = default;
             var toPet = partner.transform.position - root.position;
             rightSide = Vector3.Dot(toPet, Vector3.Cross(Vector3.up, hero.VisualForward)) >= 0;
             float gap = Vector3.Angle(hero.VisualForward, toPet);
@@ -875,7 +879,7 @@ namespace Lingmu.World
         }
 
         // 12-13 (QX-H, characters): Use the same terrain and dock heights as the existing root correction, plus physical steps. 建议
-        float Floor(Vector3 p)
+        internal float Floor(Vector3 p)
         {
             float h = GroundContact.GroundAt(p, out var surface) ? surface : root.position.y;
             if (Physics.Raycast(new Vector3(p.x,h+.25f,p.z),Vector3.down,out var hit,.42f,Physics.DefaultRaycastLayers,QueryTriggerInteraction.Ignore)
@@ -1028,7 +1032,7 @@ namespace Lingmu.World
                 support = 0;
             }
             lastIK = Time.frameCount;
-            stroke = 0;
+            stroke = Bow = 0;
             var forward = Quaternion.Euler(0, angle, 0) * Vector3.forward;
             var side = Vector3.Cross(Vector3.up, forward);
             float lift = hero ? hero.WorkLift : 0;
@@ -1157,8 +1161,11 @@ namespace Lingmu.World
                         var toward = Vector3.ProjectOnPlane(partner.transform.position - root.position, Vector3.up).normalized;
                         float close = Mathf.SmoothStep(1, 0, (Vector3.ProjectOnPlane(partner.Crown - root.position, Vector3.up).magnitude - .47f) / .24f);
                         float bend = Pulse(phase, .37f, .67f, .98f) * close;
-                        float height = partner.Crown.y - root.position.y;
-                        pelvis += bend * (toward * .092f - Vector3.up * Mathf.Clamp(.535f - height, .023f, .18f));
+                        // He folds at the hips and gives a little in the knees, instead of tipping over from the ankles.
+                        Bow = 19 * bend;
+                        anim.bodyRotation = Quaternion.AngleAxis(13 * bend, Vector3.Cross(Vector3.up, toward)) * anim.bodyRotation;
+                        crouch = Vector3.Lerp(crouch, Crouch((rightSide ? upperR : upperL).position, toward), bend > .01f ? 1 - Mathf.Exp(-Time.deltaTime * 14) : 1);
+                        pelvis += bend * (crouch + creep);
                         stroke = Pulse(phase - .07f, .325f, .585f, .88f) * close;
                         var balanceArm = (rightSide ? upperL : upperR).position + armReach *
                             (side * (rightSide ? -.27f : .27f) - Vector3.up * .91f + forward * .08f);
@@ -1185,6 +1192,20 @@ namespace Lingmu.World
             }
             anim.bodyPosition = pelvis;
             LastGroundedFrame = Time.frameCount;
+        }
+
+        // How far the hips go forward and down before this hand can lie on the coat. Worked out from the shoulder he really
+        // has: fixed numbers fitted one idle pose, and left the palm 3.5 cm short once his boots stood properly.
+        Vector3 Crouch(Vector3 shoulder, Vector3 toward)
+        {
+            const float ahead = .025f, bow = .13f;               // the bent trunk brings the shoulder this much further
+            var wrist = partner.Crown - toward * .035f + Vector3.up * .02f;
+            var d = shoulder + toward * (ahead + bow) - wrist;
+            float level = Level(d).magnitude, arm = armReach * .965f;
+            float more = Mathf.Clamp(level - .86f * arm, 0, .09f);
+            level -= more;
+            float down = d.y - Mathf.Sqrt(Mathf.Max(0, arm * arm - level * level));
+            return toward * (ahead + more) - Vector3.up * Mathf.Clamp(down, .045f, .22f);
         }
 
         // 12-13 (QX-H, characters): Unwind the accessory offsets first, also when animation is culled.
@@ -1309,6 +1330,8 @@ namespace Lingmu.World
             float b = Vector3.Distance(wrist.position, lower.position);
             float reach = Mathf.Clamp(arm.magnitude, Mathf.Abs(a - b) + .002f, a + b - .002f);
             var axis = arm.normalized;
+            // The idle sways and the pet ducks under the hand. What the arm lacks now, the hips make up on the next frame.
+            creep = Vector3.ClampMagnitude(creep + axis * (.6f * stroke * Mathf.Max(0, arm.magnitude - (a + b) * .985f)), .09f);
             var outside = Vector3.Cross(Vector3.up, toward) * (rightSide ? 1 : -1);
             var bend = Vector3.ProjectOnPlane(outside * .67f + Vector3.down - toward * .55f, axis).normalized;
             float mid = (a * a - b * b + reach * reach) / (2 * reach);
@@ -1320,6 +1343,7 @@ namespace Lingmu.World
             lower.rotation = Quaternion.Slerp(Quaternion.identity, second, stroke) * lower.rotation;
             wrist.rotation = Quaternion.Slerp(rest, hand, stroke);
             var contact = wrist.TransformPoint(pad);
+            PalmGap = Vector3.Distance(contact, goal + hand * Vector3.Scale(wrist.lossyScale, pad));
             float force = weight * Mathf.SmoothStep(1, 0, (Vector3.Distance(contact, surface) - .003f) / .005f);
             if (force > 0 && partner.SoftCrown) partner.Coat.PressFur(contact, force);
         }

@@ -544,7 +544,8 @@ namespace Lingmu.Game
                 }
             }
             float gap = near ? .75f : 1.15f;
-            float travel = Time.deltaTime * 3.4f;
+            // 12-22 (Claude): Fall in at the hero's own pace. A fixed 3.4 m/s made him lunge a step and wait, every other frame.
+            float travel = Time.deltaTime * (finished || approachingBridge ? 2.4f : Mathf.Clamp((FlatDistance(body.position, hero) - gap) * 5, .6f, 3.4f));
             while (trail.Count > 0 && travel > 0 && (finished || approachingBridge || FlatDistance(body.position, hero) > gap))
             {
                 var point = trail.Peek(); point.y = from.y;
