@@ -162,13 +162,26 @@ namespace Lingmu.World
         Quaternion headSample, headResult;
         struct Foot
         {
-            public bool planted;
-            public float release, heading, settle;
-            public Vector3 pin;
-            public Quaternion rotation;
+            public bool planted, onBall;     // onBall: the weight has rolled off the heel
+            public float heading, turn;      // where the boot points in the world, and how far that is from the clip
+            public float settle, lean;       // time left of a step on the spot; share of the slope the sole follows
+            public Vector3 spot, shift;      // the point that must not slide; how far it moves the ankle off the clip
+            public Vector3 goal;
+            public Quaternion slope;
+            public bool placed;
+            public float print, floor;       // height of the ground under the boot, and the same eased
             public Transform thigh, knee;
+            public void Clear()
+            {
+                planted = onBall = placed = false;
+                turn = settle = lean = 0;
+                shift = default;
+                slope = Quaternion.identity;
+            }
         }
         Foot l, r;
+        float scale = 1;                     // against the 1.35 m the boot was measured at
+        float bodyHeight;                    // the model's own offset above the ground it stands on
 
         // 12-13 (QX-H, characters): Cache all bones and meshes before stepping. The built-in eye swap keeps its own base map. 建议
         public static CharacterLife Bind(Animator animator, Transform actor, PlayerMover player, NpcIdle npc)
@@ -201,6 +214,10 @@ namespace Lingmu.World
                 a.l.knee = animator.GetBoneTransform(HumanBodyBones.LeftLowerLeg);
                 a.r.thigh = animator.GetBoneTransform(HumanBodyBones.RightUpperLeg);
                 a.r.knee = animator.GetBoneTransform(HumanBodyBones.RightLowerLeg);
+                a.ClearFeet();
+                a.bodyHeight = animator.transform.position.y - actor.position.y;
+                if (a.left && a.l.thigh && a.l.knee)
+                    a.scale = (Vector3.Distance(a.l.thigh.position, a.l.knee.position) + Vector3.Distance(a.l.knee.position, a.left.position)) / .408f;
             }
             else foreach (var joint in joints)
             {
@@ -270,6 +287,7 @@ namespace Lingmu.World
             }
             a.springs = animator.gameObject.AddComponent<CharacterSprings>();
             a.springs.Bind(joints, actor, player, animator, a);
+            if (a.human) JointVolume.Add(animator);
             return a;
         }
 
@@ -868,71 +886,113 @@ namespace Lingmu.World
 
         void ClearFeet()
         {
-            l.planted = r.planted = false;
-            l.release = r.release = l.settle = r.settle = 0;
+            l.Clear();
+            r.Clear();
         }
 
-        // 12-13 (QX-H, characters): Anchor the stance in world space. Swing follows the clip, with an extra lift for a planted pivot. 建议
-        float Ground(AvatarIKGoal leg, Transform ankle, ref Foot foot, float cycle, float speed, float shift, float bottom, float ground)
+        static Vector3 Level(Vector3 v) => new Vector3(v.x, 0, v.z);
+
+        // 12-22 (Claude, owner: "踮着脚尖跑"): The gait clips (tools/blender/hero_gait.py) roll each boot from heel to toe and carry
+        // it back at the pace he moves. Pitch and height therefore always come from the clip. This only keeps the spot that
+        // bears the weight still on the ground, first the heel, then the ball, because turns, blends and walls would make
+        // it slide. The earlier pin froze the angle a boot landed with for the whole step.
+        void Ground(AvatarIKGoal leg, ref Foot foot, bool otherDown, float phase, float duty, float speed, float lift, float ground)
         {
-            Vector3 p = anim.GetIKPosition(leg);
-            float phase = Mathf.Repeat(cycle + shift + .25f, 1) - .25f;
-            float run = Mathf.Clamp01(speed - 1);
-            float start = Mathf.Lerp(-.14f, -.074f, run), end = Mathf.Lerp(.31f, .124f, run);
-            float lift = Mathf.Max(0, Mathf.Sin((pivotTime + shift) * Mathf.PI * 2)) * turn;
-            // A short turn can finish before the second boot lifts. Step that boot round once
-            // rather than leaving its toe pointed at the previous speaker for the whole shot.
-            if (hero && speed < .04f && turn < .05f && foot.settle <= 0 && foot.planted && (shift == 0 ? r.planted : l.planted)
-                && Mathf.Abs(Mathf.DeltaAngle(foot.heading, angle)) > 42)
-                foot.settle = .16f;
+            float dt = Mathf.Min(.05f, Time.deltaTime);
+            // The whole body tips into a turn, a start and a stop. The boots do not.
+            var upright = Quaternion.FromToRotation(transform.up, Vector3.up);
+            Vector3 p = transform.position + upright * (anim.GetIKPosition(leg) - transform.position);
+            Quaternion q = upright * anim.GetIKRotation(leg);
+            bool still = speed < .04f;
+            // Come to rest: a boot left far from its place under the hip takes one small step there, never both at once.
+            if (still && turn < .05f && foot.settle <= 0 && foot.planted && otherDown
+                && (foot.shift.sqrMagnitude > .055f * .055f || Mathf.Abs(foot.turn) > 30))
+                foot.settle = StepTime;
             if (foot.settle > 0)
             {
-                foot.settle = speed < .04f ? Mathf.Max(0, foot.settle - Mathf.Min(.05f, Time.deltaTime)) : 0;
-                lift = Mathf.Max(lift, .76f * Mathf.Sin(foot.settle * Mathf.PI / .16f));
+                foot.settle = still ? Mathf.Max(0, foot.settle - dt) : 0;
+                lift = Mathf.Max(lift, .7f * Mathf.Sin(foot.settle * Mathf.PI / StepTime));
             }
-            bool planted = (speed < .04f || (phase >= start && phase <= end)) && lift < .05f;
-            if (planted && (!foot.planted || (foot.pin - p).sqrMagnitude > .16f))
+            bool planted = (still || Mathf.Abs(phase) <= duty * .5f) && lift < .05f;
+            var turned = Quaternion.AngleAxis(foot.turn, Vector3.up) * q;
+            float pitch = Mathf.Asin(Mathf.Clamp((q * Vector3.forward).y, -1, 1)) * Mathf.Rad2Deg;
+            if (planted)
             {
-                foot.heading = angle;
-                foot.pin = p;
-                float y = Floor(p);
-                var normal = new Vector3(y - Floor(p + Vector3.right * .1f), .1f, y - Floor(p + Vector3.forward * .1f)).normalized;
-                normal = Vector3.RotateTowards(Vector3.up, normal, .38f, 0);
-                foot.rotation = Quaternion.FromToRotation(Vector3.up, normal) * anim.GetIKRotation(leg);
-                foot.pin.y = y + bottom;
-            }
-            // Ease the boot away from its last contact only after toe-off. Keep stance pins exact.
-            foot.release = planted ? 1 : hero ? Mathf.MoveTowards(foot.release, 0, (12 + 5 * run) * Time.deltaTime) : 0;
-            foot.planted = planted;
-            var goal = foot.pin;
-            if (!planted)
-            {
-                goal = p;
-                if (foot.release > 0)
+                if (!foot.planted)
                 {
-                    var trail = foot.pin - p;
-                    trail.y = 0;
-                    goal += Vector3.ClampMagnitude(trail, .11f) * foot.release;
+                    foot.heading = angle + foot.turn;
+                    foot.onBall = pitch < 2;
+                    foot.spot = p + foot.shift + Level(turned * Sole(foot.onBall));
+                    foot.print = Print(p + foot.shift, Level(turned * Vector3.forward).normalized, out foot.slope);
                 }
-                float y = Floor(goal);
-                goal.y = Mathf.Max(y + bottom, p.y + y - ground) + .045f * lift;
+                foot.turn = Mathf.Clamp(Mathf.DeltaAngle(angle, foot.heading), -34, 34);
+                foot.heading = angle + foot.turn;
+                turned = Quaternion.AngleAxis(foot.turn, Vector3.up) * q;
+                if (!foot.onBall && pitch < 2)
+                {
+                    foot.spot += Level(turned * (Sole(true) - Sole(false)));
+                    foot.onBall = true;
+                }
+                var bear = Level(turned * Sole(foot.onBall));
+                foot.shift = Vector3.ClampMagnitude(Level(foot.spot - p) - bear, .17f);
+                foot.spot = p + foot.shift + bear;
             }
+            else
+            {
+                // Swing back to the clip's own path well before the next contact.
+                float keep = Mathf.Exp(-dt * 14);
+                foot.shift *= keep;
+                foot.turn *= keep;
+                turned = Quaternion.AngleAxis(foot.turn, Vector3.up) * q;
+            }
+            var goal = p + foot.shift;
+            if (!planted) foot.print = Mathf.Max(Floor(goal), Floor(goal + Level(turned * Sole(true))));
+            // Climb onto the edge of a slab over a few frames instead of popping up by its height.
+            foot.floor = foot.placed ? Mathf.Lerp(foot.floor, foot.print, 1 - Mathf.Exp(-dt * 30)) : foot.print;
+            foot.placed = true;
+            foot.planted = planted;
+            foot.lean = Mathf.MoveTowards(foot.lean, planted ? 1 : 0, dt * 11);
+            goal.y = foot.floor + p.y - ground + .05f * lift;
             anim.SetIKPositionWeight(leg, 1);
             anim.SetIKPosition(leg, goal);
-            anim.SetIKRotationWeight(leg, foot.release);
-            if (foot.release > 0) anim.SetIKRotation(leg, foot.rotation);
-            if (!planted) return 0;
+            anim.SetIKRotationWeight(leg, 1);
+            anim.SetIKRotation(leg, Quaternion.Slerp(Quaternion.identity, foot.slope, foot.lean) * turned);
+            foot.goal = goal;
+        }
 
-            // 12-13 (QX-H, characters): Let the pelvis yield on the downhill leg so an extended knee cannot drag a pinned boot. 建议
-            if (!foot.thigh || !foot.knee) return 0;
+        const float StepTime = .2f;
+        // Below the ankle, in the frame of the foot goal (z along the boot, y up): the back edge of the heel, and the toe
+        // joint the boot rolls over.
+        const float Heel = -.061f, Ball = .095f;
+        Vector3 Sole(bool ball) => (ball ? new Vector3(0, -.069f, Ball) : new Vector3(0, -.103f, Heel)) * scale;
+
+        // The ground under a whole boot. The sole tilts with a slope. Across the edge of a slab it stays level on the higher side.
+        float Print(Vector3 ankle, Vector3 along, out Quaternion slope)
+        {
+            var across = Vector3.Cross(Vector3.up, along);
+            float run = (Ball - Heel) * scale, wide = .08f * scale;
+            var centre = ankle + along * ((Ball + Heel) * .5f * scale);
+            float m = Floor(centre), h = Floor(centre - along * (run * .5f)), b = Floor(centre + along * (run * .5f)),
+                a = Floor(centre - across * (wide * .5f)), c = Floor(centre + across * (wide * .5f));
+            slope = Quaternion.identity;
+            bool Edge(float near, float far) => Mathf.Abs(m - (near + far) * .5f) > .3f * Mathf.Abs(far - near) + .002f;
+            if (Edge(h, b) || Edge(a, c)) return Mathf.Max(m, h, b, a, c);
+            float rise = (b - h) / run;
+            var normal = (Vector3.up - along * rise - across * ((c - a) / wide)).normalized;
+            slope = Quaternion.FromToRotation(Vector3.up, Vector3.RotateTowards(Vector3.up, normal, .3f, 0));
+            return m - rise * (Ball + Heel) * .5f * scale;
+        }
+
+        // 12-13 (QX-H, characters): Let the pelvis yield on the downhill leg so an extended knee cannot drag a pinned boot. 建议
+        float Yield(in Foot foot, Transform ankle)
+        {
+            if (!foot.planted || !foot.thigh || !foot.knee) return 0;
             var hip = foot.thigh.position;
             var knee = foot.knee.position;
-            // Keep a little knee flex after the moving pelvis shifts onto the stance leg.
-            float flex = hero ? .009f * Mathf.Clamp01(speed) : 0;
-            float length = (hip - knee).magnitude + (knee - ankle.position).magnitude - .002f - flex;
-            var d = hip - goal;
+            float length = (hip - knee).magnitude + (knee - ankle.position).magnitude - .003f;
+            var d = hip - foot.goal;
             float reach = Mathf.Sqrt(Mathf.Max(0, length * length - d.x * d.x - d.z * d.z));
-            return Mathf.Clamp(d.y - reach, 0, .065f + flex);
+            return Mathf.Clamp(d.y - reach, 0, .07f);
         }
 
         // The visible exchange is local to this conversation. Follow the hands down, then
@@ -946,10 +1006,11 @@ namespace Lingmu.World
             }
         }
 
-        // H01 contains two full strides per loop. The right wrist leads at .75
-        // of a walking stride and about .66 running. The shoulder starts first.
-        internal static float Swing(float cycle, float run, float lead = 0) =>
-            -Mathf.Sin(cycle * Mathf.PI * 2 + .56f * run + lead);
+        // Two strides per clip, phase 0 = the left boot under the hip. +1: the right wrist is in front.
+        internal static float Swing(float cycle, float lead = 0) => -Mathf.Sin(cycle * Mathf.PI * 2 + .35f + lead);
+
+        // Share of a stride one boot is on the ground: walk, jog, run (hero_gait.py GAITS "duty").
+        static float Duty(float speed) => speed < 1.5f ? Mathf.Lerp(.61f, .46f, (speed - 1) * 2) : Mathf.Lerp(.46f, .34f, (speed - 1.5f) * 2);
 
         void OffsetHand(AvatarIKGoal hand, Vector3 offset)
         {
@@ -1011,20 +1072,22 @@ namespace Lingmu.World
             { ClearFeet(); support = quietFor = adjust = 0; return; }
             float cycle = state.normalizedTime * 2;
             float speed = anim.GetFloat(Speed);
-            float ground = Floor(root.position);
-            float a = Ground(AvatarIKGoal.LeftFoot, left, ref l, cycle, speed, 0, anim.leftFeetBottomHeight, ground);
-            float b = Ground(AvatarIKGoal.RightFoot, right, ref r, cycle, speed, .5f, anim.rightFeetBottomHeight, ground);
-            var pelvis = anim.bodyPosition - Vector3.up * Mathf.Max(a, b);
+            // the level the clip's soles stand on: the model itself, with the lift GroundContact has given it so far
+            float ground = transform.position.y - bodyHeight, duty = Duty(speed);
+            float Phase(float shift) => Mathf.Repeat(cycle + shift + .5f, 1) - .5f;
+            // Turning on the spot has no clip of its own: pick the boots up in turn.
+            float Pick(float shift) => Mathf.Max(0, Mathf.Sin((pivotTime + shift) * Mathf.PI * 2)) * turn * (1 - Mathf.Clamp01(speed));
+            Ground(AvatarIKGoal.LeftFoot, ref l, r.planted && r.settle <= 0, Phase(0), duty, speed, Pick(0), ground);
+            Ground(AvatarIKGoal.RightFoot, ref r, l.planted && l.settle <= 0, Phase(.5f), duty, speed, Pick(.5f), ground);
+            var pelvis = anim.bodyPosition - Vector3.up * Mathf.Max(Yield(l, left), Yield(r, right));
             if (hero)
             {
-                // Transfer weight to the actual planted boot. Never offset a world-space
-                // foot pin, or force a second step after the player releases the stick.
+                // The gait clips carry their own weight shift. Reversing in place has none, and the lifted boot
+                // still needs a support leg.
                 float stride = Mathf.Clamp01(speed);
-                float run = Mathf.Clamp01(speed - 1);
                 float stance = l.planted == r.planted ? 0 : l.planted ? -1 : 1;
-                // Reversing in place has no forward speed, but the lifted boot still needs a support leg.
                 float pivot = turn * (1 - stride);
-                support = Mathf.Lerp(support, stance * (stride + .85f * pivot), 1 - Mathf.Exp(-Time.deltaTime * 23));
+                support = Mathf.Lerp(support, stance * .85f * Mathf.Max(pivot, l.settle + r.settle > 0 ? .5f : 0), 1 - Mathf.Exp(-Time.deltaTime * 23));
                 float idle = 1 - Mathf.Max(stride, turn);
                 // Take a breath, hitch the right strap once, then leave room for look_around.
                 bool free = !reduced && !storyTarget.HasValue && !hero.Speaker && hero.HeldTool == null
@@ -1036,12 +1099,10 @@ namespace Lingmu.World
                 adjust = free ? Mathf.MoveTowards(adjust, reach, Time.deltaTime * 5) : 0;
                 float settle = Mathf.Sin(state.normalizedTime * 2 * Mathf.PI);
                 float rest = Mathf.Lerp(.75f * settle + .25f * Mathf.Sin(3 * settle), .88f, adjust);
-                float land = Mathf.Cos((cycle - .03f) * Mathf.PI * 4);
                 // H01's idle holds the pelvis at one height for 368 frames. Settle onto
-                // each foot in turn, keeping both world-space pins. Compress on run contacts.
+                // each foot in turn, keeping both world-space pins.
                 pelvis += side * (.021f * support - .034f * idle * rest)
-                    - Vector3.up * (.032f * hero.Braking + .017f * pivot + .014f * idle * rest * rest
-                        + .012f * run * (1 + land));
+                    - Vector3.up * (.032f * hero.Braking + .017f * pivot + .014f * idle * rest * rest);
                 // React once to a discovery or good news. The ceremony supplies its own
                 // expression clock. Never add movement over work, a hand-off or the bowl.
                 bool staged = storyTarget.HasValue && storyFace && serving == 0;
@@ -1058,7 +1119,7 @@ namespace Lingmu.World
                         pelvis += idle * (forward * (.012f * cheer - .014f * startle)
                             + side * (.016f * Mathf.Clamp(yaw / 25, -1, 1) * (cheer + startle)));
                 }
-                // Let the arms settle at rest. Walking arms follow the final shoulder pose in CharacterSprings.
+                // Let the arms settle at rest. The gait clips swing them on the move.
                 if (startle > 0 || cheer > 0 || (stride < 1 && !hero.Speaker && !hero.Acting && hero.HeldTool == null && !storyTarget.HasValue))
                 {
                     float brake = hero.Braking;

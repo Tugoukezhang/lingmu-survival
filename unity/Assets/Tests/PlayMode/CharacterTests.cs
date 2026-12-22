@@ -363,6 +363,62 @@ public sealed class CharacterTests
         Assert.AreEqual(0, Opening(ali), "The receipt must not repeat its last syllable");
     }
 
+    // 12-22 (Claude, owner: "踮着脚尖跑"): The ankles were pinned to half a centimetre while the heels hung ten centimetres in the
+    // air for a week, because every check read the ankle bone. Read the soles of the skinned mesh, in the running game,
+    // after foot IK and every late bone pass.
+    [UnityTest]
+    public IEnumerator SolesRollFromHeelToToe()
+    {
+        GameSession.UseState(SaveRules.NewGameState(starter: "fox"));
+        SceneManager.LoadScene("HomeIsland");
+        for (int i = 0; i < 10; i++) yield return null;
+        var mover = GameSession.I.player.GetComponent<PlayerMover>();
+        var cam = Camera.main;
+        var ui = Object.FindAnyObjectByType<GameUI>();
+        var anim = mover.model.GetComponentInChildren<Animator>();
+        var watch = cam.gameObject.AddComponent<SoleWatch>();
+        var recorder = cam.gameObject.AddComponent<QxhLateCapture>();
+        bool input = ui && ui.enabled;
+        try
+        {
+            if (ui) ui.enabled = false;
+            anim.cullingMode = AnimatorCullingMode.AlwaysAnimate;
+            var direction = Lane(mover, cam);
+            var start = mover.transform.position;
+            var axis = mover.Facing;
+            string bad = "";
+            foreach (var (gait, pace) in new[] { ("walk", .74f), ("jog", 1.5f), ("run", 2.4f) })
+            {
+                mover.transform.position = start;
+                mover.FaceTowards(start + axis, true);
+                PlayerMover.Stick = direction * (pace / mover.speed);
+                for (int i = 0; i < 14; i++) yield return null;
+                watch.Begin(anim, Object.FindAnyObjectByType<IslandTerrain>());
+                for (int i = 0; i < 90 && Vector3.Dot(mover.transform.position - start, axis) < 4.3f; i++)
+                {
+                    if (i == 6) recorder.Strips(anim, mover.transform, axis, Path.Combine(Root, "soles_" + gait), false);
+                    yield return null;
+                }
+                bad += watch.End(gait);
+                Assert.That(recorder.Remaining, Is.Zero, gait);
+                recorder.Save();
+                PlayerMover.Stick = Vector2.zero;
+                for (int i = 0; i < 20; i++) yield return null;
+            }
+            // Standing still again: both soles flat on the ground.
+            watch.Begin(anim, Object.FindAnyObjectByType<IslandTerrain>());
+            for (int i = 0; i < 10; i++) yield return null;
+            bad += watch.End("rest");
+            Assert.IsEmpty(bad);
+        }
+        finally
+        {
+            PlayerMover.Stick = Vector2.zero;
+            Object.Destroy(watch); Object.Destroy(recorder);
+            if (ui) ui.enabled = input;
+        }
+    }
+
     // 12-13 (QX-H, characters): Locate a straight unobstructed track in the actual map, in camera space. 建议
     static Vector2 Lane(PlayerMover mover, Camera cam)
     {
@@ -747,6 +803,75 @@ public sealed class CharacterTests
         // 12-13 (QX-H, characters): No samples is inconclusive, not a zero-slip pass. 建议
         Assert.That(windows, Is.EqualTo(4), "家园和小镇走、跑均须录到两脚各自连续的支撑帧");
         Assert.That(worst, Is.LessThanOrEqualTo(.01f), "支撑期踝部水平位移超过 1 cm");
+    }
+}
+
+// 12-22 (Claude): Per foot and frame: how high the heel and the ball are above the terrain, and whether the loaded ball slides.
+[DefaultExecutionOrder(790)]
+public sealed class SoleWatch : MonoBehaviour
+{
+    SoleProbe probe;
+    Animator actor;
+    IslandTerrain island;
+    readonly System.Collections.Generic.List<(float phase, SoleProbe.Foot foot, float heel, float ball)>[] rows = {
+        new System.Collections.Generic.List<(float, SoleProbe.Foot, float, float)>(), new System.Collections.Generic.List<(float, SoleProbe.Foot, float, float)>() };
+
+    public void Begin(Animator animator, IslandTerrain terrain)
+    {
+        if (actor != animator) probe = SoleProbe.On(animator.gameObject);
+        actor = animator; island = terrain;
+        rows[0].Clear(); rows[1].Clear(); edges = 0;
+    }
+    int edges;
+
+    void LateUpdate()
+    {
+        if (!actor) return;
+        probe.Bake();
+        float cycle = actor.GetCurrentAnimatorStateInfo(0).normalizedTime * 2;
+        for (int s = 0; s < 2; s++)
+        {
+            var f = probe.Read(s);
+            float Under(Vector3 at) => island.FootHeightAt(at.x, -at.z);
+            float Gap(float low, Vector3 at) => low - Under(at);
+            // A boot across the edge of a slab rests on the higher side: nothing to learn from its lower end.
+            var line = f.ballAt - f.heelAt; line.y = 0;
+            var side = Vector3.Cross(Vector3.up, line.normalized) * .05f;
+            var spots = new[] { f.heelAt - .25f * line, f.heelAt, (f.heelAt + f.ballAt) * .5f, f.ballAt, f.ballAt + .5f * line, f.ballAt + side, f.ballAt - side, f.heelAt + side, f.heelAt - side }.Select(Under).ToArray();
+            if (spots.Max() - spots.Min() > .015f) { edges++; continue; }
+            rows[s].Add((Mathf.Repeat(cycle + .5f * s + .5f, 1) - .5f, f, Gap(f.heel, f.heelAt), Gap(f.ball, f.ballAt)));
+        }
+    }
+
+    // Logs one line per foot. Returns what is wrong, or nothing.
+    public string End(string gait)
+    {
+        actor = null;
+        string bad = "";
+        bool rest = gait == "rest";
+        for (int s = 0; s < 2; s++)
+        {
+            var row = rows[s];
+            var down = row.Where(r => Mathf.Min(r.heel, r.ball) < .015f).ToArray();
+            float heels = down.Length > 0 ? (float)down.Count(r => r.heel < .02f) / down.Length : 0;
+            // the weight comes to stand right above the boot
+            var under = rest ? row.ToArray() : row.Where(r => r.phase > -.08f && r.phase < .005f).ToArray();
+            float heel = under.Length > 0 ? under.Max(r => r.heel) : 1, tilt = under.Length > 0 ? under.Max(r => Mathf.Abs(r.foot.Pitch(Vector3.up))) : 90;
+            float low = row.Min(r => Mathf.Min(r.heel, r.ball)), slide = 0;
+            Vector3? pin = null;
+            foreach (var r in row)
+            {
+                if (r.ball > .012f || r.heel > .03f) { pin = null; continue; }   // only while the whole sole is loaded
+                var at = r.foot.ballAt; at.y = 0;
+                pin ??= at;
+                slide = Mathf.Max(slide, Vector3.Distance(at, pin.Value));
+            }
+            string line = $"{gait} {(s == 0 ? "left" : "right")}: on the ground {(float)down.Length / row.Count:P0}, heel down {heels:P0} of that; mid-stance heel {heel * 100:F1} cm, "
+                + $"sole {tilt:F1} deg; lowest {low * 100:F1} cm, slide {slide * 100:F2} cm ({row.Count} frames, {edges} on an edge)";
+            Debug.Log("[Soles] " + line);
+            if (heels < (rest ? .99f : .4f) || heel > .025f || tilt > 9 || low < -.03f || slide > .015f) bad += line + "\n";
+        }
+        return bad;
     }
 }
 

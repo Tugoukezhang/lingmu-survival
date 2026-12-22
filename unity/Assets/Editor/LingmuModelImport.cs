@@ -44,7 +44,7 @@ public class LingmuModelImport : AssetPostprocessor
     // the rest (Tripo-rigged, e.g. the innkeeper): Humanoid
     static bool IsOwnRig(string p) => (p.StartsWith("Assets/Art/Characters/A0") || p.StartsWith("Assets/Art/Characters/P0") || p.StartsWith("Assets/Art/Characters/B01_") || p.StartsWith("Assets/Art/Characters/B02_") || p.StartsWith("Assets/Art/Characters/B03_") || p.StartsWith("Assets/Art/Characters/B11_")) && !p.Contains("_unrigged");   // B11: innkeeper re-rigged by rig_pet.py (11-23)
     static bool IsRigged(string p) => p.StartsWith("Assets/Art/Characters/") && !p.Contains("_unrigged");
-    static readonly string[] Looping = { "walk", "run", "idle", "look_around", "breath", "dig", "shovel", "water", "sleep", "eat", "swim", "fish_wait", "hover", "sit_tame", "perch", "tin_lounge", "tin_wobble" };   // sit_idle loops via "idle"; hover/sit_tame/perch: 雾林之主 (12-05); tin_lounge/tin_wobble: QX-C pet-on-tin loops (12-13, idle_* covered by "idle")
+    static readonly string[] Looping = { "walk", "jog", "run", "idle", "look_around", "breath", "dig", "shovel", "water", "sleep", "eat", "swim", "fish_wait", "hover", "sit_tame", "perch", "tin_lounge", "tin_wobble" };   // sit_idle loops via "idle"; hover/sit_tame/perch: 雾林之主 (12-05); tin_lounge/tin_wobble: QX-C pet-on-tin loops (12-13, idle_* covered by "idle")
     // text-to-motion clips come back named after the Chinese prompt: short names the game asks for
     // Tripo text-to-motion clips are named after their prompt: short names (11-22: tool motions, owner "拿着稿子锤石头的动作也没有")
     static readonly (string key, string name)[] PromptClips = { ("网", "net_throw"), ("浇水", "water"), ("捡起", "pick_up"),
@@ -63,12 +63,10 @@ public class LingmuModelImport : AssetPostprocessor
         {
             // pets are animals: their skeletons don't map to a human one, so they keep their own clips (Generic)
             mi.animationType = IsOwnRig(assetPath) ? ModelImporterAnimationType.Generic : ModelImporterAnimationType.Human;
-            // 12-14 (Claude, batch 11 merge): Every rigged file builds its own avatar, including the animation-only
-            // H01_hero_motion.fbx. Copying H01_hero's avatar fails there: with no mesh, Unity folds the lone Armature
-            // into the file root, so Hips' parent no longer matches. Humanoid clips retarget across the two avatars.
             mi.avatarSetup = ModelImporterAvatarSetup.CreateFromThisModel;
             mi.importAnimation = true;
             mi.animationCompression = ModelImporterAnimationCompression.Optimal;
+            if (MotionOwner(assetPath) is string owner) ShareAvatar(mi, owner);
         }
         else
         {
@@ -77,6 +75,32 @@ public class LingmuModelImport : AssetPostprocessor
         }
         // characters: the tangents hold the volume normals written below (the toon shader uses no normal map)
         if (IsCharacter(assetPath)) mi.importTangents = ModelImporterTangents.None;
+    }
+
+    // "<character>_motion.fbx" next to "<character>.fbx" holds extra clips for it and no mesh.
+    public static string MotionOwner(string p)
+    {
+        const string tail = "_motion.fbx";
+        if (!p.EndsWith(tail)) return null;
+        var owner = p.Substring(0, p.Length - tail.Length) + ".fbx";
+        return System.IO.File.Exists(owner) ? owner : null;
+    }
+
+    // 12-22 (Claude, owner: "踮着脚尖跑"): such a file must use the character's own avatar. Left to build one, Unity has no
+    // bind pose to read and takes the frame the file opens on for the T-pose. H01's was 33-57 degrees off at the feet,
+    // shins, upper arms and head, and every step was retargeted through that error: tiptoe, hunched back, stiff arms.
+    // preserveHierarchy keeps the Armature node, which the character's avatar expects above Hips.
+    void ShareAvatar(ModelImporter mi, string owner)
+    {
+        context.DependsOnArtifact(owner);
+        var avatar = AssetDatabase.LoadAllAssetsAtPath(owner).OfType<Avatar>().FirstOrDefault();
+        if (!avatar) { context.LogImportError($"{assetPath}: {owner} has no avatar to share"); return; }
+        mi.preserveHierarchy = true;
+        mi.avatarSetup = ModelImporterAvatarSetup.CopyFromOther;
+        mi.sourceAvatar = avatar;
+        // a running stance lasts a sixth of a second: keep enough keys for the foot to roll
+        mi.humanoidOversampling = ModelImporterHumanoidOversampling.X4;
+        mi.animationRotationError = mi.animationPositionError = .1f;
     }
 
     static bool IsCharacter(string p) => p.StartsWith("Assets/Art/Characters/");

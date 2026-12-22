@@ -12,7 +12,7 @@ namespace Lingmu.Player
 {
     public class FootSteps : MonoBehaviour
     {
-        public const float Stride = .6f;     // 建议：跟不了脚时每 0.6 米一步（主角实测每步约 0.64 米）
+        public const float Stride = .55f;    // 建议：跟不了脚时每 0.55 米一步（主角全速跑的一步）
         public const float SwingMin = .03f;  // 建议：脚上下摆动不到 3 厘米就算“没在迈步”，改数步长
         const float MinGap = .14f;           // 建议：两步至少隔 0.14 秒（快跑时也不会连成一片）
         const float Overdue = 1.6f;          // 建议：走过 1.6 个实测步长还没落脚，就改数步长

@@ -13,13 +13,17 @@ namespace Lingmu.Player
         public static Vector2 Stick;
         public static float LastPush;
         public static float SpeedMultiplier = 1f;
-        public float walkRef = .66f, runRef = 1.8f, maxPlayback = 2.1f;
+        public float walkRef = .66f, runRef = 1.8f, maxPlayback = 2.1f;   // walkRef, runRef: only a stand-in model without the hero's gaits
+        // 12-22 (Claude): the clips behind "Speed": blend value, metres a second, frames (24 a second) for two strides.
+        // tools/blender/hero_gait.py holds the same numbers for H01.
+        static readonly (float at, float speed, float frames)[] HeroGaits = { (0, 0, 368), (1, .74f, 38), (1.5f, 1.5f, 26), (2, 2.4f, 22) };
+        (float at, float speed, float frames)[] gaits;
         public Vector3 Facing => Quaternion.Euler(0, yaw, 0) * Vector3.forward;
         public bool Acting => Time.time < actionUntil;
         public string HeldTool => held ? heldKey : null;
 
         FootDust dust;
-        float walk, bob, yaw, bank, runLean, spring, springV, previousPush, idleFor, nextFidget = 6.5f;
+        float walk, bob, yaw, bank, spring, springV, previousPush, idleFor, nextFidget = 6.5f;
         bool fidgeting;
         Animator animator;
         float actionUntil = -1, nextFrom, nextHold, turnTo = float.NaN, frozenUntil;
@@ -115,9 +119,9 @@ namespace Lingmu.Player
             // 12-13 (QX-H, characters): Awake has already swapped in H01. Use the measured contact velocity of its feet. 建议
             hud = FindAnyObjectByType<Lingmu.UI.GameUI>();
             life = CharacterLife.Bind(animator, transform, this, null);
+            gaits = animator && animator.isHuman ? HeroGaits : new[] { (0f, 0f, 368f), (1f, walkRef, 56f), (2f, runRef, 30f) };
             if (animator && animator.isHuman)
             {
-                walkRef = .66f; runRef = 1.8f;
                 leftFingers = new Fingers(animator, false);
                 rightFingers = new Fingers(animator, true);
             }
@@ -443,7 +447,7 @@ namespace Lingmu.Player
         // 12-13 (QX-H, characters): Do not leave a running pose on the dialogue actor after the UI disables input. 建议
         void OnDisable()
         {
-            pivot = false; drive = walk = previousPush = LastPush = bank = runLean = spring = springV = 0;
+            pivot = false; drive = walk = previousPush = LastPush = bank = spring = springV = 0;
             if (animator && animator.isActiveAndEnabled && animator.runtimeAnimatorController)
             {
                 animator.SetFloat(SpeedParam, 0);
@@ -522,11 +526,8 @@ namespace Lingmu.Player
             float squash = Mathf.Clamp(spring * .18f, -.033f, .033f);
             model.localScale = Vector3.Scale(bindScale, new Vector3(1 + squash * .5f, 1 - squash, 1 + squash * .5f));
             model.localPosition = bindPos + Vector3.up * (animator ? 0 : Mathf.Abs(Mathf.Sin(bob)) * .07f * walk);
-            // 12-13 (QX-H, characters): Let the torso lean as the walking clip crosses over into the running clip. 建议
-            // Stop the root immediately, but let the shoulders finish the lean over the braking step.
-            float lean = Mathf.InverseLerp(walkRef, speed, walk * groundSpeed) * 4f;
-            runLean = Mathf.Lerp(runLean, lean, 1 - Mathf.Exp(-dt * 17));
-            model.localRotation = Quaternion.Euler(0, yaw, 0) * Quaternion.Euler(spring * 15 + runLean + (animator ? 0 : 6 * walk), 0, bank) * baseRotation;
+            // The running clip has its own forward lean. Tip the whole body only for the start and the stop.
+            model.localRotation = Quaternion.Euler(0, yaw, 0) * Quaternion.Euler(spring * 15 + (animator ? 0 : 6 * walk), 0, bank) * baseRotation;
             if (!animator || actionUntil >= 0) { idleFor = 0; fidgeting = false; return; }
             float v = walk * groundSpeed;
             if (push > .06f || v > .08f || (life && life.Caring))
@@ -548,20 +549,33 @@ namespace Lingmu.Player
                     fidgeting = false; animator.CrossFadeInFixedTime("Move", .35f);
                 }
             }
-            // 12-13 (QX-H, characters): Match distance per cycle for the 56/30-frame clips. Damp release while the root stays put. 建议
-            // 12-13 (QX-H, characters): The long 368-frame idle also contributes to the blended cycle length at partial stick. 建议
-            float fraction = Mathf.Clamp01(v / Mathf.Max(.01f, walkRef));
-            float param = v < walkRef ? fraction * 368 / Mathf.Lerp(56, 368, fraction)
-                : 1 + Mathf.InverseLerp(walkRef, runRef, v);
+            // 12-13 (QX-H, characters): Damp release while the root stays put. 建议
+            float param = Blend(v);
             float prior = animator.GetFloat(SpeedParam);
             float blend = Mathf.MoveTowards(prior, param, dt * (param > prior ? 16f : 12f));
             animator.SetFloat(SpeedParam, blend);
-            float t = Mathf.Clamp01(blend - 1);
-            float refSpeed = blend < 1 ? walkRef * 56 * blend / Mathf.Lerp(368, 56, blend)
-                : Mathf.Lerp(walkRef * 56, runRef * 30, t) / Mathf.Lerp(56, 30, t);
             // 12-13 (QX-H, characters): A good-dream speed bonus scales the playback ceiling as well as world speed. 建议
             float limit = maxPlayback * Mathf.Max(1, SpeedMultiplier);
-            animator.speed = v > .05f ? Mathf.Clamp(v / Mathf.Max(.01f, refSpeed), .55f, limit) : 1;
+            animator.speed = v > .05f ? Mathf.Clamp(v / Mathf.Max(.01f, Pace(blend)), .55f, limit) : 1;
+        }
+
+        // Two clips in a blend tree share one cycle: its length in seconds and the ground it covers both blend evenly.
+        // Blend: the value whose feet cover v metres a second at normal playback. Pace: the metres a second of a value.
+        float Blend(float v)
+        {
+            int i = 1;
+            while (i < gaits.Length - 1 && v > gaits[i].speed) i++;
+            var (a, b) = (gaits[i - 1], gaits[i]);
+            float near = a.speed * a.frames, far = b.speed * b.frames;
+            return Mathf.Lerp(a.at, b.at, (v * a.frames - near) / Mathf.Max(.0001f, far - near - v * (b.frames - a.frames)));
+        }
+        float Pace(float blend)
+        {
+            int i = 1;
+            while (i < gaits.Length - 1 && blend > gaits[i].at) i++;
+            var (a, b) = (gaits[i - 1], gaits[i]);
+            float t = Mathf.InverseLerp(a.at, b.at, blend);
+            return Mathf.Lerp(a.speed * a.frames, b.speed * b.frames, t) / Mathf.Lerp(a.frames, b.frames, t);
         }
 
         static Vector2 ReadInput()

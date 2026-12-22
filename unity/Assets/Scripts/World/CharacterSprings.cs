@@ -23,8 +23,7 @@ namespace Lingmu.World
                 written = shifted = false;
             }
         }
-        readonly Node[] chain = new Node[13];
-        Transform hips, handL, handR;
+        readonly Node[] chain = new Node[9];
         Vector2 torso, torsoRate, hem, hemRate;
         Transform root;
         PlayerMover hero;
@@ -57,13 +56,6 @@ namespace Lingmu.World
                 chain[4].bone = anim.GetBoneTransform(HumanBodyBones.Head);
                 chain[7].bone = anim.GetBoneTransform(HumanBodyBones.LeftShoulder);
                 chain[8].bone = anim.GetBoneTransform(HumanBodyBones.RightShoulder);
-                hips = anim.GetBoneTransform(HumanBodyBones.Hips);
-                chain[9].bone = anim.GetBoneTransform(HumanBodyBones.LeftUpperArm);
-                chain[10].bone = anim.GetBoneTransform(HumanBodyBones.LeftLowerArm);
-                chain[11].bone = anim.GetBoneTransform(HumanBodyBones.RightUpperArm);
-                chain[12].bone = anim.GetBoneTransform(HumanBodyBones.RightLowerArm);
-                handL = anim.GetBoneTransform(HumanBodyBones.LeftHand);
-                handR = anim.GetBoneTransform(HumanBodyBones.RightHand);
                 // 12-13 (QX-H, characters): These existing weighted waist helpers are siblings of the legs, not their parents. 建议
                 foreach (var joint in joints)
                 {
@@ -98,10 +90,12 @@ namespace Lingmu.World
 
         // H01's shirt is tucked in. hip_vol.L/R deform the shorts only, independently of the legs.
         // The body follows the turn, with the outer sleeve and fabric trailing the planted foot.
-        void DressStride(int i, ref Node node, Quaternion basis, float step, float push, float breath, float upright)
+        // 12-22 (Claude): the gait clips bring their own lean, shoulder turn and arm swing. The code that swung both arms and
+        // straightened the trunk here only covered for a motion file retargeted through the wrong T-pose (LingmuModelImport).
+        void DressStride(int i, ref Node node, Quaternion basis, float push, float breath)
         {
             float adjust = life.AdjustingStrap;
-            float twist = 8f * torso.x - 8.5f * step - 4 * adjust;
+            float twist = 8f * torso.x - 4 * adjust;
             float pitch = 4f * torso.y - 2f * breath;
             float side = i is 5 or 7 ? -1 : 1;
             Vector3 turn;
@@ -116,49 +110,14 @@ namespace Lingmu.World
                 turn = new Vector3(6 * swing, 0, side * 3 * hem.y);
             }
             else if (i >= 7)
-                turn = new Vector3(upright - side * 3.6f * step, -2f * torso.x,
-                    side * (3f * torso.y + 2.5f * breath) + (i == 8 ? 5 * adjust : 0));
+                turn = new Vector3(0, -2f * torso.x, side * (3f * torso.y + 2.5f * breath) + (i == 8 ? 5 * adjust : 0));
             else if (i <= 2)
-            {
                 // Support both the full rig and a two-joint spine.
-                float share = chain[2].bone ? 1f / 3f : .5f;
-                turn = new Vector3(pitch, twist, -3f * torso.x + 2.2f * step - 3 * adjust) * share;
-                // Lift the trunk above the locked hips. Keep the solved arm swing and the eye line.
-                float weight = i == 0 ? .76f : chain[2].bone ? .12f : .24f;
-                turn.x -= weight * upright;
-            }
+                turn = new Vector3(pitch, twist, -3f * torso.x - 3 * adjust) * (chain[2].bone ? 1f / 3f : .5f);
             else
                 // Let the cap dip once at a stop but keep the previous look target through a sharp turn.
-                turn = new Vector3(.31f * upright - .29f * pitch + 1.6f * hem.y, -.42f * twist, .6f * torso.x);
+                turn = new Vector3(-.29f * pitch + 1.6f * hem.y, -.42f * twist, .6f * torso.x);
             node.bone.rotation = basis * Quaternion.Euler(turn) * Quaternion.Inverse(basis) * node.bone.rotation;
-        }
-
-        // Swing from the shoulder after spine correction. Guiding each segment forward
-        // avoids the sudden elbow flip when a wrist passes the old IK pole.
-        void SwingArm(int start, Transform wrist, Vector3 outward, Vector3 ahead,
-            float swing, float follow, float run, float weight)
-        {
-            var upper = chain[start].bone;
-            var lower = chain[start + 1].bone;
-            if (!upper || !lower || !wrist) return;
-            // The elbow opens behind the hip and folds in front. Keep the outside arm
-            // a little wider through turns, instead of carrying both arms equally far out.
-            float outside = Mathf.Max(0, start == 9 ? torso.x : -torso.x);
-            float arc = .19f + .045f * run + .09f * outside;
-            Aim(ref chain[start], lower, Mathf.Lerp(-10 + 18 * swing, -24 + 37 * swing, run), arc);
-            float bend = Mathf.Lerp(16 + 22 * follow, 51 + 46 * follow, run) + 6 * Mathf.Max(0, swing);
-            Aim(ref chain[start + 1], wrist, bend, .055f - .09f * follow);
-
-            void Aim(ref Node n, Transform end, float degrees, float side)
-            {
-                float a = degrees * Mathf.Deg2Rad;
-                var direction = ahead * Mathf.Sin(a) - Vector3.up * Mathf.Cos(a) + outward * side;
-                var delta = Quaternion.FromToRotation(end.position - n.bone.position, direction);
-                n.sample = n.bone.localRotation;
-                n.bone.rotation = Quaternion.Slerp(Quaternion.identity, delta, weight) * n.bone.rotation;
-                n.applied = n.bone.localRotation;
-                n.written = true;
-            }
         }
 
         // 12-13 (QX-H, characters): Keyed idle stays intact. A short moving turn or braking impulse travels to the tips a beat later. 建议
@@ -190,8 +149,7 @@ namespace Lingmu.World
             { ready = false; Lift(0, dt); return; }
             if (state.shortNameHash == Move)
                 input += Mathf.Min(1.25f, anim.GetFloat(Speed)) * Mathf.Sin(state.normalizedTime * 8 * Mathf.PI);
-            float push = 0, step = 0, breath = 0, upright = 0;
-            float speed = 0, run = 0, cycle = 0;
+            float push = 0, breath = 0;
             var basis = Quaternion.identity;
             if (hero)
             {
@@ -200,27 +158,19 @@ namespace Lingmu.World
                 float travel = Mathf.Clamp01(new Vector2(v.x, v.z).magnitude / Mathf.Max(.1f, hero.speed));
                 stride = Mathf.MoveTowards(stride, travel, dt * (travel > stride ? 14f : 7.5f));
                 push = stride;
-                speed = anim.GetFloat(Speed);
-                run = Mathf.Clamp01(speed - 1);
-                cycle = state.normalizedTime * 2;
-                step = push * CharacterLife.Swing(cycle, run, .31f);
+                float speed = anim.GetFloat(Speed), run = Mathf.Clamp01(speed - 1);
+                float cycle = state.normalizedTime * 2;
+                float step = push * CharacterLife.Swing(cycle, -.2f);
                 // Hold the exhale, then lift the chest before returning to neutral.
                 float air = cycle * 3 * Mathf.PI;
                 breath = (1 - Mathf.Clamp01(speed)) * (Mathf.Sin(air) + .19f * Mathf.Sin(2 * air));
                 float yaw = Mathf.Clamp(Mathf.DeltaAngle(lastAngle, angle) / (Time.deltaTime * 480), -1, 1);
                 torso = Vector2.SmoothDamp(torso, new Vector2(yaw, hero.Braking), ref torsoRate, .069f, 16, dt);
                 hem = Vector2.SmoothDamp(hem, new Vector2(.75f * step + .55f * yaw, torso.y), ref hemRate, .092f, 16, dt);
-                float bounce = push * (.33f + .22f * run + .27f * Mathf.Sin(cycle * 4 * Mathf.PI - .95f));
+                // The curls float over the top of a step and fall as the boot takes the weight.
+                float bounce = push * (.33f + .22f * run - .27f * Mathf.Cos(cycle * 4 * Mathf.PI - .7f));
                 Lift(Mathf.Clamp01(bounce + .34f * Mathf.Abs(torso.x) + .46f * hem.y), dt);
                 basis = Quaternion.Euler(0, angle, 0);
-                // H01's curved spine can point forward while the whole torso leans back.
-                // Measure the silhouette from hip to shoulders on both clips.
-                if (speed > 0 && hips && chain[9].bone && chain[11].bone)
-                {
-                    var back = .5f * (chain[9].bone.position + chain[11].bone.position) - hips.position;
-                    float lean = Mathf.Atan2(Vector3.Dot(back, basis * Vector3.forward), back.y) * Mathf.Rad2Deg;
-                    upright = Mathf.Clamp((lean - 2f - 9f * run) * 1.35f, -9, 36) * Mathf.Clamp01(speed);
-                }
             }
             lastPos = root.position; previousVelocity = v; lastAngle = angle;
             int count = hero ? 9 : 7;
@@ -245,18 +195,9 @@ namespace Lingmu.World
                     if (hero) amount = n.value * (i < 3 ? .14f : i == 3 ? -.21f : i == 4 ? -.38f : .85f);
                     n.bone.localRotation = n.sample * Quaternion.Euler(amount, amount * .38f, 0);
                 }
-                if (hero) DressStride(i, ref n, basis, step, push, breath, upright);
+                if (hero) DressStride(i, ref n, basis, push, breath);
                 n.applied = n.bone.localRotation;
                 n.written = true;
-            }
-            if (hero && speed > 0)
-            {
-                float swing = CharacterLife.Swing(cycle, run, .16f);
-                float follow = CharacterLife.Swing(cycle, run, -.22f);
-                float weight = Mathf.SmoothStep(0, 1, speed);
-                Vector3 right = basis * Vector3.right, ahead = basis * Vector3.forward;
-                SwingArm(9, handL, -right, ahead, -swing, -follow, run, weight);
-                SwingArm(11, handR, right, ahead, swing, follow, run, weight);
             }
             // Pin the palm after breathing and the final shoulder roll.
             if (hero && life && life.Caring) life.StrokeCoat();

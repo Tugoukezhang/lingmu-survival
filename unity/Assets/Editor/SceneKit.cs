@@ -290,37 +290,9 @@ public static class SceneKit
         var fbx = $"{folder}/{Path.GetFileName(folder)}.fbx";
         var clips = AssetDatabase.LoadAllAssetsAtPath(fbx).OfType<AnimationClip>().Where(c => !c.name.StartsWith("__preview")).ToList();
         if (clips.Count == 0) return null;
-        // 12-13 (QX-H, characters): Validate the motion file before deleting the old controller. Only the motion importer may change.
-        // 12-14 (Claude, batch 11 merge): The motion file keeps its own humanoid avatar (see LingmuModelImport); if it
-        // ever fails to import as a valid humanoid with looping walk/run, fall back to H01_hero.fbx's own gait clips
-        // rather than aborting the whole model refresh.
+        // 12-13 (QX-H, characters): Validate the motion file before deleting the old controller.
         bool hero = folder == Chars + "H01_hero";
-        bool heroMotion = false;
-        AnimationClip motionWalk = null, motionRun = null;
-        if (hero)
-        {
-            string pathMotion = folder + "/H01_hero_motion.fbx";
-            var mi = (ModelImporter)AssetImporter.GetAtPath(pathMotion);
-            if (mi)
-            {
-                if (mi.animationType != ModelImporterAnimationType.Human || mi.avatarSetup != ModelImporterAvatarSetup.CreateFromThisModel)
-                {
-                    mi.animationType = ModelImporterAnimationType.Human;
-                    mi.avatarSetup = ModelImporterAvatarSetup.CreateFromThisModel;
-                    mi.sourceAvatar = null;
-                    mi.SaveAndReimport();
-                }
-                var imported = AssetDatabase.LoadAllAssetsAtPath(pathMotion);
-                if (imported.OfType<Mesh>().Any()) throw new System.InvalidOperationException("H01 motion contains geometry");
-                bool avatarOk = imported.OfType<Avatar>().Any(a => a.isHuman && a.isValid);
-                var gait = imported.OfType<AnimationClip>().Where(c => c.humanMotion && c.isLooping).ToList();
-                motionWalk = gait.FirstOrDefault(c => c.name == "walk");
-                motionRun = gait.FirstOrDefault(c => c.name == "run");
-                heroMotion = avatarOk && motionWalk && motionRun;
-                if (!heroMotion)
-                    Debug.LogWarning($"[SceneKit] H01 motion unusable (avatar {avatarOk}, walk {(bool)motionWalk}, run {(bool)motionRun}); using H01_hero.fbx gait");
-            }
-        }
+        var gait = hero ? HeroGait() : null;
         var path = $"{Folder("Animators")}/{Path.GetFileName(folder)}.controller";
         AssetDatabase.DeleteAsset(path);
         var ctrl = AnimatorController.CreateAnimatorControllerAtPath(path);
@@ -354,10 +326,13 @@ public static class SceneKit
         var state = ctrl.CreateBlendTreeInController("Move", out var tree);
         state.iKOnFeet = !hero;
         tree.blendParameter = "Speed"; tree.useAutomaticThresholds = false;
-        tree.AddChild(idle ?? walk, 0);
-        tree.AddChild(heroMotion ? motionWalk : walk, 1);
-        if (heroMotion) tree.AddChild(motionRun, 2);
-        else if (run != null && run != walk) tree.AddChild(run, 2);          // Speed 2: fleeing / charging pets
+        if (gait != null) SetGait(tree, idle, gait);
+        else
+        {
+            tree.AddChild(idle ?? walk, 0);
+            tree.AddChild(walk, 1);
+            if (run != null && run != walk) tree.AddChild(run, 2);          // Speed 2: fleeing / charging pets
+        }
         if (idle == null) { var ch = tree.children; ch[0].timeScale = 0.12f; tree.children = ch; }
         // action clips (chop, pick_up, water, hit …): a state each, named after the clip, played by PlayerMover.PlayAction /
         // CrossFade; one-shot clips go back to Move by themselves
@@ -380,6 +355,45 @@ public static class SceneKit
             }
         }
         return ctrl;
+    }
+
+    // 12-22 (Claude): H01's walk, jog and run (tools/blender/hero_gait.py). Null, with a warning, if the file did not import
+    // as looping humanoid clips on the hero's own avatar; the old clips in H01_hero.fbx then stand in.
+    public static AnimationClip[] HeroGait()
+    {
+        const string path = Chars + "H01_hero/H01_hero_motion.fbx";
+        var mi = AssetImporter.GetAtPath(path) as ModelImporter;
+        if (!mi) return null;
+        var all = AssetDatabase.LoadAllAssetsAtPath(path);
+        if (all.OfType<Mesh>().Any()) throw new System.InvalidOperationException("H01 motion contains geometry");
+        bool shared = mi.avatarSetup == ModelImporterAvatarSetup.CopyFromOther && mi.sourceAvatar && mi.sourceAvatar.isValid;
+        var clips = new[] { "walk", "jog", "run" }.Select(n => all.OfType<AnimationClip>().FirstOrDefault(c => c.name == n && c.humanMotion && c.isLooping)).ToArray();
+        if (shared && clips.All(c => c)) return clips;
+        Debug.LogError($"[SceneKit] H01 motion unusable (hero avatar {shared}, clips {string.Join(", ", clips.Select(c => c ? c.name : "missing"))})");
+        return null;
+    }
+
+    static void SetGait(BlendTree tree, AnimationClip idle, AnimationClip[] gait)
+    {
+        ChildMotion At(Motion m, float speed) => new ChildMotion { motion = m, threshold = speed, timeScale = 1, directBlendParameter = "Blend" };
+        tree.children = new[] { At(idle, 0), At(gait[0], 1), At(gait[1], 1.5f), At(gait[2], 2) };
+    }
+
+    // new gait clips from Blender: import them and put them into the existing controller, keeping every other state and id
+    //   Unity.exe -batchmode -projectPath unity -executeMethod SceneKit.UpdateHeroGait -quit
+    [MenuItem("Lingmu/Update Hero Gait")]
+    public static void UpdateHeroGait()
+    {
+        AssetDatabase.Refresh();
+        AssetDatabase.ImportAsset(Chars + "H01_hero/H01_hero_motion.fbx", ImportAssetOptions.ForceUpdate);
+        LingmuModelImport.FixClips();
+        var gait = HeroGait() ?? throw new System.InvalidOperationException("no hero gait clips");
+        var ctrl = AssetDatabase.LoadAssetAtPath<AnimatorController>($"{Folder("Animators")}/H01_hero.controller");
+        var tree = (BlendTree)ctrl.layers[0].stateMachine.states.First(s => s.state.name == "Move").state.motion;
+        SetGait(tree, (AnimationClip)tree.children[0].motion, gait);
+        EditorUtility.SetDirty(tree); EditorUtility.SetDirty(ctrl);
+        AssetDatabase.SaveAssets();
+        Debug.Log("[SceneKit] hero gait: " + string.Join(", ", gait.Select(c => $"{c.name} {c.length:0.0000} s")));
     }
 
     // ---------- the player and the camera ----------
