@@ -355,6 +355,7 @@ namespace Lingmu.World
             // 12-12 (QT, precision round): Place after ConformToWalk. Require the area's reservations or the baked street layout.
             if (mapped && zones && (terrain.preset == "town" ? streetPockets?.Length > 0 : keepClear.Count > 0))
                 BuildDetails(world);
+            if (mapped && zones && terrain.preset != "town" && keepClear.Count > 0) PathTrim.Build(terrain, keepClear);
         }
 
         // 12-12 (QT, precision round): Bound the widest rotating card including its transparent margin, even across tile corners. 建议

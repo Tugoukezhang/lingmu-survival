@@ -420,7 +420,6 @@ MonoBehaviour:
   m_EditorClassIdentifier: Lingmu.Runtime::Lingmu.Game.ExpeditionArea
   keepView: {fileID: 0}
   walk: {fileID: 0}
-  dockPrefab: {fileID: 919132149155446097, guid: b53c654315ae353439637dffc41d1cbe, type: 3}
 --- !u!4 &698499949
 Transform:
   m_ObjectHideFlags: 0

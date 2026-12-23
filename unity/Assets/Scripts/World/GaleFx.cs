@@ -122,6 +122,7 @@ namespace Lingmu.World
             // 12-13 (QX, battle 2.0): Prewarm layered effects once, after the platform motion preference is known.
             ReadMotion();
             PrepareParticles(root);
+            PrepareDrawn(root);
         }
 
         // 12-12 (QS, review round 10): Retain the original contact, progress, pull and break animations. No hierarchy searches during replay. 建议
@@ -753,8 +754,8 @@ namespace Lingmu.World
                     paint.Stamp(Brush.Ring, Ground(feet), Vector3.right * 1.64f, Vector3.forward * 1.64f, new Color(1, .87f, .58f, .56f));
                 // 12-12 (QT, precision round): Draw from the resolved pose even while the holder advances through a pass. 建议
                 // 12-13 (QW, owner feedback): Rail drawing and wild wind-up have no pull value. Clear the stamp immediately on cancel. 建议
-                if (p.charging || p.pull > 0) Gather(p);
-                else p.tail.chargeAt = -1;
+                if (p.charging || p.pull > 0) { Gather(p); Charge(p); }
+                else { p.tail.chargeAt = -1; Uncharge(p); }
                 // 12-13 (QU, review round 10): Place both effects after pose resolution, including a coroutine repaint before LateUpdate.
                 if (p.boss)
                 {
@@ -818,6 +819,7 @@ namespace Lingmu.World
             // 12-13 (QX, battle 2.0): Flush empty frames too, so a captured foe cannot leave its last ring on the field.
             streams.Flush();
             petals.Flush();
+            drawn.Draw(cam, clock);
         }
 
         // 12-12 (QR, review round 9): Reuse the visible guide samples plus the few live pet positions. Never sample the simulated end state. 建议
@@ -937,6 +939,7 @@ namespace Lingmu.World
             internal float next;
             // 12-13 (QW, owner feedback): Timestamp each pet independently of the shared launch pose. 建议
             internal float chargeAt = -1;
+            internal int charge;                                       // 12-23 (Claude): the drawn light a pull gathers (ToonFlip)
             // 12-13 (QW, owner feedback): Per-pet exposure and affection deadlines survive a restarted trail.
             // 12-13 (QW, owner feedback): Expire on the replay beat, independent of rendering frequency.
             internal float flashUntil;

@@ -34,6 +34,28 @@ Shader "Lingmu/Sky"
                 half _SunGlow, _Exposure, _FogHorizon;
                 float _Rotation;
             CBUFFER_END
+            half4 _LingmuNightTone;   // w: how much of a night it is (GameSession.OutdoorLight)
+            // 12-23 (Claude): the night was a flat navy. Small warm stars, a few of them with four points, all twinkling slowly. Cells on the
+            // faces of a cube, so there is no pole; two layers.
+            half3 Stars(float3 d)
+            {
+                float3 a = abs(d); float m = max(a.x, max(a.y, a.z));
+                float2 f = m == a.x ? d.yz / d.x : m == a.y ? d.xz / d.y : d.xy / d.z;
+                float face = m == a.x ? step(0, d.x) : m == a.y ? 2 + step(0, d.y) : 4 + step(0, d.z);
+                half3 sum = 0;
+                for (int k = 0; k < 2; k++)
+                {
+                    float2 p = f * (k ? 9.0 : 32.0), id = floor(p);
+                    float3 h = frac(float3(id, face + 7 * k + 3) * float3(.1031, .1030, .0973)); h += dot(h, h.yxz + 33.33); h = frac((h.xxy + h.yxx) * h.zyx);
+                    half here = step(k ? .66 : .70, h.z), big = frac(h.z * 57);
+                    float2 q = p - id - .5 - (h.xy - .5) * .62; float r = length(q);
+                    half spark = smoothstep(k ? .030 : .034 + .030 * big, k ? .010 : .012, r);
+                    if (k) { half ray = saturate(1 - abs(q.x) * abs(q.y) * 5200) * saturate(1 - r / .105); spark = max(spark, ray * ray); }
+                    half beat = .70h + .30h * sin(_Time.y * (.9 + 1.7 * h.x) + h.y * 40);
+                    sum += here * spark * beat * lerp(half3(1, .78, .40), half3(.78, .88, 1), step(.74, frac(h.z * 91)));
+                }
+                return sum;
+            }
             struct Attributes { float4 positionOS : POSITION; };
             struct Varyings { float4 positionCS : SV_POSITION; float3 dir : TEXCOORD0; };
             Varyings vert(Attributes v) { Varyings o; o.positionCS = TransformObjectToHClip(v.positionOS.xyz); o.dir = v.positionOS.xyz; return o; }
@@ -55,6 +77,7 @@ Shader "Lingmu/Sky"
                 // 12-05 (R4): a 0.5 grey colour property reaches the shader in linear space as 0.214, so the old "* 2"
                 // drew the whole sky at 43%: grey instead of blue, and darker than the fogged cloud sea right under it
                 // (the straight seam both reviews saw). Unity's own skyboxes double it with unity_ColorSpaceDouble.
+                UNITY_BRANCH if (_LingmuNightTone.w > .02h) sky += Stars(d) * (_LingmuNightTone.w * smoothstep(.012, .09, u));
                 #ifdef UNITY_COLORSPACE_GAMMA
                     half3 tint = _Tint.rgb * 2.0;
                 #else

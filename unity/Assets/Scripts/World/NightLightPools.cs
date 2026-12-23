@@ -77,6 +77,10 @@ namespace Lingmu.World
             var street = props.Find("示范街");
             if (street) foreach (var r in street.GetComponentsInChildren<MeshRenderer>())
                 if (r.name == "广场灯玻璃") Bench(r);
+            // 12-23 (Claude): the lanterns on the houses of the prop kit
+            foreach (Transform house in props)
+                if (house.name.Contains("_bld_")) foreach (var r in house.GetComponentsInChildren<MeshRenderer>())
+                    if (r.name == "lantern glass") Bench(r);
             var ship = props.Find(game.Area is Game.HomeArea ? "C05_airship" : "airship");
             if (ship) foreach (var r in ship.GetComponentsInChildren<MeshRenderer>(true))
                 if (r.name == "gondola lantern glow") { gondola = r.transform; break; }
@@ -97,16 +101,12 @@ namespace Lingmu.World
             }
         }
 
-        // 12-12 (QT, precision round): The C13 mesh contains both lanterns. Use the measured hanging spans, below the cap of each lantern. 建议
+        // 12-23 (Claude): the kit's pier has one lantern, at the shore; the ship brings its own.
         void Dock(OutdoorFixture dock)
         {
             // 12-12 (QT, precision round): The shore and the airborne lantern share the same sloping deck receiver.
             pier = dock;
-            var spans = new List<(Vector3 foot, Vector3 top, float radius)>();
-            AirshipMooring.DockPosts(dock.gameObject, spans);
-            if (spans.Count < 3) return;
-            for (int i = 1; i <= 2; ++i)
-                lamps.Add((dock.transform, Vector3.Lerp(spans[i].foot, spans[i].top, i == 1 ? .30f : .40f), .59f));
+            lamps.Add((dock.transform, dock.transform.TransformPoint(HarbourKit.PierLamp), .62f));
             // 12-12 (QT, precision round): Reuse the separate board, shore and landing patches.
             pending.Add((dock.transform, "lantern pool"));
             pending.Add((dock.transform, "shore lantern pool"));
@@ -117,11 +117,12 @@ namespace Lingmu.World
         void Post(OutdoorFixture lamp)
         {
             // 12-12 (QT, precision round): Ignore child shadows and horizontal quads, even when their transforms appear before the post.
-            if (lamp.Deck.size.z > 0) pier = lamp;
             MeshRenderer r = null;
             foreach (var part in lamp.GetComponentsInChildren<MeshRenderer>())
                 if (part.name != "contact shadow" && part.name != "lantern pool" && (!r || part.bounds.size.y > r.bounds.size.y))
                     r = part;
+            // 12-23 (Claude): the kit's lamp post carries its lantern on an arm
+            foreach (var part in lamp.GetComponentsInChildren<MeshRenderer>()) if (part.name == "lantern glass") r = part;
             if (!r) return;
             var b = r.bounds;
             var glass = b.center;
@@ -177,9 +178,8 @@ namespace Lingmu.World
                 float r = Mathf.Min(.52f, Mathf.Min(d.extents.x, d.extents.z));
                 p.x = Mathf.Clamp(p.x, d.min.x + r, d.max.x - r);
                 p.z = Mathf.Clamp(p.z, d.min.z + r, d.max.z - r);
-                p.y = pier.DeckHeight(p.z) + .018f;
-                float rise = pier.DeckHeight(p.z + r) - pier.DeckHeight(p.z - r);
-                pool.Plane(AmbientFxPool.Cell.Glow, p, Vector3.right * (2 * r), new Vector3(0, rise, 2 * r),
+                p.y = d.center.y + .018f;
+                pool.Plane(AmbientFxPool.Cell.Glow, p, Vector3.right * (2 * r), Vector3.forward * (2 * r),
                     new Color(1, .70f, .39f, .10f * dusk));
                 Consider(new Vector3(p.x, gondola.position.y, p.z), .74f);
             }

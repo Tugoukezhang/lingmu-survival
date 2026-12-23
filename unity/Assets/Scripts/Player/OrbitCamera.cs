@@ -137,9 +137,9 @@ namespace Lingmu.Player
                 framedYaw = Mathf.LerpAngle(framedYaw, atDock ? -53f : useYaw * Mathf.Rad2Deg, blend);
                 useYaw = framedYaw * Mathf.Deg2Rad;
                 pt = Mathf.Lerp(pt, .47f, dockWeight);
-                dist = Mathf.Lerp(dist, Mathf.Clamp(distance, 6.8f, 8.5f), dockWeight);
+                dist = Mathf.Lerp(dist, Mathf.Clamp(distance, 7.6f, 9.2f), dockWeight);   // 12-23: the whole airship fits
                 var towards = Vector3.ProjectOnPlane(dockAim - focus, Vector3.up);
-                eye += Vector3.ClampMagnitude(towards, 1.6f) * (.48f * dockWeight);
+                eye += Vector3.ClampMagnitude(towards, 2.1f) * (.55f * dockWeight);
             }
             float cp = Mathf.Cos(pt), sp = Mathf.Sin(pt);
             var back = new Vector3(Mathf.Sin(useYaw) * cp, sp, -Mathf.Cos(useYaw) * cp);

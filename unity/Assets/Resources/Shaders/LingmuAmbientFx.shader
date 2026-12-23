@@ -153,10 +153,12 @@ Shader "Lingmu/AmbientFx"
                     nearFade *= smoothstep(1.5, 3.4, -eye.z) * ClearFace(eye, _LingmuHeroView, .40)
                         * ClearFace(eye, _LingmuPetView, 0.0);
                 // 12-12 (QS, review round 10): Soften petals near the lens or the central face. Collapse fully faded cards before rasterization. 建议
+                // 12-23 (Claude): they shrink instead of fading, a big transparent petal on the lens looked like a fault of the picture.
+                float grown = 1;
                 if (v.uv.y < .5 && v.uv.x < .5)
-                    nearFade *= smoothstep(2.1, 4.8, -eye.z) * smoothstep(.07, .17, length(eye.xy) / max(.01, -eye.z));
+                    grown = smoothstep(2.6, 5.2, -eye.z) * smoothstep(.05, .15, length(eye.xy) / max(.01, -eye.z));
                 half a = v.tint.a * nearFade * (1.0 - smoothstep(24.0, 35.0, -eye.z));
-                eye.xy += v.uv.zw * saturate(a * 255.0);
+                eye.xy += v.uv.zw * (saturate(a * 255.0) * grown);
                 o.positionCS = mul(UNITY_MATRIX_P, float4(eye, 1));
                 bool glow = v.uv.x < .25 && v.uv.y > .5;
                 o.tint = half4(v.tint.rgb * a, glow ? 0.0h : sun ? a * .24h : a);

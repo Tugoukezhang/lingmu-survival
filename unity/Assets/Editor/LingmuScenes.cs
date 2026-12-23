@@ -79,7 +79,6 @@ public static class LingmuScenes
         var (player, mover) = MakePlayer(new Vector3(20, 0, -20), null);
         MakeCamera(player, mover); Grading(gen);
         var exp = new GameObject("Expedition").AddComponent<ExpeditionArea>();
-        exp.dockPrefab = Asset(Props + "C13_dock");
         AddGame(player, sun); SaveScene(scene, "Expedition");
     }
 
@@ -432,198 +431,61 @@ public static class LingmuScenes
         // the rounded cobbles; reuse the cottage path stones"): the street's slab course, its slate kerbs and the three
         // door slabs are gone; IslandTerrain lays the same fitted flagstones on the town's paths as on the home island.
 
-        // 12-12 (QS, review round 10): Roll the cedar ends and sink the brace feet into the posts. The old outward tops left the lower ends hanging. 建议
+        // 12-23 (Claude, owner: "各个模型的精细度……逐个的去刻画"): everything that stands in this street is modelled now (tools/kit/town.py -> Resources/Kit).
+        // The scene only stores the names of the pieces (KitProp); the lantern glass keeps its own glowing material and its name (NightLightPools).
+        Transform Piece(Transform parent, string piece, Vector3 local, float yaw = 0, float size = 1, string label = null)
+        {
+            var t = PropFx.Child(parent, label ?? piece, local); t.localRotation = Quaternion.Euler(0, yaw, 0); t.localScale = Vector3.one * size;
+            t.gameObject.AddComponent<KitProp>().piece = piece; KitMesh.Dress(t.gameObject, piece); return t;
+        }
+        void Glass(Transform parent, Vector3 local, float size)
+        {
+            var t = PropFx.Child(parent, "广场灯玻璃", local); t.localScale = Vector3.one * size;
+            t.gameObject.AddComponent<KitProp>().piece = "lamp_glass"; KitMesh.Dress(t.gameObject, "lamp_glass"); t.GetComponent<KitProp>().paint = lampGlass; t.GetComponent<MeshRenderer>().sharedMaterial = lampGlass;
+        }
         var gate = Plot("北桥风铃门", north.x, north.y + .48f);
-        var timber = BridgeTurn(true, new(.32f, -.5f), new(.5f, -.476f), new(.5f, .476f), new(.32f, .5f));
-        var wrap = BridgeTurn(false, new(.38f, -.5f), new(.5f, 0), new(.38f, .5f));
-        // 12-12 (QS, review round 10): A low bevel seats the round posts. Reuse the chime profile for both braces. 建议
-        var footing = BridgeTurn(true, new(.48f, -.5f), new(.50f, .29f), new(.37f, .5f));
-        var tube = BridgeTurn(true, new(.5f, -.5f), new(.5f, .5f));
-        var hemp = Trim("Hemp");
-        gate.Put(timber, wood, new(0, 2.99f, 0), new(.33f, 3.66f, .39f), new(0, 0, 90));
-        for (int s = -1; s <= 1; s += 2)
-        {
-            float x = s * 1.34f;
-            // 12-12 (QS, review round 10): The two angled logs enter their post and beam at both ends. 建议
-            gate.Put(footing, slate, new(x, .15f, 0), new(.49f, .36f, .51f), new(0, 22.5f, 0));
-            gate.Put(timber, bark, new(x, 1.60f, 0), new(.28f, 2.83f, .30f));
-            gate.Put(tube, wood, new(s * 1.02f, 2.595f, 0), new(.19f, .95f, .20f), new(0, 0, s * 44));
-            // 12-12 (QS, review round 10): Paired turns grip both axes, with a crossed tie on the plaza side of the joint. 建议
-            for (int k = -1; k <= 1; k += 2)
-            {
-                gate.Put(wrap, hemp, new(x, 2.70f + k * .053f, 0), new(.35f, .12f, .37f), new(0, 0, s * 5));
-                gate.Put(wrap, hemp, new(x + k * .055f, 2.99f, 0), new(.40f, .126f, .46f), new(0, 0, 90 - s * 4));
-                var tie = new Vector3(k * .18f, .36f, -.06f);
-                gate.Put(cube, hemp, new(x, 2.85f, -.163f + k * .012f), new(.049f, tie.magnitude, .043f),
-                    Quaternion.FromToRotation(Vector3.up, tie).eulerAngles);
-            }
-        }
-        // 12-12 (QS, review round 10): Pay for the lashings with smaller chime meshes at the same pivot and full heights. 建议
+        Piece(gate.root, "gate_0", Vector3.zero);
+        for (int s = -1; s <= 1; s += 2) Glass(gate.root, new(s * 1.00f, 2.42f, -.02f), 1.18f);
         var bells = Group(gate.root, "桥头大风铃", new(0, 2.87f, 0));
-        area.bridgeChime = bells.root;
-        bells.Put(tube, brass, new(0, -.08f, 0), new(.58f, .12f, .38f));
-        for (int i = -1; i <= 1; i++)
-        {
-            float h = .40f + .09f * (i + 1);
-            // 12-12 (QS, review round 10): Seat the tube just inside the underside of the brass cap. 建议
-            bells.Put(tube, brass, new(i * .17f, -.13f - h / 2, 0), new(.09f, h, .09f));
-        }
-        bells.Put(cube, cream, new(0, -.67f, 0), new(.024f, .34f, .024f));
-        bells.Put(cube, red, new(0, -.91f, 0), new(.17f, .27f, .035f), new(0, 0, -7));
+        area.bridgeChime = bells.root; Piece(bells.root, "chime_0", Vector3.zero);
 
-        void Flowers(TownStreetMesh g, Vector3 at, float spread, Material petals)
+        // small flowering tufts along the foot of a bed
+        void Flowers(TownStreetMesh g, Vector3 at, float spread, int kind)
         {
-            for (int i = 0; i < 7; i++)
+            for (int i = 0; i < 6; i++)
             {
-                float a = i * 2.40f, r = spread * Mathf.Sqrt(i / 6f);
-                var p = at + new Vector3(Mathf.Cos(a) * r, .04f * Mathf.Sin(a), Mathf.Sin(a) * r * .70f);
-                // 12-12 (QR, review round 9): Nest heads in low rosettes facing the walk (60° tilt, ±45° yaw, .36 × .34 m, .07/.14 m) 建议
-                float turn = 45 * Mathf.Sin(a);
-                g.Put(card, rosette, p + Vector3.up * .07f, new(.36f, .34f, 1), new(60, turn, 0));
-                g.Put(card, petals, p + Vector3.up * .14f, new(.19f, .19f, 1), new(52, turn, 0));
+                float a = i * 2.40f, r = spread * Mathf.Sqrt((i + .4f) / 6f);
+                Piece(g.root, "tuft_" + (kind + i) % 4, at + new Vector3(Mathf.Cos(a) * r * 1.25f, -.03f, Mathf.Sin(a) * r * .62f), i * 77, .82f + .07f * (i * 5 % 4));
             }
         }
         void Bench(string label, float x, float y, float yaw, int lampSide)
         {
             var g = Plot(label, x, y, yaw);
-            // 12-06 (GPT review): front legs pegged through the arm tips and a turned lantern echo Granny's handmade shopfront.
-            float rake = Mathf.Tan(10 * Mathf.Deg2Rad);
-            for (int s = -1; s <= 1; s += 2)
-            {
-                float side = s * .76f;
-                g.Put(cylinder, bark, new(side, .346f, -.20f), new(.07f, .347f, .07f), new(4, 0, 0));
-                g.Put(cylinder, bark, new(side, .21f, .175f), new(.07f, .213f, .07f), new(-4, 0, 0));
-                g.Put(cylinder, bark, new(side, .67f, .16f + .25f * rake), new(.07f, .256f, .07f), new(10, 0, 0));
-                g.Put(cylinder, bark, new(side, .383f, 0), new(.05f, .21f, .05f), new(90, 0, 0));
-                g.Put(Plank(new(.07f, .05f, .46f), .01f), wood, new(side, .64f, .015f), Vector3.one);
-            }
-            for (int i = 0; i < 4; i++)
-            {
-                float z = (i - 1.5f) * .12f, top = .44f + (i == 0 || i == 3 ? .012f : 0);
-                g.Put(Plank(new(1.56f, .045f, .10f), .011f), wood, new(0, top - .0225f, z), Vector3.one);   // 12-07 night: bevelled boards (Plank)
-                g.Put(cylinder, wood, new(0, top - .033f, z - .035f), new(.044f, .778f, .044f), new(0, 0, 90));
-            }
-            for (int i = 0; i < 2; i++)
-            {
-                float h = .62f + i * .18f;
-                g.Put(Plank(new(1.56f, .11f, .04f), .01f), wood, new(0, h, .12f + (h - .42f) * rake), Vector3.one, new(10, 0, 0));
-            }
-            g.Put(Plank(new(1.62f, .06f, .06f), .012f), wood, new(0, .945f, .16f + .525f * rake), Vector3.one, new(10, 0, 0));
-            // 12-07 (GPT + Antigravity review: "a drum lamp on a grey puck looks like a blockout prop beside the carved
-            // storefront; reuse the shop's lamp head"): a slim dark post on a stepped wooden foot, a square glass lantern
-            // with corner posts and a pyramid roof under the brass finial, like the lamp on Granny's porch.
-            float lx = lampSide * 1.18f, lz = .05f;
-            g.Put(pebble, moss, new(lx + lampSide * .16f, .036f, -.02f), new(.20f, .08f, .16f), new(0, lampSide * 24, 0));
-            g.Put(cube, bark, new(lx, .03f, lz), new(.17f, .06f, .17f));
-            g.Put(cube, bark, new(lx, .085f, lz), new(.115f, .05f, .115f));
-            g.Put(cylinder, bark, new(lx, .78f, lz), new(.07f, .67f, .07f));
-            g.Put(cube, bark, new(lx, 1.465f, lz), new(.09f, .04f, .09f));
-            g.Put(cube, bark, new(lx, 1.495f, lz), new(.20f, .024f, .20f));
-            g.Put(cube, lampGlass, new(lx, 1.605f, lz), new(.15f, .20f, .15f));
-            for (int sx = -1; sx <= 1; sx += 2) for (int sz = -1; sz <= 1; sz += 2)
-                g.Put(cube, bark, new(lx + sx * .076f, 1.605f, lz + sz * .076f), new(.024f, .22f, .024f));
-            g.Put(cube, bark, new(lx, 1.715f, lz), new(.20f, .024f, .20f));
-            // a four-sided roof, flat shaded (each face its own corners and normal)
-            Vector3[] corner = { new(-.5f, 0, -.5f), new(.5f, 0, -.5f), new(.5f, 0, .5f), new(-.5f, 0, .5f) };
-            var roofV = new System.Collections.Generic.List<Vector3>(); var roofN = new System.Collections.Generic.List<Vector3>();
-            var roofT = new System.Collections.Generic.List<int>();
-            var apex = new Vector3(0, 1, 0);
-            for (int i = 0; i < 4; i++)
-            {
-                Vector3 p0 = corner[i], p1 = corner[(i + 1) % 4];
-                var nrm = Vector3.Cross(apex - p0, p1 - p0).normalized;
-                if (Vector3.Dot(nrm, (p0 + p1) * .5f) < 0) nrm = -nrm;
-                int k = roofV.Count; roofV.AddRange(new[] { p0, apex, p1 }); roofN.AddRange(new[] { nrm, nrm, nrm });
-                if (Vector3.Dot(Vector3.Cross(apex - p0, p1 - p0), nrm) > 0) roofT.AddRange(new[] { k, k + 1, k + 2 });
-                else roofT.AddRange(new[] { k, k + 2, k + 1 });
-            }
-            int baseAt = roofV.Count;
-            foreach (var c in corner) { roofV.Add(c); roofN.Add(Vector3.down); }
-            roofT.AddRange(new[] { baseAt, baseAt + 1, baseAt + 2, baseAt, baseAt + 2, baseAt + 3 });
-            var roof = new Mesh { name = "Lantern roof", vertices = roofV.ToArray(), normals = roofN.ToArray(),
-                uv = new Vector2[roofV.Count], triangles = roofT.ToArray() };   // uv: merges with the textured wood parts
-            g.Put(roof, bark, new(lx, 1.727f, lz), new(.27f, .13f, .27f));
-
-            const int slices = 7;
-            var unit = new Vector3[2 + 3 * slices]; var faces = new System.Collections.Generic.List<int>(18 * slices);
-            unit[0] = Vector3.up; unit[1] = Vector3.down;
-            for (int i = 0; i < slices; i++)
-            {
-                float a = i * (2 * Mathf.PI / slices);
-                Vector3 rim = new(Mathf.Cos(a), 0, Mathf.Sin(a));
-                int k = 2 + 3 * i, n = 2 + 3 * ((i + 1) % slices);
-                unit[k] = (rim + Vector3.up).normalized; unit[k + 1] = rim; unit[k + 2] = (rim + Vector3.down).normalized;
-                faces.AddRange(new[] { 0, n, k, k, n, k + 1, n, n + 1, k + 1,
-                    k + 1, n + 1, k + 2, n + 1, n + 2, k + 2, 1, k + 2, n + 2 });
-            }
-            var sphere = new Mesh { name = "Lantern finial", vertices = unit, normals = unit, uv = new Vector2[unit.Length], triangles = faces.ToArray() };   // uv: merges with the textured brass parts
-            g.Put(sphere, brass, new(lx, 1.885f, lz), new(.03f, .03f, .03f));
-            float tub = -lampSide * 1.16f;
-            g.Put(cylinder, clay, new(tub, .19f, 0), new(.55f, .20f, .55f));
-            g.Put(cylinder, wood, new(tub, .34f, 0), new(.59f, .042f, .59f));
-            Flowers(g, new(tub, .35f, 0), .20f, pink);
+            Piece(g.root, "bench_0", Vector3.zero);
+            var post = Piece(g.root, "lamp_0", new(lampSide * 1.24f, 0, .10f), lampSide < 0 ? 0 : 180);           // its arm reaches over the bench
+            Glass(post, KitMesh.LampGlass, 1.12f);
+            Piece(g.root, lampSide < 0 ? "tub_0" : "tub_1", new(-lampSide * 1.36f, 0, .04f), 40, .92f);
         }
         Bench("广场北长椅", 13.65f, 7.7f, -28, -1);
         Bench("广场南长椅", 19.45f, 12.85f, 145, -1);
 
         var board = Plot("小镇重建告示板", 20.70f, 8.05f, -23);
         area.noticeBoard = board.root;
-        // 12-12 (QQ, review round 8): soften the exposed post and panel edges to match the shop trim (.02 建议, .025 建议).
-        for (int s = -1; s <= 1; s += 2)
-            board.Put(Plank(new(.12f, 1.42f, .15f), .02f), bark, new(s * .58f, .69f, 0), Vector3.one);
-        board.Put(Plank(new(1.34f, .79f, .14f), .025f), wood, new(0, 1.01f, 0), Vector3.one);
-        board.Put(card, Paint("BoardMat", cream), new(0, 1.01f, -.077f), new(1.24f, .68f, 1));
-        // 12-12 (QQ, review round 8): ease the roof's exposed rim like the timber below (.03 建议).
-        board.Put(Plank(new(1.56f, .11f, .39f), .03f), moss, new(0, 1.48f, 0), Vector3.one, new(-8, 0, 0));
+        Piece(board.root, "board_0", Vector3.zero);
+        board.Put(card, Paint("BoardMat", cream), new(0, .985f, -.008f), new(1.20f, .665f, 1));                    // the painted plans of the bridge and the lighthouse
         for (int i = 0; i < 2; i++)
         {
-            var flag = Group(board.root, i == 0 ? "桥旗" : "灯塔旗", new(.48f - i * .29f, 1.43f, -.19f));
-            flag.Put(cube, i == 0 ? red : brass, new(0, -.14f, 0), new(.21f, .27f, .025f), new(0, 0, i * 8 - 4));
-            flag.root.gameObject.SetActive(false);
+            var flag = Group(board.root, i == 0 ? "桥旗" : "灯塔旗", new(.52f - i * .31f, 1.555f, -.325f));
+            Piece(flag.root, "flag_" + i, Vector3.zero); flag.root.gameObject.SetActive(false);
         }
 
         var stall = Plot("杂货铺遮阳货摊", 11.78f, 6.40f, -6);
-        // 12-08 (QJ, GPT round 5 #4: "a ruler-straight striped canopy and plain supports look unfinished beside the thick
-        // scalloped shop awning"): turned posts with a brass knob, a bevelled beam, and one soft rounded scallop per stripe
-        // along the canopy's front edge, like the shopfront's valance (low pillows: the town has a triangle budget) 建议
-        for (int s = -1; s <= 1; s += 2)
-        {
-            stall.Put(cylinder, bark, new(s * .79f, .88f, .22f), new(.085f, .88f, .085f));
-            stall.Put(pebble, brass, new(s * .79f, 1.79f, .22f), new(.11f, .10f, .11f));
-        }
-        stall.Put(Plank(new(1.86f, .09f, .12f), .015f), wood, new(0, 1.67f, .21f), Vector3.one);
-        for (int i = -2; i <= 2; i++)
-        {
-            var cloth = (i & 1) == 0 ? red : cream;
-            stall.Put(cube, cloth, new(i * .36f, 1.59f, -.04f), new(.36f, .055f, .92f), new(-13, 0, 0));
-            stall.Put(Pillow(), cloth, new(i * .36f, 1.43f, -.50f), new(.34f, .22f, .07f));   // a soft pillow scallop (a thin disc shadow-acned)
-        }
-        for (int s = -1; s <= 1; s += 2)
-        {
-            var at = new Vector3(s * .41f, 0, -.18f);
-            // 12-12 (QQ, review round 8): match the shop trim on crate edges (.03 建议). The thin slats stay plain boxes: a 1 cm
-            // bevel is sub-pixel on a phone and the town's triangle budget (19000) has no room for it
-            stall.Put(Plank(new(.73f, .35f, .52f), .03f), bark, at + Vector3.up * .18f, Vector3.one);
-            for (int k = 0; k < 2; k++)
-                stall.Put(cube, wood, at + new Vector3(0, .13f + k * .15f, -.264f), new(.76f, .096f, .045f));
-            for (int k = 0; k < 5; k++)
-                stall.Put(pebble, s < 0 ? clay : green, at + new Vector3((k % 3 - 1) * .205f, .38f, (k / 3 - .5f) * .19f),
-                    new(.20f, .21f + k % 2 * .035f, .19f), new(0, k * 37, 0));
-        }
+        Piece(stall.root, "stall_0", Vector3.zero);
         // 12-12 (QR, review round 9): Set the board on its reserved tile between the crates and the walk.
         var sign = Plot("杂货木牌", ShopSign.x, ShopSign.y, -23);
-        for (int s = -1; s <= 1; s += 2)
-            sign.Put(cube, wood, new(0, .40f, s * .11f), new(.54f, .80f, .075f), new(s * 12, 0, 0));
-        sign.Put(cube, moss, new(0, .45f, -.144f), new(.46f, .54f, .035f), new(-12, 0, 0));
-        sign.Put(pebble, brass, new(0, .44f, -.19f), new(.24f, .24f, .045f));
-        sign.Put(card, leaf, new(.04f, .57f, -.16f), new(.20f, .16f, 1));
+        Piece(sign.root, "sign_0", Vector3.zero);
 
-        void FenceRail(TownStreetMesh g, float span, float z)
-        {
-            for (int i = -1; i <= 1; i++) g.Put(cube, wood, new(i * span / 2, .28f, z), new(.105f, .58f, .12f));
-            for (int i = 0; i < 2; i++) g.Put(cube, wood, new(0, .18f + i * .23f, z), new(span, .083f, .075f));
-        }
-        void Bed(string name, float x, float y, float yaw, Material petals)
+        void Bed(string name, float x, float y, float yaw, int petals)
         {
             var g = Plot(name, x, y, yaw);
             // 12-07 night (Antigravity round 4: "a lone short stake pokes out at the bush's edge"): the painted crowns hide the
@@ -655,39 +517,17 @@ public static class LingmuScenes
             Shrub(0, "C41_bush", .95f);
             Shrub(1, "C41_bush", .80f);
             Shrub(2, "C41_bush", .85f);
-            Flowers(g, new(.52f, .04f, -.41f), .60f, petals);
+            Flowers(g, new(-.10f, .04f, -.46f), .74f, petals);
         }
-        Bed("西草坪花篱", 7, 12.20f, -19, pink);
-        Bed("东草坪花篱", 25.5f, 13.65f, 31, daisy);
-        Bed("桥边矮花床", 13.1f, 4.50f, -67, daisy);
+        Bed("西草坪花篱", 7, 12.20f, -19, 0);
+        Bed("东草坪花篱", 25.5f, 13.65f, 31, 1);
+        Bed("桥边矮花床", 13.1f, 4.50f, -67, 2);
         var patch = Plot("奶奶的菜畦", 5.70f, 7.80f, -8);
-        FenceRail(patch, 1.85f, .76f);
-        // 12-07 (QI, both round-5 reviews: "three loaves / little boats laid on the grass"): one low rounded bed of damp soil under
-        // the rows meets the turf with a single soft edge, and each row is three overlapping humps (round ends, a rolling top) 建议
-        // 12-08 (QK, round 6: "dark-rimmed buns" / "the bed reads black-grey"): dry warm soil, and lower humps that melt into the bed
-        // 12-08 (QO, GPT round 7 #7: "nearly every mound has a closed contour"): the bed and its humps are soil mounds that
-        // rise out of the ground (Mound: zero slope at the rim) instead of squashed pebbles, whose steep sides shaded into a
-        // dark ring round each one. The bed's rim sinks just under the turf, the humps' rims under the bed 建议
-        var tilled = soil;
-        patch.Put(Mound(new(1.78f, .06f, 1.72f), .55f), tilled, new(0, -.015f, 0), Vector3.one);
-        for (int i = -1; i <= 1; i++)
-        {
-            for (int j = -1; j <= 1; j++)
-                patch.Put(Mound(new(.46f, .075f, .62f), .2f), tilled, new(i * .51f, .02f, j * .44f), Vector3.one, new(0, i * 17 + j * 29, 0));
-            for (int j = -1; j <= 1; j++)
-            {
-                // 12-07 (GPT review): Cup each cabbage head in overlapping outer leaves.
-                Vector3 plant = new(i * .51f, .19f, j * .44f);
-                patch.Put(pebble, green, plant, new(.20f, .17f, .21f), new(0, i * 31 + j * 23, 0));
-                for (int k = 0; k < 5; k++)
-                {
-                    float turn = k * 72 + i * 13 + j * 7, a = turn * Mathf.Deg2Rad;
-                    patch.Put(card, leaf, new(plant.x + .07f * Mathf.Sin(a), .15f, plant.z + .07f * Mathf.Cos(a)),
-                        new(.30f, .24f, 1), new(60, turn, 0));
-                }
-                patch.Put(card, leaf, plant + Vector3.up * .04f, new(.24f, .21f, 1), new(0, 38 + j * 33, 0));
-            }
-        }
+        // granny's vegetables: tilled earth of the farm, two fences, cabbages in rows with a few carrots
+        Piece(patch.root, "fence_0", new(0, 0, .98f)); Piece(patch.root, "fence_1", new(-1.02f, 0, .36f), -90);
+        for (int i = 0; i < 4; i++) Piece(patch.root, "soil_" + i % 3, new((i % 2 - .5f) * .90f, 0, (i / 2 - .5f) * .86f), i * 180, .94f);
+        for (int i = -1; i <= 1; i++) for (int j = -1; j <= 1; j++)
+            Piece(patch.root, i == 1 ? "crop_carrot_2" : "cabbage_" + (i + j + 2) % 2, new(i * .54f, .085f, j * .50f), i * 67 + j * 101, i == 1 ? .85f : 1.02f + .05f * j);
         foreach (var group in groups) group.Bake();
         // 12-12 (QT collision audit, owner: "模型一定要调优，还有碰撞等等"): none of the street's furniture blocked anything —
         // the hero walked through the benches, the stall, the notice board, granny's bed and stood inside the hedges with
@@ -703,9 +543,11 @@ public static class LingmuScenes
             post.transform.localPosition = new Vector3(s * 1.34f, 0, 0);
             SolidBody.Add(post, .26f).prop = true;
         }
-        // 12-12 (QS, review round 10): The scene owns only the material batches.
-        Object.DestroyImmediate(timber); Object.DestroyImmediate(wrap);
-        Object.DestroyImmediate(footing); Object.DestroyImmediate(tube);
+        // the pieces are needed here only to measure them: the scene keeps their names, not their meshes
+        foreach (var prop in street.GetComponentsInChildren<KitProp>(true))
+        {
+            Object.DestroyImmediate(prop.GetComponent<MeshRenderer>()); Object.DestroyImmediate(prop.GetComponent<MeshFilter>());
+        }
     }
 
     static bool Current(string path)

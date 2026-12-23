@@ -36,6 +36,7 @@ namespace Lingmu.World
         // 12-12 (QS, review round 10): Reduce the chalk-white step from the sky to the painted sea. 建议
         const float SeaLift = 1.03f;
         Material isles;
+        static readonly int SeaTone = Shader.PropertyToID("_LingmuSeaTone");
         static Color Lift(Color c, float k, float alpha = 1) => new Color(c.r * k, c.g * k, c.b * k, c.a * alpha);
         // 12-12 (QR, review round 9): Borrow the cool end of the horizon shelf's palette for the atmospheric wash, capped at 15% opacity. 建议
         static readonly Color ShadeInk = new Color(.76f, .81f, .89f, .15f);
@@ -165,7 +166,7 @@ namespace Lingmu.World
             {
                 float angle = bearing + i * 30 + (i % 4 == 0 ? 0 : (R() - .5f) * 9);
                 Add("cliff mist", veil, i % 4, angle, mid + R() * 4, seaHeight + 9.5f + (R() - .5f),
-                    28 + R() * 8, 8 + R() * 2, .12f, R(), .46f, .22f, false, .56f);
+                    28 + R() * 8, 8 + R() * 2, .12f, R(), .34f, .22f, false, .56f);
             }
             for (int i = 0; i < 10; ++i)
                 Add("horizon cloud", cumulus, i % 4, bearing + 18 + i * 36 + (R() - .5f) * 11,
@@ -484,7 +485,12 @@ namespace Lingmu.World
             // the painted sea is bright and billowy (mean 230 237 245), but the grading's neutral tone mapping pulls an unlit
             // white down to about 214 grey and flattens the billows. Only the sea and its veil are lifted to make up for it
             // (still under the bloom threshold), and the veil thins so the billows show through. 建议
-            if (sea) sea.SetColor(Base, Lift(seaInk * tint, SeaLift));
+            if (sea)
+            {
+                var shown = Lift(seaInk * tint, SeaLift); sea.SetColor(Base, shown);
+                // 12-23 (Claude): the foot of the cliffs melts into this colour: the plane's ink times the mean of its painting (230 237 245)
+                var ink = shown.linear; Shader.SetGlobalVector(SeaTone, new Vector4(ink.r * .79f, ink.g * .85f, ink.b * .91f, 1));
+            }
             if (layer) layer.SetColor(Base, Lift(layerInk * tint, SeaLift, .70f));
             // 12-12 (QR, review round 9): Follow the horizon's changing light so the wash cannot become a fixed patch at dusk or night.
             if (shade) shade.SetColor(Base, ShadeInk * tint);
@@ -511,6 +517,8 @@ namespace Lingmu.World
                 RenderSettings.fogEndDistance = start + 138;
             }
             NightLighthouse(session, cp, drift);
+            // 12-23 (Claude): white cut-outs lay round the foot of the dark island at night
+            float dim = session ? 1 - .38f * session.OutdoorNight : 1; var puffs = new Color(dim, dim, dim, 1);
             foreach (var c in clouds)
             {
                 float a = (c.angle + drift * c.speed) * Mathf.Deg2Rad;
@@ -520,7 +528,7 @@ namespace Lingmu.World
                 var delta = p - cp; float range = delta.magnitude; delta.y = 0;
                 if (cam && delta.sqrMagnitude > .001f) c.t.rotation = Quaternion.LookRotation(delta);
                 // 12-12 (QS, review round 10): Use the same tint as the air compensation above.
-                var ink = c.ink * (c.sky ? skyTint : tint);
+                var ink = c.ink * (c.sky ? skyTint : tint * puffs);
                 ink.a *= c.opacity;
                 if (!c.sky && cam) ink.a *= E(c.width * .33f, c.width * .94f, range);
                 if (KeepClear is Vector4 kc)
@@ -549,6 +557,7 @@ namespace Lingmu.World
         {
             if (townBeam && townBeam.gameObject.activeSelf) Shader.SetGlobalVector(Sweep, Vector4.zero);
             if (root) root.gameObject.SetActive(false);
+            Shader.SetGlobalVector(SeaTone, Vector4.zero);
         }
         void OnEnable() { if (root) root.gameObject.SetActive(true); }
         void OnDestroy()

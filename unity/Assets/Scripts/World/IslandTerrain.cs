@@ -133,12 +133,13 @@ namespace Lingmu.World
         const int KindStep = 4;
         const byte KindOff = 0, KindGrass = 1, KindDirt = 2, KindStone = 3;
         byte[] kinds; int kw, kh;
-        Mesh top, cliff, water, campDetails;
+        Mesh top, cliff, bank, water, campDetails, fringe;
+        readonly List<List<TurfRim.Edge>> rims = new();   // the outlines, noted while the cliff is built
         Texture2D campPalette;
-        Material campMat, logMat;
+        Material campMat;
         Material topMat, cliffMat, waterMat;
         // 12-13 (QX-G, ground/stone): The small buried endstone and its attached contact mark belong to the terrain, never the harvest list.
-        GameObject sillRock;
+        GameObject sillRock, camp;
         bool analyticCourse;
 
         public int Cols => S?.cols ?? 0;
@@ -183,29 +184,17 @@ namespace Lingmu.World
         void OnEnable() => Build();
         void OnDisable() => Release();
 
-        // 12-13 (QX-G, ground/stone): The waterline follows each tilted prop. Its baked mesh lives through ground refits and retires with this island.
-        readonly List<Mesh> shoreMeshes = new();
-        internal Mesh NewShoreMesh()
-        {
-            var mesh = new Mesh { name = "shore pebble", hideFlags = HideFlags.DontSave };
-            shoreMeshes.Add(mesh);
-            return mesh;
-        }
-        void OnDestroy()
-        {
-            foreach (var mesh in shoreMeshes) Drop(mesh);
-        }
-
         void Release()
         {
             // 12-13 (QX-G, ground/stone): Disable the whole assembly before deferred destruction on a same-frame rebuild.
             if (sillRock) { sillRock.SetActive(false); Drop(sillRock); sillRock = null; }
+            if (camp) { camp.SetActive(false); Drop(camp); camp = null; }
             Drop(ground); Drop(splatMap);
-            Drop(top); Drop(cliff); Drop(water); Drop(topMat); Drop(cliffMat); Drop(waterMat);
-            Drop(campDetails); Drop(campPalette); Drop(campMat); Drop(logMat);
-            campDetails = null; campPalette = null; campMat = logMat = null;
+            Drop(top); Drop(cliff); Drop(bank); Drop(water); Drop(fringe); Drop(topMat); Drop(cliffMat); Drop(waterMat);
+            Drop(campDetails); Drop(campPalette); Drop(campMat);
+            campDetails = null; campPalette = null; campMat = null;
             Drop(stoneMesh); Drop(stoneMat); stoneMesh = null; stoneMat = null;
-            ground = splatMap = null; top = cliff = water = null;
+            ground = splatMap = null; top = cliff = bank = water = fringe = null;
             topMat = cliffMat = waterMat = null;
             grassMap = vergeMap = wearMap = growthMap = null; depths = mask = heights = null; pathFlat = null;
             pathGeometry.Clear();
@@ -303,6 +292,11 @@ namespace Lingmu.World
                 cliffMat.SetFloat("_CoastalCooling", S.dock.HasValue ? (S.home != null ? 1f : .62f) : 0f);
             BuildStones();
             Show("Top", top, topMat); Show("Cliff", cliff, cliffMat);
+            if (bank || transform.Find("Bank")) Show("Bank", bank, topMat);
+            // 12-23 (owner: "贴图质量、精细度、场景"): painted turf hangs over the rolled rim, blades and flowers stand along it
+            // and slabs of bedrock break the smooth wall
+            fringe = ReferencePaint ? null : TurfRim.Build(rims, S.seed, UsesGroundZones);
+            if (fringe) Show("Fringe", fringe, KitMesh.Cards).sharedMaterials = fringe.subMeshCount > 1 ? new[] { KitMesh.Cards, KitMesh.Solid } : new[] { KitMesh.Cards };
             if (S.home != null)
             {
                 campDetails = HomeCampMesh(S.home);
@@ -310,9 +304,13 @@ namespace Lingmu.World
                 campMat.SetTexture("_BaseMap", campPalette);
                 campMat.SetColor("_BaseColor", Color.white);
                 campMat.SetShaderPassEnabled("SRPDefaultUnlit", false);
-                logMat = new Material(campMat) { name = "Split firewood", hideFlags = HideFlags.DontSave };
-                logMat.SetTexture("_BaseMap", Resources.Load<Texture2D>("Terrain/CampTimber"));
-                Show("Camp details", campDetails, campMat).sharedMaterials = new[] { campMat, logMat };
+                Show("Camp details", campDetails, campMat);
+                if (Application.isPlaying && !ReferencePaint)
+                {
+                    camp = new GameObject("Camp pieces") { hideFlags = HideFlags.DontSave }; camp.transform.SetParent(transform, false);
+                    void Set(string piece, Vector2 p, float yaw, float size) => KitMesh.Place(piece, camp.transform, transform.TransformPoint(new Vector3(p.x, SurfaceHeightAt(p.x, p.y), -p.y)), yaw, size);
+                    Set("bowl_0", IslandShape.HomeBowlCentre(S.home), 12, 1.22f); Set("woodpile_0", IslandShape.HomeWoodpileCentre(S.home), -16, .98f);
+                }
                 // 12-13 (QX-G, ground/stone): One low natural stone beds the cut sill beside the farm corner, clear of the route and existing log. No collider or interaction. 建议
                 if (Application.isPlaying && !ReferencePaint)
                 {
@@ -405,6 +403,9 @@ namespace Lingmu.World
             for (int j = 0; j < dh; ++j) for (int i = 0; i < dw; ++i)
             {
                 float x = i / (float)MaskPerTile, y = j / (float)MaskPerTile;
+                // 12-23 (Claude): the block of wet tiles showed through as a rounded rectangle, a swimming pool. Bays and noses of up to half a tile bend the shore.
+                float wx = Mathf.PerlinNoise(x * .47f + 5.3f, y * .47f + 40.1f) - .5f, wy = Mathf.PerlinNoise(x * .47f + 71.9f, y * .47f + 12.7f) - .5f, wz = Mathf.PerlinNoise(x * 1.3f + 9.1f, y * 1.3f + 3.3f) - .5f;
+                x += 1.25f * wx + .34f * wz; y += 1.25f * wy - .34f * wz;
                 int ix = Mathf.FloorToInt(x - .5f), iy = Mathf.FloorToInt(y - .5f);
                 float sum = 0, count = 0;
                 for (int b = iy - 1; b <= iy + 2; ++b) for (int a = ix - 1; a <= ix + 2; ++a)
@@ -467,6 +468,20 @@ namespace Lingmu.World
             }
         }
         readonly List<Segment> pathGeometry = new List<Segment>();
+
+        // 12-23 (Claude): how much of the painted track shows at a point (0 lawn .. 1 dirt): the same uneven line as PaintGround draws, for the grass
+        // that leans over it (PathTrim).
+        internal float TrackAt(float x, float y)
+        {
+            var p = new Vector2(x, y); float d = 99, visible = 99;
+            foreach (var seg in pathGeometry) { float edge = seg.Distance(p); d = Mathf.Min(d, edge); visible = Mathf.Min(visible, edge + seg.half - seg.visibleHalf); }
+            if (Mathf.Min(d, visible) > .6f) return 0;
+            float mid = Mathf.PerlinNoise(ox + 17 + .49f * x, oy + .37f * y), stroke = Mathf.PerlinNoise(x * 1.65f + .42f * y + ox, y * .91f + 37), fine = Mathf.PerlinNoise(31 + x * 5.1f, 17 + y * 4.5f), crumb = Mathf.PerlinNoise(x * 9.3f + 5, y * 9.1f + 11);
+            d += (stroke - .5f) * .16f + (fine - .5f) * .07f + (crumb - .5f) * .06f;
+            visible += (mid - .5f) * .22f + (stroke - .5f) * .30f + (fine - .5f) * .10f + (crumb - .5f) * .12f;
+            float inside = 1 - Fade(-.16f, .20f, visible);
+            return S.home != null || preset == "town" ? Mathf.Max(inside, .79f * (1 - Fade(0, .28f, d + (fine - .5f) * .06f))) : inside;
+        }
 
         public Vector3 DirectionToNearestPath(Vector3 worldPosition)
         {
@@ -975,13 +990,6 @@ namespace Lingmu.World
                 }
                 index++;
             }
-            // 12-13 (QX-G, ground/stone): Only the fixed home C15 shares this draw. Match its actual root and suppress the coat in terrain-only previews.
-            if (!ReferencePaint && S.home != null)
-            {
-                var fire = GameObject.Find("Props/C15_campfire_lit");
-                if (fire && fire.scene == gameObject.scene)
-                    StoneKit.HearthWash(transform.worldToLocalMatrix * fire.transform.localToWorldMatrix, v, uv, tri, paint);
-            }
             stoneMesh = NewMesh("Stepping stones");
             stoneMesh.SetVertices(v); stoneMesh.SetUVs(0, uv); stoneMesh.SetTriangles(tri, 0);
             // 12-13 (QX-G, ground/stone): Supply a complete stream only when the material consumes stone paint.
@@ -1414,9 +1422,10 @@ namespace Lingmu.World
                             // 12-07 (GPT + Antigravity review: "a nearly continuous cream collar ... the pond reads as a lined
                             // basin"): along two or three broad stretches the turf runs down to the water, damp moss at the
                             // waterline instead of sand. 建议
-                            float turfBank = Fade(.40f, .54f, Mathf.PerlinNoise(   // first try .50–.64 broke only the far edge
+                            float turfBank = .88f * Fade(.34f, .62f, Mathf.PerlinNoise(   // first try .50–.64 broke only the far edge
 x * .21f + 31.7f, y * .21f + 8.3f));
-                            float sandF = Fade(.015f, .22f, wd) * (1 - turfBank);
+                            // 12-23 (Claude): the sand narrows into the turf stretches and ends in a ragged line; it used to stop as if cut with scissors
+                            float sandF = Fade(.02f + .17f * turfBank, .20f + .12f * turfBank, wd + .10f * (fine - .5f)) * (1 - .55f * turfBank);
                             float waterF = Fade(.30f, .40f, wd);
                             // 12-13 (QU, review round 10): The 30 cm probe follows the bank normal. Let wet sand continue under the shallows without painting over moss. 建议
                             float damp = DampBank(x, y, wd);
@@ -1495,30 +1504,25 @@ x * .21f + 31.7f, y * .21f + 8.3f));
             int x = (int)at.x, y = (int)at.y, reach = Mathf.CeilToInt(.78f * PixPerTile);
             int cx = (int)(at.x * PixPerTile), cy = (int)(at.y * PixPerTile);
             float turn = Hash(x, y, S.seed) * Tau;
-            for (int i = 0; i < 3; i++)
-            {
-                float angle = turn + i * 2.09f + .68f * Hash(x, y, S.seed + i);
-                var axis = new Vector2(Mathf.Cos(angle), Mathf.Sin(angle));
-                float length = .43f + .28f * Hash(y, x, S.seed + i);
-                for (int j = Mathf.Max(0, cy - reach); j <= Mathf.Min(gh - 1, cy + reach); j++)
-                    for (int u = Mathf.Max(0, cx - reach); u <= Mathf.Min(gw - 1, cx + reach); u++)
-                    {
-                        var d = new Vector2((u + .5f) / PixPerTile, (j + .5f) / PixPerTile) - at;
-                        float along = Vector2.Dot(d, axis) / length;
-                        if (along < 0 || along > 1) continue;
-                        int k = (gh - j - 1) * gw + u;
-                        var s = weights[k];
-                        if (s.b != 0 || s.g != 0 || colour[k].a < 245) continue;
-                        float side = d.x * axis.y - d.y * axis.x + .25f * along * (1 - along);
-                        float fade = (1 - Fade(.54f, 1, along)) * (1 - Fade(.02f, .23f - .18f * along, Mathf.Abs(side)));
-                        if (fade <= 0) continue;
-                        s.r = (byte)Mathf.Max(s.r, 151 * fade);
-                        weights[k] = s;
-                        var dirt = Color.Lerp(JointSoil, Loam, .38f + .52f * Fade(-.055f, .025f, side));
-                        dirt.a = colour[k].a / 255f;
-                        colour[k] = Color.Lerp(colour[k], dirt, fade);
-                    }
-            }
+            // 12-23 (Claude): the three fingers read as an orange Y on the lawn whenever the tree above steps aside for the camera. Now it is
+            // one thin, shady patch with a ragged edge: right under a trunk, unremarkable without one.
+            for (int j = Mathf.Max(0, cy - reach); j <= Mathf.Min(gh - 1, cy + reach); j++)
+                for (int u = Mathf.Max(0, cx - reach); u <= Mathf.Min(gw - 1, cx + reach); u++)
+                {
+                    var d = new Vector2((u + .5f) / PixPerTile, (j + .5f) / PixPerTile) - at;
+                    float a = Mathf.Atan2(d.y, d.x), r = d.magnitude;
+                    float edge = .47f + .08f * Mathf.Sin(3 * a + turn) + .05f * Mathf.Sin(5 * a - 2 * turn) + .20f * (Mathf.PerlinNoise(d.x * 7 + x, d.y * 7 + y) - .5f);
+                    float fade = 1 - Fade(edge - .22f, edge + .07f, r);
+                    if (fade <= 0) continue;
+                    int k = (gh - j - 1) * gw + u;
+                    var s = weights[k];
+                    if (s.b != 0 || s.g != 0 || colour[k].a < 245) continue;
+                    s.r = (byte)Mathf.Max(s.r, 84 * fade);
+                    weights[k] = s;
+                    var bed = Color.Lerp(JointSoil, JointMoss, .62f);
+                    bed.a = colour[k].a / 255f;
+                    colour[k] = Color.Lerp(colour[k], bed, .55f * fade);
+                }
         }
 
         float MapAt(byte[] a, float x, float y)
@@ -1742,7 +1746,7 @@ x * .21f + 31.7f, y * .21f + 8.3f));
             waterMat.SetFloat("_InvShallowWidth", 1f / width);
         }
 
-        // One mesh with a palette for the bowl and paw prints, and the inventory painting for the logs.
+        // Paw prints that lead to the bowl.
         Mesh HomeCampMesh(HomeIslandLayout layout)
         {
             var vertices = new List<Vector3>(); var uvs = new List<Vector2>(); var triangles = new List<int>();
@@ -1779,63 +1783,7 @@ x * .21f + 31.7f, y * .21f + 8.3f));
                 }
             }
 
-            // The timber atlas has end grain on the left and bark on the right. The cut faces
-            // have separate normals from the smooth sides and no floating, coplanar discs.
-            var logs = new List<int>();
-            void Cut(Vector3[] ring, int turn)
-            {
-                int first = vertices.Count;
-                for (int i = 0; i < ring.Length; ++i)
-                {
-                    float angle = (i + turn) * Tau / ring.Length;
-                    float x = Mathf.Cos(angle), y = Mathf.Sin(angle);
-                    vertices.Add(ring[i]);
-                    uvs.Add(new Vector2(.25f + .242f * x, .5f + .484f * y));
-                    if (i >= 2) Tri(logs, first, first + i - 1, first + i);
-                }
-            }
-            void Tube(Vector3[] a, Vector3[] b, int turn)
-            {
-                int first = vertices.Count, n = a.Length;
-                for (int i = 0; i < n; ++i)
-                {
-                    float stripe = .5f + .46f * Mathf.Cos((i + turn) * Tau / n);
-                    vertices.Add(a[i]); uvs.Add(new Vector2(.52f, stripe));
-                    vertices.Add(b[i]); uvs.Add(new Vector2(.98f, stripe));
-                    int v = first + 2 * i, next = first + 2 * ((i + 1) % n);
-                    Tri(logs, v, next, next + 1); Tri(logs, v, next + 1, v + 1);
-                }
-            }
-            var fire = GroundPoint(IslandShape.HomeWoodpileCentre(layout));
-            var pileGrain = new Vector3(.27f, 0, -.96f).normalized;
-            var pileSide = Vector3.Cross(Vector3.up, pileGrain);
-            for (int i = 0; i < 4; ++i) // three billets on the soil, one left on the second row
-            {
-                float r = i == 1 ? .093f : .103f;
-                var grain = Quaternion.Euler(0, (i - 1.2f) * 7f, 0) * pileGrain;
-                var side = Vector3.Cross(Vector3.up, grain);
-                var middle = fire + pileSide * (i == 3 ? -.12f : (i - 1) * .235f)
-                    + Vector3.up * (i == 3 ? .256f : r * .9f);
-                var back = Ring(middle - grain * (.28f + .018f * i), side * r, Vector3.up * r, 10);
-                var cut = Ring(middle + grain * (.30f - .023f * i), side * r, Vector3.up * r, 10);
-                Tube(back, cut, i); Cut(cut, 3 * i);
-                System.Array.Reverse(back); Cut(back, i);
-            }
-
-            var bowl = GroundPoint(IslandShape.HomeBowlCentre(layout));
-            Vector3[] BowlRing(float radius, float h) => Ring(bowl + Vector3.up * h,
-                Vector3.right * radius, Vector3.back * radius * .91f, 14);
-            var foot = BowlRing(.18f, -.005f); var outside = BowlRing(.247f, .118f);
-            var lip = BowlRing(.205f, .131f); var inside = BowlRing(.151f, .053f);
-            Join(foot, outside, 3); Join(outside, lip, 4); Join(lip, inside, 3); Face(5, inside);
-            for (int i = 0; i < 5; ++i)
-            {
-                float angle = i * 2.4f;
-                var at = bowl + new Vector3(Mathf.Cos(angle) * .079f, .066f, Mathf.Sin(angle) * .077f);
-                var crumb = Ring(at, Vector3.right * .044f, Vector3.back * .035f, 5);
-                for (int k = 0; k < crumb.Length; ++k) Face(6, crumb[k], crumb[(k + 1) % crumb.Length], at + Vector3.up * .038f);
-            }
-
+            var bowl = GroundPoint(IslandShape.HomeBowlCentre(layout));      // the bowl itself and the firewood: tools/kit/camp.py, placed in Build
             var toward = new Vector3(.68f, 0, .73f).normalized;
             var across = Vector3.Cross(Vector3.up, toward);
             for (int step = 0; step < 4; ++step)
@@ -1849,9 +1797,8 @@ x * .21f + 31.7f, y * .21f + 8.3f));
                     Face(7, Ring(tip, across * .022f, -toward * .027f, 7));
                 }
             }
-            var mesh = NewMesh("Firewood, feeding bowl and tracks");
-            mesh.SetVertices(vertices); mesh.SetUVs(0, uvs); mesh.subMeshCount = 2;
-            mesh.SetTriangles(triangles, 0); mesh.SetTriangles(logs, 1);
+            var mesh = NewMesh("Tracks to the bowl");
+            mesh.SetVertices(vertices); mesh.SetUVs(0, uvs); mesh.SetTriangles(triangles, 0);
             mesh.RecalculateNormals(); mesh.RecalculateBounds(); return mesh;
         }
 
@@ -1968,7 +1915,8 @@ x * .21f + 31.7f, y * .21f + 8.3f));
             {
                 // 12-13 (QV, review round 11): Two broad crossing waves leave long quiet stretches between the small rim rolls. 建议
                 float wave = .64f * Mathf.Sin(ox + p.x * .68f + p.y * .27f) + .36f * Mathf.Cos(oy + p.y * .81f - p.x * .35f);
-                float rise = .18f * Fade(.25f, .84f, wave);
+                // 12-23 (Claude): only on the far side. Near the lens the same swell slopes away from it and shows as a dark step in the lawn.
+                float rise = .18f * Fade(.25f, .84f, wave) * Fade(-.05f, .55f, (centre.y - p.y) / Mathf.Max(.01f, (p - centre).magnitude));
                 if (S.home != null)
                 {
                     var e = S.home.ExpandRect;
@@ -2063,11 +2011,28 @@ x * .21f + 31.7f, y * .21f + 8.3f));
                 q -= inward * (Run * lift * t);
                 return new Vector3(q.x, Rings[ring].x + drop + lift * Fade(0, 1, t), -q.y);
             }
+            // 12-23 (Claude): the raised sod beyond the lawn's seam wore the flat green of the cliff's swatch and cut through the lawn in a row of pale
+            // triangles. It is a strip of its own now, in the lawn's material: the same drawing in world space, its zone taken from just inside the seam.
+            var sod = new List<Vector3>(); var sodZone = new List<Vector2>(); var sodTri = new List<int>();
+            void EmitSod(Vector2 p, Vector2 q, float hp, float hq)
+            {
+                var d = q - p; var inside = new Vector2(-d.y, d.x).normalized * .24f;
+                Vector2 Zone(Vector2 s) => new Vector2((s.x + inside.x) / S.cols, 1 - (s.y + inside.y) / S.rows);
+                for (int k = -3; k <= 0; ++k)
+                {
+                    int b = sod.Count - 2;
+                    sod.Add(Wall(p, k, hp)); sod.Add(Wall(q, k, hq)); sodZone.Add(Zone(p)); sodZone.Add(Zone(q));
+                    if (k == -3) continue;
+                    if (hp > 0) Tri(sodTri, b, b + 2, b + 1);
+                    if (hq > 0) Tri(sodTri, b + 1, b + 2, b + 3);
+                }
+            }
             var wall = new List<int>();   // the ring strips (not the outcrops and roots), for the shared normals below
             // 12-13 (QV, review round 11): Spend three strips only on raised spans. Keep the crest in the grass portion of the existing cliff swatch. 建议
             void EmitEdge(Vector2 p, Vector2 q, float u0, float u1, float hp, float hq)
             {
                 int first = hp > 0 || hq > 0 ? -3 : 0;
+                if (first < 0 && !ReferencePaint) { EmitSod(p, q, hp, hq); first = 0; }
                 for (int k = first; k < Rings.Length; ++k)
                 {
                     // At docked islands the deep, cloud-covered slope uses one strip for its last two courses.
@@ -2085,7 +2050,7 @@ x * .21f + 31.7f, y * .21f + 8.3f));
             }
 
             // 12-13 (QV, review round 11): Reuse the loop that supplies the crest samples.
-            var used = new bool[segs.Count];
+            var used = new bool[segs.Count]; rims.Clear();
             for (int start = 0; start < segs.Count; ++start)
             {
                 if (used[start]) continue;
@@ -2124,11 +2089,8 @@ x * .21f + 31.7f, y * .21f + 8.3f));
                     }
                     bool home = S.home != null;
                     strength = home ? 1f : .64f;
-                    float west = home ? 3.9f : 4.8f, other = home ? -3.35f : 1.45f;
-                    var a = Bank(west); var b = Bank(other);
                     (notch, notchNormal) = Bank(home ? 1.85f : 3.05f);
-                    StoneKit.CliffOutcrop(verts, uv, tri, a.p, a.outward, 1.21f * strength, 1.12f * strength, 1.46f * strength, .16f);
-                    StoneKit.CliffOutcrop(verts, uv, tri, b.p, b.outward, .94f * strength, .92f * strength, 1.13f * strength, -.18f);
+                    // 12-23: the two smooth shelves beside the dock are gone, TurfRim sets faceted slabs all along the wall
                     // 12-07 night (Antigravity round 4: "a bent brown stick juts from the cliff left of the expedition dock"; the
                     // round before: "a dark spike under the dock"): the roots arc out over the rim and hang in the air (the
                     // cliff tapers in below them), so against the cloud sea they read as broken sticks.
@@ -2139,12 +2101,14 @@ x * .21f + 31.7f, y * .21f + 8.3f));
                 float repeats = Mathf.Max(1, Mathf.RoundToInt(totalLen / 4.3f));
                 float scale = totalLen > 1e-4f ? repeats / totalLen : 1f / 4.3f;
                 // 12-13 (QV, review round 11): Keep the arena on its original courses and share each crest height across both adjacent strips. 建议
-                var crest = dress ? Crest() : null;
+                var crest = dress ? Crest() : null; var rim = new List<TurfRim.Edge>(loop.Count); rims.Add(rim);
                 float arc = 0;
                 for (int i = 0; i < loop.Count; ++i)
                 {
                     var (p, q) = segs[loop[i]];
-                    float len = Vector2.Distance(p, q);
+                    float len = Vector2.Distance(p, q), rise = crest?[i] ?? 0, open = Fade(.05f, .55f, IslandShape.PathClearance(p, paths));
+                    if (S.dock is Vector2 berth) open = Mathf.Min(open, Fade(.95f, 1.7f, (p - berth).magnitude));
+                    rim.Add(new TurfRim.Edge { lawn = Wall(p, 0, rise), bulge = Wall(p, 1, rise), open = open, rise = rise });
                     EmitEdge(p, q, arc * scale, (arc + len) * scale, crest?[i] ?? 0, crest?[(i + 1) % loop.Count] ?? 0);
                     arc += len;
                 }
@@ -2161,6 +2125,16 @@ x * .21f + 31.7f, y * .21f + 8.3f));
             foreach (int i in wall) { var key = At(verts[i]); shared[key] = (shared.TryGetValue(key, out var sum) ? sum : Vector3.zero) + normals[i]; }
             foreach (int i in wall) normals[i] = shared[At(verts[i])].normalized;
             mesh.normals = normals;
+            bank = null;
+            if (sod.Count > 0)
+            {
+                bank = NewMesh("IslandBank"); bank.SetVertices(sod); bank.SetUVs(0, sodZone); bank.uv2 = new Vector2[sod.Count]; bank.SetTriangles(sodTri, 0); bank.RecalculateNormals();
+                // the seam lies flat like the lawn it continues; beyond it neighbouring strips share their normals
+                var lean = bank.normals; var frame = new Vector4[lean.Length]; shared.Clear();
+                for (int i = 0; i < lean.Length; ++i) { var key = At(sod[i]); shared[key] = (shared.TryGetValue(key, out var sum) ? sum : Vector3.zero) + lean[i]; }
+                for (int i = 0; i < lean.Length; ++i) { lean[i] = i % 8 < 2 || shared[At(sod[i])].sqrMagnitude < 1e-6f ? Vector3.up : shared[At(sod[i])].normalized; frame[i] = new Vector4(1, 0, 0, -1); }
+                bank.normals = lean; bank.tangents = frame; bank.RecalculateBounds();
+            }
             mesh.RecalculateTangents(); mesh.RecalculateBounds(); return mesh;
         }
     }

@@ -107,6 +107,17 @@ namespace Lingmu.World
 
         public static void Puff(Vector3 at, string kind, float radius = .1f)
         {
+            // 12-23 (Claude): the drawn burst carries the moment, the specks below only fly out of it; specks alone looked like spilled confetti
+            float wide = .55f + 1.5f * radius;
+            switch (kind)
+            {
+                case "crystal": ToonFx.Glint(at, wide * 1.25f); ToonFx.Poof(at - Vector3.up * .12f * wide, wide, FlipInk.Smoke, .04f); break;
+                case "stone": ToonFx.Poof(at, wide, FlipInk.Smoke); ToonFx.Tap(at, wide * .8f, FlipInk.Stone); break;
+                case "wood": ToonFx.Splinters(at, wide); break;
+                case "water": break;                                        // GameplayFx.Splash draws the crown
+                case "dirt": ToonFx.Clods(at, wide, FlipInk.Soil); break;
+                default: ToonFx.Shed(at, wide); break;
+            }
             switch (kind)
             {
                 case "wood":   // docs/28 #4 (Luma Island: 6-10 chips at the hit): fewer, heavier splinters; the crown sheds the leaves

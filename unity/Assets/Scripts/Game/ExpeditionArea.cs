@@ -16,7 +16,6 @@ namespace Lingmu.Game
         public IslandMap Island { get; private set; }
         public Transform Player => Session.player;
         public IslandWalkMap walk;
-        public GameObject dockPrefab;
         IslandTerrain terrain;
         // 12-12 (QT, precision round): Night pickups and new fires can hide verge cards without changing the island.
         GrassField grass;
@@ -199,34 +198,17 @@ namespace Lingmu.Game
             }
             foreach (var c in chestPlacements)
             {
-                var model = ModelLibrary.Place("chest", props, W(c.tx, c.ty), c.bonus ? 1.05f : .85f, false, 90);
-                // 12-05 (R8 review: "a board stands beside the chest"): the imported root carries the FBX axis turn (X 90)
-                // and ChestProp splits and hinges along its own up, so it lives on an upright holder with the model inside.
-                var go = new GameObject("chest"); go.transform.SetParent(props, false);
-                go.transform.SetPositionAndRotation(W(c.tx, c.ty), Quaternion.Euler(0, 90, 0));
-                model.transform.SetParent(go.transform, true);
-                var chest = go.AddComponent<ChestProp>();
-                things[c.id] = go;
+                var chest = CampKit.Treasure(props, W(c.tx, c.ty), c.bonus ? 1.20f : .98f);      // the rare one is the larger one
+                things[c.id] = chest.gameObject;
                 if (S.expedition.changes.chests.Contains(c.id)) chest.SetOpened();
             }
-            // 12-12 (QR, review round 9): ModelLibrary shares the outdoor stone paint directly. Attaching a fixture would clone it for every tile. 建议
+            // 12-23 (Claude): brambles of the prop kit (tools/kit/plants.py). The canes stand as wide as the tile they block (12-12
+            // collision audit: 1.25 m); only leaf tips and a curl or two lean over it, so a ring of them closes into a hedge.
             foreach (var t in isl.thorns)
             {
-                var thorn = ModelLibrary.Place("thorn", props, W(t.tx, t.ty), .95f, true, Hash(t.id, isl.seed) % 360);
-                // 12-12 (QT collision audit): fitted by its height the bramble spread ~3 m over the one tile it blocks, so the
-                // hero could stand inside the thorns. Pull the spread in to 1.25 m on the model's two level axes (height kept),
-                // then re-centre it on its tile: it now looks exactly as wide as what stops you. 建议
-                var b = ModelLibrary.Bounds(thorn); float spread = Mathf.Max(b.size.x, b.size.z);
-                if (spread > 1.25f)
-                {
-                    var tf = thorn.transform; var up = tf.InverseTransformDirection(Vector3.up);
-                    int axis = Mathf.Abs(up.x) > Mathf.Abs(up.y) ? (Mathf.Abs(up.x) > Mathf.Abs(up.z) ? 0 : 2) : (Mathf.Abs(up.y) > Mathf.Abs(up.z) ? 1 : 2);
-                    var s = tf.localScale; float k = 1.25f / spread;
-                    tf.localScale = new Vector3(axis == 0 ? s.x : s.x * k, axis == 1 ? s.y : s.y * k, axis == 2 ? s.z : s.z * k);
-                    var nb = ModelLibrary.Bounds(thorn); var at = W(t.tx, t.ty);
-                    tf.position += new Vector3(at.x - nb.center.x, b.min.y - nb.min.y, at.z - nb.center.z);
-                }
-                things[t.id] = thorn;
+                int h = Hash(t.id, isl.seed);
+                things[t.id] = KitMesh.Place("thorn_" + h % 2, props, W(t.tx, t.ty), h % 360, .92f + h % 13 / 100f, "thorn");
+                ContactShadow.AddStatic(things[t.id], .74f);
             }
             var lily = Resources.Load<Material>("Materials/LilyPad");
             // 12-13 (QU, review round 10): Keep the actual stone centres for the shoreline pass without another random draw.
@@ -258,11 +240,9 @@ namespace Lingmu.Game
                 }
             // 12-13 (QU, review round 10): Finish the water mesh once the shoreline dressing exists.
             terrain.BakePondShore(shoreStones);
-            PlaceLandingDock(isl);
-            // 12-07 night (Antigravity round 4: "the expedition airship sits by the cliff, not moored"): the home berth, beside the
-            // outer planks (the dock's centre is .9 tile out, the home ship 1.25 beyond its dock's centre), and the same line 建议
-            var ship = ModelLibrary.Place("airship", props, W(isl.airship.tx + 2.35f, isl.airship.ty + 2.1f) + Vector3.up * .35f, 3.2f, false, 90);
-            AirshipMooring.Attach(ship, props.Find("dock") ? props.Find("dock").gameObject : null);
+            // 12-23 (Claude): the pier and the ship of the home island, from the prop kit. The boards start a step behind the shore.
+            var pier = HarbourKit.Pier(props, "dock", W(isl.airship.tx, isl.airship.ty + .9f)); OutdoorFixture.Attach(pier, OutdoorFixture.Surface.Dock);
+            AirshipMooring.Attach(HarbourKit.Ship(props, "airship", pier.transform), pier);
             for (int i = 0; i < isl.pets.Count; i++)
             {
                 var w = isl.pets[i]; int lv = PetMath.WildLevel(S.day, new Mulberry32((long)isl.seed * 31 + i).Next);
@@ -276,51 +256,6 @@ namespace Lingmu.Game
             RefreshLostBag();
             playerLight = new GameObject("player light").AddComponent<Light>(); playerLight.type = LightType.Point;
             playerLight.color = new Color(1, .8f, .55f); playerLight.shadows = LightShadows.None;
-        }
-
-        void PlaceLandingDock(IslandMap isl)
-        {
-            var dockAt = W(isl.airship.tx, isl.airship.ty + 0.9f) + Vector3.down * 0.35f;
-            var libDock = ModelLibrary.Get ? ModelLibrary.Get.Find("dock") : null;
-            if (libDock != null && libDock.model)
-            {
-                OutdoorFixture.Attach(ModelLibrary.Place("dock", props, dockAt, 3.1f, false, 90), OutdoorFixture.Surface.Dock);
-                return;
-            }
-            if (dockPrefab)
-            {
-                var d = Instantiate(dockPrefab, props);
-                d.name = "dock";
-                d.transform.rotation = Quaternion.Euler(0, 90, 0) * dockPrefab.transform.rotation;
-                var b = ModelLibrary.Bounds(d);
-                float now = Mathf.Max(b.size.x, b.size.z, 1e-4f);
-                d.transform.localScale = dockPrefab.transform.localScale * (3.1f / now);
-                b = ModelLibrary.Bounds(d);
-                d.transform.position += new Vector3(dockAt.x - b.center.x, dockAt.y - b.min.y, dockAt.z - b.center.z);
-                OutdoorFixture.Attach(d, OutdoorFixture.Surface.Dock);
-                return;
-            }
-            // Fallback timber pier + mooring posts + lantern if neither library entry nor prefab is bound
-            var pier = new GameObject("dock").transform;
-            pier.SetParent(props, false);
-            pier.position = W(isl.airship.tx, isl.airship.ty - 0.3f);
-            var cedar = new Color(0.68f, 0.50f, 0.34f);
-            var postCol = new Color(0.54f, 0.38f, 0.25f);
-            for (int i = 0; i < 6; i++)
-                PropFx.Piece(pier, "plank", new Vector3(0, -0.02f, -0.35f - i * 0.42f), new Vector3(1.55f, 0.08f, 0.36f), cedar);
-            foreach (float sx in new[] { -0.68f, 0.68f })
-            {
-                PropFx.Piece(pier, "stringer", new Vector3(sx, -0.08f, -1.4f), new Vector3(0.14f, 0.12f, 2.4f), postCol);
-                PropFx.Piece(pier, "mooring post", new Vector3(sx, 0.22f, -2.35f), new Vector3(0.18f, 0.95f, 0.18f), postCol, PrimitiveType.Cylinder);
-            }
-            var lamp = ModelLibrary.Place("lamp", pier, pier.position + new Vector3(-.68f, .024f, -2.35f), 1.45f, true, 0);
-            if (!lamp.GetComponentInChildren<MeshRenderer>())
-            {
-                var head = PropFx.Piece(lamp.transform, "lantern glass", Vector3.up * .76f, new Vector3(.14f, .20f, .14f), Color.white);
-                head.GetComponent<MeshRenderer>().shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
-            }
-            var fixture = OutdoorFixture.Attach(lamp, OutdoorFixture.Surface.Lamp);
-            fixture.Deck = new Bounds(pier.position + new Vector3(0, .02f, -1.4f), new Vector3(1.55f, .04f, 2.46f));
         }
 
         void RefreshBlocking()
@@ -649,7 +584,7 @@ namespace Lingmu.Game
             Island = IslandGen.ApplyChanges(Island, changes);
             RefreshBlocking(); g.Save();
             if (things.TryGetValue(c.id, out var go) && go)
-                (go.GetComponent<ChestProp>() ?? go.AddComponent<ChestProp>()).Open(Player ? Player.position : W(c.tx, c.ty));
+                go.GetComponent<ChestProp>()?.Open();
             g.Say("宝箱里有：" + string.Join("、", r.loot.items.Select(kv => $"{GameData.Item(kv.Key).name} ×{kv.Value}")) + $"，四叶草 +{r.loot.clover}");
             foreach (var kv in r.loot.items) g.Gained(kv.Key, W(c.tx, c.ty), kv.Value);
             return true;
@@ -693,7 +628,7 @@ namespace Lingmu.Game
                 g.Say($"抓到了{name}！" + (c.joined ? "它加入了队伍" : "它去家园等你了") + (c.duplicate ? "（重复的可在伙伴页转结晶）" : ""));
                 RemovePet(w); RefreshBlocking(); g.Save();
             }
-            else { g.Say($"{name}挣脱了网！（成功率 {Mathf.RoundToInt((float)r.rate * 100)}%）"); w.Noticed(); }
+            else { g.Say($"{name}挣脱了网！它有点认得你了，下次更容易抓到"); w.Noticed(); }
         }
 
         public void PlaceCampfireNear()
@@ -724,8 +659,8 @@ namespace Lingmu.Game
             l.transform.position = W(f.tx, f.ty) + Vector3.up * .8f; l.type = LightType.Point; l.color = new Color(1, .66f, .35f);
             l.range = (float)Night.LightCampfire * 1.6f; l.intensity = 2.2f; l.shadows = LightShadows.None; fireViews[f.id] = (go, l);
             var b = ModelLibrary.Bounds(go); var fx = new GameObject("fire").AddComponent<FxEmitter>();
-            fx.transform.SetParent(go.transform, true); fx.transform.position = new Vector3(b.center.x, b.min.y + .22f * b.size.y, b.center.z);
-            fx.kind = "fire"; fx.size = .55f * b.size.y; fx.addLight = false; walk.Block(f.tx, f.ty);
+            fx.transform.SetParent(go.transform, true); fx.transform.position = new Vector3(b.center.x, b.min.y + .158f, b.center.z);
+            fx.kind = "fire"; fx.size = .40f; fx.addLight = false; walk.Block(f.tx, f.ty);
             // 12-12 (QT, precision round): Read the new blocker after the camp has already been placed.
             if (grass) grass.RefreshDetails();
         }

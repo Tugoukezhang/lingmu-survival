@@ -17,8 +17,6 @@ namespace Lingmu.World
         readonly List<Flag> flags = new List<Flag>();
         // 12-12 (QS, review round 10): One stationary batch, one pennant batch and one small stamp per active pet share the existing atlas. 建议
         readonly GaleBrush bed, cloth, paws;
-        // 12-12 (QS, review round 10): All stationary posts share one transformed copy of the stock cylinder mesh.
-        readonly Mesh cedar = new Mesh { name = "rim posts" };
         // 12-12 (QS, review round 10): Share the shore sample count and camera-facing width between placement and ground checks. 建议
         readonly Vector3 right, front;
         readonly float sun;
@@ -37,7 +35,6 @@ namespace Lingmu.World
             front = Vector3.Cross(Vector3.up, right);
             sun = Mathf.InverseLerp(.42f, .84f, RenderSettings.fogColor.grayscale);
             daylight = Color.Lerp(new Color(.61f, .68f, .81f), Color.white, sun);
-            owned.Add(cedar);
             // 12-12 (QS, review round 10): Allow for every shore sample, both garlands and the rock feet in the same static draw. 建议
             bed = new GaleBrush(root, "painted verge", ink, owned, 896, -2);
             cloth = new GaleBrush(root, "wind pennants", ink, owned, 60, 0);
@@ -89,8 +86,6 @@ namespace Lingmu.World
             for (int j = 0; j < flags.Count; j++)
             {
                 var f = flags[j];
-                // 12-12 (QS, review round 10): Let the unflagged ends of the rope keep their cedar buttons. 建议
-                cloth.Stamp(Brush.Cedar, f.root, cam.transform.right * .24f, cam.transform.up * .21f, daylight);
                 if (f.size <= 0) continue;
                 f.kick = Mathf.MoveTowards(f.kick, 0, dt * 3.5f);
                 // 12-12 (QT, precision round): Reuse the field speed for the whole row of flags. 建议
@@ -132,6 +127,17 @@ namespace Lingmu.World
         static bool Turf(IslandTerrain terrain, Vector3 p) =>
             terrain.GrassAt(terrain.Cols * .5f + p.x, terrain.Rows * .5f - p.z) > .34f;
 
+        // 12-23 (Claude, owner: "场景……特别敷衍"): what grows and stands round the ring is modelled (Resources/Kit: tools/kit/arena.py, plants.py, stones.py)
+        // instead of painted see-through cards: bushes, tall grass, flowers, mushrooms and stones, roped posts, garlands, a real lantern.
+        // All of it is one mesh of two draws. It grows outside the disc of the rules; the side towards the lens stays low.
+        readonly List<(string piece, Matrix4x4 at)> kit = new List<(string, Matrix4x4)>(192);
+        void Set(string piece, Vector3 at, float yaw, float size, float tall = 1, Vector3 lean = default)
+        {
+            var q = Quaternion.Euler(0, yaw, 0); if (lean != default) q = Quaternion.FromToRotation(Vector3.up, (Vector3.up + lean).normalized) * q;
+            kit.Add((piece, Matrix4x4.TRS(at, q, new Vector3(size, size * tall, size))));
+        }
+        void Shade(Vector3 at, float wide, float alpha = .46f) => bed.Stamp(Brush.Haze, root.TransformPoint(at) + Soil, right * wide, front * (.82f * wide), new Color(.10f, .19f, .16f, alpha));
+
         // 12-12 (QS, review round 10): Stop at the first gap moving outward. A second scallop can lie beyond a narrow bite in the grass. 建议
         internal void Plant(IslandTerrain terrain, int seed, bool boss, List<(Vector3 at, float reach)> reserved)
         {
@@ -146,109 +152,96 @@ namespace Lingmu.World
                 lip[i] = r - radius;
             }
             Lawn(dirs, lip);
-
-            // 12-12 (QS, review round 10): Lay the low verge first and leave the lighthouse footprint open on the rotated island. 建议
+            // leave the lighthouse footprint open on the rotated island
             var tower = boss ? new Vector3(Gale.BeamApex.x, 0, Gale.BeamApex.y) : Vector3.zero;
             if (boss) reserved.Add((tower, 1.24f));
-            Fringe(terrain, dirs, lip, seed, tower);
-
-            // 12-12 (QS, review round 10): Keep the corner placement rolls independent of the changing number of small plants. 建议
             var rng = new System.Random(seed ^ 0x91b);
             float R() => (float)rng.NextDouble();
-            for (int i = 0; i < 4; i++)
-            {
-                int start = i * (Samples / 4), best = start + 5;
-                float score = 0;
-                for (int k = start + 2; k <= start + 9; k++)
-                {
-                    // 12-12 (QS, review round 10): Leave room for the full shoulder of the bush beside the lighthouse. 建议
-                    if (boss && i == 2 && k > start + 5) continue;
-                    float width = lip[k] + Mathf.Min(lip[k - 1], lip[k + 1]) + .18f * R();
-                    if (width > score) { score = width; best = k; }
-                }
-                float reach = Mathf.Min(.72f, lip[best] * .56f);
-                reserved.Add((dirs[best] * (radius + reach), reach));
-                Cluster(terrain, dirs, lip, best, i, .90f + .20f * R());
-            }
+            float B(float a, float b) => a + (b - a) * R();
+            bool Near(int k) => Vector3.Dot(root.TransformDirection(dirs[k]), front) > .30f;
+            bool Free(int k) => lip[k] >= .32f && (!boss || (dirs[k] * radius - tower).sqrMagnitude > 1.6f);
+            var taken = new float[Samples];                                                   // metres along the shore that something tall already fills
 
-            // 12-12 (QS, review round 10): Batch the matte cedar into one renderer and keep each flag pivot in world space. 建议
-            var post = PropFx.Piece(root, "rim post", Vector3.zero, Vector3.one, new Color(.64f, .47f, .33f), PrimitiveType.Cylinder);
-            post.GetComponent<Renderer>().shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
-            var filter = post.GetComponent<MeshFilter>();
-            // 12-12 (QS, review round 10): The short lantern arm shares the posts' mesh and material. 建议
-            var timber = new List<CombineInstance>(10);
-            var straw = new Color(.94f, .86f, .64f);
-            var rose = new Color(.89f, .55f, .47f);
-            var blue = new Color(.65f, .82f, .88f);
-            // 12-12 (QT, precision round): Posts have no collider. Find turf beyond the rim, sliding a garland's ends together to keep its chord outside. 建议
-            bool Room(int k) => lip[k] >= .32f && (!boss || (dirs[k] * radius - tower).sqrMagnitude > 1.6f);
+            // posts first: they need the solid shelves
             int Shelf(int k, int pair = 0)
             {
-                for (int i = 0; i <= 4; i++)
-                {
-                    int j = k + ((i + 1) / 2) * (i % 2 == 0 ? 1 : -1);
-                    if (Room(j) && Room(j + pair)) return j;
-                }
+                for (int i = 0; i <= 4; i++) { int j = k + ((i + 1) / 2) * (i % 2 == 0 ? 1 : -1); if (Free(j) && Free(j + pair)) return j; }
                 return -1;
             }
-            Vector3 Post(int k, float height, Color tint, float lean = 0)
+            Vector3 Post(int k, float height, Color tint, float lean = 0, string piece = null)
             {
-                // 12-12 (QT, precision round): Leave a 22 cm margin for caps, flags and the lantern arm. Shorten the near rail below a pet's face. 建议
-                float gap = tint.a > 0 ? .22f + .22f * R() : .26f;
                 if (k < 0) return default;
-                var d = dirs[k];
-                var foot = d * (radius + Mathf.Max(.22f, Mathf.Min(lip[k] - .10f, gap)));
-                bool foreground = Vector3.Dot(root.TransformDirection(d), front) > .5f;
-                if (foreground) height *= .44f;
-                reserved.Add((foot, .16f));
-                var axis = (Vector3.up + Vector3.Cross(d, Vector3.up) * lean).normalized;
-                var pose = Matrix4x4.TRS(foot + axis * ((height - .08f) * .5f), Quaternion.FromToRotation(Vector3.up, axis),
-                    new Vector3(.17f, (height + .08f) * .5f, .17f));
-                timber.Add(new CombineInstance { mesh = filter.sharedMesh, transform = pose });
-                var basePos = root.TransformPoint(foot);
-                var top = root.TransformPoint(pose.MultiplyPoint3x4(Vector3.up));
-                flags.Add(new Flag { root = top, outward = root.TransformDirection(d), tint = tint,
-                    // 12-12 (QT, precision round): Leave the same share of a short pole clear under a drooping flag. 建议
-                    size = tint.a * (foreground ? .55f : Mathf.Lerp(.90f, 1.20f, Mathf.InverseLerp(.58f, .98f, height))) });
-                bed.Stamp(Brush.Haze, basePos + Soil, right * .46f, front * .35f, new Color(.18f, .19f, .14f, .58f));
-                return top - root.TransformDirection(axis) * .10f;
+                var d = dirs[k]; bool close = Near(k);
+                var foot = d * (radius + Mathf.Max(.26f, Mathf.Min(lip[k] - .12f, .28f + .20f * R())));
+                if (close) height *= .52f;                                                     // never in front of a pet's face
+                reserved.Add((foot, .20f)); for (int i = -1; i <= 1; i++) taken[(k + i + Samples) % Samples] = 1;
+                var axis = (Vector3.up + Vector3.Cross(d, Vector3.up) * lean).normalized; float made = close ? .62f : 1, thick = close ? .86f : 1;
+                kit.Add((piece ?? (close ? "post_1" : "post_0"), Matrix4x4.TRS(foot, Quaternion.FromToRotation(Vector3.up, axis) * Quaternion.Euler(0, 360 * R(), 0), new Vector3(thick, height / made, thick))));
+                Shade(foot, .62f, .5f); var top = root.TransformPoint(foot + axis * height);
+                if (tint.a > 0) flags.Add(new Flag { root = top - root.TransformDirection(axis) * .03f, outward = root.TransformDirection(d), tint = tint, size = close ? .82f : Mathf.Lerp(1.20f, 1.45f, Mathf.InverseLerp(.65f, .98f, height)) });
+                return top - root.TransformDirection(axis) * .12f;
             }
-            // 12-12 (QT, precision round): Omit a support only if its entire local shelf is too narrow. Never plant it in the lane. 建议
-            Post(Shelf(14), .86f, rose);
-            int lanternPost = Shelf(21);
-            var hook = Post(lanternPost, 1.24f, Color.clear);
-            Post(Shelf(34), .92f, straw, -.32f);
-            int rear = Shelf(41, 5), near = Shelf(86, 5);
-            if (rear >= 0) Rope(Post(rear, .98f, Color.clear), Post(rear + 5, 1.16f, Color.clear), rose, straw, blue);
-            Post(Shelf(boss ? 65 : 63), .84f, blue, .08f);
-            Post(Shelf(69), .65f, straw);
-            if (near >= 0) Rope(Post(near, 1.10f, Color.clear), Post(near + 5, .99f, Color.clear), blue, rose, straw, .44f);
-
-            // 12-12 (QS, review round 10): Hang the painted lantern from a cedar arm. Its soft glow needs no realtime light. 建议
-            var lamp = Resources.Load<Texture2D>("UI/Kit5/icon_lantern");
-            // 12-12 (QT, precision round): The arm must have a seated support.
-            if (lamp && lanternPost >= 0)
+            void Garland(int k, string piece, float a, float b)
             {
-                var arm = Matrix4x4.TRS(root.InverseTransformPoint(hook) + Across * .21f,
-                    Quaternion.FromToRotation(Vector3.up, Across), new Vector3(.085f, .28f, .085f));
-                timber.Add(new CombineInstance { mesh = filter.sharedMesh, transform = arm });
-                var at = hook + right * .36f - Vector3.up * .24f;
-                var lantern = PropFx.Piece(root, "verge lantern", Vector3.zero, Vector3.one * .66f,
-                    Color.Lerp(daylight, Color.white, .7f), PrimitiveType.Quad);
-                lantern.transform.SetPositionAndRotation(at, Quaternion.LookRotation(-front, Vector3.up));
-                var glass = lantern.GetComponent<Renderer>();
-                glass.sharedMaterial = PropFx.Ink("white");
-                glass.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
-                glass.sortingOrder = -1;
-                var block = new MaterialPropertyBlock();
-                glass.GetPropertyBlock(block);
-                block.SetTexture("_BaseMap", lamp);
-                glass.SetPropertyBlock(block);
-                bed.Stamp(Brush.Haze, at, right * .92f, Vector3.up * .92f, new Color(1, .83f, .58f, .25f));
+                if (k < 0) return;
+                Vector3 from = root.InverseTransformPoint(Post(k, a, Color.clear)), to = root.InverseTransformPoint(Post(k + 5, b, Color.clear)), way = to - from;
+                if (Vector3.Dot(root.TransformDirection(way), right) < 0) { from = to; way = -way; }
+                kit.Add((piece, Matrix4x4.TRS(from, Quaternion.LookRotation(Vector3.Cross(way, Vector3.up).normalized, Vector3.Cross(Vector3.Cross(way, Vector3.up), way).normalized), new Vector3(way.magnitude / 2, Near(k) ? .62f : 1, 1))));
             }
-            // 12-12 (QT, precision round): An island with no shelf still gets an empty batch, never the original cylinder at centre. 建议
-            if (timber.Count > 0) cedar.CombineMeshes(timber.ToArray());
-            filter.sharedMesh = cedar;
+            var straw = new Color(1, .86f, .58f); var rose = new Color(.96f, .52f, .45f); var blue = new Color(.55f, .80f, .86f);
+            // the far rim runs from 17 to 31 (the lens may turn 25 degrees to either side): one garland there is always seen broadside
+            Post(Shelf(10), .98f, rose);
+            int lamp = Shelf(17);
+            Garland(Shelf(24, 5), "garland_0", 1.06f, 1.16f);
+            Post(Shelf(36), 1.02f, straw, -.10f);
+            Garland(Shelf(42, 5), "garland_1", 1.10f, 1.02f);
+            Post(Shelf(boss ? 65 : 63), .96f, blue, .08f);
+            Post(Shelf(69), .98f, straw);
+            Garland(Shelf(86, 5), "garland_0", 1.06f, .98f);
+            if (lamp >= 0)
+            {
+                // the lamp post of the town, its arm towards the right of the picture; the soft glow needs no realtime light
+                float deep = Mathf.Max(.28f, Mathf.Min(lip[lamp] - .14f, .40f)), yaw = Mathf.Atan2(-Across.z, Across.x) * Mathf.Rad2Deg, size = .86f;
+                var foot = dirs[lamp] * (radius + deep); Set("lamp_0", foot, yaw, size); Shade(foot, .66f, .5f); reserved.Add((foot, .20f)); for (int i = -1; i <= 1; i++) taken[(lamp + i + Samples) % Samples] = 1;
+                var glass = KitMesh.Place("lamp_glass", root, root.TransformPoint(foot + Quaternion.Euler(0, yaw, 0) * (KitMesh.LampGlass * size)), 0, size, "verge lantern"); glass.GetComponent<MeshRenderer>().sharedMaterial = KitMesh.Lit;
+                bed.Stamp(Brush.Haze, glass.transform.position, right * 1.05f, Vector3.up * 1.05f, new Color(1, .83f, .58f, .28f));
+            }
+
+            // four corners where the garden gathers
+            for (int i = 0; i < 4; i++)
+            {
+                int start = i * (Samples / 4), best = start + 5; float score = 0;
+                for (int k = start + 2; k <= start + 9; k++)
+                {
+                    if (boss && i == 2 && k > start + 5) continue;                             // room for the shoulder of the bush beside the lighthouse
+                    float width = lip[k] + Mathf.Min(lip[k - 1], lip[k + 1]) - .5f * taken[k] + .18f * R();
+                    if (width > score) { score = width; best = k; }
+                }
+                float reach = Mathf.Min(.72f, lip[best] * .56f); bool low = Near(best); int hand = i % 2 == 0 ? 1 : -1;
+                reserved.Add((dirs[best] * (radius + reach), reach));
+                void Grow(int off, float depth, string piece, float size, float tall = 1, float lean = .08f)
+                {
+                    int k = (best + off * hand + Samples) % Samples; if (lip[k] < .22f || Vector3.Distance(dirs[k] * radius, tower) < 1.24f) return;
+                    var at = dirs[k] * (radius + Mathf.Max(.10f + .34f * size, lip[k] * depth)); Set(piece, at - Vector3.up * .02f, 360 * R(), size, tall, dirs[k] * lean); Shade(at, 1.25f * size); taken[k] = 1;
+                }
+                if (!low) { Grow(0, .80f, "bush_" + i % 3, 1.12f, 1.10f); Grow(-2, .74f, "berry_" + i % 3, .86f); Grow(2, .78f, "sward_" + i % 3, 1.05f, 1.15f); Grow(-3, .66f, "sward_" + (i + 1) % 3, .85f); }
+                else { Grow(0, .82f, "berry_" + i % 3, .60f, .86f); Grow(-2, .72f, "sward_" + i % 3, .62f, .72f); Grow(2, .74f, "bush_" + i % 3, .52f, .86f); }
+                Grow(1, low ? .50f : .42f, "caps_" + i % 3, low ? .80f : 1.02f, 1, 0); Grow(-1, .36f, "tuft_" + i % 4, .95f); Grow(3, .50f, "rock_" + (i * 5 + 2) % 12, low ? .30f : .40f, 1, 0); Grow(4, .40f, "cobble_" + i % 4, .28f, 1, 0); Grow(-4, .44f, "tuft_" + (i + 2) % 4, 1.05f);
+            }
+
+            // and the loose fringe between them: tall grass far from the lens, low tufts and flowers close to it, bare runs in between
+            int gap = rng.Next(4, 9);
+            for (int k = 0; k < Samples; k++)
+            {
+                if (k == gap) { gap += rng.Next(6, 12); if (lip[k] < .9f) continue; }
+                if (lip[k] < .16f || Vector3.Distance(dirs[k] * radius, tower) < 1.24f) continue;
+                bool low = Near(k), tall = !low && lip[k] > .46f && taken[k] == 0 && R() < .40f; var tangent = Vector3.Cross(dirs[k], Vector3.up);
+                float size = tall ? B(.62f, .96f) : low ? B(.62f, .88f) : B(.80f, 1.18f), deep = Mathf.Max(tall ? .34f : .20f, lip[k] * B(.42f, .86f));
+                var at = dirs[k] * (radius + deep) + tangent * B(-.14f, .14f); Set((tall ? "sward_" + rng.Next(3) : "tuft_" + rng.Next(6)), at - Vector3.up * .015f, 360 * R(), size, B(.9f, 1.15f), dirs[k] * .12f); Shade(at, .82f * size, .34f);
+                if (R() < .55f) { at = dirs[k] * (radius + Mathf.Max(.16f, lip[k] * B(.22f, .60f))) + tangent * B(-.2f, .2f); Set("tuft_" + rng.Next(6), at - Vector3.up * .015f, 360 * R(), B(.55f, .80f), 1, dirs[k] * .1f); }
+                if (R() < .10f && lip[k] > .4f) Set("cobble_" + rng.Next(4), dirs[k] * (radius + lip[k] * B(.35f, .7f)) - Vector3.up * .03f, 360 * R(), B(.16f, .28f));
+            }
+            var verge = new GameObject("verge"); verge.transform.SetParent(root, false); KitMesh.Weld(verge, kit.ToArray()); kit.Clear();
         }
 
         // 12-12 (QS, review round 10): Broaden the painted pools beyond the soft part of the brush and keep them below the feet. 建议
@@ -257,8 +250,8 @@ namespace Lingmu.World
             var along = root.TransformDirection(new Vector3(.10f, 0, .995f).normalized);
             var across = Vector3.Cross(along, Vector3.up);
             var centre = root.position + Vector3.up * .032f;
-            var warm = Color.Lerp(new Color(.46f, .45f, .38f, .115f), new Color(1, .95f, .76f, .15f), sun);
-            var cool = Color.Lerp(new Color(.12f, .19f, .24f, .20f), new Color(.30f, .42f, .415f, .21f), sun);
+            var warm = Color.Lerp(new Color(.46f, .45f, .38f, .05f), new Color(1, .95f, .70f, .055f), sun);   // 12-23 (Claude): the full washes greyed the painted meadow
+            var cool = Color.Lerp(new Color(.12f, .19f, .24f, .10f), new Color(.26f, .44f, .40f, .06f), sun);
             bed.Stamp(Brush.Haze, centre + across * 1.85f - along * .67f, along * 7.9f, across * 6.4f, warm);
             bed.Stamp(Brush.Haze, centre - across * 2.06f + along * .82f, along * 7.4f, across * 6.2f, cool);
 
@@ -274,126 +267,6 @@ namespace Lingmu.World
                 int j = (i + 1) % Samples;
                 bed.Strip(Brush.Solid, Inner(i), Inner(j), Dark(j), Dark(i), clear, shade);
                 bed.Strip(Brush.Solid, Dark(i), Dark(j), Edge(j), Edge(i), shade, clear);
-            }
-        }
-
-        // 12-12 (QS, review round 10): Use the painted shapes' soil line, leaving the transparent border below the grass. 建议
-        void Clump(Brush shape, Vector3 at, float width, float height, Color tint)
-        {
-            float lift = shape == Brush.Pebble ? .31f : .38f;
-            bed.Stamp(shape, at + Vector3.up * (lift * height), right * width, Vector3.up * height, tint * daylight);
-        }
-
-        // 12-12 (QS, review round 10): Break the low leafy fringe into uneven runs with scattered, smaller flowers. 建议
-        void Fringe(IslandTerrain terrain, Vector3[] dirs, float[] lip, int seed, Vector3 tower)
-        {
-            var rng = new System.Random(seed ^ 0x73a);
-            float R() => (float)rng.NextDouble();
-            // 12-12 (QS, review round 10): Space the small breaks apart and avoid widening natural notches in the turf. 建议
-            int nextGap = rng.Next(3, 9);
-            for (int k = 0; k < Samples; k++)
-            {
-                if (k == nextGap)
-                {
-                    nextGap += rng.Next(6, 14);
-                    if (lip[k - 1] >= .15f && lip[(k + 1) % Samples] >= .15f) continue;
-                }
-                if (lip[k] < .15f || Vector3.Distance(dirs[k] * radius, tower) < 1.24f) continue;
-                float depth = .50f + .30f * R();
-                float width = .57f + .34f * R();
-                float height = .30f + .26f * R();
-                var leaf = R() < .54f ? Brush.Sprig : Brush.Grass;
-                PlantAt(terrain, dirs[k], lip[k], depth, leaf, width, height, Color.Lerp(new Color(.81f, .89f, .90f), Color.white, R()));
-                if (R() < .24f)
-                    PlantAt(terrain, dirs[k], lip[k], .36f, R() < .64f ? Brush.Daisies : Brush.Poppies,
-                        width * .64f, height * .84f, Color.white);
-            }
-        }
-
-        // 12-12 (QS, review round 10): Fit only the root to the shelf. Let the crown spread over the cliff, never into play. 建议
-        void PlantAt(IslandTerrain terrain, Vector3 dir, float shelf, float depth, Brush shape, float width, float height, Color tint)
-        {
-            var outward = root.TransformDirection(dir);
-            var tangent = Vector3.Cross(outward, Vector3.up);
-            float gap = shelf * depth;
-            var p = dir * (radius + gap);
-            var at = root.TransformPoint(p);
-            float radial = Mathf.Abs(Vector3.Dot(outward, right));
-            float half = width * .5f;
-            float foot = Mathf.Min(half, (gap - .015f) / Mathf.Max(.1f, radial));
-            while (foot > .04f && (!Turf(terrain, p - Across * foot) || !Turf(terrain, p + Across * foot))) foot *= .78f;
-
-            // 12-12 (QS, review round 10): Nest the roots in a shaded leaf mat and put the transparent margin below ground. 建议
-            float seat = Mathf.Min(width, 1.9f * Mathf.Min(gap, shelf - gap));
-            bed.Stamp(Brush.Haze, at + Soil, tangent * (width * 1.36f), outward * seat, new Color(.14f, .21f, .17f, .54f));
-            if (shape == Brush.Bush || shape == Brush.Sprig)
-                bed.Stamp(Brush.Clover, at + Soil, tangent * width, outward * seat, daylight);
-            var bottom = at - Vector3.up * (height * (shape == Brush.Pebble ? .19f : .12f));
-            var top = bottom + Vector3.up * height + outward * Mathf.Max(0, radial * half - gap + .015f);
-            var color = tint * daylight;
-            // 12-12 (QS, review round 10): Split sharply tapered crowns across the UVs so one long diagonal cannot shear the painted leaves. 建议
-            int spans = shape == Brush.Bush && foot < half * .72f ? 3 : 1;
-            for (int i = 0; i < spans; i++)
-            {
-                float u = (float)i / spans, v = (float)(i + 1) / spans;
-                var a = right * (2 * u - 1); var b = right * (2 * v - 1);
-                bed.Strip(shape, bottom + a * foot, top + a * half, top + b * half, bottom + b * foot, color, color, u, v);
-            }
-        }
-
-        // 12-12 (QS, review round 10): Keep a full bush, reeds and a flowering foreground even on the narrower corner shelves. 建议
-        void Cluster(IslandTerrain terrain, Vector3[] dirs, float[] lip, int centre, int index, float scale)
-        {
-            int hand = index % 2 == 0 ? 1 : -1;
-            bool near = Vector3.Dot(root.TransformDirection(dirs[centre]), front) > 0;
-            float back = near ? .40f : .67f, face = near ? .76f : .35f;
-            void Put(int offset, float depth, Brush shape, float width, float height, Color tint)
-            {
-                int k = centre + offset * hand;
-                while (k != centre && lip[k] < .20f) k += k < centre ? 1 : -1;
-                PlantAt(terrain, dirs[k], lip[k], depth, shape, width * scale, height * scale * (near ? .78f : 1), tint);
-            }
-            // 12-12 (QS, review round 10): Step down from cool overlapping crowns to warm blooms, caps and two grounded stones. 建议
-            Put(0, back, Brush.Bush, 1.72f, index == 1 ? 1.62f : 1.43f, new Color(.84f, .92f, .99f));
-            Put(-2, back, Brush.Grass, .94f, 1.16f, new Color(.89f, .96f, 1));
-            Put(-1, back, Brush.Bush, 1.12f, .93f, Color.white);
-            Put(1, back, Brush.Grass, 1.07f, 1.23f, Color.white);
-            Put(2, back, Brush.Sprig, .83f, .71f, Color.white);
-            Put(-2, face, Brush.Sprig, .72f, .50f, Color.white);
-            Put(2, face, Brush.Pebble, .76f, .52f, new Color(.78f, .89f, 1));
-            Put(3, face, Brush.Pebble, .45f, .30f, Color.white);
-            Put(-1, face, Brush.Caps, .73f, .67f, Color.white);
-            Put(1, face, Brush.Sprig, .63f, .42f, Color.white);
-            Put(0, face, index == 1 ? Brush.Poppies : Brush.Daisies, .70f, .65f, Color.white);
-            Put(1, face, index == 1 ? Brush.Daisies : Brush.Poppies, .55f, .49f, Color.white);
-        }
-
-        // 12-12 (QS, review round 10): Hang forked pennants by the sewn edge at matching points on the sagging hemp cord. 建议
-        // 12-12 (QT, precision round): The low front rope keeps the same clearance under its hems as the rear garland. 建议
-        void Rope(Vector3 a, Vector3 b, Color first, Color middle, Color last, float scale = 1)
-        {
-            Vector3 Knot(float t) => Vector3.Lerp(a, b, t) - Vector3.up * (.78f * scale * t * (1 - t));
-            for (int i = 1; i <= 3; i++)
-            {
-                float t = i * .25f;
-                var left = Knot(t - .078f) + Vector3.up * .02f;
-                var rightEnd = Knot(t + .078f) + Vector3.up * .02f;
-                // 12-12 (QT, precision round): Keep fabric clear of the turf on shortened posts. 建议
-                var hem = right * .04f - Vector3.up * (scale * (i == 2 ? .34f : .29f));
-                var tint = (i == 1 ? first : i == 2 ? middle : last) * daylight;
-                bed.Strip(Brush.Flag, left, rightEnd, rightEnd + hem, left + hem, tint, tint);
-            }
-            // 12-12 (QS, review round 10): A darker underside and a lit fibre keep the cord legible at the far edge. 建议
-            var twine = new Color(.51f, .36f, .24f) * daylight;
-            var light = new Color(.96f, .83f, .62f) * daylight;
-            var low = Vector3.up * .035f; var high = Vector3.up * .023f;
-            var prev = a;
-            for (int i = 1; i <= 8; i++)
-            {
-                var next = Knot(i / 8f);
-                bed.Strip(Brush.Solid, prev - low, prev, next, next - low, twine, twine);
-                bed.Strip(Brush.Solid, prev, prev + high, next + high, next, light, light);
-                prev = next;
             }
         }
 
@@ -415,10 +288,6 @@ namespace Lingmu.World
             bed.Stamp(Brush.Clover, tuft + Soil, side * size, front * (.74f * size), moss);
             bed.Stamp(Brush.Clover, stone + Soil, side * (.83f * size), front * (.67f * size), moss);
             bed.Stamp(Brush.Haze, stone + Soil, side * size, front * (.66f * size), shade);
-            Clump(Brush.Grass, tuft, .72f * size, .53f * size, Color.white);
-            Clump(Brush.Sprig, tuft + front * (.26f * size), .58f * size, .32f * size, Color.white);
-            Clump(Brush.Pebble, stone, .53f * size, .35f * size, new Color(.78f, .89f, 1));
-            Clump(Brush.Pebble, stone - side * (.29f * size), .31f * size, .21f * size, new Color(.88f, .95f, 1));
         }
 
         // 12-12 (QS, review round 10): The stationary batch is complete after the last stone.

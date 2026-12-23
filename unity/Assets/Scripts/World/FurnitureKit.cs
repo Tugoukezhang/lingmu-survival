@@ -116,6 +116,8 @@ namespace Lingmu.World
             root.transform.position = centre;
             root.transform.rotation = Quaternion.Euler(0, rot != 0 ? 90f : 0f, 0);
 
+            if (RoomKit.Furnish(root, id)) return root;                       // 12-23 (Claude): the prop kit, tools/kit/rooms.py
+
             // Tripo models (11-27: Codex four-view sheets -> Tripo smart mesh, decimated to 5-8k triangles) replace the
             // primitive stand-ins below whenever the library has them; the rug is a painted felt decal.
             if (Models.TryGetValue(id, out var md) && ModelLibrary.Get && ModelLibrary.Get.Find(md.key)?.model)

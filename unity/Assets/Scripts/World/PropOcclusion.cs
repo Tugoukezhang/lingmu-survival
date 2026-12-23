@@ -141,7 +141,6 @@ namespace Lingmu.World
         static Transform Structure(Transform owner, Transform part)
         {
             string name = owner.name;
-            if (name == "cottage wall core") return owner.parent.Find("C01_bld_cottage");
             if (name.Contains("_bld_") || name.StartsWith("bld_", System.StringComparison.Ordinal) ||
                 name is "C07_tent" or "tent" or "C12_seedstand" or "seedstand") return owner;
             if (part.parent.name == "杂货铺遮阳货摊") return part.parent;
@@ -181,7 +180,7 @@ namespace Lingmu.World
                 // 12-13 (QU merge review): The crown part owns its trunk. A second part on the same renderer would restore it alone.
                 if (r.name != "crown" && r.transform.Find("crown")) continue;
                 string paint = m.shader.name;
-                bool crown = !glass && r.name == "crown" && (paint is "Lingmu/Leaves" or "Lingmu/SightlineLeaves");
+                bool crown = !glass && r.name == "crown" && (paint is "Lingmu/Leaves" or "Lingmu/SightlineLeaves" or "Lingmu/Kit Paint");
                 bool foliage = crown || !glass && paint == "Lingmu/Foliage";
                 var structure = foliage ? null : Structure(owner, r.transform);
                 var b = r.bounds;
@@ -200,7 +199,7 @@ namespace Lingmu.World
                 var part = new Part { renderer = r, shadows = r.shadowCastingMode, crown = foliage, glass = glass };
                 if (crown)
                 {
-                    part.tree = m.GetFloat("_Bush") < .5f;
+                    part.tree = !m.HasProperty("_Bush") || m.GetFloat("_Bush") < .5f;
                     part.trunk = r.transform.parent.GetComponent<MeshRenderer>();
                     // 12-13 (QW, owner feedback): A hidden tree or bush must not leave its unlit root decal on the lawn.
                     part.contact = r.GetComponentInParent<ContactShadow>(true);
@@ -264,7 +263,11 @@ namespace Lingmu.World
         static void Paint(Material copy, Material source, float height)
         {
             if (!copy || !source) return;
+            // 12-23 (Claude): a piece of the prop kit keeps its own paint; its shader knows the same cut.
+            bool kit = source.shader.name == "Lingmu/Kit Paint";
+            if (kit) copy.shader = source.shader;
             copy.CopyPropertiesFromMaterial(source);
+            if (kit) copy.EnableKeyword("_SLICE");
             if (!source.HasProperty("_BaseMap") && source.HasProperty("_MainTex"))
             {
                 copy.SetTexture("_BaseMap", source.GetTexture("_MainTex"));

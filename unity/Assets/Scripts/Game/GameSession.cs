@@ -321,9 +321,8 @@ namespace Lingmu.Game
                 outdoor = gameObject.AddComponent<World.OutdoorWeather>();
                 var grade = gameObject.AddComponent<UnityEngine.Rendering.Volume>();
                 grade.isGlobal = true; grade.priority = 1;
-                var color = grade.profile.Add<UnityEngine.Rendering.Universal.ColorAdjustments>();
-                color.saturation.Override(4f);
-                color.contrast.Override(5f);
+                gradeInk = grade.profile.Add<UnityEngine.Rendering.Universal.ColorAdjustments>();
+                gradeInk.saturation.Override(18f); gradeInk.contrast.Override(8f); gradeInk.postExposure.Override(.07f);
             }
             ambient = RenderSettings.ambientSkyColor; equator = RenderSettings.ambientEquatorColor;
             groundAmb = RenderSettings.ambientGroundColor; fogColor = RenderSettings.fogColor;
@@ -525,6 +524,7 @@ namespace Lingmu.Game
         };
         static Color Rgb(int rgb) => new Color32((byte)(rgb >> 16), (byte)(rgb >> 8), (byte)rgb, 255);
 
+        UnityEngine.Rendering.Universal.ColorAdjustments gradeInk;
         void OutdoorLight()
         {
             float hour = Mathf.Repeat(S.clock, 1440) / 60f;
@@ -581,6 +581,12 @@ namespace Lingmu.Game
             {
                 visibleSky.SetColor("_SkyTint", zenith); visibleSky.SetColor("_GroundColor", horizon);
                 visibleSky.SetFloat("_Exposure", Mathf.Lerp(1.1f, .36f, Mathf.Lerp(a.lamps, b.lamps, t)));
+            }
+            // 12-23 (Claude): the painted colours arrived a little grey. Days are clear, nights a deep blue round warm lamps, rain stays soft. 建议
+            if (gradeInk)
+            {
+                gradeInk.saturation.value = Mathf.Lerp(Mathf.Lerp(18, 35, night), 6, .7f * wetness * (1 - night));
+                gradeInk.contrast.value = Mathf.Lerp(8, 20, night); gradeInk.postExposure.value = Mathf.Lerp(.07f, .26f, night);
             }
             float lamps = Mathf.Lerp(a.lamps, b.lamps, t);
             // 12-13 (QU, review round 10): The same cool cast reaches paving and lawn. Wet days keep their softer shadows. 建议

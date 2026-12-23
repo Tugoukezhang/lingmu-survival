@@ -89,7 +89,7 @@ namespace Lingmu.World
             p.tail.rail = !p.foe && drawingRail;
             drawingRail = false;
             p.tail.nextWave = clock + .10f;
-            Puffs(feet, -forward * 1.12f, 2, .48f + .18f * power, Milk);
+            Kickoff(feet, forward, power, p.tail.rail);
             if (p.tail.rail)
             {
                 skillUntil = clock + Gale.RailLength / Gale.RailSpeed;
@@ -125,10 +125,8 @@ namespace Lingmu.World
         {
             var spot = Ground(at) + Up * .55f + front * .22f;
             // 12-13 (QX, battle 2.0): A bank leaves a fast spray and ground wave, lighter than a body strike. 建议
-            Shock(at, .74f + .51f * hard, Honey, .23f);
             Sparks(spot, normal, 6, .62f + .26f * hard, Honey);
-            Puffs(Ground(at), normal * .72f, 2, .46f, Milk);
-            Flash(spot, .34f + .14f * hard, .39f + .13f * comboHeat);
+            Tap(spot, Ground(at), normal, hard);
             Shake(.021f + .035f * hard, -normal, 0, .12f, spot);
         }
 
@@ -239,7 +237,7 @@ namespace Lingmu.World
             if (hit.partner != null) Link(hit.partner, hit.hitter);
             // 12-13 (QX, battle 2.0): Start at the actual bowl lip for a hit in either direction. 建议
             float lip = hit.hitter.tin != null ? BowlRadius(hit.hitter) : hit.target.tin != null ? BowlRadius(hit.target) : 0;
-            Contact(at, core, -hit.normal, hit.data.speed, tint, hit.heat, lip);
+            Contact(at, core, -hit.normal, hit.data.speed, tint, hit.heat, lip, StarInk(hit.hitter));
             if (hit.data.kind == "mate") Rise(hit.target, Glyph(hit.target), Brush.Glint);
             else if (!hit.data.blocked)
                 SkillHit(hit.hitter, hit.target, hit.data, core, hit.tier, hit.skill);
@@ -394,7 +392,7 @@ namespace Lingmu.World
             var feet = pet.jelly.position;
             if (tail.wasMoving && !tail.live)
             {
-                Puffs(Ground(feet), wind * .12f, tail.rail ? 4 : 2, .64f, Milk);
+                Kickoff(Ground(feet), -Vector3.ProjectOnPlane(pet.holder.forward, Up).normalized, tail.rail ? .5f : .1f, false);     // the skid ends in dust
                 if (tail.rail)
                 {
                     Shock(feet, 1.81f, Zephyr, .39f);
@@ -525,7 +523,8 @@ namespace Lingmu.World
             }
             // 12-13 (QX, battle 2.0): Lift the calm-full moment above the existing ground seal with a small fountain of petals. 建议
             var at = target.jelly.position;
-            Shock(at, 1.59f, Honey, .55f);
+            drawn.Play(Flip.Hearts, FlipInk.Love, at + Up * (.62f * target.DisplayHeight), 2.5f * target.DisplayHeight, 1.05f, clock, .05f, R(-6, 6), drift: Up * .25f, drag: 1.5f, lift: .5f);
+            drawn.Play(Flip.Ring, FlipInk.Rose, Ground(at), 2.9f, .55f, clock, .05f, R(0, 360), flat: true);
             Sparks(at + Up * .46f, Up, 6, .87f, Honey);
             for (int i = 0; i < 4 + Detail; i++)
             {
@@ -586,6 +585,7 @@ namespace Lingmu.World
             vineBase = Ground(p.jelly.position); vineLife = duration; vineEnd = vine ? clock + duration : 0;
             // 12-13 (QX, battle 2.0): Match the inward sweep to the actual capture duration, including the non-vine route. 建议
             Emit(Brush.Closing, vineBase, default, 1.47f, duration, Honey, end: .07f);
+            drawn.Play(Flip.Charge, FlipInk.Glow, vineBase + Up * .62f, 3.1f, .55f, clock, loop: false, hold: Mathf.Max(0, duration - .55f), end: 1.5f, lift: .4f);
             // 12-12 (QS, review round 10): Let the capture silhouette precede the sparkle. 建议
             Scatter(Brush.Star, vineBase + Up * .7f, 9, .34f, 1.55f, Milk, .09f);
         }
@@ -620,7 +620,10 @@ namespace Lingmu.World
         {
             // 12-12 (QR, review round 9): Grass nets shower petals. Only the vine net leaves twining foliage behind. 建议
             // 12-13 (QX, battle 2.0): A pinprick and outward spark echo mark the exact closure frame. 建议
-            Flash(vineBase + Up * .56f, .72f, .56f);
+            drawn.Play(Flip.Light, FlipInk.Glow, vineBase + Up * .60f, 3.1f, .70f, clock, 0, R(-20, 20), lift: .6f);
+            drawn.Play(Flip.Hearts, FlipInk.Love, vineBase + Up * .78f, 3.0f, 1.10f, clock, .16f, R(-6, 6), drift: Up * .3f, drag: 1.4f, lift: .5f);
+            drawn.Play(Flip.Ring, FlipInk.Glow, vineBase, 3.4f, .55f, clock, .02f, R(0, 360), flat: true);
+            for (int i = 0; i < 6; i++) { var o = Radial(Tau * i / 6 + .3f); drawn.Play(Flip.Puff, FlipInk.Smoke, vineBase + o * .5f + Up * .15f, R(.55f, .8f), .6f, clock, .03f, R(-30, 30), mirror: (i & 1) == 0, drift: o * 2.1f + Up * .4f, drag: 4, lift: .05f); }
             Sparks(vineBase + Up * .56f, Up, 8, .86f, Honey);
             var brush = vineEnd > 0 ? Brush.Leaf : Brush.Petal;
             vineEnd = 0;

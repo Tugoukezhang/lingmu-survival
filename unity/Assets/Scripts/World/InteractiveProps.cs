@@ -173,241 +173,54 @@ namespace Lingmu.World
         }
     }
 
+    // 12-23 (Claude): box and lid are two pieces of the prop kit (CampKit.Treasure); before, the imported chest was cut in two at run time.
     [DisallowMultipleComponent]
     public class ChestProp : MonoBehaviour
     {
         public bool IsOpen { get; private set; }
-        Transform bottom, lid, shaft;
+        Transform lid, spill;
         Light glow;
         ParticleSystem hints;
-        Renderer beamRenderer;
+        MeshRenderer shine;
         Bounds box;
-        float cut, elapsed = -1, hintAt;
-        bool fallback, released;
-        Vector3 restScale, restPos, towards;
-        readonly List<Mesh> owned = new List<Mesh>();
-
-        struct V
-        {
-            public int index;
-            public Vector3 p, n;
-            public Vector2 uv;
-            public Color32 color;
-            public static V Between(V a, V b, float k) => new V {
-                index = -1, p = Vector3.LerpUnclamped(a.p, b.p, k), n = Vector3.Lerp(a.n, b.n, k).normalized,
-                uv = Vector2.Lerp(a.uv, b.uv, k), color = Color32.Lerp(a.color, b.color, k)
-            };
-        }
-
-        // A builder per half per input renderer. Keep UV seams, vertex colours and submesh/material assignments.
-        sealed class Half
-        {
-            readonly int[] remap;
-            readonly Vector3 origin;
-            readonly List<Vector3> p = new List<Vector3>(), normals = new List<Vector3>();
-            readonly List<Vector2> uv = new List<Vector2>();
-            readonly List<Color32> colors = new List<Color32>();
-            readonly List<int>[] faces;
-            public Half(int count, int subs, Vector3 origin)
-            {
-                remap = new int[count]; this.origin = origin;
-                faces = new List<int>[subs];
-                for (int i = 0; i < subs; i++) faces[i] = new List<int>();
-            }
-            int Vertex(V v)
-            {
-                if (v.index >= 0 && remap[v.index] != 0) return remap[v.index] - 1;
-                int i = p.Count;
-                p.Add(v.p - origin); normals.Add(v.n); uv.Add(v.uv); colors.Add(v.color);
-                if (v.index >= 0) remap[v.index] = i + 1;
-                return i;
-            }
-            public void Tri(int sub, V a, V b, V c)
-            {
-                if (Vector3.Cross(b.p - a.p, c.p - a.p).sqrMagnitude <= 1e-20f) return;
-                faces[sub].Add(Vertex(a)); faces[sub].Add(Vertex(b)); faces[sub].Add(Vertex(c));
-            }
-            public Mesh Bake(bool hasNormals)
-            {
-                if (p.Count == 0) return null;
-                var mesh = new Mesh { name = "Chest shell", indexFormat = p.Count > 65534 ? IndexFormat.UInt32 : IndexFormat.UInt16 };
-                mesh.SetVertices(p); mesh.SetUVs(0, uv); mesh.SetColors(colors);
-                if (hasNormals) mesh.SetNormals(normals);
-                mesh.subMeshCount = faces.Length;
-                for (int i = 0; i < faces.Length; i++) mesh.SetTriangles(faces[i], i, false);
-                if (!hasNormals) mesh.RecalculateNormals();
-                mesh.RecalculateTangents(); mesh.RecalculateBounds();
-                return mesh;
-            }
-        }
-
-        static void Clip(V[] input, V[] poly, float y, bool upper, int sub, Half dest)
-        {
-            int n = 0;
-            V a = input[2];
-            bool inside = (a.p.y > y) == upper;
-            for (int i = 0; i < 3; i++)
-            {
-                V b = input[i]; bool next = (b.p.y > y) == upper;
-                if (inside != next) poly[n++] = V.Between(a, b, (y - a.p.y) / (b.p.y - a.p.y));
-                if (next) poly[n++] = b;
-                a = b; inside = next;
-            }
-            for (int i = 2; i < n; i++) dest.Tri(sub, poly[0], poly[i - 1], poly[i]);
-        }
+        float elapsed = -1, hintAt;
+        bool released;
+        Vector3 restScale;
 
         void Awake()
         {
-            restPos = transform.localPosition; restScale = transform.localScale;
-            var sources = new List<Renderer>();
-            bool any = false;
-            foreach (var r in GetComponentsInChildren<Renderer>())
-            {
-                if (!r.enabled || (!(r is MeshRenderer) && !(r is SkinnedMeshRenderer))) continue;
-                sources.Add(r);
-                var b = r.localBounds;
-                var m = transform.worldToLocalMatrix * r.transform.localToWorldMatrix;
-                for (int j = 0; j < 8; j++)
-                {
-                    var p = m.MultiplyPoint3x4(b.center + Vector3.Scale(b.extents,
-                        new Vector3((j & 1) == 0 ? -1 : 1, (j & 2) == 0 ? -1 : 1, (j & 4) == 0 ? -1 : 1)));
-                    if (!any) { box = new Bounds(p, Vector3.zero); any = true; } else box.Encapsulate(p);
-                }
-            }
-            if (!any || box.size.y < .0001f || box.size.x < .0001f || box.size.z < .0001f)
-                box = new Bounds(Vector3.up * .32f, new Vector3(.84f, .64f, .63f));
-            cut = box.min.y + box.size.y * .56f;
-            bottom = PropFx.Child(transform, "base", Vector3.zero);
-            lid = PropFx.Child(transform, "lid", Hinge());
-            bool ok = false;
-            try { ok = TrySplit(sources); }
-            catch (UnityException) { ok = false; }
-            catch (System.ArgumentException) { ok = false; }
-            if (ok) foreach (var r in sources) r.enabled = false;
-            else
-            {
-                // Atomic fallback: never leave half the imported chest missing. Use its intact body and add a real cap.
-                fallback = true;
-                bottom.gameObject.SetActive(false); lid.gameObject.SetActive(false);
-                Destroy(bottom.gameObject); Destroy(lid.gameObject);
-                bottom = PropFx.Child(transform, "base", Vector3.zero);
-                if (!any) PropFx.Piece(bottom, "wooden box", box.center, box.size, new Color(.42f, .23f, .11f));
-                cut = box.max.y - .025f * box.size.y;
-                lid = PropFx.Child(transform, "lid", Hinge());
-                var s = box.size;
-                PropFx.Piece(lid, "oak cap", new Vector3(0, .055f * s.y, s.z * .5f),
-                    new Vector3(s.x * 1.02f, s.y * .13f, s.z), new Color(.64f, .37f, .17f));
-                foreach (int sign in new[] { -1, 1 })
-                    PropFx.Piece(lid, "brass strap", new Vector3(sign * .32f * s.x, .063f * s.y, .5f * s.z),
-                        new Vector3(.045f * s.x, .14f * s.y, s.z * 1.01f), PropFx.Gold);
-            }
-            var inset = new Vector3(box.size.x * .86f, box.size.y * .025f, box.size.z * .84f);
-            PropFx.Piece(bottom, "velvet well", new Vector3(box.center.x, cut - inset.y, box.center.z), inset, new Color(.17f, .09f, .065f));
-            PropFx.Piece(lid, "lid lining", new Vector3(0, inset.y * .4f, box.extents.z), inset, new Color(.43f, .23f, .12f));
+            restScale = transform.localScale; lid = transform.Find("lid");
+            box = new Bounds(Vector3.up * CampKit.ChestTall / 2, new Vector3(CampKit.ChestWide, CampKit.ChestTall, CampKit.ChestDeep));
             hints = PropFx.Emitter(transform, "star", 0);
             hintAt = Time.time + Random.value;
         }
 
-        Vector3 Hinge() => new Vector3(box.center.x, cut, box.min.z);
-
-        bool TrySplit(List<Renderer> sources)
-        {
-            if (sources.Count == 0 || GetComponentInChildren<LODGroup>()) return false;
-            long total = 0;
-            foreach (var r in sources)
-            {
-                var mf = r.GetComponent<MeshFilter>();
-                if (!(r is MeshRenderer) || !mf || !mf.sharedMesh || !mf.sharedMesh.isReadable) return false;
-                var m = mf.sharedMesh;
-                total += m.vertexCount;
-                if (total > 240000) return false;
-                for (int j = 0; j < m.subMeshCount; j++) if (m.GetTopology(j) != MeshTopology.Triangles) return false;
-            }
-            bool loMade = false, hiMade = false;
-            foreach (var r in sources)
-            {
-                var mesh = r.GetComponent<MeshFilter>().sharedMesh;
-                var m = transform.worldToLocalMatrix * r.transform.localToWorldMatrix;
-                var nm = m.inverse.transpose;
-                var pts = mesh.vertices; var ns = mesh.normals; var cols = mesh.colors32; var uv = mesh.uv;
-                bool normals = ns.Length == pts.Length;
-                var verts = new V[pts.Length];
-                for (int i = 0; i < pts.Length; i++)
-                    verts[i] = new V { index = i, p = m.MultiplyPoint3x4(pts[i]),
-                        n = normals ? nm.MultiplyVector(ns[i]).normalized : Vector3.up,
-                        uv = uv.Length == pts.Length ? uv[i] : Vector2.zero, color = cols.Length == pts.Length ? cols[i] : (Color32)Color.white };
-                var low = new Half(pts.Length, mesh.subMeshCount, Vector3.zero);
-                var high = new Half(pts.Length, mesh.subMeshCount, lid.localPosition);
-                var tri = new V[3]; var tmp = new V[4];
-                bool flip = m.determinant < 0;
-                for (int sub = 0; sub < mesh.subMeshCount; sub++)
-                {
-                    var indices = mesh.GetTriangles(sub);
-                    for (int k = 0; k + 2 < indices.Length; k += 3)
-                    {
-                        tri[0] = verts[indices[k]]; tri[1] = verts[indices[k + (flip ? 2 : 1)]];
-                        tri[2] = verts[indices[k + (flip ? 1 : 2)]];
-                        Clip(tri, tmp, cut, false, sub, low);
-                        Clip(tri, tmp, cut, true, sub, high);
-                    }
-                }
-                bool Mount(Transform parent, Mesh part)
-                {
-                    if (!part) return false;
-                    owned.Add(part);
-                    var go = PropFx.Child(parent, r.name, Vector3.zero).gameObject;
-                    go.layer = r.gameObject.layer;
-                    go.AddComponent<MeshFilter>().sharedMesh = part;
-                    var re = go.AddComponent<MeshRenderer>();
-                    re.sharedMaterials = r.sharedMaterials; re.shadowCastingMode = r.shadowCastingMode; re.receiveShadows = r.receiveShadows;
-                    var mpb = new MaterialPropertyBlock(); r.GetPropertyBlock(mpb); re.SetPropertyBlock(mpb);
-                    return true;
-                }
-                loMade |= Mount(bottom, low.Bake(normals)); hiMade |= Mount(lid, high.Bake(normals));
-            }
-            return loMade && hiMade;
-        }
+        void Swing(float share) { if (lid) lid.localRotation = Quaternion.Euler(CampKit.LidOpen * share, 0, 0); }
 
         public void SetOpened()
         {
             IsOpen = true; elapsed = -1;
-            transform.localPosition = restPos; transform.localScale = restScale;
-            lid.localRotation = Quaternion.Euler(-108, 0, 0);
-            if (shaft) shaft.gameObject.SetActive(false);
+            transform.localScale = restScale; Swing(1);
+            if (spill) spill.gameObject.SetActive(false);
             if (hints) hints.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
         }
 
-        public void Open(Vector3 heroPos)
+        public void Open()
         {
             if (IsOpen) return;
             IsOpen = true; elapsed = 0; released = false;
-            towards = Vector3.ProjectOnPlane(heroPos - transform.position, Vector3.up).normalized;
             hints.Stop(true, ParticleSystemStopBehavior.StopEmitting);
         }
 
         void ReleaseLight()
         {
             Lingmu.UI.GameAudio.Play("sparkle");
-            shaft = PropFx.Child(transform, "gold spilling out", new Vector3(box.center.x, cut, box.center.z));
-            const int n = 24;
-            var v = new Vector3[2 * n]; var colors = new Color[2 * n]; var tris = new int[n * 6];
-            for (int i = 0; i < n; i++)
-            {
-                float a = i * 2 * Mathf.PI / n;
-                var d = new Vector3(Mathf.Cos(a) * box.size.x, 0, Mathf.Sin(a) * box.size.z);
-                v[2 * i] = d * .24f; v[2 * i + 1] = d * .37f + Vector3.up * box.size.y * 1.65f;
-                colors[i * 2] = new Color(1, .79f, .34f, .64f); colors[i * 2 + 1] = new Color(1, .91f, .61f, 0);
-                int j = 2 * ((i + 1) % n), k = 6 * i;
-                tris[k] = i * 2; tris[k + 1] = i * 2 + 1; tris[k + 2] = j;
-                tris[k + 3] = j; tris[k + 4] = i * 2 + 1; tris[k + 5] = j + 1;
-            }
-            var mesh = new Mesh { name = "Treasure rays", vertices = v, colors = colors, triangles = tris };
-            owned.Add(mesh);
-            shaft.gameObject.AddComponent<MeshFilter>().sharedMesh = mesh;
-            beamRenderer = shaft.gameObject.AddComponent<MeshRenderer>(); beamRenderer.sharedMaterial = PropFx.Ink("white");
-            beamRenderer.shadowCastingMode = ShadowCastingMode.Off; beamRenderer.receiveShadows = false;
-            glow = shaft.gameObject.AddComponent<Light>(); glow.type = LightType.Point;
-            glow.color = PropFx.Gold; glow.range = 2.4f; glow.shadows = LightShadows.None;
+            // 12-23 (Claude): warm light wells up out of the box, a soft round glow; before, a cone with hard edges stood in it.
+            spill = PropFx.Child(transform, "gold spilling out", new Vector3(0, CampKit.ChestHigh + .06f, 0));
+            glow = spill.gameObject.AddComponent<Light>(); glow.type = LightType.Point;
+            glow.color = PropFx.Gold; glow.range = 2.4f; glow.shadows = LightShadows.None; glow.intensity = 0;
+            var add = Resources.Load<Material>("Materials/FxAdd");
+            if (add) { shine = FogSmoke.Quad(spill, "glow", add); PropFx.Tint(shine, Color.clear); }
             GameplayFx.Chest(transform.position);   // 12-12 (QT, F5 wiring): a matte glow oval and rising motes replace the 27-star burst
         }
 
@@ -431,21 +244,21 @@ namespace Lingmu.World
                 1 - Mathf.SmoothStep(0, 1, (elapsed - .09f) / .13f);
             transform.localScale = Vector3.Scale(restScale, Vector3.Lerp(Vector3.one, new Vector3(1.12f, .84f, 1.12f), down));
             float t = Mathf.Clamp01((elapsed - .09f) / .33f), x = t - 1;
-            float swing = 1 + 2.8f * x * x * x + 1.8f * x * x;
-            lid.localRotation = Quaternion.Euler(-108 * swing, 0, 0);
-            if (fallback) transform.localPosition = restPos + Vector3.up * (.085f * Mathf.Sin(t * Mathf.PI));
+            Swing(1 + 2.8f * x * x * x + 1.8f * x * x);
             if (elapsed >= .09f && !released) { released = true; ReleaseLight(); }
-            if (shaft)
+            if (spill)
             {
                 float light = Mathf.SmoothStep(0, 1, (elapsed - .09f) / .10f) *
-                    (1 - Mathf.SmoothStep(0, 1, (elapsed - .28f) / .36f));   // QT F5: the beam ends with the motes 建议
-                shaft.localScale = new Vector3(1, .25f + .75f * light, 1);
-                PropFx.Tint(beamRenderer, new Color(1, 1, 1, light)); glow.intensity = light * 2.5f;
+                    (1 - Mathf.SmoothStep(0, 1, (elapsed - .28f) / .50f));   // QT F5: the light ends with the motes 建议
+                glow.intensity = light * 2.5f;
+                if (shine)
+                {
+                    PropFx.Tint(shine, new Color(1, .74f, .30f, .85f * light)); shine.transform.localScale = new Vector3(1.05f, .80f, 1) * (.6f + .5f * light);
+                    var eye = Camera.main; if (eye) shine.transform.rotation = Quaternion.LookRotation(eye.transform.forward, eye.transform.up);
+                }
             }
             if (elapsed >= .86f) SetOpened();
         }
-
-        void OnDestroy() { foreach (var m in owned) if (m) Destroy(m); }
     }
 
     [DisallowMultipleComponent]
@@ -474,7 +287,7 @@ namespace Lingmu.World
             return root.gameObject.AddComponent<DoorProp>();
         }
 
-        void Start() => Build();
+        // 12-23 (Claude): its light is made when the door opens for the first time; a door that hangs in the scene keeps no pool on the ground all day.
         void Build()
         {
             if (ready) return;
@@ -485,7 +298,7 @@ namespace Lingmu.World
             var pool = PropFx.Piece(transform, "threshold light", new Vector3(0, .022f, .36f),
                 new Vector3(1.28f, .96f, 1), Color.white, PrimitiveType.Quad);
             pool.transform.localRotation = Quaternion.Euler(90, 0, 0);
-            spill = pool.GetComponent<Renderer>(); spill.sharedMaterial = PropFx.Ink("mist");
+            spill = pool.GetComponent<Renderer>(); spill.sharedMaterial = Resources.Load<Material>("Materials/FxAdd") ?? PropFx.Ink("mist");      // 12-23: light on the ground adds to it; the mist card lay there as an opaque yellow sheet
             spill.shadowCastingMode = ShadowCastingMode.Off; spill.receiveShadows = false;
             lamp = PropFx.Child(transform, "porch glow", new Vector3(0, .68f, .18f)).gameObject.AddComponent<Light>();
             lamp.type = LightType.Point; lamp.shadows = LightShadows.None; lamp.range = 1.8f; lamp.color = new Color(1, .74f, .44f);
@@ -501,7 +314,7 @@ namespace Lingmu.World
         {
             angle = a;
             if (panelHinge && panelHinge.childCount > 0) panelHinge.localRotation = shut * Quaternion.Euler(0, -84 * a, 0);
-            PropFx.Tint(spill, new Color(1, .80f, .46f, .06f + .36f * a));
+            spill.enabled = a > .001f; PropFx.Tint(spill, new Color(1, .74f, .40f, .30f * a));
             lamp.intensity = .08f + a * 1.05f;
         }
         void Update()

@@ -311,7 +311,7 @@ namespace Lingmu.World
         // 12-13 (QV, review round 11): Fit the town basin's existing annulus. Keep the imported atlas, terrain and contact-shadow bounds intact. 建议
         void FountainFoot()
         {
-            if (name != "fountain pool") return;
+            if (name != "fountain pool" || HouseKit.FountainFoot) return;
             var stone = Resources.Load<Material>("Materials/Stone");
             var shader = Shader.Find("Lingmu/FountainBase");
             if (!stone || !shader || !stone.HasTexture("_BaseMap")) return;

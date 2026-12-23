@@ -28,6 +28,7 @@ Shader "Lingmu/Hearth"
                 float _Phase;
             CBUFFER_END
             float4 _LingmuWind;
+            half _LingmuLamplight;
             struct Varyings { float4 pos : SV_POSITION; float3 uv : TEXCOORD0; };
 
             Varyings vert(float3 p : POSITION, float2 layer : TEXCOORD0)
@@ -70,7 +71,12 @@ Shader "Lingmu/Hearth"
                 float fade = smoothstep(0,.07,min(uv.x,1-uv.x)) * (1-smoothstep(.84,1.,uv.y));
                 half3 ink = fire * alive + back * (.56 + .64*fine);
                 ink *= fade * (1 + rise*(.53*broad + .31*fine));
-                return half4(ink * half3(1.74,1.42,.97), .39h*saturate(ink.r));
+                // 12-23 (Claude): drawn like the other effects, three flat inks from the red tip to the yellow heart. By day it covers the lawn
+                // behind it (light added to a bright meadow is not seen), at night it shines.
+                half heat = saturate(ink.r * 1.15h), cover = smoothstep(.07h, .34h, heat);
+                half3 drawn = lerp(half3(.82h,.150h,.030h), half3(1.0h,.40h,.055h), smoothstep(.16h, .46h, heat));
+                drawn = lerp(drawn, half3(1.0h,.78h,.27h), smoothstep(.50h, .86h, heat));
+                return half4(drawn * cover * lerp(1.04h, 1.45h, _LingmuLamplight) + ink * half3(.34h,.22h,.10h) * _LingmuLamplight, cover * lerp(.94h, .66h, _LingmuLamplight));
             }
             ENDHLSL
         }

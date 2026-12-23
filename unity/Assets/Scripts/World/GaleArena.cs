@@ -145,6 +145,7 @@ namespace Lingmu.World
             public Mesh mesh;
             public readonly Vector3[] vertices = new Vector3[4 * FogPuffs.Length];
             public float phase, brokenAt = -1f;
+            public Vector3 seat; public int sprite;                                       // 12-23 (Claude): a wisp is a drawn little creature now (GaleFx.Sprite)
         }
         readonly List<FogView> fogViews = new List<FogView>();
         public int FogCount { get; private set; }
@@ -152,8 +153,10 @@ namespace Lingmu.World
         const int MaxDots = 48;
         // 12-13 (QW, owner feedback): Follow the actual runner, including a wild charge, independently of the player's aim ring.
         PetView shooter, runner;
-        OutdoorFixture battleTower;
+        LighthouseView battleTower;
         readonly Transform[] cloudBands = new Transform[3];
+        readonly (Transform t, Vector3 at, Quaternion turn)[] islets = new (Transform, Vector3, Quaternion)[4];
+        static MaterialPropertyBlock airy;
         GaleCloudFloor cloudFloor;
         Vector3 windDrift;
         readonly List<Object> arenaOwned = new List<Object>();
@@ -237,8 +240,16 @@ namespace Lingmu.World
             if (top && top.HasProperty("_GroundZones"))
             {
                 top.SetFloat("_GroundZones", 1);
-                top.SetFloat("_MacroMix", .86f);
-                top.SetFloat("_MacroTint", .20f);
+                top.SetFloat("_MacroMix", .50f);                             // 12-23 (Claude): .86 washed the meadow's drawing out to a flat olive
+                top.SetFloat("_MacroTint", .10f);
+                // 12-23 (Claude): the painted meadow of the other islands instead of a flat olive, a little quieter so that pets and orbs stay in front
+                var meadow = Resources.Load<Texture2D>("Textures/Ground/SunGrass");
+                if (meadow && top.HasProperty("_Orchard"))
+                {
+                    top.SetTexture("_MeadowMap", meadow); top.SetFloat("_Orchard", .86f);
+                    var tiles = top.GetVector("_TileScales"); tiles.y = 1f / 7.85f; top.SetVector("_TileScales", tiles);
+                    var detail = top.GetVector("_SurfaceDetail"); detail.x = .82f; top.SetVector("_SurfaceDetail", detail);
+                }
             }
             // 12-12 (QS, review round 10): The cliff shader measures depth from world zero. Fade the arena's private cliff into its own cloud sea. 建议
             var cliff = ground.transform.Find("Cliff")?.GetComponent<MeshRenderer>()?.sharedMaterial;
@@ -250,7 +261,7 @@ namespace Lingmu.World
             }
             // 12-12 (QS, review round 10): Keep the short windblown lawn. Taller plants and flower heads belong only on the measured shelves. 建议
             var grass = ground.AddComponent<GrassField>(); grass.terrain = terrain; grass.seed = seed;
-            grass.quietOpenTurf = true; grass.flowersPerTile = grass.tuftsPerTile = 0; grass.lawnPerTile = 20; grass.tickContrast = .38f;
+            grass.quietOpenTurf = true; grass.flowersPerTile = grass.tuftsPerTile = 0; grass.lawnPerTile = 12; grass.tickContrast = .30f;
             var ink = GaleBrush.Ink(arenaOwned);
             guideInk = ink;
             garden = new GaleGarden(transform, g.field.radius, ink, arenaOwned, g.team.Count + g.foes.Count);
@@ -270,25 +281,22 @@ namespace Lingmu.World
             keepClear.RemoveRange(fixedCount, keepClear.Count - fixedCount);
 
             // Distant floating mini-islets & visible cloud banks around the horizon so the arena reads as high above the cloud sea
-            var isletSpots = new[]
+            // 12-23 (Claude): modelled islands (Resources/Kit/islet_0..2: tools/kit/islets.py) instead of one mossy stone on another. The lens may turn
+            // 25 degrees to either side of the lane (GaleView.TakeCamera), so four of them stand in an arc behind the far rim. They ride the wind.
+            var isletSpots = new (float bearing, float far, float y, float size, string tree, float high)[]
             {
-                // 12-12 (QR, review round 9): Frame the far caps at either side of the lane, below the HUD at landscape pitch. 建议
-                (new Vector3(-15.8f, -3.05f, -.15f), 1.49f, true),
-                (new Vector3(.1f, -2.5f, 13.9f), 1.25f, false),
-                (new Vector3(-15.2f, -3.45f, -3.05f), .84f, false),
+                (-46, 15.5f, -2.2f, 1.80f, "tree", 2.35f), (-13, 19.5f, -1.4f, 1.25f, "pine", 1.75f), (18, 16.5f, -2.9f, .95f, null, 0), (48, 15.5f, -1.8f, 1.60f, "pine", 2.40f),
             };
             for (int i = 0; i < isletSpots.Length; i++)
             {
-                var (off, sz, withTree) = isletSpots[i];
-                var wp = transform.TransformPoint(off);
-                var rock = StoneKit.Rock(transform, wp + Vector3.down * .28f, seed * 29 + i * 13, sz * 1.45f);
-                rock.name = "distant islet rock " + i;
-                var cap = StoneKit.Rock(transform, wp + Vector3.up * .04f, seed * 41 + i * 7, sz * 1.15f);
-                cap.name = "distant islet cap " + i;
-                if (withTree)
-                    ModelLibrary.Place("tree", transform, wp + new Vector3(-.15f, .18f, .1f), 1.55f, true, i * 75f);
-                else
-                    ModelLibrary.Place("bush", transform, wp + new Vector3(.1f, .14f, -.05f), .72f, true, i * 110f);
+                var (bearing, far, y, size, tree, high) = isletSpots[i]; bearing += (seed * 7 + i * 5) % 9 - 4;
+                var at = transform.TransformPoint(Quaternion.Euler(0, bearing, 0) * Vector3.forward * far + Vector3.up * y);
+                var isle = KitMesh.Place("islet_" + (i + seed % 3) % 3, transform, at, seed * 37 % 360 + i * 120, size, "distant islet " + i).transform;
+                if (tree != null) ModelLibrary.Place(tree, isle, at + isle.rotation * new Vector3(-.10f, .02f, .08f) * size, high, true, i * 75f);
+                // the air between: trees and turf out there are paler by day and sink into the blue at night, like the banks of cloud round them
+                airy ??= new MaterialPropertyBlock(); airy.SetFloat("_Haze", Mathf.Lerp(.20f, .36f, Mathf.InverseLerp(15, 20, far)));
+                foreach (var part in isle.GetComponentsInChildren<MeshRenderer>()) part.SetPropertyBlock(airy);
+                islets[i] = (isle, isle.localPosition, isle.localRotation);
             }
 
             // Broad banks below the playing surface. Keep their value close to the sky, especially at night.
@@ -307,8 +315,7 @@ namespace Lingmu.World
 
             // 12-12 (QR, review round 9): All playable stones keep the island's own moss texture, UVs and silhouette. Soften normal detail only. 建议
             // 12-12 (QT, precision round): Reuse a vertex list while fitting the seeded stone clusters at build time.
-            Material moss = null;
-            var stoneVertices = new List<Vector3>();
+            var stoneVertices = new List<Vector3>(); var stoneFaces = new List<int>();
             for (int i = 0; i < g.field.rocks.Count; i++)
             {
                 var rk = g.field.rocks[i];
@@ -326,26 +333,16 @@ namespace Lingmu.World
                 {
                     var part = piece.transform;
                     part.localPosition = Vector3.ClampMagnitude(part.localPosition, .72f * rk.r);
-                    part.GetComponent<MeshFilter>().sharedMesh.GetVertices(stoneVertices);
+                    // 12-23: fit the stone itself (the solid half of the piece); the tufts at its foot may lean over the ring.
+                    var solid = part.GetComponent<MeshFilter>().sharedMesh; solid.GetVertices(stoneVertices); solid.GetIndices(stoneFaces, 0);
                     float span = 0;
-                    foreach (var vertex in stoneVertices)
+                    foreach (int k in stoneFaces)
                     {
-                        var delta = part.TransformVector(vertex);
+                        var delta = part.TransformVector(stoneVertices[k]);
                         span = Mathf.Max(span, delta.x * delta.x + delta.z * delta.z);
                     }
                     float room = .96f * rk.r - part.localPosition.magnitude;
                     if (span > room * room) part.localScale *= room / Mathf.Sqrt(span);
-                    // 12-12 (QR, review round 9): One shared arena copy avoids changing StoneKit materials on the host island. 建议
-                    if (piece.sharedMaterial && piece.sharedMaterial.HasProperty("_BumpScale"))
-                    {
-                        if (!moss)
-                        {
-                            moss = new Material(piece.sharedMaterial) { name = "Gale moss" };
-                            moss.SetFloat("_BumpScale", .64f);
-                            arenaOwned.Add(moss);
-                        }
-                        piece.sharedMaterial = moss;
-                    }
                     // 12-12 (QT, precision round): Keep the painted pebbles inside the same circle as their parent.
                     garden.SeatStone(piece.bounds, part == rock.transform.GetChild(0), i, W(rk.p), rk.r);
                 }
@@ -420,6 +417,16 @@ namespace Lingmu.World
             return demo != null;
         }
 
+        // 2026-12-23 (Claude): the same line again for somebody who is stuck. It stays under the finger while aiming, until the aim itself breaks a veil.
+        GaleShot help;
+        internal bool Help(GaleState g, bool wanted)
+        {
+            help = wanted ? Gale.BreakRoute(g, out _) ?? Gale.WayRound(g, out _) : null;
+            if (help == null) return false;
+            demo = help; Intent(g, true); return true;
+        }
+        internal bool HelpBreaks => help != null && help.hits.Exists(h => h.kind == "fogbreak" && h.by < 0);
+
         // 12-13 (QX-A r3): Dismiss even before the first drag sample, for example when choosing an override.
         internal void HideRoute()
         {
@@ -431,7 +438,8 @@ namespace Lingmu.World
 
         internal void ShowLampHint(GaleState g, bool beam = true)
         {
-            if (lampHint && markLight == beam) return;
+            if (lampHint && markLight == beam && (help == null || demo == help)) return;
+            if (help != null) demo = help;
             markLight = beam;
             lampHint = true;
             Intent(g, true);
@@ -482,8 +490,8 @@ namespace Lingmu.World
             {
                 float lit = demo.litAt[g.b.me.active];
                 var first = demo.hits.Find(h => h.kind == "fogbreak" && h.by < 0);
-                VeilStar(intent, first);
-                float end = first.t;
+                if (first != null) VeilStar(intent, first);
+                float end = first?.t ?? float.MaxValue;                       // no veil on this line: a way round the guardian, drawn to where the tin rests
                 float walked = 0, next = Gale.PetR;
                 for (int i = 1; i < demo.path.Count && i * Gale.Dt <= end + Gale.Dt; i++)
                 {
@@ -540,8 +548,7 @@ namespace Lingmu.World
         void BuildLighthouse(GaleState g)
         {
             var post = PropFx.Child(transform, "lighthouse lantern", new Vector3(Gale.BeamApex.x, 0, Gale.BeamApex.y));
-            LampHeight = LighthouseView.Place(post, true).LampHeight;
-            battleTower = post.GetComponentInChildren<OutdoorFixture>(true);
+            battleTower = LighthouseView.Place(post, true); LampHeight = battleTower.LampHeight;
 
             // Four triangles share the physical lens. The first and last rails follow the rules' sector exactly.
             var beam = PropFx.Child(transform, "灯塔光束", new Vector3(Gale.BeamApex.x, 0, Gale.BeamApex.y));
@@ -609,6 +616,7 @@ namespace Lingmu.World
             fog.renderer = Stamp(transform, wisp ? "wisp" : "fog wreath", mist,
                 wisp ? new Color(1, .95f, 1, .72f) : FogInk, Vector3.one * (cloud.r * (wisp ? .52f : 1)), mesh);
             fog.renderer.transform.position = W(cloud.p, wisp ? .31f : .94f);
+            if (wisp) mesh.Clear();                                  // the renderer keeps the place and tells whether it is there; the picture is drawn by fx
             fogViews.Add(fog);
             if (!wisp) FogCount++;
         }
@@ -683,7 +691,15 @@ namespace Lingmu.World
             for (int i = fogViews.Count - 1; i >= 0; i--)
             {
                 var fog = fogViews[i];
-                // 12-13 (QX-A r3): Sleeping veil and wisp slots cost no per-frame mesh uploads.
+                if (fog.body.kind == "wisp")
+                {
+                    bool there = fog.renderer.enabled && fog.renderer.gameObject.activeSelf; var foot = fog.renderer.transform.position - Vector3.up * .31f;
+                    if (!there) { if (fog.sprite != 0) fx.Dismiss(fog.sprite); fog.sprite = 0; continue; }
+                    if (fog.sprite != 0 && (fog.seat - foot).sqrMagnitude > 1e-4f) { fx.Dismiss(fog.sprite); fog.sprite = 0; }
+                    if (fog.sprite == 0) { fog.seat = foot; fog.sprite = fx.Sprite(foot, 3.8f * fog.body.r); }
+                    continue;
+                }
+                // 12-13 (QX-A r3): Sleeping veil slots cost no per-frame mesh uploads.
                 if (!fog.renderer.enabled) continue;
                 float spread = 0;
                 if (fog.brokenAt >= 0)
@@ -956,6 +972,12 @@ namespace Lingmu.World
             if (!cam) return;
             // 12-12 (QR, review round 9): Pet-bound effects now follow the resolved pose in PlacePets.
             if (beamRenderer) PropFx.Tint(beamRenderer, new Color(1, 1, 1, .925f + .075f * Mathf.Sin(t * (2f * Mathf.PI / 3f))));
+            for (int i = 0; i < islets.Length; i++)
+            {
+                var (isle, at, turn) = islets[i]; if (!isle) continue;
+                float swing = t * (.42f + .05f * i) + i * 1.9f;
+                isle.localPosition = at + Vector3.up * (.13f * Mathf.Sin(swing)); isle.localRotation = turn * Quaternion.Euler(.9f * Mathf.Sin(swing * .73f), 0, .8f * Mathf.Cos(swing * .61f));
+            }
             for (int i = 0; i < cloudBands.Length; i++)
             {
                 var cloud = cloudBands[i];

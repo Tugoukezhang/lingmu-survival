@@ -78,8 +78,9 @@ namespace Lingmu.World
                         end: foe.DisplayHeight * R(.42f, .56f));
                 }
             }
-            Shock(at, 2.26f, Honey, .44f, .021f);
-            Shock(at, 1.82f, Lilac, .43f, .073f);
+            // 12-23 (Claude): the blow has just drawn its star; the breaking shell adds a glory behind the pet, so that its face is what one sees.
+            drawn.Play(Flip.Light, FlipInk.Glow, chest - front * (.70f * foe.DisplayHeight), 2.5f * foe.DisplayHeight, .66f, clock, .05f, R(-15, 15), lift: 0);
+            drawn.Play(Flip.Ring, FlipInk.Night, Ground(at), 3.6f, .58f, clock, .07f, R(0, 360), flat: true);
             if (Beat == breakAt) return;
             breakAt = Beat;
             // 12-13 (QX, battle 2.0): Sample the outgoing lens before the new stamp can extend an already finished push. 建议
@@ -98,9 +99,10 @@ namespace Lingmu.World
             at.y = Mathf.Max(at.y, centre.y + .28f);
             var pink = Color.Lerp(new Color(1, .53f, .68f), Milk, comboHeat * .25f);
             Emit(Brush.Boing, Ground(at), default, 1.11f + .43f * k, .43f, pink);
-            Shock(at, .87f + .29f * k, Milk, .31f, .064f);
+            drawn.Play(Flip.Hit, FlipInk.Rose, at + Up * .35f, BodyScale * (1.35f + .6f * k), .38f, clock, 0, R(0, 360), lift: .5f);
+            drawn.Play(Flip.Ring, FlipInk.Rose, Ground(at), 2.0f + .8f * k, .48f, clock, .02f, R(0, 360), flat: true);
             Sparks(at, normal, 6, .88f + .21f * k, pink);
-            Puffs(at, Up * 1.46f + normal * .37f, 2, .82f, Milk);
+            for (int i = 0; i < 4; i++) { var o = Radial(R(0, Tau)); drawn.Play(Flip.Puff, FlipInk.Rose, at + o * .3f, R(.5f, .75f), R(.45f, .6f), clock, .015f * i, R(-30, 30), mirror: (i & 1) == 0, drift: (o + normal) * 1.6f + Up * .9f, drag: 4, lift: .1f); }
             int count = 6 + Detail;
             for (int i = 0; i < count; i++)
             {
@@ -120,6 +122,8 @@ namespace Lingmu.World
             ForgetWisp(at);
             var spot = at + Up * Mathf.Max(0, centre.y + .46f - at.y);
             Emit(Brush.WispBud, spot, default, 1.13f, .166f, Milk);
+            drawn.Play(Flip.Puff, FlipInk.Smoke, spot, 2.3f, .66f, clock, .11f, R(-25, 25), lift: .4f);
+            drawn.Play(Flip.Light, FlipInk.Glow, spot, 1.7f, .55f, clock, .14f, R(-20, 20), lift: .6f);
             int count = Detail == 0 ? 3 : 4;
             for (int i = 0; i < count; i++)
             {

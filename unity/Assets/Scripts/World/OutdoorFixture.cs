@@ -4,7 +4,7 @@ using UnityEngine.Rendering;
 
 namespace Lingmu.World
 {
-    // C13, C14 and the cottages each have one painted atlas. Light the glass on the original mesh.
+    // C14 and the cottages each have one painted atlas. Light the glass on the original mesh. The pier is a piece of the prop kit (HarbourKit).
     public sealed class OutdoorFixture : MonoBehaviour
     {
         // 12-12 (QT, precision round): Plain props need the wall lighting and camera fade without illuminated panes.
@@ -21,7 +21,6 @@ namespace Lingmu.World
         MeshRenderer pool, shorePool, landPool;
         bool ready, burning = true;
         internal Bounds Deck { get; set; }
-        const float BoardSlope = .027f; // rise per metre along the imported C13 boards
         static readonly List<OutdoorFixture> decks = new List<OutdoorFixture>();
 
         // 12-07 (GPT review: "a bright arc shows beneath the first planks"): a ground ring standing on a dock is narrowed
@@ -37,12 +36,10 @@ namespace Lingmu.World
                 float r = outer * scale;
                 at.x = d.center.x;
                 at.z = Mathf.Clamp(at.z, d.min.z + r, d.max.z - r);
-                at.y = Mathf.Max(at.y, f.DeckHeight(at.z) + .05f);   // on the boards, not under the first plank
+                at.y = Mathf.Max(at.y, d.center.y + .05f);   // on the boards, not under the first plank
                 return;
             }
         }
-        internal float DeckHeight(float z) => Deck.center.y +
-            (surface == Surface.Dock ? BoardSlope * (z - Deck.center.z) : 0);
 
         public static OutdoorFixture Attach(GameObject root, Surface kind)
         {
@@ -54,7 +51,7 @@ namespace Lingmu.World
         internal static Material Painted(Material original, Surface kind, Bounds bounds)
         {
             var shader = Resources.Load<Shader>("Shaders/OutdoorSurface");
-            if (!original || !shader) return null;
+            if (!original || !shader || original.shader.name == "Lingmu/Kit Paint" || original == KitMesh.Lit) return null;      // the prop kit brings its own shading
             var m = new Material(shader) { name = original.name + " · " + kind };
             if (kind == Surface.Fire) m.SetTexture("_CoalGrain", Resources.Load<Texture2D>("Vfx/GaleGrain"));
             if (kind is Surface.Windows or Surface.Lighthouse)
@@ -146,22 +143,10 @@ namespace Lingmu.World
             var diameter = Vector2.one * Mathf.Clamp(bounds.size.y * 1.08f, 1, 2.1f);
             if (surface == Surface.Dock)
             {
-                // C13's boards climb slightly towards the shore. Both scenes place its long axis north–south.
-                p.y += .1955f * bounds.size.z;
-                Deck = new Bounds(p, new Vector3(bounds.size.x * .63f, .04f, bounds.size.z * .90f));
-                p.x += bounds.size.x * .14f;
-                p.z += bounds.size.z * .17f;
-                p.y = DeckHeight(p.z);
-                diameter = new Vector2(Deck.size.x, bounds.size.z * .43f);
-                decks.Add(this); LanternBracket();
-            }
-            else if (surface == Surface.Lamp && Deck.size.z > 0)
-            {
-                // The unbound expedition dock uses six flat planks and a single mooring lamp.
-                diameter = new Vector2(Deck.size.x * .88f, Deck.size.z * .46f);
-                p.x = Mathf.Clamp(p.x, Deck.min.x + diameter.x * .5f, Deck.max.x - diameter.x * .5f);
-                p.z = Mathf.Clamp(p.z, Deck.min.z + diameter.y * .5f, Deck.max.z - diameter.y * .5f);
-                p.y = Deck.center.y;
+                // 12-23 (Claude): the pier's boards are flat and its long axis runs north–south; the lantern hangs at the shore, west of them.
+                p = transform.position;
+                Deck = new Bounds(p, new Vector3(HarbourKit.Wide * .97f, .04f, HarbourKit.Long)); decks.Add(this);
+                p += new Vector3(-.04f, 0, .74f); diameter = new Vector2(1.24f, 1.76f);
             }
             if (surface == Surface.Fire) diameter = Vector2.one * Mathf.Max(bounds.size.x, bounds.size.z) * 1.88f;
             // 12-12 (QR, review round 9): OutdoorWeather attaches the shop windows. Centre the pool between Granny and the stall (.65 m east, 2.90 m south) 建议
@@ -209,24 +194,21 @@ namespace Lingmu.World
                     }
                     // 12-12 (QR, review round 9): Keep the wide decal out of the shop bounds used for doorway framing and contact shadows.
                     pool = GroundQuad(shop ? transform.parent : transform, shop ? "shop window pool" : fire ? "fire pool" : "lantern pool",
-                        p + Vector3.up * .018f, diameter, poolMaterial, surface == Surface.Dock ? BoardSlope : 0);
+                        p + Vector3.up * .018f, diameter, poolMaterial);
                     if (shop) pool.enabled = false;
                     if (surface == Surface.Lamp)
                         pool.transform.rotation = Quaternion.FromToRotation(Vector3.up, lampGroundNormal) * pool.transform.rotation;
                     if (surface == Surface.Dock)
                     {
-                        var shore = Deck.center + new Vector3(-bounds.size.x * .12f, 0, bounds.size.z * .42f);
-                        shore.y = DeckHeight(shore.z) + .018f;
-                        shorePool = GroundQuad(transform, "shore lantern pool", shore,
-                            new Vector2(Deck.size.x * .83f, bounds.size.z * .18f), poolMaterial, BoardSlope);
+                        // brightest right beside the lantern
+                        shorePool = GroundQuad(transform, "shore lantern pool", Deck.center + new Vector3(-.25f, .020f, 1.20f), new Vector2(.80f, .88f), poolMaterial);
                         // 12-07 night (GPT round 4 #6: "the lantern panes glow, but the boards beneath stay cool; distant crystals
                         // make a stronger beacon than the return dock"): one feathered patch across the path-to-plank join, on the
                         // ground just shoreward of the first boards, so the way back reads lit from the path 建议
-                        var land = new Vector3(shore.x, 0, Deck.max.z + bounds.size.z * .09f);
+                        var land = new Vector3(Deck.center.x - .42f, 0, Deck.max.z + .46f);
                         var ground = FindAnyObjectByType<IslandTerrain>();
-                        land.y = (ground ? ground.SurfaceHeightAt(land.x, -land.z) : DeckHeight(Deck.max.z)) + .02f;
-                        landPool = GroundQuad(transform, "landing lantern pool", land,
-                            new Vector2(Deck.size.x * 1.3f, bounds.size.z * .26f), poolMaterial);
+                        land.y = (ground ? ground.SurfaceHeightAt(land.x, -land.z) : Deck.center.y) + .02f;
+                        landPool = GroundQuad(transform, "landing lantern pool", land, new Vector2(2.4f, 1.6f), poolMaterial);
                     }
                 }
             }
@@ -236,12 +218,12 @@ namespace Lingmu.World
             enabled = shop || surface is Surface.Dock or Surface.Lamp;
         }
 
-        internal static MeshRenderer GroundQuad(Transform parent, string label, Vector3 at, Vector2 size, Material material, float slope = 0)
+        internal static MeshRenderer GroundQuad(Transform parent, string label, Vector3 at, Vector2 size, Material material)
         {
             var go = GameObject.CreatePrimitive(PrimitiveType.Quad);
             var collider = go.GetComponent<Collider>(); collider.enabled = false; Destroy(collider);
             go.name = label;
-            go.transform.SetPositionAndRotation(at, Quaternion.Euler(90 - Mathf.Atan(slope) * Mathf.Rad2Deg, 0, 0));
+            go.transform.SetPositionAndRotation(at, Quaternion.Euler(90, 0, 0));
             go.transform.localScale = new Vector3(size.x, size.y, 1);
             go.transform.SetParent(parent, true);
             var r = go.GetComponent<MeshRenderer>(); r.sharedMaterial = material;
@@ -301,38 +283,6 @@ namespace Lingmu.World
             if (pool) pool.enabled = visible;
             if (shorePool) shorePool.enabled = visible;
             if (landPool) landPool.enabled = visible;
-        }
-        // 12-07 (GPT review: "the left lantern has no visible support"): C13's second lantern hangs in the air beside the
-        // mooring post. A short side arm off the post, a brace under it and a hook carry it. Points are fractions of the
-        // model's own box (Blender listing of C13's parts: post centre .07 along / .645 across, the loose lantern's loop top
-        // .035 / .365 / .75 up). The mesh keeps Blender's axes under a turned node: along = x, across = y, up = -z
-        // (checked against the two lamp pools below, which sit under the lanterns).
-        void LanternBracket()
-        {
-            MeshFilter body = null;
-            foreach (var mf in GetComponentsInChildren<MeshFilter>())
-                if (mf.sharedMesh && (!body || mf.sharedMesh.vertexCount > body.sharedMesh.vertexCount)) body = mf;
-            if (!body) return;
-            var mb = body.sharedMesh.bounds;
-            Vector3 At(float along, float across, float up) => body.transform.TransformPoint(new Vector3(
-                Mathf.Lerp(mb.min.x, mb.max.x, along), Mathf.Lerp(mb.min.y, mb.max.y, across), Mathf.Lerp(mb.max.z, mb.min.z, up)));
-            Vector3 post = At(.07f, .645f, .775f), loop = At(.035f, .365f, .75f), tip = new Vector3(loop.x, post.y, loop.z);
-            var flat = tip - post; float reach = flat.magnitude;
-            if (reach < .05f) return;
-            var dir = flat / reach;
-            var holder = new GameObject("lantern bracket").transform;   // world-aligned, so the bars are sized in metres
-            holder.SetParent(transform, true);
-            var wood = new Color(.40f, .27f, .18f);   // 建议: the post's dark cedar
-            Bar(holder, "arm", post - dir * .04f, tip + dir * .05f, .065f, wood);
-            Bar(holder, "brace", post + Vector3.down * .20f, post + dir * (reach * .45f) + Vector3.down * .02f, .045f, wood);
-            // 12-07 (GPT re-review "the hoop still reads detached beneath the new arm"): the arm sits just above the hoop and a
-            // stout hook reaches into it
-            Bar(holder, "hook", tip, loop + Vector3.down * .02f, .028f, new Color(.24f, .21f, .19f));
-        }
-        static void Bar(Transform parent, string name, Vector3 a, Vector3 b, float thick, Color c)
-        {
-            var g = PropFx.Piece(parent, name, (a + b) * .5f, new Vector3(thick, thick, (b - a).magnitude), c);
-            g.transform.rotation = Quaternion.LookRotation(b - a, Mathf.Abs((b - a).normalized.y) > .9f ? Vector3.forward : Vector3.up);
         }
 
         void OnDestroy()

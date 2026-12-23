@@ -3,7 +3,12 @@
 //     name | scene | hour | target | distance yaw pitch fov | flags
 //   scene: HomeIsland, Town, Expedition, House, Title. target: hero, pet, an x,y,z, +<library key> (set down in front of the
 //   hero), or part of an object's name with #n for the n-th nearest to the hero. yaw 0 looks the target in the face (people
-//   and pets) or north; flags: hud, play (the game's own camera), lift=<m>, size=WxH, act=<state>, speed=<0..2>, wait=<s>.
+//   and pets) or north; flags: hud, play (the game's own camera), lift=<m>, stand=x,z (puts the hero there first), size=WxH, act=<state>, speed=<0..2>, wait=<s>.
+//   row, or row:fox,shark = pets side by side, all doing act=, on the ground around from=x,y,z (or in front of the hero);
+//   strip=<n> step=<s> = n pictures (name_0 ...) of one act, s seconds apart.
+//   battle:<species or boss>: starts a fight there, seen by its own camera; aim=<power> draws the pull, fire=<power> lets go,
+//   turn=<degrees> aims past the foe, after=<s> waits before the first picture.
+//   do=camp lights a camp fire beside the hero, do=open lifts the lid of the chest that is the target, do=door swings the doors open, do=panel:<name> opens that panel of the game.
 // Explicit: runs only when it is named. Unity -runTests -testPlatform PlayMode -testFilter Showcase.Photograph
 #if UNITY_EDITOR
 using System.Collections;
@@ -42,10 +47,20 @@ public sealed class Showcase
         s.day = 5; s.clock = (int)(hour * 60);
         if (scene == "HomeIsland")
         {
-            var f = HomeIslandLayout.Generate().FarmRect; string[] seeds = { "item_seed_carrot", "item_seed_carrot" };
-            for (int i = 0; i < 6; i++) { var key = Farm.PlotKey(f.x + i % 3, f.y + i / 3); if (Farm.Till(s, key).ok && i != 5) { Farm.Plant(s, key, seeds[i % 2]); if (i % 2 == 0) Farm.Water(s, key); } }
+            // every crop at every stage, the ripe ones in front; the last column is bare earth, dry and watered
+            var f = HomeIslandLayout.Generate().FarmRect; var crops = GameData.CropIds;
+            for (int i = 0; i < f.w * f.h; i++)
+            {
+                int col = i % f.w, row = i / f.w; var p = new FarmPlot { tilled = true, watered = (col + row) % 3 == 0 };
+                if (col < crops.Count) { int days = GameData.Crops[crops[col]].days; p.crop = crops[col]; p.days = row == 0 ? 0 : row == 1 ? Mathf.Max(1, days / 3) : row == 2 ? days - 1 : days; }
+                Farm.Of(s).plots[Farm.PlotKey(f.x + col, f.y + row)] = p;
+            }
         }
-        else if (scene == "Town") Travel.GoTown(s);
+        else if (scene == "Town")
+        {
+            Travel.GoTown(s);
+            if (hour % 1 == .5f) { var w = Progress.Of(s); w.bridge = w.lighthouseLit = w.lighthouseBossDone = true; w.lighthouseStep = Lighthouse.Text.repair_steps.Length; }      // half past: the bridge stands and the tower is lit
+        }
         else if (scene == "Expedition") Travel.Depart(s, "new");
         s.clock = (int)(hour * 60);
         return s;
@@ -53,7 +68,7 @@ public sealed class Showcase
 
     [UnityTest] public IEnumerator Photograph()
     {
-        string now = null; Transform hero = null; OrbitCamera orbit = null; Camera cam = null;
+        string now = null; var missing = new List<string>(); Transform hero = null; OrbitCamera orbit = null; Camera cam = null;
         foreach (var raw in File.ReadAllLines(Path.Combine(Root, "plan.txt")))
         {
             if (raw.Trim().Length == 0 || raw.StartsWith("#")) continue;
@@ -71,8 +86,78 @@ public sealed class Showcase
                     File.WriteAllLines(Path.Combine(Root, scene + "_objects.txt"), Object.FindObjectsByType<Renderer>(FindObjectsSortMode.None)
                         .GroupBy(r => r.transform.parent ? r.transform.parent.name + "/" + r.name : r.name).OrderBy(g => g.Key).Select(g => $"{g.Key} x{g.Count()} at {g.First().bounds.center:F1} size {g.First().bounds.size:F2}"));
             }
+            var size = (Flag("size") ?? "1600x900").Split('x').Select(int.Parse).ToArray();
+            if (Flag("stand") != null) { var p = Flag("stand").Split(',').Select(N).ToArray(); hero.position = new Vector3(p[0], hero.position.y, p[1]); if (orbit) orbit.Snap(); yield return null; }
+            string deed = Flag("do"), hide = Flag("hide");
+            if (hide != null) foreach (var r in Object.FindObjectsByType<Renderer>(FindObjectsSortMode.None)) if (r.name.Contains(hide.Replace('_', ' '))) r.forceRenderingOff = true;      // which thing is that?
+            if (deed == "camp" && GameSession.I.Area is ExpeditionArea wild) { wild.PlaceCampfireNear(); yield return null; }
+            if (deed == "door") foreach (var door in Object.FindObjectsByType<DoorProp>(FindObjectsSortMode.None)) door.SwingOpen();
+            if (deed != null && deed.StartsWith("panel:")) { Object.FindAnyObjectByType<Lingmu.UI.GameUI>().Open(deed.Substring(6)); yield return null; }
+            if (target.StartsWith("flips") || target.StartsWith("fx:"))
+            {
+                // flips = all sheets in a grid before the hero; flips:<school 0..5> = that school's whole circle, radius 1.9 m; fx:<deed> = what the island shows when the hero does it
+                var foot = hero.position + new Vector3(0, .02f, target[1] == 'x' ? -.95f : -4); int strip = int.Parse(Flag("strip") ?? "6"); var f = ToonFlip.World; float t0 = ToonFlip.Now;
+                if (target[1] == 'x') Deed(target.Substring(3), foot);
+                else if (target.Length > 6) ToonFx.Field(f, t0, int.Parse(target.Substring(6)), foot, 1.9f);
+                else for (int k = 0; k < 16; k++)
+                {
+                    var kind = (Flip)k; var ink = kind switch { Flip.Puff or Flip.Ring => FlipInk.Smoke, Flip.Hit => FlipInk.Blow, Flip.Slash => FlipInk.Air, Flip.Water => FlipInk.Water, Flip.Fire => FlipInk.Fire, Flip.Forest => FlipInk.Wood, Flip.Ice => FlipInk.Frost, Flip.Dark => FlipInk.Night, Flip.Hearts => FlipInk.Love, Flip.Wisp => FlipInk.Mist, _ => FlipInk.Glow };
+                    var spot = foot + new Vector3((k % 4 - 1.5f) * 2.3f, kind == Flip.Ring ? .04f : 0, -(k / 4 - 1) * 2.4f); bool rooted = kind is Flip.Water or Flip.Fire or Flip.Ice or Flip.Ring;
+                    f.Play(kind, ink, rooted ? spot : spot + Vector3.up * .9f, 2.1f, .66f, t0, flat: kind == Flip.Ring);
+                }
+                if (orbit) orbit.enabled = false;
+                var glance = Quaternion.LookRotation(Quaternion.Euler(0, v[1], 0) * Vector3.back) * Quaternion.Euler(v[2], 0, 0);
+                var hold = cam.gameObject.AddComponent<ShowcaseLens>(); hold.Set(foot + Vector3.up * .5f - glance * Vector3.forward * v[0], glance, v[3]); float usual = cam.fieldOfView;
+                yield return null;
+                for (int k = 0; k < strip; k++)
+                {
+                    HomeIslandPlayTests.Photo(Path.Combine(Root, name + "_" + k + ".jpg"), flags.Contains("hud"), size[0], size[1]);
+                    if (k < strip - 1) for (float left = N(Flag("step") ?? ".1"); left > .001f; left -= 1f / 30) yield return null;
+                }
+                Object.Destroy(hold); if (orbit) orbit.enabled = true; cam.fieldOfView = usual; Debug.Log("[Shots] " + name); yield return null;
+                continue;
+            }
+            if (target.StartsWith("battle"))
+            {
+                var fight = Object.FindAnyObjectByType<Lingmu.UI.GaleView>(); string kind = target.Contains(":") ? target.Substring(7) : "shadecat";
+                if (!fight)
+                {
+                    var foe = kind == "boss" ? Gale.BossPet(8) : PetMath.CreateStarter(kind, 5, "shown-wild"); GameSession.I.timeScale = 1;
+                    Assert.IsTrue(GameSession.I.StartBattle(new List<PetInstance> { foe }, null, false)); yield return null; fight = Object.FindAnyObjectByType<Lingmu.UI.GaleView>();
+                }
+                for (int i = 0; i < 900 && fight && fight.Phase != "aim"; i++) yield return null;
+                Assert.AreEqual("aim", fight.Phase, name);
+                var g = fight.State; var way = (g.Foe.body.p - g.me.p).Rotate(N(Flag("turn") ?? "0") * Mathf.Deg2Rad);
+                if (Flag("aim") != null) { fight.Aim(way, N(Flag("aim"))); for (int i = 0; i < 12; i++) yield return null; }
+                if (Flag("fire") != null) fight.Fire(way, N(Flag("fire")));
+                for (float left = N(Flag("after") ?? "0"); left > .001f; left -= 1f / 30) yield return null;
+                int shots = int.Parse(Flag("strip") ?? "1");
+                for (int k = 0; k < shots; k++)
+                {
+                    HomeIslandPlayTests.Photo(Path.Combine(Root, name + (shots > 1 ? "_" + k : "") + ".jpg"), flags.Contains("hud"), size[0], size[1]);
+                    if (k < shots - 1) for (float left = N(Flag("step") ?? ".2"); left > .001f; left -= 1f / 30) yield return null;
+                }
+                Debug.Log("[Shots] " + name); continue;
+            }
             GameObject set = null; Vector3 at, face = Vector3.forward; float tall = 0;
-            if (target.Contains(",")) { var p = target.Split(',').Select(N).ToArray(); at = new Vector3(p[0], p[1], p[2]); }
+            if (target.StartsWith("row"))
+            {
+                var who = target.Contains(":") ? target.Substring(4).Split(',') : new[] { "fox", "pup", "shadecat", "acorn", "shark", "starbear" };
+                var mid = Flag("from") != null ? Flag("from").Split(',').Select(N).ToArray() : new[] { hero.position.x, hero.position.y, hero.position.z - 1.8f };
+                set = new GameObject("shown row"); at = new Vector3(mid[0], mid[1], mid[2]); set.transform.position = at; float gap = N(Flag("gap") ?? "1.0");
+                for (int i = 0; i < who.Length; i++)
+                {
+                    string species = who[i].Replace("_evolved", ""), act = Flag("act"); bool grown = who[i] != species;
+                    var spot = at + Vector3.left * ((i - (who.Length - 1) * .5f) * gap); if (Physics.Raycast(spot + Vector3.up * 2, Vector3.down, out var hit, 5, ~0, QueryTriggerInteraction.Ignore)) spot.y = hit.point.y;
+                    var one = new GameObject(species); one.transform.SetParent(set.transform, false); one.transform.SetPositionAndRotation(spot, Quaternion.Euler(0, 180, 0));
+                    var m = ModelLibrary.PlacePet("pet_" + who[i], one.transform, spot, PetClips.Body(species, grown), 180); PetLife.Add(m, species, one.transform, PetClips.Height(species, grown));
+                    var an = m.GetComponentInChildren<Animator>(); an.cullingMode = AnimatorCullingMode.AlwaysAnimate;
+                    if (act != null && !PetClips.Play(an, act, 0)) an.Play(act, 0, 0);
+                    if (m.GetComponentInChildren<Blink>() is { } eyes) eyes.Hold = act == "sleep";
+                }
+                face = Vector3.back; at += Vector3.up * .32f;
+            }
+            else if (target.Contains(",")) { var p = target.Split(',').Select(N).ToArray(); at = new Vector3(p[0], p[1], p[2]); }
             else
             {
                 Transform t;
@@ -92,18 +177,22 @@ public sealed class Showcase
                 {
                     var bits = target.Split('#'); int k = bits.Length > 1 ? int.Parse(bits[1]) : 0; var o = hero ? hero.position : Vector3.zero;
                     t = Object.FindObjectsByType<Transform>(FindObjectsSortMode.None).Where(x => x.name.ToLowerInvariant().Contains(bits[0].ToLowerInvariant()) && x.GetComponentInChildren<Renderer>()).OrderBy(x => (x.position - o).sqrMagnitude).ElementAtOrDefault(k);
-                    Assert.IsTrue(t, name + ": nothing called " + target);
+                    // the parts of an island are made at run time and kept out of the search above: "pond" looks at the first corner of its water
+                    if (!t && target == "pond" && Object.FindAnyObjectByType<IslandTerrain>()?.transform.Find("Water") is { } pond && pond.GetComponent<MeshFilter>().sharedMesh is { vertexCount: > 0 } wet)
+                    {
+                        var wetAt = wet.vertices; var near = wetAt.Where(x => (x - wetAt[0]).magnitude < 5).ToArray(); set = new GameObject("shown pond"); set.transform.position = pond.TransformPoint(near.Aggregate(Vector3.zero, (a, b) => a + b) / near.Length); t = set.transform;
+                    }
+                    if (!t) { missing.Add(name + ": nothing called " + target); continue; }
                 }
-                at = t.position; face = Vector3.ProjectOnPlane(t.forward, Vector3.up).normalized;
+                at = t.position; face = Vector3.ProjectOnPlane(t.forward, Vector3.up).normalized; if (deed == "open") t.GetComponentInParent<ChestProp>()?.Open();
                 bool alive = target is "hero" or "pet" || t.GetComponentInChildren<Animator>();
-                if (!alive) { face = Vector3.back; var b = new Bounds(t.position, Vector3.zero); foreach (var r in t.GetComponentsInChildren<Renderer>()) b.Encapsulate(r.bounds); at = b.center; }
+                if (!alive) { face = Vector3.back; var b = new Bounds(t.position, Vector3.zero); foreach (var r in t.GetComponentsInChildren<Renderer>()) if (r is MeshRenderer or SkinnedMeshRenderer) b.Encapsulate(r.bounds); at = b.center; }
                 else { var b = ModelLibrary.Bounds(t.gameObject); tall = target == "hero" ? 1.18f : Mathf.Min(b.size.y, 1.4f); at += Vector3.up * (tall * .5f); }
                 if (target == "hero" && !flags.Contains("play")) hero.GetComponent<PlayerMover>().FaceTowards(hero.position + Vector3.back, true);
                 if (target == "hero") face = Vector3.back;
             }
             at += Vector3.up * N(Flag("lift") ?? "0");
             for (float left = N(Flag("wait") ?? (set ? ".7" : ".25")); left > 0; left -= 1f / 30) yield return null;
-            var size = (Flag("size") ?? "1600x900").Split('x').Select(int.Parse).ToArray();
             bool own = flags.Contains("play"); float lens = cam.fieldOfView;
             if (!own)
             {
@@ -111,13 +200,61 @@ public sealed class Showcase
                 var look = Quaternion.LookRotation(-(Quaternion.Euler(0, v[1], 0) * face)) * Quaternion.Euler(v[2], 0, 0);
                 var pin = cam.gameObject.AddComponent<ShowcaseLens>(); pin.Set(at - look * Vector3.forward * v[0], look, v[3]);
                 yield return null; yield return null;
-                HomeIslandPlayTests.Photo(Path.Combine(Root, name + ".jpg"), flags.Contains("hud"), size[0], size[1]);
+                int strip = int.Parse(Flag("strip") ?? "1");
+                for (int k = 0; k < strip; k++)
+                {
+                    HomeIslandPlayTests.Photo(Path.Combine(Root, name + (strip > 1 ? "_" + k : "") + ".jpg"), flags.Contains("hud"), size[0], size[1]);
+                    if (k < strip - 1) for (float left = N(Flag("step") ?? ".2"); left > .001f; left -= 1f / 30) yield return null;
+                }
                 Object.Destroy(pin); if (orbit) orbit.enabled = true; cam.fieldOfView = lens;
             }
             else { if (orbit) orbit.Snap(); yield return null; HomeIslandPlayTests.Photo(Path.Combine(Root, name + ".jpg"), flags.Contains("hud"), size[0], size[1]); }
+            Count(name, cam);
             if (set) Object.Destroy(set);
             yield return null;
             Debug.Log("[Shots] " + name);
+        }
+        Assert.IsEmpty(missing);
+    }
+
+    // What a phone has to draw for this view (one line a picture in counts.txt): the triangles of every mesh whose box touches the lens, and which paint
+    // they wear. Instanced grass and the second pass for shadows come on top.
+    static void Count(string name, Camera cam)
+    {
+        var planes = GeometryUtility.CalculateFrustumPlanes(cam); var by = new Dictionary<string, (long faces, int draws)>(); long all = 0; int draws = 0;
+        foreach (var r in Object.FindObjectsByType<Renderer>(FindObjectsSortMode.None))
+        {
+            if (!r.enabled || !r.isVisible && r.forceRenderingOff || r.forceRenderingOff || !r.sharedMaterial || !GeometryUtility.TestPlanesAABB(planes, r.bounds)) continue;
+            var mesh = r is SkinnedMeshRenderer s ? s.sharedMesh : r.TryGetComponent<MeshFilter>(out var f) ? f.sharedMesh : null; if (!mesh) continue;
+            long faces = 0; for (int i = 0; i < mesh.subMeshCount; i++) faces += mesh.GetIndexCount(i) / 3;
+            var key = r.name == "crown" ? "crowns" : r is SkinnedMeshRenderer ? "bodies" : r.sharedMaterial.shader.name.Replace("Universal Render Pipeline/", "").Replace("Lingmu/", "");
+            by.TryGetValue(key, out var was); by[key] = (was.faces + faces, was.draws + mesh.subMeshCount); all += faces; draws += mesh.subMeshCount;
+        }
+        File.AppendAllText(Path.Combine(Root, "counts.txt"), $"{name}: {all} faces, {draws} draws | " + string.Join(", ", by.OrderByDescending(k => k.Value.faces).Take(9).Select(k => $"{k.Key} {k.Value.faces}/{k.Value.draws}")) + "\n");
+    }
+
+    // What the island shows when the hero does something, played on the ground in front of him.
+    static void Deed(string what, Vector3 foot)
+    {
+        var way = Vector3.right; var up = Vector3.up;
+        switch (what)
+        {
+            case "chop": GameplayFx.Chop(foot + up * .62f, way); break;
+            case "mine": GameplayFx.Mine(foot + up * .38f, way); break;
+            case "crystal": GameplayFx.Mine(foot + up * .38f, way, true); break;
+            case "cut": GameplayFx.Cut(foot, way); break;
+            case "harvest": GameplayFx.Harvest(foot); break;
+            case "hoe": GameplayFx.Hoe(foot, way); break;
+            case "water": GameplayFx.Water(foot + new Vector3(-.45f, .62f, 0), foot); break;
+            case "row": GameplayFx.RowImpact(foot, "water"); GameplayFx.RowImpact(foot + way * .95f, "dirt"); break;
+            case "bite": GameplayFx.Splash(foot, GameplayFx.Fishing.Bite); break;
+            case "catch": GameplayFx.Splash(foot, GameplayFx.Fishing.Catch); break;
+            case "chest": GameplayFx.Chest(foot); break;
+            case "celebrate": GameplayFx.Celebrate(foot + Vector3.forward * .95f); break;
+            case "land": GameplayFx.Dust(foot, way, true); break;
+            case "joy": GameplayFx.PetJoy(foot, .5f, "木"); break;
+            case "poof": ToonFx.Poof(foot, 1.2f); break;
+            default: Assert.Fail("no deed called " + what); break;
         }
     }
 }

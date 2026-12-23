@@ -231,8 +231,8 @@ public class UiLayoutAuditTests
             return ProjectCorners(cam);
         }
         // 12-13 (QW, owner feedback): 与 LetterLotSign 的留芽边距、字面深度和可用宽高一致，容差按屏幕像素计。 建议
-        var origin = face.position + face.rotation * new Vector3(.043f, 0, -.028f);
-        var allowed = Project(origin, face.right * (.39f / 2), face.up * (.18f / 2));
+        var origin = face.position + new Vector3(0, .002f, -.030f);      // 12-23: the kit's upright board (CampKit.Lot)
+        var allowed = Project(origin, Vector3.right * (.46f / 2), Vector3.up * (.22f / 2));
         var ink = sign.textBounds;
         var tr = sign.transform;
         var actual = Project(tr.TransformPoint(ink.center), tr.TransformVector(Vector3.right * ink.extents.x),

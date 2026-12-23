@@ -26,7 +26,7 @@ namespace Lingmu.World
         void Start()
         {
             seed = Random.value * 100;
-            if (kind == "fire") Fire(); else if (kind == "fountain") Fountain(); else if (kind == "motes") Motes();
+            if (kind == "fire") Fire(); else if (kind == "hearth") Hearth(); else if (kind == "fountain") Fountain(); else if (kind == "motes") Motes();
         }
 
         static Material Mat(string n) => Resources.Load<Material>("Materials/" + n);
@@ -110,6 +110,26 @@ namespace Lingmu.World
             var rot = smoke.rotationOverLifetime; rot.enabled = true; rot.z = new ParticleSystem.MinMaxCurve(-0.4f, 0.4f);
 
             fireSystems = new[] { embers, smoke };
+            Flames();
+            if (transform.parent)
+            {
+                hearth = OutdoorFixture.Attach(transform.parent.gameObject, OutdoorFixture.Surface.Fire);
+                lit = transform.parent.GetComponentInChildren<Light>(true);
+            }
+            if (lit) baseIntensity = lit.intensity;
+            UpdateFire();
+        }
+
+        // 12-23 (Claude): the fire of the cottage. Its smoke goes up the chimney; the light hangs under the emitter itself.
+        void Hearth()
+        {
+            Flames(); lit = GetComponentInChildren<Light>(true);
+            if (lit) baseIntensity = lit.intensity;
+            UpdateFire();
+        }
+
+        void Flames()
+        {
             var ftex = Resources.Load<Texture2D>("Vfx/FireInk");
             var grain = Resources.Load<Texture2D>("Vfx/GaleGrain");
             var shader = Resources.Load<Shader>("Shaders/LingmuHearth");
@@ -124,13 +144,6 @@ namespace Lingmu.World
                 flameCards = new[] { FlameLayer("flame bed", 0, 1.64f, .98f, -.19f),
                                      FlameLayer("flame tongue", 1, 1.26f, 1.64f, -.13f) };
             }
-            if (transform.parent)
-            {
-                hearth = OutdoorFixture.Attach(transform.parent.gameObject, OutdoorFixture.Surface.Fire);
-                lit = transform.parent.GetComponentInChildren<Light>(true);
-            }
-            if (lit) baseIntensity = lit.intensity;
-            UpdateFire();
         }
 
         // A curved strip per stroke. The shader bends higher rows with the wind and keeps the roots planted.
@@ -198,7 +211,7 @@ namespace Lingmu.World
 
         void Update()
         {
-            if (kind == "fire") UpdateFire();
+            if (kind is "fire" or "hearth") UpdateFire();
         }
         void UpdateFire()
         {

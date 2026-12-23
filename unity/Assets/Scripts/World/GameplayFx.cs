@@ -1,4 +1,5 @@
 // 12-12 (QT, precision round): Short, visual-only responses. Call from the successful contact beat, never from the button press.
+// 12-23 (Claude, owner: "特别敷衍的场景特效"): every contact now leads with a drawn effect (ToonFx: sixteen frames of cel animation); the marks of this file are its loose chips and drops.
 using UnityEngine;
 using Cell = Lingmu.World.AmbientFxPool.Cell;
 
@@ -107,6 +108,7 @@ namespace Lingmu.World
             var tint = Color.Lerp(UI.UiKit.ElementColor(element), Color.white, .28f);
             var brush = element switch { "水" => Cell.Drop, "森" => Cell.Sprig, _ => Cell.Star };
             f.Ring(at, height * 1.66f, .42f, new Color(tint.r, tint.g, tint.b, .36f));
+            ToonFx.Love(at + Vector3.up * (height * 1.28f), Mathf.Clamp(height * 1.35f, .7f, 1.5f), .10f);
             for (int sign = -1; sign <= 1; sign += 2)
             {
                 var side = right * (sign * height);
@@ -123,28 +125,23 @@ namespace Lingmu.World
             }
         }
 
-        // 12-12 (QT, precision round): Wood splinters lead. Two or three leaves turn over as they descend past the cut. 建议
+        // 12-23 (Claude): what a tool does is told by what flies off: chips from wood, grit from stone, leaves from the crown (tools/vfx: clods, leafpop,
+        // glint). The stars stay small; the big ones belong to the battle.
         public static void Chop(Vector3 at, Vector3 dir)
         {
             var f = Get(); if (!f) return;
-            f.ToolContact(at, dir, Honey);
-            f.Chips(Cell.Wood, at, dir, Mobile ? 5 : 8, .69f, .27f, .16f, Color.white);
+            var cut = at + Horizontal(dir) * .06f;
+            ToonFx.Tap(cut, .50f, FlipInk.Glow); ToonFx.Splinters(cut, 1.05f, .18f);
+            ToonFx.Shed(at + Vector3.up * 1.10f, 1.45f, .55f, FlipInk.Leaf, .06f, true); if (!Mobile) ToonFx.Shed(at + Vector3.up * 1.45f + Horizontal(dir) * .35f, 1.15f, .70f, FlipInk.Wood, .16f, true);
             f.Puff(at, Horizontal(dir) * .10f, .48f, new Color(.88f, .65f, .42f));
-            int n = Mobile ? 2 : 3;
-            for (int i = 0; i < n; ++i)
-            {
-                var side = Around(Tau * i / n + .4f);
-                f.Put(Cell.Sprig, at + Vector3.up * (.66f + .20f * f.Next()) + side * .20f,
-                    side * .43f - Vector3.up * .84f, .08f, .19f, .49f, Color.white, .04f * (i + 1), i == 1 ? -3 : 2);
-            }
         }
 
         // 12-12 (QT, precision round): Only crystal receives one cool glint. Ordinary rock is read by facet, weight and grey dust. 建议
         public static void Mine(Vector3 at, Vector3 dir, bool crystal = false)
         {
             var f = Get(); if (!f) return;
-            f.ToolContact(at, dir, crystal ? WaterTint : Honey);
-            f.Chips(Cell.Rock, at, dir, Mobile ? 5 : 8, .55f, .21f, .13f, crystal ? new Color(.66f, .87f, 1) : Color.white);
+            ToonFx.Tap(at, crystal ? .70f : .56f, crystal ? FlipInk.Frost : FlipInk.Glow); ToonFx.Clods(at, .98f, crystal ? FlipInk.Frost : FlipInk.Stone, .26f, .01f);
+            if (crystal) ToonFlip.World.Play(Flip.Ice, FlipInk.Frost, at - Vector3.up * .05f, .95f, .62f, ToonFlip.Now, .03f);
             f.Puff(at, Horizontal(dir) * .14f, .52f, new Color(.71f, .74f, .78f));
         }
 
@@ -152,6 +149,7 @@ namespace Lingmu.World
         public static void Cut(Vector3 at, Vector3 dir)
         {
             var f = Get(); if (!f) return;
+            ToonFx.Sweep(at + Vector3.up * .10f, dir, 1.75f); ToonFx.Mown(at, 1.15f, .03f); ToonFx.Mown(at + Vector3.Cross(Vector3.up, Horizontal(dir)) * .22f, .80f, .09f);
             f.Chips(Cell.Blade, at, dir, Mobile ? 6 : 10, .70f, .33f, .17f, Color.white);
         }
 
@@ -159,6 +157,7 @@ namespace Lingmu.World
         public static void Harvest(Vector3 at)
         {
             var f = Get(); if (!f) return;
+            ToonFx.Clods(at, .74f, FlipInk.Soil); ToonFx.Shed(at + Vector3.up * .32f, .85f, .05f, FlipInk.Leaf, .03f); ToonFx.Glint(at + Vector3.up * .60f, .62f, FlipInk.Gold, .12f);
             f.Ring(at, 1.04f, .36f, Honey);
             int n = Mobile ? 4 : 7;
             for (int i = 0; i < n; ++i)
@@ -173,8 +172,8 @@ namespace Lingmu.World
         public static void Hoe(Vector3 at, Vector3 dir)
         {
             var f = Get(); if (!f) return;
-            f.Chips(Cell.Rock, at, dir, Mobile ? 5 : 8, .37f, .25f, .16f, Soil);
-            f.Puff(at, Horizontal(dir) * .08f, .54f, Soil);
+            ToonFx.Clods(at, 1.0f, FlipInk.Soil);
+            f.Chips(Cell.Rock, at, dir, Mobile ? 3 : 5, .37f, .25f, .13f, Soil);
         }
 
         // 12-13 (QV, review round 11): Impact supplies the can tip and plot centre at +.025 m. Meet the central furrow above it. 建议
@@ -201,7 +200,7 @@ namespace Lingmu.World
             // 12-13 (QV, review round 11): Keep the wash above the ridges and inside one plot. Use the drop's painted glint and a single splash spark. 建议
             f.Put(Cell.Haze, soil + Vector3.up * .024f, Vector3.zero, 0, .49f, .35f,
                 new Color(.014f, .009f, .006f, .29f), flight, flat: true);
-            f.Ring(soil, .34f, .24f, new Color(.69f, .93f, 1, .42f), flight);
+            ToonFx.Splash(soil, .38f, flight); ToonFx.Splash(soil + Around(2.1f) * .15f, .26f, flight + .09f);
             for (int i = 0; i < (Mobile ? 3 : 5); ++i)
                 f.Put(Cell.Drop, soil, Around(i * 2.4f) * (.10f + .07f * f.Next()), .07f + .06f * f.Next(),
                     .044f + .014f * (i % 3), .23f, new Color(.81f, .97f, 1, .54f), flight + i * .022f);
@@ -212,8 +211,8 @@ namespace Lingmu.World
         public static void RowImpact(Vector3 at, string kind)
         {
             var f = Get(); if (!f) return;
-            if (kind == "water") f.Ring(at, .44f, .27f, WaterTint);
-            else if (kind == "dirt") f.Puff(at, Vector3.zero, .36f, Soil);
+            if (kind == "water") ToonFx.Splash(at, .34f);
+            else if (kind == "dirt") ToonFx.Clods(at, .66f, FlipInk.Soil);
         }
 
         // 12-12 (QT, precision round): Project a thin broken ring just above the receiving plane. 建议
@@ -233,6 +232,7 @@ namespace Lingmu.World
         {
             var f = Get(); if (!f) return;
             bool caught = phase == Fishing.Catch;
+            ToonFx.Splash(at, caught ? 1.75f : phase == Fishing.Bite ? .78f : .58f); if (caught) ToonFx.Splash(at + Vector3.up * .05f, 1.05f, .10f);
             f.Ring(at, caught ? 1.26f : .78f, .46f, WaterTint);
             f.Ring(at, caught ? .92f : .54f, .39f, WaterTint, .10f);
             if (caught) f.Spray(at, Mobile ? 8 : 13, .54f, .57f);
@@ -248,13 +248,16 @@ namespace Lingmu.World
         {
             var f = Get(); if (!f) return;
             f.Put(Cell.Haze, at + Vector3.up * .028f, Vector3.zero, 0, 1.46f, .55f, new Color(1, .68f, .31f, .46f), flat: true);
+            ToonFx.Glory(at + Vector3.up * .78f, 1.70f, -.40f); ToonFx.Glint(at + Vector3.up * .92f, .72f, FlipInk.Gold, .10f); ToonFx.Ground(at, 1.7f, FlipInk.Gold); ToonFx.Kick(at, .62f, FlipInk.Smoke, 3);
             f.Burst(at + Vector3.up * .35f, true);
         }
 
         // 12-12 (QT, precision round): Friends, quests and level-ups share a warm shoulder-height accent. 建议
         public static void Celebrate(Vector3 at)
         {
-            var f = Get(); if (f) f.Burst(at + Vector3.up * .72f, false);
+            var f = Get(); if (!f) return;
+            ToonFx.Glory(at + Vector3.up * .66f, 2.3f); ToonFx.Ground(at, 2.0f, FlipInk.Glow);
+            f.Burst(at + Vector3.up * .72f, false);
         }
 
         // 12-12 (QT, precision round): Modal rewards belong above the panel. Reuse a bag-flight burst at the portrait.
@@ -284,11 +287,11 @@ namespace Lingmu.World
                 if (Time.time < f.nextStep || (at - f.lastStep).sqrMagnitude < .36f || game.Area.Ground(at) != "dirt") return;
                 f.lastStep = at; f.nextStep = Time.time + .12f;
                 var back = -Horizontal(dir);
-                f.Puff(at + back * .10f, back * .21f, .24f, new Color(.84f, .71f, .55f));
+                ToonFx.Step(at + back * .12f, back, .34f);
                 return;
             }
             int n = Mobile ? 3 : 5;
-            for (int i = 0; i < n; ++i) f.Puff(at, Around(i * Tau / n) * .38f, .39f, new Color(.84f, .71f, .55f));
+            ToonFx.Ground(at, 1.5f, FlipInk.Smoke); ToonFx.Kick(at, .80f, FlipInk.Smoke, n);
         }
 
         // 12-12 (QT, precision round): Evaluate by age so a slow frame cannot emit late particles. Swap-remove expired slots in place. 建议

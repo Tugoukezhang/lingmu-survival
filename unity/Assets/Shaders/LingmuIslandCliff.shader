@@ -81,6 +81,8 @@ Shader "Lingmu/IslandCliff"
             // 12-13 (QV, review round 11): Read the same outdoor shadow colour as the other ground receivers.
             half4 _LingmuLightShape, _LingmuPoolTint, _LingmuNightTone;
             float4 _LingmuFireLight;
+            // 12-23 (Claude): what the cloud sea below shows right now (World/Backdrop), linear; w = 1 while there is one
+            half4 _LingmuSeaTone;
         ENDHLSL
 
         Pass
@@ -294,7 +296,10 @@ Shader "Lingmu/IslandCliff"
                 half seaMist = smoothstep(1.65h, half(_HazeEndDepth) - 0.8h, half(depth));
                 // The existing outdoor fog changes with the hour. Let the lower cliff meet that same colour at dusk.
                 half3 seaColor = lerp(_HazeColor.rgb, unity_FogColor.rgb, _CoastalCooling * 0.83h);
-                col = lerp(col, seaColor, lerp(haze * 0.44h, seaMist * 0.57h, _CoastalCooling));
+                // 12-23 (Claude): the wall used to stop half faded in the fog's colour, a pale blue belt with a hard edge by day and a white one at night.
+                // It now goes all the way into the colour of the cloud sea before its last course ends (-6.9 m).
+                half sink = smoothstep(2.0h, 6.5h, half(depth));
+                col = lerp(lerp(col, seaColor, lerp(haze * 0.44h, seaMist * 0.57h, _CoastalCooling)), lerp(col, _LingmuSeaTone.rgb, sink), _LingmuSeaTone.w * _Bedding);
                 return half4(MixFog(col, i.fog), 1.0h);
             }
             ENDHLSL

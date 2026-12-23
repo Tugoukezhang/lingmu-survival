@@ -87,40 +87,24 @@ namespace Lingmu.World
 
         // 12-13 (QX, battle 2.0): Speed selects physical scale independently of progression, damage multipliers and audio. 建议
         // 12-13 (QX, battle 2.0): Carry the drawn radius through without changing speed tiers or the physics radius.
-        void Contact(Vector3 at, Vector3 core, Vector3 direction, float speed, Color tint, float heat, float lip)
+        void Contact(Vector3 at, Vector3 core, Vector3 direction, float speed, Color tint, float heat, float lip, FlipInk ink = FlipInk.Blow)
         {
             int grade = speed < 3.5f ? 0 : speed < 8 ? 1 : 2;
+            // 12-23 (Claude): the drawn star, arc, ring and dust carry the blow (GaleFx.Drawn). Of the old marks only the streaks and a few chips stay.
+            ToonFx.Impact(drawn, clock, core, Ground(at), ScreenAngle(direction), reduced ? 0 : grade, BodyScale * Framing(core), ink, Detail);
             // 12-13 (QX, battle 2.0): Match the timed push to the two larger contact stars, independently of elemental bonuses. 建议
             if (grade > 0) PushIn(at);
             float power = .76f + .23f * grade;
-            float radius = (.94f + .32f * grade) * Framing(at);
             var warm = Color.Lerp(Honey, tint, .24f);
-            // 12-13 (QX, battle 2.0): Enlarge only the two harder keys. Sweep a four-frame arc across the projected contact normal. 建议
-            float diameter = grade == 0 ? .38f : grade == 1 ? .59f : .72f;
-            Flash(core, diameter * Framing(core), (.49f + .18f * grade) * (1 + .16f * heat), grade > 0);
-            if (!reduced)
-            {
-                var axis = Vector3.ProjectOnPlane(direction, front).normalized;
-                Emit(Brush.Slash, core, axis.sqrMagnitude < .01f ? right : axis, radius * .79f,
-                    grade == 0 ? .105f : .17f, Color.Lerp(warm, Milk, .36f));
-            }
-            // 12-13 (QX, battle 2.0): Clear the bowl on the first contact frame, preserving the final wave radius. 建议
-            Shock(at, radius, Color.Lerp(warm, Milk, heat * .46f), .26f + .048f * grade, inner: lip);
-            Emit(Brush.Scuff, Ground(at), default, radius * .47f, .54f, Alpha(Apricot, .34f),
-                angle: R(0, Tau), end: radius * .66f, delay: .052f);
             // 12-13 (QX, battle 2.0): A big hit gets half again as many streaks, bounded by the shared emitter. 建议
             int streaks = grade == 2 ? 12 + (Detail * 9 + 1) / 2 : Mathf.Min(6 + grade * 4, 8 + 3 * Detail);
             Sparks(core, direction, streaks, power, warm);
-            Puffs(Ground(at), -direction * .41f, 2 + Mathf.Min(Detail, grade), .64f * power, Milk);
             for (int i = 0; i < 2 + Mathf.Min(Detail, grade); i++)
             {
                 var axis = Radial(R(0, Tau));
                 var start = Ground(at) + axis * (.46f * power) + Up * .11f;
                 Emit(Brush.Gravel, start, axis * R(1.5f, 3.1f) + Up * R(1.3f, 2.52f),
                     R(.11f, .19f), .33f, Milk, 13, R(-11, 11), R(0, Tau));
-                var side = (i % 2 == 0 ? -1 : 1) * right;
-                Emit(Brush.Wish, core, (side * R(1.8f, 3.3f) + up * R(-1.65f, 2.81f)) * power,
-                    R(.18f, .32f) * power, .36f, Milk, spin: R(-2, 2), delay: .032f + .014f * i);
             }
         }
 
@@ -140,15 +124,12 @@ namespace Lingmu.World
         // 12-13 (QX, battle 2.0): A skill hit is a short spray. The relay has its own sustained, area-sized sequence. 建议
         void ElementBurst(int school, Vector3 at, float radius)
         {
-            var tint = PigmentFor(school);
-            // An impact rises from the contact point. Only a teammate relay paints a radius.
-            Emit((Brush)((int)Brush.FlameArc + school), at, default, radius * .59f, .34f, Color.white, delay: .02f);
+            // 12-23 (Claude): the element is drawn once and large, rooted where the bodies met; the loose pieces below fly out of it.
+            ToonFx.Element(drawn, clock, school, Ground(at) - Vector3.ProjectOnPlane(front, Up).normalized * .42f, radius * 2.0f, .05f);    // it rises behind the two bodies
             var brush = (Brush)((int)Brush.Tongue + school);
             int count = 3 + Detail;
             float phase = R(0, Tau);
             const float span = .37f;
-            if (school == 1) Shock(at, radius * .77f, tint, span, .08f);
-            if (school == 3) Emit(Brush.Scuff, Ground(at), default, .41f, span, new Color(.39f, .27f, .57f, .79f), end: radius);
             for (int i = 0; i < count; i++)
             {
                 var dir = Radial(phase + Tau * (i + R(-.14f, .14f)) / count);

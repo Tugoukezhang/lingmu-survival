@@ -83,7 +83,7 @@ namespace Lingmu.World
                         waterEdges.Add((new Vector2(b.center.x, b.center.z), radius * radius));
                     }
                 }
-                if (r.name == "crown") crowns.Add(r);
+                if (r.name == "crown" && r.sharedMaterial && r.sharedMaterial.HasProperty("_LitColor")) crowns.Add(r);
                 if (shape != null && (r.name == "Stepping stones" || r.name.EndsWith("stepping stone") ||
                     r.name.StartsWith("cedar plank") || r.name == "plank" || (r.sharedMaterial && r.sharedMaterial.name is "Stone" or
                     // 12-05 (R3): the baked trim stones (farm edging, lot stones, bridge stones) too, so no stone turns navy at dusk
@@ -168,7 +168,7 @@ namespace Lingmu.World
         internal bool OnDeck(Vector3 p, out float y)
         {
             var deck = pier ? pier.Deck : default;
-            y = pier ? pier.DeckHeight(p.z) : 0;
+            y = pier ? deck.center.y : 0;
             return deck.size.z > 0 && Mathf.Abs(p.x - deck.center.x) < deck.extents.x &&
                 Mathf.Abs(p.z - deck.center.z) < deck.extents.z;
         }

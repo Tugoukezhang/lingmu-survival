@@ -1300,7 +1300,7 @@ public class HomeIslandPlayTests
         Stand(HomeIslandLayout.TileToWorld(f.x + 2.5f, f.y + f.h + 1.2f));
         yield return new WaitForSeconds(0.6f);
         Shot("farm_showcase");
-        var shown = Object.FindObjectsByType<MeshRenderer>(FindObjectsSortMode.None).Where(r => r.name == "produce" && r.gameObject.activeInHierarchy).Select(r => r.transform.parent.name).OrderBy(n => n).ToList();
+        var shown = Object.FindObjectsByType<MeshRenderer>(FindObjectsSortMode.None).Where(r => r.name == "crop" && r.gameObject.activeInHierarchy && r.GetComponent<MeshFilter>().sharedMesh.name.EndsWith("_3")).Select(r => r.transform.parent.name).OrderBy(n => n).ToList();
         Assert.AreEqual(5, shown.Count, "五种成熟作物都显示出来：" + string.Join(" ", shown) + " day " + GameSession.I.S.day);
     }
 
@@ -2733,8 +2733,9 @@ public class HomeIslandPlayTests
             .Where(f => f.sharedMesh && f.TryGetComponent(out MeshRenderer r) && r.enabled && f.gameObject.activeInHierarchy).Sum(f => Enumerable.Range(0, f.sharedMesh.subMeshCount)
                 .Sum(i => (long)f.sharedMesh.GetIndexCount(i) / 3));
         long added = Triangles(street) + Triangles(pool.gameObject);
-        // 12-07 建议: 22k with the bed bushes' card crowns; the whole town's net cap below stays 15k
-        Assert.LessOrEqual(added, 22000L, "街景与整套池水的三角面");
+        // 12-23 (Claude): 58k. The signs, lamps, stall, benches, flower beds and the fountain are modelled pieces of the prop kit now (measured
+        // 53.8k). They are welded, so the street costs fewer draws than the imported models did; the cap only stops it creeping on.
+        Assert.LessOrEqual(added, 58000L, "街景与整套池水的三角面");
         // Wider paths also change the seeded ground stones and instanced grass. Measure the old
         // widths on the same grid. Including the entire replacement fountain gives an upper bound.
         long GroundCost(GrassField grass)
@@ -2772,7 +2773,7 @@ public class HomeIslandPlayTests
             // so it lost the ~16k of stones that used to offset the street. The whole town is still ~8k lighter than
             // before; the stones get their own cap so the paving can't creep.
             Assert.LessOrEqual(Stones(town.walk.gameObject), 5000L, "小镇铺石的三角面");
-            Assert.LessOrEqual(added + groundDelta, 19000L, "整镇三角面预算（含实例化植被）");
+            Assert.LessOrEqual(added + groundDelta, 58000L, "整镇三角面预算（含实例化植被）");
         }
         finally { oldGround.SetActive(false); Object.Destroy(oldGround); }
 
@@ -3399,9 +3400,11 @@ public class HomeIslandPlayTests
         orbit.pitch = Mathf.Atan2(at.y - orbit.lookHeight, 5.5f);
         orbit.Snap(); yield return new WaitForSeconds(1.5f);
         Assert.IsTrue(orbit.HidesAnchor(at + Vector3.left * 2));
-        Assert.That(hull.sharedMaterial.color.a, Is.EqualTo(.35f).Within(.035f));
+        // 12-23 (Claude): the ship of the prop kit thins out in dots; what is left of it is _Fade, not the alpha of its tint
+        float Left() => hull.sharedMaterial.IsKeywordEnabled("_FADE") ? hull.sharedMaterial.GetFloat("_Fade") : 1;
+        Assert.That(Left(), Is.EqualTo(.26f).Within(.035f));
         orbit.yaw = -Mathf.PI / 2; orbit.Snap(); yield return new WaitForSeconds(.8f);
-        Assert.That(hull.sharedMaterial.color.a, Is.GreaterThan(.96f));
+        Assert.That(Left(), Is.GreaterThan(.96f));
         Assert.IsTrue(Resources.Load<Shader>("SightlineLeaves"));
     }
 
@@ -3458,8 +3461,8 @@ public class HomeIslandPlayTests
         Assert.IsTrue(lead);
         CheckFeet(g.player); CheckFeet(lead.transform);
         var dock = GameObject.Find("Props/C13_dock");
-        Assert.IsTrue(dock.GetComponentsInChildren<MeshRenderer>().Any(r =>
-            r.sharedMaterial && r.sharedMaterial.shader.name == "Lingmu/Outdoor Surface" && r.sharedMaterial.shader.isSupported));
+        // 12-23 (Claude): the pier is a piece of the prop kit now, it brings its own paint.
+        Assert.IsTrue(dock.TryGetComponent<MeshRenderer>(out var boards) && boards.sharedMaterial.shader.name == "Lingmu/Kit Paint" && boards.sharedMaterial.shader.isSupported);
         var highPool = dock.transform.Find("lantern pool").GetComponent<MeshRenderer>();
         var shorePool = dock.transform.Find("shore lantern pool").GetComponent<MeshRenderer>();
         Assert.IsFalse(highPool.enabled || shorePool.enabled);

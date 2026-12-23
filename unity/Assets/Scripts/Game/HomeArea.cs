@@ -89,23 +89,12 @@ namespace Lingmu.Game
             Add("mail", "看信", "信箱 · 看信和明天的天气", mailX, mailY);
             var mailbox = PropFx.Child(transform, "mailbox", Vector3.zero);
             mailbox.position = HomeIslandLayout.TileToWorld(mailX, mailY);
-            // 12-06 (GPT review "the cottage mailbox is a sharp brown brick"): a round-topped country mailbox, cream with a
-            // red flag, on a round post with a little bracket (建议 sizes and colours)
-            var wood = new Color(.49f, .31f, .18f); var cream = new Color(.93f, .86f, .70f); var lid = new Color(.84f, .74f, .56f);
-            PropFx.Piece(mailbox, "post", Vector3.up * .30f, new Vector3(.11f, .30f, .11f), wood, PrimitiveType.Cylinder);
-            PropFx.Piece(mailbox, "bracket", Vector3.up * .575f, new Vector3(.24f, .035f, .30f), wood * .85f);
-            PropFx.Piece(mailbox, "box", Vector3.up * .67f, new Vector3(.32f, .19f, .44f), cream);
-            PropFx.Piece(mailbox, "round top", Vector3.up * .765f, new Vector3(.32f, .22f, .32f), cream, PrimitiveType.Cylinder)
-                .transform.localRotation = Quaternion.Euler(90, 0, 0);
-            PropFx.Piece(mailbox, "door", new Vector3(0, .67f, -.224f), new Vector3(.30f, .17f, .012f), lid);
-            PropFx.Piece(mailbox, "door top", new Vector3(0, .765f, -.224f), new Vector3(.30f, .006f, .30f), lid, PrimitiveType.Cylinder)
-                .transform.localRotation = Quaternion.Euler(90, 0, 0);
-            PropFx.Piece(mailbox, "knob", new Vector3(0, .80f, -.236f), Vector3.one * .035f, new Color(.80f, .62f, .30f), PrimitiveType.Sphere);
-            PropFx.Piece(mailbox, "flag arm", new Vector3(.175f, .74f, .06f), new Vector3(.02f, .17f, .02f), new Color(.30f, .22f, .18f));
-            PropFx.Piece(mailbox, "flag", new Vector3(.18f, .80f, .11f), new Vector3(.012f, .075f, .11f), new Color(.86f, .32f, .25f));
+            CampKit.LetterBox(mailbox).waiting = () => Session && Mailbox.Waiting(S, IslandNotes.Letters);
+            CampKit.Home();      // before the footprints below: the pieces of the prop kit take the imported props' places
+            HouseKit.Cottage(L); HouseKit.Lamps();
+            var ways = GameObject.Find("Props"); if (ways) HouseKit.Span(ways.transform.Find("rope bridge"), HomeIslandLayout.TileToWorld(L.BridgeTile.x - .5f, L.BridgeTile.y), Vector3.left, false);
             SolidBody.Add(mailbox.gameObject, .22f);
             DressFarmCorners();
-            CloseCottageWalls();
             LetterLotSign();
             // 12-06 (质感大修, owner: "碰撞也有问题"; 碰撞探针: the hero could stand inside 58 % of the tent, 80 % of the chest,
             // 42 % of the campfire): each blocks one walk tile, but the models are wider or sit between tiles
@@ -163,13 +152,13 @@ namespace Lingmu.Game
 
         void OpenPier(float seaHeight)
         {
-            var deck = GameObject.Find("Props/C13_dock");
-            if (!deck || !walk) return;
+            var old = GameObject.Find("Props/C13_dock");
+            if (!old || !walk) return;
             var dock = Layout.DockTile;
-            // The baked 3.2 m C13 deck starts .3 m beyond the last land centre.
-            // Its boards measure .58–.64 m above the bottom of the pilings; seat them level with the shore.
-            deck.transform.position += Vector3.down * .61f;
-            Lingmu.World.AirshipMooring.Attach(GameObject.Find("Props/C05_airship"), deck);   // 12-07 night: berthed, not passing
+            // 12-23 (Claude): pier and ship are pieces of the prop kit under the names the scene has for them. The boards start .3 m behind the last land centre.
+            var props = old.transform.parent; DestroyImmediate(old); var passing = props.Find("C05_airship"); if (passing) DestroyImmediate(passing.gameObject);
+            var deck = HarbourKit.Pier(props, "C13_dock", pierCentre + Vector3.back * 1.9f);
+            AirshipMooring.Attach(HarbourKit.Ship(props, "C05_airship", deck.transform), deck);
             int cols = walk.Cols, rows = walk.Rows;
             var land = new bool[rows, cols];
             var blocked = new List<Vector2Int>();
@@ -190,66 +179,37 @@ namespace Lingmu.Game
             // first "an untextured flat brown board stuck into the grass", then (as three boards) "two flat boards hovering
             // beside the lamp post". It was not part of the dock's structure; the fishing spot is unchanged.
         }
-        // 12-05 (round-3 review: "a grey ball sticks out of the farm's corner"): where the raised bed's logs meet, a short
-        // cedar post, as on a real raised bed, instead of the squashed river stone that read as a pale disc.
-        // 12-13 (QW, owner feedback): Use the existing plot extents to run each rail from post to post.
+        // 12-23 (Claude, owner: "各个模型的精细度"): the raised bed is framed by the prop kit's rough logs with rope-bound stumps at the
+        // corners (tools/kit/timber.py), welded into one mesh; flowers and tall grass grow against them. The plain cylinders and
+        // pebbles that the editor baked into the scene stay hidden.
         void DressFarmCorners()
         {
             var edging = GameObject.Find("farm edging");
             if (!edging) return;
-            var cobbles = new List<Transform>();
-            // 12-13 (QW, owner feedback): HomeIslandBuilder emits one signed cylinder axis per side. Reuse its first piece and material.
-            var sides = new HashSet<Vector3Int>();
-            var f = Layout.FarmRect;
-            var grain = new MaterialPropertyBlock();
-            Material bark = null;
-            foreach (Transform t in edging.transform)
+            foreach (Transform old in edging.transform) old.gameObject.SetActive(false);
+            var f = Layout.FarmRect; var rnd = new System.Random(Layout.Seed ^ 4071); float R(float a, float b) => a + (b - a) * (float)rnd.NextDouble();
+            var frame = PropFx.Child(edging.transform, "log frame", Vector3.zero); frame.SetPositionAndRotation(Vector3.zero, Quaternion.identity);
+            var parts = new List<(string, Matrix4x4)>();
+            Vector3 nw = HomeIslandLayout.TileToWorld(f.x - .5f, f.y - .5f), se = HomeIslandLayout.TileToWorld(f.x + f.w - .5f, f.y + f.h - .5f);
+            var corners = new[] { nw, new Vector3(se.x, 0, nw.z), se, new Vector3(nw.x, 0, se.z) };
+            for (int side = 0; side < 4; side++)
             {
-                if (t.name == "corner cobble") cobbles.Add(t);
-                else if (t.name == "corner shingle") t.gameObject.SetActive(false);   // the pale chip at the post's foot read as part of the "ball"
-                else if (t.name == "raised bed log")
-                {
-                    // 12-13 (QW, owner feedback): Overlapping caps and alternating bark left vertical cuts. Keep the ends inside the posts. 建议
-                    var axis = Vector3Int.RoundToInt(t.up);
-                    if (!sides.Add(axis)) { t.gameObject.SetActive(false); continue; }
-                    float span = axis.x != 0 ? f.w : f.h;
-                    var p = t.position;
-                    if (axis.x != 0) p.x = f.x + span * .5f; else p.z = -f.y - span * .5f;
-                    p.y = .016f;
-                    t.position = p;
-                    t.localScale = new Vector3(.17f, span * .5f, .17f);
-                    if (t.TryGetComponent<MeshRenderer>(out var log))
-                    {
-                        if (!bark) bark = log.sharedMaterial;
-                        // 12-13 (QW, owner feedback): Repeat the seamless painted grain along cylinder V in metres without stretching its width. 建议
-                        grain.SetVector("_BaseMap_ST", new Vector4(1, span / 1.25f, 0, 0));
-                        log.SetPropertyBlock(grain);
-                        log.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
-                    }
-                }
+                Vector3 a = corners[side], b = corners[(side + 1) % 4], way = (b - a).normalized; float run = Vector3.Distance(a, b); int n = Mathf.Max(1, Mathf.RoundToInt(run / .99f));
+                float yaw = -Mathf.Atan2(way.z, way.x) * Mathf.Rad2Deg, size = run / n / .97f;
+                for (int i = 0; i < n; i++)     // every log a little askew, as many butt ends to the left as to the right
+                    parts.Add(("log_" + (i * 2 + side) % 3, Matrix4x4.TRS(a + way * (run * (i + .5f) / n) + Vector3.up * R(-.012f, .006f) + Vector3.Cross(way, Vector3.up) * R(-.012f, .012f),
+                        Quaternion.Euler(0, yaw + (rnd.Next(2) * 180) + R(-1.2f, 1.2f), 0), Vector3.one * size)));
+                parts.Add(("stump_" + side % 2, Matrix4x4.TRS(a, Quaternion.Euler(0, R(0, 360), 0), Vector3.one * R(.92f, 1.04f))));
             }
-            foreach (var cobble in cobbles)
-            {
-                // 28 cm tall, 22 cm across: a hand's width over the stouter logs (12-08 QL; was 22 × 17 cm)   建议
-                var post = PropFx.Piece(edging.transform, "corner post", Vector3.zero, new Vector3(.22f, .14f, .22f),
-                    new Color(.60f, .42f, .26f), PrimitiveType.Cylinder);
-                post.transform.position = new Vector3(cobble.position.x, .14f, cobble.position.z);
-                post.transform.rotation = Quaternion.Euler(0, cobble.eulerAngles.y, 0);
-                if (bark) post.GetComponent<MeshRenderer>().sharedMaterial = PaintedTimber.For(bark) ?? bark;
-                cobble.gameObject.SetActive(false);
-            }
+            KitMesh.Weld(frame.gameObject, parts.ToArray());
 
-            // Keep low leaf clusters against the wood, out of the planting grid and the centre path.
-            void Leaves(float x, float y, float height, float yaw)
-            {
-                var at = HomeIslandLayout.TileToWorld(x, y);
-                ModelLibrary.Place("shrub", edging.transform, at, height, true, yaw);
-            }
-            Leaves(f.x - .82f, f.y + .16f, .36f, 28);
-            Leaves(f.x - .74f, f.y + f.h - .72f, .48f, 106);
-            Leaves(f.x - .16f, f.y + f.h - .23f, .29f, 237);
-            Leaves(Layout.Tent.x - .94f, Layout.Tent.y + .22f, .43f, 204);
-            Leaves(Layout.Tent.x - .69f, Layout.Tent.y + .57f, .27f, 31);
+            // out of the planting grid and the centre path
+            var green = PropFx.Child(edging.transform, "flowers by the logs", Vector3.zero); green.SetPositionAndRotation(Vector3.zero, Quaternion.identity); parts.Clear();
+            void Grow(string piece, float x, float y, float size, float yaw) => parts.Add((piece, Matrix4x4.TRS(HomeIslandLayout.TileToWorld(x, y), Quaternion.Euler(0, yaw, 0), Vector3.one * size)));
+            Grow("bush_2", f.x - .92f, f.y + .10f, .46f, 28); Grow("tuft_1", f.x - .76f, f.y + .62f, .95f, 80);
+            Grow("bush_1", f.x - .90f, f.y + f.h - .78f, .52f, 106); Grow("tuft_3", f.x - .74f, f.y + f.h - .28f, .85f, 200); Grow("tuft_0", f.x - .20f, f.y + f.h - .16f, .90f, 237);
+            Grow("bush_0", Layout.Tent.x - .98f, Layout.Tent.y + .20f, .44f, 204); Grow("tuft_4", Layout.Tent.x - .70f, Layout.Tent.y + .60f, .85f, 31);
+            KitMesh.Weld(green.gameObject, parts.ToArray());
         }
 
         // 12-08 (QP, Antigravity round 8 #7: "a blank white board stands in the middle of the empty fenced lot, it reads as
@@ -260,49 +220,19 @@ namespace Lingmu.Game
             var face = props ? props.transform.Find("sign face") : null;
             if (!face || props.transform.Find("sign words")) return;
             var words = new GameObject("sign words").transform; words.SetParent(props.transform, true);
-            words.rotation = face.rotation;
-            // 12-13 (QW, owner feedback): 按面板局部轴分开芽标和字面，并抬离木板防止前后穿插。 建议
-            words.position = face.position + face.rotation * new Vector3(.043f, 0, -.028f);
-            var sprout = props.transform.Find("sign sprout");
-            if (sprout)
-            {
-                sprout.position = face.position + face.rotation * new Vector3(-.222f, 0, -.028f);
-                sprout.localScale = new Vector3(.064f, .063f, .035f);
-            }
+            words.rotation = Quaternion.identity;      // 12-23 (Claude): the kit's board stands upright (CampKit.Lot)
+            words.position = face.position + new Vector3(0, .002f, -.030f);
             var text = words.gameObject.AddComponent<TMPro.TextMeshPro>();
             // 12-13 (QW, owner feedback): TMP swaps the Transform for a RectTransform; the old reference is destroyed.
             words = text.transform;
-            text.font = Lingmu.UI.UiKit.Bold; text.text = "待开垦"; text.fontSize = 1.25f; text.fontStyle = TMPro.FontStyles.Bold;
+            text.font = Lingmu.UI.UiKit.Bold; text.text = "待开垦"; text.fontSize = 1.7f; text.fontStyle = TMPro.FontStyles.Bold;
             text.color = Lingmu.UI.UiKit.WoodDark; text.alignment = TMPro.TextAlignmentOptions.Center;
             text.textWrappingMode = TMPro.TextWrappingModes.NoWrap;
             // 12-13 (QW, owner feedback): 用实际 TMP 字形宽高限制物理牌面尺寸，字号和字库保持原样。 建议
             var extent = text.GetPreferredValues(text.text);
             text.rectTransform.sizeDelta = extent + new Vector2(.04f, .03f);
             // 12-13 (QW, owner feedback): 保留父节点缩放补偿，按实测字宽和字高适配牌面。 建议
-            words.localScale *= Mathf.Min(1, .39f / Mathf.Max(.01f, extent.x), .18f / Mathf.Max(.01f, extent.y));
-            // The baked post (Ø.095, centred on the board) stood ~1 cm proud of the cream face and hid the first
-            // character; set it back behind the board (its back is +z) so it holds the sign from behind.
-            var post = props.transform.Find("sign post");
-            if (post) post.position += Vector3.ProjectOnPlane(face.forward, Vector3.up).normalized * .055f;
-        }
-
-        // 12-05 (round-3 review: "light shows through the cottage's side wall between two logs"): the Tripo shell has slits
-        // between log courses. A dark core inside the walls closes them all: through a slit one now sees shadowed wood.
-        static void CloseCottageWalls()
-        {
-            var cottage = GameObject.Find("Props")?.transform.Find("C01_bld_cottage");
-            var shell = cottage ? cottage.GetComponentInChildren<MeshRenderer>() : null;
-            if (!shell) return;
-            var b = shell.bounds; bool alongX = b.size.x >= b.size.z;
-            // The walls' share of the model's box, measured in Blender: their faces sit at ±.44 of the long side and
-            // ±.29–.31 of the short one, the roof starts at 40 % of the height. The core stays ~8 cm inside the faces so it
-            // can't show at a recessed door or window.   建议
-            const float Long = .68f, Short = .50f, Top = .38f;
-            var size = new Vector3(b.size.x * (alongX ? Long : Short), b.size.y * Top, b.size.z * (alongX ? Short : Long));
-            var core = PropFx.Piece(cottage.parent, "cottage wall core", Vector3.zero, size, new Color(.33f, .23f, .16f));
-            core.transform.position = new Vector3(b.center.x, b.min.y + b.size.y * (Top * .5f + .02f), b.center.z);
-            var r = core.GetComponent<MeshRenderer>();
-            r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off; r.receiveShadows = false;
+            words.localScale *= Mathf.Min(1, .46f / Mathf.Max(.01f, extent.x), .22f / Mathf.Max(.01f, extent.y));
         }
 
         void Start()
@@ -349,9 +279,10 @@ namespace Lingmu.Game
                 if (terrain) at.y = terrain.SurfaceHeightAt(at.x, -at.z);
                 var spot = new Spot { kind = "dig", verb = "开垦", label = "闪光土堆 · 用锄头挖一挖", pos = at, data = (S.day, tile) };
                 var root = PropFx.Child(transform, "glint mound " + tile, Vector3.zero); root.position = at;
-                PropFx.Piece(root, "loose earth", Vector3.up * .055f, new Vector3(.59f, .23f, .47f), new Color(.51f, .33f, .21f), PrimitiveType.Sphere);
-                PropFx.Piece(root, "earth clod", new Vector3(.18f, .045f, -.12f), new Vector3(.26f, .14f, .19f), new Color(.61f, .42f, .26f), PrimitiveType.Sphere);
-                var glint = PropFx.Emitter(root, "star", 0); glint.transform.localPosition = Vector3.up * .26f;
+                // 12-23 (Claude): two brown spheres until now; a heap of dug earth that has cracked open, amber looking out (tools/kit/farm.py)
+                var heap = Lingmu.World.KitMesh.Place("soil_heap_" + tile % 3, root, at, tile * 47 % 50 - 25, .96f + .02f * (tile % 5), "loose earth");
+                heap.GetComponent<MeshRenderer>().shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+                var glint = PropFx.Emitter(root, "star", 0); glint.transform.localPosition = new Vector3(.02f, .27f, -.06f);
                 var main = glint.main; main.maxParticles = 2; main.startLifetime = .9f; main.startSpeed = 0;
                 main.startColor = PropFx.Gold; main.startSize = .24f;
                 var emission = glint.emission; emission.enabled = true; emission.rateOverTime = 1.35f;
@@ -409,17 +340,17 @@ namespace Lingmu.Game
             }
             ShowDigSpots();
         }
-        // what a felled tree leaves: a low bark cylinder with pale rings on top (flat colours, no texture)
+        // what a felled tree leaves. 12-23 (Claude): the foot of the same trunk with its toes, year rings and a fresh sprout (tools/kit/trees.py)
         GameObject Stump(Vector3 at)
         {
             var root = new GameObject("stump"); root.transform.SetParent(transform, false); root.transform.position = at;
-            PropFx.Piece(root.transform, "bark", Vector3.up * .09f, new Vector3(.38f, .09f, .38f), new Color(.47f, .31f, .19f), PrimitiveType.Cylinder);
-            PropFx.Piece(root.transform, "rings", Vector3.up * .182f, new Vector3(.32f, .004f, .32f), new Color(.88f, .72f, .48f), PrimitiveType.Cylinder);
+            var foot = KitMesh.Place("felled_0", root.transform, at, (at.x * 97 + at.z * 61) % 360, .92f); KitMesh.Place("crown_felled_0", foot.transform, at, foot.transform.eulerAngles.y);
             ContactShadow.AddStatic(root, .9f);
             return root;
         }
         public override GameObject ViewOf(Spot s) =>
             s?.kind == "wild" && s.key != null && HomeWild.Standing(S, s.key) && wild.TryGetValue(s.key, out var g) && g && g.activeSelf ? g : null;
+        LidSwing store; UI.GameUI panels;
         void Update()
         {
             if (careAfterMenu && !Session.Clock.Paused && Session.Battle == null)
@@ -428,6 +359,12 @@ namespace Lingmu.Game
                 SyncYard();
             }
             if (yard.Count > 0 && !Session.Clock.Paused && Session.Battle == null) WalkYard();
+            // 12-23 (Claude): the store chest stands open while the hero looks into it
+            if (store || (store = GameObject.Find("Props/C10_storage")?.GetComponent<LidSwing>()))
+            {
+                if (!panels) panels = FindAnyObjectByType<UI.GameUI>();
+                store.open = panels && panels.OpenPanel == "storage";
+            }
             if (!lotBlocked || !(S.world?.expanded ?? false)) return;
             var r = Layout.ExpandRect;
             for (int y = r.y; y < r.y + r.h; y++) for (int x = r.x; x < r.x + r.w; x++) walk.Unblock(x, y);

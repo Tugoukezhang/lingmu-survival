@@ -384,7 +384,7 @@ namespace Lingmu.World
                 p.z = Wrap(p.z + 12 * Salt(lane + 63) + .22f * sway, focus.z);
                 Vector3 delta = p - focus;
                 float edge = Mathf.Max(Mathf.Abs(delta.x), Mathf.Abs(delta.z));
-                float a = light * Fade(age) * Mathf.Clamp01(6 - edge) * Mathf.InverseLerp(.7f, 1.6f, edge);
+                float near = Fade(age) * Mathf.Clamp01(6 - edge) * Mathf.InverseLerp(.7f, 1.6f, edge), a = light * near;
                 p.y = focus.y + (dust ? .4f + 1.85f * w + .35f * age : 2.65f - 2.22f * age) + .16f * sway;
                 if (dust)
                 {
@@ -393,15 +393,18 @@ namespace Lingmu.World
                 }
                 else
                 {
-                    float size = .145f + .085f * r;
+                    // 12-23 (Claude): a petal is a thing, not a veil. It comes and goes by growing and shrinking, never by turning transparent.
+                    float size = (.115f + .060f * r) * Mathf.SmoothStep(0, 1, sun * near * 1.6f);
                     p.y += .25f * Mathf.Sin(age * Tau * 2 + r * Tau);
                     pool.Card(i % 3 == 0 ? Cell.Leaf : Cell.Petal, p, size * (.31f + .69f * Mathf.Abs(sway)), size,
-                        new Color(1, 1, 1, a * .92f), Tau * (age + w) + .48f * sway);
+                        new Color(1, 1, 1, size > .01f ? 1 : 0), Tau * (age + w) + .48f * sway);
                 }
             }
         }
 
         // 12-12 (QS, review round 10): Sample both flapping transforms about their real hinge, keeping the original 0.4 m open span and the player's shy response. 建议
+        // 12-23 (Claude): the painted wings are grey now (tools/vfx/critters.py) and every butterfly has its own colour; .30 m across instead of .45.
+        static readonly Color[] Wings = { new(1, .74f, .26f), new(1, .56f, .70f), new(.50f, .76f, 1), new(1, .97f, .84f) };
         void Butterflies()
         {
             if (!flock) return;
@@ -414,9 +417,8 @@ namespace Lingmu.World
                 {
                     var wing = body.GetChild(j);
                     int sign = j == 0 ? -1 : 1;
-                    var span = wing.right * .225f;
-                    pool.Plane(Cell.Butterfly, body.position + span * (.5f * sign), span, wing.forward * .33f,
-                        new Color(1, 1, 1, weather == "sunny" ? 1 : .82f), sign);
+                    var span = wing.right * .150f;
+                    pool.Plane(Cell.Butterfly, body.position + span * (.5f * sign), span, wing.forward * .27f, Wings[i % Wings.Length], sign);
                 }
             }
         }
@@ -436,9 +438,10 @@ namespace Lingmu.World
                     float d = (p - focus).sqrMagnitude;
                     if (d <= 10 || d >= 160 || Vector3.Dot(p - focus, cam.transform.forward) < 1) continue;
                     float phase = .26f * time + p.x * 3 + p.z;
-                    p += wind * (.46f * Mathf.Sin(phase)) + Vector3.up * .44f;
+                    p += wind * (.46f * Mathf.Sin(phase)) + Vector3.up * .92f;
                     float a = Mathf.InverseLerp(10, 32, d) * Mathf.InverseLerp(160, 70, d);
-                    pool.Card(Cell.DriftLight, p, 6.8f, 2.75f, new Color(.53f, .78f, 1, a * (.21f + .04f * Mathf.Sin(phase))));
+                    // 12-23 (Claude): lower and thinner, and the night's own violet. It used to dye the lawn turquoise and was cut off along the ground.
+                    pool.Card(Cell.DriftLight, p, 5.4f, 1.75f, new Color(.56f, .60f, 1, a * (.105f + .025f * Mathf.Sin(phase))));
                 }
             }
 
@@ -556,7 +559,7 @@ namespace Lingmu.World
                 float r = Salt(i), age = Mathf.Repeat(time / (14 + r * 6) + r, 1);
                 Vector3 p = clouds[i] + wind * ((age - .5f) * 4.2f);
                 p.y = -.47f - .44f * r + .11f * Mathf.Sin(Tau * age);
-                Color c = night ? new Color(.45f, .55f, .8f) : dusk ? new Color(1, .85f, .82f) : Color.white;
+                Color c = night ? new Color(.17f, .23f, .47f) : dusk ? new Color(1, .85f, .82f) : Color.white;
                 c.a = Fade(age) * (rain ? .40f : .32f);
                 float w = 3.4f + 1.6f * r;
                 pool.Card(Cell.Cloud, p, w, w * .30f, c);

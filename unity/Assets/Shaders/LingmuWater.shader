@@ -170,16 +170,18 @@ Shader "Lingmu/Water"
                 {
                     half inland = smoothstep(.07h, .72h, i.water.g);
                     // 12-13 (QW, owner feedback): A lighter pale wash above the bed separates the shallows from the muted centre. 建议
-                    half3 shelf = lerp(shallow, half3(.62h, .88h, .72h), .36h);
+                    // 12-23 (Claude, reference: clear river, koi pond): three clear stops, jade over the shelf, turquoise, deep teal. The old centre went grey.
+                    half3 shelf = lerp(shallow, half3(.25h, .80h, .64h), .84h), mid = half3(.028h, .47h, .455h);
                     // 12-13 (QV, review round 11): Keep the blue centre close to the old chroma at noon and dusk. 建议
-                    half3 centre = deep * half3(.78h, .89h, 1.05h) + half3(.017h, .028h, .046h);
+                    half3 centre = lerp(deep, half3(.006h, .205h, .315h), .94h);
                     half3 fill = lerp(light, half3(.96h, .99h, 1), .60h * daylight);
-                    col = lerp(shelf, centre, .24h * submerged + .76h * inland);
+                    half sink = saturate(.30h * submerged + .70h * inland + ripple.x * .05h);
+                    col = sink < .5h ? lerp(shelf, mid, sink * 2.0h) : lerp(mid, centre, sink * 2.0h - 1.0h);
                     // 12-13 (QV, review round 11): UV2.y favours real stone feet and inlets. Feather their slate wash back into the grass reflection. 建议
                     half2 tintUV = .09h + .82h * half2(i.shore.y, submerged) + ripple * .04h;
                     half3 bank = SAMPLE_TEXTURE2D(_LingmuPondTint, sampler_LingmuPondTint, tintUV).rgb;
-                    col = lerp(col, bank, .18h * (1.0h - inland)) * fill;
-                    bed = 1.0h - submerged;
+                    col = lerp(col, bank, .10h * (1.0h - inland)) * fill;
+                    bed = lerp(.36h, 1.0h, 1.0h - inland);
                 }
                 else
                 {
@@ -205,12 +207,19 @@ Shader "Lingmu/Water"
                 }
                 float2 webUV = p * 0.38 + frac(t * float2(0.009, -0.006)) + ripple * 0.052h;
                 half web = SAMPLE_TEXTURE2D(_LingmuCaustics, sampler_LingmuCaustics, webUV).r;
+                // 12-23 (Claude): two nets drifting across each other knit and part like real caustics; one net only slid along
+                UNITY_BRANCH if (fitted)
+                {
+                    float2 cross_ = float2(p.x * .6 - p.y * .8, p.x * .8 + p.y * .6) * .31 + frac(t * float2(-.011, .008)) - ripple * .06h;
+                    web = saturate(min(web, SAMPLE_TEXTURE2D(_LingmuCaustics, sampler_LingmuCaustics, cross_).r) * 1.9h);
+                    web *= web;   // only the knots of the net: a haze between them greyed the whole pond
+                }
                 half rays = bed * sun.shadowAttenuation * saturate(sun.color.g) * (1.0h - saturate(_LingmuLamplight + _LingmuWetness));
                 col = lerp(col, half3(1.0h, 0.96h, 0.76h), sqrt(saturate(web)) * rays * 0.48h);
                 // 12-13 (QV, review round 11): Reflect a cool sky even at night. Only the active lamp contributes a broken warm glimmer. 建议
                 half grazing = 1.0h - saturate(dot(n, V));
                 half3 sky = lerp(_Sky.rgb, half3(.15h, .26h, .46h), night);
-                half fresnel = .035h + .17h * grazing * grazing * grazing + .095h * night;
+                half fresnel = (fitted ? .015h : .035h) + (fitted ? .08h : .17h) * grazing * grazing * grazing + .095h * night;
                 col = lerp(col, sky, fresnel);
                 col += _LingmuPoolTint.rgb * (i.atmosphere.z * night * (.068h + .035h * ripple.x));
 
@@ -227,7 +236,7 @@ Shader "Lingmu/Water"
                 half path = smoothstep(0.55h, 0.98h, saturate(dot(n, H)));
                 half crest = dot(ripple, sun.direction.xz);
                 half cut = clamp(_Gloss * 0.00074h, 0.10h, 0.26h);
-                half glint = smoothstep(cut, cut + 0.066h, crest) * saturate(_Glint * 0.33h);
+                half glint = smoothstep(cut, cut + 0.066h, crest) * saturate(_Glint * 0.33h) * (fitted ? .35h : 1.0h);
                 glint *= (0.22h + 0.78h * path) * shadow * sun.shadowAttenuation * saturate(sun.color.g) * (1.0h - wet);
                 half brush = smoothstep(0.13h, 0.23h, ripple.y) * 0.045h;
                 // 12-12 (QS, review round 10): Retain both scrolling layers but quiet the sun flecks on the pond. 建议

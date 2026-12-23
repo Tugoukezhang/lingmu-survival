@@ -18,6 +18,8 @@ namespace Lingmu.World
         readonly List<(Renderer renderer, Material original)> crowns = new List<(Renderer, Material)>();
         readonly Dictionary<Material, Material> leafMaterials = new Dictionary<Material, Material>();
         readonly Dictionary<Material, Color> hullColours = new Dictionary<Material, Color>();
+        readonly List<Material> dotted = new List<Material>();                    // 12-23 (Claude): the kit's paint thins out in dots, its depth stays right
+        static readonly int Fade = Shader.PropertyToID("_Fade");
         // 12-13 (QU, review round 10): Reuse one broad phase across all labels, including newly placed colliders. 建议
         readonly List<(Renderer renderer, Bounds bounds)> nearby;
         readonly Collider[] colliders = new Collider[16];
@@ -35,11 +37,11 @@ namespace Lingmu.World
             foreach (var r in Object.FindObjectsByType<Renderer>(FindObjectsInactive.Include, FindObjectsSortMode.None))
             {
                 if (r.gameObject.scene != scene || !(r is MeshRenderer || r is SkinnedMeshRenderer)) continue;
-                if (r.name == "crown" && r.sharedMaterial && r.sharedMaterial.shader.name == "Lingmu/Leaves")
+                if (r.name == "crown" && r.sharedMaterial && r.sharedMaterial.shader.name is "Lingmu/Leaves" or "Lingmu/Kit Paint")
                 {
                     // 12-13 (QU, review round 10): Shadow-only crowns drop out of the same visibility check as wood.
                     blockers.Add(r);
-                    if (!leaves) continue;
+                    if (!leaves || r.sharedMaterial.shader.name != "Lingmu/Leaves") continue;     // the kit's crowns keep the paint they share
                     var original = r.sharedMaterial;
                     if (!leafMaterials.TryGetValue(original, out var mat))
                     {
@@ -84,6 +86,7 @@ namespace Lingmu.World
         {
             if (!original) return null;
             var m = new Material(original);
+            if (original.shader.name == "Lingmu/Kit Paint") { m.EnableKeyword("_FADE"); dotted.Add(m); return m; }
             if (!m.HasProperty("_Surface"))
             {
                 var template = Resources.Load<Material>("Materials/LitEmissive");
@@ -165,13 +168,14 @@ namespace Lingmu.World
                 hull.Sample(blocked, now);
             }
             Shader.SetGlobalVector(Eye, new Vector4(eye.x, eye.y, eye.z, 1));
-            float next = Mathf.MoveTowards(opacity, hull.Active(now) ? .35f : 1, Mathf.Min(dt, .07f) * 2.6f);
+            float next = Mathf.MoveTowards(opacity, hull.Active(now) ? .26f : 1, Mathf.Min(dt, .07f) * 2.6f);
             if (next == opacity) return;
             opacity = next; UseFadedShip(opacity < 1);
             foreach (var pair in hullColours)
             {
                 var c = pair.Value; c.a *= opacity; pair.Key.color = c;
             }
+            foreach (var m in dotted) m.SetFloat(Fade, opacity);
         }
 
         public void UseFadedShip(bool on)
@@ -190,6 +194,7 @@ namespace Lingmu.World
             foreach (var crown in crowns) if (crown.renderer) crown.renderer.sharedMaterial = crown.original;
             foreach (var mat in leafMaterials.Values) Object.Destroy(mat);
             foreach (var mat in hullColours.Keys) Object.Destroy(mat);
+            foreach (var mat in dotted) Object.Destroy(mat);
         }
     }
 }

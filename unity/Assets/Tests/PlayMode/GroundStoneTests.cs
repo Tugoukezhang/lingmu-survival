@@ -164,20 +164,11 @@ public class GroundStoneTests
             at.y = land.SurfaceHeightAt(at.x, -at.z);
             var rock = StoneKit.Rock(root.transform, at, seed, .94f);
             var mesh = rock.transform.GetChild(0).GetComponent<MeshFilter>().sharedMesh;
+            // 12-23: a piece of the prop kit: solid stone, then cut-out tufts, readable for the arena.
             Assert.IsTrue(mesh.isReadable);
+            Assert.AreEqual(2, mesh.subMeshCount);
             Assert.AreEqual(mesh.vertexCount, mesh.colors32.Length);
-            Assert.AreEqual(mesh.vertexCount, mesh.tangents.Length);
-            if (!IslandTerrain.ReferencePaint)
-            {
-                var uv = mesh.uv; var indices = mesh.triangles;
-                int body = indices.Length - 4 * 26 * 3;
-                for (int t = 0; t < body; t += 3)
-                {
-                    var a = uv[indices[t]]; var b = uv[indices[t + 1]]; var c = uv[indices[t + 2]];
-                    Assert.LessOrEqual(Mathf.Max(a.x, b.x, c.x) - Mathf.Min(a.x, b.x, c.x), .5001f);
-                    Assert.That(a.y, Is.InRange(.1199f, .5401f));
-                }
-            }
+            foreach (var p in mesh.uv) Assert.That(p.x, Is.InRange(0f, 4f));
         }
         return root;
     }

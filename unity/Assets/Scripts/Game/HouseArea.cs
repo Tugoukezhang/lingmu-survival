@@ -46,6 +46,7 @@ namespace Lingmu.Game
                          S.storedWelcomeFurniture?.Contains("item_furn_shelf") == true))
                 foreach (Transform part in walk.transform)
                     if (part.name.StartsWith("wall shelf ")) part.gameObject.SetActive(false);
+            RoomKit.Dress(walk ? walk.transform : null, OX, OX + House.RoomW, -OY, -OY - House.RoomH);      // 12-23 (Claude)
             // Audit #03: restore the saved furniture blockers before GameSession.Start checks the hero's feet.
             Refresh();
         }
@@ -282,6 +283,10 @@ namespace Lingmu.Game
             if (pool) pool.gameObject.SetActive(on);
             // 12-05 (polish): tint just this instance, including imported lamps with a shared painted material.
             var block = new MaterialPropertyBlock();
+            if (lamp.transform.Find("shade") is Transform shade)               // 12-23 (Claude): the kit's lamp lights its shade alone
+            {
+                block.SetColor("_Glow", on ? new Color(1.9f, 1.15f, .36f) : Color.black); shade.GetComponent<Renderer>().SetPropertyBlock(block); return;
+            }
             foreach (var r in lamp.GetComponentsInChildren<Renderer>())
             {
                 if (r.transform == pool || r.name == "contact shadow") continue;
@@ -346,6 +351,7 @@ namespace Lingmu.Game
             root.position = centre; root.rotation = Quaternion.Euler(0, it.rot * 90, 0);
             var oak = new Color(.68f, .45f, .26f);
             var honey = new Color(.85f, .65f, .40f);
+            if (it.id == "item_furn_chair" && RoomKit.Welcome(root.gameObject, it.id, false)) return root.gameObject;
             if (it.id == "item_furn_chair")
             {
                 for (int i = 0; i < 3; i++)
@@ -361,6 +367,7 @@ namespace Lingmu.Game
             // The shelf hangs flush against a parallel wall. Moved into the room it stands on short legs.
             bool wall = it.rot == 0 ? it.y == 0 || it.y == House.RoomH - 1 : it.x == 0 || it.x == House.RoomW - 1;
             if (wall && (it.rot == 0 ? it.y > 0 : it.x == 0)) root.Rotate(0, 180, 0);
+            if (RoomKit.Welcome(root.gameObject, it.id, wall)) return root.gameObject;
             var plank = new Vector3(0, wall ? 1.12f : .52f, wall ? .32f : 0);
             PropFx.Piece(root, "shelf plank", plank, new Vector3(1.22f, .065f, .32f), honey);
             foreach (float x in new[] { -.46f, .46f })
