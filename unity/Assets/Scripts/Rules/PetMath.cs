@@ -26,7 +26,7 @@ namespace Lingmu.Rules
 
     public static class PetMath
     {
-        public const int MaxLevel = 30, Skill3Level = 5, RegularSlots = 3, EvolveLevel = 12, EvolveAffection = 30;
+        public const int MaxLevel = 30, Skill3Level = 5, RegularSlots = 3, EvolveLevel = 11, EvolveAffection = 30;
         public const double EvolveBaseMult = 1.25, BaseGrowth = 0.08, ShinyChance = 0.01, CatchCap = 0.95;
         public static readonly Dictionary<int, double> StarFactor = new Dictionary<int, double> { { 1, 0.8 }, { 2, 0.9 }, { 3, 1.0 }, { 4, 1.1 }, { 5, 1.2 } };
         public static readonly (int stars, double p)[] StarOdds = { (1, 0.30), (2, 0.30), (3, 0.25), (4, 0.12), (5, 0.03) };

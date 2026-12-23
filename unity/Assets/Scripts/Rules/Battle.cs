@@ -167,7 +167,12 @@ namespace Lingmu.Rules
         public class FieldCatchResult : Res { public bool caught; public double rate; public BattleSummary summary; }
 
         // the very first catch of a save always works (docs/20: the first net of the tutorial never fails)
-        public static double FieldRate(GameState s, string species, string netId, string stealth) => Guide.Stat(s, "catches") == 0 ? 1 : Stealth.FieldCatchRate(species, netId, stealth);
+        public static double FieldRate(GameState s, string species, string netId, string stealth) => Guide.Stat(s, "catches") == 0 ? 1
+            : Math.Min(PetMath.CatchCap, Stealth.FieldCatchRate(species, netId, stealth) + MissBonus(s, species));
+        // 12-23 (Claude, numbers review): a full-health pet behind a grass net is a 26-38% throw even from the back, and a miss gave nothing. Every miss
+        // on a species makes the next throw at it 12 points better, four times at most; a catch starts over. The rate on the button shows it.
+        public const double MissStep = .12; public const int MissMax = 4;
+        public static double MissBonus(GameState s, string species) => MissStep * Math.Min(MissMax, Guide.Stat(s, "miss." + species));
 
         // stealth: seen | unaware | back. One net is used whether it works or not; the leader gets the catch exp.
         public static FieldCatchResult FieldCatch(GameState s, PetInstance wild, string netId, string stealth, double roll, string wildId = null)
@@ -177,7 +182,12 @@ namespace Lingmu.Rules
             Growth.DexSee(s, wild.species);
             Guide.Bump(s, "throws");
             double rate = FieldRate(s, wild.species, netId, stealth);
-            if (!PetMath.CatchSucceeds(rate, roll)) return new FieldCatchResult { ok = true, caught = false, rate = rate };
+            if (!PetMath.CatchSucceeds(rate, roll))
+            {
+                if (Guide.Stat(s, "miss." + wild.species) < MissMax) Guide.Bump(s, "miss." + wild.species);
+                return new FieldCatchResult { ok = true, caught = false, rate = rate };
+            }
+            Guide.Stats(s).Remove("miss." + wild.species);
             Guide.Bump(s, "catches");
             Guide.Bump(s, "fieldCatches");
             if (stealth == "back") Guide.Bump(s, "backCatches");

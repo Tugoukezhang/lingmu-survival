@@ -215,6 +215,7 @@ public class GaleBalanceTests
             if (row.StartsWith("clear")) g.Foe.shell = 0;
             var noise = new Mulberry32(61213 + i);
             bool? lid = row.EndsWith("closed") ? false : row.EndsWith("open") ? true : (bool?)null;
+            int dry = 0; bool coached = false;
             while (g.turn < ShotLimit && g.b.over == null && !Gale.AllCalm(g))
             {
                 float power = 1;
@@ -227,10 +228,18 @@ public class GaleBalanceTests
                 }
                 // 12-13 (QX-A r3): Keep the unaided search and first-route demo in separate cohorts.
                 else if (row == "boss-ghost") dir = FollowRoute(g, out power);
+                // Aims straight at the guardian and follows the dots, four degrees off at most, whenever the game shows them.
+                else if (row == "boss-coached")
+                {
+                    coached |= dry >= Gale.HelpAfter;
+                    if ((g.turn == 0 || coached) && (Gale.BreakRoute(g, out var shown) ?? Gale.WayRound(g, out shown)) != null) dir = shown;
+                    dir = dir.Rotate((float)((noise.Next() * 2 - 1) * Math.PI / 45));
+                }
                 else if (row.EndsWith("route"))
                     dir = BestAim(g, Player.Combo, out power);
                 var shot = Gale.Shoot(g, dir, power, lid);
                 if (g.turn == 1) first += shot.calmTotal;
+                dry = shot.calmTotal == 0 && !shot.hits.Exists(h => h.kind == "fogbreak") ? dry + 1 : 0;
                 if (!Gale.AllCalm(g)) Gale.WildActs(g);
             }
             if (Gale.AllCalm(g)) { wins++; shots += g.turn; }
@@ -240,6 +249,15 @@ public class GaleBalanceTests
     }
 
     // 12-13 (QX-A r3): Reproduce the director's two hundred ordinary and twenty route runs without a second battle implementation. 建议
+    // 2026-12-23 (Claude): somebody who knows nothing but "aim at it" and follows the dots has to get through the fog lord.
+    [Test] public void 雾主_只会直瞄的新手跟着光点也能通关()
+    {
+        var a = Batch("boss-coached", 40);
+        UnityEngine.Debug.Log(FormattableString.Invariant($"[Shots] boss-coached n=40 win={a.wins} flee={a.fled} shots={a.shots:F3}"));
+        Assert.GreaterOrEqual(a.wins, 36);
+        Assert.LessOrEqual(a.shots, 20);
+    }
+
     [Test, Explicit] public void 乘风第三轮实跑()
     {
         // 12-13 (QX-A r3): Pin the release targets to the same seed ranges and full episodes, including failures. 建议

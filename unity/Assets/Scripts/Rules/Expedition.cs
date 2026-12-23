@@ -74,7 +74,7 @@ namespace Lingmu.Rules
             var ex = s.expedition;
             if (ex.wickDay == s.day && ex.wickTiles != null) return ex.wickTiles;
             // 12-13 (QX-N, numbers/story): Add one distinct wick on wisp days, keeping persisted remaining tiles authoritative. 建议
-            int limit = ExpeditionWind.Today(s).id == "wind_wisp" ? 3 : 2;
+            int limit = ExpeditionWind.Today(s).id == "wind_wisp" ? 4 : 3;   // 12-23: the lighthouse and Lumi's wish take three each; a night on the island now does for one of them
             var tiles = new List<int>(limit);
             var rng = new Mulberry32((long)island.seed * 13 + (long)s.day * 101);
             for (int tries = 0; tiles.Count < limit && tries < 60; tries++)

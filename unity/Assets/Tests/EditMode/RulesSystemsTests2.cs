@@ -712,6 +712,8 @@ public class RulesSystemsTests2
         var c = new Checks();
         var s = New();
         var fox = s.Pet("pet-fox");
+        foreach (var stone in GameData.Pets.Select(x => GameData.Species(x.id).evolution?.stone).Where(x => x != null).Distinct())
+            c.Ok(stone + " 的说明和进化规则一致", GameData.Item(stone).desc.Contains($"等级 {PetMath.EvolveLevel}、好感 {PetMath.EvolveAffection}"));
         fox.level = 12; fox.affection = 29;
         s.inventory.Add(new ItemStack("item_evo_fire", 1));
         var r = Growth.TryEvolve(s, "pet-fox");
@@ -962,9 +964,11 @@ public class RulesSystemsTests2
         Guide.Bump(s, "catches");   // not the save's first catch (that one never fails, see 新手引导与保护)
         var miss = Battle.FieldCatch(s, wild, "item_net_grass", "back", 0.99, "w3");
         c.Ok("扔失败：网用掉 1 张，宠物没抓到、岛上记录不变", miss.ok && !miss.caught && Checks.Count(s.inventory, "item_net_grass") == 1 && s.pets.Count == 1 && s.expedition.changes.pets.Count == 0);
+        c.Ok("扔失败一次，下次对同一种宠物成功率 +12%；别的宠物不变", Math.Abs(Battle.FieldRate(s, "acorn", "item_net_grass", "back") - .495) < 1e-9 && Math.Abs(Battle.FieldRate(s, "pup", "item_net_grass", "back") - Stealth.FieldCatchRate("pup", "item_net_grass", "back")) < 1e-9);
         int lead0 = s.pets[0].level, exp0 = s.pets[0].exp;
         var hit = Battle.FieldCatch(s, wild, "item_net_grass", "back", 0, "w3");
         c.Ok("扔中：抓到橡果刺猬，进队伍、进图鉴，岛上记下这只", hit.caught && s.pets.Count == 2 && s.party.Count == 2 && (s.dex?["acorn"].caught ?? false) && s.expedition.changes.pets.Contains("w3") && hit.summary.caught.joined && !hit.summary.caught.duplicate);
+        c.Ok("抓到后保底清零", Battle.MissBonus(s, "acorn") == 0);
         c.Ok("野外抓到也给领队经验（8 × 对方等级）", hit.summary.exp[0].amount == 16 && (s.pets[0].exp != exp0 || s.pets[0].level != lead0));
         c.Ok("统计：抓到 +1、背后抓到 +1（图鉴调查要用）", Guide.Stat(s, "catches") == 2 && Guide.Stat(s, "backCatches") == 1 && Guide.Stat(s, "throws") == 2, Checks.J(s.flags.stats));
         var gs = SaveRules.NewGameState(1, starter: "fox"); gs.flags.guide = new GuideState { step = 1, @base = new Dictionary<string, int> { { "battles", 0 }, { "catches", 0 } } }; gs.flags.stats = new Dictionary<string, int> { { "catches", 1 } };

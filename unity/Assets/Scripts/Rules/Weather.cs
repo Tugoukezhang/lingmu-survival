@@ -42,6 +42,10 @@ namespace Lingmu.Rules
                 s.world?.lighthouseBossDone == true && s.world.endingPhotoDay > 0 && s.day > s.world.endingPhotoDay;
         }
 
+        // Something in the box that has not been read (the flag on it stands up).
+        public static bool Waiting(GameState s, IReadOnlyList<Letter> letters) =>
+            s.lastMailDay != s.day || letters?.Any(l => l?.trigger != null && l.minDay <= s.day && Due(s, l.trigger)) == true;
+
         public static string Read(GameState s, IReadOnlyList<Letter> letters)
         {
             // 12-13 (QX-N, numbers/story): Event rows never enter the random draw. Allow both next-morning senders on one visit.

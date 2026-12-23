@@ -454,7 +454,7 @@ namespace Lingmu.UI
             Panel(card, "binding", Red, Capsule, false).TopL(10, 20, 14, cardH - 42);
             var body = card;
             // 12-13 (QW, owner feedback): 任务提示移入卡内，不让圆底压到下一行。 建议
-            if (frontier) KitGlyph(body, "explore key", Kit5("btn_back")).Dock(0, 1, .5f, .5f, 66, -32, 46, 46).localEulerAngles = Vector3.forward * exploreAngle;
+            if (frontier) KitGlyph(body, "explore key", Kit5("btn_back")).Dock(0, 1, .5f, .5f, 66, -32, 40, 40).localEulerAngles = Vector3.forward * exploreAngle;
             else KitImage(body, "badge_exclaim_circle", 52).TopL(40, 6, 52, 52);
             Label(body, frontier ? "沿箭头探索" : "下一步", FsSub, WoodMid, true, TextAlignmentOptions.Left).TopL(108, 10, 242, 48);
             KitGlyph(body, "fold", Kit5("deco_corner_fold")).TopR(3, 3, 54, 54);

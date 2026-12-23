@@ -50,9 +50,9 @@ public class QxN_Research
         s.clock = GameTime.NightStart;
         var map = IslandGen.Generate(s.expedition.seed);
         var tiles = Night.WickTiles(s, map, (x, y) => map.walk[y][x]);
-        Assert.AreEqual(3, tiles.Distinct().Count());
+        Assert.AreEqual(4, tiles.Distinct().Count());
         Assert.IsTrue(Night.PickUpWick(s, tiles[0], Crafting.BagSlots(s)));
-        Assert.AreEqual(2, Night.WickTiles(s.Clone(), map, (x, y) => true).Count);
+        Assert.AreEqual(3, Night.WickTiles(s.Clone(), map, (x, y) => true).Count);
     }
 
     // 12-13 (QX-N, numbers/story): All six achievements belong to a single species; a miss, plain hit or ambient idle is insufficient. 建议

@@ -47,6 +47,22 @@ public class QxN_Story
     }
 
     // 12-13 (QX-N, numbers/story): Keep both event letters and their parcels on missed mornings and full bags. 建议
+    // 2026-12-23 (Claude): the residents notice what the player did, once for each time, and not more than twice a day.
+    [Test] public void 居民看见玩家做过的事_每件只说一次()
+    {
+        var s = Start(); s.day = 5; s.player.hunger = 20; s.world.bridge = true;
+        var hungry = TownMoments.Say(s, "granny"); StringAssert.Contains("吃", hungry);
+        var bridge = TownMoments.Say(s, "granny"); Assert.IsNotNull(bridge); Assert.AreNotEqual(hungry, bridge);
+        s.player.hp = 10; Assert.IsNull(TownMoments.Say(s, "granny"), "一天最多两句");
+        StringAssert.Contains("睡", TownMoments.Say(s, "ali"));
+        s.player.hp = s.player.hunger = 100; s = Reload(s); s.day = 6;
+        Assert.IsNull(TownMoments.Say(s, "granny"), "说过的桥不再说");
+        s.day = 11; Assert.IsNotNull(TownMoments.Say(s, "granny"), "几天没来");
+        Assert.IsNull(TownMoments.Memory(s, "lumi"));
+        Town.Of(s).friend["lumi"] = 45; Assert.AreEqual(3, TownMoments.Memory(s, "lumi").Length); Assert.IsNull(TownMoments.Memory(s, "lumi"));
+        Town.Of(s).friend["lumi"] = 85; Assert.AreEqual(3, TownMoments.Memory(s, "lumi").Length);
+    }
+
     [Test] public void MorningMailAndEcho()
     {
         var s = Start();

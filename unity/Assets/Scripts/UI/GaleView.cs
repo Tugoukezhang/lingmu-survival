@@ -62,7 +62,7 @@ namespace Lingmu.UI
         static int aimCount;
         static string sessionKey;
         bool reprojecting;
-        bool showingPower, showingVeils;
+        bool showingPower, showingVeils, coached;
         readonly Image[] bondPips = new Image[Gale.BondMax];
         // 12-12 (QR, review round 9): A ring of dots covers the usual finger loop without adding UI objects while drawing. 建议
         readonly Image[] strokeDots = new Image[80];
@@ -729,7 +729,7 @@ namespace Lingmu.UI
                     return "下一弹重新沾光，再撞雾罩";
                 }
                 // A parked tin can prevent the refill. Do not announce it until the action resolves.
-                if (!g.Foe.dazed && g.bossStep == 2) return "留意回补，有罩先沾光";
+                if (!g.Foe.dazed && g.bossStep == 2 && g.refills < Gale.RefillMax) return "留意回补，有罩先沾光";
                 if (!g.Foe.dazed && g.bossStep == 1) return "首领在招雾，开罐接住雾团";
                 return "雾罩已破，开罐靠近它";
             }
@@ -1033,7 +1033,7 @@ namespace Lingmu.UI
             ClearOrbViews();
             // 12-13 (QX-U, battle HUD): 每场清除临时提示和旧动画，拖动教学按本次会话的有效拉动次数计算。 建议
             bubbleBirth.Clear();
-            fast = dragging = aimOk = false; targetIdx = dryShots = 0;
+            fast = dragging = aimOk = false; targetIdx = dryShots = 0; coached = false; if (arena) arena.Help(g, false);
             if (sessionKey != s.S.createdAt + "/" + s.S.seed)
             {
                 sessionKey = s.S.createdAt + "/" + s.S.seed;
@@ -1200,7 +1200,7 @@ namespace Lingmu.UI
             bool Fits(Vector3 point)
             {
                 var p = cam.WorldToViewportPoint(point);
-                return p.z > 0 && p.x > .045f && p.x < .955f && p.y > .068f && p.y < .89f;
+                return p.z > 0 && p.x > .022f && p.x < .978f && p.y > .055f && p.y < .90f;   // 12-23 (Claude): closer, the pets are what one looks at
             }
             // 12-13 (QX-U, battle HUD): 灯塔避开实际卡片下沿，按同一安全区换算边距，不沿用旧卡高。 建议
             var tower = g.Boss ? arena.W(Gale.BeamApex, LighthouseView.ModelHeight) : default;
@@ -1227,7 +1227,7 @@ namespace Lingmu.UI
                 for (int i = 0; i < 48 && fits; i++)
                 {
                     float a = i / 48f * Mathf.PI * 2;
-                    fits = Fits(arena.W(new GV(Mathf.Cos(a), Mathf.Sin(a)) * (g.field.radius + .5f)));
+                    fits = Fits(arena.W(new GV(Mathf.Cos(a), Mathf.Sin(a)) * (g.field.radius + .25f)));
                 }
                 // 12-13 (QV, review round 11): Check both wings and the feet in the same pass as the rim. Normal opponents retain the old clearance. 建议
                 foreach (var pet in foeViews)
@@ -2494,7 +2494,17 @@ namespace Lingmu.UI
             arena.SetWind(g.field.wind);
             phase = "aim";
             Refresh();
-            if (g.Boss && g.fog.Count > 0 && dryShots >= 2)
+            // 2026-12-23 (Claude): once somebody needed the dots they stay for the rest of the fight. A spark from the lighthouse means there was no way at all.
+            coached |= dryShots >= Gale.HelpAfter;
+            bool stuck = g.Boss && g.fog.Count > 0 && coached, spark = acts.Exists(a => a.spark != null);
+            if (spark) SyncOrbs();
+            if (arena.Help(g, stuck))
+            {
+                lesson.text = !arena.HelpBreaks ? "这边打不到，先绕到雾罩那一侧" : spark ? "灯塔抛来一颗光，擦着它去撞罩" : "跟着光点拉满：先沾光，再撞罩";
+                coach.gameObject.SetActive(true);
+                Say("");
+            }
+            else if (stuck)
             {
                 // Mark only the actual sector and remaining targets. Never aim or spend a turn for the player.
                 arena.ShowLampHint(g);
@@ -2506,6 +2516,7 @@ namespace Lingmu.UI
             {
                 string next = "轮到你了";
                 if (g.Boss && acts.Exists(a => a.veil != null)) next = $"雾罩回补到 {g.fog.Count} 层，重新沾光";
+                else if (spark) next = "灯塔抛来一颗光，擦着它去撞罩";
                 else if (acts.Exists(a => a.swapped)) next += $" · 换{g.Pet.name}上场";
                 else if (g.Boss && g.fog.Count > 0 && g.turn == 1) next = "重新沾光，瞄到 ✓ 再松手";
                 else if (g.bond == Gale.BondMax && learned.Add("风轨")) next += " · 羁绊满了，试试风轨";

@@ -57,6 +57,7 @@ namespace Lingmu.UI
         readonly List<RaycastResult> uiHits = new List<RaycastResult>();
         Image dim, hurt;
         string openPanel, selectedItem;
+        public string OpenPanel => openPanel;
         Spot spot;
         int joyTouch = -1;
         bool joyMouse;
@@ -328,7 +329,7 @@ namespace Lingmu.UI
                 Vector3? point = null;
                 if (frame)
                     point = spot.kind == "fish" ? (spot.data is Vector3 water ? water : spot.pos)
-                        : spot.pos + new Vector3(1.1f, 0, -.85f);
+                        : spot.pos + new Vector3(1.7f, 0, -1.0f);
                 orbit.FrameDock(point);
             }
             if (Time.unscaledTime >= nextHud)

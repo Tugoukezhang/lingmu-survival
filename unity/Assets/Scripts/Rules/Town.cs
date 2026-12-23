@@ -306,6 +306,8 @@ namespace Lingmu.Rules
             if (pool.Length == 0) return null;
             var rng = new Mulberry32((long)s.seed * 43 + (long)s.day * 1597 + npc.Sum(c => (int)c) * 7);
             var want = pool[(int)Math.Floor(rng.Next() * pool.Length)];
+            // 12-23: she waits for the lighthouse to burn before she asks for the very wicks it needs
+            if (want.item == "item_foxwick" && s.world?.lighthouseLit != true && s.world?.lighthouseBossDone != true) want = wants.First(w => w.item == "item_crystal");
             int n = want.lo + (int)Math.Floor(rng.Next() * (want.hi - want.lo + 1));
             int value = (Farm.PriceOf(want.item) ?? FallbackPrice) * n;
             var days = Town.Of(s).errandDay;

@@ -118,6 +118,7 @@ namespace Lingmu.Rules
         public List<GaleBody> fog;
         // 12-13 (QX-A r3): Keep the veil cycle independent of the shell.
         public int bossStep;
+        public int refills;   // veils the guardian has put back so far (RefillMax)
         public bool Boss => fog != null;
         public int turn;                                       // my shots so far
         public int bond;
@@ -1093,7 +1094,7 @@ namespace Lingmu.Rules
         // ---- the wild pets' turn ----
         // bold: charges at your pet (the wind bends its run too); shy: hops away from you; calm enough: stays put.
         // 12-13 (QX-A r3): Store the original positions and any new mask for replay.
-        public class WildTurn { public GaleFoe foe; public string act; public GaleShot shot; public GV from, to; public int target; public bool tired, swapped; public string swapName; public GV[] origins; public GaleBody veil; }
+        public class WildTurn { public GaleFoe foe; public string act; public GaleShot shot; public GV from, to; public int target; public bool tired, swapped; public string swapName; public GV[] origins; public GaleBody veil; public GaleOrb spark; }
 
         public static int NearestPet(GaleState g, GV p)
         {
@@ -1141,7 +1142,7 @@ namespace Lingmu.Rules
             g.note = null;
             if (g.b.over != null) return list;
             // 12-13 (QX-A r3): Telegraph and resolve the same guardian action.
-            if (g.Boss) { list.Add(BossAct(g)); return list; }
+            if (g.Boss) { var act = BossAct(g); act.spark = LampSpark(g); list.Add(act); return list; }
             // 12-13 (QX, battle 2.0): Resolve daze before friendliness, so a break always has a visible skip.
             foreach (var foe in g.foes)
             {
@@ -1241,7 +1242,7 @@ namespace Lingmu.Rules
         }
 
         // 12-13 (QX-A r3): The label and the resolved action share one three-step clock. An interrupted cast does not advance it. 建议
-        public static string BossIntent(GaleState g) => g.bossStep switch { 0 => "起风", 1 => "招雾", _ => "雾罩回补" };
+        public static string BossIntent(GaleState g) => g.bossStep switch { 0 => "起风", 2 when g.refills < RefillMax => "雾罩回补", _ => "招雾" };
 
         // 12-13 (QX-A r3): Move only along a legal segment. Never teleport through a rock or end inside another tin. 建议
         static GV Drift(GaleState g, GaleBody body, GV dir, float distance)
@@ -1281,7 +1282,7 @@ namespace Lingmu.Rules
                 foreach (var tin in g.team)
                     if (tin.r > 0) tin.p = Drift(g, tin, tin.p.Len2 == 0 ? -BeamDir : tin.p.Norm, .6f);
             }
-            else if (g.bossStep == 1)
+            else if (a.act == "招雾")
             {
                 g.field.wisps.Clear();
                 for (int i = 0; i < 96 && g.field.wisps.Count < 2; i++)
@@ -1298,7 +1299,7 @@ namespace Lingmu.Rules
                 {
                     var veil = Veil(foe, i);
                     if (Overlaps(g, veil.p, veil.r, null) || NearExtra(g.field, veil.p, veil.r)) continue;
-                    g.fog.Add(veil);
+                    g.fog.Add(veil); g.refills++;
                     a.veil = veil;
                     break;
                 }
@@ -1312,18 +1313,84 @@ namespace Lingmu.Rules
         public static GaleShot FirstRoute(GaleState g, out GV direction)
         {
             direction = default;
-            if (!g.Boss || g.turn != 0 || g.fog.Count == 0) return null;
-            // 12-13 (QX-A r3): Try easy-to-repeat full pulls first. Refine only if a bumper or teammate covers those angles. 建议
-            foreach (int half in new[] { 10, 24 })
-            for (int i = 0; i < half * 2; ++i)
+            return g.turn == 0 ? BreakRoute(g, out direction) : null;
+        }
+
+        // 2026-12-23 (Claude): the opening lesson was the only time the way through the lamp was ever shown; a player who then aimed straight at the
+        // guardian never broke another veil (0 wins of 60). After HelpAfter shots without a result the view asks for the route again, from where the tin stands.
+        public const int HelpAfter = 2;
+        // It may put back two veils in a fight. Without an end to it a player who needs two shots for a veil stood still for ever: the fight could neither be won nor lost.
+        public const int RefillMax = 2;
+        public static GaleShot BreakRoute(GaleState g, out GV direction)
+        {
+            direction = default;
+            if (!g.Boss || g.fog.Count == 0) return null;
+            // A full turn in steps of five degrees. The middle of the widest run of bearings that all break a veil forgives an unsteady finger
+            // (the first bearing found worked for only six in ten shots that were four degrees off). Of equal runs the one nearest the lit side wins.
+            const int Round = Bearings; var good = new bool[Round];
+            for (int i = 0; i < Round; i++) good[i] = Breaks(g, Bearing(i));
+            int best = -1, wide = 0; float turn = 0;
+            for (int i = 0; i < Round; i++)
             {
-                var dir = new GV(0, 1).Rotate((i % 2 == 1 ? 1 : -1) * ((i + 1) / 2) * (float)Math.PI / half);
-                var shot = Preview(g, dir, 1, false);
-                if (!shot.hits.Exists(h => h.kind == "fogbreak" && h.by < 0)) continue;
-                direction = dir;
-                return shot;
+                if (!good[i] || good[(i + Round - 1) % Round]) continue;
+                int n = 1; while (n < Round && good[(i + n) % Round]) n++;
+                float mid = i + (n - 1) * .5f, off = Math.Min(mid % Round, Round - mid % Round);
+                if (n < wide || n == wide && off >= turn) continue;
+                best = i + (n - 1) / 2; wide = n; turn = off;
             }
-            return null;
+            if (best < 0) return null;
+            direction = Bearing(best);
+            return Preview(g, direction, 1, false);
+        }
+        const int Bearings = 72;
+        static GV Bearing(int i) => new GV(0, 1).Rotate(i * (float)Math.PI * 2 / Bearings);
+        static bool Breaks(GaleState g, GV dir) => Preview(g, dir, 1, false).hits.Exists(h => h.kind == "fogbreak" && h.by < 0);
+
+        // The last veil stands behind the guardian and nothing reaches it: the full pull that comes to rest nearest to a veil with an open line to it.
+        public static GaleShot WayRound(GaleState g, out GV direction)
+        {
+            direction = default; GaleShot way = null; float least = float.MaxValue;
+            if (!g.Boss || g.fog.Count == 0) return null;
+            for (int i = 0; i < Bearings; i += 2)
+            {
+                var shot = Preview(g, Bearing(i), 1, false);
+                foreach (var veil in g.fog)
+                {
+                    var line = veil.p - shot.end; float far = line.Len; if (far >= least || Hides(g.Foe.body.p, g.Foe.body.r) || g.field.rocks.Any(k => Hides(k.p, k.r))) continue;
+                    least = far; way = shot; direction = Bearing(i);
+                    bool Hides(GV p, float r) { float along = GV.Dot(p - shot.end, line.Norm); return along > 0 && along < far && Math.Abs(GV.Cross(line.Norm, p - shot.end)) < r + PetR; }
+                }
+            }
+            return way;
+        }
+
+        // From about a third of the places where a tin can come to rest no shot at all reached a veil with light on it: the player had no answer.
+        // The lighthouse then throws one spark onto the floor between the tin and a veil. It is an ordinary light to pick up; nothing else changes.
+        static GaleOrb LampSpark(GaleState g)
+        {
+            if (g.b.over != null || g.fog.Count == 0) return null;
+            for (int i = 0; i < Bearings; i++) if (Breaks(g, Bearing(i))) return null;
+            var kept = g.orbs.ToList(); if (g.orbs.Count >= OrbMax) g.orbs.RemoveAt(0);
+            // first a free place on the way, then, for a tin that lies close to the veil, right in front of it
+            foreach (bool close in new[] { false, true })
+            foreach (var veil in g.fog.OrderBy(f => (f.p - g.me.p).Len2))
+            {
+                var to = veil.p - g.me.p;
+                foreach (float bend in new[] { 0f, .10f, -.10f, .22f, -.22f })
+                {
+                    var dir = to.Norm.Rotate(bend);
+                    for (float far = close ? PetR : PetR + OrbR + .15f; far < (close ? PetR + .1f : to.Len - veil.r - OrbR); far += .3f)
+                    {
+                        var p = g.me.p + dir * far;
+                        if (p.Len > Radius - .3f || g.orbs.Any(o => (p - o.p).Len < .7f)) continue;
+                        if (!close && (p.Len > Radius - .7f || Overlaps(g, p, OrbR, g.me) || NearExtra(g.field, p, OrbR + .1f))) continue;
+                        var orb = new GaleOrb { p = p }; g.orbs.Add(orb);
+                        if (Breaks(g, dir)) return orb;
+                        g.orbs.Remove(orb);
+                    }
+                }
+            }
+            g.orbs.Clear(); g.orbs.AddRange(kept); return null;
         }
 
         // the wind veers a little every round: read the grass again before each shot

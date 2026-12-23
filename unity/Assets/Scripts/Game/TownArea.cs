@@ -113,6 +113,14 @@ namespace Lingmu.Game
         void Awake()
         {
             (bridgeTile, northTile) = Bridges();
+            HouseKit.Town();      // 12-23 (Claude): the three houses, the fountain and the lamps of the prop kit
+            var ways = GameObject.Find("Props");
+            if (ways)
+            {
+                HouseKit.Span(ways.transform.Find("rope bridge"), HomeIslandLayout.TileToWorld(bridgeTile.x + .5f, bridgeTile.y), Vector3.right, false);
+                HouseKit.Span(ways.transform.Find("broken bridge"), HomeIslandLayout.TileToWorld(northTile.x, northTile.y - .5f), Vector3.forward, true);
+            }
+            HouseKit.Grove(walk);
             // The old upright mist cards cut through the grass. Leave the moving cloud layer below the cliff.
             var bank = GameObject.Find("北桥对岸");
             if (bank && bank.scene == gameObject.scene)
@@ -195,13 +203,20 @@ namespace Lingmu.Game
                     float depth = h.npc switch { "granny" => 1.91f, "ali" => 1.36f, _ => side < 0 ? -1.56f : -1.05f };
                     float height = h.npc switch { "granny" => 2.05f, "ali" => 2.78f, _ => 1.91f };
                     // 12-13 (QW, owner feedback): Register only the eaves. The two street lamps have independent supports.
-                    var hinge = AddChime(HomeIslandLayout.TileToWorld(h.sx + side * 1.05f, h.y + (h.h - 1) * .5f + depth) + Vector3.up * height);
+                    var hook = HouseKit.Hooks(h.model);
+                    var hinge = AddChime(hook != null ? hook[side < 0 ? 0 : 1] : HomeIslandLayout.TileToWorld(h.sx + side * 1.05f, h.y + (h.h - 1) * .5f + depth) + Vector3.up * height);
                     EaveChimes.Add((h.model, hinge));
                 }
             foreach (int side in new[] { -1, 1 })
             {
                 var post = HomeIslandLayout.TileToWorld(W / 2f - .5f + side * 5.5f, H / 2f - .5f - side * 3) + Vector3.up * 1.48f;
                 var arm = Vector3.right * (-side * .30f);
+                // 12-23 (Claude): the arm of the kit reaches away from the lantern, which hangs on the side of the plaza
+                if (KitMesh.Has("chime_arm"))
+                {
+                    var foot = HomeIslandLayout.TileToWorld(W / 2f - .5f + side * 5.5f, H / 2f - .5f - side * 3) + Vector3.up * 1.40f;
+                    var beam = KitMesh.Place("chime_arm", transform, foot, side > 0 ? 180 : 0, 1, "风铃挂臂").transform; AddChime(beam.TransformPoint(new Vector3(-.34f, -.02f, 0))); continue;
+                }
                 PropFx.Piece(transform, "风铃挂臂", transform.InverseTransformPoint(post + arm * .5f), new Vector3(.35f, .05f, .06f), new Color(.56f, .38f, .24f));
                 AddChime(post + arm);
             }
@@ -213,6 +228,8 @@ namespace Lingmu.Game
         {
             var pivot = PropFx.Child(transform, "风铃", transform.InverseTransformPoint(hook));
             chimes.Add(pivot);
+            // 12-23 (Claude): the small brother of the big chime under the north gate
+            if (KitMesh.Has("chime_0")) { KitMesh.Place("chime_0", pivot, pivot.position, 0, .62f, "bells"); return pivot; }
             var brass = new Color(.86f, .67f, .34f);
             // 12-13 (QW, owner feedback): Follow the bridge bell's brass rail and row of tubes. Keep the existing cheap cylinders. 建议
             PropFx.Piece(pivot, "吊线", Vector3.down * .23f, new Vector3(.014f, .46f, .014f), brass);
@@ -271,7 +288,11 @@ namespace Lingmu.Game
             due[key] = Time.unscaledTime + seconds;
             // 12-13 (QX-N, numbers/story): Reuse patrol entry and cooldown. Suppress the ordinary bubble for this one greeting.
             int index = System.Array.IndexOf(ResidentKeys, key);
-            if (index >= 0 && residents[index] && Town.Greeting(S, key, null) is string line)
+            if (index < 0 || !residents[index]) return true;
+            // 12-23 (Claude): first a memory at two and four hearts, then whatever the player has just done, then the lines of the hour
+            if (escort == null && storyRoutine == null && TownMoments.Say(S, key) is { } seen) { Speak(index, seen); return false; }
+            if (escort == null && storyRoutine == null && TownMoments.Memory(S, key) is { } memory) { StartCoroutine(Tell(index, memory)); return false; }
+            if (Town.Greeting(S, key, null) is string line)
             {
                 Speak(index, line);
                 return false;
@@ -296,12 +317,15 @@ namespace Lingmu.Game
             var broken = GameObject.Find("Props/broken bridge");
             if (intact && broken && northBank)
             {
-                var span = Instantiate(intact, broken.transform.parent);
-                span.name = "北桥 · 已修复";
-                span.transform.rotation = Quaternion.Euler(0, -90, 0) * intact.transform.rotation;
-                var hull = ModelLibrary.Bounds(span);
-                var middle = (start + landing) * .5f;
-                span.transform.position += new Vector3(middle.x - hull.center.x, -.26f - hull.min.y, middle.z - hull.center.z);
+                if (!HouseKit.Restored(broken.transform.parent, start))
+                {
+                    var span = Instantiate(intact, broken.transform.parent);
+                    span.name = "北桥 · 已修复";
+                    span.transform.rotation = Quaternion.Euler(0, -90, 0) * intact.transform.rotation;
+                    var hull = ModelLibrary.Bounds(span);
+                    var middle = (start + landing) * .5f;
+                    span.transform.position += new Vector3(middle.x - hull.center.x, -.26f - hull.min.y, middle.z - hull.center.z);
+                }
                 broken.SetActive(false);
                 foreach (Transform piece in northBank.parent)
                     if (piece.name is "broken stringer" or "far broken plank") piece.gameObject.SetActive(false);
@@ -464,6 +488,17 @@ namespace Lingmu.Game
                 life.SpeakLine(text);
             }
             else life.Greet(text, hushAt[i]);
+        }
+        // Three lines one after another over the resident's head, for as long as the player stays to listen.
+        System.Collections.IEnumerator Tell(int i, string[] lines)
+        {
+            foreach (var line in lines)
+            {
+                if (storyRoutine != null || escort != null || !residents[i]) yield break;
+                Speak(i, line);
+                float until = Time.time + Beat + .15f;
+                while (Time.time < until) yield return null;
+            }
         }
         void Silence(int i)
         {

@@ -459,7 +459,7 @@ namespace Lingmu.UI
                         }
                         KitGlyph(c, "wick", Icon(kv.Key)).TopL(x, 162, 48, 48);
                         Single(Label(c, $"灯芯 {have}/{(int)kv.Value} · 仓库 {stored}  {preview}", FsMin, WoodDark, true, TextAlignmentOptions.Left))
-                            .TopL(x + 54, 160, 72 * GridStep, 49);
+                            .TopL(x + 54, 160, 66 * GridStep, 49);
                         break;
                     }
                     string label = party ? "带上" + GameData.Species(sp).name : $"{Name(kv.Key)} {have}/{(int)kv.Value}";
