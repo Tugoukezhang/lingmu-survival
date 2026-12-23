@@ -123,7 +123,7 @@ ModelImporter:
       takeName: Armature|defeat_02
       internalID: -8611699915241834109
       firstFrame: 0
-      lastFrame: 156
+      lastFrame: 180
       wrapMode: 0
       orientationOffsetY: 0
       level: 0
@@ -500,7 +500,7 @@ ModelImporter:
       takeName: Armature|sleep
       internalID: 9212447332445849242
       firstFrame: 0
-      lastFrame: 384
+      lastFrame: 552
       wrapMode: 0
       orientationOffsetY: 0
       level: 0
@@ -529,7 +529,7 @@ ModelImporter:
       takeName: Armature|eat
       internalID: -8181449541876455364
       firstFrame: 0
-      lastFrame: 384
+      lastFrame: 288
       wrapMode: 0
       orientationOffsetY: 0
       level: 0
@@ -674,7 +674,7 @@ ModelImporter:
       takeName: Armature|hit_light
       internalID: -6359513927277866823
       firstFrame: 0
-      lastFrame: 42
+      lastFrame: 40
       wrapMode: 0
       orientationOffsetY: 0
       level: 0

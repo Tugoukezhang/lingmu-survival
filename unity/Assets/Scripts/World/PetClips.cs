@@ -19,7 +19,7 @@ namespace Lingmu.World
             // 12-13 (QW, owner feedback): Idle gestures exit on their own. The tired loop needs an explicit release from battle.
             ("listen", new[] { "listen" }),
             ("stretch", new[] { "stretch" }),
-            ("sit", new[] { "sit" }),
+            ("sit", new[] { "sit_idle", "sit" }),   // 12-23 (Claude): four-legged pets sit until they are called, the upright two get up again
             ("dizzy", new[] { "dizzy_idle" }),
             ("victory", new[] { "happy", "cheer" }),
         };
@@ -146,7 +146,9 @@ namespace Lingmu.World
             // 12-13 (QW, owner feedback): Keep action entry inside the short pose blend even when called by older field gestures. 建议
             // 12-13 (QX-C, pet motion): Get the incoming reaction on screen before the first contact peak. 建议
             bool snap = act is "hit" or "hit_light" or "hit_heavy" or "startle" or "tin_pop" or "tin_tuck";
-            an.CrossFadeInFixedTime(s, snap ? Mathf.Clamp(fade, 0, .033f) : Mathf.Clamp(fade, .08f, .15f), 0, 0);
+            // 12-23 (Claude): lying or sitting down takes a moment, now that the body really goes to the ground
+            bool down = act is "sleep" or "sit";
+            an.CrossFadeInFixedTime(s, snap ? Mathf.Clamp(fade, 0, .033f) : down ? .34f : Mathf.Clamp(fade, .08f, .15f), 0, 0);
             return true;
         }
     }

@@ -216,7 +216,7 @@ namespace Lingmu.Game
             float roll = Random.value;
             if (roll < .32f)
             {
-                BeginFidget(roll < .23f ? "eat" : "happy");
+                BeginFidget(roll < .16f ? "eat" : roll < .25f ? "sit" : "happy");
                 wanderAt = Time.time + Random.Range(2.2f, 4.1f); return;
             }
             for (int i = 0; i < 7; i++)

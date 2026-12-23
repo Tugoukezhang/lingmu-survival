@@ -342,21 +342,19 @@ public static class SceneKit
         foreach (var c in clips)
         {
             if (c == walk || c == trot || c == run || c == idle || sm.states.Any(s => s.state.name == c.name)) continue;
-            var st = sm.AddState(c.name); st.motion = c; st.iKOnFeet = true;   // humanoids keep their feet planted
-            // 12-13 (QX-A r3): Seated takes are released by GaleTin, never by the standing Move transition.
-            if (!c.isLooping && !(folder.StartsWith(Chars + "P0", System.StringComparison.Ordinal) &&
-                (c.name == "tin_tuck" || c.name == "tin_pop")))
-            {
-                var back = st.AddTransition(state); back.hasExitTime = true; back.exitTime = 0.95f; back.duration = 0.2f;
-                // 12-13 (QW, owner feedback): Pet return fades last the same number of seconds for very short and long actions. 建议
-                if (folder.StartsWith(Chars + "P0", System.StringComparison.Ordinal))
-                {
-                    back.hasFixedDuration = true;
-                    back.duration = .12f;
-                }
-            }
+            AddAct(sm, state, c, folder.StartsWith(Chars + "P0", System.StringComparison.Ordinal));
         }
         return ctrl;
+    }
+
+    static void AddAct(AnimatorStateMachine sm, AnimatorState move, AnimationClip c, bool pet)
+    {
+        var st = sm.AddState(c.name); st.motion = c; st.iKOnFeet = true;   // humanoids keep their feet planted
+        // 12-13 (QX-A r3): Seated takes are released by GaleTin, never by the standing Move transition.
+        if (c.isLooping || pet && (c.name == "tin_tuck" || c.name == "tin_pop")) return;
+        var back = st.AddTransition(move); back.hasExitTime = true; back.exitTime = 0.95f; back.duration = 0.2f;
+        // 12-13 (QW, owner feedback): Pet return fades last the same number of seconds for very short and long actions. 建议
+        if (pet) { back.hasFixedDuration = true; back.duration = .12f; }
     }
 
     // 12-22 (Claude): H01's walk, jog and run (tools/blender/hero_gait.py). Null, with a warning, if the file did not import
@@ -375,7 +373,7 @@ public static class SceneKit
         return null;
     }
 
-    // new pet clips from tools/blender/pet_build.py: import them and put the trot into the existing controllers
+    // new pet clips from tools/blender/pet_build.py: import them and put new takes into the existing controllers
     //   Unity.exe -batchmode -projectPath unity -executeMethod SceneKit.UpdatePetGait -quit
     [MenuItem("Lingmu/Update Pet Gait")]
     public static void UpdatePetGait()
@@ -391,8 +389,11 @@ public static class SceneKit
             if (!ctrl) { Debug.LogWarning("[SceneKit] no controller for " + name); continue; }
             var clips = AssetDatabase.LoadAllAssetsAtPath($"{folder}/{name}.fbx").OfType<AnimationClip>().ToDictionary(c => c.name.StartsWith("__preview") ? c.name + c.GetInstanceID() : c.name);
             var gait = new[] { "walk", "trot", "run" }.Select(n => clips[n]).ToArray();
-            var tree = (BlendTree)ctrl.layers[0].stateMachine.states.First(s => s.state.name == "Move").state.motion;
+            var sm = ctrl.layers[0].stateMachine; var move = sm.states.First(s => s.state.name == "Move").state;
+            var tree = (BlendTree)move.motion;
             SetGait(tree, clips["idle"], gait);
+            foreach (var c in clips.Values)
+                if (!c.name.StartsWith("__preview") && c != clips["idle"] && !gait.Contains(c) && sm.states.All(s => s.state.name != c.name)) AddAct(sm, move, c, true);
             foreach (var s in ctrl.layers[0].stateMachine.states)
                 if (s.state.motion is not BlendTree && (!s.state.motion || clips.TryGetValue(s.state.name, out var same) && s.state.motion != same)) s.state.motion = clips[s.state.name];
             EditorUtility.SetDirty(tree); EditorUtility.SetDirty(ctrl);
@@ -532,7 +533,7 @@ public static class SceneKit
         ("tree", Props + "C38-C40_tree_round", false), ("pine", Props + "C39_tree_b", false), ("bush", Props + "C41_bush", false), ("shrub", Props + "C40_shrub_leafy", false),
         ("tree_trunk", Props + "T01_tree_trunk", false),   // 11-28: the round tree without its leaves (tools/blender/split_tree.py); World/TreeCanopy grows the crown
         ("pine_trunk", Props + "T02_pine_trunk", false),   // 11-28: a continuous pine trunk with short branches (tools/blender/pine_trunk.py, Codex)
-        ("thorn", Props + "C42_thorn", false), ("fog_spirit", Props + "C43_fog_spirit", false), ("chest", Props + "C08_chest", false), ("chest_open", Props + "C09_chest_open", false), ("airship", Props + "C05_airship", false),
+        ("fog_spirit", Props + "C43_fog_spirit", false), ("chest", Props + "C08_chest", false), ("chest_open", Props + "C09_chest_open", false), ("airship", Props + "C05_airship", false),
         ("campfire", Props + "C15_campfire_lit", false), ("tent", Props + "C07_tent", false), ("lamp", Props + "C14_lamp", false), ("fountain", Props + "C06_fountain", false),
         ("bld_shop_granny", Props + "C02_bld_shop_granny", false), ("bld_workshop", Props + "C03_bld_workshop", false), ("bld_lab", Props + "C04_bld_lab", false),
         // round 2 (Tripo website, 11-22): smart mesh from GPT multi-views, 4K textures; quadrupeds' motions from tools/blender/pet_motions.py,

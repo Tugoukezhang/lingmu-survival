@@ -329,7 +329,9 @@ namespace Lingmu.Game
             // 12-13 (QW, owner feedback): Let PetLife schedule all short gestures. A restful sit or sniff only occupies a longer pause. 建议
             if (!still || gesture != null || interest > 0 || life.Occupied || (idleIn -= dt) > 0) return;
             idleIn = life.Range(5.5f, 10f);
+            // 12-23 (Claude): the four-legged ones can sit down now too, and stay down for a while
             if (rig is "shark" or "starbear") Gesture("sit", 2.8f);
+            else if (life.Range(0, 1) < .6f) Gesture("sit", life.Range(4, 8));
             else Gesture("sniff", 1.5f);
         }
 
@@ -339,7 +341,7 @@ namespace Lingmu.Game
             joy = stretch = 0;
             float lean = 0, tilt = 0, lift = 0;
             bool happy = Caring || gesture is "hop" or "love";
-            if (!still && clip) { MoveClip(.08f); clip = false; }
+            if (!still && clip) { MoveClip(gesture == "sit" ? .16f : .08f); clip = false; }
             if (!still && !happy) gesture = null;
             if (gesture != null)
             {
@@ -398,7 +400,7 @@ namespace Lingmu.Game
                 if (u >= 1)
                 {
                     // 12-12 (QR, review round 9): Happy and cheer exit on their own. Let the last landing finish.
-                    if (clip && !happy) MoveClip();
+                    if (clip && !happy) MoveClip(gesture == "sit" ? .28f : .12f);
                     gesture = null; clip = false;
                 }
             }
@@ -602,7 +604,7 @@ namespace Lingmu.Game
             foreach (var f in FindObjectsByType<OutdoorFixture>(FindObjectsSortMode.None))
             {
                 if (f.gameObject.scene != gameObject.scene) continue;
-                if (f.surface == OutdoorFixture.Surface.Dock) AirshipMooring.DockPosts(f.gameObject, posts);
+                if (f.surface == OutdoorFixture.Surface.Dock) HarbourKit.Posts(f.transform, posts);
                 else if (f.surface == OutdoorFixture.Surface.Lamp)
                 {
                     var lamp = f.GetComponentInChildren<MeshRenderer>();
@@ -610,13 +612,6 @@ namespace Lingmu.Game
                     var b = lamp.bounds;
                     var half = Vector3.up * b.extents.y;
                     posts.Add((b.center - half, b.center + half, .08f));
-                    if (f.Deck.size.z <= 0 || !f.transform.parent) continue;
-                    foreach (Transform t in f.transform.parent)
-                        if (t.name == "mooring post" && t.TryGetComponent<Renderer>(out var post))
-                        {
-                            var span = Vector3.up * post.bounds.extents.y;
-                            posts.Add((post.bounds.center - span, post.bounds.center + span, post.bounds.extents.x));
-                        }
                 }
             }
         }

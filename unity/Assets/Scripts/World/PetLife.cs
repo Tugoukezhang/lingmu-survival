@@ -80,7 +80,9 @@ namespace Lingmu.World
             Pop = Animator.StringToHash("tin_pop"), Wobble = Animator.StringToHash("tin_wobble"),
             Light = Animator.StringToHash("hit_light"), Heavy = Animator.StringToHash("hit_heavy"),
             Hit = Animator.StringToHash("hit"), Strike = Animator.StringToHash("hit_to_body_01"),
-            Surprise = Animator.StringToHash("startle"), Joy = Animator.StringToHash("idle_happy");
+            Surprise = Animator.StringToHash("startle"), Joy = Animator.StringToHash("idle_happy"),
+            Eat = Animator.StringToHash("eat"), Hop = Animator.StringToHash("happy"), Cheer = Animator.StringToHash("cheer"),
+            Laugh = Animator.StringToHash("laugh_01"), Faint = Animator.StringToHash("faint"), Defeat = Animator.StringToHash("defeat_02");
         internal bool OnRim { get; private set; }
         Blink blink;
         Texture2D closedEyes;
@@ -215,6 +217,10 @@ namespace Lingmu.World
                 if (id == Lounge && Mathf.Repeat(t, 1) is >= .605f and < .705f) cue = "blink";
                 else if ((id == Light || id == Heavy || id == Hit || id == Strike) && t < .49f) cue = "squint";
                 else if (id == Surprise && t < .86f) cue = "startled";
+                // 12-23 (Claude): smiling eyes while it chews and while it hops, screwed up and then shut when it goes down
+                else if (id == Eat) cue = Mathf.Repeat(t, 1) is > .54f and < .90f ? "happy" : null;
+                else if ((id == Hop || id == Cheer || id == Laugh) && t is > .10f and < .92f) cue = "happy";
+                else if (id == Faint || id == Defeat) cue = t < .40f ? "squint" : "blink";
                 else if ((id == Pop && t > .23f && t < .76f) || (id == Joy && (springs ? springs.HappyEyes(t) : Mathf.Repeat(t, 1) < .65f))) cue = "happy";
                 else if (springs) cue = springs.WildExpression;
             }

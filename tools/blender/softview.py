@@ -87,8 +87,8 @@ class Skin:
     def draw(self, v, view, h=300, w=230, lift=0., zoom=.82, mid=(0, -.05, 0)):
         p = v[self.tri]
         n = np.cross(p[:, 1] - p[:, 0], p[:, 2] - p[:, 0]); n /= np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-12)
-        a = {'side': (1, 0), 'front': (0, -1), 'back': (0, 1), 'three': (.72, -.69)}[view]       # where the camera stands
-        a = np.array([a[0], a[1], .12]); a /= np.linalg.norm(a)
+        a = {'side': (1, 0), 'front': (0, -1), 'back': (0, 1), 'three': (.72, -.69)}.get(view, view)       # where the camera stands
+        a = np.array([*a, .12][:3], float); a /= np.linalg.norm(a)
         right = np.cross([0, 0, 1.], a); right /= np.linalg.norm(right)
         up = np.cross(a, right)
         q = np.einsum('ij,ijk->ik', self.bary, p[self.row])

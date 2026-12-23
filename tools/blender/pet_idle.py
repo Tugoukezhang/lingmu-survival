@@ -18,10 +18,8 @@ import numpy as np
 from scipy.interpolate import PchipInterpolator
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from pet_gait import RIGS, Block, Pet, bake, mix, place, plant, skull, species, tilt
-from anim_v4_fbx import AnimationFile, encode_element
+from pet_gait import RIGS, Block, Pet, bake, main, mix, place, plant, skull, tilt
 from hero_gait import smooth
-from io_scene_fbx import encode_bin
 
 # time: length of a take; sway: sideways and turning; leg: heights, steps and lifts (short legs do less); tail; head
 STYLE = {
@@ -215,17 +213,15 @@ def stand(pet, s, style, t, exact):
     return out, g
 
 
-def main():
-    source, target = Path(sys.argv[2]), Path(sys.argv[3]); kind = species(source)
-    fb = AnimationFile(source); pet = Pet(fb, RIGS[kind]); poses = TWO if pet.two else FOUR; style = STYLE[kind]
-    for clip in (sys.argv[4].split(',') if len(sys.argv) > 4 else poses):
+def build(fb, kind, clips=None):
+    pet = Pet(fb, RIGS[kind]); poses = TWO if pet.two else FOUR; style = STYLE[kind]
+    for clip in clips or poses:
         s = poses[clip]; frames = round(s['sec'] * style['time'] * 30); t = np.arange(frames + 1) / frames
         out, g = stand(pet, s, style, t, clip == 'idle')
         bake(fb, 'Armature|' + clip, pet, pet.complete(out, len(t)), over=1)
         print(f"{kind:8s} {clip:10s} {frames:3d} frames  sunk {g['sunk']:.3f}  paw off the ground {max(max(abs(a) for a in v) for v in g['gap'].values()) * 100:.1f}  "
               f"slip {max(g['slip'].values()) * 100:.1f} (hundredths)  leg use {max(g['far'].values()):.2f}", flush=True)
-    encode_bin.write(str(target), encode_element(fb.root), fb.version)
 
 
 if __name__ == '__main__':
-    main()
+    main(build)

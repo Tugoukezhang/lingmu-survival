@@ -36,7 +36,7 @@ ModelImporter:
       takeName: Armature|attack
       internalID: -251351218608039746
       firstFrame: 0
-      lastFrame: 116
+      lastFrame: 144
       wrapMode: 0
       orientationOffsetY: 0
       level: 0
@@ -65,7 +65,7 @@ ModelImporter:
       takeName: Armature|eat
       internalID: -8181449541876455364
       firstFrame: 0
-      lastFrame: 212
+      lastFrame: 288
       wrapMode: 0
       orientationOffsetY: 0
       level: 0
@@ -94,7 +94,7 @@ ModelImporter:
       takeName: Armature|faint
       internalID: 8599837202145605368
       firstFrame: 0
-      lastFrame: 124
+      lastFrame: 168
       wrapMode: 0
       orientationOffsetY: 0
       level: 0
@@ -123,7 +123,7 @@ ModelImporter:
       takeName: Armature|happy
       internalID: -3925841593856438915
       firstFrame: 0
-      lastFrame: 116
+      lastFrame: 144
       wrapMode: 0
       orientationOffsetY: 0
       level: 0
@@ -152,7 +152,7 @@ ModelImporter:
       takeName: Armature|hit
       internalID: -5742113246664979595
       firstFrame: 0
-      lastFrame: 56
+      lastFrame: 72
       wrapMode: 0
       orientationOffsetY: 0
       level: 0
@@ -239,7 +239,7 @@ ModelImporter:
       takeName: Armature|sleep
       internalID: 9212447332445849242
       firstFrame: 0
-      lastFrame: 344
+      lastFrame: 552
       wrapMode: 0
       orientationOffsetY: 0
       level: 0
@@ -500,7 +500,7 @@ ModelImporter:
       takeName: Armature|hit_light
       internalID: -6359513927277866823
       firstFrame: 0
-      lastFrame: 42
+      lastFrame: 40
       wrapMode: 0
       orientationOffsetY: 0
       level: 0
@@ -733,6 +733,35 @@ ModelImporter:
       internalID: -3722862379173917367
       firstFrame: 0
       lastFrame: 48
+      wrapMode: 0
+      orientationOffsetY: 0
+      level: 0
+      cycleOffset: 0
+      loop: 0
+      hasAdditiveReferencePose: 0
+      loopTime: 1
+      loopBlend: 0
+      loopBlendOrientation: 0
+      loopBlendPositionY: 0
+      loopBlendPositionXZ: 0
+      keepOriginalOrientation: 0
+      keepOriginalPositionY: 1
+      keepOriginalPositionXZ: 0
+      heightFromFeet: 0
+      mirror: 0
+      bodyMask: 01000000010000000100000001000000010000000100000001000000010000000100000001000000010000000100000001000000
+      curves: []
+      events: []
+      transformMask: []
+      maskType: 3
+      maskSource: {instanceID: 0}
+      additiveReferencePoseFrame: 0
+    - serializedVersion: 16
+      name: sit_idle
+      takeName: Armature|sit_idle
+      internalID: -1276609138507882857
+      firstFrame: 0
+      lastFrame: 480
       wrapMode: 0
       orientationOffsetY: 0
       level: 0

@@ -122,10 +122,13 @@ GAITS = {
 }
 
 
+NEAR = dict(H=.52, F=.45)
+
+
 class Pet:
     """The standing pose in armature space (first frame of idle), and the skin of every paw."""
     def __init__(self, fb, spec):
-        self.fb, self.spec = fb, spec
+        self.fb, self.spec, self.loose = fb, spec, False              # loose: legs hidden in the coat may stretch to their paw
         world = {}
         for node in next(o for o in fb.objects if o.id == b'Pose').elems:
             if node.id == b'PoseNode':
@@ -172,24 +175,32 @@ class Pet:
                 if rest is None:
                     m = base @ np.array(child(c, b'TransformLink').props[0]).reshape(4, 4).T @ np.array(child(c, b'Transform').props[0]).reshape(4, 4).T
                     rest = xyz @ m[:3, :3].T + m[:3, 3]
-        total = np.maximum(sum(w.values()), 1e-9)
+        self.skin, self.rest, self.bind, self.total = w, rest, bind, np.maximum(sum(w.values()), 1e-9)
         self.sole, self.stand = {}, {}
         for k, v in self.spec['legs'].items():
-            mine = sum(w.get(b, 0) for b in v[2:]) / total
+            mine = self.share(v[2:])
             pts = np.flatnonzero(mine > .30); pts = pts[rest[pts, 2] < rest[pts, 2].min() + .07]
             if len(pts) > 260: pts = pts[np.argsort(rest[pts, 2])[:260]]
-            parts = []
-            for b, full in w.items():
-                if b not in self.p or full[pts].max() <= 0: continue
-                turn = R.from_matrix(bind[b][:3, :3] / np.linalg.norm(bind[b][:3, 0]))
-                local = (self.r[b] * turn.inv()).apply(rest[pts] - bind[b][:3, 3])
-                parts.append((b, (full[pts] / total[pts])[:, None], local))
-            self.sole[k] = parts
-            self.stand[k] = sum(a * (local + self.p[b]) for b, a, local in parts)
+            self.sole[k] = self.patch(pts)
+            self.stand[k] = sum(a * (local + self.p[b]) for b, a, local in self.sole[k])
+
+    def share(self, bones):
+        """How much of every vertex belongs to these bones."""
+        return sum(self.skin.get(b, 0) for b in bones) / self.total
+
+    def patch(self, pts):
+        """Chosen vertices as (bone, weight, place in the axes of its standing pose)."""
+        parts = []
+        for b, full in self.skin.items():
+            if b not in self.p or full[pts].max() <= 0: continue
+            turn = R.from_matrix(self.bind[b][:3, :3] / np.linalg.norm(self.bind[b][:3, 0]))
+            local = (self.r[b] * turn.inv()).apply(self.rest[pts] - self.bind[b][:3, 3])
+            parts.append((b, (full[pts] / self.total[pts])[:, None], local))
+        return parts
 
     def under(self, k, world):
-        """Height of the lowest skin point of a paw in every sample."""
-        z = sum(a[:, 0] * (np.einsum('tj,vj->tv', world[b][0].as_matrix()[:, 2], local) + world[b][1][:, 2:3]) for b, a, local in self.sole[k])
+        """Height of the lowest skin point of a paw (or of any patch) in every sample."""
+        z = sum(a[:, 0] * (np.einsum('tj,vj->tv', world[b][0].as_matrix()[:, 2], local) + world[b][1][:, 2:3]) for b, a, local in (self.sole[k] if isinstance(k, str) else k))
         return z.min(1)
 
     def complete(self, out, n):
@@ -254,22 +265,36 @@ def place(pet, g, k, x, z, a):
     return [pos, foot, toe]
 
 
-def leg(pet, k, hip, ankle, foot, toe, out):
-    """Two-bone solve from the hip to the hock. Knees bend forward, elbows back. Returns how far the leg is stretched."""
+def softmax(a, b, k):
+    """The larger of the two, with a rounded corner: exactly the larger one once they are k apart."""
+    return np.maximum(a, b) + np.maximum(k - np.abs(a - b), 0) ** 2 / (4 * k)
+
+
+def leg(pet, k, hip, ankle, foot, toe, out, splay=0, near=0, room=None):
+    """Two-bone solve from the hip to the hock. Knees bend forward, elbows back; splay turns them outward by degrees.
+    Knee and thigh turn about one hinge across the leg, so nothing flips when a short leg is drawn up or swings level.
+    near: a paw in the air stays this far under its hip, in lengths of the leg; a stub leg carried high would pass through it.
+    room: how far a paw may be pressed down for that (a stub leg must not be pushed back onto the ground in mid-swing).
+    Returns how far the leg is stretched, and how much lower than asked the paw is carried."""
     v = pet.spec['legs'][k]; p = pet.p; n = len(ankle)
     a, b = np.linalg.norm(p[v[1]] - p[v[0]]), np.linalg.norm(p[v[2]] - p[v[1]])
-    d = ankle - hip; far = np.linalg.norm(d, axis=1); way = unit(d)
+    low = np.broadcast_to(near, n) * (a + b); d = ankle - hip; want = -d[:, 2]
+    under = np.where(low > 0, softmax(want, np.sqrt(np.maximum(0, low ** 2 - d[:, 0] ** 2 - d[:, 1] ** 2)), .25 * (a + b) * np.clip(low / (.5 * (a + b)), 1e-3, 1)), want)
+    if room is not None: under = want - softmax(want - under, -room, .02 * (a + b))
+    ankle = ankle - np.outer(under - want, [0, 0, 1.]); d = ankle - hip; far = np.linalg.norm(d, axis=1); way = unit(d)
     dist = np.clip(far, abs(a - b) + .004, (a + b) * .9985)
     bend = (1 if k[1] == 'H' else -1) * pet.f
-    front = np.tile(bend, (n, 1)); front = unit(front - np.sum(front * way, axis=1, keepdims=True) * way)
+    wide = np.radians(np.broadcast_to(splay, n))[:, None]
+    front = np.cos(wide) * bend + np.sin(wide) * pet.s * (1 if k[0] == 'R' else -1)
+    front = unit(np.cross(np.cross(front, [0, 0, 1.]), way))
     cos = np.clip((a * a + dist ** 2 - b * b) / (2 * a * dist), -1, 1)
     knee = hip + way * (a * cos)[:, None] + front * (a * np.sqrt(1 - cos ** 2))[:, None]
-    end = hip + way * dist[:, None]; side = np.cross(way, front)
-    out[v[0]] = (frame(knee - hip, front) * frame(p[v[1]] - p[v[0]], bend).inv(), hip)
+    end = ankle if pet.loose else hip + way * dist[:, None]; side = np.cross(way, front)
+    out[v[0]] = (frame(knee - hip, np.cross(side, unit(knee - hip))) * frame(p[v[1]] - p[v[0]], bend).inv(), hip)
     out[v[1]] = (frame(end - knee, np.cross(side, unit(end - knee))) * frame(p[v[2]] - p[v[1]], bend).inv(), knee)
     out[v[2]] = (foot, end)
     if len(v) > 3: out[v[3]] = (toe, end + foot.apply(np.tile(p[v[3]] - p[v[2]], (n, 1))))
-    return far / (a + b)
+    return far / (a + b), under - want
 
 
 def plant(pet, g, paws, blocks, out, loop=True):
@@ -290,18 +315,20 @@ def plant(pet, g, paws, blocks, out, loop=True):
             block.shift[:, 2] -= need
         g['sunk'] = max(g['sunk'], float(need.max()))
     for turn in range(5):
-        far = {}
+        far, pressed = {}, {}
         for block, pair in blocks:
             for k in pair:
                 pos, foot, toe, z, on = paws[k]
-                far[k] = float(leg(pet, k, block(pet.p[pet.spec['legs'][k][0]]), pos, foot, toe, out)[on].max())
+                used, pressed[k] = leg(pet, k, block(pet.p[pet.spec['legs'][k][0]]), pos, foot, toe, out, g.get('splay', {}).get(k, 0), g.get('near', NEAR)[k[1]] * smooth(z / .04), .6 * np.maximum(z, 0) if pet.two else None)
+                far[k] = float(used[on].max()) if on.any() else 0.
         world = pet.complete(out, n)
         gap = {k: paws[k][3] - pet.under(k, world) for k in paws}
         if turn < 4:
-            for k in paws: paws[k][0][:, 2] += gap[k]
+            for k in paws: paws[k][0][:, 2] += gap[k] - pressed[k]
     g['far'] = far
-    g['slip'] = {k: float(np.linalg.norm((out[pet.spec['legs'][k][2]][1] - paws[k][0])[paws[k][4], :2], axis=1).max()) for k in paws}
-    g['gap'] = {k: (float(gap[k][paws[k][4]].min()), float(gap[k][paws[k][4]].max())) for k in paws}
+    down = {k: paws[k][4] for k in paws if paws[k][4].any()}
+    g['slip'] = {k: float(np.linalg.norm((out[pet.spec['legs'][k][2]][1] - paws[k][0])[on, :2], axis=1).max()) for k, on in down.items()}
+    g['gap'] = {k: (float(gap[k][on].min()), float(gap[k][on].max())) for k, on in down.items()}
 
 
 def tail(pet, g, hips, out, t, lh):
@@ -435,9 +462,7 @@ def make(fb, pet, g):
     return pet.complete((two if pet.two else four)(pet, g, t), n)
 
 
-def main():
-    source, target = Path(sys.argv[2]), Path(sys.argv[3]); kind = species(source)
-    fb = AnimationFile(source)
+def build(fb, kind, clips=None):
     if 'Armature|trot' not in fb.stacks:
         fb.duplicate('Armature|run', 'Armature|trot')
         counts = Counter(o.id for o in fb.objects); defs = child(fb.root, b'Definitions')
@@ -445,13 +470,17 @@ def main():
             if e.id == b'ObjectType' and e.props[0] in counts: child(e, b'Count').props[0] = counts[e.props[0]]
         child(defs, b'Count').props[0] = sum(child(e, b'Count').props[0] for e in defs.elems if e.id == b'ObjectType')
     pet = Pet(fb, RIGS[kind])
-    for clip in (sys.argv[4].split(',') if len(sys.argv) > 4 else ('walk', 'trot', 'run')):
+    for clip in clips or ('walk', 'trot', 'run'):
         g = dict(GAITS[kind][clip]); world = make(fb, pet, g)
         bake(fb, 'Armature|' + clip, pet, world)
         print(f"{kind:8s} {clip:4s} {g['frames']:2d} frames {g['speed']:.2f}/s stride {g['speed'] * g['time']:.2f} stance +-{g['speed'] * g['time'] * g['duty'] / 2:.3f} "
               f"sunk {g['sunk']:.3f} leg use " + ' '.join(f'{k} {v:.2f}' for k, v in g['far'].items()) +
               f"  paw off the ground {max(max(abs(a) for a in v) for v in g['gap'].values()) * 100:.1f}  slip {max(g['slip'].values()) * 100:.1f} (hundredths)", flush=True)
-    encode_bin.write(str(target), encode_element(fb.root), fb.version)
+
+
+def main(build=build):
+    fb = AnimationFile(sys.argv[2]); build(fb, species(sys.argv[2]), sys.argv[4].split(',') if len(sys.argv) > 4 else None)
+    encode_bin.write(sys.argv[3], encode_element(fb.root), fb.version)
 
 
 if __name__ == '__main__':

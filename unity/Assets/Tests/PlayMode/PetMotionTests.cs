@@ -137,7 +137,7 @@ public class PetMotionTests
             path + (tins ? "_tin," : ",") + peak.ToString("F3", System.Globalization.CultureInfo.InvariantCulture) + "\n");
         var clips = an.runtimeAnimatorController.animationClips.Distinct().ToArray();
         // 12-13 (QX-C, pet motion): An old controller may silently omit original takes as well as new reactions. 建议
-        int expected = path.Contains("pet_shark") || path.Contains("pet_starbear") ? 31 : 25;
+        int expected = path.Contains("pet_shark") || path.Contains("pet_starbear") ? 31 : 26;             // 12-23 (Claude): sit_idle is the four-legged pets' own sitting take
         if (clips.Length != expected) errors.Add(path + " expected " + expected + " clips, found " + clips.Length);
         foreach (var key in Tin.Concat(Beats))
             if (!clips.Any(c => c.name == key) || PetClips.State(an, key) == null) errors.Add(path + " missing " + key);
