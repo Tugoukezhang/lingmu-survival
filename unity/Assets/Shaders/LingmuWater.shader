@@ -211,11 +211,13 @@ Shader "Lingmu/Water"
                 UNITY_BRANCH if (fitted)
                 {
                     float2 cross_ = float2(p.x * .6 - p.y * .8, p.x * .8 + p.y * .6) * .31 + frac(t * float2(-.011, .008)) - ripple * .06h;
-                    web = saturate(min(web, SAMPLE_TEXTURE2D(_LingmuCaustics, sampler_LingmuCaustics, cross_).r) * 1.9h);
-                    web *= web;   // only the knots of the net: a haze between them greyed the whole pond
+                    half other = SAMPLE_TEXTURE2D(_LingmuCaustics, sampler_LingmuCaustics, cross_).r;
+                    web = SAMPLE_TEXTURE2D(_LingmuCaustics, sampler_LingmuCaustics, webUV * 1.7 + other * .10h).r;   // one net bent by the other: its threads swell and part
                 }
                 half rays = bed * sun.shadowAttenuation * saturate(sun.color.g) * (1.0h - saturate(_LingmuLamplight + _LingmuWetness));
-                col = lerp(col, half3(1.0h, 0.96h, 0.76h), sqrt(saturate(web)) * rays * 0.48h);
+                // over the painted bed the net adds clear light and only in the shallows; mixing cream into the deep part greyed it
+                UNITY_BRANCH if (fitted) col += half3(.15h, .21h, .15h) * (smoothstep(.25h, .8h, web) * rays * (1.0h - smoothstep(.25h, .85h, i.water.g)));
+                else col = lerp(col, half3(1.0h, 0.96h, 0.76h), sqrt(saturate(web)) * rays * 0.48h);
                 // 12-13 (QV, review round 11): Reflect a cool sky even at night. Only the active lamp contributes a broken warm glimmer. 建议
                 half grazing = 1.0h - saturate(dot(n, V));
                 half3 sky = lerp(_Sky.rgb, half3(.15h, .26h, .46h), night);
