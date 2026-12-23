@@ -207,16 +207,20 @@ Shader "Lingmu/Water"
                 }
                 float2 webUV = p * 0.38 + frac(t * float2(0.009, -0.006)) + ripple * 0.052h;
                 half web = SAMPLE_TEXTURE2D(_LingmuCaustics, sampler_LingmuCaustics, webUV).r;
-                // 12-23 (Claude): two nets drifting across each other knit and part like real caustics; one net only slid along
+                // 12-23 (Claude): the light net of a clear pond, drawn rather than sampled: the zero lines of two bent wave fields are thin closed loops
+                // about half a metre wide that swell, touch and part. The bed's ripples bend them too.
                 UNITY_BRANCH if (fitted)
                 {
-                    float2 cross_ = float2(p.x * .6 - p.y * .8, p.x * .8 + p.y * .6) * .31 + frac(t * float2(-.011, .008)) - ripple * .06h;
-                    half other = SAMPLE_TEXTURE2D(_LingmuCaustics, sampler_LingmuCaustics, cross_).r;
-                    web = SAMPLE_TEXTURE2D(_LingmuCaustics, sampler_LingmuCaustics, webUV * 1.7 + other * .10h).r;   // one net bent by the other: its threads swell and part
+                    float2 q = p * 4.3 + ripple * .9;
+                    q += .62 * sin(q.yx * float2(.83, .71) + t * float2(.55, -.47)); q += .34 * sin(q.yx * float2(1.9, 1.63) + t * float2(-.71, .62));
+                    half u = sin(q.x) + sin(q.y * .92 + 1.3), v = sin(q.x * .71 - q.y * .69 + .8) + cos(q.y * .97 + q.x * .35);
+                    half wide = .13h + fwidth(q.x) * .9h;
+                    half one = 1.0h - smoothstep(.02h, wide + .16h, abs(u)), two = 1.0h - smoothstep(.02h, wide + .10h, abs(v));
+                    web = saturate(one * .8h + two * .55h + one * two * .7h) * saturate(1.25h - fwidth(q.x) * 1.1h);
                 }
                 half rays = bed * sun.shadowAttenuation * saturate(sun.color.g) * (1.0h - saturate(_LingmuLamplight + _LingmuWetness));
                 // over the painted bed the net adds clear light and only in the shallows; mixing cream into the deep part greyed it
-                UNITY_BRANCH if (fitted) col += half3(.15h, .21h, .15h) * (smoothstep(.25h, .8h, web) * rays * (1.0h - smoothstep(.25h, .85h, i.water.g)));
+                UNITY_BRANCH if (fitted) col += half3(.17h, .25h, .17h) * (web * saturate(rays * 2.2h) * lerp(1.0h, .22h, smoothstep(.10h, .80h, i.water.g)));
                 else col = lerp(col, half3(1.0h, 0.96h, 0.76h), sqrt(saturate(web)) * rays * 0.48h);
                 // 12-13 (QV, review round 11): Reflect a cool sky even at night. Only the active lamp contributes a broken warm glimmer. 建议
                 half grazing = 1.0h - saturate(dot(n, V));

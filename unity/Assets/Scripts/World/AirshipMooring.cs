@@ -25,6 +25,7 @@ namespace Lingmu.World
         Vector3 rest, foot;
         Quaternion heading;
         float phase, lastLamplight;
+        Vector3 drift; Quaternion heel = Quaternion.identity; bool adrift;
 
         public static AirshipMooring Attach(GameObject ship, GameObject pier)
         {
@@ -32,6 +33,12 @@ namespace Lingmu.World
             var m = ship.GetComponent<AirshipMooring>(); if (m) return m;
             m = ship.AddComponent<AirshipMooring>(); m.Init(pier.transform); return m;
         }
+
+        // 12-23 (Claude, owner: "登船也没有起飞画面"): lines off, gangplank in, and the ship is GameSession's to steer until it is berthed again.
+        internal Vector3 Bow => heading * Vector3.right;
+        internal void CastOff() { adrift = true; if (rope) rope.SetActive(false); if (gang) gang.gameObject.SetActive(false); }
+        internal void Steer(Vector3 offset, Quaternion tilt) { drift = offset; heel = tilt; Ride(Time.time); }
+        internal void Berth() { adrift = false; drift = Vector3.zero; heel = Quaternion.identity; if (rope) rope.SetActive(true); if (gang) gang.gameObject.SetActive(true); Ride(Time.time); }
 
         void Init(Transform pier)
         {
@@ -107,7 +114,8 @@ namespace Lingmu.World
         void Ride(float time)
         {
             float t = time * 2 * Mathf.PI * SwellHz + phase;
-            transform.SetPositionAndRotation(rest + Vector3.up * (Swell * Mathf.Sin(t)), heading * Quaternion.Euler(1.2f * Mathf.Sin(t * .63f + 1.1f), 0, .8f * Mathf.Sin(t * .81f)));
+            transform.SetPositionAndRotation(rest + drift + Vector3.up * (Swell * Mathf.Sin(t)), heading * heel * Quaternion.Euler(1.2f * Mathf.Sin(t * .63f + 1.1f), 0, .8f * Mathf.Sin(t * .81f)));
+            if (adrift) { Shine(); return; }
             for (int l = 0; l < ends.Length; l++) Lay(l);
             lines.SetVertexBufferData(corners, 0, 0, corners.Length, 0, MeshUpdateFlags.DontRecalculateBounds | MeshUpdateFlags.DontValidateIndices);
             var d = transform.TransformPoint(HarbourKit.Rail) - foot; var side = Vector3.Cross(d, Vector3.up); gang.rotation = Quaternion.LookRotation(side, Vector3.Cross(side, d));

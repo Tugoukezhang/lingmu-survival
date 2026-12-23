@@ -854,6 +854,73 @@ namespace Lingmu.Game
             LoadArea("expedition");
         }
 
+        // 12-23 (Claude, owner: "登船也没有起飞画面"): boarding by hand. The traveller and the lead pet step onto the fore deck, the lines come off,
+        // the ship rises and glides out into the clouds; then GoTo travels as before. Only their pictures go aboard: the player's own place, which a
+        // save reads, stays on the pier, so a trip that cannot be saved simply puts everything back. A tap on 跳过 leaves at once.
+        bool sailing;
+        public void Sail(string where, string mode = "new")
+        {
+            if (leaving || sailing) return;
+            var ship = FindAnyObjectByType<World.AirshipMooring>(); var eye = Camera.main; var ui = FindAnyObjectByType<UI.GameUI>();
+            var mover = player ? player.GetComponent<Player.PlayerMover>() : null;
+            var trial = S.Clone(); var ask = where == "expedition" ? Travel.Depart(trial, mode) : Travel.ReturnHome(trial, out _);
+            if (!ask.ok || !ship || !eye || !ui || !ui.isActiveAndEnabled || !mover || !mover.model || Time.timeScale <= 0) { GoTo(where, mode); return; }
+            StartCoroutine(TakeOff(ship, eye, ui, mover, where, mode));
+        }
+
+        System.Collections.IEnumerator TakeOff(World.AirshipMooring ship, Camera eye, UI.GameUI ui, Player.PlayerMover mover, string where, string mode)
+        {
+            const float Length = 3.5f;
+            var orbit = eye.GetComponent<Player.OrbitCamera>(); bool resume = orbit && orbit.enabled, skip = false, first = S.flags.trips == 0;
+            var from = eye.transform.position; var view = eye.transform.rotation;
+            var crew = new List<(Transform t, Transform parent, Vector3 pos, Quaternion rot, Vector3 scale, Behaviour mind)>();
+            Behaviour keeper = null;
+            void Board(Transform t, Behaviour mind, Vector3 deck)
+            {
+                if (!t) return;
+                crew.Add((t, t.parent, t.localPosition, t.localRotation, t.localScale, mind && mind.enabled ? mind : null));
+                if (mind) mind.enabled = false;
+                t.SetParent(ship.transform, true); t.position = ship.transform.TransformPoint(deck);
+            }
+            sailing = true; Clock.Pause("voyage");
+            try
+            {
+                if (orbit) orbit.enabled = false;
+                ui.BeginEnding(() => skip = true);
+                ui.EndingCaption(where == "expedition" ? "缆绳解开，向雾林出发。" : "缆绳收好，回家去。");
+                Board(mover.model, mover, new Vector3(.36f, .345f, 0));
+                var pet = FindAnyObjectByType<LeadPetFollower>(); if (pet && pet.enabled && pet.Actor) { pet.enabled = false; keeper = pet; Board(pet.Actor.transform, pet.Actor, new Vector3(.74f, .345f, .02f)); }
+                var blades = ship.GetComponentInChildren<World.Propeller>(); float idle = blades ? blades.speed : 0;
+                ship.CastOff(); Sfx("pick");
+                for (float t = 0; t < Length && !skip && ship && eye && ui && ui.isActiveAndEnabled; t += Time.deltaTime)
+                {
+                    float u = t / Length, rise = Mathf.SmoothStep(0, 1, Mathf.InverseLerp(.05f, .95f, u)), way = Mathf.Pow(Mathf.InverseLerp(.18f, 1, u), 2.1f);
+                    // a small dip as the lines let go, then up and away, the bow a little high
+                    ship.Steer(Vector3.up * (2.7f * rise - .10f * Mathf.Sin(Mathf.Clamp01(u / .16f) * Mathf.PI)) + ship.Bow * (10.5f * way),
+                        Quaternion.Euler(-3.5f * Mathf.Sin(u * Mathf.PI), 0, 7 * Mathf.SmoothStep(0, 1, Mathf.InverseLerp(.1f, .5f, u))));
+                    if (blades) blades.speed = Mathf.Lerp(idle, 1150, Mathf.InverseLerp(0, .35f, u));
+                    float ease = Mathf.SmoothStep(0, 1, u); var hull = ship.transform.position + Vector3.up * 1.0f;
+                    var at = from + (hull - from).normalized * (.5f * ease) + Vector3.up * (.75f * ease);
+                    eye.transform.SetPositionAndRotation(at, Quaternion.Slerp(view, Quaternion.LookRotation(hull - at), Mathf.SmoothStep(0, 1, u / .35f)));
+                    yield return null;
+                }
+                if (blades) blades.speed = idle;
+            }
+            finally
+            {
+                sailing = false; Clock.Resume("voyage");
+                if (ui) ui.CloseEnding();
+            }
+            GoTo(where, mode);
+            if (leaving && !first) TravelIris.Cross(Scenes[where], false, null);
+            if (leaving && !first) yield break;
+            // the first sail has its own scene to show from the pier; a trip that failed to save leaves everyone where they stood
+            foreach (var c in crew) if (c.t) { c.t.SetParent(c.parent, false); c.t.localPosition = c.pos; c.t.localRotation = c.rot; c.t.localScale = c.scale; if (c.mind) c.mind.enabled = true; }
+            if (keeper) keeper.enabled = true;
+            if (ship) ship.Berth();
+            if (!leaving && orbit && resume) { orbit.enabled = true; orbit.Snap(); }
+        }
+
         public void GoTo(string where, string mode = "new")
         {
             if (leaving) return;

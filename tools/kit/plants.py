@@ -20,8 +20,8 @@ def curve(points, n):
     p = np.array(points, float); s = np.r_[0, np.cumsum(np.linalg.norm(np.diff(p, axis=0), axis=1))]; return CubicSpline(s / s[-1], p)(np.linspace(0, 1, n))
 
 
-def cane(mesh, rng, path, r0, r1, sides=7, low=tone(BARK, 82, 42, 66), high=tone(BARK, 166, 76, 92)):
-    """A tapered stem with the bark strip along it: plum in the tangle, warm and lit where it arches, paler along the back."""
+def cane(mesh, rng, path, r0, r1, sides=5, low=tone(BARK, 78, 62, 58), high=tone(BARK, 158, 112, 88)):
+    """A tapered stem with the bark strip along it: umber in the tangle, warm and lit where it arches, paler along the back."""
     n = len(path); r = np.linspace(r0, r1, n) * (1 + .10 * np.sin(np.linspace(0, 7, n) + rng.uniform(0, 6))); pos, nrm, run = tube(path, r, sides, .12)
     u0, v0, u1, v1 = cell('bark'); s = np.linspace(0, 1, sides + 1); uv = np.stack((np.broadcast_to(run[:, None] / 1.3 + rng.uniform(0, 1), (n, sides + 1)), np.broadcast_to(v0 + (v1 - v0) * (.06 + .88 * np.abs(2 * s - 1)), (n, sides + 1))), -1)
     h = np.clip(path[:, 1:2, None] / .8, 0, 1); back = np.clip(nrm[..., 1:2], 0, 1); c = low * (1 - h) + high * h; c = np.broadcast_to(c, (n, sides + 1, 3)) * (.80 + .30 * h) * (.80 + .50 * back)
@@ -69,10 +69,10 @@ def bramble(seed):
             if p[1] > .08: thorn(wood, rng, p + o * r * .72, o, t[i], np.clip(r * 2.4, .048, .112) * rng.uniform(.85, 1.15))
             k += rng.uniform(.085, .13)
         for i in range(1, n - 1):
-            if path[i][1] < .14 or rng.random() < .30: continue
-            o = unit(path[i] * [1, 0, 1] + rng.normal(0, .40, 3) * [1, .2, 1]); leaf(green, rng, path[i] + o * .02 + UP * .01, o, rng.uniform(.17, .25), tint=.74 + .46 * path[i][1])
-    for ring, count, size in ((.60, 20, .21), (.44, 14, .27)):      # a skirt of leaves hides where the canes go in
-        for i in range(count): a = a0 + i * 2 * np.pi / count + rng.uniform(-.15, .15); o = way(a); leaf(green, rng, o * ring * rng.uniform(.88, 1.06) + UP * rng.uniform(-.01, .05), o, size * rng.uniform(.88, 1.15), tint=.70 if ring > .5 else .60, lift=.9)
+            if path[i][1] < .10: continue
+            o = unit(path[i] * [1, 0, 1] + rng.normal(0, .40, 3) * [1, .2, 1]); leaf(green, rng, path[i] + o * .02 + UP * .01, o, rng.uniform(.23, .33), tint=.92 + .42 * path[i][1])
+    for ring, count, size in ((.60, 22, .25), (.42, 16, .33)):      # a skirt of leaves hides where the canes go in
+        for i in range(count): a = a0 + i * 2 * np.pi / count + rng.uniform(-.15, .15); o = way(a); leaf(green, rng, o * ring * rng.uniform(.88, 1.06) + UP * rng.uniform(-.01, .05), o, size * rng.uniform(.88, 1.15), tint=.94 if ring > .5 else .84, lift=.9)
     for i in range(16):                                             # and a dark filling inside
         o = way(rng.uniform(0, 6.28)); leaf(green, rng, o * rng.uniform(.05, .34) + UP * rng.uniform(.08, .46), o, rng.uniform(.22, .32), tint=.46)
     for i in range(7):                                              # fruit hangs under the arches, blossoms sit on them
@@ -148,7 +148,7 @@ def glade(seed, blossom):
     for i, (turn, r, k) in enumerate(((-.7, .66, .62), (.75, .70, .50), (2.9, .62, .56), (4.4, .46, .66))): parts.append((way(a0 + turn) * r * rng.uniform(.92, 1.06), k, clump(seed * 7 + 4 + i, 5, .44, .17, ((0, 3),) if i % 2 else (), blossom, 1 + i % 2)))
     for at, k, part in parts:
         a = rng.uniform(0, 6.28); c, s = np.cos(a), np.sin(a); lean = at * .30; turn = np.array([[c, 0, s], [0, 1, 0], [-s, 0, c]]); tilt = np.array([[1, lean[0], 0], [0, 1, 0], [0, lean[2], 1]])
-        g.join(part, tilt @ turn, at - UP * .012, k, tint=rng.uniform(.86, 1.08))
+        g.join(part, tilt @ turn, at - UP * .012, k, tint=rng.uniform(.90, 1.08) * np.array([.74, .97, .84]))   # the lawn's own green: straw yellow stood out as old hay
     return g
 
 

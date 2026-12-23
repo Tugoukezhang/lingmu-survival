@@ -122,6 +122,8 @@ public class LingmuModelImport : AssetPostprocessor
             // 12-06 (QB-6): the fragmented Tripo atlases get big-island UVs (Editor/LingmuReUV.cs); after the volume normals,
             // which are copied along when the vertices are split again
             if (mesh && mesh.vertexCount > 0 && LingmuReUV.Wants(assetImporter)) LingmuReUV.Apply(mesh, assetPath);
+            // 12-23 (Claude): last, on the finished vertices: arcs for the hero's hair and buttons, the braces held to the shirt
+            if (mesh && mesh.vertexCount > 0 && LingmuHeroRound.Wants(assetImporter)) LingmuHeroRound.Apply(mesh, assetPath);
         }
     }
 

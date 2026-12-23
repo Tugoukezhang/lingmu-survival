@@ -3405,7 +3405,6 @@ public class HomeIslandPlayTests
         Assert.That(Left(), Is.EqualTo(.26f).Within(.035f));
         orbit.yaw = -Mathf.PI / 2; orbit.Snap(); yield return new WaitForSeconds(.8f);
         Assert.That(Left(), Is.GreaterThan(.96f));
-        Assert.IsTrue(Resources.Load<Shader>("SightlineLeaves"));
     }
 
     // 12-23 (Claude): the trees of the prop kit lost the window the old crowns had, and the hero chopped unseen behind the leaves.
@@ -3419,6 +3418,27 @@ public class HomeIslandPlayTests
         Assert.IsNotEmpty(crowns); Assert.IsTrue(crowns.All(r => r.sharedMaterial.GetFloat("_Opens") > .5f));
         Assert.That(Shader.GetGlobalVector("_LingmuHeroView").w, Is.GreaterThan(0));
         Assert.That(FarmField.RipeAt.Count, Is.EqualTo(1));
+    }
+
+    // 12-23 (Claude): the ship leaves its berth with the traveller aboard, and the trip is the one GoTo makes.
+    [UnityTest] public IEnumerator 登船起飞_主角上船_到家后存档正确()
+    {
+        GameSession.ForgetState(); var state = SaveRules.NewGameState(1, starter: "fox"); Travel.Depart(state, "new"); state.flags.trips = 2; GameSession.UseState(state);
+        yield return Load("Expedition"); var g = GameSession.I; Stand(g.Area.FindPlace("airship", g.player.position).Value); yield return new WaitForSeconds(.4f);
+        var ship = Object.FindAnyObjectByType<AirshipMooring>(); var berth = ship.transform.position; var mover = g.player.GetComponent<Lingmu.Player.PlayerMover>(); var stood = g.player.position;
+        g.Sail("home"); yield return new WaitForSeconds(.7f); Shot("sail_1"); yield return new WaitForSeconds(1.2f); Shot("sail_2");
+        Assert.That(ship.transform.position.y - berth.y, Is.GreaterThan(.6f)); Assert.IsTrue(mover.model.IsChildOf(ship.transform));
+        Assert.That(Vector3.Distance(g.player.position, stood), Is.LessThan(.01f), "存档用的位置还在码头");
+        var seen = Camera.main.WorldToViewportPoint(ship.transform.position); Assert.That(seen.z, Is.GreaterThan(0)); Assert.That(seen.x, Is.InRange(.1f, .9f)); Assert.That(seen.y, Is.InRange(.05f, .95f));
+        float late = Time.time + 8; while (SceneManager.GetActiveScene().name != "HomeIsland" && Time.time < late) yield return null;
+        yield return Frames(6); Assert.AreEqual("home", GameSession.I.S.player.area); Assert.IsTrue(GameSession.I.player.GetComponent<Lingmu.Player.PlayerMover>().enabled);
+    }
+
+    [Test] public void 手机连续三次偏慢才降一级画质()
+    {
+        int slow = 0; Assert.IsFalse(FrameKeeper.Judge(.05f, ref slow, 0)); Assert.IsFalse(FrameKeeper.Judge(.05f, ref slow, 0)); Assert.IsFalse(FrameKeeper.Judge(.02f, ref slow, 0));
+        for (int i = 0; i < 2; i++) Assert.IsFalse(FrameKeeper.Judge(.05f, ref slow, 0)); Assert.IsTrue(FrameKeeper.Judge(.05f, ref slow, 0));
+        for (int i = 0; i < 6; i++) Assert.IsFalse(FrameKeeper.Judge(.05f, ref slow, FrameKeeper.Steps.Length - 1));
     }
 
     [Test] public void 提示标签在临界底色上也有足够对比度()

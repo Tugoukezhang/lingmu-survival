@@ -73,7 +73,7 @@ namespace Lingmu.UI
             int lost = Travel.LostBagCount(session.S);
             askTitle = "现在回家？"; askOk = "回家"; askBack = null;
             askText = $"岛上还有你的失物包（{lost} 件）。\n下次在码头选「上次的岛」还能捡回来。";
-            askAct = () => session.GoTo("home");
+            askAct = () => session.Sail("home");
             FillConfirm();
         }
 
@@ -107,7 +107,7 @@ namespace Lingmu.UI
                 var go = Button(card, button, bg, fg, FsBody, act);
                 ((RectTransform)go.transform).Place(new Vector2(0.5f, 0), new Vector2(0.5f, 0), new Vector2(0, 2 * GridStep), new Vector2(34 * GridStep, Target));
             }
-            void GoNew() => session.GoTo("expedition", "new");
+            void GoNew() => session.Sail("expedition", "new");
             Action newAct = hasLast && lost > 0
                 ? () => Ask("去新的浮岛？", $"上次的岛上还有失物包（{lost} 件）。\n去新的岛，失物包就找不回来了。", "还是去新的", GoNew, () => Open("dock"))
                 : (Action)GoNew;
@@ -115,7 +115,7 @@ namespace Lingmu.UI
             {
                 // 12-13 (QW, owner feedback): 码头单航线收窄，双航线等分，营火状态与操作分行。 建议
                 Route(-32 * GridStep, "新的浮岛", "随机的雾林浮岛\n资源、宝箱、野生宠物都是新的", false, "出发", Yellow, WoodDark, newAct);
-                Route(32 * GridStep, "上次的岛", lost > 0 ? $"失物包还在岛上（{lost} 件）\n回去就能捡回来" : "接着探索上次的岛\n采过的地方还没长回来", lost > 0, "回去", Grass, WoodDark, () => session.GoTo("expedition", "last"));
+                Route(32 * GridStep, "上次的岛", lost > 0 ? $"失物包还在岛上（{lost} 件）\n回去就能捡回来" : "接着探索上次的岛\n采过的地方还没长回来", lost > 0, "回去", Grass, WoodDark, () => session.Sail("expedition", "last"));
             }
             else Route(0, "新的浮岛", "随机的雾林浮岛\n资源、宝箱、野生宠物都是新的", false, "出发", Yellow, WoodDark, newAct);
             // 12-13 (QX-U r2): 沿用原来的提示色。

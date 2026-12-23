@@ -15,8 +15,6 @@ namespace Lingmu.World
         PropOcclusion.Hold hull;
         readonly List<Renderer> blockers = new List<Renderer>();
         readonly List<(Renderer renderer, Material[] original, Material[] faded)> ships = new List<(Renderer, Material[], Material[])>();
-        readonly List<(Renderer renderer, Material original)> crowns = new List<(Renderer, Material)>();
-        readonly Dictionary<Material, Material> leafMaterials = new Dictionary<Material, Material>();
         readonly Dictionary<Material, Color> hullColours = new Dictionary<Material, Color>();
         readonly List<Material> dotted = new List<Material>();                    // 12-23 (Claude): the kit's paint thins out in dots, its depth stays right
         static readonly int Fade = Shader.PropertyToID("_Fade");
@@ -33,22 +31,13 @@ namespace Lingmu.World
         public ExplorationOcclusion(Scene scene, PropOcclusion props)
         {
             this.props = props;
-            var leaves = Resources.Load<Shader>("SightlineLeaves");
             foreach (var r in Object.FindObjectsByType<Renderer>(FindObjectsInactive.Include, FindObjectsSortMode.None))
             {
                 if (r.gameObject.scene != scene || !(r is MeshRenderer || r is SkinnedMeshRenderer)) continue;
-                if (r.name == "crown" && r.sharedMaterial && r.sharedMaterial.shader.name is "Lingmu/Leaves" or "Lingmu/Kit Paint")
+                if (r.name == "crown" && r.sharedMaterial && r.sharedMaterial.shader.name == "Lingmu/Kit Paint")
                 {
                     // 12-13 (QU, review round 10): Shadow-only crowns drop out of the same visibility check as wood.
                     blockers.Add(r);
-                    if (!leaves || r.sharedMaterial.shader.name != "Lingmu/Leaves") continue;     // the kit's crowns keep the paint they share
-                    var original = r.sharedMaterial;
-                    if (!leafMaterials.TryGetValue(original, out var mat))
-                    {
-                        mat = new Material(original) { shader = leaves };
-                        leafMaterials.Add(original, mat);
-                    }
-                    crowns.Add((r, original)); r.sharedMaterial = mat;
                     continue;
                 }
                 bool ship = false, scenery = false;
@@ -191,8 +180,6 @@ namespace Lingmu.World
         {
             Shader.SetGlobalVector(Eye, Vector4.zero);
             UseFadedShip(false);
-            foreach (var crown in crowns) if (crown.renderer) crown.renderer.sharedMaterial = crown.original;
-            foreach (var mat in leafMaterials.Values) Object.Destroy(mat);
             foreach (var mat in hullColours.Keys) Object.Destroy(mat);
             foreach (var mat in dotted) Object.Destroy(mat);
         }

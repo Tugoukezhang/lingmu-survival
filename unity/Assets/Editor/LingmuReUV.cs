@@ -23,6 +23,7 @@ public static class LingmuReUV
 {
     public const string Tag = "reuv";
     public const int OldChannel = 7;
+    public const float Mark = 8;                            // added to the old u of the points LingmuHeroRound puts in
     // 建议: the characters with the fragmented atlas (pets have far larger islands)
     public static readonly string[] Models = { "Assets/Art/Characters/H01_hero/H01_hero.fbx" };
     public const int Size = 4096;
@@ -179,16 +180,18 @@ public static class LingmuReUV
 
     public static Mesh MeshOf(string fbx) => AssetDatabase.LoadAllAssetsAtPath(fbx).OfType<Mesh>().OrderByDescending(x => x.vertexCount).FirstOrDefault();
 
-    // hash of the new UVs (rounded), so a different unwrap is caught (Tests: LingmuReUV hash)
+    // hash of the new UVs (rounded), so a different unwrap is caught (Tests: LingmuReUV hash). Sorted, because the importer
+    // reorders the vertices; without the points added by LingmuHeroRound, which do not change the picture
     public static string Hash(Mesh mesh)
     {
-        var uv = new List<Vector2>(); mesh.GetUVs(0, uv);
+        var all = new List<Vector2>(); mesh.GetUVs(0, all); var old = new List<Vector2>(); mesh.GetUVs(OldChannel, old);
+        var uv = all.Where((u, i) => i >= old.Count || old[i].x < Mark * .5f).Select(u => (x: Mathf.RoundToInt(u.x * 4096), y: Mathf.RoundToInt(u.y * 4096))).OrderBy(u => u.x).ThenBy(u => u.y).ToList();
         unchecked
         {
             ulong h = 1469598103934665603UL;
             void Mix(int x) { h ^= (uint)x; h *= 1099511628211UL; }
             Mix(uv.Count);
-            foreach (var u in uv) { Mix(Mathf.RoundToInt(u.x * 4096)); Mix(Mathf.RoundToInt(u.y * 4096)); }
+            foreach (var u in uv) { Mix(u.x); Mix(u.y); }
             return h.ToString("x16");
         }
     }
@@ -209,6 +212,7 @@ public static class LingmuReUV
             var newUV = new List<Vector2>(); mesh.GetUVs(0, newUV);
             var oldUV = new List<Vector2>(); mesh.GetUVs(OldChannel, oldUV);
             if (oldUV.Count == 0 || oldUV.Count != newUV.Count) { Debug.LogError("[Lingmu] reuv: " + fbx + " has no old UVs (import failed?)"); continue; }
+            for (int i = 0; i < oldUV.Count; i++) if (oldUV[i].x > Mark * .5f) oldUV[i] -= new Vector2(Mark, 0);
             var tris = mesh.triangles;
             string dir = Path.GetDirectoryName(fbx).Replace('\\', '/') + "/Textures";
             string name = Path.GetFileNameWithoutExtension(fbx);

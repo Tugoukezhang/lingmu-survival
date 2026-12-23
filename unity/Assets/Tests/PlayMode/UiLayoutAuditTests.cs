@@ -1081,6 +1081,8 @@ public class UiLayoutAuditTests
         state.pets.Add(mate); state.party.Add(mate.uid);
         GameSession.UseState(state);
         yield return Load("HomeIsland");
+        // 12-23 (Claude): only the layout is judged here. Drawing the whole island behind every page at 2400x1080 took ten minutes.
+        foreach (var cam in Camera.allCameras) cam.cullingMask = 0;
         var ui = UI; var game = GameSession.I; var s = game.S; game.timeScale = 0;
         s.inventory.Clear(); s.storage = new List<ItemStack>(); s.clover = 0;
         foreach (string name in new[] { "bag", "storage", "shop", "craft" })

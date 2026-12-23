@@ -69,7 +69,7 @@ public class PerfProbeTests
         return total;
     }
 
-    [UnityTest, Explicit] public IEnumerator 远征岛视锥三角面()
+    [UnityTest, Explicit, Timeout(420000)] public IEnumerator 远征岛视锥三角面()
     {
         var report = new StringBuilder();
         report.AppendLine("# 远征岛视锥三角面（PlayMode 实测）").AppendLine();
@@ -99,10 +99,11 @@ public class PerfProbeTests
                     var at = HomeIslandLayout.TileToWorld(tx, ty);
                     if (!area.CanStand(at)) continue;
                     g.player.position = new Vector3(at.x, g.player.position.y, at.z);
+                    orbit.yaw = baseYaw; orbit.Snap();
+                    yield return null;                       // 12-23 (Claude): one drawn frame a place; Snap poses the camera at once for the four directions
                     for (int k = 0; k < 4; k++)
                     {
                         orbit.yaw = baseYaw + k * Mathf.PI / 2; orbit.Snap();
-                        yield return null;
                         var mix = new Dictionary<string, int>();
                         int n = Count(cam, mix); sum += n; shots++; all.Add(n);
                         if (n > peak) { peak = n; peakAt = $"格 ({tx},{ty}) 朝向 {k * 90}°"; peakMix = mix; }

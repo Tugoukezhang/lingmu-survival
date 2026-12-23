@@ -180,8 +180,8 @@ namespace Lingmu.World
                 // 12-13 (QU merge review): The crown part owns its trunk. A second part on the same renderer would restore it alone.
                 if (r.name != "crown" && r.transform.Find("crown")) continue;
                 string paint = m.shader.name;
-                bool crown = !glass && r.name == "crown" && (paint is "Lingmu/Leaves" or "Lingmu/SightlineLeaves" or "Lingmu/Kit Paint");
-                bool foliage = crown || !glass && paint == "Lingmu/Foliage";
+                bool crown = !glass && r.name == "crown" && paint == "Lingmu/Kit Paint";
+                bool foliage = crown;
                 var structure = foliage ? null : Structure(owner, r.transform);
                 var b = r.bounds;
                 if (!structure && !foliage)

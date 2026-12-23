@@ -501,7 +501,7 @@ namespace Lingmu.Game
             ok = true;
             switch (s.kind)
             {
-                case "airship": if (Travel.LostBagCount(S) > 0) return "leave"; g.GoTo("home"); break;
+                case "airship": if (Travel.LostBagCount(S) > 0) return "leave"; g.Sail("home"); break;
                 case "gather": ok = Gather((IslandThing)s.data); break;
                 case "dispel": Dispel((GameObject)s.data); break;
                 case "chest":

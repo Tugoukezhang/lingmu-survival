@@ -39,6 +39,8 @@ namespace Lingmu.Player
         double nextSample;
         float nudge, groundLimit = 1;
         Vector3 focus; bool hasFocus; float k = 1; int dragTouch = -1, pinchTouch = -1; bool mouseDrag; float pinchFrom = -1;
+        Vector2 dragAt;
+        readonly System.Collections.Generic.HashSet<int> held = new System.Collections.Generic.HashSet<int>(), claimed = new System.Collections.Generic.HashSet<int>();   // fingers down now; those of them that belong to a control
         // set by the UI: true when a screen point is over a button or panel (a drag starting there doesn't turn the camera)
         public static System.Func<Vector2, bool> OverUi;
         static bool Free(Vector2 p) => OverUi == null || !OverUi(p);
@@ -183,28 +185,32 @@ namespace Lingmu.Player
             Vector2 delta = Vector2.zero;
             // Only claim fingers that started on open ground. A HUD press or joystick stays
             // with its control even if the finger later slides into the camera area.
+            // 12-23 (Claude): A finger is judged once by its id, at the place where it came down, and followed by its own last place.
+            // The "pressed this frame" flag was now and then missed on a slow frame, and that finger did nothing until it was lifted.
             var ts = Touchscreen.current;
             int first = -1, second = -1;
             Vector2 a = default, b = default;
+            held.Clear();
             if (ts != null)
             {
                 foreach (var t in ts.touches)
                 {
                     if (!t.press.isPressed) continue;
                     int id = t.touchId.ReadValue();
-                    if (t.press.wasPressedThisFrame)
+                    held.Add(id);
+                    if (id != dragTouch && id != pinchTouch)
                     {
+                        if (second >= 0 || claimed.Contains(id)) continue;
                         var start = t.startPosition.ReadValue();
-                        if (start.x <= Screen.width * dragZone || !Free(start)) continue;
+                        if (start.x <= Screen.width * dragZone || !Free(start)) { claimed.Add(id); continue; }
                     }
-                    else if (id != dragTouch && id != pinchTouch) continue;
-                    if (first < 0)
-                    {
-                        first = id; a = t.position.ReadValue(); delta = t.delta.ReadValue();
-                    }
-                    else { second = id; b = t.position.ReadValue(); break; }
+                    if (first < 0) { first = id; a = t.position.ReadValue(); }
+                    else if (second < 0) { second = id; b = t.position.ReadValue(); }
                 }
             }
+            claimed.IntersectWith(held);
+            if (first >= 0 && first == dragTouch) delta = a - dragAt;
+            dragAt = a;
             // Rebase a new pair without a zoom jump. Either surviving finger can keep turning.
             if (first != dragTouch || second != pinchTouch) pinchFrom = -1;
             dragTouch = first; pinchTouch = second;
