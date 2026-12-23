@@ -79,8 +79,11 @@ namespace Lingmu.World
                 if (r.name == "广场灯玻璃") Bench(r);
             // 12-23 (Claude): the lanterns on the houses of the prop kit
             foreach (Transform house in props)
-                if (house.name.Contains("_bld_")) foreach (var r in house.GetComponentsInChildren<MeshRenderer>())
-                    if (r.name == "lantern glass") Bench(r);
+            {
+                    bool post = house.name is "rope bridge" or "broken bridge";      // at the edge of the island, so a small pool
+                    if (post || house.name.Contains("_bld_")) foreach (var r in house.GetComponentsInChildren<MeshRenderer>())
+                        if (r.name == "lantern glass") Bench(r, post ? 1.9f : 4.6f);
+            }
             var ship = props.Find(game.Area is Game.HomeArea ? "C05_airship" : "airship");
             if (ship) foreach (var r in ship.GetComponentsInChildren<MeshRenderer>(true))
                 if (r.name == "gondola lantern glow") { gondola = r.transform; break; }
@@ -133,12 +136,12 @@ namespace Lingmu.World
         }
 
         // 12-12 (QT, precision round): Each bench bakes its own glass mesh but has no fixture. Put a single warm patch just over the stone tops. 建议
-        void Bench(MeshRenderer pane)
+        void Bench(MeshRenderer pane, float wide = 4.6f)
         {
             var p = pane.bounds.center;
             lamps.Add((pane.transform, p, .54f));
             p.y = land.FootHeightAt(p.x, -p.z) + .028f;
-            var quad = OutdoorFixture.GroundQuad(land.transform, "bench lantern pool", p, Vector2.one * 3.15f, wash);
+            var quad = OutdoorFixture.GroundQuad(land.transform, "bench lantern pool", p, Vector2.one * wide, wash);
             receivers.Add((quad, null));
         }
 
@@ -190,8 +193,8 @@ namespace Lingmu.World
                 if (!eye) continue;
                 var toEye = eye.transform.position - glass;
                 if (toEye.sqrMagnitude > 26 * 26) continue;
-                pool.Card(AmbientFxPool.Cell.Glow, glass + toEye.normalized * (width * .22f), width, width,
-                    new Color(1, .76f, .43f, dusk * .30f));
+                pool.Card(AmbientFxPool.Cell.Glow, glass + toEye.normalized * (width * .22f), width * 1.9f, width * 1.9f,
+                    new Color(1, .74f, .40f, dusk * .42f));
             }
         }
 

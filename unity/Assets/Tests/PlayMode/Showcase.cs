@@ -68,6 +68,7 @@ public sealed class Showcase
 
     [UnityTest] public IEnumerator Photograph()
     {
+        HomeIslandPlayTests.PhoneScreen();   // labels are laid out for the play screen, so it must have the shape of the pictures
         string now = null; var missing = new List<string>(); Transform hero = null; OrbitCamera orbit = null; Camera cam = null;
         foreach (var raw in File.ReadAllLines(Path.Combine(Root, "plan.txt")))
         {

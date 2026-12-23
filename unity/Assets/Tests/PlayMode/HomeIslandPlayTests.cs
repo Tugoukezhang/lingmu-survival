@@ -99,7 +99,7 @@ public class HomeIslandPlayTests
     // slid up and sideways off its target (阿栗's name floated ~250 px over him). Play on a 16:9 phone-shaped screen
     // instead, the same size as the shots. Editor-only API, reached by name since this assembly also builds for players.
     static bool phoneScreen;
-    static void PhoneScreen()
+    internal static void PhoneScreen()
     {
         if (phoneScreen || !Application.isEditor) return;
         phoneScreen = true;
@@ -3406,6 +3406,19 @@ public class HomeIslandPlayTests
         orbit.yaw = -Mathf.PI / 2; orbit.Snap(); yield return new WaitForSeconds(.8f);
         Assert.That(Left(), Is.GreaterThan(.96f));
         Assert.IsTrue(Resources.Load<Shader>("SightlineLeaves"));
+    }
+
+    // 12-23 (Claude): the trees of the prop kit lost the window the old crowns had, and the hero chopped unseen behind the leaves.
+    [UnityTest] public IEnumerator 树在主角前面开窗_成熟作物会闪光()
+    {
+        GameSession.ForgetState(); var s = SaveRules.NewGameState(1, starter: "fox"); var f = HomeIslandLayout.Generate().FarmRect; var crop = GameData.CropIds[0];
+        Farm.Of(s).plots[Farm.PlotKey(f.x, f.y)] = new FarmPlot { tilled = true, crop = crop, days = GameData.Crops[crop].days };
+        Farm.Of(s).plots[Farm.PlotKey(f.x + 1, f.y)] = new FarmPlot { tilled = true, crop = crop, days = 0 };
+        GameSession.UseState(s); yield return Load("HomeIsland"); yield return new WaitForSeconds(.6f);
+        var crowns = Object.FindObjectsByType<MeshRenderer>(FindObjectsSortMode.None).Where(r => r.name == "crown" && r.sharedMaterial.shader.name == "Lingmu/Kit Paint").ToList();
+        Assert.IsNotEmpty(crowns); Assert.IsTrue(crowns.All(r => r.sharedMaterial.GetFloat("_Opens") > .5f));
+        Assert.That(Shader.GetGlobalVector("_LingmuHeroView").w, Is.GreaterThan(0));
+        Assert.That(FarmField.RipeAt.Count, Is.EqualTo(1));
     }
 
     [Test] public void 提示标签在临界底色上也有足够对比度()

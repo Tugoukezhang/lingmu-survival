@@ -150,6 +150,7 @@ namespace Lingmu.World
             // 12-12 (QT, precision round): Keep the original chimney height but give each mouth a continuous plume. 建议
             foreach (var mouth in flues) smoke.Add(mouth, 1.8f);
             Water();
+            RipeCrops();
             Hearths();
             smoke.Flush();
             // 12-12 (QT, precision round): Commit the nearest light after all lit hearths have been considered.
@@ -567,6 +568,19 @@ namespace Lingmu.World
         }
 
         // 12-12 (QS, review round 10): Pick a new wet tile only between pops, and suppress sun glints in rain. 建议
+        // 12-23 (Claude): a ripe crop shows a small star now and then, never two neighbours at once: from across the yard the player sees what is ready.
+        void RipeCrops()
+        {
+            var ripe = Game.FarmField.RipeAt; int shown = 0;
+            for (int i = 0; i < ripe.Count && shown < 10; ++i)
+            {
+                float r = Salt(i + 11), t = time / (2.6f + r) + r * 5; int cycle = Mathf.FloorToInt(t); float age = (t - cycle) / .30f;
+                if (age >= 1 || (ripe[i] - focus).sqrMagnitude > 14 * 14) continue;
+                float flash = Fade(age), side = Salt(i * 7 + cycle % 13) - .5f; ++shown;
+                pool.Card(Cell.Glint, ripe[i] + new Vector3(side * .5f, .34f + .20f * r + .05f * age, -.16f), .24f * flash, .30f * flash, new Color(1, .93f, .62f, .95f * flash), side * .5f);
+            }
+        }
+
         void Water()
         {
             int groups = Mathf.Min(6, ponds.Count);

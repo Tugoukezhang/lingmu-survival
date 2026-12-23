@@ -180,7 +180,8 @@ namespace Lingmu.UI
             dreamText = dreamChip.GetComponentInChildren<TextMeshProUGUI>(); dreamChip.gameObject.SetActive(false);
 
             // The seal and the route line float directly over the scenery. Keep the full tracker clickable.
-            goalCard = Panel(hudRoot, "goal", Color.clear, FlatSmall).TopL(65, 235, 536, 88);
+            // 12-23 (Claude): white words over a roof or a crown were hard to read, so the line gets the soft glass of the other field readings
+            goalCard = Panel(hudRoot, "goal", new Color(FieldGlass.r, FieldGlass.g, FieldGlass.b, .56f), Capsule).TopL(65, 235, 536, 88);
             KitImage(goalCard, "badge_exclaim_circle", 6 * GridStep).Dock(0, .5f, .5f, .5f, 4 * GridStep, 0, 6 * GridStep, 6 * GridStep);
             goalText = Label(goalCard, "", FsSub, Ivory, true, TextAlignmentOptions.Left);
             FieldInk(goalText);

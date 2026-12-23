@@ -16,6 +16,7 @@ Shader "Lingmu/Kit Paint"
         _Smoothness("Sheen (watered earth)", Range(0,1)) = 0
         _Crown("The crown of a tree", Range(0,1)) = 0
         _Haze("Far away (blends into the fog's colour)", Range(0,1)) = 0
+        _Opens("Opens in front of the hero (trees)", Range(0,1)) = 0
         [HideInInspector] _Cull("Cull", Float) = 2
         [HideInInspector] _Mask("Alpha to coverage", Float) = 0
         [HDR] _Pane("Lamplight behind a window at night (a: how much of it)", Color) = (0,0,0,0)
@@ -37,9 +38,9 @@ Shader "Lingmu/Kit Paint"
             half4 _BaseColor;
             float _Sway, _Damp, _LingmuCutY;
             half4 _Glow, _Pane;
-            half _Fade, _Form, _Cut, _Cull, _Mask, _NightGlow, _Smoothness, _Crown, _Haze;
+            half _Fade, _Form, _Cut, _Cull, _Mask, _NightGlow, _Smoothness, _Crown, _Haze, _Opens;
         CBUFFER_END
-        float4 _LingmuWind, _LingmuOrbitEye;
+        float4 _LingmuWind, _LingmuOrbitEye, _LingmuHeroView, _LingmuPetView;
         struct Corner { float3 pos : POSITION; float4 normal : NORMAL; float2 uv : TEXCOORD0; half4 paint : COLOR; };
 
         // Free tips lean with the island's broad gusts and flutter a little on their own (World/WindField).
@@ -65,8 +66,21 @@ Shader "Lingmu/Kit Paint"
         // A tent or house between the lens and the hero is cut level above its sill (World/PropOcclusion). Maps and other cameras see it whole.
         // The airship steps aside in fine dots (World/ExplorationOcclusion).
         // In the battle the lighthouse opens a round window in front of the acting tin, as the imported tower did (OutdoorSurface).
+        // Trees between the lens and the hero (or the lead pet) open in a dotted round window (subjects from World/PropOcclusion: place in the
+        // camera's space, w: 1/radius). The tree under the axe never steps aside, so without this the hero worked unseen behind its leaves.
+        float Beside(float3 eye, float4 who, float2 shape)
+        {
+            if (who.w <= 0 || eye.z > who.z - .30) return 9;
+            return length((eye.xy * (who.z / max(.05, eye.z)) - who.xy) * who.w * shape);
+        }
         void Slice(float3 ws, float2 pixel)
         {
+            UNITY_BRANCH if (_Opens > .5h && unity_OrthoParams.w < .5)
+            {
+                float3 eye = TransformWorldToView(ws); eye.z = -eye.z;
+                float near = min(Beside(eye, _LingmuHeroView, float2(1.0, .80)), Beside(eye, _LingmuPetView, float2(1.1, 1.1)));
+                clip(near - 1.16 - .52 * frac(52.9829189 * frac(dot(floor(pixel), float2(.06711056, .00583715)))));
+            }
             #ifdef _FADE
                 clip(_Fade - frac(52.9829189 * frac(dot(floor(pixel), float2(.06711056, .00583715)))) - .004);
                 UNITY_BRANCH if (_ArenaTin.w > 0)

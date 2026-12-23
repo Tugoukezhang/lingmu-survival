@@ -105,6 +105,13 @@ namespace Lingmu.World
             string piece = broken ? "bridge_1" : "bridge_0"; if (!bridge || bridge.Find("kit") || !KitMesh.Has(piece) || !KitMesh.Has("bank_0")) return;
             CampKit.Hide(bridge); float yaw = Quaternion.LookRotation(along).eulerAngles.y; start.y = 0;
             Fit(KitMesh.Place(piece, bridge, start, yaw, 1, "kit").transform, bridge);
+            // a lantern on a stick at each post of the near end: the way over is easy to find at night
+            if (KitMesh.Has("post_lamp")) for (int s = -1; s <= 1; s += 2)
+            {
+                var turned = Quaternion.Euler(0, yaw, 0);
+                var stick = KitMesh.Place("post_lamp", bridge, start + turned * new Vector3(s * .69f, 0, -.115f), yaw + (s < 0 ? 180 : 0), 1, "post lamp");
+                if (stick) { Fit(stick.transform, bridge); Lantern(stick.transform, new Vector3(.23f, 1.07f, 0), .9f); }
+            }
             // the far bank is a sibling; there may be two of them in one scene, so take the one at this bridge's end
             var end = start + along * SpanLong; Transform bank = null; float near = 9;
             foreach (var t in Object.FindObjectsByType<Transform>(FindObjectsInactive.Include, FindObjectsSortMode.None))

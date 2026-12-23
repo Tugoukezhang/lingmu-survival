@@ -16,7 +16,7 @@ from islets import RIM, SAND, way
 from kit import Mesh, bake, box, card, lin, shell, solid, tone, turn, unit, write
 from stones import blades, brush, cushion, cut, height, paint
 from timber import UP, moss_pad, wood
-from town import BRASS, CLAY, CREAM, arc, ball, boards, lashing, paintwork, plank, plate, pole, rope, star, stone, swatch
+from town import BRASS, CLAY, CREAM, arc, ball, boards, lantern, lashing, paintwork, plank, plate, pole, rope, star, stone, swatch
 
 SPAN, HALF = 4.325, .60
 sag = lambda t: -.022 - .24 * np.sin(np.clip(t, 0, 1) * np.pi)
@@ -139,7 +139,15 @@ def lighthouse(seed=961):
     casters = m.packed()[0]; bake(m, .34, 36, shade=SHADE, foot=.12); bake(g, .22, 22, shade=lin(126, 142, 160), ground=False, only=casters); m.join(g); return m, glass, lamp
 
 
-PIECES = dict(bridge_0=lambda: bridge(), bridge_1=lambda: bridge(True), bank_0=lambda: bank_piece()[0], bank_top=lambda: bank_piece()[1], lighthouse_0=lambda: lighthouse()[0], lighthouse_glass=lambda: lighthouse()[1], lighthouse_lamp=lambda: lighthouse()[2])
+def post_lamp(seed=977):
+    """A stick lashed to a post of the bridge (the post stands at the origin), with a lantern on its arm towards +x. The glass hangs at (.23, 1.07, 0)."""
+    rng = np.random.default_rng(seed); m = Mesh(); y = np.array([.42, .75, 1.10, 1.44]); pole(m, rng, np.stack((.055 + .012 * np.sin(y * 4), y, 0 * y), 1), [.034, .033, .031, .028], 8, '5', (1.14, 1.07, 1.0))
+    pole(m, rng, [(-.05, 1.33, 0), (.10, 1.375, 0), (.29, 1.385, 0)], [.027, .026, .022], 7, '5', (1.14, 1.07, 1.0)); lashing(m, rng, (.055, 1.35, 0), (0, 1, 0), .040, 3, .014)
+    for h in (.55, .78): lashing(m, rng, (.02, h, 0), (0, 1, 0), .092, 3, .015)
+    rope(m, [(.23, 1.07 + .26, 0), (.23, 1.385, 0)], .009, 5); lantern(m, rng, np.array([.23, 1.07, 0]), .9); return bake(m, .22, 30, shade=lin(156, 136, 140), ground=False)
+
+
+PIECES = dict(post_lamp=lambda: post_lamp(), bridge_0=lambda: bridge(), bridge_1=lambda: bridge(True), bank_0=lambda: bank_piece()[0], bank_top=lambda: bank_piece()[1], lighthouse_0=lambda: lighthouse()[0], lighthouse_glass=lambda: lighthouse()[1], lighthouse_lamp=lambda: lighthouse()[2])
 
 if __name__ == '__main__':
     import os

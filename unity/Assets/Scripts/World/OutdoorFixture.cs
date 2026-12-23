@@ -273,10 +273,10 @@ namespace Lingmu.World
         void Update()
         {
             bool visible = Shader.GetGlobalFloat("_LingmuLamplight") > .005f;
-            // 12-12 (QR, review round 9): ContactShadow measures the original footprint in Start. Double only the light afterwards (3.89 m diameter) 建议
+            // 12-12 (QR, review round 9): ContactShadow measures the original footprint in Start. Widen only the light afterwards. 12-23 (Claude): 2 -> 2.7, 5.2 m across: at night the town lives by its lamps
             if (streetLamp && pool && !widened)
             {
-                pool.transform.localScale *= 2;
+                pool.transform.localScale *= 2.7f;
                 widened = true;
             }
             if (shop && pool && pool.enabled != visible) ShopLight(visible);

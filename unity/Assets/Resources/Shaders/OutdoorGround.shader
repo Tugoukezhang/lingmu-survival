@@ -55,7 +55,7 @@ Shader "Lingmu/Outdoor Ground"
                     {
                         half wetFloor = .34h * _LingmuWetness;
                         half dusk = saturate((_LingmuLamplight - wetFloor) / (1.0h - wetFloor));
-                        half4 wash = lerp(half4(.20h, .13h, .062h, .08h), half4(.26h, .164h, .116h, .42h), _LingmuNightTone.w);
+                        half4 wash = lerp(half4(.20h, .13h, .062h, .08h), half4(.40h, .245h, .125h, .36h), _LingmuNightTone.w);
                         return half4(mask.rgb, 1.0h) * wash * (mask.a * dusk);
                     }
                     alpha = _LingmuWetness * smoothstep(.09h,.62h,mask.r) * (1-smoothstep(.12h,.4h,mask.b)) * .42h;

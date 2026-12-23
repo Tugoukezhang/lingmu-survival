@@ -33,10 +33,13 @@ namespace Lingmu.World
             {
                 if (leaves) return leaves;
                 leaves = Paint("kit leaves", "Kit/leaves", true);
-                leaves.SetFloat("_Crown", 1); leaves.SetFloat("_Sway", .05f); leaves.SetFloat("_Form", .30f); return leaves;
+                leaves.SetFloat("_Crown", 1); leaves.SetFloat("_Opens", 1); leaves.SetFloat("_Sway", .05f); leaves.SetFloat("_Form", .30f); return leaves;
             }
         }
-        static Material Faces(string piece) => piece.StartsWith("soil_") ? Soil : Solid;
+        // tree_*: trunks. They open in front of the hero together with their crowns.
+        static Material trunks;
+        static Material Trunks { get { if (!trunks) { trunks = Paint("kit trunks", "Kit/sheet", false); trunks.SetFloat("_Opens", 1); } return trunks; } }
+        static Material Faces(string piece) => piece.StartsWith("soil_") ? Soil : piece.StartsWith("tree_") ? Trunks : Solid;
         static Material Cuts(string piece) => piece.StartsWith("crop_") ? Crops : piece.StartsWith("crown_") ? Leaves : Cards;
 
         static Material Paint(string name, string sheet, bool cut)

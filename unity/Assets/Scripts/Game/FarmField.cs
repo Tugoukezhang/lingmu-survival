@@ -17,6 +17,8 @@ namespace Lingmu.Game
         readonly Dictionary<string, PlotView> views = new Dictionary<string, PlotView>();
         Material soilWet;
         float next;
+        // Where ripe crops stand (World/AmbientFx lets them twinkle).
+        internal static readonly List<Vector3> RipeAt = new List<Vector3>();
         const float Pop = .42f;     // a crop that was just planted, grew or was put back springs up in this time
 
         void Start()
@@ -57,7 +59,7 @@ namespace Lingmu.Game
             }
         }
 
-        void OnDestroy() { if (soilWet) Destroy(soilWet); }
+        void OnDestroy() { RipeAt.Clear(); if (soilWet) Destroy(soilWet); }
 
         // 0 on the day of planting, 3 when ripe, the days between shared by the young and the leafy plant.
         static int Stage(FarmPlot p) => Farm.Ripe(p) ? 3 : p.days == 0 ? 0 : p.days / (float)Mathf.Max(1, GameData.Crops[p.crop].days) < .5f ? 1 : 2;
@@ -67,9 +69,11 @@ namespace Lingmu.Game
             var s = GameSession.I.S;
             float gloss = GameTime.PhaseAt(s.clock) == "day" ? .30f : .06f;         // the sheen is sunlight: hardly any at dusk and by night
             if (soilWet.GetFloat("_Smoothness") != gloss) soilWet.SetFloat("_Smoothness", gloss);
+            RipeAt.Clear();
             foreach (var kv in views)
             {
                 var p = Farm.PlotOf(s, kv.Key); var v = kv.Value;
+                if (p.tilled && p.crop != null && Farm.Ripe(p)) RipeAt.Add(v.crop.transform.position);
                 v.soil.gameObject.SetActive(p.tilled);
                 var earth = p.watered ? soilWet : KitMesh.Soil; if (v.soil.sharedMaterial != earth) v.soil.sharedMaterial = earth;
                 string piece = p.tilled && p.crop != null ? $"crop_{p.crop}_{Stage(p)}" : null;

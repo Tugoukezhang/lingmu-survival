@@ -276,7 +276,9 @@ Shader "Lingmu/IslandTop"
                 // Keep the warm tips of the sprigs even in cool tree shade. Fade the sheet edges into the underpainting.
                 half2 margin = .5h - abs(frac(tile) - .5h);
                 half border = smoothstep(.0h, .036h, min(margin.x, margin.y));
-                half3 paint = meadowTex.rgb * lerp(half3(.94h, .99h, .96h), half3(.50h, .76h, 1.05h), fringe);
+                // 12-23 (Claude): its strokes show in loose patches; between them lies the same colour, smoothed (a small mip of the tile).
+                half3 smoothed = SAMPLE_TEXTURE2D_LOD(_MeadowMap, sampler_GrassMap, tile, 5.5).rgb;
+                half3 paint = lerp(smoothed, meadowTex.rgb, lerp(.26h, .72h, smoothstep(.48h, .72h, m1))) * lerp(half3(.94h, .99h, .96h), half3(.50h, .76h, 1.05h), fringe);
                 grassCol = lerp(grassCol, paint, _Orchard * border * (.75h + .17h * fringe));
                 half grassH = lerp(grassTex.a, meadowTex.a, meadowW);
                 half3 macroShift = lerp(half3(0.94h, 0.97h, 1.00h), half3(1.06h, 1.04h, 0.94h), macro);
@@ -311,7 +313,7 @@ Shader "Lingmu/IslandTop"
                 float du = length(float2(ddx(strokeU), ddy(strokeU)));
                 float strokePx = (3.3 / 512.0) / max(du, 1e-5);
                 half resolved = smoothstep(0.5, 1.5, strokePx);
-                grassCol *= 1.0h + (stroke - 0.5h) * _DetailStrength * 0.7h * nearW * strokePatch * resolved * _TickContrast;
+                grassCol *= 1.0h + (stroke - 0.5h) * _DetailStrength * 0.42h * nearW * strokePatch * resolved * _TickContrast;
 
                 // 12-13 (QX-G, ground/stone): A four-metre signed brush tile. Break phase with the existing wash, keeping the strokes still as the lens moves. 建议
                 float2 reliefUV = wxz * .25f + float2(m1, wash) * .13f;
@@ -324,11 +326,12 @@ Shader "Lingmu/IslandTop"
                 half tuft = clamp(meadowTex.g - .49h, -.18h, .18h) * dryPaint;
                 half patchLight = smoothstep(.35h + .055h * dryPaint, .67h - .055h * dryPaint,
                     wash * .69h + macro * .31h + dab * .24h + tuft * .91h);
-                half3 glaze = lerp(half3(.54h, .73h, .84h), half3(.97h, 1.08h, .95h), patchLight);
-                glaze *= 1.0h + tuft * half3(.86h, .42h, -.24h);
+                // 12-23 (Claude): a calm lawn. The washes stay wide but closer in value, and strokes gather in the patches instead of covering everything.
+                half3 glaze = lerp(half3(.70h, .84h, .88h), half3(.96h, 1.06h, .95h), patchLight);
+                glaze *= 1.0h + tuft * half3(.45h, .24h, -.12h);
                 half daylightWeight = half(_SurfaceDetail.x) * (1.0h - .75h * _LingmuNightTone.w);
                 grassCol *= lerp(half3(1, 1, 1), glaze, daylightWeight);
-                grassCol *= 1.0h + grassStroke * lerp(.16h, .29h, strokePatch);
+                grassCol *= 1.0h + grassStroke * lerp(.05h, .22h, strokePatch);
 
                 // Height-eroded transitions: path -> grass, slotG (farm soil / town plaza) -> grass+path, sand -> shoreline
                 // 12-13 (QX-G, ground/stone): Part the verge along tuft tips, leave path centres packed and both solid endpoints untouched. 建议

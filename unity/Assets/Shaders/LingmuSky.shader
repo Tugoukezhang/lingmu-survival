@@ -47,7 +47,7 @@ Shader "Lingmu/Sky"
                 {
                     float2 p = f * (k ? 9.0 : 32.0), id = floor(p);
                     float3 h = frac(float3(id, face + 7 * k + 3) * float3(.1031, .1030, .0973)); h += dot(h, h.yxz + 33.33); h = frac((h.xxy + h.yxx) * h.zyx);
-                    half here = step(k ? .66 : .70, h.z), big = frac(h.z * 57);
+                    half here = step(k ? .62 : .52, h.z), big = frac(h.z * 57);
                     float2 q = p - id - .5 - (h.xy - .5) * .62; float r = length(q);
                     half spark = smoothstep(k ? .030 : .034 + .030 * big, k ? .010 : .012, r);
                     if (k) { half ray = saturate(1 - abs(q.x) * abs(q.y) * 5200) * saturate(1 - r / .105); spark = max(spark, ray * ray); }
