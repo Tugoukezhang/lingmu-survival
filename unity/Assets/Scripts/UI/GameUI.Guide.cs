@@ -319,7 +319,7 @@ namespace Lingmu.UI
             var list = List(b, 12 * GridStep);
             if (photo)
             {
-                var link = Button(list, EndingLines.Text.photo_card.title, Cream, WoodDark, FsBody, () => Open("endingPhoto"), FlatSmall);
+                var link = Button(list, EndingLines.Text.photo_card.title, Cream, WoodDark, FsBody, () => Open("endingPhoto"));
                 ((RectTransform)link.transform).sizeDelta = new Vector2(0, TouchMin);
             }
             if (s.world?.lighthouseLit == true) LampNotes(list);
@@ -332,32 +332,39 @@ namespace Lingmu.UI
                 // 12-13 (QW, owner feedback): 跟踪中的任务用浅叶纸标识。 建议
                 var row = ListRow(list, "goal", 16 * GridStep, on);
                 if (on) row.GetComponent<Image>().sprite = TrackedCard;
-                if (on) Panel(row, "active tab", Grass, Capsule, false).TopL(GridStep, 3 * GridStep, GridStep * .5f, 10 * GridStep);
                 Chip(row, Goals.LineNames[g.line], g.line == "daily" ? SeaTint : g.line == "town" ? LeafTint : Picked)
                     .TopL(2 * GridStep, 5 * GridStep, 12 * GridStep, 6 * GridStep);
                 var instruction = g.id == "guide:return" ? "坐飞艇回家，或在营火边过夜" : g.text.Replace("点右上「", "从「更多」打开「");
                 // 12-12 (QR, review round 9): Emphasise the tracked step and keep the location on its own baseline. 建议
                 // 12-13 (QW, owner feedback): 将指引、地点和操作分列，长内容可换行，选中行单独强调。 建议
-                Label(row, instruction + (g.have >= 0 ? $"（{g.have}/{g.need}）" : ""), FsSub, Ink, on, TextAlignmentOptions.Left).Pad(16 * GridStep, 6 * GridStep, 24 * GridStep, GridStep);
+                // 12-24 (Claude): what to do and where stand together in the middle of the row; the followed one is set in the heading face. 建议
+                string line = instruction + (g.have >= 0 ? $"（{g.have}/{g.need}）" : "");
+                float room = list.rect.width - 40 * GridStep;
+                var what = Label(row, line, FsBody, on ? WoodDark : Ink, on, TextAlignmentOptions.Left);
+                float whatH = Mathf.Min(9 * GridStep, GridCeil(what.GetPreferredValues(line, room, 0).y * TextScale));
+                float rowY = (15.6f * GridStep - whatH - 4.4f * GridStep) * .5f;
+                what.TopL(16 * GridStep, rowY, room, whatH);
+                what.enableAutoSizing = true; what.fontSizeMin = FsMin;
                 string where = g.area == null ? "在面板里做" : g.area == session.Area?.Id ? "就在这个岛" : "在" + Goals.AreaName(g.area);
                 // 12-13 (QW, owner feedback): 将指引、地点和操作分列，长内容可换行，选中行单独强调。 建议
-                Label(row, where, FsMin, Muted, false, TextAlignmentOptions.Left).LowL(16 * GridStep, GridStep, 44 * GridStep, 4 * GridStep);
+                Single(Label(row, where, FsMin, Muted, false, TextAlignmentOptions.Left)).TopL(16 * GridStep, rowY + whatH, 60 * GridStep, 4.4f * GridStep);
                 if (g.area == null)
                 {
                     var captured = g;
                     // 12-12 (QR, review round 9): Align the current state with the full-size track buttons. 建议
                     // 12-12 (QT, precision round): Only the tracked action receives the honey accent.
                     // 12-13 (QW, owner feedback): 将指引、地点和操作分列，长内容可换行，选中行单独强调。 建议
-                    Button(row, "看看", on ? Yellow : CreamDark, WoodDark, FsSub, () => OpenGoalPanel(captured)).TopR(2 * GridStep, 2.5f * GridStep, 20 * GridStep, Target);
+                    Button(row, "看看", on ? Yellow : CreamDark, WoodDark, FsSub, () => OpenGoalPanel(captured)).TopR(2 * GridStep, 2.5f * GridStep, 20 * GridStep, Target).Slim();
                 }
                 // 12-12 (QT, precision round): Separate the current destination from the action buttons. 建议
                 // 12-13 (QW, owner feedback): 将指引、地点和操作分列，长内容可换行，选中行单独强调。 建议
                 // 12-13 (QW, owner feedback): 进行中与可指路同尺寸同基线，进行中不响应点击。 建议
                 else if (on)
                 {
-                    var active = Panel(row, "tracking", Color.white, KeyFace(Grass), false)
-                        .TopR(2 * GridStep, 2.5f * GridStep, 20 * GridStep, Target);
-                    Single(Label(active, "正在指路", FsSub, WoodDark, true)).Pad(14, 6, 14, 2);
+                    // 12-24 (Claude): a state, not a key: flat, without the lip of something to press. 建议
+                    var active = Panel(row, "tracking", Hex("CDE6B6"), Capsule, false)
+                        .TopR(2 * GridStep, 2.5f * GridStep, 20 * GridStep, Target).Slim(7 * GridStep);
+                    Single(Label(active, "正在指路", FsSub, GrassDark, true)).Pad(14, 0, 14, 0);
                 }
                 else
                 {
@@ -365,7 +372,7 @@ namespace Lingmu.UI
                     // 12-12 (QT, precision round): Keep alternative destinations secondary.
                     // 12-13 (QW, owner feedback): 将指引、地点和操作分列，长内容可换行，选中行单独强调。 建议
                     Button(row, "指路", CreamDark, WoodDark, FsSub,
-                        () => { followGoal = id; followShip = false; Close(); RefreshGoal(); }).TopR(2 * GridStep, 2.5f * GridStep, 20 * GridStep, Target);
+                        () => { followGoal = id; followShip = false; Close(); RefreshGoal(); }).TopR(2 * GridStep, 2.5f * GridStep, 20 * GridStep, Target).Slim();
                 }
             }
         }

@@ -87,7 +87,7 @@ namespace Lingmu.UI
             float k = home ? 15f / w : 1;
             Vector4 PaperBounds(Rect r) => new Vector4((r.x + 1) * k - 1, (r.y + 1) * k - 1, r.width * k, r.height * k);
             paint.SetVector("_SkyBounds", PaperBounds(SkyBounds));
-            paint.SetTexture("_Sea", Sea);
+            paint.SetTexture("_Sea", Sea); paint.SetFloat("_Clear", area is ExpeditionArea ? 1 : 0);
             paint.SetTexture("_Icons", Resources.Load<Texture2D>("UI/Map/Landmarks"));
             paint.SetTexture("_Village", Village);
             paint.SetTexture("_Banks", Resources.Load<Texture2D>("UI/Map/Banks"));

@@ -11,11 +11,16 @@ namespace Lingmu.Game
     public partial class TownArea
     {
         // 12-13 (QX-N, numbers/story): Seven spoken beats, the photo and chapter card. The innkeeper writes from the mainland. 建议
-        const float Beat = 2.6f, WideBeat = 3.4f, PhotoHold = 4f, ChapterHold = 5f;
+        const float Beat = 2.6f, WideBeat = 5f, PhotoHold = 4f;
         static readonly string[] ResidentKeys = { "granny", "ali", "lumi" };
         static readonly Vector3[] Marks = {
             new(-2.55f, 0, -3.7f), new(-1.08f, 0, -4), new(.94f, 0, -3.75f)
         };
+        // 12-24 (Claude): "靠紧些！" and yet they stood where they had spoken, metres apart. For the photograph everybody comes together before the gate, the big
+        // friend behind them, the lit tower in the middle of the frame (from lighthouse.pos; tried out with a model of the set). 建议
+        static readonly Vector3[] Together = { new(-1.14f, 0, -4.45f), new(-.70f, 0, -3.84f), new(.44f, 0, -4.42f) };
+        static readonly Vector3 HeroTogether = new(-.20f, 0, -4.76f), PetTogether = new(1.02f, 0, -4.80f), BigTogether = new(1.30f, 0, -3.24f);
+        bool together;
         static readonly Vector2Int[] Steps = { Vector2Int.up, Vector2Int.right, Vector2Int.left, Vector2Int.down };
         Transform guardian;
         Animator guardianAnimator;
@@ -29,17 +34,14 @@ namespace Lingmu.Game
         OrbitCamera ceremonyOrbit;
         PlayerMover photoMover;
         CharacterLife photoLife;
-        Animator photoActor;
-        static readonly int Cheer = Animator.StringToHash("cheer");
-        bool CanCheer => photoActor && photoActor.runtimeAnimatorController && photoActor.HasState(0, Cheer);
         CompanionActor photoPet;
         Vector3 petMark, beside;
         float heroYaw;
-        internal bool DirectingLead => (posing && photoPet) || soupPet;
+        internal bool DirectingLead => (posing && photoPet) || castPet;
         bool orbitWasEnabled, posing, skip;
         Vector3 startEye, photoEye;
         Quaternion startRotation, guardianHome;
-        internal float SweepPhase { get; private set; }
+        BeaconShow beacon;
         internal Vector3 Lantern => tower.transform.position + Vector3.up * tower.LampHeight;
         // 12-13 (QX-N, numbers/story): TownArea.Update advances each frame before the capture coroutines run.
         IEnumerator endingRoutine;
@@ -129,8 +131,10 @@ namespace Lingmu.Game
             public Quaternion rotation;
             public List<Vector3> path;
             float length, before, approach;
-            // Each speaker arrives for their own line. Match the foot cycle to the approach duration.
-            public float WalkTime => Beat * (key == "granny" ? 2f : key == "ali" ? 3f : 4f);
+            // 12-24 (Claude): they used to arrive one by one for their own line, through the pictures of the others and with their backs to us. Now all come the last
+            // few steps together while the guardian wakes, and stand when the first of them speaks. Match the foot cycle to the approach duration. 建议
+            public float WalkTime => Beat * (key == "granny" ? 1.15f : key == "ali" ? .75f : .90f);
+            const float Steps = 2.2f;
             public int leg = 1;
             static readonly int Speed = Animator.StringToHash("Speed");
 
@@ -170,6 +174,15 @@ namespace Lingmu.Game
                 actor.SetPositionAndRotation(end, follow ? Quaternion.RotateTowards(actor.rotation, target, 220 * Time.deltaTime) : target);
             }
 
+            // The last two steps into the picture, then face the lens.
+            public void Closer(Vector3 mark, float t, Vector3 lens)
+            {
+                const float Took = .85f; var way = Vector3.ProjectOnPlane(new Vector3(Mathf.Sign(mark.x - lens.x) * .30f, 0, .34f), Vector3.up); float u = Mathf.SmoothStep(0, 1, t / Took);
+                var at = mark + way * (1 - u); at.y = actor.position.y; var front = Vector3.ProjectOnPlane(lens - mark, Vector3.up);
+                actor.SetPositionAndRotation(at, Quaternion.LookRotation(Vector3.Slerp(-way.normalized, front.normalized, .45f + .55f * Mathf.SmoothStep(0, 1, (t - .3f) / .6f))));
+                striding = false; if (anim && previousRate > 0) NpcIdle.SetPace(anim, key, t < Took ? way.magnitude / Took * 1.5f * Mathf.Sin(Mathf.PI * Mathf.Clamp01(t / Took)) : 0, t < Took + .3f);
+            }
+
             public void Begin()
             {
                 origin = actor.position; rotation = arrivalTurn = actor.rotation;
@@ -180,7 +193,7 @@ namespace Lingmu.Game
                 foreach (var bubble in actor.GetComponentsInChildren<WorldTag>(true)) bubble.SetMood(null, PropFx.Cream);
                 for (int i = 1; i < path.Count; i++) length += Vector3.Distance(path[i - 1], path[i]);
                 // Start offscreen on the last walkable part of the route. A distant porch must not force a sliding sprint.
-                approach = Mathf.Min(length, WalkTime * (1 - Ramp) * NpcIdle.Hurry(key));
+                approach = Mathf.Min(Mathf.Min(length, Steps), WalkTime * (1 - Ramp) * NpcIdle.Hurry(key));
                 anim = actor.GetComponentInChildren<Animator>();
                 if (!anim || !anim.runtimeAnimatorController) return;
                 // 12-13 (QX-N, numbers/story): Only the three patrolling residents appear in this chapter.
@@ -223,7 +236,7 @@ namespace Lingmu.Game
 
         void Stage()
         {
-            posing = true; skip = false;
+            posing = true; skip = false; together = false;
             quietStory = GaleFx.MotionReduced();
             // 12-13 (QX-N, numbers/story): Suspend the escort before borrowing the same resident for the photograph.
             EndEscort();
@@ -241,10 +254,9 @@ namespace Lingmu.Game
             ceremonyOrbit = ceremonyCamera.GetComponent<OrbitCamera>();
             orbitWasEnabled = ceremonyOrbit && ceremonyOrbit.enabled;
             if (ceremonyOrbit) ceremonyOrbit.enabled = false;
-            startEye = ceremonyCamera.transform.position; startRotation = ceremonyCamera.transform.rotation;
-            // Shoot across the path so the chime clears the lamp and Lumi clears the guardian.
-            var look = lighthouse.pos + new Vector3(-.03f, 1, -3.45f);
-            photoEye = look + new Vector3(1.93f, .89f, -4.65f);
+            startEye = ceremonyCamera.transform.position; startRotation = ceremonyCamera.transform.rotation; usualFov = ceremonyCamera.fieldOfView; take = -1;
+            beacon = BeaconShow.Begin(Lantern, lighthouse.pos.y); if (mist) mist.gameObject.SetActive(false);          // the same banks, now with a part to play
+            photoEye = lighthouse.pos + new Vector3(-.76f, 1.16f, -8.45f);
             // 12-05 review: the hero joins the photo, front and centre, facing the camera. 建议：塔基向右 0.25、向南 4.7 米。
             var hero = Session.player;
             if (hero)
@@ -253,7 +265,6 @@ namespace Lingmu.Game
                 if (CanStand(spot)) hero.position = new Vector3(spot.x, hero.position.y, spot.z);
                 photoMover = hero.GetComponent<PlayerMover>();
                 photoLife = hero.GetComponentInChildren<CharacterLife>();
-                photoActor = hero.GetComponentInChildren<Animator>();
                 photoPet = Session.GetComponent<LeadPetFollower>()?.Actor;
                 if (photoPet) petMark = photoPet.SafeNear(spot + new Vector3(1.18f, 0, .16f), photoPet.transform.position);
                 heroYaw = Quaternion.LookRotation(guardian.position - hero.position).eulerAngles.y;
@@ -262,26 +273,79 @@ namespace Lingmu.Game
             Session.ResumeFor("ending setup");
         }
 
-        // Frame the exchange from the path, follow the replies, then clear the bell for the beam.
+        // 12-24 (Claude): the last scene is told like the others: first where we are, then the face of whoever speaks, then the great light, then everybody for the
+        // photograph. One lens used to glide past all of it from behind the traveller, and nobody's face could be read. 建议
+        StoryView EndingFilm(int cue, float t, float span, out int shot, out Vector3 face)
+        {
+            float u = quietStory ? 0 : Mathf.SmoothStep(0, 1, t / span), aspect = ceremonyCamera.aspect; var c = lighthouse.pos; shot = 200 + cue * 10;
+            StoryView Close(int who, float swing, float x, out Vector3 at)
+            {
+                at = residents[who] ? Eyes(residents[who]) : HeroEyes; float s = 1.18f - .08f * u;
+                return StoryView.Face(at, HeroEyes, swing, s, aspect, x).Held(t + who * 3, s);
+            }
+            // nobody's face: only what stands right before the lens is in the way, the gate belongs to the picture
+            StoryView Bay(StoryView view, ref Vector3 at) { at = view.eye + (at - view.eye).normalized * 2.2f; return view; }
+            switch (cue)
+            {
+                case 0:
+                    if (t < 1.15f)
+                    {
+                        face = c + new Vector3(1.05f, 1.12f, -3.1f);
+                        return StoryView.From(c + Vector3.Lerp(new Vector3(-.72f, 1.80f, -8.2f), new Vector3(-.55f, 1.66f, -7.5f), Mathf.SmoothStep(0, 1, t / 1.6f)), face, 34);
+                    }
+                    shot++; face = GuardianEyes; return StoryView.Face(face, HeroEyes, -36, 2.14f - .10f * u, aspect, .57f, .52f).Held(t, 2);
+                case 1:
+                    // the small one in profile against the big one's fur
+                    var small = photoPet ? photoPet.transform.position : guardian.position + new Vector3(-.80f, 0, -.22f);
+                    face = small + Vector3.up * .36f; return StoryView.Face(face, face + new Vector3(.22f, 0, -1), 0, 2.26f - .10f * u, aspect, .37f, .26f, 3, 30).Held(t, 1.8f);
+                case 2: return Close(Granny, 32, .46f, out face);
+                case 3: return Close(1, 34, .46f, out face);
+                case 4: return Close(Lumi, -40, .55f, out face);
+                case 5:
+                    // up, over the heads of the others, until the whole bay lies in the picture
+                    // 12-24 (Claude): from beside the gate: the tower stands free against the sea, the others look up at it from the right.
+                    face = c + Vector3.Lerp(new Vector3(-.7f, 1.8f, -1f), new Vector3(-1.05f, 2.72f, 1f), u);
+                    return Bay(StoryView.From(c + Vector3.Lerp(new Vector3(-3.7f, 1.35f, -7.3f), new Vector3(-4.0f, 2.6f, -7.6f), u), face, 42), ref face);
+                case 8:
+                    face = c + new Vector3(-.9f, 4.5f, 1.5f); return Bay(StoryView.From(c + Vector3.Lerp(new Vector3(-3.85f, 2.2f, -7.6f), new Vector3(-3.95f, 2.45f, -7.9f), u), face, 42), ref face);
+                default:
+                    face = c + new Vector3(-.06f, 1.24f, -4.2f); return StoryView.From(photoEye, face, 32);
+            }
+        }
+
+        // The words of the chapter stand over the live place: the lamp goes on turning, slowly, over a clear sea.
+        void Farewell(float t)
+        {
+            if (!ceremonyCamera) return;
+            Shoot(EndingFilm(8, t, 9, out int shot, out var face), shot, face); StoryLight = lighthouse.pos + new Vector3(.25f, 1.85f, -6.5f);
+            if (beacon) beacon.Show(1, true, ceremonyCamera.transform.position);
+        }
+
         void Pose(float elapsed, int cue, Transform speaker)
         {
-            SweepPhase = Mathf.Clamp01((elapsed - 5 * Beat) / WideBeat);
-            float group = Mathf.SmoothStep(0, 1, (elapsed - 1.53f * Beat) / 1.58f);
-            float wide = Mathf.SmoothStep(0, 1, Mathf.PingPong(SweepPhase * 2, 1));
-            float gather = Mathf.SmoothStep(0, 1, (elapsed - 2 * Beat) / (3 * Beat));
-            var focus = lighthouse.pos + Vector3.Lerp(new Vector3(1.29f, .90f, -3.25f), new Vector3(-.51f, .97f, -3.92f), group);
-            var eye = focus + Vector3.Lerp(new Vector3(-.19f, .65f, -4.24f + .32f * Mathf.Clamp01(elapsed / (Beat * 2))), new Vector3(1.08f, .89f, -4.57f), group);
-            eye = Vector3.Lerp(eye, photoEye, gather) + new Vector3(0, 3.6f, -5.2f) * wide;
-            focus = Vector3.Lerp(focus, lighthouse.pos + new Vector3(-.03f, 1, -3.45f), gather);
-            // Follow the light across the repaired span while keeping the near bank in frame.
-            focus = Vector3.Lerp(focus, Vector3.Lerp(lighthouse.pos, Lantern, .34f), wide);
-            StoryLight = lighthouse.pos + new Vector3(.25f, 1.85f, -6.5f);
-            ceremonyCamera.transform.SetPositionAndRotation(eye, Quaternion.LookRotation(focus - eye));
+            float span = cue == 5 ? WideBeat : Beat, since = elapsed - cue * Beat - (cue > 5 ? WideBeat - Beat : 0);
+            var view = EndingFilm(cue, since, span, out int shot, out var seen);
+            if (cue < 6) Shoot(view, shot, seen);
+            else
+            {
+                if (take != shot) { take = shot; Uncover(); }          // the photograph shows the place as it is
+                ceremonyCamera.transform.SetPositionAndRotation(view.eye, view.turn); ceremonyCamera.fieldOfView = view.fov;
+            }
+            if (cue >= 5) StoryLight = lighthouse.pos + new Vector3(.25f, 1.85f, -6.5f);
+            if (beacon) beacon.Show(Mathf.Clamp01((elapsed - 5 * Beat - .35f) / (WideBeat - .55f)), cue > 5, view.eye);
 
             var hero = Session.player;
-            Vector3 point = cue == 5 ? focus : (speaker ? speaker : guardian).position + Vector3.up;
+            Vector3 point = cue == 5 ? Lantern : (speaker ? speaker : guardian).position + Vector3.up;
             bool picture = cue >= 6;
+            if (picture && !together)
+            {
+                // The cut to the photograph hides the way there.
+                together = true; var big = lighthouse.pos + BigTogether; guardian.position = new Vector3(big.x, guardian.position.y, big.z);
+                if (hero) { var spot = lighthouse.pos + HeroTogether; if (CanStand(spot)) hero.position = new Vector3(spot.x, hero.position.y, spot.z); }
+                if (photoPet) { petMark = photoPet.SafeNear(lighthouse.pos + PetTogether, petMark); photoPet.Warp(petMark); photoPet.Face(photoEye, 1); }
+            }
             guardian.rotation = guardianHome * Quaternion.Euler(0, Mathf.Lerp(28, 0, Mathf.SmoothStep(0, 1, (elapsed - 5 * Beat) / WideBeat)), 0);
+            if (picture) guardian.rotation = Quaternion.LookRotation(Vector3.ProjectOnPlane(guardian.position - photoEye, Vector3.up));          // the model itself looks back along the root
             if (picture) point = photoEye;
             // Watch the small companion nuzzle in, then follow the guardian's reply.
             if (!quietStory && cue == 1 && photoPet)
@@ -306,6 +370,11 @@ namespace Lingmu.Game
             {
                 if (!guest.actor) continue;
                 bool talking = guest.actor == speaker;
+                if (picture)
+                {
+                    guest.Closer(lighthouse.pos + Together[System.Array.IndexOf(ResidentKeys, guest.key)], cue == 7 || quietStory ? 9 : since, photoEye);
+                    if (guest.life) guest.life.StoryLook(photoEye, talking); continue;
+                }
                 float fraction = elapsed / guest.WalkTime;
                 Vector3 at = talking && hero && !picture ? hero.position + Vector3.up : point;
                 // A listener turns part way with the torso. The eyes and shoulders complete the turn.
@@ -313,6 +382,7 @@ namespace Lingmu.Game
                 guest.Walk(fraction, picture ? photoEye : address, cue < 7);
                 if (!guest.striding && guest.life) guest.life.StoryLook(picture ? photoEye : at, talking);
             }
+            EndingHands(cue, since);
             if (!photoPet || cue == 7) return;
             if (cue == 0 && elapsed > 1.18f)
                 photoPet.Walk(beside, 1.18f, Time.deltaTime);
@@ -327,6 +397,32 @@ namespace Lingmu.Game
                 photoPet.Stop(Time.deltaTime);
                 // The companion keeps looking up at the guardian while the group watches it.
                 photoPet.Look(cue == 1 ? guardian.position + Vector3.up : point, Time.deltaTime);
+            }
+        }
+
+        // How each of them stands in the photograph. The free hand is on the side where nobody else is.
+        static (HandAct act, bool left) PhotoAct(string who) => who switch { "granny" => (HandAct.Clasp, false), "ali" => (HandAct.Hips, false), "lumi" => (HandAct.Peace, true), _ => (HandAct.Peace, false) };
+
+        void EndingHands(int cue, float t)
+        {
+            if (quietStory) return;
+            void Do(string who, float from, float to, HandAct act, Vector3? at = null, bool left = false)
+            {
+                if (t < from || t >= to) return;
+                var life = who == "hero" ? photoLife : guests.Find(g => g.key == who)?.life; if (life) life.Perform(act, at, left);
+            }
+            switch (cue)
+            {
+                case 0: Do("hero", .4f, 9, HandAct.Clasp); break;
+                case 1: Do("hero", .2f, 9, HandAct.Heart); break;
+                case 2: Do("granny", 0, 1.15f, HandAct.Clasp); Do("granny", 1.15f, 2.5f, HandAct.Welcome); break;                                                  // 孩子，镇上的风铃都跟着亮堂了！
+                case 3: Do("ali", 0, 1.35f, HandAct.Point, Lantern); Do("ali", 1.35f, 9, HandAct.Fist); Do("granny", .3f, 9, HandAct.Heart); break;                       // 比爷爷图纸上画的还亮！
+                case 4: Do("lumi", 0, 1.5f, HandAct.Point, Lantern); Do("lumi", 1.5f, 9, HandAct.Clasp); Do("ali", 0, 9, HandAct.Hips); Do("granny", .4f, 9, HandAct.Clasp); break;     // 看，雾晶正和风铃一起呼吸。
+                case 5: Do("hero", 0, 1.3f, HandAct.Startle); Do("hero", 1.3f, 9, HandAct.Cheer); Do("ali", .9f, 3.6f, HandAct.Cheer); Do("lumi", 1.2f, 3.9f, HandAct.Cheer); Do("granny", .5f, 9, HandAct.Heart); break;
+                case 6 or 7:                                                                                                                              // 靠紧些，咱们留张合影吧！
+                    Do("granny", 0, 1.25f, HandAct.Welcome);
+                    foreach (var who in new[] { "granny", "ali", "lumi", "hero" }) { var (act, left) = PhotoAct(who); Do(who, who == "granny" ? 1.25f : who == "hero" ? 1.1f : .7f, 99, act, null, left); }
+                    break;
             }
         }
 
@@ -370,17 +466,23 @@ namespace Lingmu.Game
                 if (!write.Saved || !CanShow()) yield break;
             }
             RefreshTower();
+            if (!S.world.endingPlayed)
+            {
+                // clouds close over the result card and open on the shore
+                bool there = false; TravelIris.Blink(() => there = true, TravelIris.Busy ? 0 : TravelIris.Closing);
+                for (float w = 0; !there && w < 2 && CanShow(); w += Time.unscaledDeltaTime) yield return null;
+                if (!CanShow() || !Camera.main) yield break;
+            }
             Stage();
             // 12-13 (QX-S, save/flow): A missing picture alone does not mean the player owes another ceremony.
             bool retake = S.world.endingPlayed;
             skip = retake;
             var lines = EndingLines.Text;
             // 12-13 (QX-N, numbers/story): Keep beats independent of actor availability. A missing speaker falls back to a caption. 建议
-            bool wave = CanCheer;
             if (!skip && photoPet)
             {
-                beside = photoPet.SafeNear(guardian.position + new Vector3(-.46f, 0, -.66f), petMark);
-                photoPet.Warp(photoPet.SafeNear(beside + new Vector3(-.21f, 0, -.68f), petMark));
+                beside = photoPet.SafeNear(guardian.position + new Vector3(-.80f, 0, -.22f), petMark);
+                photoPet.Warp(photoPet.SafeNear(beside + new Vector3(-.52f, 0, -.46f), petMark));
                 photoPet.Face(guardian.position, 1);
                 photoPet.Gesture("hop");
             }
@@ -401,15 +503,6 @@ namespace Lingmu.Game
                 };
                 SpeakLine(speaker, line);
                 if (cue == 0) PetClips.Guardian(guardianAnimator, "calm", fade: .22f);
-                if (cue >= 2 && cue <= 5)
-                {
-                    foreach (var guest in guests)
-                    {
-                        if (!guest.anim || !guest.anim.runtimeAnimatorController) continue;
-                        if (guest.actor == speaker) guest.anim.CrossFadeInFixedTime("happy", .22f, 0, 0);
-                        else if (!guest.striding) guest.anim.CrossFadeInFixedTime("Move", .24f, 0);
-                    }
-                }
                 if (cue == 1 && photoPet) photoPet.Love();
                 bool guardianReply = cue == 1;
                 // 12-13 (QX-N, numbers/story): A single bright accent follows the tilt, then the lead joins the front row. 建议
@@ -430,12 +523,6 @@ namespace Lingmu.Game
                         guardianReply = false;
                         PetClips.Guardian(guardianAnimator, "happy", fade: .18f);
                     }
-                    if (cue == 6 && t >= 1.36f && wave)
-                    {
-                        photoActor.speed = 1;
-                        photoActor.CrossFadeInFixedTime(Cheer, .32f, 0, 0);
-                        wave = false;
-                    }
                     Pose(offset + t, cue, speaker);
                     if (t == 0) endingUI.EndingCaption(line, speaker);
                     yield return null;
@@ -447,8 +534,7 @@ namespace Lingmu.Game
             {
                 if (photoMover) photoMover.FaceTowards(photoEye, true);
                 Session.player.GetComponentInChildren<Blink>()?.ForPortrait();
-                if (CanCheer) photoActor.Play(Cheer, 0, .125f);
-                if (photoLife) photoLife.PhotoPose();
+                if (photoLife) photoLife.PhotoPose(PhotoAct("hero").act);
             }
             if (photoPet)
             {
@@ -466,6 +552,7 @@ namespace Lingmu.Game
                 if (!guest.anim || !guest.anim.runtimeAnimatorController) continue;
                 guest.anim.Play("Move", 0, guest.key == "lumi" ? .32f : guest.key == "ali" ? .55f : .18f);
                 guest.anim.Update(0);
+                var (act, left) = PhotoAct(guest.key); if (guest.life) guest.life.PhotoPose(act, left);
             }
             // 12-13 (QX-S, save/flow): Photo failures have the same exit. Reload can retake a missing picture without paying again.
             S.world.endingPlayed = true;
@@ -510,8 +597,8 @@ namespace Lingmu.Game
             if (!CanShow()) yield break;
             // 12-13 (QX-N, numbers/story): Give the end card its full hold even after a save retry.
             endingUI.ShowChapterEnd(FinishEnding);
-            float closeAt = Time.time + ChapterHold;
-            while (posing && CanShow() && Time.time < closeAt) yield return null;
+            // The page waits for the player; who puts the phone down finds the town again after a minute.
+            for (float t = 0; posing && CanShow() && t < 60; t += Time.deltaTime) { Farewell(t); yield return null; }
         }
 
         // 12-13 (QX-S, save/flow): Before staging the result may have left the mover disabled. Release both ending-owned pauses.
@@ -522,17 +609,18 @@ namespace Lingmu.Game
             try
             {
                 if (!posing) return;
-                SweepPhase = 0;
+                Uncover();
+                if (beacon) Destroy(beacon.gameObject);
+                beacon = null;
                 if (guardian) guardian.rotation = guardianHome;
                 StoryLight = null;
                 posing = false;
                 if (photoLife) photoLife.StoryLook(null, false);
-                if (CanCheer) photoActor.CrossFadeInFixedTime("Move", .16f, 0);
-                photoMover = null; photoActor = null; photoLife = null; photoPet = null;
+                photoMover = null; photoLife = null; photoPet = null;
                 foreach (var guest in guests) guest.Restore();
                 guests.Clear();
                 if (guardian && Session && Session.Area == this) { resting = null; RestGuardian(); }
-                if (ceremonyCamera) ceremonyCamera.transform.SetPositionAndRotation(startEye, startRotation);
+                if (ceremonyCamera) { ceremonyCamera.transform.SetPositionAndRotation(startEye, startRotation); ceremonyCamera.fieldOfView = usualFov; }
                 if (ceremonyOrbit && orbitWasEnabled) { ceremonyOrbit.enabled = true; ceremonyOrbit.Snap(); }
                 // 12-13 (QX-N, numbers/story): A later soup exchange must not restore a stale pre-photo camera.
                 ceremonyCamera = null; ceremonyOrbit = null;

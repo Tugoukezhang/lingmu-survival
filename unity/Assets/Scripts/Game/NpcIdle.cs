@@ -90,7 +90,7 @@ namespace Lingmu.Game
                 bubble.SetMood(line, PropFx.Cream);
                 var life = GetComponentInChildren<CharacterLife>();
                 if (life) life.Greet(line, gestureUntil);
-                if (wave != 0) anim.CrossFadeInFixedTime(wave, .16f, 0, 0);
+                if (!(life && life.Play(HandAct.Wave, 2.1f)) && wave != 0) anim.CrossFadeInFixedTime(wave, .16f, 0, 0);
             }
             nearby = close;
             bool moving = false;
@@ -162,6 +162,13 @@ namespace Lingmu.Game
         }
 
         // 12-13 (QX-H, characters): A bounded turn avoids the long tail of an asymptotic rotation. 建议
-        void Turn(Quaternion want) => transform.rotation = Quaternion.RotateTowards(transform.rotation, want, Time.deltaTime * 430f);
+        // 12-24 (Claude): at 430 degrees a second a body flicked round like a weathercock. It gathers way, turns, and settles; the boots step along (Footing).
+        float turning;
+        void Turn(Quaternion want)
+        {
+            float left = Quaternion.Angle(transform.rotation, want), dt = Time.deltaTime;
+            turning = left < .2f ? 0 : Mathf.MoveTowards(turning, Mathf.Min(230, 34 + 5.2f * left), dt * 900);
+            transform.rotation = left < .2f ? want : Quaternion.RotateTowards(transform.rotation, want, dt * Mathf.Max(24, turning));
+        }
     }
 }

@@ -27,21 +27,20 @@ namespace Lingmu.UI
             RetireBox(); dim.color = new Color(.14f, .12f, .10f, .22f);
             box = Rect("screen", modalSafe).Fill(); return box;
         }
+        // 12-23 (Claude, owner: faces and UI first): The resident stands in the scene, close enough to read the face. The painted bust beside
+        // the same person in the round is gone, the sheet is slim, and the choices are as light as the rest of the game. 建议
+        const float TalkSheet = 22 * GridStep, ChoiceWidth = 36 * GridStep, ChoiceHeight = 10 * GridStep;
+        string giftReply;
         void FillNpc(string npc)
         {
             // 12-12 (QR, review round 9): Preserve close framing without full-screen depth of field. 建议
             OrbitCamera.Close = true;
             var s = session.S; var n = GameData.Npcs[npc];
             bool first = poppedFor != openPanel; poppedFor = openPanel;
-            // 12-12 (QT, precision round): Dim only when reading a request or choosing a gift. 建议
             var scr = NewScreen();
-            if (npcTab != "talk") dim.color = Scrim;
-            // 12-13 (QU, review round 10): Reserve the same left edge during errands so a covered pet never peeks out on a page switch. 建议
-            // 12-13 (QW, owner feedback): 送礼时按面板左侧余宽收拢立绘，窄安全区也留出间隙。 建议
-            float portraitW = 54 * GridStep;
-            if (npcTab == "gift") portraitW = Mathf.Min(portraitW, scr.rect.width - GiftRight - GiftWidth - 6 * GridStep);
-            var area = Rect("portrait area", scr).LowL(4 * GridStep, 0, portraitW, portraitW * 1.58f);
-            var focus = area.gameObject.AddComponent<TalkFocus>();
+            // A request is read on a sheet of its own. The other two pages are played in the scene.
+            dim.color = npcTab != "quest" ? new Color(.14f, .12f, .10f, .05f) : haze.Show() ? Color.clear : Scrim;
+            var focus = Rect("stage", scr).LowL(0, 0, 1, 1).gameObject.AddComponent<TalkFocus>();
             talkResidents ??= FindObjectsByType<NpcIdle>(FindObjectsSortMode.None);
             if (npcTab == "quest")
             {
@@ -49,96 +48,65 @@ namespace Lingmu.UI
                 focus.Bind(session, talkResidents, null);
                 QuestBox(scr, s, npc, n); subFor = npcTab; return;
             }
-            // 12-13 (QU, review round 10): Anchor the painting and contact shadow to the protected rectangle. 建议
-            var portrait = Kit6("npc_" + npc) ?? Resources.Load<Sprite>("UI/Portraits/npc_" + npc) ?? Resources.Load<Sprite>("Icons/Npcs/npc_" + npc);
-            Panel(area, "contact", Hex("3E2F26", .24f), SoftBlob, false).LowL(0, 0, portraitW, 96);
-            var art = KitGlyph(area, "portrait", portrait);
-            art.rectTransform.Fill(); UiMotion.Bob(art, 3, .35f);
             string spoken = null;
             if (npcTab == "talk")
             {
-                // 12-13 (QW, owner feedback): 对话底纸让出场景高度，名牌、好感和正文分层排列。 建议
-                // 12-13 (QW, owner feedback): 顶行专放说话人信息，正文和翻页星分开。 建议
-                var note = Panel(scr, "note", Color.white, SpeechCard).LowR(6 * GridStep, 5 * GridStep, Mathf.Min(scr.rect.width - 64 * GridStep, 140 * GridStep), 30 * GridStep);
+                var note = Panel(scr, "note", Color.white, SpeechCard)
+                    .Dock(.5f, 0, .5f, 0, 0, 4 * GridStep, Mathf.Min(scr.rect.width - 10 * GridStep, 132 * GridStep), TalkSheet);
                 if (first) UiMotion.PopIn(note);
-                // 12-13 (QW, owner feedback): 对话底纸让出场景高度，名牌、好感和正文分层排列。 建议
-                // 12-13 (QW, owner feedback): 姓名签锚在纸边，只向外露出上沿，底部与身份标签对齐。 建议
-                var plate = Panel(note, "name", Color.white, NameTab, false).TopL(4 * GridStep, -12, 28 * GridStep, 82);
+                // 12-13 (QW, owner feedback): 姓名签锚在纸边，只向外露出上沿。 建议
+                float tab = 7 * GridStep + n.name.Length * FsHeading * TextScale;
+                var plate = Panel(note, "name", Color.white, NameTab, false).TopL(4 * GridStep, -3.6f * GridStep, tab, 7 * GridStep);
                 // 12-13 (QV, review round 11): Include the raised nameplate in the protected dialogue area.
                 focus.cardTop = plate;
-                // 12-13 (QW, owner feedback): 云朵与姓名不共列，职业完全收进纸内。 建议
-                KitImage(plate, "orn_cloud", 52).TopL(18, 15, 52, 48);
-                Single(Label(plate, n.name, FsHeading, WoodDark, true)).Pad(78, 6, 18, 0);
-                Chip(note, n.role, LeafTint, 192, 48).TopL(34 * GridStep, 22, 20 * GridStep, 48);
+                Single(Label(plate, n.name, FsHeading, WoodDark, true)).Pad(1.5f * GridStep, .4f * GridStep, 1.5f * GridStep, 0);
+                Single(Label(note, n.role, FsMin, Muted, true, TextAlignmentOptions.Left)).TopL(6 * GridStep + tab, GridStep, 30 * GridStep, 4 * GridStep);
                 int f = Town.FriendOf(s, npc), hearts = Town.Hearts(f);
-                // 12-13 (QW, owner feedback): 对话底纸让出场景高度，名牌、好感和正文分层排列。 建议
-                // 12-13 (QW, owner feedback): 好感标签与职业标签共用基线。 建议
-                var row = Panel(note, "hearts", CreamDark, Capsule, false).TopL(56 * GridStep, 22, 43 * GridStep, 48);
-                // 12-13 (QU, review round 10): Keep the maximum value on the same line as the pulsing heart. 建议
-                // 12-13 (QW, owner feedback): 数值上下收在标签内。 建议
-                Single(Label(row, $"好感 {f}/100", FsMin, Ink, true, TextAlignmentOptions.Right)).TopL(12, 2, 172, 44);
+                var row = Rect("hearts", note).TopR(4 * GridStep, GridStep, 40 * GridStep, 4 * GridStep);
+                Single(Label(row, $"好感 {f}/100", FsMin, Muted, true, TextAlignmentOptions.Right)).Pad(0, 0, 18 * GridStep + 6, 0);
                 for (int i = 0; i < 5; i++)
                 {
                     // 12-13 (QU, review round 10): Centre the pulse on the heart receiving this point, including a newly completed heart. 建议
-                    var h = KitImage(row, "heart", 40); h.Dock(0, .5f, .5f, .5f, 210 + i * 42, 0, 40, 40);
-                    if (i >= hearts) h.color = new Color(.85f, .72f, .67f, .43f);
+                    var h = KitImage(row, "heart", 34); h.Dock(1, .5f, .5f, .5f, (i - 4.5f) * 3.6f * GridStep, 0, 34, 34);
+                    if (i >= hearts) h.color = new Color(.85f, .72f, .67f, .40f);
                     if (pendingTalkGain > 0 && i == Town.Hearts(f - 1) && row.gameObject.activeInHierarchy && canvas.isActiveAndEnabled)
                     {
                         focus.Pulse(h, pendingTalkGain);
                         pendingTalkGain = 0;
                     }
                 }
-                // 12-13 (QW, owner feedback): 对话底纸让出场景高度，名牌、好感和正文分层排列。 建议
-                // 12-13 (QW, owner feedback): 把引号收进上方装饰行。 建议
-                // 12-13 (QW, owner feedback): 引号与正文分行，保留足够字高。 建议
-                Single(Label(note, "”", FsDisplay, Hex("BD986E"), true)).TopR(3 * GridStep, 12, 6 * GridStep, 7 * GridStep);
-                Panel(note, "speaker rule", Rule, FlatSmall, false).Pad(44, 200, 44, 86);
-                KitImage(note, "deco_rule_wave_dots", 200).LowL(62, 12, 200, 36);
                 string line = talkNpc == npc ? talkLine : "";
-                // 12-13 (QW, owner feedback): 对话底纸让出场景高度，名牌、好感和正文分层排列。 建议
-                var text = Label(note, "「" + line + "」", FsBody, Ink, false, TextAlignmentOptions.TopLeft);
-                // 12-13 (QW, owner feedback): 正文避开首行、下方装饰线与翻页星。 建议
-                text.Pad(5 * GridStep, 5 * GridStep, 11 * GridStep, 10 * GridStep); text.lineSpacing = 18;
-                text.enableAutoSizing = true; text.fontSizeMin = FsMin; text.fontSizeMax = FsBody * TextScale;
+                var text = Label(note, line, FsHeading, Ink, false, TextAlignmentOptions.TopLeft);
+                text.Pad(5 * GridStep, 2 * GridStep, 10 * GridStep, 6.6f * GridStep); text.lineSpacing = 10;
+                text.enableAutoSizing = true; text.fontSizeMin = FsMin; text.fontSizeMax = FsHeading * TextScale;
                 if (first || typedFor != line) { typedFor = spoken = line; StartCoroutine(TypeOut(text)); }
                 // 12-13 (QW, owner feedback): 对话底纸让出场景高度，名牌、好感和正文分层排列。 建议
                 var skip = TapSurface(note);
                 skip.onClick.AddListener(() => text.maxVisibleCharacters = int.MaxValue);
-                var more = KitImage(note, "badge_star_gold", 62); more.LowR(32, 18, 62, 62); UiMotion.Bob(more, 4, .55f);
+                var more = KitImage(note, "badge_star_gold", 44); more.LowR(3 * GridStep, 2 * GridStep, 44, 44); UiMotion.Bob(more, 4, .55f);
             }
             var errand = Errands.Today(s, npc);
-            // 12-12 (QT, precision round): Preview today's actual request on the conversation screen without changing availability. 建议
             // 12-13 (QX-N, numbers/story): Replies can be made immediately in the resident's own card.
-            bool ready = Town.Offers(s, npc).Any() || Town.ActiveOf(s, npc).Any(q => (q.type == "reply" && !Town.Legacy(s, q)) || Town.Missing(s, q.id).Count == 0)
-                || errand != null && !errand.done && Inventory.CountOf(s.inventory, errand.item) >= errand.n;
-            if (npcTab == "talk" && errand != null && !errand.done)
+            bool handIn = errand != null && !errand.done && Inventory.CountOf(s.inventory, errand.item) >= errand.n;
+            bool offered = Town.Offers(s, npc).Any(), active = Town.ActiveOf(s, npc).Any();
+            bool ready = offered || handIn || Town.ActiveOf(s, npc).Any(q => (q.type == "reply" && !Town.Legacy(s, q)) || Town.Missing(s, q.id).Count == 0);
+            // 12-23 (Claude): What a choice leads to is written on the choice. The slip that hung over the resident's head is gone.
+            string wish = errand != null && !errand.done ? $"想要{Name(errand.item)} ×{errand.n}" : offered ? "有新的事拜托你" : active ? "进行中" : "今天没有别的事";
+            bool given = s.town?.giftDay != null && s.town.giftDay.TryGetValue(npc, out var day) && day == s.day;
+            int left = Town.GiftsLeft(s, npc);
+            var acts = new List<(string key, string label, string note)>
             {
-                // 12-13 (QW, owner feedback): 对话底纸让出场景高度，名牌、好感和正文分层排列。 建议
-                // 12-13 (QW, owner feedback): 使用折角委托纸，和对话框的纸色分层。 建议
-                var slip = Panel(scr, "request slip", Color.white, RequestCard, false).Dock(.5f, 1, .5f, 1, 0, -10 * GridStep, 52 * GridStep, 15 * GridStep);
-                // 12-13 (QV, review round 11): The optional request defines the upper edge of the stage.
-                focus.request = slip;
-                // 12-13 (QW, owner feedback): 物品槽随分类取色，图、标题和数量的基线对齐。 建议
-                var token = Medal(slip, "sample", 104, TabColor(TabOf(errand.item))).TopL(20, 20, 104, 104);
-                KitGlyph(token, "item", Icon(errand.item)).rectTransform.Fill(10);
-                Label(slip, "委托", FsBody, WoodDark, true, TextAlignmentOptions.Left).TopL(146, 20, 242, 50);
-                Single(Label(slip, $"{Name(errand.item)} ×{errand.n}", FsSub, Ink, false, TextAlignmentOptions.Left)).TopL(146, 74, 324, 46);
-                KitGlyph(slip, "fold", Kit5("deco_corner_fold")).TopR(5, 4, 46, 46);
-            }
-            var acts = new List<(string key, string label)>
-            {
-                ("gift", $"送礼（剩 {Town.GiftsLeft(s, npc)} 次）"), ("quest", "委托")
+                ("gift", "送礼", given ? "今天已经送过了" : left > 0 ? $"这周还能送 {left} 次" : "这周已经送满了"), ("quest", "委托", wish)
             };
             // 12-13 (QX-N, numbers/story): Give Ali the same spare choice slot as the shopkeeper after the lighthouse.
-            if (n.shop) acts.Add(("shop", "杂货铺"));
-            else if (npc == "ali" && !GameSession.Store.ReadOnly && Irrigation.Offered(s)) acts.Add(("irrigate", "铺灌溉管"));
-            acts.Add(("bye", "再见"));
+            if (n.shop) acts.Add(("shop", "杂货铺", "种子、工具和点心"));
+            else if (npc == "ali" && !GameSession.Store.ReadOnly && Irrigation.Offered(s)) acts.Add(("irrigate", "铺灌溉管", "早上浇水更省力"));
+            acts.Add(("bye", "再见", null));
             // 12-13 (QW, owner feedback): 高密度屏按真实触区拉开相邻选项，上缘仍留在安全区。 建议
-            float pitch = Mathf.Clamp(UiPress.TapSize(modalSafe), 16 * GridStep, 17 * GridStep);
+            float pitch = Mathf.Clamp(UiPress.TapSize(modalSafe), 11.5f * GridStep, 17 * GridStep), foot = TalkSheet + 9 * GridStep;
             for (int i = 0; i < acts.Count; i++)
             {
-                var (key, label) = acts[i]; bool on = npcTab == key;
-                // 12-13 (QW, owner feedback): 普通分支使用浅纸卡片，深色只表示当前分支或按下。
+                var (key, label, about) = acts[i]; bool on = npcTab == key;
                 var bt = Button(scr, label, Cream, Ink, KeyType, () =>
                 {
                     if (key == "bye") { Close(); return; }
@@ -157,27 +125,38 @@ namespace Lingmu.UI
                         return;
                     }
                     npcTab = npcTab == key ? "talk" : key; selectedGift = null; questPage = null; Fill(openPanel);
-                }, tab: true);
-
-                // 12-13 (QW, owner feedback): 最后一张卡与对白的间隔固定。 建议
-                bt.LowR(6 * GridStep, 40 * GridStep + (acts.Count - 1 - i) * pitch, 37 * GridStep, Target);
+                });
+                bt.LowR(5 * GridStep, foot + (acts.Count - 1 - i) * pitch, ChoiceWidth, ChoiceHeight);
                 // 12-13 (QV, review round 11): The first option reaches furthest towards the speaker.
                 if (i == 0) focus.choices = (RectTransform)bt.transform;
-                // 12-13 (QW, owner feedback): 去掉尾巴，图标左距为参考屏的 16 像素，文字按同一列起排。 建议
-                var ico = KitImage(bt.transform, key switch { "gift" => "heart", "quest" => "hud_quest", "shop" => "hud_shop", "irrigate" => "act_water", _ => "act_door" }, 54);
-                ico.Dock(0, .5f, 0, .5f, 2 * GridStep, 0, 54, 54);
+                var ico = KitImage(bt.transform, key switch { "gift" => "heart", "quest" => "hud_quest", "shop" => "hud_shop", "irrigate" => "act_water", _ => "act_door" }, 56);
+                ico.Dock(0, .5f, 0, .5f, 2 * GridStep, 2, 56, 56);
                 var caption = bt.GetComponentInChildren<TextMeshProUGUI>();
                 caption.alignment = TextAlignmentOptions.Left;
                 // 12-13 (QW, owner feedback): 给委托红点留独立空间。 建议
-                caption.Pad(9 * GridStep, 0, key == "quest" ? 54 : 2 * GridStep, 0);
+                caption.Pad(9.5f * GridStep, about == null ? .6f * GridStep : 4.4f * GridStep, key == "quest" && ready ? 4.5f * GridStep : 2 * GridStep, about == null ? 0 : .7f * GridStep);
+                if (about != null)
+                    Single(Label(bt.transform, about, FsMin, Muted, false, TextAlignmentOptions.Left)).Pad(9.5f * GridStep, .8f * GridStep, 1.5f * GridStep, 5.7f * GridStep);
                 var press = bt.GetComponent<UiPress>();
                 press.Icon(ico); press.Choice(on);
                 // 12-13 (QW, owner feedback): 对话底纸让出场景高度，名牌、好感和正文分层排列。 建议
                 if (key == "quest" && ready) Badge(bt.transform, GridStep, GridStep);
             }
-            if (npcTab == "gift") GiftBox(scr, s, npc, n);
+            if (npcTab == "gift")
+            {
+                focus.choices = GiftBox(scr, s, npc, n);
+                // The resident answers a present in person, not only on the receipt.
+                if (!string.IsNullOrEmpty(giftReply))
+                {
+                    spoken = giftReply; giftReply = null;
+                    float wide = Mathf.Min(50 * GridStep, scr.rect.width - GiftRight - GiftWidth - 6 * GridStep);
+                    var reply = Panel(scr, "note", Color.white, SpeechCard, false).LowL(3 * GridStep, 4 * GridStep, wide, 14 * GridStep);
+                    UiMotion.PopIn(reply); focus.cardTop = reply;
+                    Label(reply, spoken, FsBody, Ink).Pad(2.5f * GridStep, 1.5f * GridStep, 2.5f * GridStep, GridStep);
+                }
+            }
             // 12-13 (QV, review round 11): All safe-area anchors exist before the first projection.
-            focus.Bind(session, talkResidents, npcTab == "talk" ? npc : null, spoken);
+            focus.Bind(session, talkResidents, npc, spoken);
             subFor = npcTab;
         }
         // 12-12 (QT, precision round): Option text now uses the shared Ivory ink. Preserve the original typewriter timing. 建议
@@ -200,7 +179,7 @@ namespace Lingmu.UI
             CloseButton(r, () => { npcTab = "talk"; Fill(openPanel); }, Target).TopR(8, 0, Target, Target);
             return r;
         }
-        void GiftBox(RectTransform scr, GameState s, string npc, NpcDef n)
+        RectTransform GiftBox(RectTransform scr, GameState s, string npc, NpcDef n)
         {
             var bx = SubBox(scr, $"送{n.name}一件礼物");
             // 12-12 (QT, precision round): Group the preference stickers above the gift scroll. 建议
@@ -259,6 +238,7 @@ namespace Lingmu.UI
                 if (r.ok) GameAudio.Play(r.taste == "love" || r.taste == "like" ? "happy" : "pick");
                 string mood = r.taste == "love" ? "非常开心！" : r.taste == "like" ? "很高兴" : r.taste == "dislike" ? "不太喜欢……" : "收下了";
                 selectedGift = null;
+                if (r.ok) giftReply = r.taste switch { "love" => "哇！这正是我最喜欢的！", "like" => "真好呀，谢谢你！", "dislike" => "唔……你的心意我收下了。", _ => "谢谢你，还惦记着我。" };
                 session.AfterAction(r.ok ? ResidentReceipt(s, npc, before, $"送出{Name(item)}，{n.name}{mood}") :
                     r.reason == "gifted" ? "今天已经送过了" : r.reason == "week" ? "这周已经送了 2 次" : "这件物品不能送");
                 if (r.ok && r.gain > 0 && toasts.Count > 0) Lingmu.World.GameplayFx.Celebrate(toasts[toasts.Count - 1].r);
@@ -266,6 +246,7 @@ namespace Lingmu.UI
             // 12-12 (QT, precision round): Keep a full thumb target and space for long names. 建议
             // 12-13 (QW, owner feedback): 送礼与委托使用一致的外边距，奖励和提交操作分区。 建议
             give.LowR(4 * GridStep, 3 * GridStep, 30 * GridStep, Target); give.interactable = can && selectedGift != null;
+            return bx;
         }
         static string GiftLine(string npc, string id) => $"送出{Name(id)}：" + (Town.GiftTaste(npc, id) switch
         { "love" => "最喜欢！好感 +10", "like" => "喜欢，好感 +5", "dislike" => "不太喜欢，好感 −3", _ => "好感 +2" });
@@ -278,7 +259,7 @@ namespace Lingmu.UI
             // 12-12 (QT, precision round): Pin the resident and folded note to a single commission page. 建议
             var portrait = Kit6("npc_" + npc) ?? Resources.Load<Sprite>("Icons/Npcs/npc_" + npc) ?? Resources.Load<Sprite>("UI/Portraits/npc_" + npc);
             var heading = Ribbon(bx, $"{n.name}的委托", "hud_quest", 580, false);
-            if (portrait) heading.Find("emblem/icon").GetComponent<Image>().sprite = portrait;
+            if (portrait) { var face = (RectTransform)heading.Find("emblem/icon"); face.GetComponent<Image>().sprite = portrait; face.Fill(4); }
             CloseButton(bx, () => { npcTab = "talk"; Fill(openPanel); }, Target).TopR(12, 2, Target, Target);
 
             var pages = new List<string>();
@@ -488,26 +469,31 @@ namespace Lingmu.UI
     }
 
     // 12-13 (QU, review round 10): Check the camera, safe area and foot shadows after their Updates and before coroutine captures. 建议
+    // 12-23 (Claude): Over the hero's shoulder, waist up, on whichever side is clear. The old two-shot from the side left both faces the
+    // size of a coin. Whatever small thing stands between the lens and the speaker steps out of the picture until the talk is over. 建议
     [DefaultExecutionOrder(190)]
     internal sealed class TalkFocus : MonoBehaviour
     {
         // 12-13 (QV, review round 11): Keep identity with each group so the portrait mask cannot hide the speaker.
         readonly List<(Transform root, Renderer[] parts)> actors = new List<(Transform, Renderer[])>();
         readonly HashSet<Renderer[]> hidden = new HashSet<Renderer[]>();
+        readonly List<Renderer> cleared = new List<Renderer>();
         // 12-13 (QV, review round 11): Keep the camera, hero visual and instance tints local to this conversation.
-        internal RectTransform cardTop, request, choices;
-        static readonly int BaseTint = Shader.PropertyToID("_BaseColor");
-        readonly List<(Renderer part, MaterialPropertyBlock original)> tints = new List<(Renderer, MaterialPropertyBlock)>();
-        readonly List<UnityEngine.Rect> occupied = new List<UnityEngine.Rect>();
+        internal RectTransform cardTop, choices;
         // 12-13 (QX-H, characters): Keep gaze on the staged speaker even if another prompt is closer.
         PlayerMover listener;
         Transform speaker, hero, model, shadow;
-        Vector3 modelHome, shadowHome, eye, framedEye, aside;
-        Quaternion modelTurn, view, angle;
-        float side, separation;
+        Vector3 modelHome, shadowHome, eye, framedEye, aside, along;
+        Quaternion modelTurn, view, framedView;
+        float side, separation, started0;
         bool framed;
+        // The page is rebuilt when a tab changes. The next one takes the lens over where this one left it.
+        static Vector3 leftEye; static Quaternion leftView; static int leftAt = -10;
+        Vector3 fromEye; Quaternion fromView; bool resumed;
+        const float Swing = .56f, Ease = .62f, Close = .58f;    // radians off the line of the talk; seconds; screen heights per metre
         readonly Vector3[] corners = new Vector3[4];
         Camera cam;
+        OrbitCamera orbit;
         Image heart;
         TextMeshProUGUI amount;
         Color rest;
@@ -527,6 +513,7 @@ namespace Lingmu.UI
             }
             if (speaker && hero.TryGetComponent(out PlayerMover mover) && mover.model)
             {
+                orbit = cam.GetComponent<OrbitCamera>();
                 // 12-13 (QX-H, characters): The lifetime of this visible conversation owns the gaze target.
                 listener = mover; listener.Speaker = speaker;
                 if (!string.IsNullOrEmpty(spoken))
@@ -537,38 +524,20 @@ namespace Lingmu.UI
                 model = mover.model; modelHome = model.localPosition; modelTurn = model.localRotation;
                 shadow = hero.Find("contact shadow");
                 if (shadow) shadowHome = shadow.localPosition;
-                // 12-13 (QV, review round 11): Keep the camera on the approach side of the pair and give the speaker a three-quarter view. 建议
                 var delta = Vector3.ProjectOnPlane(speaker.position - hero.position, Vector3.up);
-                var line = delta == Vector3.zero ? mover.Facing : delta.normalized;
+                along = delta == Vector3.zero ? mover.Facing : delta.normalized;
                 separation = Mathf.Clamp(delta.magnitude, 1.12f, 1.6f);
-                aside = hero.InverseTransformVector(delta - line * separation);
-                var across = Vector3.Cross(line, Vector3.up);
-                side = Mathf.Sign(Vector3.Dot(across, cam.transform.forward));
-                angle = Quaternion.LookRotation((across * side + line * .55f).normalized + Vector3.down * .22f);
-                model.rotation = Quaternion.FromToRotation(mover.Facing, line) * model.rotation;
+                aside = hero.InverseTransformVector(delta - along * separation);
+                model.rotation = Quaternion.FromToRotation(mover.Facing, along) * model.rotation;
+                resumed = Time.frameCount - leftAt <= 1;
+                fromEye = leftEye; fromView = leftView; started0 = Time.unscaledTime;
             }
-            // 12-13 (QV, review round 11): Only the visible character skins get the quieter background tint.
-            var paint = new MaterialPropertyBlock();
             void Track(Transform actor)
             {
                 if (!actor || actor.gameObject.scene != gameObject.scene) return;
                 var parts = actor.GetComponentsInChildren<Renderer>(true)
                     .Where(r => !r.forceRenderingOff && !r.GetComponentInParent<WorldTag>(true)).ToArray();
                 if (parts.Length > 0) actors.Add((actor, parts));
-                if (!speaker || actor == speaker) return;
-                foreach (var r in parts)
-                {
-                    if (!(r is MeshRenderer or SkinnedMeshRenderer) || r.name == "contact shadow") continue;
-                    var mat = r.sharedMaterial;
-                    if (!mat || !mat.HasProperty(BaseTint)) continue;
-                    // 12-13 (QV, review round 11): Retain alpha and existing overrides, dim RGB by 20% without cloning the material. 建议
-                    var original = new MaterialPropertyBlock();
-                    r.GetPropertyBlock(original); r.GetPropertyBlock(paint);
-                    var tint = paint.HasColor(BaseTint) ? paint.GetColor(BaseTint) : mat.GetColor(BaseTint);
-                    paint.SetColor(BaseTint, tint * new Color(.8f, .8f, .8f, 1));
-                    r.SetPropertyBlock(paint);
-                    tints.Add((r, original.isEmpty ? null : original));
-                }
             }
             // 12-13 (QV, review round 11): The speaker has first priority even when a resident was closer to the camera.
             Track(speaker);
@@ -587,8 +556,8 @@ namespace Lingmu.UI
         {
             // 12-13 (QW, owner feedback): 对话的好感动画按游戏时间开始。 建议
             heart = target; rest = heart.color; started = Time.time;
-            amount = Single(Label(heart.transform.parent, $"+{gain}", FsSub, Hex("944330"), true));
-            amount.Dock(1, .5f, 0, .5f, 6, 0, 64, 50);
+            amount = Single(Label(heart.transform.parent, $"+{gain}", FsMin, Hex("C4593F"), true));
+            amount.Dock(0, .5f, 0, .5f, 0, 0, 60, 4 * GridStep);
             AnimateHeart();
         }
 
@@ -598,7 +567,7 @@ namespace Lingmu.UI
             // 12-13 (QW, owner feedback): 慢速抓帧保留好感反馈。 建议
             float t = Time.time - started;
             float beat = Mathf.Sin(Mathf.PI * Mathf.Clamp01(t / .64f));
-            heart.rectTransform.localScale = Vector3.one * (1 + .16f * beat);
+            heart.rectTransform.localScale = Vector3.one * (1 + .28f * beat);
             heart.color = Color.Lerp(rest, Color.white, beat);
             amount.alpha = Mathf.Clamp01((1.2f - t) / .3f);
             if (t < 1.2f) return;
@@ -613,24 +582,53 @@ namespace Lingmu.UI
             return UnityEngine.Rect.MinMaxRect(corners[0].x, corners[0].y, corners[2].x, corners[2].y);
         }
 
+        // Where the lens has to stand so that the face falls on `target`.
+        Vector3 Lens(Quaternion look, Vector2 target, float depth)
+        {
+            var face = speaker.position + Vector3.up * (GameSession.HeroHeight * .72f);
+            float perPixel = depth * 2 / (cam.pixelHeight * cam.projectionMatrix.m11);
+            var off = new Vector3((target.x - cam.pixelRect.center.x) * perPixel, (target.y - cam.pixelRect.center.y) * perPixel, depth);
+            var at = face - look * off;
+            // A step up behind the hero must not swallow the lens.
+            if (orbit && Physics.Raycast(at + Vector3.up * 2, Vector3.down, out var ground, 3, orbit.groundMask, QueryTriggerInteraction.Ignore))
+                at.y = Mathf.Max(at.y, ground.point.y + .45f);
+            return at;
+        }
+        Quaternion Look(float to)
+        {
+            var across = Vector3.Cross(along, Vector3.up) * to;
+            return Quaternion.LookRotation(along * Mathf.Cos(Swing) + across * Mathf.Sin(Swing) + Vector3.down * .10f);
+        }
+        List<Renderer> InTheWay(Vector3 at) => StoryView.InTheWay(at, speaker.position + Vector3.up * (GameSession.HeroHeight * .62f), speaker, hero);
+
         // 12-13 (QV, review round 11): Move only the disabled mover's art and foot decal. Leave both gameplay roots on their tiles. 建议
-        void FramePair(UnityEngine.Rect stage)
+        void FrameSpeaker(UnityEngine.Rect stage)
         {
             model.localPosition = new Vector3(modelHome.x + aside.x, model.localPosition.y, modelHome.z + aside.z);
             if (shadow) shadow.localPosition = new Vector3(shadowHome.x + aside.x, shadow.localPosition.y, shadowHome.z + aside.z);
 
-            // 12-13 (QV, review round 11): Fit both heads in the opening between portrait, request, options and raised name. 建议
             var lens = cam.transform;
             if (!framed || lens.position != framedEye) { eye = lens.position; view = lens.rotation; }
-            // 12-13 (QV, review round 11): Allow extra width for the nearer cap at the edge of a 4:3 safe area. 建议
-            float scale = Mathf.Min(cam.pixelHeight * .25f, Mathf.Min(stage.width / 3.2f, stage.height / 1.6f));
+            float scale = cam.pixelHeight * Close;
             float depth = cam.pixelHeight * cam.projectionMatrix.m11 * .5f / scale;
-            var target = stage.center + Vector2.right * (side * separation * scale * .45f);
-            var face = speaker.position + Vector3.up * (GameSession.HeroHeight * .72f);
-            lens.rotation = angle;
-            framedEye = lens.position + (face - cam.ScreenToWorldPoint(new Vector3(target.x, target.y, depth)));
-            lens.position = framedEye;
+            var target = new Vector2(Mathf.Lerp(stage.xMin, stage.xMax, .56f), Mathf.Lerp(stage.yMin, stage.yMax, .54f));
+            if (side == 0)
+            {
+                // The hero's shoulder belongs on the left, away from the choices. Take the other side only when it is clearer.
+                var a = InTheWay(Lens(Look(1), target, depth));
+                var b = a.Count == 0 ? a : InTheWay(Lens(Look(-1), target, depth));
+                side = a.Count <= b.Count ? 1 : -1;
+                foreach (var r in side > 0 ? a : b) { r.forceRenderingOff = true; cleared.Add(r); }
+            }
+            float t = Time.unscaledTime - started0;
+            // Come closer by a hand's breadth while the line is spoken. It keeps a still picture alive.
+            var look = Look(side);
+            var goal = Lens(look, target, depth + .16f * Mathf.Exp(-t * .55f));
+            float u = 1 - Mathf.Pow(1 - Mathf.Clamp01(t / Ease), 3);
+            lens.SetPositionAndRotation(Vector3.Lerp(resumed ? fromEye : eye, goal, u), Quaternion.Slerp(resumed ? fromView : view, look, u));
+            framedEye = lens.position; framedView = lens.rotation;
             framed = true;
+            Lingmu.World.FaceBoard.Hold(Vector3.Lerp(speaker.position + Vector3.up * (GameSession.HeroHeight * .72f), lens.position, .6f) + Vector3.up * .35f);
         }
 
         // 12-13 (QV, review round 11): Reserve the full projected silhouette. A mesh behind the camera never occupies the opposite side. 建议
@@ -665,29 +663,25 @@ namespace Lingmu.UI
         {
             if (heart) AnimateHeart();
             if (!cam || !OrbitCamera.Close) { RestoreActors(); return; }
-            var portrait = ScreenBox((RectTransform)transform);
             var screen = ScreenBox((RectTransform)transform.parent);
-            if (model && speaker && hero && choices && cardTop)
+            if (model && speaker && hero && choices)
             {
-                var stage = UnityEngine.Rect.MinMaxRect(portrait.xMax, ScreenBox(cardTop).yMax, ScreenBox(choices).xMin,
-                    request ? ScreenBox(request).yMin : screen.yMax);
-                if (stage.width > 0 && stage.height > 0) FramePair(stage);
+                var stage = UnityEngine.Rect.MinMaxRect(screen.xMin, cardTop ? ScreenBox(cardTop).yMax : screen.yMin, ScreenBox(choices).xMin, screen.yMax);
+                if (stage.width > 0 && stage.height > 0) FrameSpeaker(stage);
             }
-            occupied.Clear();
+            if (!framed) return;
+            // Whoever stands in front of the speaker waits outside the picture. Behind the speaker is where townsfolk belong.
+            float front = cam.WorldToScreenPoint(speaker.position).z + .30f;
+            UnityEngine.Rect reserved = default;
             foreach (var actor in actors)
             {
                 var parts = actor.parts;
                 bool covered = false;
                 if (Silhouette(parts, out var bounds))
                 {
-                    bool principal = framed && (actor.root == speaker || actor.root == hero);
-                    if (!principal)
-                    {
-                        covered = bounds.Overlaps(portrait);
-                        foreach (var reserved in occupied)
-                            if (bounds.Overlaps(reserved)) { covered = true; break; }
-                    }
-                    if (!covered && framed) occupied.Add(bounds);
+                    if (actor.root == speaker) reserved = bounds;
+                    else if (actor.root != hero)
+                        covered = cam.WorldToScreenPoint(actor.root.position).z < front && (bounds.Overlaps(reserved) || bounds.height > cam.pixelHeight * .55f);
                 }
                 if (covered ? hidden.Add(parts) : hidden.Remove(parts))
                     foreach (var r in parts) if (r) r.forceRenderingOff = covered;
@@ -700,13 +694,18 @@ namespace Lingmu.UI
         {
             // 12-13 (QX-H, characters): Release the speaker on a page change or close, including interrupted talks.
             if (listener && listener.Speaker == speaker) listener.Speaker = null;
-            listener = null;
-            if (framed && cam && cam.transform.position == framedEye) cam.transform.SetPositionAndRotation(eye, view);
+            listener = null; if (framed) Lingmu.World.FaceBoard.Away();
+            if (framed && cam && cam.transform.position == framedEye)
+            {
+                leftEye = framedEye; leftView = framedView; leftAt = Time.frameCount;
+                cam.transform.SetPositionAndRotation(eye, view);
+                if (orbit) orbit.GlideFrom(framedEye, framedView, .5f);
+            }
             framed = false;
             if (model) { model.localPosition = modelHome; model.localRotation = modelTurn; model = null; }
             if (shadow) { shadow.localPosition = shadowHome; shadow = null; }
-            foreach (var (part, original) in tints) if (part) part.SetPropertyBlock(original);
-            tints.Clear();
+            foreach (var r in cleared) if (r) r.forceRenderingOff = false;
+            cleared.Clear();
             foreach (var parts in hidden)
                 foreach (var r in parts) if (r) r.forceRenderingOff = false;
             hidden.Clear();

@@ -43,11 +43,11 @@ Shader "Lingmu/ExpeditionMapClouds"
             float4 _Grid;
             // 12-12 (QT, precision round): Keep artwork and chart sampling independent.
             TEXTURE2D(_Sea); SAMPLER(sampler_Sea);
-            struct Input { float4 vertex : POSITION; float2 uv : TEXCOORD0; half4 color : COLOR; };
-            struct Varyings { float4 pos : SV_POSITION; float2 uv : TEXCOORD0; half opacity : TEXCOORD1; };
+            struct Input { float4 vertex : POSITION; float2 uv : TEXCOORD0; float2 page : TEXCOORD1; half4 color : COLOR; };
+            struct Varyings { float4 pos : SV_POSITION; float2 uv : TEXCOORD0; float2 page : TEXCOORD2; half opacity : TEXCOORD1; };
             Varyings vert(Input v)
             {
-                Varyings o; o.pos = TransformObjectToHClip(v.vertex.xyz); o.uv = v.uv; o.opacity = v.color.a; return o;
+                Varyings o; o.pos = TransformObjectToHClip(v.vertex.xyz); o.uv = v.uv; o.page = v.page; o.opacity = v.color.a; return o;
             }
             half4 frag(Varyings i) : SV_Target
             {
@@ -59,23 +59,20 @@ Shader "Lingmu/ExpeditionMapClouds"
                 // 12-05 review: one bilinear tap per cell read as stair steps on the map. Blur five taps, then let the cloud
                 // silhouette nudge the threshold so the edge of explored ground looks like puffs. Fully covered or fully
                 // cleared cells stay exactly 1 / 0 (the nudge is at most ±.175 inside a .2–.8 ramp).
-                float2 texel = .9 / _Grid.xy;
-                float2 uv = saturate(i.uv);
-                half m = SAMPLE_TEXTURE2D(_MainTex, sampler_MainTex, uv).a * .4
-                       + (SAMPLE_TEXTURE2D(_MainTex, sampler_MainTex, uv + float2(texel.x, 0)).a
-                        + SAMPLE_TEXTURE2D(_MainTex, sampler_MainTex, uv - float2(texel.x, 0)).a
-                        + SAMPLE_TEXTURE2D(_MainTex, sampler_MainTex, uv + float2(0, texel.y)).a
-                        + SAMPLE_TEXTURE2D(_MainTex, sampler_MainTex, uv - float2(0, texel.y)).a) * .15;
-                half mask = smoothstep(.2, .8, m + (puff - .5) * .35);
+                // 12-24 (Claude): thirteen taps on two rings and a stronger nudge. With five the edge of the explored ground was a polygon with steps. 建议
+                float2 uv = saturate(i.uv); half m = SAMPLE_TEXTURE2D(_MainTex, sampler_MainTex, uv).a * .16h;
+                for (int k = 0; k < 12; k++)
+                {
+                    float turn = k * 2.0944 + (k / 3) * .5236, wide = k < 6 ? .95 : 1.85;
+                    m += SAMPLE_TEXTURE2D(_MainTex, sampler_MainTex, uv + float2(cos(turn), sin(turn)) * wide / _Grid.xy).a * (k < 6 ? .088h : .052h);
+                }
+                half mask = smoothstep(.34, .70, m + (puff - .5) * .46 * (1 - abs(2 * m - 1)));
                 float2 outside = max(-cell, cell - _Grid.xy);
                 // 建议：图幅外 2–4 格收软边，内部未探索处始终遮实。
                 half edge = 1 - smoothstep(0, 2 + 2 * puff, max(outside.x, outside.y));
                 // 12-12 (QT, precision round): Screen UV avoids repeating the compass at cell boundaries. Coverage alpha stays untouched. 建议
-                float2 seaUV = float2(i.pos.x / _ScaledScreenParams.x, i.pos.y / _ScaledScreenParams.y);
-                #if UNITY_UV_STARTS_AT_TOP
-                    seaUV.y = 1.0 - seaUV.y;
-                #endif
-                half3 sea = SAMPLE_TEXTURE2D(_Sea, sampler_Sea, seaUV).rgb;
+                // 12-24 (Claude): measured on the page itself (SheetUv), like the same painting under the paper. By pixel it lay there upside down. 建议
+                half3 sea = SAMPLE_TEXTURE2D(_Sea, sampler_Sea, i.page).rgb;
                 // 12-12 (QT, precision round): Feather only pigment along the cloud bank over about 24 reference pixels. Reuse the five existing reads and leave coverage intact. 建议
                 float slope = max(length(float2(ddx(m), ddy(m))), 0.0001);
                 float width = 24.0 * _ScaledScreenParams.y / 900.0;

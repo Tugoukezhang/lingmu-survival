@@ -17,10 +17,12 @@ namespace Lingmu.UI
         readonly Dictionary<string, float> scrollAt = new Dictionary<string, float>();
         readonly List<(ScrollRect sr, string key, bool horizontal)> scrollPending = new List<(ScrollRect, string, bool)>();
         // 12-13 (QX-U r2): 密度升高时优先给步进器留宽，货架自动减列。 建议
-        static readonly Vector2 ItemBox = new Vector2(168 * GridStep, 98 * GridStep);
+        // 12-24 (Claude): eight cells narrower, so tabs, shelf and details end on the same lines. Dense phones keep the wide sheet for their larger keys. 建议
+        static Vector2 ItemBox => new Vector2((ControlSize > Target ? 170 : 160) * GridStep, 98 * GridStep);
         static float DetailWidth => Mathf.Max(60 * GridStep, 3 * ControlSize + 18 * GridStep);
         static float ShelfWidth => ItemBox.x - 12 * GridStep - DetailWidth;
         static float GridTop => 12 * GridStep + ControlSize;
+        static float Across(int n, float gap) => (ShelfWidth - (n - 1) * gap) / n;      // cells that fill the shelf from edge to edge
         bool onlyReady;
         Action undoMove;
         string moveEcho;
@@ -62,7 +64,7 @@ namespace Lingmu.UI
             // 12-13 (QX-U r3): The book shortcut belongs to the shelf. Empty categories stay in place with muted art. 建议
             bool shop = openPanel == "shop";
             float w = openPanel == "storage" ? 106 * GridStep : ShelfWidth;
-            float pitch = Mathf.Max(shop ? 13 * GridStep : 16 * GridStep, Mathf.Max(ControlSize, w / (ItemTabs.Length + (shop ? 1 : 0))));
+            float pitch = Mathf.Max(shop ? 12.5f * GridStep : 14.5f * GridStep, Mathf.Max(ControlSize, w / (ItemTabs.Length + (shop ? 1 : 0))));
             var row = SlotGrid(parent, "categories", new Vector2(4 * GridStep, -11 * GridStep),
                 new Vector2(w, ControlSize), new Vector2(pitch, ControlSize), 0, 1, true);
             foreach (var (key, label, icon) in ItemTabs)
@@ -111,7 +113,7 @@ namespace Lingmu.UI
                 // 12-13 (QX-U r2): 间隔不能抵扣实际命中尺寸。
                 float tap = ControlSize;
                 cell = Vector2.Max(cell, Vector2.one * tap);
-                if (!horizontal) cols = Mathf.Clamp(Mathf.FloorToInt((size.x + gap) / (cell.x + gap)), 1, cols);
+                if (!horizontal) cols = Mathf.Clamp(Mathf.FloorToInt((size.x + gap) / (cell.x + gap) + .01f), 1, cols);
             }
             grid.childAlignment = horizontal ? TextAnchor.MiddleLeft : TextAnchor.UpperCenter;
             grid.cellSize = cell; grid.spacing = Vector2.one * gap;
@@ -128,8 +130,7 @@ namespace Lingmu.UI
             // 12-12 (QT, precision round): Fade into the actual backing. Keep the last full row legible. 建议
             if (!horizontal)
             {
-                bool oat = key is "shop" or "chest" or "sell";
-                ScrollFade.Add(sr, oat ? CreamDark : Cream, oat || key == "craft" ? 24 : 72);
+                ScrollFade.Add(sr, key is "shop" or "chest" or "sell" or "craft" ? 24 : 72);
             }
             return content;
         }
@@ -149,32 +150,23 @@ namespace Lingmu.UI
         Image Cell(RectTransform parent, string name, Color fill, bool selected, Action onClick, bool filled = true)
         {
             // 12-12 (QT, precision round): Recess occupied slots without multiplying the tint into the gold ring. 建议
-            var spr = selected ? SlotActive : filled ? SlotFilled : SlotIdle;
-            var im = Panel(parent, name, filled && !selected ? Color.Lerp(Color.white, fill, .55f) : Color.white, spr, onClick != null);
+            var spr = selected ? SlotActive : filled ? SlotWash : SlotIdle;
+            var im = Panel(parent, name, filled && !selected ? fill : Color.white, spr, onClick != null);
             if (onClick != null) KitClick(im, onClick);
             return im;
         }
-        const float SlotMarkSize = 5.5f * GridStep;
+        const float SlotMarkSize = 3.8f * GridStep;
         RectTransform Slot(RectTransform grid, string id, int count, bool selected, Action onClick, Color? fill = null)
         {
             // 12-12 (QR, review round 9): Keep stack counts off the illustration and show selection with both colour and shape. 建议
             var cell = Cell(grid, id == null ? "slot" : "slot " + id, id == null ? Color.white : fill ?? ItemWash(id),
                 selected, id == null ? null : onClick, id != null).rectTransform;
-            // 12-12 (QT, precision round): Use the existing stitched slice for empty shipping and furniture places only. 建议
-            if (id == null)
-            {
-                if (openPanel is "ship" or "decorate")
-                {
-                    Panel(cell, "stitches", new Color(1, 1, 1, .42f), Kit5("panel_card_dashed") ?? SlotIdle, false).rectTransform.Fill(4);
-                    var trace = KitGlyph(cell, "trace", openPanel == "ship" ? Kit("act_ship") : Icon("item_furn_chair"));
-                    trace.rectTransform.Fill(32); trace.color = Hex("866443", .14f);
-                }
-                return cell;
-            }
+            // 12-24 (Claude): an empty place is empty on every page. Sixteen dashed frames with a blurred chair in each were louder than the furniture. 建议
+            if (id == null) return cell;
             // 12-12 (QT, precision round): Let each object sit on a soft contact shadow inside its well. 建议
             // 12-13 (QX-U r2): 共用物品格，任务用途和数量分居两角，保留单件的完整图案。 建议
             // 12-13 (QX-U r3): Ground the art on the item cell. 建议
-            Panel(cell, "contact", Hex("C4B297", .28f), FlatCircle, false).Dock(.5f, 0, .5f, 0, 0, 16, 82, 16);
+            Panel(cell, "contact", Hex("9C8462", .34f), SoftBlob, false).Dock(.5f, 0, .5f, 0, 0, 10, 104, 26);
             var im = ItemGlyph(cell, "icon", id); im.rectTransform.Fill(15);
             if (!im.enabled) Single(Label(cell, ShortName(id), FsSub, Ink)).rectTransform.Fill(6);
             if (selected) SelectionMark(cell, SlotMarkSize);
@@ -200,29 +192,25 @@ namespace Lingmu.UI
             if (selected) r = Panel(r, "recess", Color.white, SlotActive, false).rectTransform.Fill();
             float g = GridStep;
             var crop = GameData.CropBySeed(id);
-            float d = (seeds ? 15 : 10)*g;
-            var picture = Rect("picture", r).Dock(.5f, 1, .5f, 1, crop == null ? 0 : -2*g, -g, d, d);
-            Panel(picture, "contact", Hex("C4B297", .28f), FlatCircle, false).LowL(2, 0, d - 4, 16);
+            // 12-24 (Claude): the packet fills its card; name and price belong together below it, and the days stay inside the frame. 建议
+            float d = (seeds ? 17.5f : 10.5f)*g;
+            var picture = Rect("picture", r).Dock(.5f, 1, .5f, 1, crop == null ? 0 : -(seeds ? 2 : 1.4f)*g, -(seeds ? 1.4f : .8f)*g, d, d);
+            Panel(picture, "contact", Hex("9C8462", .34f), SoftBlob, false).LowL(-4, -6, d + 8, 28);
             KitGlyph(picture, "icon", Icon(id)).rectTransform.Fill();
             if (crop != null)
-                KitGlyph(picture, "crop", Icon(crop.crop)).LowR(-2*g, 0, d*.65f, d*.65f);
-            Single(Label(r, Name(id), FsSub, WoodDark, true)).Dock(.5f, 0, .5f, 0, 0, 6*g, (seeds ? 28 : 21)*g, 5*g);
-            var priceTag = Panel(r, "price", selected ? WoodMid : CreamDark, Capsule, false)
-                .Dock(.5f, 0, .5f, 0, 0, GridStep, 15 * GridStep, 5 * GridStep);
+                KitGlyph(picture, "crop", Icon(crop.crop)).LowR(-2*g, 0, d*.62f, d*.62f);
+            Single(Label(r, Name(id), FsSub, WoodDark, true)).Dock(.5f, 0, .5f, 0, 0, 6.2f*g, (seeds ? 26 : 19)*g, 4.6f*g);
+            var priceTag = Panel(r, "price", selected ? Milk : CreamDark, Capsule, false).Dock(.5f, 0, .5f, 0, 0, 1.2f*g, 13*g, 4.8f*g);
             string digits = price.ToString();
-            var amount = Single(Label(priceTag, digits, FsBody, selected ? (affordable ? Ivory : Hex("ffd1be")) : (affordable ? WoodDark : Hex("913E2E")), true));
-            float run = Mathf.Min(9 * GridStep, amount.GetPreferredValues(digits).x + GridStep);
-            Clover(priceTag, 36).Middle(-run * .5f, 0, 36, 36);
-            amount.Middle(18, 0, run, 44);
-            // 12-13 (QX-U r3): Keep the days chip outside the fruit and below the tick. 建议
-            if (seeds && crop != null) Chip(r, $"{crop.days}天", LeafTint, 7*g, 4*g).TopR(g/2, 6*g, 7*g, 4*g);
-            if (badge != null) Chip(r, badge, LeafTint, 8*g, 4*g).TopL(2, 4, 8*g, 4*g);
+            var amount = Single(Label(priceTag, digits, FsBody, affordable ? WoodDark : Hex("913E2E"), true));
+            float run = Mathf.Min(7.5f*g, amount.GetPreferredValues(digits).x + 4), coin = 3.6f*g, x = -(coin + .6f*g + run)*.5f;
+            Clover(priceTag, coin).Middle(x + coin*.5f, 0, coin, coin);
+            amount.Middle(x + coin + .6f*g + run*.5f, 0, run, 4.6f*g);
+            if (seeds && crop != null) Chip(r, $"{crop.days}天", LeafTint, 6.5f*g, 4*g).TopL(g, g, 6.5f*g, 4*g);
+            if (badge != null) Chip(r, badge, LeafTint, 7*g, 4*g).TopL(.8f*g, .8f*g, 7*g, 4*g);
             if (selected) SelectionMark(r);
         }
 
-        // 12-13 (QX-U r3): Keep the divider in the gutter between the two paper surfaces.
-        void SplitCards(RectTransform b) =>
-            Panel(b, "split rule", Rule, FlatSmall, false).TopL(6 * GridStep + ShelfWidth, 12 * GridStep, 2, 82 * GridStep);
         static void DashedLine(RectTransform parent, float y, float width)
         {
             // 12-12 (QT, precision round): One existing dotted artwork replaces dozens of separate images and layout objects. 建议
@@ -235,28 +223,28 @@ namespace Lingmu.UI
         {
             float top = Mathf.Max(12 * GridStep, ControlSize);
             // 12-13 (QX-U r3): Frame both the scrolling information and the pinned action. 建议
-            return SubPanel(p, "detail").TopR(4 * GridStep, top, DetailWidth, 94 * GridStep - top);
+            return SubPanel(p, "detail").TopR(4 * GridStep, top, DetailWidth, p.rect.height - 4 * GridStep - top);
         }
         RectTransform Details(RectTransform card, string id, bool action = true, string reason = null)
         {
             float g = GridStep, bottom = action ? ControlSize + 2*g : g;
             if (!string.IsNullOrEmpty(reason))
             {
-                Single(Label(card, reason, FsSub, WoodDark, true)).LowL(g, bottom, DetailWidth - 2*g, 6*g);
-                bottom += 7*g;   // 12-14 (Claude, batch 13 merge): one grid step between the list's cut edge and the reason line. 建议
+                // 12-24 (Claude): what is still missing stands right above the key it blocks, in the ink of a gap. 建议
+                Single(Label(card, reason, FsSub, Hex("994736"), true)).LowL(g, bottom - .6f*g, DetailWidth - 2*g, 5*g);
+                bottom += 6*g;
             }
             // 12-13 (QX-U r3): The bag gets a hero portrait. Commerce and crafting keep the totals and materials in view. 建议
             float width = DetailWidth - 4*g;
-            // 12-13 (QX-U r3): Narrow only vertical spacing in the two shops so the quoted line fits above Buy. 建议
             bool store = openPanel is "seeds" or "shop";
             var list = ScrollList(card, new Vector2(2*g, -2*g), new Vector2(width, card.rect.height - bottom - 2*g), store ? g/2 : g, 2*g);
             scrollPending.Add((list.GetComponentInParent<ScrollRect>(), openPanel + "/detail/" + id, false));
-            bool hero = openPanel == "bag" || store && ControlSize <= Target && reason == null;
+            bool hero = openPanel == "bag" || ControlSize <= Target && (store && reason == null || openPanel == "ship");
             var head = Rect("heading", list);
             float d = (hero ? openPanel == "bag" ? 20 : 14 : 12)*g;
             // 12-13 (QX-U r3): Centre the seed portrait above one name-and-category line. 建议
             bool seedHeader = hero && GameData.CropBySeed(id) != null;
-            head.sizeDelta = new Vector2(0, d + (seedHeader ? 8 : hero ? 13 : 1)*g);
+            head.sizeDelta = new Vector2(0, d + (seedHeader ? 8.6f : hero ? 14 : 2)*g);
             // A low, tinted watercolour wash leaves the item's silhouette intact.
             var well = Panel(head, "well", TabColor(TabOf(id)), SoftBlob, false).rectTransform;
             Panel(well, DecorationPrefix + "contact", Hex("806044", .22f), SoftBlob, false)
@@ -264,26 +252,21 @@ namespace Lingmu.UI
             if (hero) well.Dock(.5f, 1, .5f, 1, 0, 0, d, d);
             else well.TopL(g, 0, d, d);
             ItemGlyph(well, "art", id).rectTransform.Fill(d*.065f);
-            if (store)
-            {
-                KitImage(head, "deco_sprout_twin", 5*g).TopL(hero ? 11*g : 16*g, hero ? 6*g : 7*g, 5*g, 4*g);
-                KitImage(head, "orn_cloud", 5*g).TopR(hero ? 11*g : 2*g, hero ? 6*g : 7*g, 5*g, 4*g);
-            }
             float x = hero ? 0 : 7*g, y = hero ? d : 0;
             // 12-13 (QX-U r3): Keep a full line for longer non-seed names. 建议
             var tool = openPanel == "bag" ? Array.Find(ToolUpgrades.All, u => u.tool == id) : null;
             string title = tool != null && ToolUpgrades.Has(session.S, tool.id) ? tool.name : Name(id);
             var name = Single(Label(head, title, FsHeading, WoodDark, true));
-            var tag = Chip(head, GameData.Item(id).tag ?? "其他", TabColor(TabOf(id)), 15*g, 5*g);
+            var tag = Chip(head, GameData.Item(id).tag ?? "其他", TabColor(TabOf(id)), 12*g, 4.6f*g);
             if (seedHeader)
             {
                 name.TopL(4*g, y, width - 25*g, 6*g);
-                tag.TopR(5*g, y + g/2, 15*g, 5*g);
+                tag.TopR(5*g, y + .7f*g, 12*g, 4.6f*g);
             }
             else
             {
                 name.Dock(.5f, 1, .5f, 1, x, -y, width - 2*x - 2*g, 6*g);
-                tag.Dock(.5f, 1, .5f, 1, x, -y-6*g, 15*g, 5*g);
+                tag.Dock(.5f, 1, .5f, 1, x, -y-6.2f*g, 12*g, 4.6f*g);
             }
             DashedLine(head, -head.sizeDelta.y + g*.5f, width - 2*g);
             return list;
@@ -294,9 +277,10 @@ namespace Lingmu.UI
         {
             string line = GameData.Item(id).quip;
             if (string.IsNullOrWhiteSpace(line)) return;
-            var box = Panel(list, "quip box", Color.white, QuoteCard, false).rectTransform;
-            box.sizeDelta = new Vector2(0, 9*GridStep);
-            Single(Label(box, "「" + line + "」", FsSub, WoodMid)).rectTransform.Fill(GridStep);
+            // 12-24 (Claude): a remark, not a field: one soft slip without a frame. 建议
+            var box = Panel(list, "quip box", Hex("FFFCF4", .62f), Capsule, false).rectTransform;
+            box.sizeDelta = new Vector2(0, 6*GridStep);
+            Single(Label(box, "「" + line + "」", FsSub, WoodMid)).Pad(2*GridStep, 0, 2*GridStep, 0);
         }
         // 12-13 (QX-U r2): 同类叠放保持可用，按钮文案按实际选择数刷新。 建议
         static bool CanFit(GameState s, string id) =>
@@ -309,18 +293,20 @@ namespace Lingmu.UI
         Button MainButton(RectTransform card, string label, Action act)
         {
             var b = Button(card, label, Yellow, WoodDark, FsHeading, act);
-            b.LowL(GridStep, GridStep, DetailWidth - 2 * GridStep, ControlSize);
+            b.LowL(1.5f*GridStep, GridStep, DetailWidth - 3 * GridStep, ControlSize).Slim(KeySeen + GridStep);
             return b;
         }
 
         // 12-13 (QX-U r3): The capacity bar includes all categories, including when the grid is filtered.
         void Capacity(RectTransform b, int used, int slots, float x, float y, float width)
         {
-            float pitch = width / Mathf.Max(1, slots);
+            // 12-24 (Claude): thin round links with the count at their end; the title no longer carries the figures. 建议
+            float g = GridStep, run = width - 13*g, pitch = run / Mathf.Max(1, slots), high = 1.2f*g;
             for (int i = 0; i < slots; i++)
                 // 12-13 (QX-U r3): Reserve the slot name for real cloud cells.
-                Panel(b, i < used ? "used" : "free capacity", i < used ? Grass : Rule, FlatSmall, false)
-                    .LowL(x + pitch*i, y, pitch - 2, 2 * GridStep);
+                Panel(b, i < used ? "used" : "free capacity", i < used ? Grass : Hex("E3D5BB"), Capsule, false)
+                    .LowL(x + pitch*i, y + (2*g - high)*.5f, pitch - 4, high);
+            Single(Label(b, $"{used}/{slots} 格", FsSub, Ink, true, TextAlignmentOptions.Right)).LowL(x + run, y - 1.4f*g, 13*g, 4.8f*g);
         }
         void Hint(RectTransform parent, string text, Vector2 anchor, Vector2 pos, Vector2 size)
         {
@@ -330,14 +316,14 @@ namespace Lingmu.UI
         {
             var s = session.S; int slots = Crafting.BagSlots(s);
             // 12-13 (QX-U r3): Make room for the capacity gauge below all four standard rows. 建议
-            var b = NewBox($"背包 · 已用 {s.inventory.Count}/{slots} 格", ItemBox + Vector2.up * (6 * GridStep)); SplitCards(b);
+            var b = NewBox("背包", ItemBox + Vector2.up * (6 * GridStep));
             // 12-13 (QX-U r2): 固定分类顺序，切换时只保留实际条目。
             ItemTabsRow(b, s.inventory.Select(st => st.id));
             var shown = s.inventory.Where(st => itemTab == "all" || TabOf(st.id) == itemTab).ToList();
             if (!shown.Any(st => st.id == selectedItem)) selectedItem = shown.FirstOrDefault()?.id;
             // 12-13 (QX-U r3): The four complete rows end above the gauge. 建议
             var grid = SlotGrid(b, "bag", new Vector2(4 * GridStep, -GridTop), new Vector2(ShelfWidth, b.rect.height - 10 * GridStep - GridTop),
-                Vector2.one * (16 * GridStep), 2 * GridStep, 5);
+                Vector2.one * Across(5, 2 * GridStep), 2 * GridStep, 5);
             foreach (var st in shown)
             {
                 var id = st.id;
@@ -481,29 +467,25 @@ namespace Lingmu.UI
             var s = session.S; int slots = Crafting.BagSlots(s);
             var store = s.storage ?? new List<ItemStack>();
             var toCollect = Goals.ProjectMaterials(s).Where(m => m.have < m.need).ToList();
-            float g = GridStep, h = ControlSize;
-            var b = NewBox("仓库", ItemBox);
+            float g = GridStep, h = ControlSize, foot = 2.8f*g;
+            var b = NewBox("仓库", new Vector2(168*g, 98*g));
             ItemTabsRow(b, s.inventory.Concat(store).Select(st => st.id));
+            // 12-24 (Claude): one quiet line says what a tap does. The three plates with rules around the keys are gone; a shelf speaks
+            // up only when there is something to know (a full bag, something the bridge or the tower waits for). 建议
+            Single(Label(b, "点一格，整叠搬过去", FsSub, Muted)).TopL(62*g, 2*g, 73*g, 6*g);
             var undo = Button(b, "撤销", undoMove != null ? Yellow : Cream, WoodDark, FsBody, () => undoMove?.Invoke());
             // Reserve the full tap width before laying out Withdraw, keeping one grid step between keys.
             float undoWidth = Mathf.Clamp(h, 19*g, 30*g);
-            undo.LowL(103*g, 2*g, undoWidth, h); undo.interactable = undoMove != null;
-            // 12-13 (QX-U r3): Place the receipt on a slip between the ribbon and close key. 建议
-            Chip(b, "点一格搬整堆 · 批量键操作全部分类", CreamDark, 73*g, 6*g).TopL(62*g, 2*g, 73*g, 6*g);
+            undo.LowL(103*g, foot, undoWidth, h).Slim(); undo.interactable = undoMove != null;
+            float height = 98*g - GridTop - foot - h - 1.2f*g;
             void Column(float x, string head, List<ItemStack> list, bool put)
             {
-                float height = 87*g - h - GridTop;
                 var shelf = Panel(b, put ? "shelf bag" : "shelf chest", Color.white, put ? MilkCard : SubCard, false)
                     .TopL(x - g, GridTop, 77*g, height);
-                if (!put) Paper(shelf, inset: 12, checks: true);
-                KitImage(shelf, put ? "hud_bag" : "act_chest", 6*g).TopL(2*g, g, 6*g, 6*g);
-                Single(Label(shelf, head, FsBody, WoodDark, true, TextAlignmentOptions.Left)).TopL(9*g, g, 31*g, 6*g);
-                int free = slots - s.inventory.Count;
-                string space = free >= 0 ? $"空位 {free} 格" : $"超出 {-free} 格";
-                Single(Label(shelf, put ? space : "同类自动合并", FsSub, Muted, false, TextAlignmentOptions.Right))
-                    .TopR(2*g, g, 34*g, 6*g);
-                var grid = SlotGrid(shelf, put ? "bag" : "chest", new Vector2(g, -8*g),
-                    new Vector2(75*g, height - 9*g), Vector2.one * (14*g), g, 5);
+                KitImage(shelf, put ? "hud_bag" : "act_chest", 6*g).TopL(1.6f*g, 1.2f*g, 6*g, 6*g);
+                Single(Label(shelf, head, FsBody, WoodDark, true, TextAlignmentOptions.Left)).TopL(8.6f*g, 1.2f*g, 26*g, 6*g);
+                var grid = SlotGrid(shelf, put ? "bag" : "chest", new Vector2(g, -8.4f*g),
+                    new Vector2(75*g, height - 9.6f*g), Vector2.one * (14*g), g, 5);
                 foreach (var st in list)
                 {
                     var id = st.id;
@@ -517,79 +499,83 @@ namespace Lingmu.UI
                 int cap = put ? slots : Mathf.Max(20, (store.Count + 4) / 5 * 5);
                 if (itemTab == "all") for (int i = list.Count; i < cap; i++) Slot(grid, null, 0, false, null);
                 int n = put ? Explore.DepositAll(StorageCopy(s), KeepInBag) : Explore.WithdrawAll(StorageCopy(s), slots).took;
-                string hint = put ? "批量存入会保留工具和食物" : store.Count == 0 ? "仓库空了 · 先从背包存入" :
-                    n < store.Count ? "背包已满时只能合并同类 · 先存一格" : "取回后可直接使用";
-                if (put && list.Count == 0) hint = "背包空了 · 可从仓库取回";
-                if (!put)
+                int free = slots - s.inventory.Count;
+                string note = put ? free >= 0 ? $"还有 {free} 个空位" : $"超出 {-free} 格" : null;
+                if (!put && store.Count > 0)
                 {
                     var item = toCollect.FirstOrDefault(m => (itemTab == "all" || TabOf(m.id) == itemTab) &&
                         Inventory.CountOf(store, m.id) > 0);
-                    if (item != null)
-                    {
-                        var gap = Goals.SupplyGap(s, item.id, item.have, item.need);
-                        string action = !CanFit(s, item.id) ? "先腾一格" :
-                            gap.missing == 0 ? "取回即够" : $"取完还缺 {gap.missing}";
-                        hint = (s.world?.bridge == true ? "灯塔" : "修桥") + $" · {item.name} {item.have}/{item.need} · {action}";
-                    }
+                    if (n < store.Count) note = "背包满了，先存一格";
+                    else if (item != null) note = (s.world?.bridge == true ? "灯塔要用" : "修桥要用") + $" · {item.name} {item.have}/{item.need}";
                 }
-                // 12-13 (QX-U r3): One primary, transfer feedback and a shared framed preview between the two keys. 建议
-                // 12-13 (QX-U r3): Restore the transfer rule chip above each batch key. 建议
-                Chip(b, hint, CreamDark, 66*g, 5*g).LowL(x + 4.5f*g, 2*g + h, 66*g, 5*g);
+                if (note != null) Single(Label(shelf, note, FsSub, Muted, false, TextAlignmentOptions.Right)).TopR(2*g, 1.2f*g, 39*g, 6*g);
                 float buttonWidth = put ? 41*g : 60*g - undoWidth;
                 var btn = IconPill(b, (put ? "全部存入" : "全部取回") + $" · {n} 格", Kit(put ? "act_chest" : "hud_bag"),
                     put ? Yellow : Grass, n > 0, () => Transfer(put, null), buttonWidth);
-                btn.LowL(put ? 4*g : 164*g - buttonWidth, 2*g, buttonWidth, h); btn.interactable = n > 0;
+                btn.LowL(put ? 4*g : 164*g - buttonWidth, foot, buttonWidth, h).Slim(); btn.interactable = n > 0;
+                if (put && n > 0) btn.SetLabel($"全部存入 · {n} 格\n" + SmallRun("工具和食物留在身上"));
             }
             Column(4*g, $"背包 {s.inventory.Count}/{slots}", s.inventory, true);
             Column(89*g, $"仓库 {store.Count} 种", store, false);
             const float divider = 7.5f * GridStep;
-            var swap = Medal(b, "divider", divider, Picked).Middle(0, -2 * GridStep, divider, divider);
+            var swap = Medal(b, "divider", divider, Picked).TopL(84*g - divider*.5f, GridTop + height*.5f - divider*.5f, divider, divider);
             Single(Label(swap, "→", FsSub, WoodMid, true)).Middle(0, divider / 4, divider, 3.5f * GridStep);
             Single(Label(swap, "←", FsSub, WoodMid, true)).Middle(0, -divider / 4, divider, 3.5f * GridStep);
             var ids = s.inventory.Concat(store).Select(st => st.id).Where(id => itemTab == "all" || itemTab == TabOf(id));
             if (!ids.Contains(storagePreview)) storagePreview = ids.FirstOrDefault();
-            var info = SubPanel(b, "detail").LowL(46*g, 2*g, 56*g, h);
-            string summary = moveEcho ?? "可撤销最近一次搬运";
+            if (storagePreview == null && moveEcho == null) return;
+            var info = Panel(b, "detail", Hex("F5EAD5"), Capsule, false).LowL(47*g, foot, 54*g, h).Slim();
+            float line = info.rect.height;
             if (storagePreview != null)
             {
-                var well = Panel(info, "well", TabColor(TabOf(storagePreview)), SoftBlob, false)
-                    .Dock(0, .5f, 0, .5f, g, 0, 7*g, 7*g);
-                ItemGlyph(well, "art", storagePreview).rectTransform.Fill(.4f*g);
+                var well = Panel(info, "well", TabColor(TabOf(storagePreview)), SoftBlob, false).Dock(0, .5f, 0, .5f, 2*g, 0, 6.6f*g, 6.6f*g);
+                ItemGlyph(well, "art", storagePreview).rectTransform.Fill(.3f*g);
                 int carried = Inventory.CountOf(s.inventory, storagePreview);
                 int stored = Inventory.CountOf(store, storagePreview);
-                Single(Label(info, $"{ShortName(storagePreview)} · 背包 {carried}  仓库 {stored}", FsSub, WoodDark, true))
-                    .TopL(8*g, .5f*g, 47*g, h/2 - .5f*g);
+                Single(Label(info, $"{ShortName(storagePreview)} · 背包 {carried}　仓库 {stored}", FsSub, WoodDark, true))
+                    .TopL(9*g, moveEcho == null ? 0 : .4f*g, 43*g, moveEcho == null ? line : (line - .8f*g)*.54f);
             }
-            var hintBox = Panel(info, "quip box", Cream, Capsule, false)
-                .LowL(storagePreview == null ? g : 8*g, .48f*g, storagePreview == null ? 54*g : 47*g,
-                    storagePreview == null ? h-g : h/2 - .48f*g);
-            Single(Label(hintBox, summary, FsMin, moveEcho == null ? WoodMid : GrassDark, true)).rectTransform.Fill(1);
+            if (moveEcho != null)
+                Single(Label(info, moveEcho, FsMin, GrassDark, true)).LowL(storagePreview == null ? 2*g : 9*g, .4f*g, storagePreview == null ? 50*g : 43*g,
+                    storagePreview == null ? line - .8f*g : (line - .8f*g)*.46f);
         }
 
         // 12-13 (QX-U r2): 出货沿用同一数量控件，只调用原有出货及退回接口。 建议
         void FillShip()
         {
             var s = session.S; var shipping = Farm.Of(s).shipping;
-            var b = NewBox("出货箱", ItemBox); SplitCards(b);
+            var b = NewBox("出货箱", ItemBox);
             var sell = s.inventory.Where(st => Farm.Shippable(st.id)).ToList();
             if (!sell.Any(st => st.id == selectedShip)) { selectedShip = sell.FirstOrDefault()?.id; qty = 1; }
-            float g = GridStep, trayH = Mathf.Max(16*g, ControlSize);
-            var grid = SlotGrid(b, "sell", new Vector2(4*g, -13*g), new Vector2(ShelfWidth, 68*g - trayH),
-                Vector2.one * (16*g), g, 5);
+            // 12-24 (Claude): what can go lies on a full shelf; the crate below shows what leaves tonight and what it brings in the morning.
+            // Before, three things floated on an empty half page. 建议
+            float g = GridStep, gap = 2*g, cell = Mathf.Max(Across(5, gap), ControlSize), top = 13*g;
+            int places = Mathf.Max(1, Mathf.FloorToInt((ShelfWidth - 2*g) / (Mathf.Max(13*g, ControlSize) + g) + .01f));
+            float box = (ShelfWidth - 2*g) / places - g, trayH = box + 10*g;
+            float shelfH = 94*g - trayH - 2*g - top;
+            var grid = SlotGrid(b, "sell", new Vector2(4*g, -top), new Vector2(ShelfWidth, shelfH), Vector2.one * cell, gap, 5);
             foreach (var st in sell)
             {
                 var id = st.id;
                 Slot(grid, id, st.count, selectedShip == id, () => { if (id != selectedShip) qty = 1; selectedShip = id; Fill("ship"); });
             }
-            Single(Label(b, $"已装箱 {shipping.Sum(st => st.count)} 件 · 明早 +{Farm.ShippingValue(s)} · 点一格取回", FsBody, Ink, true))
-                .LowL(4*g, trayH + 5*g, ShelfWidth, 6*g);
-            var row = SlotGrid(b, "box", new Vector2(4*g, trayH - 94*g), new Vector2(ShelfWidth, trayH),
-                Vector2.one * (14*g), g, 1, true);
+            int cols = grid.GetComponent<GridLayoutGroup>().constraintCount, rows = Mathf.Max(1, Mathf.FloorToInt((shelfH + gap) / (cell + gap) + .01f));
+            for (int i = sell.Count; i < cols*rows; i++) Slot(grid, null, 0, false, null);
+            var tray = SubPanel(b, "tray").LowL(4*g, 4*g, ShelfWidth, trayH);
+            int inside = shipping.Sum(st => st.count);
+            KitImage(tray, "act_ship", 6*g).TopL(1.6f*g, 1.2f*g, 6*g, 6*g);
+            Single(Label(tray, inside == 0 ? "箱子还空着" : $"今晚装走 {inside} 件", FsBody, WoodDark, true, TextAlignmentOptions.Left)).TopL(8.6f*g, 1.2f*g, 28*g, 6*g);
+            if (inside > 0) Single(Label(tray, "点一格取回", FsSub, Muted)).TopL(37*g, 1.2f*g, ShelfWidth - 63*g, 6*g);
+            var gain = Single(Label(tray, $"明早 +{Farm.ShippingValue(s)}", FsBody, inside > 0 ? GrassDark : Muted, true, TextAlignmentOptions.Right));
+            gain.TopR(6.6f*g, 1.2f*g, 18*g, 6*g);
+            Clover(tray, 4.4f*g).TopR(1.6f*g, 2*g, 4.4f*g, 4.4f*g);
+            var row = SlotGrid(tray, "box", new Vector2(1.5f*g, -8.4f*g), new Vector2(ShelfWidth - 3*g, box), Vector2.one * box, g, 1, true);
             foreach (var st in shipping) { var id = st.id; Slot(row, id, st.count, false, () => session.Unship(id)); }
+            for (int i = shipping.Count; i < places; i++) Slot(row, null, 0, false, null);
             var card = ItemDetailSurface(b);
             if (selectedShip == null)
             {
-                Hint(card, "去远征岛采集，或在农田种点东西吧", Vector2.one * .5f, Vector2.zero, new Vector2(480, 90)); return;
+                Hint(card, "去远征岛采集，\n或在农田种点东西吧", Vector2.one * .5f, Vector2.zero, new Vector2(DetailWidth - 6*g, 12*g)); return;
             }
             var sel = selectedShip; int have = Inventory.CountOf(s.inventory, sel), each = Farm.PriceOf(sel) ?? 0;
             var project = Goals.ProjectMaterials(s).FirstOrDefault(m => m.id == sel);
@@ -598,8 +584,10 @@ namespace Lingmu.UI
                 ? (s.world?.bridge == true ? "灯塔" : "修桥") + $"需 {project.need} · 装箱后背包剩 {left}"
                 : Reserved(sel) ? "委托需要 · 请预留" : null;
             var list = Details(card, sel, true, warning);
-            Note(list, $"持有 {have}　出货价 {each}", FsBody);
+            Note(list, $"持有 {have}　·　一个卖 {each}", FsBody);
             Stepper(list, have);
+            Note(list, GameData.Item(sel).desc, fold: true);
+            Quip(list, sel);
             MainButton(card, $"放入 {qty} 个 · +{each * qty}", () => { int n = qty; qty = 1; session.Ship(sel, n); });
         }
 
@@ -617,7 +605,7 @@ namespace Lingmu.UI
         {
             var s = session.S;
             var recipes = GameData.Recipes.Concat(GameData.PetRecipes).Where(r => Crafting.Unlocked(s, r.id)).ToList();
-            var b = NewBox("制作", ItemBox); SplitCards(b);
+            var b = NewBox("制作", ItemBox);
             float g = GridStep;
             ItemTabsRow(b, recipes.Select(r => r.@out));
             bool Ready(RecipeDef r) => Crafting.StationOk(s, r.id) && Crafting.Makeable(s, r) > 0 && Crafting.FitsRecipe(s, r);
@@ -631,36 +619,29 @@ namespace Lingmu.UI
             if (!shown.Any(r => r.id == selectedRecipe)) { selectedRecipe = shown.FirstOrDefault()?.id; qty = 1; }
             var grid = SlotGrid(b, "craft", new Vector2(4*g, -GridTop), new Vector2(ShelfWidth, 94*g - GridTop),
                 // 12-13 (QX-U r3): Restore five recipe columns where tap size permits. 建议
-                new Vector2(17*g, 22*g), 2*g, 5);
+                new Vector2(Across(5, 1.6f*g), 21.6f*g), 1.6f*g, 5);
             foreach (var r in shown)
             {
                 var id = r.id;
-                // 12-13 (QX-U r3): Keep muted paper on locked recipes but leave the illustration at full opacity. 建议
-                bool ready = Ready(r);
-                var face = Panel(grid, "recipe " + id, Color.white, ready ? MilkCard : SlotIdle);
-                KitClick(face, () => { if (selectedRecipe != id) qty = 1; selectedRecipe = id; Fill("craft"); });
-                var cell = face.rectTransform;
-                if (!ready) Paper(cell, inset: 6, checks: true);
-                if (selectedRecipe == id)
-                {
-                    // 12-13 (QX-U r3): A selected recipe owns the labels inside its inset.
-                    cell = Panel(cell, "rim", Color.white, SlotActive, false).rectTransform.Fill();
-                    Panel(cell, "stock", ready ? Milk : CreamDark, FlatSmall, false).rectTransform.Fill(6);
-                    SelectionMark(cell);
-                }
-                ItemGlyph(cell, "icon", r.@out).Dock(.5f, 1, .5f, 1, 0, -g, 10*g, 10*g);
-                if (r.station == "workbench") KitImage(cell, "act_build", 3*g).TopL(g, g, 3*g, 3*g);
-                Single(Label(cell, ShortName(r.@out) + (r.n > 1 ? $" ×{r.n}" : ""), FsSub, Ink, true))
-                    .Dock(.5f, 0, .5f, 0, 0, 6*g, 16*g, 5*g);
-                string tag = ready ? "能做" : !Crafting.StationOk(s, id) ? "回家做" : s.clover < r.fee ? "差四叶草" :
-                    Crafting.Makeable(s, r) == 0 ? "缺材料" : "满包";
-                Chip(cell, tag, ready ? LeafTint : selectedRecipe == id ? RoseTint : CreamDark, 15*g, 5*g).Dock(.5f, 0, .5f, 0, 0, g, 15*g, 5*g);
+                // 12-24 (Claude): white and marked = can be made now. The others are quiet paper; why not is said once, beside the key.
+                // "缺材料" stood on fifteen cards, on a woven print. 建议
+                bool ready = Ready(r), chosen = selectedRecipe == id;
+                var cell = Panel(grid, "recipe " + id, Color.white, chosen ? SlotActive : ready ? MilkCard : SlotFilled);
+                KitClick(cell, () => { if (selectedRecipe != id) qty = 1; selectedRecipe = id; Fill("craft"); });
+                var face = cell.rectTransform;
+                Panel(face, "contact", Hex("9C8462", .34f), SoftBlob, false).Dock(.5f, 1, .5f, .5f, 0, -13.6f*g, 11*g, 2.6f*g);
+                ItemGlyph(face, "icon", r.@out).Dock(.5f, 1, .5f, 1, 0, -2.2f*g, 12*g, 12*g);
+                Single(Label(face, ShortName(r.@out) + (r.n > 1 ? $" ×{r.n}" : ""), FsSub, ready || chosen ? WoodDark : Hex("6B5747"), true))
+                    .Dock(.5f, 0, .5f, 0, 0, 1.2f*g, 15*g, 5*g);
+                string tag = ready ? "能做" : Crafting.Makeable(s, r) == 0 ? null : !Crafting.StationOk(s, id) ? "回家做" : s.clover < r.fee ? null : "满包";
+                if (tag != null) Chip(face, tag, ready ? Hex("CFE8B4") : CreamDark, 7.4f*g, 4*g).TopL(.7f*g, .7f*g, 7.4f*g, 4*g);
+                if (chosen) SelectionMark(face);
             }
             var sel = selectedRecipe == null ? null : GameData.Recipe(selectedRecipe);
             var card = ItemDetailSurface(b);
             if (sel == null)
             {
-                Hint(card, onlyReady ? "还做不了 · 取消「只看能做」查看缺口" : "选择其他分类", Vector2.one * .5f,
+                Hint(card, onlyReady ? "还没有能做的\n关掉「只看能做」看看缺什么" : "选择其他分类", Vector2.one * .5f,
                     Vector2.zero, new Vector2(48*g, 12*g)); return;
             }
             int most = Mathf.Min(20, Crafting.Makeable(s, sel));
@@ -675,20 +656,21 @@ namespace Lingmu.UI
             var list = Details(card, sel.@out, true, reason);
             Note(list, GameData.Item(sel.@out).desc, FsBody, true, true);
             Stepper(list, most);
-            // 12-13 (QX-U r3): Show required amount and inventory as separate lines in each material well. 建议
+            // 12-24 (Claude): name and have/need in one well; only the figure that is short turns red. 建议
             var mats = Rect("materials", list);
-            mats.sizeDelta = new Vector2(0, 12*g);
-            float pitch = Mathf.Min(20*g, list.rect.width / Mathf.Max(1, sel.cost.Count));
+            mats.sizeDelta = new Vector2(0, 10*g);
+            float pitch = Mathf.Min(26*g, list.rect.width / Mathf.Max(1, sel.cost.Count));
+            float art = pitch < 21*g ? 5*g : 7*g, tx = art + 1.6f*g;
             int index = 0;
             foreach (var kv in sel.cost)
             {
                 int have = Crafting.IngredientCount(s, sel, kv.Key), need = kv.Value * qty;
-                var m = Panel(mats, "material", Color.white, SlotFilled, false).TopL(index++ * pitch, 0, pitch-g, 12*g);
-                Panel(m, "stock", have >= need ? LeafTint : RoseTint, FlatSmall, false).rectTransform.Fill(5);
-                ItemGlyph(m, "icon", kv.Key).TopL(g, g, 5*g, 5*g);
-                if (have >= need) KitImage(m, "badge_check_yellow", 3*g).TopL(0, 0, 3*g, 3*g);
-                Single(Label(m, $"×{need}", FsSub, Ink, true)).TopR(g, g, pitch-8*g, 5*g);
-                Single(Label(m, $"有 {have}", FsSub, have >= need ? GrassDark : Hex("994736"), true)).LowL(g, g, pitch-3*g, 5*g);
+                bool ok = have >= need;
+                var m = Panel(mats, "material", Color.white, SlotFilled, false).TopL(index++ * pitch, 0, pitch - .8f*g, 10*g);
+                ItemGlyph(m, "icon", kv.Key).Dock(0, .5f, 0, .5f, .8f*g, 0, art, art);
+                Single(Label(m, Name(kv.Key), FsMin, Ink, false, TextAlignmentOptions.Left)).TopL(tx, .7f*g, pitch - tx - 1.2f*g, 4.1f*g);
+                Single(Label(m, $"<color=#{(ok ? "507341" : "A8452F")}>{have}</color>/{need}", FsSub, Ink, true, TextAlignmentOptions.Left)).LowL(tx, .5f*g, pitch - tx - 1.2f*g, 4.5f*g);
+                if (ok) KitImage(m, "badge_check_yellow", 2.8f*g).LowL(.3f*g, .4f*g, 2.8f*g, 2.8f*g);
             }
             if (sel.fee > 0) Note(list, $"手续费 {sel.fee * qty} 四叶草 · 持有 {s.clover}", FsSub, true);
             if (GameData.PetRecipes.Contains(sel))
@@ -712,7 +694,7 @@ namespace Lingmu.UI
                 : Town.Stock(s).Select(e => (id: e.id, price: e.price, crop: (string)null)).ToList();
             var today = seeds ? new HashSet<string>() : new HashSet<string>(stock.Skip(GameData.Shop.Count).Select(e => e.id));
             float g = GridStep;
-            var b = NewBox(seeds ? "种子摊" : "杂货铺", ItemBox); SplitCards(b);
+            var b = NewBox(seeds ? "种子摊" : "杂货铺", ItemBox);
             // 12-13 (QX-U r3): Reserve a full header cell for the wallet after the awning. 建议
             var wallet = Panel(b, "clover chip", WoodMid, Capsule, false, true).TopR(ControlSize + 3*g, 2*g, 24*g, 7*g);
             Clover(wallet, 5*g).TopL(g, g, 5*g, 5*g);
@@ -724,10 +706,9 @@ namespace Lingmu.UI
                 stock.Where(e => itemTab == "all" || TabOf(e.id) == itemTab).ToList();
             if (!shown.Any(e => e.id == selectedShop)) { selectedShop = shown.FirstOrDefault().id; qty = 1; }
             // 12-13 (QX-U r3): Keep the warm paper shelf behind the selectable cards. 建议
-            var shelf = Panel(b, "shelf", CreamDark, FlatSmall, false).TopL(3*g, GridTop, ShelfWidth+2*g, 95*g-GridTop);
-            Paper(shelf, inset: 8);
+            Panel(b, "shelf", CreamDark, FlatSmall, false).TopL(3*g, GridTop, ShelfWidth+2*g, 95*g-GridTop);
             var grid = SlotGrid(b, "shop", new Vector2(4*g, -GridTop), new Vector2(ShelfWidth, 94*g - GridTop),
-                seeds ? new Vector2(30*g, 32*g) : new Vector2(22*g, 22*g), g, seeds ? 3 : 4);
+                seeds ? new Vector2(Across(3, 1.5f*g), 31*g) : new Vector2(Across(4, 1.5f*g), 21.6f*g), 1.5f*g, seeds ? 3 : 4);
             foreach (var e in shown)
             {
                 var id = e.id;
@@ -740,7 +721,7 @@ namespace Lingmu.UI
                 s.clover < sel.price ? $"还差 {sel.price - s.clover} 四叶草 · 去出货" : null;
             var card = ItemDetailSurface(b);
             var list = Details(card, sel.id, true, reason);
-            Note(list, $"持有 {have}　单价 {sel.price}", FsBody);
+            Note(list, $"持有 {have}　·　一个 {sel.price}", FsBody);
             Stepper(list, reason == null ? Mathf.Min(99, s.clover / Mathf.Max(1, sel.price)) : 0);
             int cost = qty * sel.price;
             // 12-13 (QX-U r3): Present the actual cost and the remaining wallet together, outside the short action label. 建议

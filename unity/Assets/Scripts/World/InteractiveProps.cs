@@ -65,7 +65,6 @@ namespace Lingmu.World
             mat.name = "World ink: " + shape;
             var tex = shape switch
             {
-                "heart" => Resources.Load<Texture2D>("Vfx/PetBlush"),
                 "heartline" => Resources.Load<Texture2D>("Vfx/AimHeart"),
                 "gale mist" => Resources.Load<Texture2D>("Vfx/GaleMist"),
                 "blade wake" => Resources.Load<Texture2D>("Vfx/ToolSweep"),

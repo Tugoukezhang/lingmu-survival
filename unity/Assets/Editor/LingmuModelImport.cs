@@ -227,7 +227,14 @@ public class LingmuModelImport : AssetPostprocessor
             // Full-screen art (UI/Title: background, island, logo; UI/Battle: the battle backdrop; UI/Frame & UI/Portraits: crisp UI frames & HD NPC portraits) keeps up to 2048 px and skips mipmaps.
             bool isKit5 = assetPath.StartsWith("Assets/Resources/UI/Kit5/");
             bool title = isKit5 || assetPath == "Assets/Resources/UI/CompanionMeadow.png" || assetPath.StartsWith("Assets/Resources/UI/Title/") || assetPath.StartsWith("Assets/Resources/UI/Battle/") || assetPath.StartsWith("Assets/Resources/UI/Frame/") || assetPath.StartsWith("Assets/Resources/UI/Portraits/") || assetPath.StartsWith("Assets/Resources/UI/Kit4/");   // Kit4/Kit5: 2x paper parts, no mipmap blur
-            ui.mipmapEnabled = assetPath.StartsWith("Assets/Resources/UI/") && !title && !assetPath.StartsWith("Assets/Resources/UI/Kit/");
+            // 12-24 (Claude): the older kit (stars at 28 of 256 pixels) and the portraits (80 of 640 on the growth page) had stairs for outlines without smaller copies.
+            ui.mipmapEnabled = assetPath.StartsWith("Assets/Resources/UI/") && (!title || assetPath.StartsWith("Assets/Resources/UI/Portraits/"));
+            // 12-23 (Claude, owner: "噪点实在太多了"): what tools/ui draws (the name of the game, its key, the ribbon) is flat colour with clean edges.
+            // Block compression puts a grain into exactly that, so these few stay as they are. 建议
+            var drawn = System.IO.Path.GetFileNameWithoutExtension(assetPath);
+            bool exact = drawn.StartsWith("Mark_") || drawn is "WarmMark" or "SunKey" or "header_ribbon_honey" or "pattern_clouds_sprouts_cream";
+            // 12-24: the band is shown four times smaller than it is drawn, so it needs its smaller copies like every icon.
+            if (exact) { title = true; ui.mipmapEnabled = drawn == "header_ribbon_honey"; ui.textureCompression = TextureImporterCompression.Uncompressed; }
             ui.alphaIsTransparency = true; ui.maxTextureSize = title ? 2048 : 512;
             if (isKit5)
             {
@@ -239,7 +246,7 @@ public class LingmuModelImport : AssetPostprocessor
             }
             var a = ui.GetPlatformTextureSettings("Android");
             a.overridden = true; a.maxTextureSize = title ? 2048 : 512;
-            a.format = isKit5 ? TextureImporterFormat.RGBA32 : title ? TextureImporterFormat.ASTC_6x6 : TextureImporterFormat.ASTC_4x4;
+            a.format = isKit5 || exact ? TextureImporterFormat.RGBA32 : title ? TextureImporterFormat.ASTC_6x6 : TextureImporterFormat.ASTC_4x4;
             // Painted map textures and multi-icon sheets need more pixels than a single glyph.
             if (assetPath is "Assets/Resources/UI/Waymarks.png" or "Assets/Resources/UI/Map/Fieldbook.png" or
                 "Assets/Resources/UI/Map/HomePaper.png" or "Assets/Resources/UI/Kit6/island_stationery.png")
@@ -257,6 +264,22 @@ public class LingmuModelImport : AssetPostprocessor
                 ui.mipmapEnabled = false;
             }
             return;
+        }
+        // 12-23 (Claude): the sheet of soft clouds holds light, not colour (tools/art/cloud_art.py): linear, with small sizes for the distance.
+        if (assetPath == "Assets/Resources/Textures/CloudSheet.png")
+        {
+            var c = (TextureImporter)assetImporter; c.textureType = TextureImporterType.Default; c.sRGBTexture = false; c.alphaIsTransparency = false; c.mipmapEnabled = true;
+            c.filterMode = FilterMode.Trilinear; c.wrapMode = TextureWrapMode.Clamp; c.maxTextureSize = 2048; c.textureCompression = TextureImporterCompression.CompressedHQ;
+            var ca = c.GetPlatformTextureSettings("Android"); ca.overridden = true; ca.maxTextureSize = 2048; ca.format = TextureImporterFormat.ASTC_5x5; ca.compressionQuality = 100; c.SetPlatformTextureSettings(ca); return;
+        }
+        // 12-23 (Claude, owner: "人物面部表情、贴图很差劲"): lashes, iris and lips fill a good part of the picture in a talk; at 512 and 256 pixels they were
+        // a blur. What tools/art/face_art.py draws keeps its own size. 建议
+        if (assetPath is "Assets/Resources/Textures/FaceBrush.png" or "Assets/Resources/Textures/Iris.png" or "Assets/Resources/Textures/Murmur.png" or "Assets/Resources/Textures/Vowels.png")
+        {
+            var f = (TextureImporter)assetImporter; int most = assetPath.EndsWith("Murmur.png") ? 2048 : assetPath.EndsWith("Iris.png") ? 512 : 1024;
+            f.textureType = TextureImporterType.Default; f.sRGBTexture = true; f.alphaIsTransparency = true; f.mipmapEnabled = true; f.filterMode = FilterMode.Trilinear; f.wrapMode = TextureWrapMode.Clamp;
+            f.maxTextureSize = most; f.textureCompression = TextureImporterCompression.CompressedHQ;
+            var fa = f.GetPlatformTextureSettings("Android"); fa.overridden = true; fa.maxTextureSize = most; fa.format = TextureImporterFormat.ASTC_4x4; fa.compressionQuality = 100; f.SetPlatformTextureSettings(fa); return;
         }
         // the painted sky cards (cumulus, far islands): edge colours carried into the see-through parts (alphaIsTransparency),
         // or the small mipmaps used far away mix in the dark hidden colour and the islands turn into dark silhouettes

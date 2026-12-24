@@ -15,20 +15,15 @@ namespace Lingmu.UI
         // 建议：一次横屏取景 640×360，JPEG 品质 75；普通存档和备份都能独立还原照片。
         const int PrintWidth = 960, PrintHeight = 540, JpegQuality = 84;
         Texture2D endingPrint;
-        RectTransform endingSafe, captionPlate, speakerPlate, tailEdge, tailFill;
-        TextMeshProUGUI captionText, speakerText;
+        RectTransform endingSafe, captionPlate, speakerPlate, speakerTag;
+        TextMeshProUGUI captionText, speakerText, speakerName;
         Action endingTap;
-        Transform voice;
         RectTransform entering;
         float entryTime;
 
-        // Follow the final camera position, even when several frames pass between lines.
         void LateUpdate()
         {
-            if (openPanel != "ending") return;
-            if (voice && speakerPlate && speakerPlate.gameObject.activeInHierarchy && Camera.main)
-                FollowVoice(voice);
-            if (!entering) return;
+            if (openPanel != "ending" || !entering) return;
             float t = Mathf.Clamp01((Time.unscaledTime - entryTime) / .27f);
             float settle = (1 - t) * (1 - t) * (1 - 1.75f * t);
             entering.localScale = Vector3.one * (1 - .085f * settle);
@@ -82,7 +77,7 @@ namespace Lingmu.UI
 
         void EndingPage(string name, Color background, Action tap)
         {
-            voice = null; entering = null;
+            entering = null;
             ReleaseEndingPrint(); RetireBox();
             endingTap = tap; dim.color = background;
             box = Panel(modal, name, Color.clear, FlatSmall).rectTransform.Fill();
@@ -113,14 +108,26 @@ namespace Lingmu.UI
             EndingPage("ending captions", Color.clear, skip);
             // 12-12 (QT, precision round): Give the voiced lines a contrast-safe plate and resident replies a separate cream speech tail. 建议
             // 12-13 (QW, owner feedback): 字幕和章末操作跟随安全区，照片题签回到次标题档。 建议
-            captionPlate = Panel(endingSafe, "caption", FloatInk, Capsule, false)
-                .Dock(.5f, 0, .5f, 0, 0, 5 * GridStep, Mathf.Min(120 * GridStep, endingSafe.rect.width - 8 * GridStep), 12 * GridStep);
-            captionText = Label(captionPlate, "", FsBody, Ivory); captionText.Pad(38, 4, 38, 4);
-            speakerPlate = Panel(endingSafe, "resident bubble", Color.white, GoalWash, false).Middle(0, 0, 68 * GridStep, 12 * GridStep);
-            Tail(speakerPlate, 120, Cream, WoodMid);
-            tailEdge = (RectTransform)speakerPlate.Find("tail edge");
-            tailFill = (RectTransform)speakerPlate.Find("tail");
-            speakerText = Label(speakerPlate, "", FsSub, WoodDark); speakerText.Pad(24, 8, 24, 6);
+            // 12-23 (Claude): the words stand on the picture itself. A fall of dusk from the lower edge keeps them readable over
+            // clouds and snow, where a brown plate used to cover a tenth of the scene. 建议
+            var dusk = Panel(box, DecorationPrefix + "dusk", Hex("22304A", .62f), TopShade, false).rectTransform;
+            dusk.anchorMin = Vector2.zero; dusk.anchorMax = new Vector2(1, 0);
+            dusk.pivot = new Vector2(.5f, .5f);
+            dusk.sizeDelta = new Vector2(0, 30 * GridStep); dusk.anchoredPosition = new Vector2(0, 15 * GridStep);
+            dusk.localScale = new Vector3(1, -1, 1);
+            dusk.SetAsFirstSibling();
+            captionPlate = Rect("caption", endingSafe)
+                .Dock(.5f, 0, .5f, 0, 0, 5 * GridStep, Mathf.Min(132 * GridStep, endingSafe.rect.width - 8 * GridStep), 12 * GridStep);
+            captionText = Label(captionPlate, "", FsHeading, Ivory, true); captionText.Pad(20, 4, 20, 4);
+            captionText.characterSpacing = 3; FieldInk(captionText);
+            // 12-23 (Claude): whoever speaks is named above the words, with the name slip of the talk page, and the words stand where the tale's do. A cream
+            // bubble used to hang over the heads: as soon as the lens came near, it covered the very faces that were speaking. 建议
+            speakerPlate = Rect("resident bubble", endingSafe)
+                .Dock(.5f, 0, .5f, 0, 0, 4 * GridStep, Mathf.Min(132 * GridStep, endingSafe.rect.width - 8 * GridStep), 18 * GridStep);
+            speakerTag = Panel(speakerPlate, "name", Color.white, NameTab, false).Dock(.5f, 1, .5f, 1, 0, 0, 20 * GridStep, 6 * GridStep);
+            speakerName = Single(Label(speakerTag, "", FsBody, WoodDark, true)); speakerName.Pad(1.5f * GridStep, .4f * GridStep, 1.5f * GridStep, 0);
+            speakerText = Label(speakerPlate, "", FsHeading, Ivory, true); speakerText.Pad(20, GridStep, 20, 6.6f * GridStep);
+            speakerText.characterSpacing = 3; FieldInk(speakerText);
             speakerPlate.gameObject.SetActive(false);
             // 12-12 (QT, precision round): Maintain the same skip path and dark quiet action on both story pages. 建议
             StoryExit("跳过", skip);
@@ -128,37 +135,27 @@ namespace Lingmu.UI
 
         internal void EndingCaption(string line, Transform speaker = null)
         {
-            voice = speaker;
-            Arrive(speaker ? speakerPlate : captionPlate);
-            captionPlate.gameObject.SetActive(!speaker);
-            speakerPlate.gameObject.SetActive(speaker);
-            if (!speaker) { captionText.text = line; return; }
-            speakerText.text = line;
-            FollowVoice(speaker);
-        }
-
-        void FollowVoice(Transform speaker)
-        {
-            var screen = Camera.main.WorldToScreenPoint(speaker.position + Vector3.up * (GameSession.HeroHeight + .25f));
-            RectTransformUtility.ScreenPointToLocalPointInRectangle(endingSafe, screen, null, out var p);
-            var bounds = endingSafe.rect;
-            var half = speakerPlate.sizeDelta * .5f;
-            float inset = 3 * GridStep;
-            speakerPlate.anchoredPosition = new Vector2(
-                Mathf.Clamp(p.x, bounds.xMin + half.x + inset, bounds.xMax - half.x - inset),
-                Mathf.Clamp(p.y + half.y + 14, bounds.yMin + half.y + inset, bounds.yMax - half.y - inset));
-            float tailX = Mathf.Clamp(p.x - speakerPlate.anchoredPosition.x + half.x, 48, 2 * half.x - 48);
-            tailEdge.anchoredPosition = new Vector2(tailX, -3);
-            tailFill.anchoredPosition = new Vector2(tailX, 0);
+            // the actors are called B01_npc_granny and so on
+            string key = speaker ? speaker.name.Substring(speaker.name.LastIndexOf('_') + 1) : null, name = key != null && GameData.Npcs.TryGetValue(key, out var who) ? who.name : null;
+            bool voiced = speaker && name != null;
+            Arrive(voiced ? speakerPlate : captionPlate);
+            captionPlate.gameObject.SetActive(!voiced);
+            speakerPlate.gameObject.SetActive(voiced);
+            if (!voiced) { captionText.text = line; return; }
+            speakerText.text = line; speakerName.text = name;
+            speakerTag.sizeDelta = new Vector2(5 * GridStep + name.Length * FsBody * TextScale, speakerTag.sizeDelta.y);
         }
 
         // 12-12 (QT, precision round): Keep the visible return pill smaller than its padded hit area. 建议
         void StoryExit(string title, Action next)
         {
-            var key = Button(endingSafe, title, FloatInk, Ivory, FsSub, next, Capsule);
-            // 12-13 (QW, owner feedback): 字幕和章末操作跟随安全区，照片题签回到次标题档。 建议
-            key.TopR(6 * GridStep, 4 * GridStep, 22 * GridStep, Target);
-            key.GetComponentInChildren<TextMeshProUGUI>().color = Ivory;
+            // 12-23 (Claude): a light key half as tall as its touch area, so that it never weighs on the picture. 建议
+            var hit = Panel(endingSafe, "button " + title, Color.clear, FlatSmall);
+            hit.TopR(4 * GridStep, 2 * GridStep, 22 * GridStep, Target);
+            var face = Panel(hit.transform, "face", new Color(1, .985f, .94f, .86f), Capsule, false);
+            face.Pad(1.5f * GridStep, 2.5f * GridStep, 1.5f * GridStep, 2.5f * GridStep);
+            KitClick(hit, next, face);
+            Single(Label(hit.transform, title, FsSub, WoodDark, true)).Pad(2 * GridStep, 2.5f * GridStep, 2 * GridStep, 2.5f * GridStep);
         }
 
         internal void ShowEndingPhoto(Action next, bool journal)
@@ -194,35 +191,47 @@ namespace Lingmu.UI
 
         internal void ShowChapterEnd(Action close)
         {
-            var chapter = EndingLines.Text.chapter_end;
-            // 12-12 (QT, precision round): Frame the chapter title with the existing painted sea, island and foliage, keeping text on the cream centre. 建议
-            EndingPage("ending chapter", Hex("DDEBF0"), close);
-            var sky = KitGlyph(box, "cloud sea", Resources.Load<Sprite>("UI/Frame/expedition_cloud_sea"));
-            sky.preserveAspect = false; sky.rectTransform.Fill(); sky.color = new Color(1, 1, 1, .74f);
-            Panel(box, "cream centre", Cream, SoftBlob, false).Middle(0, 0, 2320, 1580);
-            Paper(box, true);
-            var island = KitGlyph(box, "island", Resources.Load<Sprite>("UI/Title/title_island"));
-            island.Dock(.5f, .5f, .5f, .5f, 0, 306, 414, 280);
-            var leaves = KitGlyph(box, "leaves", Resources.Load<Sprite>("UI/Title/title_leaves"));
-            leaves.preserveAspect = false; leaves.rectTransform.Fill(); leaves.color = new Color(1, 1, 1, .52f);
-            endingSafe.SetAsLastSibling();
-            // 12-13 (QW, owner feedback): 字幕和章末操作跟随安全区，照片题签回到次标题档。 建议
-            var tab = Panel(endingSafe, "title slip", Color.white, GoalWash, false).Middle(0, 11 * GridStep, 78 * GridStep, Target);
-            KitImage(tab, "orn_cloud", 152).Middle(-344, 0, 152, 110);
-            KitImage(tab, "orn_cloud", 152).Middle(344, 0, 152, 110);
-            // 12-13 (QW, owner feedback): 章名避开两端云朵。 建议
-            Single(Label(tab, chapter.title, FsTitle, WoodDark, true)).Pad(118, 4, 118, 0);
-            KitGlyph(endingSafe, "upper rule", Kit5("deco_rule_wave")).Middle(0, 14, 552, 48);
-            Label(endingSafe, chapter.teaser, FsBody, WoodDark).Middle(0, -66, 1280, 90);
-            KitGlyph(endingSafe, "lower rule", Kit5("deco_rule_wave")).Middle(0, -142, 552, 48);
-            // 12-13 (QW, owner feedback): 字幕和章末操作跟随安全区，照片题签回到次标题档。 建议
-            Button(endingSafe, "回到小镇", Yellow, WoodDark, FsHeading, close).Middle(0, -27 * GridStep, 42 * GridStep, 12 * GridStep);
+            // 12-24 (Claude): the name of the chapter stands over the place it tells of, as it did after the first flight; the lamp goes on turning behind it.
+            // The painted sea, the island and the leaves that used to cover the scene were full of grain, and the small clouds beside the title had lost an edge. 建议
+            var chapter = EndingLines.Text.chapter_end; int cut = chapter.title.IndexOf('·');
+            string part = cut > 0 ? chapter.title.Substring(0, cut).Trim() : "第一章", name = chapter.title.Substring(cut + 1).Trim();
+            EndingPage("ending chapter", Hex("16204A", .16f), close);
+            var dusk = Panel(box, DecorationPrefix + "dusk", Hex("131C42", .74f), TopShade, false).rectTransform.Fill(); dusk.SetAsFirstSibling();
+            TextMeshProUGUI Line(string text, float size, Color ink, float y, float wide, float high)
+            {
+                var t = Single(Label(endingSafe, text, size, ink, true)); t.fontSharedMaterial = Soft(t); t.Middle(0, y * GridStep, wide * GridStep, high * GridStep); return t;
+            }
+            Line(part, FsHeading, Hex("F6DFA8"), 39, 60, 6).characterSpacing = 10;
+            Line(name, FsDisplay * 1.85f, Ivory, 29, 120, 13).characterSpacing = 18;
+            KitImage(endingSafe, "deco_rule_wave_dots", 36 * GridStep).Middle(0, 20 * GridStep, 36 * GridStep, 6 * GridStep);
+            Line(chapter.teaser, FsHeading, Ivory, 13.5f, 150, 6).characterSpacing = 3;
+            Button(endingSafe, "回到小镇", Yellow, WoodDark, FsHeading, close).Dock(.5f, 0, .5f, 0, 0, 6 * GridStep, 36 * GridStep, 10 * GridStep);
+        }
+        // Words on a night sky: the letters themselves, and a breath of the dark round them.
+        static Material Soft(TextMeshProUGUI t) { FieldInk(t); return t.fontSharedMaterial; }
+
+        // 12-23 (Claude): the name of the chapter over the live island, once, after the first flight. It takes no tap and holds nothing up. 建议
+        internal void ChapterCard(string title, string line) => StartCoroutine(Chapter(title, line));
+        System.Collections.IEnumerator Chapter(string title, string line)
+        {
+            var card = Rect("chapter card", transform).Fill(); card.SetAsLastSibling(); var fade = card.gameObject.AddComponent<CanvasGroup>(); fade.blocksRaycasts = fade.interactable = false; fade.alpha = 0;
+            Panel(card, DecorationPrefix + "light", new Color(1, 1, .98f, .72f), SoftBlob, false).Middle(0, 14 * GridStep, 190 * GridStep, 78 * GridStep);
+            Single(Label(card, "第一章", FsBody, Hex("5C7A96"), true)).Middle(0, 23 * GridStep, 60 * GridStep, 5 * GridStep);
+            var name = Single(Label(card, title, FsDisplay * 1.5f, Hex("164842"), true)); name.characterSpacing = 14; name.Middle(0, 15 * GridStep, 100 * GridStep, 10 * GridStep);
+            KitImage(card, "deco_rule_wave", 40 * GridStep).Middle(0, 8.5f * GridStep, 40 * GridStep, 4 * GridStep);
+            Single(Label(card, line, FsHeading, Hex("354A45"), true)).Middle(0, 3.5f * GridStep, 120 * GridStep, 6 * GridStep);
+            for (float t = 0; t < 4.4f && card; t += Mathf.Min(Time.unscaledDeltaTime, .05f))
+            {
+                fade.alpha = Mathf.SmoothStep(0, 1, t / .7f) * (1 - Mathf.SmoothStep(0, 1, (t - 3.6f) / .8f));
+                yield return null;
+            }
+            if (card) Destroy(card.gameObject);
         }
 
         internal void CloseEnding()
         {
             if (openPanel != "ending" || !session || !modal) return;
-            voice = null; entering = null;
+            entering = null;
             endingTap = null; ReleaseEndingPrint(); RetireBox();
             openPanel = null; Close();
         }

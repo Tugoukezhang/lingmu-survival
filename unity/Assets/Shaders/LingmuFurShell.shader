@@ -66,7 +66,8 @@ Shader "Lingmu/FurShell"
         {
             Name "FurShell"
             Tags { "LightMode" = "UniversalForward" }
-            Blend SrcAlpha OneMinusSrcAlpha
+            // 12-24 (Claude): the second pair is for the alpha of a render target (evolution, portraits). Hair must not make the picture itself clear.
+            Blend SrcAlpha OneMinusSrcAlpha, One OneMinusSrcAlpha
             ZWrite Off
             Cull Back
             HLSLPROGRAM
@@ -183,6 +184,17 @@ Shader "Lingmu/FurShell"
             {
                 half dark = 1.0h - smoothstep(0.10h, 0.24h, max(dye.r, dye.b));
                 return dye + max(0.0h, half3(0.122h, 0.034h, 0.175h) * _BaseColor.rgb - dye) * (0.72h * dark * coat);
+            }
+
+            // 12-24 (Claude, owner: "小狐狸周身灰扑扑的"): the violet shade and the blue of the sky took the colour out of cream and orange fur and left ashes. Light and
+            // shade stay as they are, but most of their hue is the coat's own again; blue and dark coats keep more of the cool air. 建议
+            half3 OwnColour(half3 col, half3 pigment, half lit, half night, half amount)
+            {
+                const half3 grey = half3(.30h, .59h, .11h);
+                half3 own = pow(max(pigment, .001h) / max(.02h, dot(pigment, grey)), 1.18h);
+                half warm = saturate((pigment.r - pigment.b) * 4 + .15h);
+                half k = amount * lerp(.35h, .86h, warm) * (1 - .55h * night);
+                return lerp(col, own * (dot(col, grey) * lerp(1.06h, 1, lit)), k * (1 - .4h * lit));
             }
 
             // 12-12 (QT, precision round): A single matte edge. LitRim controls the pale tint. Legacy guardian accents stay inside the same light mask. 建议
@@ -379,6 +391,7 @@ Shader "Lingmu/FurShell"
                 // 12-13 (QW, owner feedback): Feather the sampled shadow and follow the real night clock even in daytime rain. 建议
                 half shoulder = 0.22h + 0.16h * _PetCoat;
                 half shadow = smoothstep(0.5h - shoulder, 0.5h + shoulder, sun.shadowAttenuation);
+                shadow = lerp(shadow, 1, .30h * _PetCoat);       // a hair's breadth above the skin the body's own shadow map is only noise
                 half night = lerp(smoothstep(0.42h, 0.96h, _LingmuLamplight), _LingmuNightTone.w, _PetCoat);
                 half3 tone = ToonTone(side * 0.5h + 0.5h, side, shadow, i.fogDorsal.w, coat);
                 half3 sunCol = sun.color / max(1.0h, max(sun.color.r, max(sun.color.g, sun.color.b)) * 0.9h);
@@ -423,6 +436,7 @@ Shader "Lingmu/FurShell"
                 // duplicate of every fold shows through the darker neighbouring lock.
                 col *= 1.0h - _Finish.y * coat * (1 - i.fogDorsal.w) * (.235h + .12h * (1 - shadow));
                 col *= 1.0h - i.bind.w * pile * half3(.20h, .24h, .26h);
+                UNITY_BRANCH if (_PetCoat > 0.0h) col = OwnColour(col, base, smoothstep(.35h, .78h, side * .5h + .5h) * shadow, night, 1);
                 col = lerp(MixFog(col, i.fogDorsal.x), col, _FogKeep);
                 // 12-12 (QR, review round 9): Keep the ±8% cue through fog, warming only the front by 1–2% 建议
                 half front = i.fogDorsal.z;

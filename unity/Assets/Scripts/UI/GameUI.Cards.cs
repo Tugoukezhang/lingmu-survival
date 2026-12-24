@@ -61,10 +61,10 @@ namespace Lingmu.UI
             float height = Mathf.Clamp((body.childCount > 0 ? ((RectTransform)body.GetChild(0)).sizeDelta.y : 0) + 3*g, 16*g, 98*g - top - h - 6*g);
             b.SetSizeWithCurrentAnchors(RectTransform.Axis.Vertical, height + top + h + 6*g);
             var back = Button(b, "再想想", CreamDark, WoodDark, FsBody, () => { var a = askBack; if (a != null) a(); else Close(); });
-            back.Dock(.5f, 0, 1, 0, -g, 4*g, 36*g, h);
+            back.Dock(.5f, 0, 1, 0, -g, 4*g, 36*g, h).Slim();
             bool risk = askOk.Contains("转化") || askOk.Contains("放生") || askOk.Contains("标题");
             var ok = Button(b, askOk, risk ? RoseTint : Yellow, WoodDark, FsHeading, () => { var a = askAct; Close(); a?.Invoke(); });
-            ok.Dock(.5f, 0, 0, 0, g, 4*g, 36*g, h);
+            ok.Dock(.5f, 0, 0, 0, g, 4*g, 36*g, h).Slim();
         }
 
         // the expedition airship when the lost bag is still on the island (ExpeditionArea returns "leave")
@@ -92,20 +92,20 @@ namespace Lingmu.UI
             IconChip(strip, Kit("act_airship"), $"{GameTime.Format(s.clock)} 出发 → {GameTime.Format(s.clock + Travel.TravelMin)} 抵达", 430);
             IconChip(strip, Kit("fog"), "20:00 起雾", 240);
 
-            var island = Resources.Load<Sprite>("UI/Title/title_island");
+            var island = Kit6("islet_wild");     // 12-24 (Claude): the wild island one sails to; the picture used to show our own home. 建议
             void Route(float x, string title, string text, bool warn, string button, Color bg, Color fg, Action act)
             {
                 // 12-13 (QW, owner feedback): 码头单航线收窄，双航线等分，营火状态与操作分行。 建议
                 var card = Panel(b, "route " + title, Color.white, SubCardSprite, false, true).rectTransform.Place(new Vector2(0.5f, 1), new Vector2(0.5f, 1), new Vector2(x, -19 * GridStep), new Vector2(60 * GridStep, 58 * GridStep));
-                var art = Rect("art", card).Place(new Vector2(0.5f, 1), new Vector2(0.5f, 1), new Vector2(0, -12), new Vector2(260, 230)).gameObject.AddComponent<Image>();
+                var art = Rect("art", card).Place(new Vector2(0.5f, 1), new Vector2(0.5f, 1), new Vector2(0, -8), new Vector2(300, 252)).gameObject.AddComponent<Image>();
                 art.sprite = island ? island : Kit("act_airship"); art.preserveAspect = true; art.raycastTarget = false;
                 UiMotion.Bob(art, 6, 0.5f, x > 0 ? 0.5f : 0);
                 if (warn) { var bag = KitImage(card, "act_chest", 70); bag.rectTransform.Place(new Vector2(0.5f, 1), new Vector2(0.5f, 1), new Vector2(110, -170), new Vector2(70, 70)); UiMotion.Pulse(bag, 0.08f); }
                 // 12-13 (QW, owner feedback): 码头单航线收窄，双航线等分，营火状态与操作分行。 建议
-                var t = Label(card, title, FsHeading, WoodDark, true); t.rectTransform.Place(new Vector2(0.5f, 1), new Vector2(0.5f, 1), new Vector2(0, -250), new Vector2(520, 60));
-                var d = Label(card, text, FsSub, warn ? Hex("a8503c") : Ink); d.rectTransform.Place(new Vector2(0.5f, 1), new Vector2(0.5f, 1), new Vector2(0, -318), new Vector2(500, 110));
+                var t = Label(card, title, FsHeading, WoodDark, true); t.rectTransform.Place(new Vector2(0.5f, 1), new Vector2(0.5f, 1), new Vector2(0, -264), new Vector2(520, 60));
+                var d = Label(card, text, FsSub, warn ? Hex("a8503c") : Ink); d.rectTransform.Place(new Vector2(0.5f, 1), new Vector2(0.5f, 1), new Vector2(0, -326), new Vector2(500, 100));
                 var go = Button(card, button, bg, fg, FsBody, act);
-                ((RectTransform)go.transform).Place(new Vector2(0.5f, 0), new Vector2(0.5f, 0), new Vector2(0, 2 * GridStep), new Vector2(34 * GridStep, Target));
+                ((RectTransform)go.transform).Place(new Vector2(0.5f, 0), new Vector2(0.5f, 0), new Vector2(0, 1.4f * GridStep), new Vector2(34 * GridStep, Target)); go.Slim();
             }
             void GoNew() => session.Sail("expedition", "new");
             Action newAct = hasLast && lost > 0
@@ -189,6 +189,7 @@ namespace Lingmu.UI
                 // 12-12 (QT, precision round): Leave padding on the narrower tent action. 建议
                 Single(Label(button.transform, text, FsMin, Muted)).Dock(.5f, 0, .5f, 0, 0, 8, 366, 42);
             }
+            if (add.interactable && sleep.interactable) { add.Slim(9.6f * GridStep); sleep.Slim(9.6f * GridStep); }
             if (!add.interactable) Hint(add, "到树林采一根木材");
             if (!sleep.interactable) Hint(sleep, eligibility.reason == "no-tent" ? "在家园工作台做一顶帐篷" : $"往营火再添 {wood} 根木材");
         }
@@ -210,7 +211,8 @@ namespace Lingmu.UI
             {
                 var t = d.tasks[i];
                 int prog = Mathf.Max(0, Daily.Progress(s, t));
-                var row = ListRow(b, "task", 15 * GridStep, t.done);
+                var row = ListRow(b, "task", 15 * GridStep, true);
+                if (t.done) row.GetComponent<Image>().sprite = TrackedCard;      // 12-24 (Claude): green is done, everywhere
                 row.Dock(.5f, 1, .5f, 1, 0, -(12 + i * 17) * GridStep, 120 * GridStep, 15 * GridStep);
                 // 12-13 (QW, owner feedback): 沿用原任务图标的中心和尺寸，去掉近白圆底。 建议
                 var ic = TaskIcon(t.stat);
@@ -239,8 +241,7 @@ namespace Lingmu.UI
             int done = d.tasks.Count(x => x.done);
             // 12-12 (QT, precision round): Separate the cumulative prize from the three tasks. 建议
             // 12-13 (QW, owner feedback): 每日任务等高分行，数量移到进度条右侧，日记按行高排版。 建议
-            var bonus = Panel(b, "bonus", Color.white, SubCard, false).Dock(.5f, 0, .5f, 0, 0, 4 * GridStep, 120 * GridStep, 14 * GridStep);
-            Panel(bonus, "wash", d.bonus ? LeafTint : Picked, FlatSmall, false).Pad(5, 8, 5, 5);
+            var bonus = Panel(b, "bonus", Color.white, d.bonus ? TrackedCard : RequestCard, false).Dock(.5f, 0, .5f, 0, 0, 4 * GridStep, 120 * GridStep, 14 * GridStep);
             // 12-13 (QW, owner feedback): 进度文案在首枚徽章前收口，领完后才使用整行。 建议
             var bt = Single(Label(bonus, d.bonus ? "今天的奖励都领完了，明天再来！" : $"额外奖励 · 完成 {done}/3",
                 FsBody, WoodDark, true, TextAlignmentOptions.Left));
@@ -248,7 +249,9 @@ namespace Lingmu.UI
             for (int i = 0; i < 3; i++)
             {
                 // 12-12 (QT, precision round): Use real locked and achieved stickers at each existing milestone. 建议
-                var dot = KitImage(bonus, i < done ? "badge_check_yellow" : "badge_lock_circle", 56);
+                // 12-24 (Claude): a tick still to come is a pale tick. Three padlocks said "forbidden". 建议
+                var dot = KitImage(bonus, "badge_check_yellow", 56);
+                if (i >= done) dot.color = new Color(1, 1, 1, .26f);
                 dot.Dock(0, .5f, .5f, .5f, 498 + i * 74, 0, 56, 56);
                 if (d.bonus) dot.gameObject.SetActive(false);
             }
@@ -267,7 +270,7 @@ namespace Lingmu.UI
         static string ReportIcon(string line)
         {
             bool Has(params string[] ks) => ks.Any(line.Contains);
-            return Has("睡") ? "act_sleep" : Has("出货") ? "act_ship" : Has("作物", "长大", "成熟") ? "act_seed" : Has("打工") ? "act_pickaxe"
+            return Has("睡") ? "act_sleep" : Has("浇水", "下雨") ? "act_water" : Has("出货") ? "act_ship" : Has("作物", "长大", "成熟") ? "act_seed" : Has("打工") ? "act_pickaxe"
                 : Has("宠物", "伙伴") ? "hud_pets" : Has("饿", "生命") ? "heart" : Has("雾", "晕") ? "fog" : Has("任务") ? "hud_daily" : Has("四叶草") ? "clover" : "sparkle";
         }
 
@@ -285,8 +288,8 @@ namespace Lingmu.UI
             PlayerMover.Stick = Vector2.zero;
             // 12-13 (QX-U r2): 首行按真实回执汇总，出货金额、工作份数与床边礼物分开，不把存量算作收入。 建议
             float g = GridStep, h = Mathf.Max(ControlSize, 12*g);
-            // 12-13 (QX-U r3): Open the original linen journal with a wider right leaf for the daily summary. 建议
-            var b = NewBox($"第 {r.endedDay} 天的日记", new Vector2(166*g, 88*g));
+            // 12-24 (Claude): cover, spine, bookmarks, prints and the cut-off cloud are gone. Left the day that is over and the team, right what it brought. 建议
+            var b = NewBox("今天的日记", new Vector2(150*g, 88*g));
             var s = session.S;
             var shipping = r.lines.FirstOrDefault(x => x.StartsWith("出货 "));
             string coins = shipping != null && shipping.Contains("+") ? shipping.Substring(shipping.LastIndexOf('+')) : "无";
@@ -295,119 +298,90 @@ namespace Lingmu.UI
             // 12-13 (QX-U r2): 夜间出货触发全勤时，种子礼包也在首行计入。 建议
             var gifts = new List<string>();
             if (gift != null) gifts.Add($"{Name(gift.id)} ×{gift.count}");
-            if (r.lines.Any(x => x.StartsWith("全勤 · "))) gifts.Add("全勤种子 ×1");
+            if (r.lines.Any(x => x.StartsWith("全勤 · "))) gifts.Add("种子 ×1");
             string giftText = gifts.Count == 0 ? "无" : string.Join("、", gifts);
-            // 12-13 (QX-U r3): Restore the calendar, tucked bookmarks, sun, team and wallet on the facing page. 建议
-            var cloth = Panel(b, "cover", Hex("DFCFB6"), FlatSmall, false).rectTransform.Fill(10);
-            Paper(cloth, inset: 8, checks: true);
-            // 12-13 (QX-U r3): Both leaves start below the title lettering, with their captions nested inside. 建议
-            var left = Panel(b, "calendar page", Color.white, MilkCard, false).TopL(28, 68, 604, 728);
-            var right = Panel(b, "journal page", Color.white, MilkCard, false).TopR(28, 68, b.rect.width-672, 728);
-            Paper(left, true, 14); Paper(right, true, 14);
-            Panel(b, "spine", Rule, Capsule, false).TopL(629, 92, 18, 680);
-            // 12-13 (G4 merge): the tabs sat on top of the pages and read as stray blocks; tuck them under the pages so only
-            // ~22 px peeks out above the page edge, like real index tabs 建议
-            var bookmark = Panel(b, "bookmark", Red, FlatSmall, false).TopL(550, 46, 50, 60);
-            var index = Panel(b, "index", Sky, FlatSmall, false).TopR(76, 46, 100, 54);
-            index.SetSiblingIndex(cloth.GetSiblingIndex() + 1); bookmark.SetSiblingIndex(cloth.GetSiblingIndex() + 1);
-            b.Find("title").SetAsLastSibling();
-            var leaf = SubPanel(left, "day leaf").TopL(78, 52, 448, 270);
-            // 12-13 (QW, owner feedback): 每日任务等高分行，数量移到进度条右侧，日记按行高排版。 建议
-            Single(Label(leaf, $"第 {r.endedDay} 天", FsDisplay, WoodDark, true)).TopL(8, 10, 432, 78);
-            DashedLine(leaf, -100, 392);
-            KitImage(leaf, "orn_cloud", 138).LowL(72, 18, 138, 92);
-            var sun = KitImage(leaf, "sun", 144); sun.TopL(150, 110, 144, 144);
-            UiMotion.Bob(sun, 4, .6f);
-            Single(Label(left, "辛苦啦，今天也过得很充实！", FsSub, WoodMid)).TopL(32, 334, 534, 50);
-            // the party, asleep in a row
+            const TextAlignmentOptions L = TextAlignmentOptions.Left, R = TextAlignmentOptions.Right;
+            float top = 11*g, tall = b.rect.height - top - 3*g;
+            var left = Panel(b, "calendar page", Color.white, SubCard, false).TopL(3*g, top, 46*g, tall);
+            var right = Panel(b, "journal page", Color.white, MilkCard, false).TopL(51*g, top, b.rect.width - 54*g, tall);
+            var sun = KitImage(left, "sun", 12*g); sun.TopL(17*g, 3.4f*g, 12*g, 12*g);
+            UiMotion.Bob(sun, 3, .5f);
+            Single(Label(left, $"第 {r.endedDay} 天", FsDisplay, WoodDark, true)).TopL(3*g, 16.4f*g, 40*g, 7.4f*g);
+            Single(Label(left, "辛苦啦，今天也过得很充实！", FsSub, WoodMid)).TopL(2*g, 24.4f*g, 42*g, 5*g);
             var party = s.party.Select(s.Pet).Where(p => p != null).ToList();
-            var turf = FrameArt("pet_turf_pad") ?? Resources.Load<Sprite>("UI/Frame/pet_turf_pad");   // 11-28 review: the painted pad is a resource outside the frame lookup.
             for (int i = 0; i < party.Count; i++)
             {
-                // 12-12 (QT, precision round): Seat the day's party between the calendar and balance stamp. 建议
-                // 12-13 (QX-U r3): Keep portraits and turf relative to the calendar leaf. 建议
-                float x = 300 + (i - (party.Count - 1) / 2f) * 130;
-                if (turf) KitGlyph(left, "turf", turf).Dock(0, 1, .5f, 1, x, -450, 168, 92);
-                var a = Rect("pet", left).Place(new Vector2(0, 1), new Vector2(0.5f, 1), new Vector2(x, -393), new Vector2(138, 138)).gameObject.AddComponent<Image>();
-                a.sprite = PetSprite(party[i]); a.preserveAspect = true; a.raycastTarget = false;
-                UiMotion.Bob(a, 3, 0.4f, i * 0.3f);
+                var pet = party[i]; float x = 23*g + (i - (party.Count - 1) / 2f) * 14*g;
+                var window = Medal(left, "window", 13*g, Color.Lerp(ElementColor(GameData.Species(pet.species).element), Milk, .60f)).Dock(0, 1, .5f, 1, x, -37*g, 13*g, 13*g);
+                KitGlyph(window, "pet", Bust(pet.species, pet.evolved, pet.form) ?? PetSprite(pet)).rectTransform.Fill(2);
             }
-            // 12-12 (QT, precision round): Present the actual balance on a leaf-green stamp. 建议
-            // 12-13 (QX-U r3): Keep the balance within the same leaf. 建议
-            var cl = Panel(left, "clover", LeafTint, Capsule, false).TopL(60, 582, 478, 98);
-            // 12-13 (QW, owner feedback): 四叶草本身带币缘，去掉第二层圆底。 建议
-            Clover(cl, 72).TopL(13, 13, 72, 72);
-            Label(cl, "四叶草余额", FsMin, WoodMid, true).TopL(100, 24, 156, 52);
-            // 12-13 (QW, owner feedback): 每日任务等高分行，数量移到进度条右侧，日记按行高排版。 建议
-            Single(Label(cl, s.clover.ToString(), FsHeading, WoodDark, true)).TopR(12, 14, 206, 68);
+            var cl = Panel(left, "clover", LeafTint, Capsule, false).LowL(4*g, 3.6f*g, 38*g, 8.6f*g);
+            Clover(cl, 5.6f*g).Dock(0, .5f, 0, .5f, 1.8f*g, 0, 5.6f*g, 5.6f*g);
+            Single(Label(cl, "四叶草", FsSub, WoodMid, true, L)).TopL(8.6f*g, 0, 12*g, 8.6f*g);
+            Single(Label(cl, s.clover.ToString(), FsHeading, WoodDark, true, R)).TopR(3*g, 0, 14*g, 8.6f*g);
 
             // 12-13 (QX-U r3): The three summary chips and new-day key stay put while long entries scroll. 建议
-            float width = right.rect.width;
-            Chip(right, $"昨日出货 {coins}", LeafTint, 26*g, 7*g).TopL(3*g, 4*g, 26*g, 7*g);
-            Chip(right, $"打工 {jobs} 份", Picked, 20*g, 7*g).TopL(30*g, 4*g, 20*g, 7*g);
-            var present = Panel(right, "gift", RoseTint, Capsule, false).TopL(51*g, 4*g, width-54*g, 7*g);
-            Single(Label(present, "礼物 " + giftText, FsMin, WoodDark, true)).rectTransform.Fill(6);
-            var page = ScrollList(right, new Vector2(3*g, -13*g), new Vector2(width-6*g, right.rect.height-19*g-h), g);
+            float width = right.rect.width, wide = width - 9*g;
+            void Tile(string name, float x, float w, string icon, Color wash, string label, string value)
+            {
+                var well = Panel(right, name, wash, SlotWash, false).TopL(x, 3*g, w, 10.4f*g);
+                KitImage(well, icon, 5.8f*g).Dock(0, .5f, 0, .5f, 1.6f*g, 0, 5.8f*g, 5.8f*g);
+                Single(Label(well, label, FsMin, WoodMid, true, L)).TopL(8.6f*g, 1.1f*g, w - 9.4f*g, 4*g);
+                Single(Label(well, value, FsBody, WoodDark, true, L)).TopL(8.6f*g, 4.9f*g, w - 9.4f*g, 4.6f*g);
+            }
+            float third = wide * .27f, half = wide - 2*third;
+            Tile("shipped", 3*g, third, "act_ship", LeafTint, "昨日出货", coins);
+            Tile("worked", 4.5f*g + third, third, "act_pickaxe", Picked, "伙伴打工", $"{jobs} 份");
+            Tile("gift", 6*g + 2*third, half, "heart", RoseTint, "床边礼物", giftText);
+            var page = ScrollList(right, new Vector2(3*g, -15*g), new Vector2(width - 6*g, tall - 20*g - h), 0);
             void Entry(string line, bool strong = false)
             {
                 var row = Rect("line", page);
-                KitImage(row, ReportIcon(line), 62).TopL(16, 16, 62, 62);
-                var t = Label(row, line, FsSub, Ink, strong, TextAlignmentOptions.Left);
-                float height = GridCeil(Mathf.Max(11*g, t.GetPreferredValues(line, width-18*g, 0).y*TextScale + 5*g));
+                if (page.childCount > 1) Panel(row, "rule", Rule, FlatSmall, false).TopL(1.4f*g, 0, width - 8.8f*g, 2);
+                var t = Label(row, line, FsSub, Ink, strong, L);
+                float height = GridCeil(Mathf.Max(8.4f*g, t.GetPreferredValues(line, width - 17*g, 0).y * TextScale + 3*g));
                 row.sizeDelta = new Vector2(0, height);
-                t.Pad(11*g, 3*g, g, g);
-                DashedLine(row, -height + 14, width-8*g);
+                KitImage(row, ReportIcon(line), 5.2f*g).TopL(1.6f*g, (height - 5.2f*g) * .5f, 5.2f*g, 5.2f*g);
+                t.Pad(8.8f*g, .8f*g, 1.6f*g, .8f*g);
             }
             if (!string.IsNullOrEmpty(receipt)) Entry(receipt, true);
             foreach (var line in r.lines) Entry(line);
             if (r.lines.Count == 0) Entry("平平静静的一天。");
             Button(right, $"开始第 {r.day} 天", Yellow, WoodDark, FsHeading, Close)
-                .Dock(.5f, 0, .5f, 0, 0, 4*g, 46*g, h);
+                .Dock(.5f, 0, .5f, 0, 0, 2.6f*g, 46*g, h).Slim(KeySeen + g);
         }
 
         // ---------- the celebration card ----------
         RectTransform celebration;
 
+        // 12-24 (Claude): the painted cloud sea behind this card was the grainiest picture of the game. Now the soft picture of the place, a warm light and the
+        // companion itself. 建议
         public void Celebrate(Sprite art, string title, string line)
         {
             if (celebration) Destroy(celebration.gameObject);
+            SetHud(false);   // 12-23 (Claude): the field readings showed through the clouds of this page
             celebration = Rect("celebration", transform).Fill();
-            CloudSea(celebration, new Color(.85f, .91f, 1));
+            celebration.gameObject.AddComponent<Image>().color = Scrim;      // takes the taps
+            var veil = PageHaze.On(celebration); veil.Show(); veil.Tint(Hex("FFF0CF", .36f));
+            // 12-13 (QW, owner feedback): 庆祝动效沿用全屏背景，立绘和操作移入安全区。 建议
             var content = Rect("safe", celebration);
             FitSafe(content);
-            var halo = Rect("rays", content).Dock(.5f, .56f, .5f, .5f, 0, 3 * GridStep, 84 * GridStep, 84 * GridStep);
-            Panel(halo, "glow", Hex("FFF1C9", .88f), SoftBlob, false).rectTransform.Fill();
-            var nest = DawnMist(halo, 880, -162);
-            UiMotion.Bob(nest, 7, .6f);
-            var pet = Rect("art", content).Place(new Vector2(0.5f, 0.56f), new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(440, 440)).gameObject.AddComponent<Image>();
+            Panel(content, "glow", Hex("FFFBEA", .95f), SoftBlob, false).Dock(.5f, .56f, .5f, .5f, 0, 2 * GridStep, 92 * GridStep, 84 * GridStep);
+            var pet = Rect("art", content).Place(new Vector2(0.5f, 0.56f), new Vector2(0.5f, 0.5f), new Vector2(0, 3 * GridStep), new Vector2(470, 470)).gameObject.AddComponent<Image>();
             pet.sprite = art; pet.preserveAspect = true; pet.raycastTarget = false;
-            UiMotion.PopIn(pet); UiMotion.Bob(pet, 10, 0.6f);
-            for (int i = 0; i < 3; i++)
-            {
-                // 12-13 (QW, owner feedback): 庆祝动效沿用全屏背景，立绘和操作移入安全区。 建议
-                var sp = KitImage(content, "sparkle", 64 - i * 10); sp.rectTransform.Place(new Vector2(0.5f, 0.56f), new Vector2(0.5f, 0.5f), new Vector2(new[] { -260f, 250f, 200f }[i], new[] { 140f, 180f, -150f }[i]), new Vector2(64 - i * 10, 64 - i * 10));
-                UiMotion.Bob(sp, 9, 1.2f, i * 0.4f);
-            }
-            // 12-12 (QT, precision round): Reuse the reward ribbon and keep its subheading legible over pale grass. 建议
-            // 12-12 (QT, precision round): Keep the star caption clear of the title and the continue target on shorter screens. 建议
-            // 12-13 (QW, owner feedback): 庆祝动效沿用全屏背景，立绘和操作移入安全区。 建议
+            UiMotion.PopIn(pet); UiMotion.Bob(pet, 8, 0.6f);
+            // 12-12 (QT, precision round): Keep the caption clear of the title and the continue target on shorter screens. 建议
             var crown = Rect("crown", content).Dock(.5f, .56f, .5f, 1, 0, -210, 800, 132);
-            var plate = Ribbon(crown, title, null, 560, true);
+            var plate = Ribbon(crown, title, null, Mathf.Max(48 * GridStep, GridCeil(18 * GridStep + title.Length * (FsTitle * TextScale + 1))), true);
             UiMotion.PopIn(plate);
-            // 12-13 (QW, owner feedback): 庆祝动效沿用全屏背景，立绘和操作移入安全区。 建议
-            var linePlate = Panel(content, "caption", Hex("4A372B", .78f), Capsule, false).Dock(.5f, .56f, .5f, .5f, 0, -36 * GridStep, 114 * GridStep, 9 * GridStep);
-            var stitch = KitGlyph(linePlate, "stitches", Kit5("deco_rule_dots"));
-            stitch.preserveAspect = false; stitch.Middle(0, -31, 882, 20);
-            // 12-13 (QW, owner feedback): 庆祝动效沿用全屏背景，立绘和操作移入安全区。 建议
-            // 12-13 (QW, owner feedback): 奖励文案留出底部缝线和两侧星星的位置。 建议
-            Single(Label(linePlate, line, FsSub, Ivory, true)).Pad(82, 38, 82, 4);
-            KitImage(linePlate, "badge_star_gold", 54).Middle(-498, 0, 54, 54);
-            KitImage(linePlate, "badge_star_gold", 54).Middle(498, 0, 54, 54);
+            float w = Mathf.Min(120 * GridStep, GridCeil(line.Length * FsBody * TextScale + 10 * GridStep));
+            var linePlate = Panel(content, "caption", Hex("FFFCF4", .94f), Capsule, false).Dock(.5f, .56f, .5f, .5f, 0, -35 * GridStep, w, 7.6f * GridStep);
+            Single(Label(linePlate, line, FsBody, Ink, true)).Pad(3 * GridStep, 0, 3 * GridStep, 0);
             // 12-12 (QR, review round 9): Let the celebration clear with the shared fade and release input immediately. 建议
             var sheet = celebration;
-            // 12-13 (QW, owner feedback): 庆祝动效沿用全屏背景，立绘和操作移入安全区。 建议
-            var ok = Button(content, "继续", Yellow, WoodDark, FsHeading, () => { if (sheet) UiMotion.PopOut(sheet, sheet, true); });
-            ok.Dock(.5f, 0, .5f, 0, 0, 4 * GridStep, 42 * GridStep, 12 * GridStep);
+            var ok = Button(content, "继续", Yellow, WoodDark, FsHeading, () => { if (sheet) UiMotion.PopOut(sheet, sheet, true); if (openPanel == null) SetHud(true); });
+            float h = Mathf.Max(ControlSize, 12 * GridStep);
+            ok.Dock(.5f, 0, .5f, 0, 0, 3 * GridStep, 46 * GridStep, h).Slim(KeySeen + GridStep);
             GameAudio.Play("levelup", 0.9f);
         }
     }

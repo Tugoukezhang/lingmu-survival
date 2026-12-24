@@ -142,28 +142,48 @@ namespace Lingmu.Game
         protected GameState S => Session.S;
     }
 
-    // The aperture is geometry (in canvas pixels), not an Animator, a camera post effect or a blocking coroutine.
+    // The aperture is geometry (in canvas units), not an Animator, a camera post effect or a blocking coroutine.
     // No raycaster. Exactly one temporary persistent canvas, including during back-to-back GoTo calls.
+    // 12-23 (Claude): a bank of morning cloud instead of a dark hole. Where somebody waits for it (the title) it closes in `Closing` seconds; inside the game the
+    // next place loads in the same call, so it covers at once. Its clock counts drawn frames: a long load used to swallow the whole opening. 建议
     public class TravelIris : MaskableGraphic
     {
+        public const float Closing = .46f, Opening = .62f;
         static TravelIris live;
+        // Clouds are on the screen right now, closing or opening.
+        public static bool Busy => live;
         string destination;
         bool reveal, door;
-        float progress, armedAt;
+        float progress, clock, closing;
         Vector2 focus;
+        TMPro.TextMeshProUGUI line;
         public static bool ArrivingThroughDoor(string scene) => live && live.door && live.destination == scene;
-        public static void Cross(string scene, bool throughDoor, Transform hero)
+        System.Action covered;
+        // Inside one scene: the clouds close, `inside` runs behind them, they open again. With `closing` 0 they are there at once.
+        public static void Blink(System.Action inside, float closing = Closing)
+        {
+            Cross("", false, null, closing); live.covered = inside;
+            if (closing <= 0) live.Opened();
+        }
+        void Opened() { var c = covered; covered = null; progress = 0; clock = 0; reveal = true; Tell(); SetVerticesDirty(); c?.Invoke(); }
+        static string Going(string scene) => scene switch { "HomeIsland" => "暖云小岛", "Expedition" => "飞往雾林", "Town" => "风铃小镇", "House" => "回屋里歇歇", _ => "" };
+        public static void Cross(string scene, bool throughDoor, Transform hero, float closing = 0)
         {
             if (!live)
             {
                 var root = new GameObject("Travel aperture", typeof(RectTransform), typeof(Canvas));
                 DontDestroyOnLoad(root);
                 var canvas = root.GetComponent<Canvas>(); canvas.renderMode = RenderMode.ScreenSpaceOverlay; canvas.sortingOrder = 32760;
+                var fit = root.AddComponent<CanvasScaler>(); fit.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
+                fit.referenceResolution = new Vector2(1920, 1080); fit.screenMatchMode = CanvasScaler.ScreenMatchMode.Expand;
                 var g = new GameObject("Iris", typeof(RectTransform), typeof(CanvasRenderer));
                 g.transform.SetParent(root.transform, false);
                 var rt = (RectTransform)g.transform; rt.anchorMin = Vector2.zero; rt.anchorMax = Vector2.one;
                 rt.offsetMin = rt.offsetMax = Vector2.zero;
                 live = g.AddComponent<TravelIris>(); live.raycastTarget = false; live.maskable = false;
+                live.line = UI.UiKit.Label(rt, "", UI.UiKit.FsHeading, new Color32(92, 122, 150, 255), true);
+                live.line.raycastTarget = false; live.line.characterSpacing = 8;
+                var lr = live.line.rectTransform; lr.anchorMin = lr.anchorMax = new Vector2(.5f, .5f); lr.sizeDelta = new Vector2(900, 80); lr.anchoredPosition = Vector2.zero;
             }
             live.focus = new Vector2(.5f, .49f);
             var cam = Camera.main;
@@ -172,45 +192,50 @@ namespace Lingmu.Game
                 var p = cam.WorldToViewportPoint(hero.position + Vector3.up * .64f);
                 if (p.z > 0) live.focus = new Vector2(Mathf.Clamp(p.x, .22f, .78f), Mathf.Clamp(p.y, .22f, .78f));
             }
-            live.destination = scene; live.door = throughDoor; live.reveal = false;
-            live.progress = .22f; live.armedAt = Time.unscaledTime; live.SetVerticesDirty();
+            live.destination = scene; live.door = throughDoor; live.reveal = false; live.closing = closing; live.covered = null;
+            live.progress = closing > 0 ? 1 : 0; live.clock = 0; live.line.text = Going(scene); live.Tell(); live.SetVerticesDirty();
         }
         protected override void OnEnable() { base.OnEnable(); SceneManager.sceneLoaded += Loaded; }
         protected override void OnDisable() { SceneManager.sceneLoaded -= Loaded; base.OnDisable(); }
         void Loaded(Scene scene, LoadSceneMode mode)
         {
             if (mode != LoadSceneMode.Single && scene.name != destination) return;
-            reveal = true; progress = 0; armedAt = Time.unscaledTime; SetVerticesDirty();
+            reveal = true; progress = 0; clock = 0; Tell(); SetVerticesDirty();
         }
+        void Tell() { if (line) line.alpha = Mathf.Clamp01(1 - progress * 9); }
         void Update()
         {
-            if (!reveal && Time.unscaledTime - armedAt > .6f) { reveal = true; armedAt = Time.unscaledTime; }
-            float t = Time.unscaledTime - armedAt;
-            progress = reveal ? Mathf.SmoothStep(0, 1, t / .28f) : Mathf.Lerp(.22f, 0, t / .075f);
-            SetVerticesDirty();
-            if (reveal && t >= .28f)
+            clock += Mathf.Min(Time.unscaledDeltaTime, .05f);
+            if (!reveal && covered != null && clock >= closing) { Opened(); return; }
+            if (!reveal && clock > closing + .6f) { reveal = true; clock = 0; }     // the load never came
+            progress = reveal ? Mathf.SmoothStep(0, 1, clock / Opening) : closing > 0 ? 1 - Mathf.SmoothStep(0, 1, clock / closing) : 0;
+            Tell(); SetVerticesDirty();
+            if (reveal && clock >= Opening)
             {
                 if (live == this) live = null;
                 Destroy(transform.parent.gameObject);
             }
         }
+        // Two scalloped banks: a blue one looks out from under the white one, like the shaded side of a cloud.
         protected override void OnPopulateMesh(VertexHelper vh)
         {
             vh.Clear();
             var rect = rectTransform.rect;
             Vector2 centre = rect.min + Vector2.Scale(rect.size, focus);
-            float far = rect.size.magnitude * 1.03f + 12, radius = progress * far;
-            const int n = 80;
+            float far = rect.size.magnitude * 1.06f + 90, radius = progress * far, wide = 58 * Mathf.SmoothStep(0, 1, progress / .10f);
+            const int n = 180, rings = 5;
             for (int i = 0; i <= n; i++)
             {
                 float a = i * 2 * Mathf.PI / n; var d = new Vector2(Mathf.Cos(a), Mathf.Sin(a));
-                vh.AddVert(centre + d * radius, new Color32(172, 134, 96, 0), Vector2.zero);
-                vh.AddVert(centre + d * (radius + 3), new Color32(93, 76, 72, 220), Vector2.zero);
-                vh.AddVert(centre + d * (radius + 8), new Color32(40, 38, 48, 255), Vector2.zero);
-                vh.AddVert(centre + d * (far + 12), new Color32(34, 34, 44, 255), Vector2.zero);
+                float under = radius * (1 - .055f * Mathf.Abs(Mathf.Sin(5.5f * a + .7f))), over = under + wide * (.42f + .58f * Mathf.Abs(Mathf.Sin(9 * a + 1.9f)));
+                vh.AddVert(centre + d * under, new Color32(207, 222, 239, 0), Vector2.zero);
+                vh.AddVert(centre + d * (under + wide * .05f), new Color32(207, 222, 239, 255), Vector2.zero);
+                vh.AddVert(centre + d * over, new Color32(221, 232, 245, 255), Vector2.zero);
+                vh.AddVert(centre + d * (over + wide * .07f), new Color32(247, 250, 253, 255), Vector2.zero);
+                vh.AddVert(centre + d * (far + 120), new Color32(250, 251, 252, 255), Vector2.zero);
                 if (i == 0) continue;
-                for (int j = 4 * (i - 1); j < 4 * (i - 1) + 3; j++)
-                { vh.AddTriangle(j, j + 4, j + 1); vh.AddTriangle(j + 1, j + 4, j + 5); }
+                for (int j = rings * (i - 1); j < rings * (i - 1) + rings - 1; j++)
+                { vh.AddTriangle(j, j + rings, j + 1); vh.AddTriangle(j + 1, j + rings, j + rings + 1); }
             }
         }
     }
@@ -381,6 +406,7 @@ namespace Lingmu.Game
             }
             // 12-13 (QX-S, save/flow): A second toast would otherwise immediately replace the recovery notice.
             AfterAction(arrival);
+            if (S.flags.opening && Area is HomeArea && player) gameObject.AddComponent<OpeningFlight>(); else S.flags.opening = false;
         }
 
         bool IsDoor(Spot s)
@@ -520,16 +546,20 @@ namespace Lingmu.Game
             // 12-12 (QT, precision round): Rake the sun across the far side of both dock views. Fill the near side with lavender. 建议
             (0x706f9d, 0xedba98, 0xb1abcc, 0x9d92b3, 0x756778, 0xffbf80, 1.25f, 21, -174, .36f),
             // 12-13 (QV, review round 11): Shift the night sky, haze and probe towards indigo at the same HSV value and saturation. 建议
-            (0x232543, 0x383a53, 0x8587a8, 0x6a6c86, 0x4c4d60, 0xb6cbf6,  .30f, 37, 136, 1)
+            (0x232543, 0x383a53, 0x8587a8, 0x6a6c86, 0x4c4d60, 0xb6cbf6,  .30f, 37, 136, 1),
+            // 12-24 (Claude): six in the morning. Every day begins here, and the first day of all: a low warm sun from the east, long shadows, a clear sky with a
+            // peach rim. It used to be the night, two thirds faded: grey clouds over a dull lawn. 建议
+            (0x4a9dd8, 0xf8dfc6, 0xb4c2e8, 0xb3aec4, 0x867a7a, 0xffdca8, 1.74f, 29, -98, .10f)
         };
         static Color Rgb(int rgb) => new Color32((byte)(rgb >> 16), (byte)(rgb >> 8), (byte)rgb, 255);
 
         UnityEngine.Rendering.Universal.ColorAdjustments gradeInk;
         void OutdoorLight()
         {
-            float hour = Mathf.Repeat(S.clock, 1440) / 60f;
+            float hour = LightHour ?? Mathf.Repeat(S.clock, 1440) / 60f;
             int from, to; float t;
-            if (hour < 7)         { from = 2; to = 0; t = Mathf.InverseLerp(4.5f, 7, hour); }
+            if (hour < 6)         { from = 2; to = 3; t = Mathf.InverseLerp(4.4f, 6, hour); }
+            else if (hour < 9)    { from = 3; to = 0; t = Mathf.InverseLerp(6, 9, hour); }
             else if (hour < 18 + 2f / 3)
                                   { from = 0; to = 1; t = Mathf.InverseLerp(16, 18 + 2f / 3, hour); }
             else                  { from = 1; to = 2; t = Mathf.InverseLerp(18 + 2f / 3, 21, hour); }
@@ -537,7 +567,7 @@ namespace Lingmu.Game
             // 12-13 (QU, review round 10): The first playable morning already needs cast shadows. Keep dusk and wet lamp fill independent. 建议
             float night = from == 2 ? 1 - t : to == 2 ? t : 0;
             OutdoorNight = night;
-            float day = from == 0 ? 1 - t : to == 0 ? Mathf.SmoothStep(0, 1, t / .648f) : 0;
+            float day = from == 0 ? 1 - t : from == 3 ? 1 : to == 3 ? t : 0;
             var a = OutdoorKeys[from]; var b = OutdoorKeys[to];
             Color Blend(int first, int last) => Color.Lerp(Rgb(first), Rgb(last), t);
             var zenith = Blend(a.zenith, b.zenith); var horizon = Blend(a.horizon, b.horizon);
@@ -821,8 +851,7 @@ namespace Lingmu.Game
                 var view = World.LighthouseView.Place(root, false);
                 root.rotation = Quaternion.Euler(0, -39, 0);
                 var bearing = Quaternion.Euler(0, -55, 0);
-                var sky = FindAnyObjectByType<World.Backdrop>();
-                if (sky) sky.SailMist(root, Quaternion.Inverse(root.rotation) * bearing);
+                World.NorthMist.Begin(root, root.position, root.position.y, true, true, -55);
                 var focus = root.position + Vector3.up * (view.LampHeight * .32f);
                 // A single uninterrupted approach. As the companion notices the tower, lift the view toward the dark glass.
                 var window = root.position + Vector3.up * view.LampHeight;
@@ -982,6 +1011,27 @@ namespace Lingmu.Game
             battleStore = Store; battleStore.Block(BattleSaveLock);
             Clock.Pause("battle"); PlayerMoverEnabled(false); BattleStarted?.Invoke(Battle); return true;
         }
+        // 12-23 (Claude): the ride of the opening flight (Game/OpeningFlight). No bag, and no checkpoint: the new game is already saved with its flag.
+        internal bool PracticeLeft { get; private set; }
+        internal bool ResultOpen => resultOpen;
+        internal bool StartPractice(PetInstance foe)
+        {
+            if (leaving || Battle != null || resultOpen) return false;
+            var party = S.party.Select(S.Pet).Where(p => p != null).ToList();
+            if (!Rules.Battle.CanStart(party)) return false;
+            PracticeLeft = false; Growth.DexSee(S, foe.species);
+            Battle = Rules.Battle.Create(party, new List<PetInstance> { foe }, new List<ItemStack>(), null, false); Battle.practice = true; battleWild = null;
+            battleStore = Store; battleStore.Block(BattleSaveLock);
+            Clock.Pause("battle"); PlayerMoverEnabled(false); BattleStarted?.Invoke(Battle); return true;
+        }
+        // The flight is over: the clock runs and the player may walk.
+        internal void EndOpening() { LightHour = null; Clock.Resume("opening"); ApplyLight(); if (!Clock.Paused) PlayerMoverEnabled(true); }
+        internal float? LightHour;                  // a story borrows the light of this hour; the clock of the island stays as it is
+        internal void LeavePractice()
+        {
+            if (Battle == null || !Battle.practice) return;
+            PracticeLeft = true; Battle = null; ReleaseBattleSaveLock(); Clock.Resume("battle");
+        }
         public bool StartBossBattle()
         {
             if (!(Area is TownArea) || !Lighthouse.CanStart(S)) return false;
@@ -998,7 +1048,7 @@ namespace Lingmu.Game
         // 12-13 (QX-N, numbers/story): Reward the species actually struck by the break. Retain the active battle's save lock until settlement.
         internal void RecordShellBreaks(GaleState g, GaleShot shot)
         {
-            if (g.Boss || g.b != Battle) return;
+            if (g.Boss || g.b != Battle || g.b.practice) return;
             foreach (var hit in shot.hits)
                 if (hit.kind == "body" && hit.broke && hit.index >= 0 && hit.index < g.foes.Count)
                     Growth.ShellBroken(S, g.foes[hit.index].mon.species, hit.banks, hit.combo);

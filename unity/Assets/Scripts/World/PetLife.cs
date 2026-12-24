@@ -267,6 +267,7 @@ namespace Lingmu.World
             // 12-13 (QW, owner feedback): Resolve a nested Animator once and keep all procedural offsets in its late pass.
             life.height = height;
             if (owner && life.isActiveAndEnabled) nearby.Add(life);
+            if (owner) ElementSigns.On(owner, ElementSigns.SchoolOfPet(species), height);      // 12-24
             life.onTwo = species is "shark" or "starbear";
             var (frontL, frontR) = life.onTwo ? ("Left_UpperLeg", "Right_UpperLeg") : PetClips.Forelegs(species);
             // 12-13 (QW, owner feedback): The fox and shadecat have one numbered hip each. Pair the rear step with the opposite shoulder. 建议

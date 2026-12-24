@@ -22,16 +22,17 @@ namespace Lingmu.UI
             // 12-13 (QX-U r3): Fixed rows for the whole page. Two columns leave room for larger physical targets. 建议
             float h = ControlSize, g = GridStep;
             bool paired = h > Target;
-            float top = paired ? 11*g : 12*g;
+            bool even = paired && h <= 15*g;      // 12-24: room for the close key above the rows, so that all rows are equally wide
+            float top = !paired ? 12*g : even ? h + .5f*g : 11*g;
             float rowHeight = paired ? Mathf.Max(h, 17*g) : 12*g;
             float foot = top + (paired ? 3*rowHeight + 10*g : 6*(rowHeight + g));
-            var b = NewBox("设置", new Vector2((paired ? 174 : 132)*g, foot + h + 2*g));
-            ((RectTransform)b.Find("title")).SetSizeWithCurrentAnchors(RectTransform.Axis.Horizontal, 40 * GridStep);
+            var b = NewBox("设置", new Vector2((paired ? 174 : 132)*g, foot + h + 3*g));
             var when = s.savedAt > 0 && s.savedAt <= System.DateTimeOffset.MaxValue.ToUnixTimeMilliseconds()
                 // 12-13 (QX-U r2): 跨日存档也能核对日期，避免只看时分误判。
-                ? System.DateTimeOffset.FromUnixTimeMilliseconds(s.savedAt).ToLocalTime().ToString("MM-dd HH:mm") : "--:--";
+                ? System.DateTimeOffset.FromUnixTimeMilliseconds(s.savedAt).ToLocalTime().ToString("MM-dd HH:mm") : null;
             var store = GameSession.Store;
-            string status = store.ReadOnly ? "只读 · 不保存进度" : store.lastError != null ? $"保存异常 · 上次 {when}" : $"进度会自动保存（上次 {when}）";
+            string status = store.ReadOnly ? "只读 · 不保存进度" : store.lastError != null ? "保存异常" + (when == null ? "" : $" · 上次 {when}") :
+                "进度会自动保存" + (when == null ? "" : $"（上次 {when}）");
             // 12-13 (QX-U r3): Keep the timestamp on a light cloud stamp and alternate the two paper tints. 建议
             var saved = Panel(b, "save stamp", CreamDark, Capsule, false).TopR(h + 2*g, 1.5f*g, 68*g, 7*g);
             KitImage(saved, "orn_cloud", 6*g).TopL(g, g, 6*g, 5*g);
@@ -43,14 +44,14 @@ namespace Lingmu.UI
             {
                 int index = stripe++;
                 bool volume = label == "音乐" || label == "音效";
-                float span = paired ? (width - 2*g - (index < 2 ? h : 0))/2 : width;
+                float span = paired ? (width - 2*g - (index < 2 && !even ? h : 0))/2 : width;
                 float y = top + (paired ? index / 2 : index)*(rowHeight + g);
                 var row = ListRow(b, "row " + label, rowHeight, index % 2 != 0);
                 row.TopL(4*g + (paired ? index % 2 * (span + 2*g) : 0), y, span, rowHeight + (paired && volume ? 7*g : 0));
                 float mid = paired && volume ? 3.5f*g : rowHeight/2;
                 KitGlyph(row, "icon", label switch {
                     "字号" => Kit("hud_dex"), "画质" => Kit("hud_camera"), "帧率" => Kit("icon_wind_gale"),
-                    "音乐" => Kit5("icon_music"), "震动" => Kit("sparkle"), _ => Kit("hud_settings")
+                    "音乐" => Kit5("icon_music"), "震动" => Kit6("set_shake") ?? Kit("sparkle"), _ => Kit6("set_sound") ?? Kit("hud_settings")
                 }).TopL(2*g, mid-3*g, 6*g, 6*g);
                 Single(Label(row, label, FsBody, WoodDark, true, TextAlignmentOptions.Left)).TopL(9*g, mid-3*g, 12*g, 6*g);
                 return row;
@@ -79,9 +80,9 @@ namespace Lingmu.UI
                 float end = row.rect.width - (paired ? 2 : 17)*g;
                 sl.TopL(x + h + 5*g, y + h/2 - g, end - x - 2*h - 10*g, 2*g);
                 var minus = StepKey(row, "−", () => sl.value--);
-                minus.TopL(x, y, h, h);
+                minus.TopL(x, y, h, h).Slim(KeySeen, KeySeen);
                 var plus = StepKey(row, "+", () => sl.value++);
-                plus.TopL(end - h, y, h, h);
+                plus.TopL(end - h, y, h, h).Slim(KeySeen, KeySeen);
                 var pct = Single(Label(row, "", FsBody, WoodDark, true));
                 pct.TopR(g, 0, 14*g, paired ? 7*g : rowHeight);
                 void Display(float step)
@@ -130,7 +131,7 @@ namespace Lingmu.UI
             var title = Button(b, "回到标题页", CreamDark, WoodDark, FsBody, () =>
                 Ask("回到标题页", store.ReadOnly ? "只读模式不会保存这次进度。仍要返回吗？" : "保存当前进度并返回标题页吗？",
                     "返回标题", session.ReturnToTitle, () => Open("settings")));
-            title.TopR(4*g, foot, 40*g, h);
+            title.TopR(4*g, foot, 40*g, h).Slim();
         }
     }
     // 12-12 (QT, precision round): Respond to pointer events without a per-frame slider polling loop. 建议

@@ -206,18 +206,15 @@ namespace Lingmu.UI
             Fit();
             if (!face) return;
             // 12-13 (QW, owner feedback): 默认用有细边的奶油纸，深底与浅色文字一起切换。
-            // 12-13 (QW, owner feedback): 对话用暖可可选项，按下有压边，已选改为嫩芽色。 建议
-            bool dark = choice && !on && !disabled;
-            face.sprite = choice && !disabled
-                ? UiKit.KeyFace(UiKit.WoodMid, down, on, tab: true)
-                : UiKit.KeyFace(normal, down, on, disabled, tab);
+            // 12-23 (Claude): a conversation's choices are light like every other key. The open one turns to leaf green. 建议
+            face.sprite = choice && !disabled ? UiKit.ChoiceFace(down, on) : UiKit.KeyFace(normal, down, on, disabled, tab);
             shade.enabled = !disabled;
             // 12-12 (QT, precision round): Pressing softens the halo without shifting the hollow shadow across the face. 建议
             shade.sprite = UiKit.KeyShadow(tab, down);
             // 12-13 (QW, owner feedback): 按下时回弹，选中状态不再挤占相邻触区。 建议
             var tint = shade.color; tint.a = down ? .06f : .12f; shade.color = tint;
             // 12-13 (QW, owner feedback): 深底文字反白，保留其它页签的选中态。
-            label.color = disabled ? UiKit.DisabledInk : dark ? UiKit.Ivory : on && tab ? UiKit.WoodDark : ink;
+            label.color = disabled ? UiKit.DisabledInk : on && tab ? UiKit.WoodDark : ink;
             if (glyph) glyph.color = new Color(1, 1, 1, disabled ? .55f : 1);
         }
         public void OnPointerDown(PointerEventData e)

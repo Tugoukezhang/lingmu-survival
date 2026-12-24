@@ -30,7 +30,7 @@ namespace Lingmu.World
         struct Shot
         {
             public Flip kind; public FlipInk ink; public Vector3 at, drift; public Color32 tint;
-            public float size, end, born, rate, turn, lift, hold, drag; public int from, to; public bool flat, mirror, loop; public int id;
+            public float size, end, born, rate, turn, lift, hold, drag; public int from, to; public bool flat, mirror, loop, breathe; public int id;
         }
         readonly List<Shot> shots = new List<Shot>(64);
         readonly Mesh[] meshes = new Mesh[Kinds];
@@ -72,18 +72,20 @@ namespace Lingmu.World
         }
 
         // size: how wide the whole picture is in metres; seconds: how long the sixteen frames take; hold: how long the second frame (the largest star)
-        // stands still; end: size at the end; drift: metres a second, braked by drag; lift: metres towards the camera.
+        // stands still; end: size at the end; drift: metres a second, braked by drag; lift: metres towards the camera; breathe: one drawing that swells
+        // up, lives and shrinks away by itself.
         public int Play(Flip kind, FlipInk ink, Vector3 at, float size, float seconds, float now, float delay = 0, float turn = 0, bool flat = false, bool mirror = false,
-            Vector3 drift = default, float drag = 3, float end = 0, float hold = 0, float lift = -1, float alpha = 1, bool loop = false, int from = 0, int to = Frames)
+            Vector3 drift = default, float drag = 3, float end = 0, float hold = 0, float lift = -1, float alpha = 1, bool loop = false, int from = 0, int to = Frames, bool breathe = false)
         {
             if (shots.Count > 220) shots.RemoveAt(0);
             shots.Add(new Shot
             {
                 kind = kind, ink = ink, at = at, size = size, end = end > 0 ? end : size, born = now + delay, rate = (to - from) / Mathf.Max(.02f, seconds), turn = turn, flat = flat, mirror = mirror, drift = drift, drag = drag,
-                hold = hold, lift = lift >= 0 ? lift : flat ? 0 : size * .30f, tint = new Color32(255, 0, 255, (byte)(255 * Mathf.Clamp01(alpha))), loop = loop, from = from, to = to, id = next
+                hold = hold, lift = lift >= 0 ? lift : flat ? 0 : size * .30f, tint = new Color32(255, 0, 255, (byte)(255 * Mathf.Clamp01(alpha))), loop = loop, from = from, to = to, breathe = breathe, id = next
             });
             return next++;
         }
+        static float Breath(float u) { float a = Mathf.Clamp01(u / .20f) - 1; return (1 + 2.7f * a * a * a + 1.7f * a * a) * (1 + .05f * Mathf.Sin(u * 12.6f)) * (1 - Mathf.SmoothStep(0, 1, (u - .62f) / .38f)); }
         public void Move(int id, Vector3 at, float size = 0, float alpha = -1)
         {
             for (int i = shots.Count - 1; i >= 0; i--)
@@ -108,7 +110,7 @@ namespace Lingmu.World
                     if ((int)s.kind != k || now < s.born) continue;
                     float age = now - s.born, second = 2 / s.rate, played = age < second ? age : age < second + s.hold ? second - 1e-4f : age - s.hold;
                     int count = s.to - s.from, step = (int)(played * s.rate), frame = s.from + (s.loop ? step % count : Mathf.Min(step, count - 1)); float u = Mathf.Clamp01(played * s.rate / count);
-                    var at = s.at + s.drift * (s.drag > 0 ? (1 - Mathf.Exp(-s.drag * age)) / s.drag : age); float half = .5f * Mathf.Lerp(s.size, s.end, 1 - (1 - u) * (1 - u));
+                    var at = s.at + s.drift * (s.drag > 0 ? (1 - Mathf.Exp(-s.drag * age)) / s.drag : age); float half = .5f * Mathf.Lerp(s.size, s.end, 1 - (1 - u) * (1 - u)) * (s.breathe ? Breath(u) : 1);
                     float a = s.turn * Mathf.Deg2Rad, c = Mathf.Cos(a), w = Mathf.Sin(a); Vector3 x, y;
                     if (s.flat) { x = new Vector3(c, 0, w); y = new Vector3(-w, 0, c); }
                     else

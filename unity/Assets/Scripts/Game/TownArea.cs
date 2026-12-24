@@ -40,6 +40,8 @@ namespace Lingmu.Game
         Vector2Int bridgeTile, northTile;
         Spot lighthouse;
         LighthouseView tower;
+        NorthMist mist;
+        bool spanned;
         int shownStep = -1;
         bool telling, windowLit;
         internal bool ReadingLampIntro { get; private set; }
@@ -308,11 +310,11 @@ namespace Lingmu.Game
         internal Vector3 TowerFoot => tower ? tower.transform.position : lighthouse.pos;
         internal Vector3 GuardianAt => guardian ? guardian.position : north.pos;
 
+        Vector3 Landing => northBank ? northBank.position : north.pos + Vector3.forward * 4.825f;
         // Keep the reachable repair prompt at the gate. Only the tower and its perch belong on the far bank.
-        Vector3 RestoreSpan()
+        void RestoreSpan()
         {
-            var start = north.pos + Vector3.forward * .5f;
-            var landing = northBank ? northBank.position : start + Vector3.forward * 4.325f;
+            var start = north.pos + Vector3.forward * .5f; var landing = Landing;
             var intact = GameObject.Find("Props/rope bridge");
             var broken = GameObject.Find("Props/broken bridge");
             if (intact && broken && northBank)
@@ -330,7 +332,6 @@ namespace Lingmu.Game
                 foreach (Transform piece in northBank.parent)
                     if (piece.name is "broken stringer" or "far broken plank") piece.gameObject.SetActive(false);
             }
-            return landing + Vector3.forward * LighthouseView.BankInset;
         }
 
         void RefreshTower()
@@ -340,16 +341,25 @@ namespace Lingmu.Game
             if (bridgeChime) bridgeChime.gameObject.SetActive(Guide.Stat(S, "bridgePending") == 0);
             if (bridgePennant) bridgePennant.gameObject.SetActive(w.bridge);
             if (lighthousePennant) lighthousePennant.gameObject.SetActive(w.lighthouseLit);
-            if (!w.bridge && !w.lighthouseBossDone) return;
+            // 12-24 (Claude): the lighthouse everybody speaks of on the first day used to appear out of nothing when the bridge was mended. It has always stood
+            // there, dark, with the mist at its foot. The mist goes in two steps: here with the bridge, out on the sea with the light.
+            bool open = w.bridge || w.lighthouseBossDone;
             if (!tower)
             {
-                north.verb = "祈愿";
-                north.label = "星光之桥 · 每天一次祈愿";
-                var root = PropFx.Child(transform, "雾林灯塔", transform.InverseTransformPoint(RestoreSpan()));
+                var root = PropFx.Child(transform, "雾林灯塔", transform.InverseTransformPoint(Landing + Vector3.forward * LighthouseView.BankInset));
                 tower = LighthouseView.Place(root, w.lighthouseLit);
+                if (!w.lighthouseBossDone) mist = NorthMist.Begin(transform, root.position, north.pos.y, !open, true);
             }
             else if (windowLit != w.lighthouseLit) tower.SetLit(w.lighthouseLit);
             windowLit = w.lighthouseLit;
+            if (mist) { mist.Shore = !open || Guide.Stat(S, "bridgePending") > 0; mist.Sea = !w.lighthouseBossDone; }
+            if (!open) return;
+            if (!spanned)
+            {
+                spanned = true; RestoreSpan();
+                north.verb = "祈愿";
+                north.label = "星光之桥 · 每天一次祈愿";
+            }
             if (w.lighthouseBossDone && !guardian) PlaceGuardian();
         }
 
@@ -630,345 +640,7 @@ namespace Lingmu.Game
             Session.Save();
         }
 
-        // 12-13 (QX-N, numbers/story): Story and escort share residents. Never run two at once, or replay stale events in a cleared town. 建议
-        IEnumerator storyRoutine;
-        UI.GameUI storyUI;
-        readonly List<Guest> visitors = new();
-        bool storySkip, hanging, quietStory;
-        void TownStep()
-        {
-            string key = null;
-            Lighthouse.Beat[] beats = null;
-            if (Guide.Stat(S, "bridgePending") > 0) { key = "bridgePending"; beats = Lighthouse.Text.bridge; }
-            else if (Guide.Stat(S, "soupPending") > 0) { key = "soupPending"; beats = Lighthouse.Text.soup; }
-            else if (Town.PrologueDue(S)) { key = "prologue"; beats = Lighthouse.Text.day2_town_prologue; }
-            // 12-13 (QX-N, numbers/story): A v5 stone-and-crystal order never starts an automatic escort.
-            else if (escort != null || (Town.QuestState(S, "ali_bag") == "active" && !Town.Legacy(S, GameData.Quest("ali_bag"))))
-            { Escort(); return; }
-            // 12-13 (QX-N, numbers/story): A cleared save without a dated victory has no next morning. Never take over an active pet greeting.
-            else if (S.world.lighthouseBossDone && S.world.endingPhotoDay > 0 && S.day > S.world.endingPhotoDay &&
-                guardian && Time.time >= happyUntil)
-            {
-                // 12-13 (QX-N, numbers/story): Let the first direct guardian tap speak before the sketch. Lumi can still invite the player herself.
-                var p = Session.player.position;
-                key = Town.EchoScene(S, FlatDistance(p, north.pos), greetings > 0 ? FlatDistance(p, guardianSpot.pos) : float.PositiveInfinity,
-                    residents[2] ? FlatDistance(p, residents[2].position) : float.PositiveInfinity);
-                if (key == "seaWatch") beats = Lighthouse.Text.granny_night_sea_watch;
-                if (key == "sketch") beats = Lighthouse.Text.lumi_guardian_perch_sketch;
-            }
-            if (beats == null || !Camera.main) return;
-            storyUI = FindAnyObjectByType<UI.GameUI>();
-            if (storyUI && storyUI.isActiveAndEnabled) storyRoutine = TownStory(key, beats);
-        }
-
-        // 12-13 (QX-N, numbers/story): Frame the plaza or shore with the existing camera, leaving the actual player and save coordinates alone. 建议
-        void GatherForStory(string key)
-        {
-            quietStory = GaleFx.MotionReduced();
-            EndEscort();
-            for (int i = 0; i < residents.Length; i++) Silence(i);
-            bool soup = key == "soupPending";
-            bool plaza = key == "prologue";
-            Vector3 centre = plaza ? HomeIslandLayout.TileToWorld(W / 2f - .5f, H / 2f - .5f) : north.pos;
-            ceremonyCamera = Camera.main;
-            ceremonyOrbit = ceremonyCamera.GetComponent<Lingmu.Player.OrbitCamera>();
-            orbitWasEnabled = ceremonyOrbit && ceremonyOrbit.enabled;
-            if (ceremonyOrbit) ceremonyOrbit.enabled = false;
-            var cameraTransform = ceremonyCamera.transform;
-            startEye = cameraTransform.position; startRotation = cameraTransform.rotation;
-            if (soup)
-            {
-                // Soup is served wherever the hand-in happened. Preserve the live trio and the player's camera side.
-                soupHero = Session.player.GetComponentInChildren<CharacterLife>();
-                soupGranny = residents[0] ? residents[0].GetComponentInChildren<CharacterLife>() : null;
-                soupPet = Session.GetComponent<LeadPetFollower>()?.Actor;
-                // Fix the left/right order at hand-off. A full swing toward the pet puts the cap
-                // directly over Granny twice. Walk the pet onto the open side of this shot instead.
-                var hero = Session.player.position;
-                var across = residents[0] ? Vector3.ProjectOnPlane(residents[0].position - hero, Vector3.up).normalized : Vector3.zero;
-                if (across.sqrMagnitude < .01f) across = cameraTransform.right;
-                float side = Vector3.Dot(cameraTransform.right, across);
-                var open = -Mathf.Sign(side) * cameraTransform.right;
-                var mark = hero + open * 1.03f;
-                if (quietStory)
-                {
-                    float arc = Mathf.Sign(side) * Mathf.Lerp(0, -58, Mathf.InverseLerp(.82f, 0, Mathf.Abs(side)));
-                    soupOffset = Quaternion.Euler(0, arc, 0) * (startRotation * Vector3.back) * 4.35f;
-                }
-                else
-                {
-                    var back = Vector3.Cross(Vector3.up, across) * Mathf.Sign(side);
-                    // Three-quarter view of the speaker. Bring the companion slightly forward
-                    // so the traveller can look at it without turning away from the audience.
-                    var lens = back * .90f - across * .436f;
-                    soupOffset = lens * 3.64f + Vector3.up * 1.34f;
-                    // Approach the bowl from the side facing the camera, within a head turn.
-                    mark = hero + back * .70f + across * .77f;
-                }
-                if (soupPet) soupMark = soupPet.SafeNear(mark, soupPet.transform.position);
-                return;
-            }
-            // Film the opening from the north side of the fountain. The lab occupies the entire southern sightline.
-            cameraTransform.position = centre + new Vector3(0, 2.7f, plaza ? 7.15f : -7.6f);
-            cameraTransform.LookAt(centre + Vector3.up * (plaza ? .8f : 1.33f));
-            for (int i = 0; i < residents.Length; i++)
-            {
-                if (!residents[i] || (key == "sketch" && i != 2) || (key == "seaWatch" && i != 0) ||
-                    (key == "bridgePending" && i == 0)) continue;
-                var mark = centre + (plaza ? new Vector3((1 - i) * 1.65f, 0, 1.85f) :
-                    new Vector3(i == Ali ? 1.4f : -1.4f, 0, -1.35f));
-                var visitor = new Guest { key = ResidentKeys[i], actor = residents[i], path = new List<Vector3> { mark } };
-                visitor.Begin(); visitors.Add(visitor);
-                visitor.Walk(1.2f, key == "seaWatch" && tower ? Lantern : cameraTransform.position);
-            }
-        }
-
-        CharacterLife soupHero, soupGranny;
-        CompanionActor soupPet;
-        Vector3 soupMark, soupOffset;
-        internal Vector3? StoryLight { get; private set; }
-
-        void SpeakLine(Transform speaker, string text)
-        {
-            if (!speaker || quietStory) return;
-            var life = speaker.GetComponentInChildren<CharacterLife>();
-            if (life) life.SpeakLine(text);
-        }
-
-        // Work in world space with the actual actors. The bell insert starts on the player's tap.
-        void StageLine(string key, int line, Transform speaker, float t, Vector3 eye, Quaternion rotation)
-        {
-            var cam = ceremonyCamera.transform;
-            bool plaza = key == "prologue", soup = key == "soupPending";
-            bool insert = key == "bridgePending" && line == 2 && bridgeChime;
-            bool reveal = key == "bridgePending" && line == 3;
-            var centre = plaza ? HomeIslandLayout.TileToWorld(W / 2f - .5f, H / 2f - .5f) : north.pos;
-            var point = speaker ? speaker.position + Vector3.up : centre + Vector3.up;
-            float u = Mathf.SmoothStep(0, 1, t / Beat);
-            var focus = centre + Vector3.up * (plaza ? .72f : 1.26f);
-            var offset = new Vector3(0, 1.55f, plaza ? 6.55f : -6.72f);
-            if (soup)
-            {
-                var hero = Session.player.position;
-                if (soupPet)
-                {
-                    soupPet.Walk(soupMark, 2.35f, Time.deltaTime);
-                    if ((soupPet.transform.position - soupMark).sqrMagnitude < .09f)
-                        soupPet.Look(hero + Vector3.up, Time.deltaTime);
-                }
-                if (soupPet && line == 1) point = soupPet.transform.position + Vector3.up * .4f;
-                else if (!speaker) point = hero + Vector3.up;
-                // The first line holds the hand-off. Finish it before the pet turns up to sniff.
-                float offer = line == 0 ? Mathf.SmoothStep(0, 1, t / .57f) * Mathf.SmoothStep(1, 0, (t - 1.02f) / .60f) : 0;
-                float sip = line == 0 ? Mathf.SmoothStep(0, 1, (t - .49f) / .78f) * Mathf.SmoothStep(1, 0, (t - 1.69f) / .74f) : 0;
-                if (soupGranny)
-                {
-                    // Follow the traveller's turn, then meet their eyes before speaking again.
-                    float glance = line == 1 && soupPet ? 1 : 0;
-                    if (!quietStory && glance > 0)
-                        glance = Mathf.SmoothStep(0, 1, (t - .34f) / .39f) * Mathf.SmoothStep(1, 0, (t - 1.91f) / .54f);
-                    soupGranny.StoryLook(Vector3.Lerp(hero + Vector3.up, point, glance), speaker == residents[0], offer);
-                }
-                if (soupHero)
-                {
-                    // A warm first sip, the pet's interruption, then a smile back at Granny.
-                    var face = line == 1 && t < 1.36f ? CharacterLife.Reaction.Surprise
-                        : line == 0 ? CharacterLife.Reaction.Neutral : CharacterLife.Reaction.Smile;
-                    // Release the lip only after the rim starts descending. Use the same clock as the bowl.
-                    float afterSip = line == 0 ? Mathf.Max(0, t - 1.94f) : 0;
-                    soupHero.StoryLook(point, false, .08f + .92f * sip, face, afterSip);
-                }
-                var toward = Vector3.ProjectOnPlane(point - hero, Vector3.up);
-                if (toward.sqrMagnitude > .01f && Session.player.TryGetComponent(out Lingmu.Player.PlayerMover mover))
-                {
-                    float speed = 3.8f;
-                    if (!quietStory && line == 1 && soupPet)
-                    {
-                        // Only turn the feet if SafeNear had to put the pet beyond the neck's range.
-                        float excess = Mathf.Max(0, Vector3.Angle(mover.Facing, toward) - 46);
-                        speed = Mathf.Min(2.7f, 6 * Mathf.Deg2Rad * excess) * Mathf.SmoothStep(0, 1, t / .26f);
-                    }
-                    mover.FaceTowards(hero + Vector3.RotateTowards(mover.Facing, toward.normalized, speed * Time.deltaTime, 0), true);
-                }
-                var eyes = hero + Vector3.up * .86f;
-                focus = Vector3.MoveTowards(eyes, Vector3.Lerp(eyes, point, .4f), .78f);
-                offset = soupOffset;
-                if (!quietStory && line != 1) focus.y -= .075f;
-                if (!quietStory && line == 1 && soupPet)
-                {
-                    // Keep the cap and Granny separated even if SafeNear had to move the pet.
-                    // A small push and tilt clear the lower caption without orbiting the cast.
-                    var reach = Vector3.ClampMagnitude(toward, 1.1f);
-                    focus = hero + Vector3.up * .63f + reach * .045f;
-                    offset += reach * .23f;
-                    offset.y = .89f;
-                }
-            }
-            else if (insert)
-            {
-                // A damped first swing decays into the existing ambient wind on the same hinge.
-                bellImpulse = 27f * Mathf.Exp(-1.65f * t) * Mathf.Sin(6.4f * t);
-                point = focus = bridgeChime.position - Vector3.up * .54f;
-                offset = Vector3.Lerp(new Vector3(-.45f, -.28f, -2.25f), new Vector3(.28f, -.24f, -2.85f), u);
-            }
-            else if (reveal || key == "seaWatch" || key == "sketch")
-            {
-                point = key == "sketch" && guardian ? guardian.position + Vector3.up : tower ? Lantern : centre + Vector3.up * 2.8f;
-                // The speaker points beyond the arch. Separate the chime, doorway and lantern in projection.
-                focus = centre + new Vector3(0, 1.32f, reveal ? 1.18f : .56f);
-                offset = reveal ? new Vector3(-5.63f, 2.43f, -6.01f - .48f * u)
-                    : key == "seaWatch" ? new Vector3(2.8f, 3.14f, -7.36f) : new Vector3(-1.08f, 2.68f, -7.58f);
-            }
-            else
-            {
-                // Let the framing follow the voice without panning all the way between the actors.
-                focus.x += (point.x - centre.x) * .28f;
-                offset.x = (centre.x - point.x) * .63f;
-                if (plaza && !quietStory)
-                {
-                    offset.y = 1.28f;
-                    offset.z = 5.72f;
-                }
-            }
-            StoryLight = focus + new Vector3(.42f, 1.05f, plaza ? 3.12f : insert ? -1.45f : -3.12f);
-            float blend = insert || reveal ? 1 : Mathf.SmoothStep(0, 1, t / (soup ? 1.16f : 1.68f));
-            var facing = Quaternion.LookRotation(-offset);
-            cam.SetPositionAndRotation(Vector3.Lerp(eye, focus + offset, blend), Quaternion.Slerp(rotation, facing, blend));
-
-            foreach (var guest in visitors)
-            {
-                bool speaking = guest.actor == speaker;
-                var at = guest.actor.position;
-                var interest = speaking && !reveal && key != "seaWatch" && key != "sketch" ? cam.position : point;
-                // Address the traveller first, glance toward the neighbour, then return to the group.
-                if (plaza && speaking && !quietStory)
-                {
-                    var peer = guest.key == "ali" ? residents[2] : residents[Ali];
-                    if (peer)
-                    {
-                        float aside = Mathf.SmoothStep(0, .49f, (t - .54f) / .71f)
-                            * Mathf.SmoothStep(1, 0, (t - 1.74f) / .75f);
-                        var head = at + Vector3.up;
-                        interest = head + Vector3.Slerp((interest - head).normalized, (peer.position - at).normalized, aside);
-                    }
-                }
-                if (guest.life) guest.life.StoryLook(interest, speaking);
-                // The eyes lead. Keep the faces in three-quarter view while listening.
-                var toward = Vector3.ProjectOnPlane(interest - at, Vector3.up);
-                var front = Vector3.ProjectOnPlane(cam.position - at, Vector3.up);
-                var heading = Vector3.Slerp(front.normalized, toward.normalized, speaking ? .32f : .50f);
-                float rate = 92;
-                if (plaza && !speaking && !quietStory)
-                {
-                    // Let the closer listener pick up a change of voice first. Eyes lead the shoulders.
-                    float delay = Mathf.Min(.33f, .08f + .06f * Mathf.Abs(point.x - at.x));
-                    rate *= Mathf.SmoothStep(0, 1, (t - delay) / .22f);
-                }
-                if (heading.sqrMagnitude > .001f)
-                    guest.actor.rotation = Quaternion.RotateTowards(guest.actor.rotation, Quaternion.LookRotation(heading), Time.deltaTime * rate);
-            }
-        }
-
-        // 12-13 (QX-N, numbers/story): Use the skippable caption UI and its normal close path. A skipped scene never repeats payment.
-        IEnumerator TownStory(string key, Lighthouse.Beat[] beats)
-        {
-            try
-            {
-                if (!storyUI || Session.Clock.Paused || !Camera.main) yield break;
-                storySkip = false;
-                GatherForStory(key);
-                storyUI.BeginEnding(() => storySkip = true);
-                for (int i = 0; i < beats.Length && !storySkip; i++)
-                {
-                    // 12-13 (QX-N, numbers/story): The third bridge beat is an explicit tap. Back skips the flourish, never the paid repair. 建议
-                    if (key == "bridgePending" && i == 2)
-                    {
-                        storyUI.CloseEnding();
-                        bool hung = false;
-                        hanging = true;
-                        storyUI.Ask("北桥的风铃", "把铜风铃挂在桥柱上吧。", "挂上风铃", () => hung = true);
-                        while (storyUI && storyUI.isActiveAndEnabled && Session.Clock.Paused) yield return null;
-                        if (!storyUI || !storyUI.isActiveAndEnabled) yield break;
-                        hanging = false;
-                        if (!hung) break;
-                        storyUI.BeginEnding(() => storySkip = true);
-                        if (bridgeChime) bridgeChime.gameObject.SetActive(true);
-                        UI.GameAudio.Play("chime");
-                        Impact.Puff(bridgeChime ? bridgeChime.position - Vector3.up * .55f : north.pos + Vector3.up, "crystal", .45f);
-                    }
-                    if (!storyUI || !storyUI.isActiveAndEnabled) yield break;
-                    var beat = beats[i];
-                    int index = System.Array.IndexOf(ResidentKeys, beat.who);
-                    var speaker = index >= 0 ? residents[index] : null;
-                    if (!ceremonyCamera) yield break;
-                    var eye = ceremonyCamera.transform.position;
-                    var rotation = ceremonyCamera.transform.rotation;
-                    if ((key == "prologue" && i == 0) || (key == "bridgePending" && i == 3))
-                        foreach (var guest in visitors)
-                            if (guest.actor == speaker && guest.anim && guest.anim.runtimeAnimatorController)
-                                guest.anim.CrossFadeInFixedTime("happy", .16f, 0, 0);
-                    SpeakLine(speaker, beat.text);
-                    // The companion lifts its nose towards the bowl before the traveller notices.
-                    bool sniffing = soupPet && i == 1 && !quietStory;
-                    if (sniffing) soupPet.Gesture("stretch", .62f);
-                    else if (soupPet && i == 1) soupPet.Love();
-                    if (key == "sketch" && i == 1)
-                    {
-                        resting = null; happyUntil = Time.time + Beat;
-                        PetClips.Guardian(guardianAnimator, "happy"); UI.GameAudio.Play("chime");
-                    }
-                    for (float t = 0; t < Beat && !storySkip; t += Time.deltaTime)
-                    {
-                        if (!storyUI || !storyUI.isActiveAndEnabled || !ceremonyCamera) yield break;
-                        if (sniffing && t >= .70f)
-                        {
-                            sniffing = false;
-                            if (soupPet) soupPet.Love();
-                        }
-                        StageLine(key, i, speaker, t, eye, rotation);
-                        if (t == 0) storyUI.EndingCaption(PetLine(beat.text), speaker);
-                        yield return null;
-                    }
-                }
-                if (key == "bridgePending" || key == "soupPending") Guide.Stats(S).Remove(key);
-                else Guide.Bump(S, key);
-                RefreshTower();
-                Session.Save();
-            }
-            finally { ReleaseStory(); }
-        }
-        // 12-13 (QX-N, numbers/story): Release the camera, actors and menu even if Unity stops the coroutine during a scene change.
-        void ReleaseStory()
-        {
-            StoryLight = null;
-            bellImpulse = 0;
-            if (soupHero) soupHero.StoryLook(null, false);
-            if (soupGranny) soupGranny.StoryLook(null, false);
-            soupHero = null; soupGranny = null; soupPet = null;
-            foreach (var guest in visitors) guest.Restore();
-            visitors.Clear();
-            if (ceremonyCamera)
-            {
-                ceremonyCamera.transform.SetPositionAndRotation(startEye, startRotation);
-                if (ceremonyOrbit && orbitWasEnabled) { ceremonyOrbit.enabled = true; ceremonyOrbit.Snap(); }
-            }
-            ceremonyCamera = null; ceremonyOrbit = null;
-            // 12-13 (QX-N, numbers/story): The bridge confirmation owns a different panel from the dialogue overlay.
-            if (storyUI && Session && Session.Area == this)
-            {
-                if (hanging) storyUI.Close();
-                else storyUI.CloseEnding();
-            }
-            hanging = false;
-            storyUI = null; storyRoutine = null;
-        }
-        void StopTownStory()
-        {
-            // 12-13 (QX-N, numbers/story): ReleaseStory clears the iterator even when the trigger raced a scene change.
-            if (storyRoutine != null) ReleaseStory();
-            for (int i = 0; i < chatter.Length; i++) Silence(i);
-        }
-
+        // 12-23 (Claude): the small scenes of the town, their cast, lens and clock: TownArea.Story.cs
         IEnumerator Tell(IEnumerable<string> lines)
         {
             telling = true;

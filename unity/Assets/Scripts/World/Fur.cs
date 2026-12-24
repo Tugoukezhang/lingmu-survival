@@ -57,15 +57,17 @@ namespace Lingmu.World
         }
 
         // 12-13 (QW, owner feedback): Both pet LODs get a rounder light mass and lilac shade. The guardian also has a packed mask, so gate by role. 建议
-        static void PetCoat(Material body)
+        static void PetCoat(Material body, string key)
         {
             if (!body.HasProperty("_PetCoat") || body.GetFloat("_PetCoat") > 0) return;
             body.SetFloat("_PetCoat", 1f);
             body.SetFloat("_Volume", .90f);
             body.SetFloat("_Soft", .36f);
             body.SetFloat("_Brush", .04f);
-            body.SetColor("_ShadowTint", new Color(.82f, .805f, .934f));
-            body.SetColor("_DeepTint", new Color(.68f, .635f, .835f));
+            // 12-24 (Claude): cream, orange and brown fur lies in a warm shade, blue and dark fur in a cool one
+            bool warm = key.StartsWith("pet_fox", System.StringComparison.Ordinal) || key.StartsWith("pet_acorn", System.StringComparison.Ordinal) || key.StartsWith("pet_starbear", System.StringComparison.Ordinal);
+            body.SetColor("_ShadowTint", warm ? new Color(.93f, .80f, .76f) : new Color(.82f, .805f, .934f));
+            body.SetColor("_DeepTint", warm ? new Color(.80f, .60f, .58f) : new Color(.68f, .635f, .835f));
             body.SetFloat("_OutlineWidth", 0f);
             body.SetShaderPassEnabled("SRPDefaultUnlit", false);
         }
@@ -91,7 +93,7 @@ namespace Lingmu.World
                 if (mats.Length != 1 || !mats[0] || !mats[0].HasProperty(BaseMap)) continue;
                 var body = mats[0];
                 // 12-13 (QW, owner feedback): Both LODs and the smooth sailor need the profile before any shell early-out.
-                if (pet) PetCoat(body);
+                if (pet) PetCoat(body, key);
                 if (r.name == "far") continue;
                 // 12-12 (QR, review round 9): Share one packed atlas between the body and all its layers. 建议
                 // 12-12 (QT, precision round): UV3 uses mesh depth as its unit. Correct it once and size the coat from the rest mesh, independent of the animation bounds. 建议

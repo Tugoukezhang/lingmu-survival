@@ -85,10 +85,10 @@ namespace Lingmu.World
                     m.SetVector("_EyePaint", key switch
                     {
                         // Keep the lashes within the wire frames.
-                        "npc_granny" => new Vector4(.142f, .132f, 0, -1),
-                        "npc_lumi" => new Vector4(.172f, .184f, 1, 0),
-                        "npc_ali" => new Vector4(.181f, .171f, 0, 1),
-                        _ => new Vector4(.158f, .171f, 0, 0)
+                        "npc_granny" => new Vector4(.150f, .148f, 0, -1),
+                        "npc_lumi" => new Vector4(.178f, .196f, 1, 0),
+                        "npc_ali" => new Vector4(.190f, .192f, 0, 1),
+                        _ => new Vector4(.166f, .186f, 0, 0)
                     });
                 }
                 m.SetColor("_Cheek", cheek);

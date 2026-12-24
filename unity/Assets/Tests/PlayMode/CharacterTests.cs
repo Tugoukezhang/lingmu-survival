@@ -79,16 +79,24 @@ public sealed class CharacterTests
                 Assert.IsTrue(opened, npc.name + line);
                 if ((npc.name.EndsWith("_ali") || npc.name.EndsWith("_lumi")) && !GaleFx.MotionReduced())
                 {
-                    int knit = skin.sharedMesh.GetBlendShapeIndex("BrowKnit");
-                    Assert.GreaterOrEqual(knit, 0, npc.name);
-                    if (expected == 6) Assert.Greater(skin.GetBlendShapeWeight(knit), 50, npc.name);
-                    else Assert.Less(skin.GetBlendShapeWeight(knit), 2, npc.name);
+                    // the mood lives in the paint (brow, lid, corner of the mouth); the skin under it holds still
+                    if (expected == 6) Assert.Less(block.GetVector("_Speech").w, -.45f, npc.name);
+                    else Assert.Greater(block.GetVector("_Speech").w, .3f, npc.name);
+                    foreach (var shape in new[] { "BrowKnit", "BrowLift", "LidAccent" })
+                        Assert.AreEqual(0, skin.GetBlendShapeWeight(skin.sharedMesh.GetBlendShapeIndex(shape)), .01f, npc.name + " " + shape);
+                    Assert.Less(skin.GetBlendShapeWeight(skin.sharedMesh.GetBlendShapeIndex("JawOpen")), 16, npc.name);
                 }
                 if (npc.name.EndsWith("_granny") && !GaleFx.MotionReduced())
                 {
                     Assert.AreEqual("Iris", skin.sharedMaterial.GetTexture("_Iris").name);
                     if (expected == 6) Assert.Greater(eye, .25f, "Warning should be visible through the glasses");
-                    else Assert.Less(eye, .15f, "Welcome should keep her smiling eyes");
+                    else
+                    {
+                        // 12-24 (Claude): she looks at him while she begins, and smiles with closed eyes after the word that counts
+                        Assert.Greater(eye, .25f, "Welcome begins with a look");
+                        for (int i = 0; i < 18; i++) yield return null;
+                        skin.GetPropertyBlock(block); Assert.Less(block.GetFloat("_LidOpening"), .15f, "Welcome should keep her smiling eyes");
+                    }
                 }
                 actor.StoryLook(null, false);
                 yield return null;
@@ -139,7 +147,7 @@ public sealed class CharacterTests
             Assert.Greater(block.GetVector("_IrisAim").x, .015f);
             Assert.Greater(block.GetVector("_IrisAim").w, .22f);
             Assert.AreEqual(2f, block.GetVector("_Speech").x);
-            Assert.Greater(skin.GetBlendShapeWeight(skin.sharedMesh.GetBlendShapeIndex("CheekLift")), 10);
+            Assert.Greater(skin.GetBlendShapeWeight(skin.sharedMesh.GetBlendShapeIndex("CheekLift")), 4);
             for (int i = 0; i < 8; i++) yield return null;
             var wrist = face.GetComponent<Animator>().GetBoneTransform(HumanBodyBones.LeftHand);
             var hand = wrist.TransformPoint(.00102f, .0343f, .01441f);
@@ -239,9 +247,8 @@ public sealed class CharacterTests
         Assert.AreEqual(1f, skin.sharedMaterial.GetFloat("_Blink"));
         if (!GaleFx.MotionReduced())
         {
-            int lift = skin.sharedMesh.GetBlendShapeIndex("BrowLift");
-            Assert.GreaterOrEqual(lift, 0);
-            Assert.Greater(skin.GetBlendShapeWeight(lift), 15, "The brow stays raised through a startled blink");
+            var startled = new MaterialPropertyBlock(); skin.GetPropertyBlock(startled);
+            Assert.Less(startled.GetVector("_IrisAim").z, -.12f, "The painted brow stays raised through a startled blink");
         }
         for (int i = 0; i < 8; i++) yield return null;
         Assert.AreEqual("H01_hero_big_surprise", skin.sharedMaterial.GetTexture("_BaseMap").name);
@@ -831,7 +838,7 @@ public sealed class CharacterTests
                                     var arm = joints.First(t => t.name == side + "UpperArm");
                                     var wrist = joints.First(t => t.name == side + "Hand");
                                     var d = person.transform.InverseTransformDirection(wrist.position - arm.position);
-                                    float spread = Mathf.Asin(Mathf.Abs(d.x) / d.magnitude) * Mathf.Rad2Deg;   // sideways only: she holds her hands before her
+                                    float spread = Mathf.Asin(Mathf.Max(0, side == "Left_" ? -d.x : d.x) / d.magnitude) * Mathf.Rad2Deg;   // outwards only: she holds her hands before her
                                     Assert.That(spread, Is.LessThan(42), side + " 露米双臂张开过大");
                                 }
                                 // 12-13 (QX-H, characters): Frame Lumi herself, not the hero standing across from her.

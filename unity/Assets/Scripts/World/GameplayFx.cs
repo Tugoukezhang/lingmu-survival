@@ -108,7 +108,7 @@ namespace Lingmu.World
             var tint = Color.Lerp(UI.UiKit.ElementColor(element), Color.white, .28f);
             var brush = element switch { "水" => Cell.Drop, "森" => Cell.Sprig, _ => Cell.Star };
             f.Ring(at, height * 1.66f, .42f, new Color(tint.r, tint.g, tint.b, .36f));
-            ToonFx.Love(at + Vector3.up * (height * 1.28f), Mathf.Clamp(height * 1.35f, .7f, 1.5f), .10f);
+            ToonFx.Fond(at + Vector3.up * (height * 1.04f), Mathf.Clamp(height * .28f, .10f, .22f), DeviceTier.ReduceParticles ? 2 : 3);
             for (int sign = -1; sign <= 1; sign += 2)
             {
                 var side = right * (sign * height);
@@ -256,6 +256,8 @@ namespace Lingmu.World
         public static void Celebrate(Vector3 at)
         {
             var f = Get(); if (!f) return;
+            // The lens of a talk stands at the traveller's shoulder: there the great light would fill the picture. A few twinkles say the same.
+            var eye = Camera.main; if (eye && (eye.transform.position - at).sqrMagnitude < 3.6f * 3.6f) { ToonFx.Glint(at + Vector3.up * 1.05f, .55f, FlipInk.Gold); return; }
             ToonFx.Glory(at + Vector3.up * .66f, 2.3f); ToonFx.Ground(at, 2.0f, FlipInk.Glow);
             f.Burst(at + Vector3.up * .72f, false);
         }

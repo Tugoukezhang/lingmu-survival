@@ -101,18 +101,11 @@ public class LingmuHandBake : AssetPostprocessor
             float lane = Mathf.Clamp((45 + 5 * reach + v[k].y / unit) / (13.2f + 2.8f * reach), 0, 3);
             if (granny) lane = Mathf.Clamp((y + 26) / 20, 0, 3);
             if (lumi) lane = Mathf.Clamp((y + 26.5f) / 14, 0, 3);
-            // Ali already has four separate tips. Retain their geometry and atlas.
+            // 12-24 (Claude, owner: "所有人物…感觉得精修了"): Ali's four tips were angular wedges; they are built below like everybody's.
             if (ali)
             {
                 if (y < -55) continue;
-                lane = Mathf.Clamp((y + 44) / 20, 0, 3);
-                if (x >= 401)
-                {
-                    lane = y < -33.5f ? 0 : y < -12.8f ? 1 : y < 6.5f ? 2 : 3;
-                    float spread = Mathf.SmoothStep(0, 1, (x - 401) / 28);
-                    v[k].y += ((lane - 1.5f) * 2.3f - .10f * (y - (lane * 20 - 44))) * spread * unit;
-                    v[k].z += (lane == 3 ? 2 : lane == 2 ? 1.1f : .4f) * spread * unit;
-                }
+                lane = Mathf.Clamp((y + 41.7f) / 19, 0, 3);
             }
             int first = Mathf.Min(2, (int)lane);
             float mix = Mathf.SmoothStep(0, 1, lane - first);
@@ -150,7 +143,7 @@ public class LingmuHandBake : AssetPostprocessor
         var colors = new List<Color32>(mesh.colors32);
         // H01's new fingers sample a single UV triangle per hand. Carry their
         // broad skin values in the existing signed toon relief (R minus G).
-        bool hero = id == "H01_hero" && colors.Count == v.Length;
+        bool hero = id == "H01_hero" && colors.Count == v.Length, inked = colors.Count == v.Length;
         void Relief(int i, float value)
         {
             var c = colors[i];
@@ -190,8 +183,9 @@ public class LingmuHandBake : AssetPostprocessor
         mesh.GetUVs(7, oldUV);
         var rig = new List<BoneWeight>(weights);
         var triangles = new List<int>(mesh.triangles);
-        if (!ali && (!Hand(1) || !Hand(-1))) { Debug.LogError($"{id} finger pad boundary changed"); return; }
+        if (!Hand(1) || !Hand(-1)) { Debug.LogError($"{id} finger pad boundary changed"); return; }
         var bounds = mesh.bounds;
+        if (inked) Bare();
         mesh.SetVertices(points);
         mesh.SetNormals(shading);
         mesh.SetTangents(volume);
@@ -204,12 +198,31 @@ public class LingmuHandBake : AssetPostprocessor
         mesh.SetTriangles(triangles, 0, false);
         mesh.bounds = bounds;
 
+        // 12-24 (Claude): alpha 0 = bare arm, from the cuff to the finger tips. Lingmu/Toon lights it as skin (the atlas says it too, but cream cuffs come close).
+        // Where the cuff ends along the arm, how thick the arm may be there, and from where on everything is hand: thousandths of the height, read off the meshes.
+        void Bare()
+        {
+            (float from, float thick, float hand) = granny ? (314f, 46f, 330f) : ali ? (250f, 36.5f, 320f) : lumi ? (341f, 50f, 350f) : (166f, 33.5f, 250f);
+            int elbow = bones.FindIndex(b => b && b.name == "Left_LowerArm"); if (elbow < 0) return;
+            var arm = new HashSet<int>(); for (int i = 0; i < bones.Count; i++) if (bones[i] && (bones[i].name.Contains("Arm") || bones[i].name.Contains("Hand") || bones[i].name.Contains("elbow") ||
+                System.Array.Exists(new[] { "Thumb", "Index", "Middle", "Ring", "Pinky" }, f => bones[i].name.Contains(f)))) arm.Add(i);
+            Vector3 axis = bind[elbow].inverse.GetColumn(3);
+            for (int i = 0; i < points.Count; i++)
+            {
+                float x = Mathf.Abs(points[i].x) / unit; if (x < from) continue;
+                var w = rig[i]; float on = (arm.Contains(w.boneIndex0) ? w.weight0 : 0) + (arm.Contains(w.boneIndex1) ? w.weight1 : 0) + (arm.Contains(w.boneIndex2) ? w.weight2 : 0) + (arm.Contains(w.boneIndex3) ? w.weight3 : 0);
+                float away = new Vector2(points[i].y - axis.y, points[i].z - axis.z).magnitude / unit;
+                if (on < .5f || (x < hand && away > thick)) continue;
+                var c = colors[i]; c.a = 0; colors[i] = c;
+            }
+        }
+
         bool Hand(int sign)
         {
             // Recover the palm rim by cancelling interior edges, welding UV seams by position.
             var rim = new Dictionary<(Vector3, Vector3), int>();
-            float cut = granny ? 391 : lumi ? 399 : 309.12f;
-            bool Pad(int i) => points[i].x * sign > cut * unit && (granny || lumi || points[i].y > -63 * unit);
+            float cut = granny ? 391 : ali ? 396 : lumi ? 399 : 309.12f;
+            bool Pad(int i) => points[i].x * sign > cut * unit && (granny || lumi || points[i].y > (ali ? -55 : -63) * unit);
             void Edge(int a, int b)
             {
                 if (!rim.Remove((points[b], points[a]))) rim[(points[a], points[b])] = a;
@@ -313,10 +326,11 @@ public class LingmuHandBake : AssetPostprocessor
             // Four rounded profiles. Only the root ring shares the web between fingers.
             int[,] web = new int[4,12];
             // Millesimals of bind-pose stature, measured separately on the FBXs.
-            float startX = granny ? 393 : lumi ? 401 : 311;
-            float span = granny ? 20 : lumi ? 14 : 15;
-            float centreY = granny ? 4 : lumi ? -5.5f : -26;
-            float centreZ = granny ? 589 : lumi ? 566 : 574;
+            float startX = granny ? 393 : ali ? 398 : lumi ? 401 : 311;
+            float span = granny ? 21 : ali ? 19 : lumi ? 14 : 15;
+            float centreY = granny ? 5.5f : ali ? -13.2f : lumi ? -5.5f : -26;
+            float centreZ = granny ? 589 : ali ? 612.5f : lumi ? 566 : 574;
+            float knuckle = granny ? 13.6f : ali ? 14.4f : lumi ? 8.9f : 12.6f;   // half the thickness of the palm where the fingers start
             float[] ends = { 344, 351, 347, 339 };
             float[] pip = left ? new[] { 315f,320,319,315 } : new[] { 306f,311,310,303 };
             float[] dip = left ? new[] { 327f,334,332,326 } : new[] { 319f,325,322,313 };
@@ -337,6 +351,15 @@ public class LingmuHandBake : AssetPostprocessor
                 pip = new[] {410f,412,411,409};
                 dip = new[] {418f,422,420,415};
             }
+            if (ali)
+            {
+                ends = new[] {436f,442,438,428};
+                z = new[] {612.5f,613.5f,613,611.5f};
+                pip = new[] {413.5f,412.5f,411,405};
+                dip = new[] {425f,425.5f,423,415.5f};
+                away = new[] {-5.5f,-2,1,5};
+            }
+            float baseTone = 0; if (inked) { foreach (int i in palm) baseTone += (colors[i].r - colors[i].g) / 255f; baseTone = Mathf.Clamp(baseTone / Mathf.Max(1, palm.Count), -.10f, .02f); }
             float[] stretch = { 0, .11f, .24f, .42f, .59f, .74f, .845f, .928f, .98f };
             float[] width = { 1, .98f, .96f, .94f, .94f, .89f, .82f, .65f, .38f };
             for (int digit = 0; digit < 4; ++digit)
@@ -370,7 +393,7 @@ public class LingmuHandBake : AssetPostprocessor
                         var n = new Vector3(sign * cap, c * width[i], s * width[i]).normalized;
                         float py = y + away[digit] * f + c * width[i] * (digit == 3 ? 6.6f : 7.25f) * (span / 15);
                         float pz = z[digit] + s * width[i] * (digit == 3 ? 9 : 10.1f);
-                        if (granny || lumi)
+                        if (granny || ali || lumi)
                         {
                             pz -= f * f * (digit == 3 ? 4 : digit == 2 ? 2.5f : 1);
                             if (lumi) pz = centreZ + (pz - centreZ) * .75f;
@@ -379,7 +402,7 @@ public class LingmuHandBake : AssetPostprocessor
                         if (i == 0)
                         {
                             py = y + (Mathf.Abs(c) > .85f ? Mathf.Sign(c) : c) * (.5f * span);
-                            pz = z[digit] + Mathf.Clamp(2 * s, -1, 1) * (Mathf.Abs(c) > .85f ? 9 : 11.5f) * (lumi ? .74f : 1);
+                            pz = z[digit] + Mathf.Clamp(2 * s, -1, 1) * (Mathf.Abs(c) > .85f ? .78f : 1) * knuckle;
                             if (digit < 3 && c > .85f)
                             {
                                 w = new BoneWeight { boneIndex0 = root[digit], weight0 = .5f, boneIndex1 = root[digit+1], weight1 = .5f };
@@ -400,6 +423,13 @@ public class LingmuHandBake : AssetPostprocessor
                             float roll = .085f * s - .043f - .23f * gap - .056f * fold;
                             Relief(ring[k], Mathf.Lerp(roll, .062f, tipLight));
                         }
+                        else if (inked)
+                        {
+                            // The same soft shade between the fingers and behind the pads for the neighbours, on top of what their palm has.
+                            bool inside = c > 0 ? digit < 3 : digit > 0;
+                            float gap = inside ? c * c * (1 - f * f) : 0, fold = Mathf.Max(0, 1 - Mathf.Abs(f - .59f) * 6);
+                            Relief(ring[k], baseTone + Mathf.Lerp(.060f * s - .010f - .20f * gap - .040f * fold, .045f, Mathf.SmoothStep(0, 1, (f - .72f) / .28f)));
+                        }
                         if (i == 0) web[digit,k] = ring[k];
                     }
                     if (prior != null)
@@ -411,7 +441,7 @@ public class LingmuHandBake : AssetPostprocessor
                     prior = ring;
                 }
                 int apex = Vertex(new Vector3(end*sign,y + away[digit],z[digit]*heightSign) * unit, Vector3.right * sign, weight);
-                if (hero) Relief(apex, .062f);
+                if (hero) Relief(apex, .062f); else if (inked) Relief(apex, baseTone + .045f);
                 for (int k = 0; k < 12; ++k) Face(prior[k], prior[(k+1)%12], apex);
             }
             // Follow the palm's broad light at the knuckles. The original lighting

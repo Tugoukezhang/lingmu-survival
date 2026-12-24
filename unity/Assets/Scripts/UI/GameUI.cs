@@ -56,6 +56,7 @@ namespace Lingmu.UI
         readonly List<(RectTransform r, CanvasGroup g, float until)> toasts = new List<(RectTransform, CanvasGroup, float)>();
         readonly List<RaycastResult> uiHits = new List<RaycastResult>();
         Image dim, hurt;
+        PageHaze haze;
         string openPanel, selectedItem;
         public string OpenPanel => openPanel;
         Spot spot;
@@ -128,6 +129,10 @@ namespace Lingmu.UI
             gameObject.AddComponent<GraphicRaycaster>(); gameObject.layer = 5;
             safe = Rect("safe area", transform).Fill(); ApplySafeArea();
             hudRoot = Rect("hud", safe).Fill();
+            // 12-23 (Claude): A quiet fall of shade from the upper edge, so white figures hold on a bright cloud without a plate behind them. 建议
+            var shade = Panel(hudRoot, DecorationPrefix + "top shade", Hex("22424E", .34f), TopShade, false).rectTransform;
+            shade.anchorMin = new Vector2(0, 1); shade.anchorMax = Vector2.one; shade.pivot = new Vector2(.5f, 1);
+            shade.sizeDelta = new Vector2(600, 24 * GridStep); shade.anchoredPosition = new Vector2(0, 5 * GridStep);
 
             // 12-12 (QT, precision round): A double bezel overlaps the left end of the status sheet. Keep the original camera and mask. 建议
             miniRoot = Rect("minimap", hudRoot).TopL(54, 35, 178, 178);
@@ -265,7 +270,7 @@ namespace Lingmu.UI
             modal = Rect("modal", transform).Fill();
             // 12-12 (QR, review round 9): Keep gameplay overlays on the usable part of notched screens. 建议
             modalSafe = Rect("panel safe area", modal);
-            dim = modal.gameObject.AddComponent<Image>(); modal.gameObject.SetActive(false);
+            dim = modal.gameObject.AddComponent<Image>(); haze = PageHaze.On(modal); modal.gameObject.SetActive(false);
             battleView = BattleOutcomeView.Create(transform);
             battleView.Closed = () => { openPanel = null; SetHud(true); RefreshHud(); };
             galeView = GaleView.Create(transform);
@@ -775,23 +780,21 @@ namespace Lingmu.UI
 
         void RetireBox()
         {
-            dim.sprite = null;
+            haze.Hide();
             if (box) { box.gameObject.SetActive(false); Destroy(box.gameObject); }
             box = null;
         }
         RectTransform NewBox(string title, Vector2 size)
         {
             // 12-12 (QT, precision round): Use one full-bleed dimmer, a separate sheet and one break-out heading. Keep legacy tab headers clear. 建议
-            RetireBox(); dim.color = Scrim;
+            RetireBox();
+            dim.color = haze.Show() ? Color.clear : Scrim;      // 12-24 (Claude): a soft picture of the place, not the sharp world under a grey sheet
             // 12-13 (QW, owner feedback): 统一弹窗边距、标题与列表纵向节奏。 建议
             size = new Vector2(GridCeil(size.x), GridCeil(size.y));
             // 12-13 (QW, owner feedback): 通知还在显示时，切换页面也重新计算留白。 建议
+            // 12-24 (Claude): the companion page keeps its open layout without a sheet, on the soft picture of the place. The bright painted meadow
+            // was louder than the companion in front of it. 建议
             bool meadow = openPanel == "party";
-            if (meadow)
-            {
-                dim.sprite = Resources.Load<Sprite>("UI/CompanionMeadow");
-                dim.color = Color.white;
-            }
             var sheet = meadow ? Panel(modalSafe, "panel", Color.clear, FlatSmall) : Framed(modalSafe, "panel");
             box = sheet.Middle(0, 0, size.x, size.y);
             if (toasts.Count > 0) FitModal();
@@ -804,14 +807,6 @@ namespace Lingmu.UI
                 for (int i = 0; i < n; i++)
                     Panel(box, "canopy", i % 2 == 0 ? Hex("EEAA98") : Milk, Awning, false).TopL(28 + i * w, 1, w, 68);
             }
-            if (meadow)
-            {
-                var titleBar = Panel(box, "heading", Hex("254D46", .88f), Capsule, false).TopL(3 * GridStep, GridStep, 27 * GridStep, 9 * GridStep);
-                KitImage(titleBar, "hud_pets", 6 * GridStep).Middle(-7 * GridStep, 0, 6 * GridStep, 6 * GridStep);
-                Single(Label(titleBar, title, FsTitle, Ivory, true)).Middle(3 * GridStep, 0, 12 * GridStep, 7 * GridStep);
-            }
-            else if (openPanel is "dex" or "settings") KitHeading(box, title, size.x);
-            else
             {
                 bool centre = openPanel is "confirm" or "leave";
                 string icon = store ? "hud_shop" : openPanel switch
@@ -820,16 +815,18 @@ namespace Lingmu.UI
                     // 12-13 (QW, owner feedback): 飘带用菜单里的伙伴爪印。
                     "bag" => "hud_bag", "goals" => "hud_quest", "daily" => "hud_daily", "craft" => "hud_craft",
                     "storage" => "act_chest", "ship" => "act_ship", "camp" => "act_fire", "works" => "act_build",
+                    // 12-24 (Claude): the sprout stood for four pages that have a sign of their own
+                    "party" => "hud_pets", "dock" => "act_airship", "repair" => "act_build", "expand" => "act_hoe", "research" or "dex" => "hud_dex", "settings" => "hud_settings",
                     "report" => "hud_daily",
                     "confirm" or "leave" => "badge_exclaim_circle", _ => "orn_sprout"
                 };
                 // 12-12 (QT, precision round): Use the resident portrait on the workbench with the hammer as fallback. 建议
                 // 12-13 (QW, owner feedback): 统一弹窗边距、标题与列表纵向节奏。 建议
-                var header = Ribbon(box, title, icon, Mathf.Clamp(GridCeil(23 * GridStep + title.Length * FsTitle), 40 * GridStep, size.x - 24 * GridStep), centre);
+                var header = Ribbon(box, title, icon, Mathf.Clamp(GridCeil(27 * GridStep + title.Length * (FsTitle * TextScale + 1)), 40 * GridStep, size.x - 24 * GridStep), centre);
                 if (openPanel == "works" && header.Find("emblem/icon") is RectTransform stamp)
                 {
                     var img = stamp.GetComponent<Image>();
-                    img.sprite = Kit6("npc_ali") ?? Resources.Load<Sprite>("Icons/Npcs/npc_ali") ?? img.sprite;
+                    img.sprite = Kit6("npc_ali") ?? Resources.Load<Sprite>("Icons/Npcs/npc_ali") ?? img.sprite; stamp.Fill(4);      // his face, not a tiny standing figure
                 }
             }
             // 12-13 (QW, owner feedback): 统一弹窗边距、标题与列表纵向节奏。 建议
@@ -879,6 +876,7 @@ namespace Lingmu.UI
             content.gameObject.AddComponent<ContentSizeFitter>().verticalFit = ContentSizeFitter.FitMode.PreferredSize;
             var sr = view.gameObject.AddComponent<ScrollRect>();
             sr.viewport = view; sr.content = content; sr.horizontal = false; sr.movementType = ScrollRect.MovementType.Clamped; sr.scrollSensitivity = 40;
+            ScrollFade.Add(sr, 4 * GridStep);
             return content;
         }
         // 12-12 (QT, precision round): Split workbench costs into measured material chips, reusing live counts and eligibility. 建议
@@ -887,36 +885,44 @@ namespace Lingmu.UI
         void ProjectRow(RectTransform list, string icon, string title, string detail, Progress.Cost cost,
             string verb, Action act, bool enabled, bool primary = false)
         {
+            // 12-24 (Claude): one line per cost: picture, name, have/need. Only the figure that is short is red, and the store at home is named
+            // only where it can help. Every chip used to carry a second line with a verdict, eleven times on one page. 建议
             var s = session.S;
             float g = GridStep, h = ControlSize, width = list.rect.width - 43*g;
-            var row = ListRow(list, "project " + title, Mathf.Max(19*g, h), enabled);
-            KitGlyph(row, "icon", Icon(icon)).Dock(0, .5f, 0, .5f, 2*g, 0, 11*g, 11*g);
-            Single(Label(row, title + (string.IsNullOrEmpty(detail) ? "" : "　·　" + detail), FsBody, WoodDark, true, TextAlignmentOptions.Left))
-                .TopL(15*g, 0, width, cost == null ? row.sizeDelta.y : 7*g);
+            var costs = new List<(string id, int have, int need, int stored)>();
             if (cost != null)
             {
-                float pitch = width / (cost.items.Count + (cost.clover > 0 ? 1 : 0));
-                int index = 0;
-                void Amount(string id, int have, int need)
+                if (cost.clover > 0) costs.Add((null, s.clover, cost.clover, 0));
+                foreach (var kv in cost.items)
                 {
-                    bool ok = have >= need;
-                    var chip = Panel(row, "cost", ok ? LeafTint : RoseTint, Capsule, false).TopL(15*g + index++ * pitch, 7*g, pitch-g, 11*g);
-                    string label = id == null ? "四叶草" : Name(id);
-                    Single(Label(chip, $"{label} {have}/{need}", FsSub, WoodDark, true)).TopL(g, .5f*g, pitch-3*g, 5*g);
-                    var art = id == null ? Clover(chip, 4*g) : KitGlyph(chip, "material", Icon(id)).rectTransform;
-                    art.LowL(2*g, g, 4*g, 4*g);
-                    var gap = Goals.SupplyGap(s, id, have, need);
-                    string hint = ok ? "材料已齐" : gap.stored == 0 ? $"还差 {gap.missing}" :
-                        gap.missing == 0 ? "仓库可补齐" : $"取{gap.stored}还差{gap.missing}";
-                    Single(Label(chip, hint, FsSub, ok ? GrassDark : Hex("87382D"), true))
-                        .LowL(6*g, .5f*g, pitch-9*g, 5*g);
+                    int have = Inventory.CountOf(s.inventory, kv.Key);
+                    costs.Add((kv.Key, have, kv.Value, have >= kv.Value ? 0 : Goals.SupplyGap(s, kv.Key, have, kv.Value).stored));
                 }
-                if (cost.clover > 0) Amount(null, s.clover, cost.clover);
-                foreach (var kv in cost.items) Amount(kv.Key, Inventory.CountOf(s.inventory, kv.Key), kv.Value);
+            }
+            bool shelf = costs.Any(c => c.stored > 0);
+            float block = costs.Count == 0 ? 6*g : shelf ? 18*g : 14*g;
+            var row = ListRow(list, "project " + title, Mathf.Max(block + 4*g, h), enabled);
+            KitGlyph(row, "icon", Icon(icon)).Dock(0, .5f, 0, .5f, 2*g, 0, 10*g, 10*g);
+            float y = (row.sizeDelta.y - block)*.5f;
+            string line = string.IsNullOrEmpty(detail) ? title : $"{title}　<color=#{ColorUtility.ToHtmlStringRGB(Muted)}>{SmallRun(detail)}</color>";
+            Single(Label(row, line, FsBody, WoodDark, true, TextAlignmentOptions.Left)).TopL(15*g, y, width, 6*g);
+            float pitch = Mathf.Min(27*g, width / Mathf.Max(1, costs.Count)), wide = pitch - g, art = 5*g;
+            for (int i = 0; i < costs.Count; i++)
+            {
+                var (id, have, need, stored) = costs[i];
+                float x = 15*g + i*pitch;
+                var chip = Panel(row, "cost", enabled ? CreamDark : Milk, Capsule, false).TopL(x, y + 7.4f*g, wide, 6.6f*g);
+                string figure = $"<color=#{(have >= need ? "507341" : "A8452F")}>{have}</color>/{need}";
+                var text = Single(Label(chip, (id == null ? "" : Name(id) + " ") + figure, FsSub, WoodDark, true, TextAlignmentOptions.Left));
+                float run = Mathf.Min(wide - art - 2.6f*g, Mathf.Ceil(text.GetPreferredValues(text.text).x) + 4), start = (wide - art - .8f*g - run)*.5f;
+                var picture = id == null ? Clover(chip, art) : KitGlyph(chip, "material", Icon(id)).rectTransform;
+                picture.Dock(0, .5f, 0, .5f, start, 0, art, art);
+                text.Dock(0, .5f, 0, .5f, start + art + .8f*g, 0, run, 5*g);
+                if (stored > 0) Single(Label(row, $"仓库有 {stored}", FsMin, Muted)).TopL(x, y + 14.2f*g, wide, 3.8f*g);
             }
             if (verb == null) return;
             var key = Button(row, verb, primary && enabled ? Yellow : enabled ? Grass : Cream, WoodDark, FsBody, act);
-            key.Dock(1, .5f, 1, .5f, -2*g, 0, 25*g, h);
+            key.Dock(1, .5f, 1, .5f, -2*g, 0, 25*g, h).Slim();
             key.interactable = enabled;
         }
         static string Name(string id) => GameData.Item(id)?.name ?? id;

@@ -324,24 +324,6 @@ namespace Lingmu.World
                 haze = haze, hasHaze = mat.HasProperty(Haze), ink = mat.HasProperty(Base) ? mat.GetColor(Base) : Color.white });
         }
 
-        // Use the painted sky atlas at three depths. All cards leave with the temporary first-sail tower.
-        internal void SailMist(Transform tower, Quaternion bearing)
-        {
-            if (!cumulus) return;
-            void Bank(int tile, float x, float y, float depth, float width)
-            {
-                var t = PropFx.Child(tower, "passing cloud", bearing * new Vector3(x, y, depth));
-                t.localRotation = bearing;
-                t.localScale = new Vector3(width, width * .46f, 1);
-                t.gameObject.AddComponent<MeshFilter>().sharedMesh = quads[tile];
-                var r = t.gameObject.AddComponent<MeshRenderer>(); r.sharedMaterial = cumulus;
-                Unshadow(r);
-            }
-            Bank(1, -4.7f, -2.8f, 4.2f, 14);
-            Bank(3, 4.65f, -2.4f, 3.75f, 12);
-            Bank(0, -.8f, -4.15f, -3.6f, 10);
-        }
-
         void BuildSunbeams()
         {
             var mat = Template("FxAdd"); if (!mat) return;
@@ -363,10 +345,9 @@ namespace Lingmu.World
 
         void NightLighthouse(Game.GameSession session, Vector3 eye, float drift)
         {
-            var town = session ? session.Area as Game.TownArea : null;
-            bool festival = town && town.SweepPhase > 0 && town.SweepPhase < 1;
+            // The light of the ceremony itself is World/BeaconShow. This is the far one, seen from home and from the other islands.
             bool visible = session && session.S.world?.lighthouseBossDone == true && !KeepClear.HasValue &&
-                (festival || ((session.Area is Game.HomeArea or Game.ExpeditionArea) && GameTime.PhaseAt(session.S.clock) != "day"));
+                (session.Area is Game.HomeArea or Game.ExpeditionArea) && GameTime.PhaseAt(session.S.clock) != "day";
             if (!visible)
             {
                 if (townBeam && townBeam.gameObject.activeSelf)
@@ -382,8 +363,6 @@ namespace Lingmu.World
                 if (!beamWash) return;
                 var go = new GameObject("远方灯塔光"); go.transform.SetParent(root, false);
                 var filter = go.AddComponent<MeshFilter>();
-                if (festival) filter.sharedMesh = quads[4];
-                else
                 {
                     // A continuous strip follows the painted shaft. Its local origin stays on the lantern.
                     var bearing = session.Area is Game.HomeArea ? (Vector3.left - Vector3.forward * .188f).normalized
@@ -415,20 +394,6 @@ namespace Lingmu.World
                 townBeam = go.AddComponent<MeshRenderer>(); townBeam.sharedMaterial = wash; Unshadow(townBeam);
             }
             if (!townBeam.gameObject.activeSelf) townBeam.gameObject.SetActive(true);
-            // A single camera-facing brush turns once over the near tower while the villagers look up.
-            if (festival)
-            {
-                float phase = town.SweepPhase;
-                var ray = Quaternion.Euler(-7, -83 - 194 * phase, 0) * Vector3.forward;
-                var normal = Vector3.ProjectOnPlane(eye - town.Lantern, ray);
-                if (normal.sqrMagnitude < .001f) normal = Vector3.up;
-                townBeam.transform.SetPositionAndRotation(town.Lantern + ray * 4.35f, Quaternion.LookRotation(normal, -ray));
-                townBeam.transform.localScale = new Vector3(1.68f, 9.3f, 1);
-                var ink = new Color(1, .76f, .44f);
-                ink.a = .38f * Mathf.SmoothStep(0, 1, Mathf.Min(phase, 1 - phase) * 5);
-                block.Clear(); block.SetColor(Base, ink); townBeam.SetPropertyBlock(block);
-                return;
-            }
             var spin = Quaternion.Euler(-4, drift * (360f / 32f), 0);
             var axis = spin * Vector3.right;
             var origin = townBeam.transform.position;

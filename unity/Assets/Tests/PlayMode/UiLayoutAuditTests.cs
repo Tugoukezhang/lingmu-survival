@@ -17,7 +17,7 @@ using UnityEngine.SceneManagement;
 using UnityEngine.TestTools;
 using UnityEngine.UI;
 
-[Timeout(600000)]
+[Timeout(1500000)]      // 12-24: with a picture of every page (art/raw/shots/audit.on) and another program at work it took longer than ten minutes
 public class UiLayoutAuditTests
 {
     const float Tol = 2;
@@ -115,14 +115,14 @@ public class UiLayoutAuditTests
     static bool Card(RectTransform r)
     {
         string surface = r.GetComponent<Image>()?.sprite?.name;
-        return surface is "panel" or "paper" or "milk card" or "slot" or "empty" or "selected" or "speech" or
+        return surface is "panel" or "paper" or "milk card" or "slot" or "slot wash" or "empty" or "selected" or "speech" or
             "speaker tab" or "request" or "tracked" or "tinted well" or "button disc" or "toast" or "tip card" or "quote" or "world tag" or "map sign" ||
             r.name is "stage well" or "portrait stage" or "print" or "chosen" or "current task";
     }
     static bool Edge(Transform child, Transform parent)
     {
         if (child.name == "menu pointer" && parent.name == "more") return true;
-        if (child.name == "title" && parent.name is "panel" or "sub" or "errand panel" or "result") return true;
+        if (child.name == "title" && parent.name is "panel" or "sub" or "errand panel" or "result" or "note" or "confirm" or "drawer") return true;      // 12-24: the band hangs over the edge of every sheet
         if (child.name == "name" && parent.name == "note") return true;
         if (child.name == "chosen" && parent.name.StartsWith("card ")) return true;
         if (child.name == "orn_cloud" && parent.name is "choose title" or "sub pill" or "title slip" or "well") return true;
@@ -287,19 +287,15 @@ public class UiLayoutAuditTests
 
         if (GameObject.Find("choose"))
         {
-            float? foot = null;
+            // 12-23 (Claude): the companions are live. Head clear of the top of the card, paws on its line, nobody in the neighbour's place.
+            var stage = Lingmu.World.TitleStage.I;
             foreach (string id in GameData.Starters)
             {
-                var art = GameObject.Find("card " + id + "/stage well/pet3d")?.GetComponent<Image>();
-                if (!art || !art.sprite || art.sprite.name != "portrait_" + id)
-                {
-                    hits++; Debug.Log($"[QW-U3] {screen} card {id}/stage well/pet3d 缺全身图"); continue;
-                }
-                Rect b = Pixels(art.rectTransform), p = Pixels((RectTransform)art.transform.parent);
-                // 12-13 (QW, owner feedback): 头顶最小留白与脚线使用同一个像素容差。 建议
-                if (p.yMax - b.yMax < 8 - Tol || foot.HasValue && Mathf.Abs(b.yMin - foot.Value) > Tol)
-                    Hit("头顶或脚线", art.transform, b, art.transform.parent, p);
-                foot = b.yMin;
+                var well = GameObject.Find("card " + id + "/stage well")?.transform as RectTransform;
+                if (!stage || !well) { hits++; Debug.Log($"[QW-U3] {screen} card {id} 缺舞台"); continue; }
+                Rect p = Pixels(well), b = stage.OnScreen(id);
+                if (b.width < 40 || p.yMax - b.yMax < 8 - Tol || Mathf.Abs(b.center.x - p.center.x) > .14f * p.width || Mathf.Abs(b.yMin - p.yMin) > .14f * p.height)
+                    Hit("伙伴站位", well, b, well, p);
             }
         }
         var sign = GameObject.Find("sign words")?.GetComponent<TextMeshPro>();
@@ -313,6 +309,9 @@ public class UiLayoutAuditTests
     }
 
     // 12-13 (QW, owner feedback): 先查整个屏幕，再模拟左侧刘海和底部手势条。让 Update 完成重排，检查时不等帧尾。建议
+    // 12-24 (Claude): an empty file art/raw/shots/audit.on asks for a picture of every page the audit visits
+    static string Shots => Path.GetFullPath(Path.Combine(Application.dataPath, "..", "..", "art", "raw", "shots"));
+    static bool Pictures => File.Exists(Path.Combine(Shots, "audit.on"));
     IEnumerator Visit(string id, float settle = .36f, bool capture = false)
     {
         yield return new WaitForSeconds(settle);
@@ -324,6 +323,7 @@ public class UiLayoutAuditTests
             screen = $"ui_{id} {w}x{h} {safe}";
             yield return Frames(2);
             Inspect();
+            if (!cut && Pictures) HomeIslandPlayTests.Photo(Path.Combine(Shots, "a_" + id + (h > 900 ? "_w" : "") + ".jpg"), true, w, h);
             if (!cut && capture) HomeIslandPlayTests.Shot($"ch1_{id}_large_{w}x{h}", W: w, H: h);
             // 12-13 (QX-U, battle HUD): 原审计保留，战斗额外检查各区域、真实触区及独立悬浮数字。
             if (id.StartsWith("gale_") || id is "p12_boss_entry" or "p12_boss_fight")
@@ -350,7 +350,49 @@ public class UiLayoutAuditTests
         Assert.Zero(hits, "选宠界面布局");
     }
 
+    // 12-24 (Claude): flames, drops or leaves fly out round the one that is chosen; they must be in the picture, not only in a list.
+    [UnityTest] public IEnumerator 选中伙伴_属性小标记画得出来()
+    {
+        yield return Load("Title"); yield return Until(() => GameObject.Find("button 开始游戏"), "标题");
+        Click("开始游戏"); yield return Frames(6);
+        string Told() => string.Join(" | ", Object.FindObjectsByType<ElementSigns>(FindObjectsSortMode.None).Select(s => $"{s.name} {s.isActiveAndEnabled} {s.Told}"));
+        Debug.Log("[Signs] before " + Told());
+        foreach (var id in GameData.Starters)
+        {
+            Press("card " + id); int most = 0; float end = Time.time + 1.1f;
+            while (Time.time < end)
+            {
+                yield return null;
+                var sheet = Object.FindObjectsByType<MeshRenderer>(FindObjectsSortMode.None).Where(r => r.name == "element signs").ToArray();
+                if (sheet.Length == 0) continue;
+                var with = Seen(); foreach (var r in sheet) r.enabled = false; var without = Seen(); foreach (var r in sheet) r.enabled = true;
+                int n = 0; for (int i = 0; i < with.Length; i++) if (Mathf.Abs(with[i].r - without[i].r) + Mathf.Abs(with[i].g - without[i].g) + Mathf.Abs(with[i].b - without[i].b) > 24) n++;
+                most = Mathf.Max(most, n);
+            }
+            Debug.Log($"[Signs] {id}: {most} of {800 * 450} pixels; " + Told());
+            Assert.Greater(most, 150, id + " 周围没有属性小标记");
+        }
+    }
+    static Color32[] Seen()
+    {
+        var cam = Camera.main; var old = cam.targetTexture; var rt = RenderTexture.GetTemporary(800, 450, 24); cam.targetTexture = rt; cam.Render(); cam.targetTexture = old;
+        var active = RenderTexture.active; RenderTexture.active = rt; var tex = new Texture2D(800, 450, TextureFormat.RGB24, false); tex.ReadPixels(new Rect(0, 0, 800, 450), 0, 0); RenderTexture.active = active; RenderTexture.ReleaseTemporary(rt);
+        var px = tex.GetPixels32(); Object.Destroy(tex); return px;
+    }
+
     // 12-13 (QW, owner feedback): 新档选宠的每个选中状态、介绍和已有存档的确认框。建议
+    bool Stands(string id)
+    {
+        var stage = Lingmu.World.TitleStage.I; var well = GameObject.Find("card " + id + "/stage well")?.transform as RectTransform;
+        if (!stage || !well) return true;                                                       // the visit reports what is missing
+        Rect p = Pixels(well), b = stage.OnScreen(id); return b.width >= 40 && Mathf.Abs(b.yMin - p.yMin) <= .06f * p.height;
+    }
+    // the chosen one jumps for joy first: look when it has stood in its place for a while
+    IEnumerator Still(string id)
+    {
+        float stood = 0, end = Time.realtimeSinceStartup + 8;
+        while (stood < .7f && Time.realtimeSinceStartup < end) { yield return null; stood = Stands(id) ? stood + Time.unscaledDeltaTime : 0; }
+    }
     IEnumerator Title()
     {
         UiKit.AuditSafeArea = new Rect(0, 0, Screen.width, Screen.height);
@@ -364,14 +406,12 @@ public class UiLayoutAuditTests
         Click("开始游戏"); yield return Visit("choose_none");
         foreach (var id in GameData.Starters)
         {
-            Press("card " + id); yield return Visit("choose_" + id);
-            var wind = GameObject.Find("card " + id + "/stage well/element breeze").GetComponent<RawImage>();
-            Assert.AreEqual("Starter_" + id, wind.texture.name);
-            Assert.IsFalse(wind.raycastTarget);
+            Press("card " + id);
+            // 12-24 (Claude): the chosen one jumps for joy. Its place is judged when it stands again.
+            yield return Still(id); yield return Visit("choose_" + id);
             foreach (var other in GameData.Starters)
-                if (other != id) Assert.IsNull(GameObject.Find("card " + other + "/stage well/element breeze"));
+                Assert.AreEqual(other == id, (bool)GameObject.Find("card " + other + "/details/selection"), "只有选中的打勾");
         }
-        Click("就选它"); yield return Visit("intro");
         GameSession.Store.Save(SaveRules.NewGameState(starter: "fox"));
         yield return Load("Title"); yield return Visit("title_saved");
         Click("新的开始"); yield return Visit("restart");
@@ -831,15 +871,22 @@ public class UiLayoutAuditTests
     // 12-13 (QW, owner feedback): 避免只改截图大小却没改布局；两个独立测试各自汇总所有越界。建议
     IEnumerator Audit(int w, int h)
     {
-        UnityEditor.PlayModeWindow.SetCustomRenderingResolution((uint)w, (uint)h, "QW-U3");
-        yield return Until(() => Screen.width == w && Screen.height == h, $"实际渲染分辨率 {w}×{h}");
-        yield return Title();
-        yield return Home();
-        yield return FishingHud();
-        yield return TownAndHouse();
-        yield return Trip();
-        yield return BattleAndEnding();
-        yield return ChapterPages();
+        // 12-24 (Claude): both text sizes are checked, whatever is chosen in the settings of this computer; the choice is put back afterwards
+        const string key = "lm_text_large"; bool had = PlayerPrefs.HasKey(key); int chosen = PlayerPrefs.GetInt(key);
+        try
+        {
+            PlayerPrefs.SetInt(key, h > 900 ? 1 : 0);
+            UnityEditor.PlayModeWindow.SetCustomRenderingResolution((uint)w, (uint)h, "QW-U3");
+            yield return Until(() => Screen.width == w && Screen.height == h, $"实际渲染分辨率 {w}×{h}");
+            yield return Title();
+            yield return Home();
+            yield return FishingHud();
+            yield return TownAndHouse();
+            yield return Trip();
+            yield return BattleAndEnding();
+            yield return ChapterPages();
+        }
+        finally { if (had) PlayerPrefs.SetInt(key, chosen); else PlayerPrefs.DeleteKey(key); PlayerPrefs.Save(); }
         Assert.Zero(hits, "按 [QW-U3] 搜索页面、路径和矩形");
     }
     // 12-13 (QW, owner feedback): 装饰层和真实遮挡分开后，两个分辨率均纳入常规 PlayMode 套件。 建议

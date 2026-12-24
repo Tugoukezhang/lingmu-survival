@@ -46,7 +46,7 @@ namespace Lingmu.Player
         static bool Free(Vector2 p) => OverUi == null || !OverUi(p);
 
         // 12-13 (QU merge review): A cut (scene entry, teleport, shot) settles the occlusion on its first frame instead of after two samples.
-        public void Snap() { if (target) { focus = target.position; hasFocus = true; Place(); settle = true; } }
+        public void Snap() { glideStart = -10; if (target) { focus = target.position; hasFocus = true; Place(); settle = true; } }
         bool settle;
 
         // Both authored piers moor the ship on the east side. Look across the deck from the water on the west.
@@ -64,6 +64,11 @@ namespace Lingmu.Player
         }
 
         public bool HidesAnchor(Vector3 anchor) => occlusion != null && occlusion.Blocks(transform.position, anchor);
+
+        // 12-23 (Claude): After a conversation the lens travels back instead of jumping. 建议
+        Vector3 glideEye; Quaternion glideView; float glideStart = -10, glideFor;
+        internal void GlideFrom(Vector3 eye, Quaternion view, float seconds)
+        { glideEye = eye; glideView = view; glideStart = Time.unscaledTime; glideFor = seconds; }
 
         // a tool landing on wood or stone (World/Impact): a short jolt that dies away in ~0.2 s
         static float kick;
@@ -83,6 +88,12 @@ namespace Lingmu.Player
             bool sample = now >= nextSample || settle;
             if (sample) nextSample = now + PropOcclusion.Interval;
             Place(sample);
+            float glide = (Time.unscaledTime - glideStart) / Mathf.Max(.01f, glideFor);
+            if (glide < 1 && !Close)
+            {
+                float u = Mathf.SmoothStep(0, 1, glide);
+                transform.SetPositionAndRotation(Vector3.Lerp(glideEye, transform.position, u), Quaternion.Slerp(glideView, transform.rotation, u));
+            }
             if (props == null)
             {
                 // 12-13 (QU, review round 10): Disable legacy random card thinning even if a previous editor session left its global set. 建议

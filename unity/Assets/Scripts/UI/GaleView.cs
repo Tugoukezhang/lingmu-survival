@@ -71,6 +71,7 @@ namespace Lingmu.UI
         readonly Pop[] pops = new Pop[FeedbackCount];
         readonly Flight[] flights = new Flight[FeedbackCount];
         readonly Button[] foods = new Button[4];
+        readonly Image[] foodArt = new Image[4], foodLove = new Image[4];
         readonly string[] foodIds = new string[4];
 
         // input & options
@@ -279,7 +280,11 @@ namespace Lingmu.UI
             {
                 int slot = i;
                 foods[i] = Button(snackPanel, "零食", Cream, Ink, FsMin, () => UseSnack(foodIds[slot]));
-                foods[i].LowL((2 + i * 20) * U, 2 * U, 19 * U, 13 * U);
+                foods[i].LowL((2 + i * 20) * U, 1.5f * U, 19 * U, 14 * U);
+                // 12-24 (Claude): the snack itself above its name, a small star on the favourite one. 建议
+                foods[i].GetComponentInChildren<TextMeshProUGUI>().Pad(.5f * U, U, .5f * U, 8.4f * U);
+                foodArt[i] = KitGlyph(foods[i].transform, "icon", null); foodArt[i].Dock(.5f, 1, .5f, 1, 0, -U, 7.4f * U, 7.4f * U);
+                foodLove[i] = KitImage(foods[i].transform, "badge_star_gold", 3.6f * U); foodLove[i].Dock(.5f, 1, .5f, 1, 4.6f * U, -.6f * U, 3.6f * U, 3.6f * U);
             }
             // 12-13 (QX-U, battle HUD): 所有状态都使用同一个 HUD 实例，反馈层始终在最上面。
             BuildTinHud();
@@ -402,12 +407,62 @@ namespace Lingmu.UI
             paper.Pad(0, 6 * U, 0, 0);
             lesson = Single(Label(paper.transform, "", FsSub, Ivory, true));
             lesson.Pad(2 * U, 0, 2 * U, 0);
+            trace = Panel(hud, DecorationPrefix + "pull trace", Color.white, Capsule, false); finger = Panel(hud, DecorationPrefix + "finger", Color.white, FlatCircle, false);
+            trace.gameObject.SetActive(false); finger.gameObject.SetActive(false);
+            var pill = Panel(hud, "button 跳过", Color.clear, FlatSmall); pill.TopR(4 * U, 2 * U, 22 * U, 11 * U);
+            var face = Panel(pill.transform, "face", new Color(1, .985f, .94f, .86f), Capsule, false); face.Pad(1.5f * U, 2.5f * U, 1.5f * U, 2.5f * U);
+            leave = KitClick(pill, LeavePractice, face); Single(Label(pill.transform, "跳过", FsSub, WoodDark, true)).Pad(2 * U, 2.5f * U, 2 * U, 2.5f * U);
+            pill.gameObject.SetActive(false);
         }
+        // 12-23 (Claude): the ride of the opening flight (Game/OpeningFlight). One line at the top says the next move, a finger shows the pull,
+        // and every key that is not needed yet stays away. 建议
+        bool Practice => g != null && g.b.practice;
+        Button leave;
+        Image finger, trace;
+        float fingerFrom;
+        void Guide()
+        {
+            if (!Practice) return;
+            bool ask = phase is "aim" or "circle";
+            if (ask) lesson.text = phase == "circle" ? "安心啦！绕着它画个圈，抱抱它" : g.Foe.shell > 0 ? g.turn == 0 ? "按住罐子往后拉，再松手" : "再来一次，撞碎裹住它的雾壳" : "雾壳碎啦！碰碰它，让它安心";
+            if (coach.gameObject.activeSelf != ask) coach.gameObject.SetActive(ask);
+            foreach (var part in new Component[] { speedBtn, windCard, modes, meCard, snackBtn, netBtn, quickBtn, railBtn, fleeBtn, letGoBtn, goals, foeSwitchBtn }) part.gameObject.SetActive(false);
+            foreach (var w in intentWords) if (phase == "aim") w.transform.parent.gameObject.SetActive(false);
+            arena.Intent(g, false); temperament.text = "害怕";
+            leave.gameObject.SetActive(phase != "done");
+        }
+        void LeavePractice()
+        {
+            if (!Practice || phase == "done") return;
+            GameAudio.Play("flee"); var s = session; var after = outcome.Closed;
+            Teardown(); after?.Invoke(); s.LeavePractice();
+        }
+        // The pull, shown once every two seconds until the first own one: press at the tin, draw back, let go.
+        void ShowPull()
+        {
+            bool show = Practice && phase == "aim" && !dragging && !aimOk && g.turn == 0 && !snackPanel.gameObject.activeSelf;
+            if (finger.gameObject.activeSelf != show) { finger.gameObject.SetActive(show); trace.gameObject.SetActive(show); fingerFrom = arena.fx.Beat; }
+            if (!show) return;
+            float t = (arena.fx.Beat - fingerFrom) % 2.1f, pull = Mathf.SmoothStep(0, 1, Mathf.InverseLerp(.35f, 1.25f, t)), on = Mathf.Clamp01(t / .22f) * (1 - Mathf.InverseLerp(1.45f, 1.75f, t));
+            var from = HudPoint(meView.jelly.position + Vector3.up * .35f); var way = (HudPoint(foeViews[0].holder.position) - from).normalized; var at = from - way * (17 * U * pull);
+            finger.rectTransform.Dock(.5f, .5f, .5f, .5f, 0, 0, 7.5f * U, 7.5f * U); finger.rectTransform.localPosition = at; finger.rectTransform.localScale = Vector3.one * Mathf.Lerp(1.25f, 1, Mathf.Clamp01(t / .30f));
+            trace.rectTransform.sizeDelta = new Vector2(Mathf.Max(3.2f * U, (at - from).magnitude + 3.2f * U), 3.2f * U); trace.rectTransform.localPosition = (at + from) * .5f;
+            trace.rectTransform.localRotation = Quaternion.Euler(0, 0, Mathf.Atan2(way.y, way.x) * Mathf.Rad2Deg);
+            finger.color = new Color(1, 1, 1, .92f * on); trace.color = new Color(1, .97f, .86f, .42f * on);
+        }
+        // Nobody is held up by the last gesture: after a while the companion goes over by itself.
+        IEnumerator Hug()
+        {
+            float until = arena.fx.Beat + 9;
+            while (phase == "circle" && arena.fx.Beat < until) yield return null;
+            if (phase == "circle" && Gale.LetGo(g)) End(1.1f);
+        }
+
         // 12-13 (QX, battle 2.0): A save has a creation timestamp and seed. Switching between saves must not reset either lesson.
         void StartCoach()
         {
             DismissCoach();
-            if (g.Boss) return;
+            if (g.Boss || Practice) return;
             string key = $"|{session.S.createdAt}/{session.S.seed}|";
             string seen = PlayerPrefs.GetString(CoachKey, "");
             if (seen.Contains(key)) return;
@@ -460,6 +515,7 @@ namespace Lingmu.UI
         // 12-13 (QX-U, battle HUD): 教学结束直接回到三步目标。
         void DismissCoach()
         {
+            if (Practice && phase is "aim" or "circle") return;
             // 12-13 (QX-A r3): The first real drag owns the aim line. Dismiss the lesson and its dots together.
             if (g != null && g.Boss && arena) arena.HideRoute();
             showingVeils = false;
@@ -659,7 +715,8 @@ namespace Lingmu.UI
             if (phase is "intro" or "done") return;
             // 12-13 (QX-U, battle HUD): 三条教学共用约两秒半，提示过期自动恢复目标。 建议
             // 12-13 (QX-A r3): A first lighthouse line stays until aim or dismissal, never advances into ordinary lessons. 建议
-            if (!g.Boss && coach.gameObject.activeSelf && arena.fx.Beat - lessonStart >= .84f)
+            ShowPull();
+            if (!g.Boss && !Practice && coach.gameObject.activeSelf && arena.fx.Beat - lessonStart >= .84f)
             {
                 lessonStart = arena.fx.Beat;
                 if (++coachIndex == Lessons.Length) DismissCoach();
@@ -893,7 +950,7 @@ namespace Lingmu.UI
             quickBtn.gameObject.SetActive(aimPhase && Gale.CanQuickCalm(g));
             // 12-13 (QX-U, battle HUD): 出手或进入画圈后，不残留菜单和长按说明。
             if (!aimPhase) { snackPanel.gameObject.SetActive(false); tipBox.gameObject.SetActive(false); }
-            LaunchState();
+            LaunchState(); Guide();
         }
 
         // 12-13 (QX-U, battle HUD): 最小字号下保留三位计数的宽度。 建议
@@ -954,7 +1011,7 @@ namespace Lingmu.UI
                 goalIcons[i].enabled = icons;
                 stepNames[i].Pad(icons ? 5.9f * U : .5f * U, 0, icons ? U : .5f * U, 0);
             }
-            Centre(coach, 48 * U, 13 * U);
+            Centre(coach, (Practice ? 64 : 48) * U, 13 * U);
             if (hintBox.gameObject.activeSelf)
                 Centre(hintBox, Mathf.Max(26 * U, GridCeil(hint.GetPreferredValues(hint.text).x + 6 * U)), 7 * U);
             if (tally.gameObject.activeSelf)
@@ -1003,7 +1060,7 @@ namespace Lingmu.UI
         {
             bool prompt = !coach.gameObject.activeSelf && !string.IsNullOrEmpty(hint.text);
             hintBox.gameObject.SetActive(prompt);
-            goals.gameObject.SetActive(!prompt && !coach.gameObject.activeSelf && phase != "intro" && phase != "done");
+            goals.gameObject.SetActive(!prompt && !Practice && !coach.gameObject.activeSelf && phase != "intro" && phase != "done");
         }
 
         // 12-13 (QX-U, battle HUD): 走战斗时钟，抓帧和倍速不会造成常驻提示。 建议
@@ -1045,6 +1102,7 @@ namespace Lingmu.UI
             FitSafe(hud);
             gameObject.SetActive(true); foreach (Transform part in hud) part.gameObject.SetActive(true);
             letGoBtn.gameObject.SetActive(false); snackPanel.gameObject.SetActive(false); fleeBtn.gameObject.SetActive(true);
+            leave.gameObject.SetActive(false); finger.gameObject.SetActive(false); trace.gameObject.SetActive(false);
             // the stage floats over the cloud sea, out beyond the island and behind the camera's back, so the island stays out of view
             // 12-13 (QX, battle 2.0): Reset all shot-only visuals on reuse.
             lidChoice = null; prediction = null;
@@ -1164,6 +1222,7 @@ namespace Lingmu.UI
             // 12-12 (QS, review round 10): Bind the shooter first so the painted ring is on the offset paws in the very first aim frame. 建议
             arena.EntranceFog(high, cam.transform.forward, 1);
             foreach (Transform part in hud) part.gameObject.SetActive(true);
+            leave.gameObject.SetActive(false); finger.gameObject.SetActive(false); trace.gameObject.SetActive(false);      // 12-24: these three belong to the practice ride
             // 12-13 (QX, battle 2.0): Only restore widgets applicable at the start of a boss turn.
             HideShotWidgets();
             letGoBtn.gameObject.SetActive(false); snackPanel.gameObject.SetActive(false); Say(""); phase = "aim"; Refresh();
@@ -1304,6 +1363,7 @@ namespace Lingmu.UI
             // 12-13 (QX-U, battle HUD): 清空教学后立即刷新最后一句，不留可交互的旧卡片。
             HideTinHud();
             UpdateHeader();
+            leave.gameObject.SetActive(false);
             railShade.gameObject.SetActive(false); railBtn.gameObject.SetActive(false);
             foreach (var fv in foeViews) arena.CircleHint(fv, false);
             ClearStroke();
@@ -1341,26 +1401,8 @@ namespace Lingmu.UI
             // should sit over the arena until 继续
             foreach (Transform part in hud) part.gameObject.SetActive(false);
             outcome.ShowOutcome(session, g.b, Teardown);   // its 继续 closes the battle for GameUI
-            // 12-12 (QS, review round 10): The shared card builds its rows synchronously. Replace only its pet art before the first visible frame.
-            ResultPortraits();
         }
 
-        // 12-12 (QS, review round 10): Preserve the card's base/evolved selection and original icon fallback. Run once per settlement. 建议
-        void ResultPortraits()
-        {
-            var summary = outcome.GetComponentInChildren<ScrollRect>();
-            if (!summary || !summary.content) return;
-            foreach (Transform row in summary.content)
-            {
-                var art = row.Find("art");
-                if (!art || !art.TryGetComponent<Image>(out var image) || !image.sprite) continue;
-                string pet = image.sprite.texture.name;
-                if (!pet.StartsWith("pet_", StringComparison.Ordinal)) continue;
-                // 12-12 (QT, precision round): Prefer complete silhouettes on the grass stamp. Cropped busts are a fallback.
-                var bust = Kit6(pet) ?? Resources.Load<Sprite>("Gale/bust_" + pet.Substring("pet_".Length));
-                if (bust) image.sprite = bust;
-            }
-        }
 
         void Flee()
         {
@@ -1399,6 +1441,7 @@ namespace Lingmu.UI
             var choices = g.b.inventory.Where(st => st.count > 0 && PetCare.IsPetFood(st.id))
                 .OrderByDescending(st => PetMath.BaitMultiplier(foe.mon.species, st.id)).Take(foods.Length).ToList();
             if (choices.Count == 0) { snackPanel.gameObject.SetActive(false); Say("背包里没有可喂的零食"); return; }
+            snackPanel.LowR(6 * U, 21 * U, (3 + 20 * choices.Count) * U, 17 * U);      // 12-24: no empty paper beside the last snack
             for (int i = 0; i < foods.Length; i++)
             {
                 foods[i].gameObject.SetActive(i < choices.Count);
@@ -1408,7 +1451,8 @@ namespace Lingmu.UI
                 bool fav = PetMath.BaitMultiplier(foe.mon.species, st.id) >= 1.49;
                 string caption = $"{(fav ? "★" : "")}{def?.name ?? st.id}×{st.count}";
                 foods[i].name = "button " + caption;
-                foods[i].SetLabel(caption);
+                foods[i].SetLabel($"{def?.name ?? st.id} ×{st.count}");
+                foodArt[i].sprite = Icon(st.id); foodArt[i].enabled = foodArt[i].sprite; foodLove[i].gameObject.SetActive(fav);
                 // 12-12 (QT, precision round): The existing favourite star stays visible on a paper choice.
                 foods[i].GetComponentInChildren<TextMeshProUGUI>().color = fav ? GrassDark : Ink;
             }
@@ -2370,13 +2414,14 @@ namespace Lingmu.UI
         {
             phase = "wild";
             var acts = Gale.WildActs(g);
-            Say("对方行动");
+            Say(!Practice ? "对方行动" : g.turn == 1 && acts[0].act != "timid" ? "撞得真准！" : "");
             foreach (var a in acts)
             {
                 int idx = g.foes.IndexOf(a.foe);
                 string words = a.act switch
                 {
-                    "dazed" => "晕住了，跳过",
+                    "timid" => "有点怕",
+                    "dazed" => Practice ? "雾散了些" : "晕住了，跳过",
                     "charge" => "冲撞 0",
                     "ready" => $"冲撞 {a.foe.countdown}",
                     "run" => "想逃 0",
@@ -2387,7 +2432,7 @@ namespace Lingmu.UI
                     "起风" or "招雾" => a.act,
                     _ => "♥"
                 };
-                SetBubble(intentWords[idx], words, a.act is "charge" or "run" or "dazed" ? Picked : Ivory);
+                SetBubble(intentWords[idx], words, a.act is "charge" or "run" or "dazed" && !Practice ? Picked : Ivory);
             }
             TickTinHud();
             // 12-13 (QX-U, battle HUD): 交接共用一个截止时间，包含小结。倍速用 Beat 一次换算，点跳过只结清余下动画。 建议
@@ -2462,6 +2507,7 @@ namespace Lingmu.UI
                         yield return HopOff(fv, a.from, (a.from - arena.F(teamViews[a.target].holder.position)).Norm);
                         intentWords[idx].transform.parent.gameObject.SetActive(false);
                         break;
+                    case "timid": GaleArena.Bump(fv, Vector3.zero, -.10f); break;
                     case "wait":
                         ShowPetText(fv, .3f, "♪", new Color(1, .75f, .8f), 4f);
                         GaleArena.Act(fv, "eat");
@@ -2494,6 +2540,7 @@ namespace Lingmu.UI
             arena.SetWind(g.field.wind);
             phase = "aim";
             Refresh();
+            if (Practice) { Say(""); Guide(); TickTinHud(); yield break; }
             // 2026-12-23 (Claude): once somebody needed the dots they stay for the rest of the fight. A spark from the lighthouse means there was no way at all.
             coached |= dryShots >= Gale.HelpAfter;
             bool stuck = g.Boss && g.fog.Count > 0 && coached, spark = acts.Exists(a => a.spark != null);
@@ -2557,6 +2604,7 @@ namespace Lingmu.UI
                 if (!g.foes[i].fled && !g.Boss) GaleArena.Act(foeViews[i], "happy");
             letGoBtn.gameObject.SetActive(!g.Boss);
             Refresh();
+            if (Practice) { Say(""); Guide(); TickTinHud(); GameAudio.Play("sparkle"); StartCoroutine(Hug()); return; }
             // 12-13 (QX-U, battle HUD): 只解释当前可行动作，画圈提示收起后保留第三步。
             bool net = Gale.NetFor(g) != null;
             int calmCount = g.foes.Count(f => !f.fled && f.Calm);
@@ -2573,7 +2621,7 @@ namespace Lingmu.UI
             // 12-12 (QR, review round 9): Check the bag on touch-down. CloseCircle still validates the entire gesture and the selected net. 建议
             if (ptr.press.wasPressedThisFrame && !OverButton(pos))
             {
-                if (!g.Boss && Gale.NetFor(g) == null) { Say("没有捕宠网，点「让它回去」"); return; }
+                if (!g.Boss && !Practice && Gale.NetFor(g) == null) { Say("没有捕宠网，点「让它回去」"); return; }
                 dragging = true; stroke.Clear(); ClearStroke();
             }
             if (!dragging) return;
@@ -2600,10 +2648,11 @@ namespace Lingmu.UI
                 var status = Gale.CheckCircle(pts, centre, minRadius);
                 if ((int)status > (int)reason) reason = status;
                 if (status != Gale.CircleStatus.Complete || !Gale.CloseCircle(g, foe, pts, centre, minRadius)) continue;
-                if (g.Boss)
+                if (g.Boss || Practice)
                 {
                     // 12-05 (WP-3B): closing the same gesture leaves the guardian at its lighthouse.
-                    GameAudio.Play("happy"); End(); return true;
+                    if (Practice) GaleArena.Act(fv, "happy");
+                    GameAudio.Play("happy"); End(Practice ? 1.3f : .7f); return true;
                 }
                 StartCoroutine(NetClose(fv, foe));
                 return true;

@@ -13,6 +13,7 @@ Shader "Hidden/Lingmu/MapPaint"
         _Banks ("Banks", 2D) = "white" {}
         _Grid ("Layout", Vector) = (1,1,0,0)
         _Bounds ("Paper bounds", Vector) = (0,0,1,1)
+        _Clear ("See-through sky", Float) = 0
     }
     SubShader
     {
@@ -27,7 +28,7 @@ Shader "Hidden/Lingmu/MapPaint"
         TEXTURE2D(_Banks); SAMPLER(sampler_Banks);
         CBUFFER_START(UnityPerMaterial)
             // 12-13 (QW, owner feedback): Use the same sky rectangle as the UI behind the cached map.
-            float4 _Grid, _Bounds, _SkyBounds;
+            float4 _Grid, _Bounds, _SkyBounds; half _Clear;
         CBUFFER_END
         struct Vertex { float3 position : POSITION; float3 uv : TEXCOORD0; };
         struct Varyings { float4 pos : SV_POSITION; float3 uv : TEXCOORD0; };
@@ -124,7 +125,15 @@ Shader "Hidden/Lingmu/MapPaint"
                 land = lerp(land, pigment, smoothstep(.38h, .44h, wet));
 
                 half3 air = lerp(sky, cloudShade(), smoothstep(.018h, .55h, mask.a));
-                half3 ink = lerp(air, land, smoothstep(.32h, .385h, edge));
+                half over = smoothstep(.32h, .385h, edge);
+                // 12-24 (Claude): on the expedition chart the painted cloud sea of the page shows round the island. Only the island's soft shadow is laid on it. 建议
+                #if defined(UNITY_COLORSPACE_GAMMA)
+                    half3 deep = half3(.30h, .55h, .66h);
+                #else
+                    half3 deep = half3(.073h, .263h, .393h);
+                #endif
+                if (_Clear > .5h) return half4(lerp(deep, land, over), max(over, .46h * smoothstep(.02h, .60h, mask.a)));
+                half3 ink = lerp(air, land, over);
                 float2 border = min(local, _Bounds.zw - local);
                 return half4(ink, smoothstep(.25, .75, min(border.x, border.y)));
             }

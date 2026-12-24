@@ -288,31 +288,10 @@ namespace Lingmu.Game
 
         void Celebrate()
         {
-            Mark("♪", new Color(1, .62f, .71f), 1.25f);
+            if (session.Area is not TownArea { DirectingLead: true }) Mark("♪", new Color(1, .62f, .71f), 1.25f);          // a scene is told without signs
             if (Caring && quietCare) return;
             GameplayFx.PetJoy(transform.position, height, GameData.Species(species).element);
-            // Fan the painted hearts across the view instead of stacking them on a single spot.
-            var hearts = PropFx.Emitter(null, "heart", -.025f);
-            var eye = Camera.main;
-            var right = eye ? eye.transform.right : Vector3.right;
-            var origin = transform.position + Vector3.up * height;
-            // At island distance the hearts need to clear the low branches just above the ears.
-            float wide = eye ? Mathf.InverseLerp(3, 7, Vector3.Distance(eye.transform.position, origin)) : 0;
-            if (wide > 0) origin = Vector3.Lerp(origin, eye.transform.position, .19f * wide);
-            hearts.transform.position = origin;
-            int count = DeviceTier.ReduceParticles ? 3 : 5;
-            for (int i = 0; i < count; i++)
-            {
-                float side = i * 2f / (count - 1) - 1;
-                bool small = i % 2 == 1;
-                float lift = Mathf.Sin(1.3f + 2.17f * i);
-                var start = origin + right * ((.16f + .07f * wide) * side) + Vector3.up * (.067f * lift);
-                float rise = (small ? .53f : .78f) + .16f * lift;
-                PropFx.Emit(hearts, start, right * (.39f * side + .066f * lift) + Vector3.up * (rise * (1 - .25f * wide)),
-                    Color.white, (small ? .106f : .162f) * (1 + .65f * wide + .13f * lift),
-                    (small ? .75f : .96f) - .125f * lift, side * 14 + 8 * lift);
-            }
-            Destroy(hearts.gameObject, 1.2f);
+            if (TryGetComponent<ElementSigns>(out var signs)) signs.Burst(9);
         }
 
         // 12-12 (QR, review round 9): Greet on entry, rearm outside the normal follow slot, and count quiet time only while planted. 建议

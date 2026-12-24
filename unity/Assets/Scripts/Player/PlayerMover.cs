@@ -17,6 +17,7 @@ namespace Lingmu.Player
         Gait[] gaits;
         public Vector3 Facing => Quaternion.Euler(0, yaw, 0) * Vector3.forward;
         public bool Acting => Time.time < actionUntil;
+        internal bool Gesturing { get; private set; }                      // he stands and waves or cheers (World/Acting.cs); no clip of its own
         public string HeldTool => held ? heldKey : null;
 
         FootDust dust;
@@ -129,7 +130,12 @@ namespace Lingmu.Player
             if (!animator || !animator.runtimeAnimatorController || string.IsNullOrEmpty(clip) ||
                 !animator.HasState(0, Animator.StringToHash(clip))) return false;
             strikeTime = -1;
-            frozenUntil = 0; animator.speed = 1; animator.CrossFadeInFixedTime(clip, .15f, 0, from);
+            // 12-24 (Claude): his old wave hunches and his old cheer crosses the face. He stands, and the acting layer moves the arms.
+            Lingmu.World.HandAct? act = clip switch { "greet_01" or "wave_goodbye_01" => Lingmu.World.HandAct.Wave, "cheer" => Lingmu.World.HandAct.Cheer, _ => null };
+            Gesturing = act.HasValue && life && life.Play(act.Value, hold);
+            frozenUntil = 0; animator.speed = 1;
+            if (!Gesturing) animator.CrossFadeInFixedTime(clip, .15f, 0, from);
+            else if (animator.GetCurrentAnimatorStateInfo(0).shortNameHash != MoveState) animator.CrossFadeInFixedTime(MoveState, .2f, 0);
             actionUntil = Time.time + hold; nextAction = then; nextFrom = thenFrom; nextHold = thenHold;
             // 12-13 (QX-H, characters): Start expressions only for an action actually accepted by this controller.
             if (life) life.Action(clip);
@@ -436,8 +442,10 @@ namespace Lingmu.Player
             // 12-06 (GPT review): arms-up emotes put the tool away (a net held through "cheer" sat on top of the cap)
             if (n != null && PlayAction(n, nextFrom, nextHold, tool: n is "cheer" ? null : HeldTool)) return;
             Drop(); actionUntil = -1; frozenUntil = 0;
-            if (animator) { animator.speed = 1; animator.CrossFadeInFixedTime("Move", .2f); }
+            if (animator) { animator.speed = 1; if (!Gesturing) animator.CrossFadeInFixedTime("Move", .2f); }
+            Gesturing = false;
         }
+        static readonly int MoveState = Animator.StringToHash("Move");
         // grass parts around the hero's feet (Shaders/LingmuGrass.shader, docs/28)
         static readonly int PusherId = Shader.PropertyToID("_LingmuPusher");
         const float GrassPushRadius = .75f;
@@ -525,6 +533,7 @@ namespace Lingmu.Player
             model.localPosition = bindPos + Vector3.up * (animator ? 0 : Mathf.Abs(Mathf.Sin(bob)) * .07f * walk);
             // The running clip has its own forward lean. Tip the whole body only for the start and the stop.
             model.localRotation = Quaternion.Euler(0, yaw, 0) * Quaternion.Euler(spring * 15 + (animator ? 0 : 6 * walk), 0, bank) * baseRotation;
+            if (animator && Gesturing) animator.SetFloat(SpeedParam, Mathf.MoveTowards(animator.GetFloat(SpeedParam), 0, dt * 14));
             if (!animator || actionUntil >= 0) { idleFor = 0; fidgeting = false; return; }
             float v = walk * groundSpeed;
             if (push > .06f || v > .08f || (life && life.Caring))

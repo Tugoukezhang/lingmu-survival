@@ -162,6 +162,7 @@ namespace Lingmu.Rules
         const float RailMateSpeed = 8f, RailEpsilon = .00001f;
         public const float SuperElementBonus = 1.35f, WeakElementFactor = .75f;
         public const int SnackCalmBase = 25, SnackCalmFavourite = 45;
+        public const float PracticeWind = 1.2f;
         public const int AmbushCalm = 30;                      // walked into a pet that had not noticed you
         public const int CalmFriendly = 60;                    // from here a wild pet stops charging / running, vine net works
         public const float ChargeSpeed = 8.5f;
@@ -217,6 +218,7 @@ namespace Lingmu.Rules
             var g = new GaleState { b = b, seed = seed, rng = rng, field = new GaleField { radius = Radius } };
             float a = (float)(rng.Next() * Math.PI * 2);
             g.field.wind = new GV(1, 0).Rotate(a) * (WindMin + (float)rng.Next() * (WindMax - WindMin));
+            if (b.practice) g.field.wind = new GV(0, PracticeWind);      // from behind, towards the wild pet
             var start = new GV(0, -Radius * .58f); float offset = -1.5f;
             for (int i = 0; i < b.me.mons.Count; i++)
             {
@@ -251,7 +253,7 @@ namespace Lingmu.Rules
             if (!boss) foreach (var foe in g.foes)
             {
                 bool shy = foe.temper == "shy";
-                foe.shell = foe.shellMax = shy ? ShyShell : BoldShell;
+                foe.shell = foe.shellMax = b.practice ? 1 : shy ? ShyShell : BoldShell;
                 foe.countdown = shy ? Patience(g, foe) : ChargeTurns;
             }
             PlaceExtras(g);
@@ -954,7 +956,7 @@ namespace Lingmu.Rules
                     if (mult > 1.001f || heal > 0) h.skillNote = note;
                     gain = CalmGain(h.speed, h.banks, h.downwind, pet.level, foe.mon.level, h.eff, mult);
                     // 12-13 (QX-A r3): Cap only ordinary base contact, before bonuses. Friendly pets still wait at the existing threshold.
-                    if (foe.temper == "shy" && !h.combo && !h.rail && calm[target] < CalmFriendly) gain = Math.Min(gain, ShyContact);
+                    if (foe.temper == "shy" && !g.b.practice && !h.combo && !h.rail && calm[target] < CalmFriendly) gain = Math.Min(gain, ShyContact);
                     // 12-13 (QX-A r3): Use the mate's own element and count paid contacts. 建议
                     if (h.combo) { gain = (int)Math.Round(gain * ComboBonus); shot.relayHits++; }
                     else if (h.rail) gain = (int)Math.Round(gain * RailBonus);
@@ -1147,6 +1149,12 @@ namespace Lingmu.Rules
             foreach (var foe in g.foes)
             {
                 if (foe.fled) continue;
+                // 12-23 (Claude): a lost pup on the first flight neither charges nor runs, and the wind stays as it is.
+                if (g.b.practice)
+                {
+                    list.Add(new WildTurn { foe = foe, act = foe.dazed ? "dazed" : foe.calm >= CalmFriendly ? "wait" : "timid", from = foe.body.p, to = foe.body.p }); foe.dazed = false;
+                    continue;
+                }
                 if (foe.dazed)
                 {
                     foe.dazed = false;
@@ -1213,7 +1221,7 @@ namespace Lingmu.Rules
                     if (g.b.over != null) return list;
                 }
             }
-            Veer(g);
+            if (!g.b.practice) Veer(g);
             return list;
         }
 
@@ -1455,6 +1463,7 @@ namespace Lingmu.Rules
         public static bool CloseCircle(GaleState g, GaleFoe foe, IList<GV> pts, GV centre, float minRadius)
         {
             if (g == null || g.b.over != null || foe == null || !foe.Calm || foe.fled || !g.foes.Contains(foe) || !Encircles(pts, centre, minRadius)) return false;
+            if (g.b.practice) { g.b.over = "win"; return true; }        // a hug, no net
             if (!g.Boss) return TakeHome(g, foe);
             // 12-13 (QX-A r3): Book XP exactly once at circle success. Battle.Finish owns the daily multiplier.
             Reward(g, foe);

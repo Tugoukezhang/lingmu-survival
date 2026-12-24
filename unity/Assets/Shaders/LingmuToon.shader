@@ -148,6 +148,7 @@ Shader "Lingmu/Toon"
             float4 _LingmuFireLight;
             // 12-13 (QV, review round 11): Use the outdoor night clock even when no local light is selected.
             half4 _LingmuPoolTint, _LingmuLightShape, _LingmuNightTone;
+            float4 _LingmuBoard;        // 12-24 (Claude): World/FaceBoard.cs, xyz = where the white board is held, w = how much it gives back
 
             // 12-12 (QT, precision round): UV3 holds bind-pose object coordinates. Limit the sphere to the muzzle and cheeks, fading out towards the fringe, ears and collar. 建议
             half FaceVolume(float3 bind, inout float3 volume, out float2 faceXY)
@@ -219,6 +220,17 @@ Shader "Lingmu/Toon"
                 return dye + max(0.0h, half3(0.122h, 0.034h, 0.175h) * _BaseColor.rgb - dye) * (0.72h * dark * coat);
             }
 
+            // 12-24 (Claude, owner: "小狐狸周身灰扑扑的"): the violet shade and the blue of the sky took the colour out of cream and orange fur and left ashes. Light and
+            // shade stay as they are, but most of their hue is the coat's own again; blue and dark coats keep more of the cool air. 建议
+            half3 OwnColour(half3 col, half3 pigment, half lit, half night, half amount)
+            {
+                const half3 grey = half3(.30h, .59h, .11h);
+                half3 own = pow(max(pigment, .001h) / max(.02h, dot(pigment, grey)), 1.18h);
+                half warm = saturate((pigment.r - pigment.b) * 4 + .15h);
+                half k = amount * lerp(.35h, .86h, warm) * (1 - .55h * night);
+                return lerp(col, own * (dot(col, grey) * lerp(1.06h, 1, lit)), k * (1 - .4h * lit));
+            }
+
             // 12-12 (QT, precision round): A single matte edge. LitRim controls the pale tint. Legacy guardian accents stay inside the same light mask. 建议
             half3 CoatEdge(half3 pigment, half3 sunCol, half side, half grazing, half up, half shadow, half night, half pile)
             {
@@ -285,6 +297,7 @@ Shader "Lingmu/Toon"
                 {
                     o.tuft.w = v.relief.b;
                     o.tuft.z = (_HeadSphere.y - v.bind.y) / _HeadSphere.w;
+                    o.fogDorsal.z = 1 - v.relief.a;     // 12-24 (Claude): LingmuHandBake marks bare arms and hands
                 }
                 // 12-12 (QQ, GPT round 8 #1): Follow the pet's own up so the painted back turns with it; feather from 0.30 建议 to 0.85 建议
                 o.fogDorsal.x = ComputeFogFactor(o.positionCS.z);
@@ -321,7 +334,7 @@ Shader "Lingmu/Toon"
                 float width = 1 + .045 * joy - .09 * shut;
                 float open = (1 - shut) * (1 + .16 * surprise - .27 * squeeze);
 
-                half3 skin = _Cheek.rgb * (1 + .126h * grain);
+                half3 skin = _Cheek.rgb * (1 + .050h * grain) * lerp(half3(1,.992h,.986h), half3(1.012h,.968h,.962h), _EyePaint.z);
                 half temple = smoothstep(.32, .82, at.x) + 1.55h * smoothstep(.12, .45, at.y) + .75h * smoothstep(.40, .72, -at.y);
                 skin *= 1 - half3(.072h, .164h, .176h) * temple;
                 // A gentle warm turn under the fringe and the chin, away from the eye ink.
@@ -331,7 +344,7 @@ Shader "Lingmu/Toon"
                 half4 cheek = FaceDab(float2(.743,.250), (at - float2(.481, -.258 + .019 * joy))
                     * float2(.99, 1.33), float2(.239,.205));
                 half pigment = saturate((cheek.r - cheek.g) * 1.64h) * cheek.a;
-                skin *= 1 - half3(.011h, .34h, .273h) * pigment * (.82h + .44h * joy);
+                skin *= 1 - half3(.011h, .34h, .273h) * pigment * (.90h + .44h * joy + .55h * _EyePaint.z);
                 float2 nose = (at - float2(0, -_Mouth.x * .510)) * float2(19, 38);
                 skin *= 1 - half3(.11h,.37h,.35h) * saturate(1 - dot(nose,nose));
 
@@ -342,7 +355,7 @@ Shader "Lingmu/Toon"
                     float2((offset.x + .028 + .028 * worry) * 1.32, (at.y - height + slope) * (1.68 - .27 * max(0, _EyePaint.w))),
                     float2(.239,.123));
                 half3 tint = lerp(half3(.87h,.83h,.76h), half3(.76h,1.12h,2.33h), _EyePaint.z);
-                skin = lerp(skin, elder ? half3(.33h,.236h,.187h) : brow.rgb * tint, brow.a * (elder ? .68h : .94h));
+                skin = lerp(skin, elder ? half3(.262h,.190h,.160h) : brow.rgb * tint, brow.a * (elder ? .90h : .94h));
 
                 // The sclera contracts with the lid, while the iris keeps its full radius.
                 // Let the lashes clip over it, even if the gaze turns to the corner.
@@ -351,21 +364,23 @@ Shader "Lingmu/Toon"
                 float2 lid = float2(e.x / width, (y - seam * shut) / max(.13, open));
                 half4 rim = FaceDab(float2(.229,.728), lid * float2(.149,.176), float2(.203,.214));
                 half white = smoothstep(.10h, .44h, rim.g);
-                rim.a *= 1 - smoothstep(.73,1.00,-lid.y) * (1 - white);
+                rim.a *= 1 - smoothstep(.95,1.12,-lid.y) * (1 - white);
                 float2 pupil = float2(e.x * sign(p.x), y - .075) - _IrisAim.xy;
                 pupil *= float2(1.255 + .08 * surprise, 1.082 + .075 * surprise);
-                // Read the painted reflection separately so only one catchlight travels
-                // under the lid. The unlit half supplies the pigment behind the old glint.
                 float2 dye = float2(abs(pupil.x), pupil.y);
                 half4 dotPaint = SAMPLE_TEXTURE2D(_Iris, sampler_BaseMap, float2(.494,.496) + clamp(dye * .391, -.486, .486));
                 half3 amber = dotPaint.rgb;
                 half3 lilac = half3(.53h * amber.r, .19h * amber.r + .39h * amber.g, .79h * amber.r + .5h * amber.b);
-                float2 pin = float2(pupil.x + .339, pupil.y - (.306 - .28 * squeeze - .164 * shut));
-                half fleck = SAMPLE_TEXTURE2D(_Iris, sampler_BaseMap,
-                    float2(.310,.690) + clamp(pin * .367, -.090, .09)).b;
-                half bright = smoothstep(.16h, .64h, fleck) * (1 - smoothstep(.034, .072, dot(pin,pin)));
+                // 12-23 (Claude, owner: "人物面部表情、贴图很差劲"): two clean lights, the window and a small answer opposite, on the same side of
+                // both eyes; they ride with the lid. The lid lays its shade over the upper iris. 建议
+                float2 pin = (pupil - float2(-.315, .330 - .28 * squeeze - .164 * shut)) / float2(.245, .285);
+                pin.x += .22 * pin.y;
+                float blur = .10 + 1.5 * fwidth(pupil.y);
+                half bright = 1 - smoothstep(1 - blur, 1 + blur, length(pin));
+                bright = max(bright, .80h * (1 - smoothstep(.110 - .15 * blur, .110 + .15 * blur, length(pupil - float2(.36, -.36)))));
                 half3 ink = lerp(amber * half3(.81h,.90h,1), lilac, _EyePaint.z);
-                ink = lerp(ink, half3(1,.986h,.91h), bright);
+                ink *= 1 - half3(.52h,.50h,.40h) * smoothstep(.22, .74, lid.y);
+                ink = lerp(ink, half3(1,.986h,.95h), bright);
                 half visible = smoothstep(.08, .32, open) * rim.a;
                 half3 lash = lerp(rim.rgb * tint * .70h, rim.rgb, white);
                 lash = lerp(lash, ink, dotPaint.a * white);
@@ -589,14 +604,24 @@ Shader "Lingmu/Toon"
                     skin = smoothstep(.16h, .32h, paint.r - paint.g) * smoothstep(.10h, .20h, paint.b)
                         * smoothstep(.20h, .36h, paint.g) * (1.0h - iris) * (1 - portrait);
                 }
-                half3 nl = normalize(lerp(n, normalize(i.volWS.xyz + 1e-5), lerp(_Volume, 1.0h, max(face, .40h * cap))));
+                // 12-24 (Claude, owner: "所有人物…感觉得精修了"): the neighbours' hands were lit like their cuffs, gold in the sun and blue in the shade, beside faces of
+                // warm skin. Arms and hands are marked on the mesh; ears and neck are told by the hue the face has. 建议
+                UNITY_BRANCH if (_EyePaint.x > 0)
+                {
+                    half3 flesh = paint.rgb / max(.02h, dot(paint.rgb, half3(.30h, .59h, .11h))) - _Cheek.rgb / dot(_Cheek.rgb, half3(.30h, .59h, .11h));
+                    skin = max(max(skin, saturate(i.fogDorsal.z)), 1 - smoothstep(.06h, .13h, dot(abs(flesh), half3(.6h, 1, .5h)))) * (1 - iris) * (1 - portrait);
+                }
+                half3 nl = normalize(lerp(n, normalize(i.volWS.xyz + 1e-5), lerp(_Volume, 1.0h, max(face, max(.40h * cap, .45h * skin)))));
                 // 12-05: clamped. The mip-biased tap reaches across UV seams into the next island of the atlas (Tripo packs
                 // them edge to edge), and the jump there drew thin dark hairlines along seams, e.g. a ring round a closed
                 // eye. Painted strokes stay inside the clamp (建议 0.08: about 90% of strokes measured on the pets).
                 // 12-12 (QS, review round 10): Only pile breaks up the terminator. Keep seams and fittings matte. 建议
                 // 12-12 (QT, precision round): Fade the brush modulation off faces. Rain and dusk also light lamps, so delay blue fill until night. 建议
                 half stroke = clamp(dot(paint.rgb * _BaseColor.rgb - near, half3(0.3, 0.59, 0.11)), -0.08, 0.08) * coat * (1.0h - max(face, cap));
-                Light sun = GetMainLight(TransformWorldToShadowCoord(i.positionWS), i.positionWS, half4(1, 1, 1, 1));
+                // 12-23 (Claude): a fringe or a brim a hand's breadth away threw its shadow on the face in blocks of the shadow map. Faces are
+                // asked a little nearer to the sun: a tree or a roof still shades them, their own hair does not. 建议
+                float3 probe = i.positionWS + _MainLightPosition.xyz * (_EyePaint.x > 0 ? .22 * max(portrait, face) : 0);
+                Light sun = GetMainLight(TransformWorldToShadowCoord(probe), i.positionWS, half4(1, 1, 1, 1));
                 half side = dot(nl, sun.direction);
                 half fabric = (1.0h - face) * (1.0h - metalMask) * (1.0h - skin) * lerp(.78h, pile, _PetCoat);
                 half grain = dab * fabric;
@@ -616,8 +641,9 @@ Shader "Lingmu/Toon"
                     // Lift only the lit planes of the curls and deepen the overlaps in the original dye.
                     half lockLight = smoothstep(-.08h, .65h, dot(n, sun.direction)) * shadow;
                     col *= 1.0h + curls * lerp(half3(-.13h, -.18h, -.13h), half3(.32h, .16h, .05h), lockLight);
-                    col = lerp(col, half3(0.694h, 0.371h, 0.270h) * _BaseColor.rgb, skin * 0.38h * (1.0h - shadow * smoothstep(0.30h, 0.66h, ndl)));
                 }
+                UNITY_BRANCH if (_EyePaint.x > 0)
+                    col = lerp(col, _Cheek.rgb * half3(.76h, .628h, .654h) * _BaseColor.rgb, skin * .42h * (1.0h - shadow * smoothstep(0.30h, 0.66h, ndl)));
                 // 12-13 (QU, review round 10): Compensate the capped sun only on lit planes, preserving warm cheeks. 建议
                 col *= sunCol * (1.0h + _LingmuLightShape.w * shadow * saturate(ndl));
 
@@ -741,6 +767,7 @@ Shader "Lingmu/Toon"
                 UNITY_BRANCH if (_PetCoat > 0.0h)
                 {
                     // Separate pale locks from cheeks and keep violet back fur behind the face.
+                    col = OwnColour(col, base.rgb, keyWash, night, (1 - metalMask) * (1 - iris));
                     half outside = (1.0h - face) * (1.0h - metalMask) * pile;
                     col *= 1.0h - outside * (.075h + .16h * _Finish.y + .12h * (1.0h - shadow));
                     half coatPeak = max(col.r, max(col.g, col.b));
@@ -748,9 +775,16 @@ Shader "Lingmu/Toon"
                     half wool = (1.0h - _EvoGain) * max(pile, face) * (1.0h - metalMask) * (1.0h - iris);
                     col *= 1.0h - wool * (.90h * roll * roll) / ((.40h + roll) * max(.72h, coatPeak));
                 }
+                // 12-24 (Claude): at dusk the people of a scene stood with brown-grey faces against a glowing sky.
+                UNITY_BRANCH if (_LingmuBoard.w > 0 && _EyePaint.x > 0)
+                {
+                    half turned = dot(fillNormal, half3(SafeNormalize(_LingmuBoard.xyz - i.positionWS)));
+                    half board = _LingmuBoard.w * smoothstep(-.45h, .85h, turned) * lerp(.62h, 1, max(portrait, face));
+                    col += max(0, base.rgb * half3(1.02h, .96h, .88h) - col) * board;
+                }
                 col = lerp(MixFog(col, i.fogDorsal.x), col, _FogKeep);
                 // 12-12 (QR, review round 9): Keep the ±8% cue through fog, warming only the front by 1–2% 建议
-                half front = i.fogDorsal.z;
+                half front = _EyePaint.x > 0 ? 0 : i.fogDorsal.z;
                 col *= 1.0h + 0.08h * front + half3(0.01h, 0.0h, -0.02h) * max(front, 0.0h);
                 // 12-12 (QR, review round 9): Feather roughly one pixel inward on rounded edges, capped at 20% shade on wild coats 建议
                 half grazing = abs(dot(nl, v));

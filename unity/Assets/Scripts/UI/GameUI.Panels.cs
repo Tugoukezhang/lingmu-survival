@@ -244,36 +244,37 @@ namespace Lingmu.UI
                     null, null, icon: Kit("hud_quest"));
                 return;
             }
+            // 12-24 (Claude): three steps, each with have/need; red stands for "still short", in the same ink as on every other page. 建议
             var steps = Lighthouse.Text.repair_steps;
             float g = GridStep;
-            var tower = ListRow(list, "lighthouse checklist", (8 + 6*Lighthouse.StepCount)*g, true);
-            KitImage(tower, "hud_quest", 6*g).TopL(2*g, g, 6*g, 6*g);
-            string basis = w?.bridge == true ? "背包可用" : "预留修桥材料后";
+            int count = Mathf.Min(steps.Length, Lighthouse.StepCount), at = w?.lighthouseStep ?? 0;
+            var tower = ListRow(list, "lighthouse checklist", (9.4f + 6*count)*g, true);
+            KitImage(tower, "hud_quest", 6*g).TopL(2*g, 1.2f*g, 6*g, 6*g);
+            Single(Label(tower, "点亮灯塔", FsBody, WoodDark, true, TextAlignmentOptions.Left)).TopL(9.4f*g, 1.2f*g, 50*g, 6*g);
             var reserved = new Dictionary<string, int>();
             if (w?.bridge != true)
+            {
                 foreach (var item in Progress.BridgeCost.items)
                     reserved[item.Key] = Goals.SupplyGap(s, item.Key, Inventory.CountOf(s.inventory, item.Key), item.Value).stored;
-            Single(Label(tower, $"灯塔 · {basis} / 所需　「取」指从仓库取出", FsBody, WoodDark, true, TextAlignmentOptions.Left))
-                .TopL(10*g, g, list.rect.width - 12*g, 6*g);
-            for (int i = 0; i < Mathf.Min(steps.Length, Lighthouse.StepCount); i++)
+                Single(Label(tower, "修桥要用的已经先留出来了", FsSub, Muted, false, TextAlignmentOptions.Right)).TopR(3*g, 1.2f*g, 70*g, 6*g);
+            }
+            for (int i = 0; i < count; i++)
             {
+                bool done = i < at;
                 string info = "已交付";
-                if (i >= (w?.lighthouseStep ?? 0))
-                {
+                if (!done)
                     info = string.Join("　", Lighthouse.Estimate(s, i).Select(m =>
                     {
                         reserved.TryGetValue(m.id, out int used);
                         var gap = Goals.SupplyGap(s, m.id, m.have, m.need, used);
                         reserved[m.id] = used + gap.stored;
-                        string take = gap.stored > 0 ? $" 取{gap.stored}" : "";
-                        string missing = gap.missing > 0 ? $"<color=#963F2C> 缺{gap.missing}</color>" : "";
-                        return $"{m.name} {m.have}/{m.need}{take}{missing}";
+                        string shelf = gap.stored > 0 ? $"<color=#{ColorUtility.ToHtmlStringRGB(Muted)}>（仓库有 {gap.stored}）</color>" : "";
+                        return $"{m.name} <color=#{(m.have >= m.need ? "507341" : "A8452F")}>{m.have}</color>/{m.need}{shelf}";
                     }));
-                }
                 // 12-13 (QX-U r3): The marker and text both convey the current stage. 建议
-                float y = (7 + i*6)*g;
-                Chip(tower, $"{i+1}　{steps[i].title}", i < (w?.lighthouseStep ?? 0) ? LeafTint : Picked, 36*g, 5*g).TopL(3*g, y, 36*g, 5*g);
-                Single(Label(tower, info, FsSub, Ink, true, TextAlignmentOptions.Left)).TopL(41*g, y, list.rect.width - 44*g, 5*g);
+                float y = (8.4f + i*6)*g;
+                Chip(tower, $"{i+1}　{steps[i].title}", done ? LeafTint : i == at ? Picked : CreamDark, 30*g, 5*g).TopL(3*g, y, 30*g, 5*g);
+                Single(Label(tower, info, FsSub, done ? GrassDark : Ink, true, TextAlignmentOptions.Left)).TopL(35*g, y, list.rect.width - 38*g, 5*g);
             }
         }
 
@@ -359,6 +360,9 @@ namespace Lingmu.UI
                 Offer(true);
             }
             if (bridge) TowerSteps(list);
+            float tall = 0;
+            foreach (RectTransform line in list) tall += line.sizeDelta.y + g;
+            b.SetSizeWithCurrentAnchors(RectTransform.Axis.Vertical, Mathf.Min(98*g, top + tall + 4*g));
 
             void Offer(bool kit)
             {

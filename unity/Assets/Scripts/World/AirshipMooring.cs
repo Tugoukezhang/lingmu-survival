@@ -36,6 +36,7 @@ namespace Lingmu.World
 
         // 12-23 (Claude, owner: "登船也没有起飞画面"): lines off, gangplank in, and the ship is GameSession's to steer until it is berthed again.
         internal Vector3 Bow => heading * Vector3.right;
+        internal Vector3 Home => rest;                      // where she lies when she is berthed
         internal void CastOff() { adrift = true; if (rope) rope.SetActive(false); if (gang) gang.gameObject.SetActive(false); }
         internal void Steer(Vector3 offset, Quaternion tilt) { drift = offset; heel = tilt; Ride(Time.time); }
         internal void Berth() { adrift = false; drift = Vector3.zero; heel = Quaternion.identity; if (rope) rope.SetActive(true); if (gang) gang.gameObject.SetActive(true); Ride(Time.time); }

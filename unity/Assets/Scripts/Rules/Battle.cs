@@ -25,6 +25,9 @@ namespace Lingmu.Rules
     {
         public Func<double> rng;
         public bool ambush;
+        // 12-23 (Claude): the ride of the opening flight. A kind wind, a thin shell, a wild pet that only shivers; it pays one level and
+        // leaves the day's first win, the counts of the guide and the purse alone. 建议
+        public bool practice;
         public BattleSide me, foe;
         public List<ItemStack> inventory;                                  // copy; the real one changes on finish
         public Dictionary<string, int> used = new Dictionary<string, int>();   // item → count used in this battle
@@ -109,6 +112,7 @@ namespace Lingmu.Rules
         // one commit at the end (docs/02 第 4 节 5–6)
         public static BattleSummary Finish(GameState s, BattleState b, string wildId = null)
         {
+            if (b.practice) return FinishPractice(s, b);
             var summary = new BattleSummary { result = b.over, clover = b.clover };
             // the first battle won each day: double exp (flags.firstWinDay remembers the day)
             if ((b.over == "win" || b.over == "caught") && s.flags.firstWinDay != s.day) { s.flags.firstWinDay = s.day; summary.firstWin = true; }
@@ -136,6 +140,20 @@ namespace Lingmu.Rules
                 summary.caught = AddCaughtPet(s, mon.src, mon.name, mon.hp >= mon.maxHp ? (int?)null : mon.hp, b.caughtFavourite);
             }
             if ((b.over == "win" || b.over == "caught") && wildId != null && s.expedition != null && !s.expedition.changes.pets.Contains(wildId)) s.expedition.changes.pets.Add(wildId);
+            return summary;
+        }
+
+        // One level, up to the one that brings the third skill: something to look at on the card, and worth nothing the second time.
+        static BattleSummary FinishPractice(GameState s, BattleState b)
+        {
+            var summary = new BattleSummary { result = b.over };
+            foreach (var m in b.me.mons)
+            {
+                var inst = s.Pet(m.uid); if (inst == null || b.over != "win" || inst.level >= PetMath.Skill3Level) continue;
+                int gained = Math.Max(0, PetMath.ExpToNext(inst.level) - inst.exp);
+                int ups = PetMath.GainExp(inst, gained); summary.exp.Add((m.uid, m.name, gained));
+                if (ups > 0) summary.levelUps.Add((m.uid, m.name, inst.level));
+            }
             return summary;
         }
 

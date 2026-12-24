@@ -29,20 +29,21 @@ namespace Lingmu.UI
         public static readonly Color HudGlass = Hex("F2E7D1", .28f);
         // 12-12 (QT, precision round): Use the paper palette directly, including the actual modal and floating type contrasts. 建议
         public static readonly Color WoodDark = Hex("4A372B"), WoodMid = Hex("6B5140"),
-            // 12-13 (QW, owner feedback): 主纸面压低亮度，给高光留余量。 建议
-            Cream = Hex("F9F2DF"), CreamDark = Hex("F2E7D1"), Grass = Hex("95BF73"),
+            // 12-23 (Claude, owner: "UI 对比参考还是有小瑕疵"): clean paper in three steps (well, sheet, card). The old yellow-grey with a
+            // printed fibre over it read as dirt. 建议
+            Cream = Hex("FBF3E2"), CreamDark = Hex("F5EAD5"), Grass = Hex("9CCB78"),
             GrassDark = Hex("507341"), Yellow = Hex("F6C856"), Ink = WoodDark,
             Red = Hex("E88B7A"), Orange = Hex("F2B449"), Sky = Hex("84BBD0");
         public static readonly Color Edge = Hex("694C38"), Picked = Hex("FDF0C4");
         // 12-13 (QW, owner feedback): 卡片用浅麦纸，反白字仍独立用 Ivory。 建议
-        internal static readonly Color Milk = Hex("F6EEDB"), Muted = Hex("7D6757"), Rule = Hex("D9C8B0"),
-            Ivory = Hex("FFFDF5"), Scrim = Hex("3E2F26", .45f), FloatInk = Hex("4A372B", .72f),
+        internal static readonly Color Milk = Hex("FFFCF4"), Muted = Hex("7D6757"), Rule = Hex("E6D7BD"),
+            Ivory = Hex("FFFDF5"), Scrim = Hex("2B2D3A", .46f), FloatInk = Hex("4A372B", .72f),
             SeaTint = Hex("DCEEF4"), LeafTint = Hex("E2F0D4"), RoseTint = Hex("FCE5DF"),
             // 12-13 (QX-U r2): 禁用仍保留深色字，靠底色和旁注解释原因。
-            DisabledInk = Hex("635343"), SelectedEdge = Hex("EEA93A");
+            DisabledInk = Hex("7A6855"), SelectedEdge = Hex("EEA93A");
         // 12-13 (QW, owner feedback): 降低卡片和标签的圆角，缩小纸面压边。 建议
-        const float Stroke = 2, Corner = 16, SheetCorner = 24;
-        static readonly Color rim = Hex("B59D84"), seam = Hex("CCBA9F"), recess = Hex("E9DEC6"), empty = Hex("DFD3BA");
+        const float Stroke = 2, Corner = 20, SheetCorner = 30;
+        static readonly Color rim = Hex("DEC9A6"), seam = Hex("E9DBC1"), recess = Hex("F2E7D0"), empty = Hex("EDE1C9");
         static readonly Dictionary<string, Sprite> shapes = new Dictionary<string, Sprite>();
         static readonly HashSet<Sprite> capsules = new HashSet<Sprite>();
 
@@ -50,17 +51,21 @@ namespace Lingmu.UI
         // the 4 x 4 integration. Integrate premultiplied colour, store straight RGBA.
         const int N = 256;
         // 12-12 (QT, precision round): Raster only geometry. Paper fibre and cast shadows have independent layers.
-        enum Finish { Flat, Raised, Stroke, Inset, Meter, Awning }
+        enum Finish { Flat, Raised, Stroke, Inset, Meter, Awning, Cover }
         delegate Color InkAt(float x, float y, out float nearestEdge);
 
         static Sprite TextureSprite(string key, Color32[] pixels, Vector4 border, float ppu)
         {
-            var tex = new Texture2D(N, N, TextureFormat.RGBA32, false)
+            // 12-24 (Claude, owner: "UI 还是有小瑕疵"): these shapes are shown two to eight times smaller than they are drawn. Without smaller
+            // copies their edges came out as steps (count badges, the arrow on the small map). A stretched slice keeps three sizes only:
+            // further down its outline would melt into the middle. 建议
+            bool sliced = border.x > 0 && border.x < 120;
+            var tex = new Texture2D(N, N, TextureFormat.RGBA32, sliced ? 3 : 7, false)
             {
-                name = key, filterMode = FilterMode.Bilinear, wrapMode = TextureWrapMode.Clamp
+                name = key, filterMode = FilterMode.Trilinear, wrapMode = TextureWrapMode.Clamp, mipMapBias = -.4f
             };
             tex.SetPixels32(pixels);
-            tex.Apply(false, true);
+            tex.Apply(true, true);
             var s = Sprite.Create(tex, new UnityEngine.Rect(0, 0, N, N), new Vector2(.5f, .5f),
                 ppu, 0, SpriteMeshType.FullRect, border);
             s.name = key;
@@ -114,6 +119,7 @@ namespace Lingmu.UI
             {
                 float d = Contour(x, y, radius);
                 if (mode == Finish.Awning && y > radius) d = Mathf.Max(Mathf.Abs(x - 64) - 64, y - 128);
+                if (mode == Finish.Cover && y < 64) d = Mathf.Max(Mathf.Abs(x - 64) - 64, -y);   // round above, straight below
                 e = Mathf.Abs(d);
                 if (d > 0) { var outside = line > 0 ? stroke : fill; outside.a = 0; return outside; }
                 if (mode == Finish.Flat) return fill;
@@ -173,7 +179,7 @@ namespace Lingmu.UI
             // 12-13 (QW, owner feedback): 摇杆也用中空圆影，避免四角在浅石板上露出来。
             // 12-13 (QW, owner feedback): 圆形按键和凹槽共用圆投影。 建议
             bool circle = face.sprite.name is "disc" or "medal" or "joy disc" or "button disc" or "tinted well";
-            if (circle) r = 64 - pad;
+            if (circle || capsules.Contains(face.sprite)) r = 64 - pad;      // 12-24: round ends cast a round shadow
             var sh = Panel(face.transform, "soft shadow", Hex("3E2F26", opacity), ShadowShape(r, drop, blur, pad), false);
             // 12-12 (QT, precision round): Scale a round halo proportionally. A stretched corner leaves visible square patches on large medals. 建议
             if (circle)
@@ -184,7 +190,11 @@ namespace Lingmu.UI
                 rt.anchorMax = Vector2.one - rt.anchorMin;
                 rt.sizeDelta = rt.anchoredPosition = Vector2.zero;
             }
-            else sh.rectTransform.Fill(-pad * Unit);
+            else
+            {
+                sh.rectTransform.Fill(-pad * Unit);
+                if (face.TryGetComponent<UiKitCapsuleFit>(out var fit)) fit.Shade(sh, r, pad);
+            }
             return sh;
         }
         public static Sprite FlatRound => Surface("round", Corner, Color.white, Finish.Stroke, seam, Stroke);
@@ -204,16 +214,18 @@ namespace Lingmu.UI
         public static Sprite PanelFrame => Surface("panel", SheetCorner, Cream, Finish.Raised, rim, 2, lip: 4, baseInk: Rule);
         public static Sprite Frame => PanelFrame;
         // 12-13 (QW, owner feedback): 降低卡片和标签的圆角，缩小纸面压边。 建议
-        static Sprite Card(string name, Color paper) => Surface(name, Corner, paper, Finish.Raised, seam, Stroke, lip: 2, baseInk: Hex("DFD1BC"));
+        static Sprite Card(string name, Color paper) => Surface(name, Corner, paper, Finish.Raised, seam, Stroke, lip: 2, baseInk: Hex("E3D3B5"));
         public static Sprite SubCardSprite => Card("paper", CreamDark);
         internal static Sprite MilkCard => Card("milk card", Milk);
         public static Sprite SubCard => SubCardSprite;
         public static Sprite SubCardDashed => SlotIdle;
         static Sprite Well(string key, Color fill, bool on = false) => Surface(key, 16, fill, Finish.Inset,
-            on ? SelectedEdge : seam, on ? 3 : 0, baseInk: Hex("D5C5AA"));
+            on ? SelectedEdge : seam, on ? 3 : 0, baseInk: Hex("E0D0B2"));
         public static Sprite SlotIdle => Well("empty", empty);
         public static Sprite SlotFilled => Well("slot", recess);
         public static Sprite SlotActive => Well("selected", Picked, true);
+        // 12-24 (Claude): the washes behind items were multiplied with yellow paper: blue tools stood on olive. This one is white. 建议
+        internal static Sprite SlotWash => Surface("slot wash", 16, Color.white, Finish.Inset, seam, 0, baseInk: Hex("DDD5C8"));
         public static Sprite SlotEmpty => SlotIdle;
         public static Sprite SlotSelected => SlotActive;
         public static Sprite TabOff => KeyFace(CreamDark, false, false, false, true);
@@ -229,25 +241,26 @@ namespace Lingmu.UI
         public static Sprite DarkGlass => Surface("hud cream", Corner, Cream, Finish.Stroke, rim, Stroke);
         // 12-12 (QT, precision round): Reserve a rounder top edge for the raised speaker tab. 建议
         // 12-13 (QW, owner feedback): 对话、委托、提示和引语分开缓存，复用切片与纸纹。 建议
-        public static Sprite SpeechCard => Surface("speech", 36, Milk, Finish.Raised, rim, 2, lip: 4, baseInk: Hex("CFB698"));
-        internal static Sprite NameTab => Surface("speaker tab", 26, Hex("F4CC78"), Finish.Raised, Hex("AF7843"), 2, lip: 3, baseInk: Hex("D19D56"));
-        internal static Sprite RequestCard => Card("request", Hex("F3E3C7"));
-        internal static Sprite QuoteCard => Surface("quote", Corner, Hex("F7EBD5"), Finish.Inset, seam, Stroke, baseInk: Rule);
+        public static Sprite SpeechCard => Surface("speech", 36, Milk, Finish.Raised, rim, 2, lip: 4, baseInk: Hex("E3CFAB"));
+        internal static Sprite NameTab => Surface("speaker tab", 26, Hex("FACF72"), Finish.Raised, Hex("E3A63F"), 2, lip: 3, baseInk: Hex("E09F38"));
+        internal static Sprite RequestCard => Card("request", Hex("FFF5DD"));
+        internal static Sprite QuoteCard => Surface("quote", Corner, Hex("FFFAEE"), Finish.Inset, seam, Stroke, baseInk: Rule);
         internal static Sprite TipCard => Surface("tip card", Corner, Hex("624938", .93f), Finish.Stroke, Hex("987960"), 1.5f);
         // 12-13 (QW, owner feedback): 避免世界对象 WorldTag 和名签纸面同名。 建议
-        internal static Sprite WorldTagCard => Surface("world tag", Corner, Color.white, Finish.Stroke, Hex("D2BD9E"), 2);
-        internal static Sprite TrackedCard => Card("tracked", Hex("E1EBCF"));
+        internal static Sprite WorldTagCard => Surface("world tag", Corner, Color.white, Finish.Stroke, Hex("E3CFAA"), 2);
+        internal static Sprite TrackedCard => Card("tracked", Hex("EAF5D9"));
         public static Sprite HeaderRibbon => Kit6("header_ribbon_honey") ?? Kit5("nameplate") ?? SubCardSprite;
-        public static Sprite BarTrack => Surface("bar track", 11.5f, empty, Finish.Inset, Hex("BFA88F"), 1.5f, true, baseInk: Hex("C4B59A"));
+        public static Sprite BarTrack => Surface("bar track", 11.5f, empty, Finish.Inset, Hex("D8C5A2"), 1.5f, true, baseInk: Hex("D9C9A9"));
         public static Sprite BarFill => Surface("bar fill", 9, Color.white, capsule: true);
         public static Sprite SignTag => Surface("map sign", 14, Cream, Finish.Stroke, rim, Stroke);
         internal static Sprite MiniRing => Surface("map bezel", 64, Color.clear, Finish.Stroke, WoodMid, 2, whole: true);
         internal static Sprite JoyDisc => Surface("joy disc", 64, Hex("FBF5E6", .28f), Finish.Stroke, Cream, 1.6f, whole: true);
         // 12-13 (QW, owner feedback): 将小标、分类凹槽和交互圆键分层，图标不再叠白盘。 建议
-        internal static Sprite GoalWash => Card("toast", Hex("F1E3C9"));
+        internal static Sprite GoalWash => Card("toast", Hex("FFF8E7"));
+        static Sprite Cover => Surface("cover", SheetCorner - 2, Hex("FCE3A8"), Finish.Cover);
         internal static Sprite Disc => Surface("medal", 64, CreamDark, Finish.Stroke, rim, 2, whole: true);
-        static Sprite ButtonDisc => Surface("button disc", 64, Hex("F3E3C7"), Finish.Raised, Hex("A58666"), 2.5f, whole: true, lip: 4, baseInk: Hex("B99876"));
-        static Sprite TintedWell => Surface("tinted well", 64, Color.white, Finish.Inset, Hex("D4BEA5"), 2, whole: true, baseInk: Hex("E2CFB3"));
+        static Sprite ButtonDisc => Surface("button disc", 64, Hex("FFF8E7"), Finish.Raised, Hex("E6CD9C"), 2.5f, whole: true, lip: 4, baseInk: Hex("DFC086"));
+        static Sprite TintedWell => Surface("tinted well", 64, Color.white, Finish.Inset, Hex("E6D3B2"), 2, whole: true, baseInk: Hex("EBDCC0"));
         internal static Sprite Awning => Surface("shop scallop", 61, Color.white, Finish.Awning, lip: 7, baseInk: Hex("E0C9B8"));
 
         static Sprite Field(string key, Func<float, float, Color> pixel, float ppu = 100)
@@ -273,6 +286,7 @@ namespace Lingmu.UI
             float grain = Mathf.PerlinNoise(3 + x * 2.5f, 2 + y * 1.5f) - .5f;
             return new Color(1, 1, 1, .5f + grain * falloff * .68f);
         });
+        internal static Sprite TopShade => Field("top shade", (x, y) => new Color(1, 1, 1, Mathf.SmoothStep(0, 1, (y + 1) * .5f)));
         internal static Sprite Vignette => Field("vignette", (x, y) =>
             new Color(1, 1, 1, Mathf.SmoothStep(0, 1, Mathf.InverseLerp(.48f, 1.23f, Mathf.Sqrt(x * x + y * y)))));
         // a feathered blob for shadows and light pools under characters on 2D backdrops (no hard disc edge)
@@ -374,24 +388,25 @@ namespace Lingmu.UI
         public static Sprite Kit(string name) => Kit6(name) ?? Load(kit, "UI/Kit/", name);
 
         // 12-13 (QW, owner feedback): 种子标题和选中章共用边距与默认直径，避免各自估算。 建议
-        internal const float SelectionSize = 44, SelectionInset = 3;
+        internal const float SelectionSize = 3.4f * GridStep, SelectionInset = 3;
         internal static void SelectionMark(Transform parent, float size = SelectionSize)
         {
             KitGlyph(parent, "selection", Kit6("badge_check_yellow") ?? Kit("tick")).TopR(SelectionInset, SelectionInset, size, size);
         }
 
-        // Put warm fibres under the type, never across the letters.
         // 12-12 (QT, precision round): Tile the approved gingham at its native repeat on textile panels. 建议
+        // 12-23 (Claude): a sheet carries a quiet print or nothing at all. The fibre that lay under every card was the "noise". 建议
         internal static void Paper(Transform parent, bool pattern = false, float inset = 0, bool checks = false)
         {
-            var art = Kit6(checks ? "pattern_oat_check" : pattern ? "pattern_clouds_sprouts_cream" : "paper_grain");
+            if (!pattern && !checks) return;
+            var art = Kit6(checks ? "pattern_oat_check" : "pattern_clouds_sprouts_cream");
             if (!art) return;
             var t = Rect(pattern ? "pattern" : "fibre", parent).Fill(inset).gameObject.AddComponent<UiPaperTile>();
             t.raycastTarget = false;
             t.texture = art.texture;
             t.texture.wrapMode = TextureWrapMode.Repeat;
             // 12-12 (QT, precision round): Keep the gingham subordinate to overlaid type and element washes. 建议
-            t.color = checks ? new Color(1, 1, 1, .32f) : pattern ? Hex("937250", .05f) : Hex("835735", .13f);
+            t.color = checks ? new Color(1, 1, 1, .55f) : Hex("B98E4E", .085f);
             t.Fit();
         }
 
@@ -413,7 +428,7 @@ namespace Lingmu.UI
                 var tex = art.texture;
                 int cap = Mathf.RoundToInt(tex.width * .40f);
                 ribbon = Sprite.Create(tex, new UnityEngine.Rect(0, 0, tex.width, tex.height), Vector2.one * .5f,
-                    100, 0, SpriteMeshType.FullRect, new Vector4(cap, 0, cap, 0));
+                    100 * tex.width / 220f, 0, SpriteMeshType.FullRect, new Vector4(cap, 0, cap, 0));
             }
             var band = Panel(panel, "title", Color.white, ribbon, false);
             var h = centre ? band.Dock(.5f, 1, .5f, .5f, 0, -30, width, 132) : band.TopL(12, -34, width, 132);
@@ -548,33 +563,10 @@ namespace Lingmu.UI
         }
 
         // Only the middle of the painting carries pigment. Keep its transparent feather on every side.
-        internal static RawImage DawnMist(RectTransform parent, float width, float y)
-        {
-            var paint = Rect("dawn mist", parent).gameObject.AddComponent<RawImage>();
-            paint.texture = Resources.Load<Texture2D>("Vfx/DawnVeil");
-            paint.raycastTarget = false;
-            paint.uvRect = new UnityEngine.Rect(0, .26f, 1, .46f);
-            paint.rectTransform.Middle(0, y, width, width * .265f);
-            paint.color = new Color(1, 1, 1, .76f);
-            return paint;
-        }
 
-        // Keep the underlying menu out of the evolution and celebration screens, even on a wide canvas.
-        internal static Image CloudSea(RectTransform screen, Color tint)
-        {
-            screen.gameObject.AddComponent<Image>().color = Hex("45577A");
-            var art = Resources.Load<Sprite>("UI/Title/title_bg");
-            var sky = Panel(screen, "cloud sea", tint, art, false);
-            if (art)
-            {
-                var fit = sky.gameObject.AddComponent<AspectRatioFitter>();
-                fit.aspectRatio = art.rect.width / art.rect.height;
-                fit.aspectMode = AspectRatioFitter.AspectMode.EnvelopeParent;
-            }
-            else sky.rectTransform.Fill();
-            Panel(screen, "edges", Hex("36294C", .32f), Vignette, false).rectTransform.Fill();
-            return sky;
-        }
+        // 12-24 (Claude): for pictures from a second camera: opaque whatever their alpha says (Resources/Shaders/UiFilm).
+        static Material film;
+        internal static Material Film => film ? film : film = new Material(Resources.Load<Shader>("Shaders/UiFilm")) { name = "ui film", hideFlags = HideFlags.HideAndDontSave };
 
         public static Image Panel(Transform parent, string name, Color color, Sprite sprite = null, bool raycast = true, bool shadow = false)
         {
@@ -584,16 +576,13 @@ namespace Lingmu.UI
             im.type = im.sprite.border == Vector4.zero ? Image.Type.Simple : Image.Type.Sliced;
             im.color = color; im.raycastTarget = raycast;
             if (capsules.Contains(im.sprite)) im.gameObject.AddComponent<UiKitCapsuleFit>().Bind(im);
+            // 12-24 (Claude): plates and keys lower than two corners: the slice alone presses the corners into ovals
+            else if (im.sprite.name == "small" || im.sprite.name.Contains(" key")) im.gameObject.AddComponent<UiKitCapsuleFit>().Bind(im, false);
             switch (im.sprite.name)
             {
                 // 12-12 (QT, precision round): Match the bubble's shadow to its rim and inset the grain from the corners. 建议
                 case "panel":
-                    Cast(im, SheetCorner, 8, 18, .18f);
-                    // One print across the entire sheet. The ornaments belong in the margins.
-                    var paper = Rect("fibre", im.transform).Fill(13).gameObject.AddComponent<RawImage>();
-                    paper.texture = Kit6("island_stationery").texture;
-                    paper.color = new Color(1, 1, 1, .80f);
-                    paper.raycastTarget = false;
+                    Cast(im, SheetCorner, 8, 22, .20f);      // 12-24 (Claude): plain paper; the print showed as scraps between the cards
                     break;
                 // 12-13 (QW, owner feedback): 姓名签投影与纸面圆角对齐，提示条用轻投影。 建议
                 case "speech": Cast(im, 36, 6, 10, .18f); Paper(im.transform, inset: 16); break;
@@ -633,12 +622,24 @@ namespace Lingmu.UI
             size = Mathf.Max(FsMin, size);
             // 12-13 (QW, owner feedback): 单行标签用完整字框，字号设置沿用原始上限，避免省略号吞字和切换时累积缩放。 建议
             bool display = isBold && size >= FsBody;
-            t.font = display ? Bold : Font; t.fontSize = size; t.color = color; t.alignment = align;
+            t.font = display ? Bold : Font; t.fontSharedMaterial = Firm(display); t.fontSize = size; t.color = color; t.alignment = align;
             t.text = text; t.characterSpacing = display ? 1f : .35f; t.lineSpacing = display ? 16 : 12;
             t.raycastTarget = false;
             t.textWrappingMode = TextWrappingModes.Normal; t.overflowMode = TextOverflowModes.Overflow;
             t.fontSizeMin = size; t.fontSizeMax = size * TextScale; t.enableAutoSizing = TextScale > 1;
             return t;
+        }
+        // 12-23 (Claude): both faces are written with a thin pen. On a phone the strokes sank into the paper, so the shared ink is a little
+        // broader; the shapes and widths stay as they are. 建议
+        static readonly Material[] firm = new Material[2];
+        static Material Firm(bool display)
+        {
+            int i = display ? 1 : 0;
+            if (firm[i]) return firm[i];
+            var face = display ? Bold : Font;
+            firm[i] = new Material(face.material) { name = face.material.name + " firm", hideFlags = HideFlags.HideAndDontSave };
+            firm[i].SetFloat(ShaderUtilities.ID_FaceDilate, display ? .10f : .16f);
+            return firm[i];
         }
         internal static TextMeshProUGUI Single(TextMeshProUGUI t)
         {
@@ -661,7 +662,8 @@ namespace Lingmu.UI
             {
                 fieldInk = new Material(source) { hideFlags = HideFlags.HideAndDontSave };
                 fieldInk.SetFloat(ShaderUtilities.ID_FaceDilate, .36f);
-                fieldInk.SetFloat(ShaderUtilities.ID_OutlineWidth, .20f);
+                fieldInk.SetFloat(ShaderUtilities.ID_OutlineWidth, .24f);
+                fieldInk.renderQueue = 3000;   // drawn in the order of the canvas, never over a page that covers the HUD
             }
             if (fieldInk) t.fontSharedMaterial = fieldInk;
             else FineEdge(t);
@@ -756,15 +758,29 @@ namespace Lingmu.UI
             return button;
         }
 
+        // 12-24 (Claude, owner: "UI 对比参考还是有小瑕疵"): keys are seen smaller than they are touched. UiPress keeps the whole cell for the thumb;
+        // what is drawn is a calmer key in the middle of it. 建议
+        internal static float KeySeen => Mathf.Max(8.5f * GridStep, ControlSize * .78f);
+        internal static T Slim<T>(this T key, float high = 0, float wide = 0) where T : Component
+        {
+            var r = (RectTransform)key.transform;
+            var size = r.sizeDelta;
+            var cut = new Vector2(wide > 0 ? Mathf.Max(0, size.x - wide) : 0, Mathf.Max(0, size.y - (high > 0 ? high : KeySeen)));
+            r.sizeDelta = size - cut;
+            r.anchoredPosition += new Vector2((.5f - r.pivot.x) * cut.x, (.5f - r.pivot.y) * cut.y);
+            return key;
+        }
+
         // 12-13 (QW, owner feedback): 开关沿用按键反馈，用滑块位置同时表达状态。 建议
         internal static Button ToggleKey(RectTransform parent, string text, bool on, Action click)
         {
-            var key = Button(parent, text, Cream, WoodDark, FsBody, click);
-            var track = Panel(key.transform, "switch", on ? Grass : Rule, Capsule, false)
-                .Dock(0, .5f, 0, .5f, 2 * GridStep, 0, 7 * GridStep, 4 * GridStep);
-            Panel(track, "thumb", Milk, FlatCircle, false)
-                .Middle((on ? 1.5f : -1.5f) * GridStep, 0, 3 * GridStep, 3 * GridStep);
-            Single(key.GetComponentInChildren<TextMeshProUGUI>()).Pad(10 * GridStep, 4, 2 * GridStep, 0);
+            // 12-24 (Claude): the switch itself is the key. The white plate behind it was one more shape on a full row. 建议
+            var hit = Panel(parent, "button " + text, Color.clear, FlatSmall);
+            var track = Panel(hit.transform, "switch", on ? Grass : Hex("DACBAF"), Capsule, false);
+            var key = KitClick(hit, click, track);
+            track.Dock(1, .5f, 1, .5f, -GridStep, 0, 9 * GridStep, 5 * GridStep);
+            Panel(track.transform, "thumb", Milk, FlatCircle, false, true).Middle((on ? 2 : -2) * GridStep, 0, 4 * GridStep, 4 * GridStep);
+            Single(Label(hit.transform, text, FsBody, WoodDark, true, TextAlignmentOptions.Right)).Pad(GridStep, 0, 11.5f * GridStep, 0);
             return key;
         }
 
@@ -801,7 +817,7 @@ namespace Lingmu.UI
             if (label != null)
             {
                 var key = Button(row, label, danger ? RoseTint : primary && enabled ? Yellow : Cream, WoodDark, FsBody, click);
-                key.Dock(1, .5f, 1, .5f, -g, 0, right - 3*g, h);
+                key.Dock(1, .5f, 1, .5f, -2*g, 0, right - 3*g, h).Slim();
                 key.interactable = enabled;
             }
             return row;
@@ -815,15 +831,15 @@ namespace Lingmu.UI
             var row = Rect("stepper", list);
             row.sizeDelta = new Vector2(0, h);
             var minus = StepKey(row, "−", () => change(n - 1));
-            minus.TopL(0, 0, h, h); minus.interactable = n > 1;
+            minus.TopL(0, 0, h, h).Slim(0, KeySeen); minus.interactable = n > 1;
             // 12-13 (QX-U r3): Keep the editable count visually between the two keys. 建议
-            var value = Panel(row, "amount", Color.white, SlotFilled, false).TopL(h, 0, 10 * GridStep, h);
+            var value = Panel(row, "amount", Color.white, SlotFilled, false).TopL(h, 0, 10 * GridStep, h).Slim();
             Single(Label(value, n.ToString(), FsHeading, WoodDark, true)).rectTransform.Fill(4);
             var plus = StepKey(row, "+", () => change(n + 1));
-            plus.TopL(h + 10 * GridStep, 0, h, h); plus.interactable = n < max;
+            plus.TopL(h + 10 * GridStep, 0, h, h).Slim(0, KeySeen); plus.interactable = n < max;
             // 12-13 (QX-U r2): 端点显示当前上限，最小值从一件起。 建议
             var most = Button(row, $"最多 {max}", Cream, Ink, FsSub, () => change(max));
-            most.TopR(0, 0, Mathf.Max(14 * GridStep, h), h); most.interactable = n < max;
+            most.TopR(0, 0, Mathf.Max(14 * GridStep, h), h).Slim(); most.interactable = n < max;
         }
 
         // 12-13 (QX-U r2): 短信息按字形实高排版，长说明两行后点开原文，正文不缩小。 建议
@@ -878,8 +894,13 @@ namespace Lingmu.UI
             Single(Label(badge, value, FsSub, Ivory, true)).rectTransform.Fill();
         }
 
-        internal static Button StepKey(RectTransform parent, string symbol, Action change) =>
-            Button(parent, symbol, Cream, Ink, FsDisplay, change, KeyFace(Cream));
+        internal static Button StepKey(RectTransform parent, string symbol, Action change)
+        {
+            var key = Button(parent, symbol, Cream, Ink, FsHeading, change);      // 12-24: a key like the others (it was tinted twice, khaki when idle)
+            var sign = key.GetComponentInChildren<TextMeshProUGUI>();
+            sign.fontStyle |= FontStyles.Bold; sign.fontSize = FsDisplay; sign.fontSizeMax = FsDisplay * 1.35f; sign.enableAutoSizing = true;
+            return key;
+        }
 
         // 12-13 (QW, owner feedback): 共用细滑轨，拖动范围覆盖滑块。 建议
         internal static Slider SliderRow(RectTransform row, float value)
@@ -890,7 +911,7 @@ namespace Lingmu.UI
             var fill = Panel(fillArea, "fill", Grass, BarFill, false).rectTransform.Fill();
             var area = Rect("handle area", track).Fill();
             // 12-13 (QW, owner feedback): 滑块沿用云朵轮廓，浅底和缺图时的圆钮都用奶纸色。 建议
-            var knob = Panel(area, "knob", Cream, Kit5("slider_knob_cloud") ?? Kit5("slider_knob") ?? FlatCircle, false);
+            var knob = Panel(area, "knob", Cream, Kit6("orn_cloud") ?? FlatCircle, false);
             knob.rectTransform.sizeDelta = new Vector2(8 * GridStep, 6 * GridStep);
             track.gameObject.AddComponent<VolumeGrip>().handle = knob.rectTransform;
             var slider = track.gameObject.AddComponent<Slider>();
@@ -926,18 +947,19 @@ namespace Lingmu.UI
         {
             Color fill, lip, line;
             string family;
-            if (disabled) { family = "ash"; fill = Hex("DFD6C7"); lip = line = Hex("C4B9A7"); }
+            if (disabled) { family = "ash"; fill = Hex("F3EBDC"); lip = line = Hex("E3D7C1"); }      // 12-24: pale paper; the grey of before looked dusty
+
             // 12-13 (QW, owner feedback): 选择态用芽绿，鹅黄留给主行动，弱操作用浅纸色。 建议
-            else if (tab && selected) { family = "sprout"; fill = LeafTint; lip = Grass; line = GrassDark; }
-            else if (Same(bg, Yellow)) { family = "honey"; fill = Yellow; lip = Hex("D19D32"); line = Edge; }
-            else if (Same(bg, Grass)) { family = "leaf"; fill = Grass; lip = Hex("6E994F"); line = Edge; }
-            else if (Same(bg, WoodMid)) { family = "cocoa"; fill = WoodMid; lip = Hex("4E392C"); line = Edge; }
+            else if (tab && selected) { family = "sprout"; fill = Hex("E6F5D6"); lip = Grass; line = Hex("8ABB66"); }
+            else if (Same(bg, Yellow)) { family = "honey"; fill = Hex("FBD063"); lip = Hex("E4A53A"); line = Hex("EBB148"); }
+            else if (Same(bg, Grass)) { family = "leaf"; fill = Grass; lip = Hex("78A957"); line = Hex("84B662"); }
+            else if (Same(bg, WoodMid)) { family = "cocoa"; fill = WoodMid; lip = Hex("4E392C"); line = Hex("5A4334"); }
             // 12-12 (QT, precision round): Offer a soft blush family for pet care distinct from the coral danger key. 建议
-            else if (Same(bg, Red)) { family = "coral"; fill = Red; lip = Hex("C46758"); line = Edge; }
-            else if (Same(bg, RoseTint)) { family = "blush"; fill = Hex("F3B9AD"); lip = Hex("CE8876"); line = Hex("B27561"); }
+            else if (Same(bg, Red)) { family = "coral"; fill = Hex("F09A88"); lip = Hex("D2705F"); line = Hex("DB7E6D"); }
+            else if (Same(bg, RoseTint)) { family = "blush"; fill = Hex("F9CABF"); lip = Hex("E09D8D"); line = Hex("E7AB9C"); }
             // 12-13 (QW, owner feedback): 选择态用芽绿，鹅黄留给主行动，弱操作用浅纸色。 建议
-            else if (Same(bg, Cream)) { family = "quiet"; fill = Cream; lip = Rule; line = seam; }
-            else { family = "oat"; fill = CreamDark; lip = Hex("D4BFA2"); line = Hex("B8A28B"); }
+            else if (Same(bg, Cream)) { family = "quiet"; fill = Milk; lip = Hex("E2D0AF"); line = Hex("E8D9BC"); }
+            else { family = "oat"; fill = Hex("F8EEDB"); lip = Hex("DCC7A1"); line = Hex("E1CFAD"); }
             if (selected && !disabled && !tab) line = SelectedEdge;
             string key = family + (tab ? " tab" : " key") + (down ? " down" : "") + (selected ? " on" : "");
             if (down) fill *= new Color(.92f, .92f, .92f, 1);
@@ -945,6 +967,11 @@ namespace Lingmu.UI
             return Surface(key, tab ? 16 : 42, fill, Finish.Raised, line, Stroke,
                 lip: down || disabled ? 1 : 3, baseInk: lip);
         }
+
+        // What the player can answer in a conversation: a light pill, leaf green while its page is open.
+        internal static Sprite ChoiceFace(bool down, bool on) => Surface("choice" + (on ? " on" : "") + (down ? " down" : ""), 42,
+            (on ? Hex("E6F5D6") : Milk) * (down ? new Color(.94f, .94f, .94f, 1) : Color.white), Finish.Raised,
+            on ? Hex("8ABB66") : Hex("E8D9BC"), Stroke, lip: down ? 1 : 3, baseInk: on ? Grass : Hex("E2D0AF"));
 
         // 12-12 (QT, precision round): Attach the key skin to the visible face even when the tap area is larger. 建议
         internal static void Dress(Button b, Image face, TextMeshProUGUI label, Color bg, bool tab = false, bool selected = false)
@@ -1030,46 +1057,35 @@ namespace Lingmu.UI
         public static Button CloseButton(Transform parent, Action onClick, float size = 96) => NavButton(parent, onClick, size, false);
         public static Button BackButton(Transform parent, Action onClick, float size = 96) => NavButton(parent, onClick, size, true);
         // 12-12 (QT, precision round): Bind a shared cocoa cover, with a separate title so tabs and back buttons can move independently. 建议
-        internal static RectTransform KitHeading(RectTransform p, string title, float width)
-        {
-            var cap = Panel(p, "cover", WoodMid, FlatSmall, false).TopL(3, 3, width - 6, 94);
-            Paper(cap, true, 6);
-            var h = Rect("title", p).TopL(40, 12, width - 180, 74);
-            Single(Label(h, title, FsTitle, Ivory, true, TextAlignmentOptions.Left)).Pad(2, 4, 0, 0);
-            return h;
-        }
 
         // 12-12 (QT, precision round): The visible switch floats inside the well while its hit area keeps the whole segment. 建议
         // 12-13 (QW, owner feedback): 统一分段按钮、标签和提示点，留整行汉字空间。 建议
         internal static RectTransform Segment(RectTransform p, string name, string text, bool on, Action click, float x, float y, float width, float height, Sprite icon = null)
         {
+            const float g = GridStep;
             var hit = Panel(p, name, Color.clear, FlatSmall);
             hit.TopL(x, y, width, height);
             var face = Panel(hit.transform, "face", Color.white, on ? TabOn : TabOff, false);
-            // 12-13 (QW, owner feedback): 统一分段按钮、标签和提示点，留整行汉字空间。 建议
-            face.Pad(GridStep * .5f, GridStep, GridStep * .5f, GridStep);
+            float margin = Mathf.Max(g, (height - KeySeen) * .5f);
+            face.Pad(g * .5f, margin, g * .5f, margin);
             var key = KitClick(hit, click, face);
-            // 12-13 (QW, owner feedback): 统一分段按钮、标签和提示点，留整行汉字空间。 建议
             var label = Single(Label(face.transform, text, FsSub, on ? WoodDark : Muted, true));
-            // 12-13 (QX-U r2): 选中态同时改变轮廓并显示勾，标记独占右上角。 建议
-            // 12-14 (Claude, batch 13 merge): Clear the tick's inset too, not only its width (audit: text and tick overlapped by 2.4–3 px).
-            label.Pad(icon ? 5 * GridStep : 6, 4, on ? 3 * GridStep + SelectionInset + 1 : 6, 0);
-            if (on) SelectionMark(face.transform, 3 * GridStep);
+            // 12-24 (Claude): picture and word stand in the middle as one, chosen or not. The tick is a seal on the corner and moves nothing. 建议
+            float room = width - g, art = 4.5f * g, gap = .6f * g, run = Mathf.Ceil(label.GetPreferredValues(text).x) + 2;
+            bool stacked = icon && art + gap + run > room - g;
+            float start = (room - art - gap - run) * .5f;
+            if (!icon) label.Middle(0, 0, Mathf.Min(run, room - g), 4.4f * g);
+            else if (stacked) label.Pad(4, 3, 4, 4.5f * g);
+            else label.Dock(0, .5f, 0, .5f, start + art + gap, 1, run, 4.4f * g);
             Dress(key, face, label, CreamDark, true, on);
             if (icon)
             {
                 var glyph = KitGlyph(face.transform, "icon", icon);
-                // 12-13 (QW, owner feedback): 统一分段按钮、标签和提示点，留整行汉字空间。 建议
-                // 12-13 (QX-U r3): Stack narrow shelf tabs. The whole lower line clears the selected tick. 建议
-                if (width < (text.Length > 2 ? 18 : 16) * GridStep)
-                {
-                    glyph.Dock(.5f, 1, .5f, 1, 0, -4, 4 * GridStep, 4 * GridStep);
-                    label.Pad(4, 3, 4, 4.5f * GridStep);
-                }
-                else glyph.Dock(0, .5f, 0, .5f, .5f * GridStep, 2, 4.5f * GridStep, 4.5f * GridStep);
+                if (stacked) glyph.Dock(.5f, 1, .5f, 1, 0, -4, 4 * g, 4 * g);
+                else glyph.Dock(0, .5f, 0, .5f, start, 1, art, art);
                 key.GetComponent<UiPress>().Icon(glyph);
-            // 12-13 (QW, owner feedback): 统一分段按钮、标签和提示点，留整行汉字空间。 建议
             }
+            if (on) KitGlyph(face.transform, "selection", Kit6("badge_check_yellow") ?? Kit("tick")).TopR(-.5f * g, -.9f * g, 2.8f * g, 2.8f * g);
             return face.rectTransform;
         }
 
@@ -1087,10 +1103,11 @@ namespace Lingmu.UI
             if (paperReady) yield break;
             yield return null;
             _ = PanelFrame; yield return null;
-            _ = ShadowShape(SheetCorner, 8, 18, 26); yield return null;
+            _ = ShadowShape(SheetCorner, 8, 22, 30); yield return null;
             _ = ShadowShape(Corner, 3, 8, 11); yield return null;
             _ = SlotIdle; yield return null;
             _ = SlotFilled; yield return null;
+            _ = SlotWash; yield return null;
             _ = SlotActive; yield return null;
             _ = MilkCard; yield return null;
             _ = SubCard; yield return null;
@@ -1111,6 +1128,7 @@ namespace Lingmu.UI
             _ = KeyFace(CreamDark, true, tab: true); yield return null;
             _ = KeyFace(CreamDark, true, true, tab: true); yield return null;
             // 12-13 (QW, owner feedback): 选择态用芽绿，鹅黄留给主行动，弱操作用浅纸色。 建议
+            _ = Cover; yield return null;
             foreach (var color in new[] { Yellow, Cream, CreamDark, WoodMid, Grass, Red, RoseTint })
             {
                 _ = KeyFace(color); yield return null;
@@ -1275,9 +1293,14 @@ namespace Lingmu.UI
     // Sliced Image alone compresses the two axes of its corners independently.
     internal sealed class UiKitCapsuleFit : UIBehaviour
     {
-        Image image;
+        Image image, shade;
+        bool round;
+        float radius, pad;
         // 12-12 (QR, review round 9): Only the capsule's slice density depends on its height. 建议
-        internal void Bind(Image target) { image = target; Fit(); }
+        // 12-24 (Claude): other plates keep their own corner and only shrink it when they are lower than two of them.
+        internal void Bind(Image target, bool capsule = true) { image = target; round = capsule; Fit(); }
+        // The shadow keeps to the shape of its face: r and margin in the 128-unit drawing.
+        internal void Shade(Image shadow, float r, float margin) { shade = shadow; radius = r; pad = margin; Fit(); }
         protected override void OnRectTransformDimensionsChange() { base.OnRectTransformDimensionsChange(); Fit(); }
         protected override void OnCanvasHierarchyChanged() { base.OnCanvasHierarchyChanged(); Fit(); }
         void Fit()
@@ -1288,8 +1311,16 @@ namespace Lingmu.UI
             if (d < .01f) return;
             // 12-12 (QR, review round 9): Use the shared slice at any meter height. 建议
             float reference = image.canvas ? image.canvas.referencePixelsPerUnit : 100;
-            float m = image.sprite.border.x * 2 * reference / (image.sprite.pixelsPerUnit * d);
+            var cut = image.sprite.border;
+            float m = (round ? cut.x * 2 : Mathf.Max(cut.x + cut.z, cut.y + cut.w)) * reference / (image.sprite.pixelsPerUnit * d);
+            // 12-24 (Claude): a key is a capsule at every height; upright and squarish plates keep their own corner. 建议
+            bool pill = image.sprite.name.EndsWith(" key", StringComparison.Ordinal) || image.sprite.name.Contains(" key ");
+            if (!round) m = Mathf.Max(pill && (rect.width > rect.height * 1.6f || Mathf.Abs(rect.width - rect.height) < 3) ? .62f : 1, m);
             if (m > 0 && !Mathf.Approximately(m, image.pixelsPerUnitMultiplier)) image.pixelsPerUnitMultiplier = m;
+            if (!shade) return;
+            float unit = round ? d / (2 * radius) : UiKit.Unit / m, k = UiKit.Unit / unit;      // canvas units per unit of the drawing
+            if (!Mathf.Approximately(k, shade.pixelsPerUnitMultiplier)) shade.pixelsPerUnitMultiplier = k;
+            shade.rectTransform.Fill(-pad * unit);
         }
     }
 }

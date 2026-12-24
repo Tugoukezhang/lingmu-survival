@@ -58,6 +58,8 @@ namespace Lingmu.Rules
         [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)] public bool bellAccounted;
         // 12-13 (QX-A r3): Old v5 saves still get one working lighthouse route. 建议
         [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)] public bool galeRouteSeen;
+        // 12-23 (Claude): a new game from the title still has its first flight and first ride on the wind before it (Game/OpeningFlight). Old saves never do.
+        [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)] public bool opening;
         [JsonExtensionData] public IDictionary<string, JToken> extra;
     }
 

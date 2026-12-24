@@ -108,6 +108,17 @@ namespace Lingmu.World
         }
         // One small cloud behind a running foot.
         public static void Step(Vector3 at, Vector3 back, float width) => W.Play(Flip.Puff, FlipInk.Smoke, at + Up * (.30f * width), width * R(.85f, 1.2f), .50f, Now, 0, R(-30, 30), mirror: Coin, drift: back * .5f + Up * .22f, drag: 3, lift: .05f, alpha: .9f);
-        public static void Love(Vector3 at, float width, float delay = 0) => W.Play(Flip.Hearts, FlipInk.Love, at, width, .95f, Now, delay, R(-6, 6), drift: Up * .22f, drag: 1.5f);
+        // 12-24 (Claude): a quiet thank-you. Small hearts rise one after another beside a head and are gone; never one in front of a face, never as large as the
+        // pet. (The sheet's burst, one great heart that flies apart, belongs to the battle.) size: how wide a heart is, metres. 建议
+        public static void Fond(Vector3 head, float size, int count = 3)
+        {
+            var cam = Camera.main; var side = cam ? Vector3.ProjectOnPlane(cam.transform.right, Up).normalized : Vector3.right; float first = Coin ? 1 : -1;
+            for (int i = 0; i < count; i++)
+            {
+                float s = first * (i % 2 == 0 ? 1 : -1), z = size * (i % 3 == 0 ? 1 : i % 3 == 1 ? .70f : .84f);
+                W.Play(Flip.Hearts, FlipInk.Love, head + side * (s * size * R(.55f, 1.05f)) + Up * (size * R(.1f, .5f)), z * 1.45f, R(1.05f, 1.3f), Now, .19f * i, -s * R(5, 13),
+                    drift: Up * (size * R(2.6f, 3.4f)) + side * (s * size * R(.3f, .8f)), drag: 1.5f, lift: .10f, from: 3, to: 4, breathe: true);
+            }
+        }
     }
 }

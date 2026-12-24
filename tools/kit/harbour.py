@@ -72,7 +72,7 @@ def puff(mesh, rng, outline, thick, rgb, rot, at, rim=None, ribs=()):
 
 
 # ---- the airship ------------------------------------------------------------------------------------------------------------------------------
-CY, RB = 1.93, .80                                                                  # the middle of the envelope and its greatest radius
+CY, RB = 2.28, .80                                                                  # the middle of the envelope and its greatest radius
 KNOBS = (-.66, 0., .66)                                                             # where the ropes hang from it
 girth = lambda x: RB * np.maximum(0, 1 - np.abs(np.asarray(x, float) / np.where(np.asarray(x) > 0, 1.48, 1.50)) ** 2.25) ** .56
 _x = [-.92, -.80, -.50, 0, .45, .75, .95, 1.08, 1.14]

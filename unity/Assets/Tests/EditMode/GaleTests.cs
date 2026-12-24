@@ -1305,6 +1305,32 @@ public class GaleTests
         c.Done();
     }
 
+    // 12-23 (Claude): the first ride on the wind of a new game. It teaches, so it cannot be lost, and it takes nothing away that the island gives later.
+    [TestCase("fox")] [TestCase("acorn")] [TestCase("shark")]
+    public void 开场练习战_几弹就安心_不会输也不占首胜(string starter)
+    {
+        var shots = new List<int>();
+        for (int i = 0; i < 40; i++)
+        {
+            var s = SaveRules.NewGameState(seed: 100 + i, starter: starter); var pet = s.Pet(s.party[0]); int clover = s.clover;
+            var b = Battle.Create(new List<PetInstance> { pet }, new List<PetInstance> { PetMath.CreateStarter("pup", 2, "opening-pup") }, new List<ItemStack>()); b.practice = true;
+            var g = Gale.Create(b, 1 + i); var hand = new Lingmu.Core.Mulberry32(50 + i); int k = 0;
+            Assert.AreEqual(1, g.Foe.shellMax);
+            for (; k < 30 && !Gale.AllCalm(g); k++)
+            {
+                float off = (float)(hand.Next() + hand.Next() + hand.Next() - 1.5) / 1.5f * 14 * (float)System.Math.PI / 180;      // a first try: up to 14 degrees off
+                Gale.Shoot(g, (g.Foe.body.p - g.me.p).Rotate(off), .35f + .65f * (float)hand.Next(), null);
+                if (!Gale.AllCalm(g)) foreach (var w in Gale.WildActs(g)) Assert.IsTrue(w.act is "dazed" or "wait" or "timid", "小狼不冲撞也不逃跑：" + w.act);
+            }
+            shots.Add(k); Assert.AreEqual(g.Pet.maxHp, g.Pet.hp, "伙伴不会受伤");
+            Assert.IsTrue(Gale.LetGo(g)); Assert.AreEqual("win", b.over);
+            var sum = Battle.Finish(s, b);
+            Assert.AreEqual("win", sum.result); Assert.IsFalse(sum.firstWin); Assert.IsNull(s.flags.firstWinDay); Assert.AreEqual(clover, s.clover);
+            Assert.AreEqual(5, pet.level); Assert.AreEqual(3, pet.skills.Count, "刚好学会第三招");
+        }
+        shots.Sort(); Assert.LessOrEqual(shots[20], 4, "一般三弹左右"); Assert.LessOrEqual(shots[36], 8);
+    }
+
     [TestCase(59, 1, false, false, false, 0)]
     [TestCase(60, 1, false, false, false, 100)]
     [TestCase(100, 1, false, false, false, 100)]

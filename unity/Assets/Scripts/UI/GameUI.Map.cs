@@ -123,6 +123,14 @@ namespace Lingmu.UI
             paper.uvRect = new UnityEngine.Rect((left - b.x) / b.width, (b.yMax - bottom) / b.height, size.x / b.width, size.y / b.height);
             if (fog) fog.uvRect = new UnityEngine.Rect(left / cloudMask.width, bottom / cloudMask.height,
                 size.x / cloudMask.width, -size.y / cloudMask.height);
+            if (sea && session.Area is ExpeditionArea)
+            {
+                // 12-24 (Claude): the clouds of the expedition chart are cut out of one painted sea. The same sea lies under the paper, corner on corner, so that no
+                // edge of a picture shows; the round one takes a calm piece of it. 建议
+                var part = sea == miniSea ? new UnityEngine.Rect(.30f, .36f, .18f, .32f) : new UnityEngine.Rect(0, 0, 1, 1);
+                sea.texture = Resources.Load<Texture2D>("UI/Frame/expedition_cloud_sea"); sea.uvRect = part;
+                if (fog && fog.TryGetComponent<SheetUv>(out var page) && page.part != part) { page.part = part; fog.SetVerticesDirty(); }
+            }
         }
 
         // 12-13 (QW, owner feedback): Both views can share this small mask because SetHud hides the circle while a panel is open. 建议
@@ -140,7 +148,7 @@ namespace Lingmu.UI
                 mapCloudInk.SetVector("_Grid", new Vector4(w, h, 0, 0));
             }
             var layer = MapImage(parent, name);
-            layer.texture = cloudMask; layer.material = mapCloudInk;
+            layer.texture = cloudMask; layer.material = mapCloudInk; layer.gameObject.AddComponent<SheetUv>();
             return layer;
         }
 
@@ -497,15 +505,13 @@ namespace Lingmu.UI
             if (hint) Single(Label(body, "寻宝伙伴能标出云下的宝箱", FsMin, Muted, false, TextAlignmentOptions.Left)).LowL(42, 18, 466, 40);
 
             // 12-12 (QT, precision round): Use full-size zoom buttons with the unchanged limits and a single raised cloud thumb. 建议
-            var zoomText = Label(body, $"{Mathf.RoundToInt(zoom * 100)}%", FsMin, WoodMid, true);
-            Single(zoomText).TopR(62, 10, 112, 48);
             var zoomBar = Rect("zoom bar", scr).TopR(48, barTop, tap, barHeight);
             Panel(zoomBar, "track", Milk, Capsule, false, true).Middle(0, 0, 42, railHeight + 16);
             Panel(zoomBar, "track groove", Color.white, BarTrack, false).Middle(0, 0, 24, railHeight + 6);
             float travel = railHeight * .5f - 20;
             float kt = Mathf.InverseLerp(.85f, 1.65f, zoom);
             var rail = Panel(zoomBar, "zoom rail", Color.clear, FlatSmall).Middle(0, 0, tap, railHeight);
-            var thumb = KitGlyph(rail, "knob", Kit5("slider_knob_cloud") ?? Kit("orn_cloud"));
+            var thumb = KitGlyph(rail, "knob", Kit("orn_cloud"));
             thumb.Middle(0, Mathf.Lerp(-travel, travel, kt), 106, 72);
             var handle = rail.gameObject.AddComponent<MapPaintDrag>();
             handle.Slide = e =>
@@ -515,7 +521,6 @@ namespace Lingmu.UI
                 float t = Mathf.InverseLerp(-travel, travel, point.y);
                 thumb.rectTransform.anchoredPosition = new Vector2(0, Mathf.Lerp(-travel, travel, t));
                 mapZoom = Mathf.Lerp(.85f, 1.65f, t);
-                zoomText.text = $"{Mathf.RoundToInt(mapZoom * 100)}%";
                 // One continuous preview. Rebuild the labels just once when the finger lifts.
                 mapPan = ClampPan(center - FocusAt(mapZoom));
                 var preview = FocusAt(mapZoom) + mapPan;
@@ -525,9 +530,9 @@ namespace Lingmu.UI
                 marks.anchoredPosition = new Vector2(shift.x, -shift.y);
             };
             handle.Settle = Settle;
-            var plusBtn = Button(zoomBar, "+", CreamDark, Ink, FsTitle, () => Zoom(zoom + .20f, Vector2.zero));
+            var plusBtn = StepKey(zoomBar, "+", () => Zoom(zoom + .20f, Vector2.zero));      // 12-24: the same + and − as in the shop
             plusBtn.name = "zoom in"; plusBtn.TopL(0, 0, tap, tap); plusBtn.interactable = zoom < 1.65f;
-            var minusBtn = Button(zoomBar, "−", CreamDark, Ink, FsTitle, () => Zoom(zoom - .20f, Vector2.zero));
+            var minusBtn = StepKey(zoomBar, "−", () => Zoom(zoom - .20f, Vector2.zero));
             minusBtn.name = "zoom out"; minusBtn.LowL(0, 0, tap, tap); minusBtn.interactable = zoom > .85f;
             var homeView = Button(zoomBar, "归位", Milk, Ink, FsBody, () =>
             {
@@ -650,7 +655,7 @@ namespace Lingmu.UI
             box = Rect("decorate screen", modalSafe).Fill();
             var d = Framed(box, "drawer").Pad(0, 8, -48, 8);
             d.anchorMin = new Vector2(1, 0); d.offsetMin = new Vector2(-width, 8);
-            KitHeading(d, title, width + 48); CloseButton(d, Close, Target).TopR(92, 0, Target, Target);
+            Ribbon(d, title, "act_build", 44 * GridStep, false).TopL(GridStep, -GridStep, 44 * GridStep, 132); CloseButton(d, Close, Target).TopR(92, 0, Target, Target);      // 12-24: the band of every page
             if (poppedFor != openPanel) { UiMotion.PopIn(d); poppedFor = openPanel; }
             return d;
         }
@@ -663,21 +668,21 @@ namespace Lingmu.UI
             var placed = House.Of(s).items;
             if (selectedPlaced >= placed.Count) selectedPlaced = -1;
             // 12-12 (QT, precision round): Use a connected pair of tab keys for inventory and placed furniture. 建议
-            Panel(b, "tab well", Color.white, SlotFilled, false).TopL(18, 110, 354, 112);
+            Panel(b, "tab well", Color.white, SlotFilled, false).TopL(36, 110, 330, 112);
             void Tab(string key, string label, string icon, int i)
             {
                 Segment(b, "button " + label, key == "bag" ? "背包里" : "已摆好", decoTab == key,
-                    () => { decoTab = key; selectedFurn = null; selectedPlaced = -1; Fill("decorate"); }, 18 + i * 177, 110, 177, 112, Kit(icon));
+                    () => { decoTab = key; selectedFurn = null; selectedPlaced = -1; Fill("decorate"); }, 36 + i * 165, 110, 165, 112, Kit(icon));
             }
             Tab("bag", $"背包里  {bag.Sum(x => x.count)}", "hud_bag", 0);
             Tab("placed", $"已摆好  {placed.Count}", "act_build", 1);
             // 12-05 (polish): show what this room will give on waking while there is still time to rearrange it.
             int comfort = Comfort.Of(s); var (cosy, bonus) = Comfort.Level(comfort);
             // 12-12 (QT, precision round): Keep the real comfort description above the four-column furniture shelf. 建议
-            Panel(b, "comfort", CreamDark, FlatSmall, false).TopL(384, 108, 270, 120);
+            Panel(b, "comfort", CreamDark, FlatSmall, false).TopL(378, 110, 254, 112);
             var reward = Label(b, $"舒适度 {comfort} · {cosy}\n{Comfort.RewardText(bonus)}", FsMin, Muted,
                 false, TextAlignmentOptions.Center);
-            reward.TopL(392, 106, 254, 124);
+            reward.TopL(384, 112, 242, 108);
             reward.enableAutoSizing = true; reward.fontSizeMin = FsMin; reward.fontSizeMax = FsMin * TextScale;
             // 12-12 (QR, review round 9): Keep the original four columns at the reference density and centre them within the drawer. 建议
             var grid = SlotGrid(b, "deco " + decoTab, new Vector2(36, -246), new Vector2(596, 568), Vector2.one * 132, 12, 4);
@@ -723,13 +728,13 @@ namespace Lingmu.UI
                 // 12-12 (QR, review round 9): Keep the place button beside the instructions so it never covers the last line. Space edit tools by thumb pitch. 建议
                 // 12-12 (QT, precision round): Put the placement hint over the room instead of squeezing the main action against the instructions. 建议
                 // 12-13 (QW, owner feedback): 布置提示使用同款深色纸签，左云不越界。 建议
-                var bubble = Panel(scr, "placement hint", Color.white, TipCard, false).LowR(702, 76, 576, 100);
-                var cloud = KitImage(bubble, "orn_cloud", 82); cloud.TopL(10, 14, 60, 72);
-                UiMotion.Bob(cloud, 3, .55f);
+                // 12-24 (Claude): the light slip of every other notice. The brown plate with its cloud in the corner was left over. 建议
+                var bubble = Panel(scr, "placement hint", Hex("FFFCF4", .97f), Capsule, false).LowR(702, 86, 576, 76);
+                KitImage(bubble, fits ? "act_build" : "badge_exclaim_circle", 50).Dock(0, .5f, 0, .5f, 16, 0, 50, 50);
                 string tip = !room ? "进小屋后才能摆放" : fits ? $"占地 {fw} × {fh} · 将放在绿色区域" : $"占地 {fw} × {fh} · 空间不够，换个位置";
-                Label(bubble, tip, FsMin, Ivory, true).Pad(78, 4, 20, 4);
+                Single(Label(bubble, tip, FsSub, WoodDark, true)).Pad(72, 2, 22, 2);
                 var put = Button(info, "放在面前", Yellow, WoodDark, FsTitle, () => room?.PlaceInFront(pick));
-                put.SetLabel("放置"); put.LowR(22, 12, 300, Target); put.interactable = fits; return;
+                put.SetLabel("放置"); put.LowR(22, 12, 300, Target).Slim(); put.interactable = fits; return;
             }
             int index = selectedPlaced; var it = placed[index];
             Label(info, $"第 {it.x + 1} 列 · 第 {it.y + 1} 行 · {fw} × {fh}\n{(fits ? "可移至绿色区域" : "面前空间不够，换个位置")}", FsMin, Muted, false, TextAlignmentOptions.Left).TopL(124, 62, 438, 94);

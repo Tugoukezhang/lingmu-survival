@@ -60,14 +60,13 @@ public static class LingmuScenes
     [MenuItem("Lingmu/Build Title")]
     public static void BuildTitle()
     {
-        var scene = NewScene(); var L = HomeIslandLayout.Generate(); var gen = Folder("Title");
-        HomeIslandBuilder.BuildWorld(L, gen);
+        // 12-23 (Claude): sky, sun and the sea of clouds. World/TitleStage flies the airship over it. The painted title and the copy of the home island are gone. 建议
+        var scene = NewScene(); var gen = Folder("Title"); var sun = SkyAndSun(gen);
+        CloudSea(gen, Vector3.zero);
         var go = new GameObject("Main Camera") { tag = "MainCamera" };
         var cam = go.AddComponent<Camera>(); cam.fieldOfView = 42; cam.nearClipPlane = .2f; cam.farClipPlane = 600;
         go.AddComponent<UnityEngine.Rendering.Universal.UniversalAdditionalCameraData>().renderPostProcessing = true;
-        var c = L.CottageRect; var stage = new GameObject("Stage").AddComponent<TitleStage>();
-        stage.focus = HomeIslandLayout.TileToWorld(c.x + c.w / 2f - .5f, c.y + c.h / 2f + .5f);
-        stage.heroAt = HomeIslandLayout.TileToWorld(c.x + c.w / 2f + 1.35f, c.y + c.h + 2.0f);
+        new GameObject("Stage").AddComponent<TitleStage>().sun = sun;
         Grading(gen); new GameObject("Title").AddComponent<TitleUI>(); SaveScene(scene, "Title");
     }
 
