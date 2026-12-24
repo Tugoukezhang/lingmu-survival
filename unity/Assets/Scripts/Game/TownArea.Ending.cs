@@ -139,7 +139,7 @@ namespace Lingmu.Game
             static readonly int Speed = Animator.StringToHash("Speed");
 
             const float Ramp = .08f;
-            Quaternion arrivalTurn;
+            Quaternion arrivalTurn; bool stepping;
             // Ease the first and last footfalls. Keep the grid path, turn towards the next leg before the corner.
             public void Walk(float fraction, Vector3 camera, bool follow = false)
             {
@@ -165,7 +165,7 @@ namespace Lingmu.Game
                 if (striding)
                 {
                     NpcIdle.SetPace(anim, key, 0, false);
-                    striding = false;
+                    striding = false; NpcIdle.Attend(anim, .5f);
                 }
                 var end = path[path.Count - 1]; var look = camera - end; look.y = 0;
                 var facing = look.sqrMagnitude > .01f ? Quaternion.LookRotation(look) : Quaternion.LookRotation(Vector3.back);
@@ -180,7 +180,9 @@ namespace Lingmu.Game
                 const float Took = .85f; var way = Vector3.ProjectOnPlane(new Vector3(Mathf.Sign(mark.x - lens.x) * .30f, 0, .34f), Vector3.up); float u = Mathf.SmoothStep(0, 1, t / Took);
                 var at = mark + way * (1 - u); at.y = actor.position.y; var front = Vector3.ProjectOnPlane(lens - mark, Vector3.up);
                 actor.SetPositionAndRotation(at, Quaternion.LookRotation(Vector3.Slerp(-way.normalized, front.normalized, .45f + .55f * Mathf.SmoothStep(0, 1, (t - .3f) / .6f))));
-                striding = false; if (anim && previousRate > 0) NpcIdle.SetPace(anim, key, t < Took ? way.magnitude / Took * 1.5f * Mathf.Sin(Mathf.PI * Mathf.Clamp01(t / Took)) : 0, t < Took + .3f);
+                striding = false; bool steps = t < Took + .3f;
+                if (anim && steps != stepping) { stepping = steps; if (steps) anim.CrossFadeInFixedTime("Move", .12f, 0); else NpcIdle.Attend(anim); }
+                if (anim && previousRate > 0) NpcIdle.SetPace(anim, key, t < Took ? way.magnitude / Took * 1.5f * Mathf.Sin(Mathf.PI * Mathf.Clamp01(t / Took)) : 0, t < Took + .3f);
             }
 
             public void Begin()
@@ -550,7 +552,8 @@ namespace Lingmu.Game
                 if (guest.life) guest.life.StoryLook(null, false);
                 if (guest.actor) guest.actor.GetComponentInChildren<Blink>()?.ForPortrait();
                 if (!guest.anim || !guest.anim.runtimeAnimatorController) continue;
-                guest.anim.Play("Move", 0, guest.key == "lumi" ? .32f : guest.key == "ali" ? .55f : .18f);
+                // the weight on one leg, everybody on another one
+                guest.anim.Play(guest.anim.HasState(0, Animator.StringToHash("talk")) ? "talk" : "Move", 0, guest.key == "lumi" ? .24f : guest.key == "ali" ? .72f : .20f);
                 guest.anim.Update(0);
                 var (act, left) = PhotoAct(guest.key); if (guest.life) guest.life.PhotoPose(act, left);
             }

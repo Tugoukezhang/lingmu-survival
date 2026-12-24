@@ -549,7 +549,7 @@ namespace Lingmu.Game
             (0x232543, 0x383a53, 0x8587a8, 0x6a6c86, 0x4c4d60, 0xb6cbf6,  .30f, 37, 136, 1),
             // 12-24 (Claude): six in the morning. Every day begins here, and the first day of all: a low warm sun from the east, long shadows, a clear sky with a
             // peach rim. It used to be the night, two thirds faded: grey clouds over a dull lawn. 建议
-            (0x4a9dd8, 0xf8dfc6, 0xb4c2e8, 0xb3aec4, 0x867a7a, 0xffdca8, 1.74f, 29, -98, .10f)
+            (0x4a9dd8, 0xdce8f2, 0xb4c2e8, 0xb3aec4, 0x867a7a, 0xffe4bf, 1.74f, 29, -98, .10f)
         };
         static Color Rgb(int rgb) => new Color32((byte)(rgb >> 16), (byte)(rgb >> 8), (byte)rgb, 255);
 
@@ -631,9 +631,10 @@ namespace Lingmu.Game
         }
 
         // 12-13 (QX-S, save/flow): Build one action receipt, so later task rewards cannot replace the gift or friendship delta.
-        internal static string Receipt(GameState s, string action, out bool celebrate)
+        internal static string Receipt(GameState s, string action, out bool celebrate) => Receipt(s, action, out celebrate, out _);
+        internal static string Receipt(GameState s, string action, out bool celebrate, out Guide.Given given)
         {
-            var goal = Guide.Check(s);
+            var goal = Guide.Check(s, out given);
             var tip = Guide.NextTip(s);
             var daily = Daily.Check(s);
             celebrate = goal != null || daily.done.Count > 0;
@@ -642,7 +643,7 @@ namespace Lingmu.Game
             if (!string.IsNullOrEmpty(action)) parts.Add(action);
             if (goal != null)
             {
-                parts.Add("完成目标 " + goal.text.Split('，', '：')[0]);
+                parts.Add("完成目标 " + goal.text.Split('，', '：')[0] + "　" + Guide.GiftText(given.clover, given.items) + (given.stored ? "（已送至家园仓库）" : ""));
                 if (Guide.Current(s) is Guide.Goal next) parts.Add("接下来 " + next.text.Split('，', '：')[0]);
             }
             parts.AddRange(Daily.Receipt(daily));
@@ -654,8 +655,10 @@ namespace Lingmu.Game
         public void AfterAction() => AfterAction(null);
         public void AfterAction(string action)
         {
-            string receipt = Receipt(S, action, out bool celebrate);
+            string receipt = Receipt(S, action, out bool celebrate, out var given);
             if (player && celebrate) World.GameplayFx.Celebrate(player.position);
+            // 12-25 (Claude): the present hops out beside him and into the bag, like everything he picks up
+            if (player && !given.stored) foreach (var (id, n) in given.items) ItemGained?.Invoke(id, player.position + player.right * .5f, n);
             Changed?.Invoke();
             Say(receipt);
         }

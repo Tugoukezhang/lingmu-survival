@@ -105,7 +105,7 @@ namespace Lingmu.World
             an = null; if (key == null) return null;
             // 0 looks down +z, 90 along the bow, 37 straight into the lens
             var g = ModelLibrary.Place(key, ship, ship.TransformPoint(deck), size, true, turn);
-            an = g.GetComponentInChildren<Animator>(); if (an) { an.cullingMode = AnimatorCullingMode.AlwaysAnimate; heroLife = CharacterLife.Bind(an, g.transform, null, null); }
+            an = g.GetComponentInChildren<Animator>(); if (an) { an.cullingMode = AnimatorCullingMode.AlwaysAnimate; heroLife = CharacterLife.Bind(an, g.transform, null, null); if (an.HasState(0, Animator.StringToHash("alive"))) an.Play("alive", 0, 0); }
             var shade = g.GetComponent<ContactShadow>(); if (shade) shade.Remove();
             return g.transform;
         }

@@ -82,18 +82,33 @@ namespace Lingmu.World
 
             // the islet and what grows on it; the middle stays free for the paws
             float span = 7.3f * tallGrown;                                 // its near edge stays below the picture, also when the burst throws the lens back
-            var isle = KitMesh.Place(KitMesh.Has("islet_3") ? "islet_3" : "islet_0", set, set.position, 0, 1, "islet").transform;
-            var box = isle.GetComponent<MeshFilter>().sharedMesh.bounds;
-            float size = span / Mathf.Max(.1f, box.size.x);
+            string land = KitMesh.Has("islet_3") ? "islet_3" : "islet_0"; var mound = KitMesh.Get(land, true);
+            var isle = KitMesh.Place(land, set, set.position, 0, 1, "islet").transform;
+            float size = span / Mathf.Max(.1f, mound.bounds.size.x);
             isle.localScale = Vector3.one * size;
-            isle.localPosition = new Vector3(0, -.02f * tallGrown, 0);
+            // 12-25 (Claude): it is a mound, .16 of a grown body high in the middle; who landed at nought stood in it up to the belly. Its turf comes to nought under the paws.
+            var hill = mound.vertices; var faces = mound.GetTriangles(0);
+            float Turf(float x, float z)
+            {
+                x /= size; z /= size; float top = float.NegativeInfinity;
+                for (int i = 0; i < faces.Length; i += 3)
+                {
+                    Vector3 a = hill[faces[i]], b = hill[faces[i + 1]], c = hill[faces[i + 2]]; float d = (b.z - c.z) * (a.x - c.x) + (c.x - b.x) * (a.z - c.z); if (Mathf.Abs(d) < 1e-9f) continue;
+                    float p = ((b.z - c.z) * (x - c.x) + (c.x - b.x) * (z - c.z)) / d, q = ((c.z - a.z) * (x - c.x) + (a.x - c.x) * (z - c.z)) / d;
+                    if (p >= -1e-4f && q >= -1e-4f && p + q <= 1.0001f) top = Mathf.Max(top, p * a.y + q * b.y + (1 - p - q) * c.y);
+                }
+                return float.IsInfinity(top) ? 0 : top * size;
+            }
+            float paws = 0; for (int i = 0; i < 6; i++) paws += Turf(.24f * tallGrown * Mathf.Cos(i * 1.0472f), .24f * tallGrown * Mathf.Sin(i * 1.0472f)) / 6;
+            isle.localPosition = new Vector3(0, -paws, 0);
             var dice = new System.Random(11);
             float R(float a, float b) => Mathf.Lerp(a, b, (float)dice.NextDouble());
             for (int i = 0; i < 9; i++)
             {
                 // along the far rim only; nothing between the lens and the paws
                 float a = Mathf.Lerp(.30f, Mathf.PI - .30f, (i + .5f) / 9) + R(-.09f, .09f), r = tallGrown * R(1.65f, 2.25f);
-                KitMesh.Place("tuft_" + dice.Next(6), set, set.position + new Vector3(Mathf.Cos(a) * r, 0, Mathf.Sin(a) * r * .86f), R(0, 360), tallGrown * R(.34f, .52f));
+                float tx = Mathf.Cos(a) * r, tz = Mathf.Sin(a) * r * .86f;
+                KitMesh.Place("tuft_" + dice.Next(6), set, set.position + new Vector3(tx, Turf(tx, tz) - paws - .01f * tallGrown, tz), R(0, 360), tallGrown * R(.34f, .52f));
             }
 
             // the bud: its petals are drawn anew every frame (Bud)
@@ -112,6 +127,8 @@ namespace Lingmu.World
             }
 
             blob = Card("shade", new Color(.13f, .20f, .10f, .0f)).transform;
+            // 12-25 (Claude): and a small dark one under each paw, or a body that stands seems to hover
+            foreach (var who in new[] { young, grown }) Paws(who);
 
             var cg = new GameObject("camera"); cg.transform.SetParent(set, false);
             cam = cg.AddComponent<Camera>();
@@ -192,8 +209,17 @@ namespace Lingmu.World
         {
             var g = GameObject.CreatePrimitive(PrimitiveType.Quad); Destroy(g.GetComponent<Collider>()); g.name = name; g.transform.SetParent(set, false);
             g.transform.localRotation = Quaternion.Euler(90, 0, 0);
-            var m = new Material(Resources.Load<Material>("Materials/TransparentUnlit")) { hideFlags = HideFlags.DontSave, renderQueue = 2460 };
+            var m = new Material(Resources.Load<Material>("Materials/TransparentUnlit")) { hideFlags = HideFlags.DontSave, renderQueue = 2940 };      // among the see-through things, before clouds and light
             m.SetTexture("_BaseMap", Soft()); m.SetColor("_BaseColor", c); Dress(g.GetComponent<MeshRenderer>(), m); return g;
+        }
+        // The lowest joints of the legs, with the shade each of them throws.
+        readonly List<(Transform who, Transform paw, Transform shade, float low)> paws = new List<(Transform, Transform, Transform, float)>();
+        void Paws(Transform who)
+        {
+            var skin = who.GetComponentInChildren<SkinnedMeshRenderer>(true); if (!skin) return;
+            float tall = who == young ? tallYoung : tallGrown; var ends = new List<Transform>();
+            foreach (var b in skin.bones) if (b && b.position.y - set.position.y < .20f * tall && !ends.Exists(e => Vector3.ProjectOnPlane(e.position - b.position, Vector3.up).magnitude < .10f * tall)) ends.Add(b);
+            foreach (var b in ends) { if (paws.Count >= 12) break; paws.Add((who, b, Card("paw shade", new Color(.08f, .13f, .07f, 0)).transform, b.position.y - set.position.y)); }
         }
         static Texture2D soft;
         static Texture2D Soft()
@@ -422,7 +448,14 @@ namespace Lingmu.World
         {
             float tall = t < Burst ? tallYoung : tallGrown, y = t < Burst ? up : grown.localPosition.y, near = 1 - Mathf.Clamp01(y / (.9f * tallGrown));
             blob.localPosition = Vector3.up * .015f; blob.localScale = Vector3.one * (tall * (1.30f - .35f * (1 - near)));
-            blob.GetComponent<MeshRenderer>().sharedMaterial.SetColor("_BaseColor", new Color(.10f, .17f, .10f, .46f * near));
+            blob.GetComponent<MeshRenderer>().sharedMaterial.SetColor("_BaseColor", new Color(.10f, .17f, .10f, .40f * near));
+            foreach (var (who, paw, shade, low) in paws)
+            {
+                bool on = who.gameObject.activeSelf; if (shade.gameObject.activeSelf != on) shade.gameObject.SetActive(on); if (!on) continue;
+                float size = who == young ? tallYoung : tallGrown; var p = paw.position - set.position; float up1 = Mathf.Max(0, p.y - low * who.localScale.y) / (.35f * size);
+                shade.localPosition = new Vector3(p.x, .018f, p.z); shade.localScale = Vector3.one * (size * .34f * (1 + .4f * Mathf.Clamp01(up1)));
+                shade.GetComponent<MeshRenderer>().sharedMaterial.SetColor("_BaseColor", new Color(.08f, .13f, .07f, .58f * (1 - Mathf.Clamp01(up1))));
+            }
         }
 
         // Light and small things in the air, each a card: what lies behind the heart of the bud is drawn before its petals, the rest after them.
@@ -482,8 +515,8 @@ namespace Lingmu.World
             for (int i = 0; i < Dust; i++)
             {
                 float d = t - Land, u = d / (.75f + .25f * (i % 3)), a = (-20 + 220 * (i + .5f) / Dust) * Mathf.Deg2Rad, r = big * (.34f + .95f * (1 - Mathf.Exp(-4.2f * d))); if (d < 0 || u >= 1) continue;
-                float size = big * (.11f + .035f * (i % 3)) * (1 + 1.1f * Out(u)); var at = new Vector3(Mathf.Cos(a) * r, .75f * size, Mathf.Sin(a) * r * .8f);
-                sheaf[0].Quad(at, right * (size * 1.35f), over * size, Round, A(new Color(1, .985f, .94f), .62f * Mathf.Min(1, d * 14) * (1 - u) * (1 - u)));
+                float size = big * (.11f + .035f * (i % 3)) * (1 + 1.1f * Out(u)); var at = new Vector3(Mathf.Cos(a) * r, .74f * size, Mathf.Sin(a) * r * .8f);      // it touches the grass with its rim: a card that reaches into the turf ends in a hard line
+                sheaf[0].Quad(at, right * (size * 1.35f), over * (size * .78f), Round, A(new Color(1, .985f, .94f), .62f * Mathf.Min(1, d * 14) * (1 - u) * (1 - u)));
             }
 
             // motes that rise out of the grass and are drawn into the bud; thrown out by the burst
@@ -560,6 +593,7 @@ namespace Lingmu.World
             GiveLightBack();
             foreach (var m in new Object[] { glow, petals, bank, heaven, cards, near, bud, sheaf[0].mesh, sheaf[1].mesh }) if (m) Destroy(m);
             if (blob) Destroy(blob.GetComponent<MeshRenderer>().sharedMaterial);
+            foreach (var (_, _, shade, _) in paws) if (shade) Destroy(shade.GetComponent<MeshRenderer>().sharedMaterial);
             if (Picture) { Picture.Release(); Destroy(Picture); }
         }
     }

@@ -802,8 +802,12 @@ namespace Lingmu.Game
                     }
                     if (seed == null) return false;
                     var r = Farm.Plant(S, key, seed);
-                    if (r.ok) { LastSeed = seed; g.Say($"种下了{GameData.Crops[r.crop].name}，记得每天浇水"); }
-                    return r.ok;
+                    if (!r.ok) return false;
+                    LastSeed = seed;
+                    // 12-25 (Claude): players of the big farm games complain first about sowing and picking plot by plot. The copper hoe draws a furrow of three. 建议
+                    int more = ToolUpgrades.Has(S, "hoe") ? Row(s, "plant", k => Farm.Plant(S, k, seed).ok, "dirt") : 0;
+                    g.Say(more > 0 ? $"一排种下了 {more + 1} 株{GameData.Crops[r.crop].name}" : $"种下了{GameData.Crops[r.crop].name}，记得每天浇水");
+                    return true;
                 }
                 case "water":
                 {
@@ -816,9 +820,14 @@ namespace Lingmu.Game
                 }
                 case "harvest":
                 {
-                    var r = Farm.Harvest(S, key); g.Say(r.ok ? $"收获了{GameData.Item(r.item).name}！" : "背包满了");
-                    if (r.ok) { var xy = key.Split(','); g.Gained(r.item, HomeIslandLayout.TileToWorld(int.Parse(xy[0]), int.Parse(xy[1]))); }
-                    return r.ok;
+                    void Pop(string item, string k) { var xy = k.Split(','); g.Gained(item, HomeIslandLayout.TileToWorld(int.Parse(xy[0]), int.Parse(xy[1]))); }
+                    var r = Farm.Harvest(S, key);
+                    if (!r.ok) { g.Say("背包满了"); return false; }
+                    Pop(r.item, key);
+                    // 12-25 (Claude): one sweep of the arms takes the ripe neighbours along, with bare hands and from the first harvest on. 建议
+                    int more = Row(s, "harvest", k => { var x = Farm.Harvest(S, k); if (x.ok) Pop(x.item, k); return x.ok; }, "leaf");
+                    g.Say(more > 0 ? $"一把收了 {more + 1} 棵" : $"收获了{GameData.Item(r.item).name}！");
+                    return true;
                 }
                 default: g.Say("今天浇过水了，睡一觉它就会长"); return false;
             }

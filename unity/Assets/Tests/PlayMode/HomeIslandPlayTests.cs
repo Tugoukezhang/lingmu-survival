@@ -3477,6 +3477,23 @@ public class HomeIslandPlayTests
         Assert.That(FarmField.RipeAt.Count, Is.EqualTo(1));
     }
 
+    // 12-25 (Claude): three at a time: sown with the copper hoe, picked with bare hands
+    [UnityTest] public IEnumerator 农田_铜锄头播一排_成熟的一把收三棵()
+    {
+        GameSession.ForgetState(); var st = SaveRules.NewGameState(1, starter: "fox"); var f = HomeIslandLayout.Generate().FarmRect;
+        var row = Enumerable.Range(0, 3).Select(i => Farm.PlotKey(f.x + i, f.y + 1)).ToArray(); var carrot = GameData.Crops["carrot"];
+        void Bed(GameState s, bool ripe) { foreach (var k in row) Farm.Of(s).plots[k] = new FarmPlot { tilled = true, crop = ripe ? "carrot" : null, days = ripe ? carrot.days : 0 }; }
+        int Sown(GameState s) => row.Count(k => Farm.PlotOf(s, k).crop != null);
+        Bed(st, false); Inventory.AddItem(st.inventory, carrot.seed, 8); GameSession.UseState(st); yield return Load("HomeIsland"); yield return Frames(2);
+        var g = GameSession.I; Stand(HomeIslandLayout.TileToWorld(f.x + 1, f.y + 1)); yield return null;
+        Assert.AreEqual("播种", g.CurrentSpot()?.verb); g.Act(g.CurrentSpot()); Assert.AreEqual(1, Sown(g.S), "普通锄头：一次一格");
+        Bed(g.S, false); g.S.toolUps = new System.Collections.Generic.List<string> { "hoe" }; yield return new WaitForSeconds(1.2f);
+        int seeds = Inventory.CountOf(g.S.inventory, carrot.seed); g.Act(g.CurrentSpot()); Assert.AreEqual(3, Sown(g.S), "铜锄头：一排三格"); Assert.AreEqual(seeds - 3, Inventory.CountOf(g.S.inventory, carrot.seed));
+        Bed(g.S, true); g.S.toolUps = null; yield return new WaitForSeconds(1.2f); Assert.AreEqual("收获", g.CurrentSpot()?.verb);
+        int had = Inventory.CountOf(g.S.inventory, carrot.crop); g.Act(g.CurrentSpot()); yield return new WaitForSeconds(.45f); Shot("harvest_row");
+        Assert.AreEqual(had + 3, Inventory.CountOf(g.S.inventory, carrot.crop), "一把收三棵"); Assert.AreEqual(0, Sown(g.S)); Assert.IsTrue(row.All(k => Farm.PlotOf(g.S, k).tilled));
+    }
+
     // 12-23 (Claude): the ship leaves its berth with the traveller aboard, and the trip is the one GoTo makes.
     [UnityTest] public IEnumerator 登船起飞_主角上船_到家后存档正确()
     {

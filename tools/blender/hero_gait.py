@@ -40,20 +40,24 @@ SIDES = (('Left_', '.L', 1), ('Right_', '.R', -1))
 # strike  sole pitch at contact, toe up +   flat / rise   share of the stance when it is flat / when the heel leaves
 # off     sole pitch at toe-off             reach  how far the stance is centred ahead of (+) or behind (-) the hip
 # swing   (share of the swing, x ahead of the hip, ankle height, sole pitch)
+# pelvis  (lean, wave of the lean, turn, tip)   chest (lean, turn, tip)   head (nod, tip)
+# arm     (middle, swing, fold of the elbow, held off the body, turned in)   whip: the elbow opens behind and closes in front by so much
+# drag    how late the elbow, the hand and the head are (shares of a stride). 12-24 (Claude, owner: "人物动作还是僵硬死板"): the trunk hardly moved and
+#         every joint arrived at once. Now the hips swing, the chest answers against them, elbows, hands and head follow one after the other.
 GAITS = {
-    'walk': dict(frames=38, speed=.74, duty=.61, drop=.0135, bob=(.0105, .0), strike=17, flat=.17, rise=.54, off=-46,
-                 reach=-.006, spread=.060, toe_out=7, sway=.012, pelvis=(3.0, 1.0, 6.0, 3.2), chest=(3.0, -6.0, 1.6),
-                 head=(1.0, 1.4), arm=(-2, 25, 10, 12, -10), shoulder=(3.0, 1.0), fist=.30,
-                 swing=[(.30, -.092, .128, -44), (.60, .022, .112, -13), (.86, .108, .094, 14)]),
-    'jog': dict(frames=26, speed=1.5, duty=.46, drop=.026, bob=(-.0100, .02), strike=11, flat=.15, rise=.46, off=-51,
-                reach=-.018, spread=.057, toe_out=6, sway=.009, pelvis=(6.0, 1.2, 7.0, 3.3), chest=(6.5, -8.5, 1.7),
-                head=(.8, 1.7), arm=(-6, 31, 48, 14, 0), shoulder=(4.4, 1.5), fist=.58,
+    'walk': dict(frames=36, speed=.80, duty=.60, drop=.0145, bob=(.0150, .0), strike=19, flat=.17, rise=.54, off=-48,
+                 reach=-.006, spread=.056, toe_out=7, sway=.021, pelvis=(2.5, 1.8, 10.0, 5.6), chest=(2.0, -11.0, 3.6),
+                 head=(-.5, 4.6), arm=(-2, 34, 17, 15, -8), whip=13, drag=(.055, .115, .11), shoulder=(6.0, 2.0), fist=.26,
+                 swing=[(.30, -.098, .140, -48), (.58, .026, .132, -14), (.85, .118, .102, 15)]),
+    'jog': dict(frames=28, speed=1.5, duty=.44, drop=.030, bob=(-.0165, .02), strike=11, flat=.15, rise=.46, off=-52,
+                reach=-.016, spread=.053, toe_out=6, sway=.014, pelvis=(5.5, 2.4, 11.0, 5.2), chest=(8.0, -14.0, 4.0),
+                head=(-3.0, 4.8), arm=(-6, 43, 52, 19, 2), whip=21, drag=(.055, .115, .11), shoulder=(8.5, 3.0), fist=.42,
                 swing=[(.28, -.165, .172, -64), (.57, .020, .152, -35), (.83, .135, .116, 2)]),
     # full stick: GameSession.SwapHero sets 2.4 m/s
-    'run': dict(frames=22, speed=2.4, duty=.34, drop=.036, bob=(-.0170, .025), strike=7, flat=.13, rise=.42, off=-54,
-                reach=-.022, spread=.053, toe_out=5, sway=.007, pelvis=(9.0, 1.5, 9.5, 3.6), chest=(11.5, -12.5, 2.2),
-                head=(-.5, 2.2), arm=(-11, 43, 74, 15, 7), shoulder=(6.5, 2.1), fist=.82,
-                swing=[(.27, -.178, .222, -85), (.55, .024, .186, -54), (.81, .152, .138, -6)]),
+    'run': dict(frames=24, speed=2.4, duty=.32, drop=.040, bob=(-.0255, .025), strike=7, flat=.13, rise=.42, off=-55,
+                reach=-.020, spread=.048, toe_out=5, sway=.010, pelvis=(10.0, 3.8, 14.0, 7.0), chest=(17.5, -19.0, 6.0),
+                head=(-8.0, 6.0), arm=(-10, 57, 80, 20, 9), whip=27, drag=(.055, .110, .11), shoulder=(12.0, 4.2), fist=.56,
+                swing=[(.27, -.190, .236, -90), (.55, .030, .206, -56), (.81, .172, .152, -6)]),
 }
 
 
@@ -62,25 +66,25 @@ GAITS = {
 FOLK = {
     # short legs under a wide skirt, a stiff ankle joint high in the sock: small quick steps, elbows bent, rocking a little
     'B01_npc_granny': dict(metres=1.2851, walk=dict(like='walk', lift=.72, turn=.36, frames=34, speed=.58, duty=.66, drop=.010, bob=(.0065, 0),
-        strike=7, flat=.2, rise=.62, off=-17, reach=.004, spread=.076, toe_out=9, sway=.017, pelvis=(1.5, .6, 4.5, 3.8), chest=(6.5, -3.5, 2.6),
-        head=(-1.0, 1.5), arm=(7, 14, 38, 21, 2), shoulder=(1.8, .6), fist=.22),
+        strike=7, flat=.2, rise=.62, off=-17, reach=.004, spread=.076, toe_out=9, sway=.026, pelvis=(1.5, 1.2, 6.5, 6.2), chest=(6.0, -7.0, 5.0),
+        head=(-2.5, 4.6), arm=(7, 21, 40, 22, 2), whip=10, drag=(.05, .11, .12), shoulder=(4.0, 1.6), fist=.22),
         run=dict(like='jog', lift=.62, turn=.36, frames=26, speed=1.15, duty=.52, drop=.018, bob=(-.0050, .02), strike=5, flat=.18, rise=.5,
-        off=-23, reach=-.004, spread=.074, toe_out=8, sway=.013, pelvis=(3, .8, 5.5, 3.6), chest=(9.5, -5, 2.4), head=(.5, 1.6),
-        arm=(3, 19, 62, 22, 6), shoulder=(2.6, 1.0), fist=.35)),
+        off=-23, reach=-.004, spread=.074, toe_out=8, sway=.020, pelvis=(3, 1.8, 8.0, 6.0), chest=(9.0, -9, 4.6), head=(-2.0, 4.4),
+        arm=(3, 27, 64, 23, 6), whip=13, drag=(.05, .11, .12), shoulder=(5.0, 2.2), fist=.35)),
     # a carpenter: long arms swinging from square shoulders, heavy boots set down wide
     'B02_npc_ali': dict(metres=1.3034, walk=dict(like='walk', lift=1.0, turn=1, frames=32, speed=.86, duty=.61, drop=.016, bob=(.0100, 0),
-        strike=15, flat=.17, rise=.54, off=-40, reach=-.004, spread=.086, toe_out=12, sway=.014, pelvis=(2.0, 1.1, 7.5, 3.8), chest=(2.0, -8.5, 2.6),
-        head=(0, 1.6), arm=(-2, 31, 15, 15, -8), shoulder=(4.0, 1.3), fist=.46),
+        strike=17, flat=.17, rise=.54, off=-42, reach=-.004, spread=.082, toe_out=12, sway=.025, pelvis=(1.5, 1.8, 11.0, 5.8), chest=(1.0, -13.0, 4.8),
+        head=(-1, 3.2), arm=(-2, 37, 20, 17, -8), whip=13, drag=(.055, .12, .10), shoulder=(7.5, 2.6), fist=.42),
         run=dict(like='run', lift=1.0, turn=1, frames=22, speed=2.4, duty=.34, drop=.038, bob=(-.0165, .025), strike=7, flat=.13, rise=.42,
-        off=-52, reach=-.022, spread=.078, toe_out=9, sway=.009, pelvis=(8.0, 1.5, 10, 3.8), chest=(10, -13, 2.6), head=(-.5, 2.4),
-        arm=(-10, 46, 70, 17, 5), shoulder=(6.5, 2.0), fist=.80)),
+        off=-52, reach=-.022, spread=.074, toe_out=9, sway=.012, pelvis=(7.5, 3.0, 14, 6.0), chest=(13, -18, 5.0), head=(-4.5, 4.2),
+        arm=(-10, 54, 76, 20, 6), whip=24, drag=(.055, .11, .11), shoulder=(11, 3.8), fist=.62)),
     # light on her feet, elbows tucked, hands a little in front of the wide cuffs and skirt
     'B03_npc_lumi': dict(metres=1.3257, walk=dict(like='walk', lift=.9, turn=1, frames=32, speed=.82, duty=.60, drop=.012, bob=(.0100, 0),
-        strike=13, flat=.16, rise=.52, off=-44, reach=-.004, spread=.066, toe_out=4, sway=.010, pelvis=(1.5, 1.0, 6.5, 3.4), chest=(1.5, -5, 1.6),
-        head=(.5, 2.0), arm=(3, 17, 30, 18, 6), shoulder=(2.4, .8), fist=.26),
+        strike=13, flat=.16, rise=.52, off=-46, reach=-.004, spread=.056, toe_out=3, sway=.021, pelvis=(1.0, 1.6, 10.0, 6.4), chest=(.5, -9, 4.2),
+        head=(-1.0, 4.4), arm=(3, 25, 32, 22, 6), whip=12, drag=(.06, .13, .12), shoulder=(4.8, 1.8), fist=.18),
         run=dict(like='run', lift=.86, turn=.9, frames=22, speed=1.9, duty=.37, drop=.030, bob=(-.0145, .025), strike=8, flat=.13, rise=.42,
-        off=-50, reach=-.018, spread=.060, toe_out=3, sway=.007, pelvis=(6.5, 1.3, 8.5, 3.6), chest=(8, -9, 2.0), head=(-.5, 2.4),
-        arm=(-3, 29, 74, 19, 9), shoulder=(4.6, 1.8), fist=.48)),
+        off=-50, reach=-.018, spread=.054, toe_out=3, sway=.011, pelvis=(6.0, 2.8, 12, 5.6), chest=(9.5, -14, 4.4), head=(-3.5, 4.4),
+        arm=(-3, 38, 76, 23, 9), whip=18, drag=(.06, .12, .12), shoulder=(8, 3.2), fist=.36)),
 }
 
 
@@ -250,11 +254,12 @@ def author(rig, g):
 
     # ---- trunk: answers the pelvis, a little late
     c_lean, c_twist, c_roll = g['chest']
-    chest = rz(c_twist * np.sin(w * (t - .015))) * ry(c_roll * np.cos(w * (t - .05))) * \
-        rx(c_lean + wave * .8 * np.cos(2 * w * (t - .17)))
-    nod, sway_h = g['head']
-    head = rz(-.10 * c_twist * np.sin(w * (t - .06))) * ry(-sway_h * np.cos(w * (t - .10))) * \
-        rx(nod + .9 * wave * np.cos(2 * w * (t - .24)))
+    chest = rz(c_twist * np.sin(w * (t - .025))) * ry(c_roll * np.cos(w * (t - .06))) * \
+        rx(c_lean + wave * .9 * np.cos(2 * w * (t - .17)))
+    nod, sway_h = g['head']; d_elbow, d_hand, d_head = g.get('drag', (.035, .075, .10))
+    # the eyes stay on the way ahead; the head tips after the shoulders and dips a moment after each landing
+    head = rz(-.12 * c_twist * np.sin(w * (t - .06))) * ry(-sway_h * np.cos(w * (t - d_head))) * \
+        rx(nod + 1.15 * wave * np.cos(2 * w * (t - .17 - .6 * d_head)))
     D = {'Hips': hip_rot, 'Spine': mix(hip_rot, chest, .30), 'Chest': mix(hip_rot, chest, .66), 'UpperChest': chest,
          'Neck': mix(chest, head, .5), 'Head': head}
 
@@ -319,13 +324,13 @@ def author(rig, g):
     for side, suffix, sign in SIDES:
         # +1 = this arm is in front. The left arm leads with the right leg: that is when the left leg trails.
         def wave_at(late): return sign * np.sin(w * (t + .055 - late))
-        fwd, late, last = wave_at(0), wave_at(.035), wave_at(.075)
+        fwd, late, last = wave_at(0), wave_at(d_elbow), wave_at(d_hand)
         clav = chest * rz(sign * -s_twist * fwd) * ry(sign * -s_lift * (.4 + .6 * np.abs(fwd)))
         D[side + 'Shoulder'] = clav
         # the back swing is shorter and opens the elbow, the front swing folds it
         swing = mid + amp * np.where(fwd > 0, .86, 1.) * fwd
         apart = out + (3 + 5 * run) * np.maximum(0, -fwd)
-        bend = fold + (6 + 9 * run) * late + (4 + 5 * run) * np.cos(2 * w * (t - .08)) * run
+        bend = np.maximum(4, fold + g.get('whip', 6 + 9 * run) * late + (4 + 5 * run) * np.cos(2 * w * (t - .08)) * run)
         turn_arm = turn_in + 13 * run * np.maximum(0, late)
         # T-pose arm along +-x: lower it to the side, swing it about the hip axis, then roll it inwards
         lower = rx(-swing) * ry(sign * (90 - apart))
@@ -334,7 +339,7 @@ def author(rig, g):
         fore_rot = upper * rz(-sign * bend)
         D[side + 'LowerArm'] = fore_rot
         # knuckles trail the forearm
-        flick = (5 + 7 * run) * (last - late) * 2.2
+        flick = (13 + 7 * run) * (last - late) * 2.2      # the hand hangs behind the forearm and catches up
         D[side + 'Hand'] = fore_rot * rz(-sign * (4 + flick)) * rx(np.full(n, 10 * (1 - run)))
         D['elbow_vol' + suffix] = upper * rz(-sign * bend * .5)
         D['shoulder_vol' + suffix] = mix(clav, upper, .5)
@@ -357,10 +362,10 @@ def trunk_only(chest, k):
 
 
 def bake(fb, take, rig, g):
-    """Write the clip's curves over a take of the hero file."""
-    D, hips, _ = author(rig, g)
+    """Write the clip's curves over a take of the hero file. g['pose']: ready made (rotations, hips), one sample a frame."""
+    D, hips = g['pose'] if 'pose' in g else author(rig, g)[:2]
     n = g['n']
-    ticks = np.round(np.arange(n) * SECOND / FPS / OVER).astype(np.int64)
+    ticks = np.round(np.arange(n) * SECOND / FPS / g.get('over', OVER)).astype(np.int64)
     channels = fb.channels(take)
     still = R.from_quat(np.tile([0, 0, 0, 1.], (n, 1)))
     world = {}
@@ -417,7 +422,8 @@ def prepare(g):
     return g
 
 
-def build(out):
+def build(out, more=None):
+    """The hero's motion file: walk, jog, run and whatever `more` holds ({clip: dict(pose=, n=, over=1)})."""
     fb = AnimationFile(SOURCE)
     rig = Rig(fb)
     takes = aliases()
@@ -425,6 +431,10 @@ def build(out):
     fb.duplicate(takes['run'], names['jog'])
     for clip, g in GAITS.items():
         bake(fb, names[clip], rig, prepare(g))
+    for clip, g in (more(rig) if more else {}).items():
+        names[clip] = 'Armature|' + clip
+        if names[clip] not in fb.stacks: fb.duplicate(takes['run'], names[clip])
+        bake(fb, names[clip], rig, g)
     keep = {o.props[0] for o in fb.objects if o.id == b'NodeAttribute' or (o.id == b'Model' and o.props[2] != b'Mesh')}
     selected = set(names.values())
     for take in selected:
@@ -460,7 +470,7 @@ def build(out):
     return names, rig
 
 
-def build_folk(name, out):
+def build_folk(name, out, more=None):
     """A resident's own model file with new walk and run takes; mesh, skin and every other take stay as they are."""
     who = FOLK[name]
     fb = AnimationFile(SOURCE.parents[1] / name / (name + '.fbx'))
@@ -473,6 +483,10 @@ def build_folk(name, out):
         g['swing'] = [(s, x * k, tall + (z - was) * k * g['lift'], a * g['turn']) for s, x, z, a in GAITS[g['like']]['swing']]
         clips[clip] = prepare(g)
         bake(fb, 'Armature|' + clip, rig, g)
+    for clip, g in (more(rig) if more else {}).items():
+        take = 'Armature|' + clip
+        if take not in fb.stacks: fb.duplicate('Armature|idle', take)
+        bake(fb, take, rig, g)
     encode_bin.write(str(out), encode_element(fb.root), fb.version)
     return clips
 

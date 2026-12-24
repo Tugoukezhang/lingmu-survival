@@ -18,30 +18,31 @@ namespace Lingmu.Rules
     public static class Guide
     {
         // area + place: where the goal is done, for the arrow (Goals.cs); no area = done in a panel (`panel` opens via 「看看」)
-        public class Goal { public string id, text, stat, altStat, area, place, panel; public int n, altN; public Func<GameState, bool> check; }
+        // 12-25 (Claude, owner: "玩法和数值也需要优化"): gift + clover: what the player gets for the step, something the next one asks for. 建议
+        public class Goal { public string id, text, stat, altStat, area, place, panel; public int n, altN; public Func<GameState, bool> check; public int clover; public (string id, int n)[] gift; }
 
         // day 1 (docs/20, GPT review 11-21): catch first wild pet, gather, craft axe, come home, sleep;
         // day 2+: farm basics, care, storage/shipping, town shopping, and decorating the cottage.
         public static readonly Goal[] Goals =
         {
-            new Goal { id = "depart", text = "去飞艇码头，坐飞艇出发", check = s => s.player.area == "expedition" || Stat(s, "trips") > 0, area = "home", place = "dock" },
-            new Goal { id = "catch", text = "从背后靠近野生宠物，按「扔网」抓一只（首网必中）", stat = "catches", n = 1, area = "expedition", place = "wild" },
-            new Goal { id = "gather", text = "采集 3 次：靠近树、石头或草丛按互动", stat = "gather", n = 3, area = "expedition", place = "gather" },
+            new Goal { id = "depart", text = "去飞艇码头，坐飞艇出发", check = s => s.player.area == "expedition" || Stat(s, "trips") > 0, area = "home", place = "dock", gift = new[] { ("item_net_grass", 2) } },
+            new Goal { id = "catch", text = "从背后靠近野生宠物，按「扔网」抓一只（首网必中）", stat = "catches", n = 1, area = "expedition", place = "wild", clover = 20 },
+            new Goal { id = "gather", text = "采集 3 次：靠近树、石头或草丛按互动", stat = "gather", n = 3, area = "expedition", place = "gather", gift = new[] { ("item_wood", 2), ("item_stone", 2) } },
             // 12-13 (QX-S, save/flow): An early crafted axe can already be in storage.
-            new Goal { id = "axe", text = "点右上「制作」，做一把石斧（砍树一次得 3 木材）", check = s => Inventory.CountOf(s.inventory, "item_axe") > 0 || s.storage?.Any(it => it.id == "item_axe") == true, panel = "craft" },
-            new Goal { id = "return", text = "20 点会起雾，天黑前坐飞艇回家", stat = "returns", n = 1, altStat = "campSleeps", altN = 1, area = "expedition", place = "airship" },
+            new Goal { id = "axe", text = "点右上「制作」，做一把石斧（砍树一次得 3 木材）", check = s => Inventory.CountOf(s.inventory, "item_axe") > 0 || s.storage?.Any(it => it.id == "item_axe") == true, panel = "craft", clover = 10 },
+            new Goal { id = "return", text = "20 点会起雾，天黑前坐飞艇回家", stat = "returns", n = 1, altStat = "campSleeps", altN = 1, area = "expedition", place = "airship", gift = new[] { ("item_fish_roast", 1) } },
             // 12-13 (QX-S, save/flow): A camp night satisfies both the safe return and sleep goals.
-            new Goal { id = "sleep", text = "回帐篷睡觉。明早照料农田再去小镇", stat = "sleeps", n = 1, altStat = "campSleeps", altN = 1, area = "home", place = "tent" },
-            new Goal { id = "till", text = "站在农田上按互动，用锄头开垦一块地", check = s => Farm.Of(s).plots.Values.Any(p => p.tilled) || Stat(s, "plant") > 0, area = "home", place = "plot:till" },
-            new Goal { id = "plant", text = "在开垦好的农田播下种子", check = s => Stat(s, "plant") > 0 || Farm.Of(s).plots.Values.Any(p => p.crop != null), area = "home", place = "plot:plant" },
-            new Goal { id = "water", text = "给作物浇水（每天浇一次才会长）", check = s => Stat(s, "water") > 0 || Farm.Of(s).plots.Values.Any(p => p.watered), area = "home", place = "plot:water" },
-            new Goal { id = "care_pet", text = "点右上「伙伴」喂喂或摸摸伙伴（好感 + 成长）", check = s => Stat(s, "feed") > 0 || Stat(s, "pet") > 0, panel = "pets" },
+            new Goal { id = "sleep", text = "回帐篷睡觉。明早照料农田再去小镇", stat = "sleeps", n = 1, altStat = "campSleeps", altN = 1, area = "home", place = "tent", clover = 15 },
+            new Goal { id = "till", text = "站在农田上按互动，用锄头开垦一块地", check = s => Farm.Of(s).plots.Values.Any(p => p.tilled) || Stat(s, "plant") > 0, area = "home", place = "plot:till", gift = new[] { ("item_seed_carrot", 3) } },
+            new Goal { id = "plant", text = "在开垦好的农田播下种子", check = s => Stat(s, "plant") > 0 || Farm.Of(s).plots.Values.Any(p => p.crop != null), area = "home", place = "plot:plant", clover = 10 },
+            new Goal { id = "water", text = "给作物浇水（每天浇一次才会长）", check = s => Stat(s, "water") > 0 || Farm.Of(s).plots.Values.Any(p => p.watered), area = "home", place = "plot:water", gift = new[] { ("item_berry", 3) } },
+            new Goal { id = "care_pet", text = "点右上「伙伴」喂喂或摸摸伙伴（好感 + 成长）", check = s => Stat(s, "feed") > 0 || Stat(s, "pet") > 0, panel = "pets", clover = 15 },
             // 12-13 (QX-S, save/flow): Retain early actions even after taking goods back. Welcome furniture is not player work.
             // 12-13 (QX-N, numbers/story): Automatically banked shards don't teach a player how to deposit items.
-            new Goal { id = "storage", text = "去「仓库」存一件材料，省出背包空位", check = s => Stat(s, "deposit") > 0 || s.storage?.Any(it => !it.id.StartsWith("item_evo_shard_")) == true, area = "home", place = "storage", panel = "storage" },
-            new Goal { id = "ship", text = "去「出货箱」放入浆果或材料，明早换四叶草", check = s => Stat(s, "consigned") > 0 || Stat(s, "shipped") > 0 || Stat(s, "shippedValue") > 0 || Farm.Of(s).shipping.Count > 0, area = "home", place = "ship", panel = "ship" },
-            new Goal { id = "buy_book", text = "去风铃小镇或点「看看」，在杂货铺买本技能书", check = s => Stat(s, "buyBook") > 0 || Stat(s, "learn") > 0 || s.inventory.Any(st => GameData.Item(st.id)?.book != null) || (s.storage != null && s.storage.Any(st => GameData.Item(st.id)?.book != null)), panel = "shop" },
-            new Goal { id = "decorate", text = "进小屋点「布置板」，摆出第一件家具", check = s => Stat(s, "decorate") > 0, area = "house", place = "decorate", panel = "decorate" },
+            new Goal { id = "storage", text = "去「仓库」存一件材料，省出背包空位", check = s => Stat(s, "deposit") > 0 || s.storage?.Any(it => !it.id.StartsWith("item_evo_shard_")) == true, area = "home", place = "storage", panel = "storage", clover = 10 },
+            new Goal { id = "ship", text = "去「出货箱」放入浆果或材料，明早换四叶草", check = s => Stat(s, "consigned") > 0 || Stat(s, "shipped") > 0 || Stat(s, "shippedValue") > 0 || Farm.Of(s).shipping.Count > 0, area = "home", place = "ship", panel = "ship", clover = 10 },
+            new Goal { id = "buy_book", text = "去风铃小镇或点「看看」，在杂货铺买本技能书", check = s => Stat(s, "buyBook") > 0 || Stat(s, "learn") > 0 || s.inventory.Any(st => GameData.Item(st.id)?.book != null) || (s.storage != null && s.storage.Any(st => GameData.Item(st.id)?.book != null)), panel = "shop", clover = 20 },
+            new Goal { id = "decorate", text = "进小屋点「布置板」，摆出第一件家具", check = s => Stat(s, "decorate") > 0, area = "house", place = "decorate", panel = "decorate", clover = 40, gift = new[] { ("item_furn_plant", 1) } },
         };
 
         public static Dictionary<string, int> Stats(GameState s) => s.flags.stats ??= new Dictionary<string, int>();
@@ -65,17 +66,34 @@ namespace Lingmu.Rules
         }
 
         // 12-13 (QX-S, save/flow): Advance every already-satisfied step while keeping the original first-completion return value.
-        public static Goal Check(GameState s)
+        public static Goal Check(GameState s) => Check(s, out _);
+        public static Goal Check(GameState s, out Given given)
         {
             var g = State(s);
-            Goal first = null;
+            Goal first = null; given = new Given();
             while (Current(s) is Goal goal && Progress(s, goal) >= (goal.check != null ? 1 : goal.n))
             {
                 first ??= goal;
                 g.step++;
+                Give(s, goal, given);
             }
             return first;
         }
+
+        // 12-25 (Claude): the first hour had fourteen lessons and not one present: a line of text, then the next order. Small useful things, 150 clover and a pot plant in all,
+        // paid once; steps that a save has already behind it pay nothing. A full bag sends them to the storage at home. 建议
+        public class Given { public int clover; public bool stored; public readonly List<(string id, int n)> items = new List<(string, int)>(); }
+        static void Give(GameState s, Goal goal, Given given)
+        {
+            s.clover += goal.clover; given.clover += goal.clover;
+            foreach (var (id, n) in goal.gift ?? Array.Empty<(string, int)>())
+            {
+                if (!Inventory.AddItem(s.inventory, id, n, Crafting.BagSlots(s))) { Inventory.AddItem(s.storage ??= new List<ItemStack>(), id, n, int.MaxValue); given.stored = true; }
+                given.items.Add((id, n));
+            }
+        }
+        public static string GiftText(int clover, IEnumerable<(string id, int n)> items) => string.Join("、",
+            (items ?? Array.Empty<(string, int)>()).Select(x => $"{GameData.Item(x.id).name} +{x.n}").Concat(clover > 0 ? new[] { $"四叶草 +{clover}" } : Array.Empty<string>()));
 
         // 12-13 (QX-S, save/flow): Chapter completion retires even a stale or previously disabled tutorial.
         public static bool Done(GameState s) => s.world?.lighthouseBossDone == true || State(s).step >= Goals.Length;

@@ -471,6 +471,8 @@ namespace Lingmu.UI
     // 12-13 (QU, review round 10): Check the camera, safe area and foot shadows after their Updates and before coroutine captures. 建议
     // 12-23 (Claude): Over the hero's shoulder, waist up, on whichever side is clear. The old two-shot from the side left both faces the
     // size of a coin. Whatever small thing stands between the lens and the speaker steps out of the picture until the talk is over. 建议
+    // 12-24 (Claude, owner: "人物面部…尤其是npc"): the shoulder filled a sixth of the picture and the face still a fifth of its height. Now a portrait: a longer lens, waist up,
+    // the hero on our side of it, and eyes that look through the glass. 建议
     [DefaultExecutionOrder(190)]
     internal sealed class TalkFocus : MonoBehaviour
     {
@@ -488,9 +490,10 @@ namespace Lingmu.UI
         float side, separation, started0;
         bool framed;
         // The page is rebuilt when a tab changes. The next one takes the lens over where this one left it.
-        static Vector3 leftEye; static Quaternion leftView; static int leftAt = -10;
-        Vector3 fromEye; Quaternion fromView; bool resumed;
-        const float Swing = .56f, Ease = .62f, Close = .58f;    // radians off the line of the talk; seconds; screen heights per metre
+        static Vector3 leftEye; static Quaternion leftView; static float leftFov; static int leftAt = -10;
+        Vector3 fromEye; Quaternion fromView; float fromFov; bool resumed;
+        const float Swing = .62f, Ease = .62f, Close = .80f, Glass = 32;    // radians off the line of the talk; seconds; screen heights per metre; degrees
+        static readonly float Spread = 2 * Mathf.Tan(Glass * .5f * Mathf.Deg2Rad);
         readonly Vector3[] corners = new Vector3[4];
         Camera cam;
         OrbitCamera orbit;
@@ -530,7 +533,7 @@ namespace Lingmu.UI
                 aside = hero.InverseTransformVector(delta - along * separation);
                 model.rotation = Quaternion.FromToRotation(mover.Facing, along) * model.rotation;
                 resumed = Time.frameCount - leftAt <= 1;
-                fromEye = leftEye; fromView = leftView; started0 = Time.unscaledTime;
+                fromEye = leftEye; fromView = leftView; fromFov = leftFov; started0 = Time.unscaledTime;
             }
             void Track(Transform actor)
             {
@@ -586,7 +589,7 @@ namespace Lingmu.UI
         Vector3 Lens(Quaternion look, Vector2 target, float depth)
         {
             var face = speaker.position + Vector3.up * (GameSession.HeroHeight * .72f);
-            float perPixel = depth * 2 / (cam.pixelHeight * cam.projectionMatrix.m11);
+            float perPixel = depth * Spread / cam.pixelHeight;
             var off = new Vector3((target.x - cam.pixelRect.center.x) * perPixel, (target.y - cam.pixelRect.center.y) * perPixel, depth);
             var at = face - look * off;
             // A step up behind the hero must not swallow the lens.
@@ -609,8 +612,7 @@ namespace Lingmu.UI
 
             var lens = cam.transform;
             if (!framed || lens.position != framedEye) { eye = lens.position; view = lens.rotation; }
-            float scale = cam.pixelHeight * Close;
-            float depth = cam.pixelHeight * cam.projectionMatrix.m11 * .5f / scale;
+            float depth = 1 / (Spread * Close);
             var target = new Vector2(Mathf.Lerp(stage.xMin, stage.xMax, .56f), Mathf.Lerp(stage.yMin, stage.yMax, .54f));
             if (side == 0)
             {
@@ -626,8 +628,9 @@ namespace Lingmu.UI
             var goal = Lens(look, target, depth + .16f * Mathf.Exp(-t * .55f));
             float u = 1 - Mathf.Pow(1 - Mathf.Clamp01(t / Ease), 3);
             lens.SetPositionAndRotation(Vector3.Lerp(resumed ? fromEye : eye, goal, u), Quaternion.Slerp(resumed ? fromView : view, look, u));
+            if (orbit) cam.fieldOfView = Mathf.Lerp(resumed ? fromFov : orbit.PlayFov, Glass, u);
             framedEye = lens.position; framedView = lens.rotation;
-            framed = true;
+            framed = true; Lingmu.World.CharacterLife.Lens = goal + Vector3.down * .06f;
             Lingmu.World.FaceBoard.Hold(Vector3.Lerp(speaker.position + Vector3.up * (GameSession.HeroHeight * .72f), lens.position, .6f) + Vector3.up * .35f);
         }
 
@@ -680,7 +683,9 @@ namespace Lingmu.UI
                 if (Silhouette(parts, out var bounds))
                 {
                     if (actor.root == speaker) reserved = bounds;
-                    else if (actor.root != hero)
+                    // the hero's back leaves the picture while the lens is still under way
+                    else if (actor.root == hero) covered = Time.unscaledTime - started0 > Ease * .3f;
+                    else
                         covered = cam.WorldToScreenPoint(actor.root.position).z < front && (bounds.Overlaps(reserved) || bounds.height > cam.pixelHeight * .55f);
                 }
                 if (covered ? hidden.Add(parts) : hidden.Remove(parts))
@@ -694,12 +699,12 @@ namespace Lingmu.UI
         {
             // 12-13 (QX-H, characters): Release the speaker on a page change or close, including interrupted talks.
             if (listener && listener.Speaker == speaker) listener.Speaker = null;
-            listener = null; if (framed) Lingmu.World.FaceBoard.Away();
+            listener = null; if (framed) { Lingmu.World.FaceBoard.Away(); Lingmu.World.CharacterLife.Lens = null; }
             if (framed && cam && cam.transform.position == framedEye)
             {
-                leftEye = framedEye; leftView = framedView; leftAt = Time.frameCount;
+                leftEye = framedEye; leftView = framedView; leftFov = cam.fieldOfView; leftAt = Time.frameCount;
                 cam.transform.SetPositionAndRotation(eye, view);
-                if (orbit) orbit.GlideFrom(framedEye, framedView, .5f);
+                if (orbit) orbit.GlideFrom(framedEye, framedView, .5f, leftFov);
             }
             framed = false;
             if (model) { model.localPosition = modelHome; model.localRotation = modelTurn; model = null; }

@@ -31,7 +31,7 @@ public static class ShowcaseFilm
         var person = lead ? hero : Object.FindObjectsByType<NpcIdle>(FindObjectsSortMode.None).First(n => n.name.EndsWith("_" + who)).transform;
         var idle = person.GetComponent<NpcIdle>(); var life = person.GetComponentInChildren<CharacterLife>(); var anim = life.GetComponent<Animator>();
         Vector3 oldPlace = person.position; var oldTurn = person.rotation; var oldMap = mover.map; float oldLens = cam.fieldOfView; var oldCull = anim.cullingMode;
-        anim.cullingMode = AnimatorCullingMode.AlwaysAnimate; if (idle) idle.enabled = false; if (orbit) orbit.enabled = false; mover.map = null;
+        anim.cullingMode = AnimatorCullingMode.AlwaysAnimate; if (idle) { idle.enabled = false; anim.speed = 1; anim.Play("Move", 0, 0); } if (orbit) orbit.enabled = false; mover.map = null;
         var pal = Object.FindObjectsByType<CompanionActor>(FindObjectsSortMode.None).Where(a => a.gameObject.activeSelf).Select(a => a.gameObject).ToArray(); var follower = Object.FindAnyObjectByType<LeadPetFollower>(); if (follower) follower.enabled = false; foreach (var p in pal) p.SetActive(false);
         var floor = Floor(); person.SetPositionAndRotation(Stage, Quaternion.Euler(0, lead ? person.eulerAngles.y : 180, 0)); if (lead) mover.FaceTowards(Stage + Vector3.back, true);
         var look = Quaternion.LookRotation(Quaternion.Euler(0, v[1], 0) * Vector3.forward) * Quaternion.Euler(v[2], 0, 0);
@@ -51,7 +51,7 @@ public static class ShowcaseFilm
                 if (every > 0 && shown++ % every == 0) HomeIslandPlayTests.Photo(Path.Combine(into, (shown / every).ToString("0000") + ".jpg"), false, size[0], size[1]);
             }
         }
-        string key = who;
+        string key = who; var own = lead ? null : new Performance(anim);      // NpcIdle is off here: somebody has to say what the whole body does
         IEnumerator Go(Vector2 way, float push, float time)
         {
             if (lead) { stick = way.normalized * push; yield return For(time); stick = PlayerMover.Stick = Vector2.zero; yield break; }
@@ -59,14 +59,14 @@ public static class ShowcaseFilm
             for (int n = Mathf.RoundToInt(time * 30); n > 0; n--)
             {
                 float dt = Time.deltaTime; var to = Quaternion.LookRotation(flat); person.rotation = Quaternion.RotateTowards(person.rotation, to, 230 * dt);
-                v0 = Quaternion.Angle(person.rotation, to) > 60 ? 0 : Mathf.MoveTowards(v0, pace, dt * 6); person.position += flat.normalized * (v0 * dt); NpcIdle.SetPace(anim, key, v0, true);
+                v0 = Quaternion.Angle(person.rotation, to) > 60 ? 0 : Mathf.MoveTowards(v0, pace, dt * 6); person.position += flat.normalized * (v0 * dt); NpcIdle.SetPace(anim, key, v0, true); own?.Drive(v0 > .05f, false, false, dt);
                 yield return For(1 / 30f);
             }
             NpcIdle.SetPace(anim, key, 0, true);
         }
         IEnumerator Stand(float time)
         {
-            for (int n = Mathf.RoundToInt(time * 30); n > 0; n--) { if (!lead) NpcIdle.SetPace(anim, key, 0, true); yield return For(1 / 30f); }
+            for (int n = Mathf.RoundToInt(time * 30); n > 0; n--) { if (!lead) { NpcIdle.SetPace(anim, key, 0, true); own.Drive(false, what == "acts", what == "idle", Time.deltaTime); } yield return For(1 / 30f); }
         }
         switch (what)
         {
@@ -102,7 +102,7 @@ public static class ShowcaseFilm
         }
         trace.Save(Path.Combine(folder, "film", name), every);
         PlayerMover.Stick = Vector2.zero; Object.Destroy(trace); Object.Destroy(lens); Object.Destroy(floor); mover.map = oldMap; cam.fieldOfView = oldLens; anim.cullingMode = oldCull; person.SetPositionAndRotation(oldPlace, oldTurn);
-        if (idle) idle.enabled = true; if (orbit) { orbit.enabled = true; orbit.Snap(); }
+        if (own != null) { own.Forget(); NpcIdle.Attend(anim); anim.CrossFadeInFixedTime("Move", .1f); } if (idle) idle.enabled = true; if (orbit) { orbit.enabled = true; orbit.Snap(); }
         foreach (var p in pal) if (p) p.SetActive(true); if (follower) follower.enabled = true;
         Debug.Log($"[Film] {name}: {trace.Frames} frames"); yield return null;
     }

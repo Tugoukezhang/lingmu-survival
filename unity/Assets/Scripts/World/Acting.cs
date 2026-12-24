@@ -84,6 +84,8 @@ namespace Lingmu.World
             public Vector3 pCollar, pUpper, pFore, pHand; public float a, b;
             public Spring sCollar, sUpper, sFore, sHand; public readonly float[] fold = new float[6], rate = new float[6];
             public Hold from, now; public bool busy;                // busy: this arm does something
+            public Quaternion oCollar, oUpper, oFore, oHand;        // where it was when the gesture changed
+            public void Keep() { oCollar = sCollar.turn; oUpper = sUpper.turn; oFore = sFore.turn; oHand = sHand.turn; }
             public Vector3 size;
         }
 
@@ -139,7 +141,8 @@ namespace Lingmu.World
         {
             dt = Mathf.Min(dt, .1f); since += dt; float k = snap ? 1 : Smooth(since / .34f); var g = table[act];
             Vector3 Side(Vector3 v) => mirrored ? new Vector3(v.x, -v.y, -v.z) : v;
-            Vector3 b = on ? Side(g.body) * k : Vector3.zero, h = on ? Side(g.head) * k : Vector3.zero;
+            // 12-24 (Claude): twice as far as the table was first drawn: from the game's distance a gesture has to come out of the back, not the elbow
+            Vector3 b = on ? Side(g.body) * (2 * k) : Vector3.zero, h = on ? Side(g.head) * (1.3f * k) : Vector3.zero;
             if (snap) { trunk = b; nod = h; trunkRate = nodRate = default; return; }
             if (dt <= 0) return;
             trunk = Vector3.SmoothDamp(trunk, b, ref trunkRate, .13f, 400, dt); nod = Vector3.SmoothDamp(nod, h, ref nodRate, .10f, 400, dt);
@@ -155,7 +158,7 @@ namespace Lingmu.World
                 leftHand = next == act ? (mirrored ? side < .30f : side < -.30f) : side < 0;
             }
             if (next == act && leftHand == mirrored) return;
-            foreach (var arm in arms) arm.from = arm.now;
+            foreach (var arm in arms) { arm.from = arm.now; arm.Keep(); }
             act = next; mirrored = leftHand; since = 0;
         }
 
@@ -279,17 +282,29 @@ namespace Lingmu.World
         {
             bool gap = last < Time.frameCount - 1; last = Time.frameCount; var frame = Frame; dt = Mathf.Min(dt, .1f);
             if (gap || snap) { weight = 0; facing = frame; }
+            bool home = act == HandAct.Rest && !snap;                         // back to the clip: the springs carry the arms there, then let go
+            if (home && (weight <= 0 || since > 1.1f)) on = false;
+            if (on && weight is > 0 and < 1)
+                foreach (var arm in arms)
+                {
+                    // called back while they were letting go: start from what is seen
+                    float seen = Smooth(weight);
+                    arm.sCollar.Rest(Quaternion.Slerp(arm.collar.Turn, arm.sCollar.turn, seen)); arm.sUpper.Rest(Quaternion.Slerp(arm.upper.Turn, arm.sUpper.turn, seen));
+                    arm.sFore.Rest(Quaternion.Slerp(arm.fore.Turn, arm.sFore.turn, seen)); arm.sHand.Rest(Quaternion.Slerp(arm.hand.Turn, arm.sHand.turn, seen)); arm.Keep();
+                }
             if (on && weight <= 0)
             {
                 // set off from the pose the clip has now
                 foreach (var arm in arms)
                 {
-                    arm.sCollar.Rest(arm.collar.Turn); arm.sUpper.Rest(arm.upper.Turn); arm.sFore.Rest(arm.fore.Turn); arm.sHand.Rest(arm.hand.Turn);
+                    arm.sCollar.Rest(arm.collar.Turn); arm.sUpper.Rest(arm.upper.Turn); arm.sFore.Rest(arm.fore.Turn); arm.sHand.Rest(arm.hand.Turn); arm.Keep();
                     if (gap || snap) { arm.from = arm.now = Moment(arm); Curl(arm, 0, true); }
                 }
                 if (gap) since = 9;
             }
-            weight = on ? 1 : Mathf.MoveTowards(weight, 0, dt * 5);
+            weight = on ? 1 : Mathf.MoveTowards(weight, 0, dt * 5); float share = Smooth(weight);
+            // 12-25 (Claude): on film the hands left a gesture at full speed in the first frame. An arm has weight: it gathers way. 建议
+            float under = snap || still || since > 1 ? 1 : Smooth(since / (home ? .36f : act == HandAct.Startle ? .07f : .16f));
             // arms stay behind for a moment when the body turns under them
             var swing = Quaternion.Inverse(frame) * facing; facing = frame; float turned = Quaternion.Angle(Quaternion.identity, swing);
             if (turned > 40 || still) swing = Quaternion.identity; else swing = Quaternion.Slerp(Quaternion.identity, swing, .5f);
@@ -303,6 +318,8 @@ namespace Lingmu.World
                 // a hand on its way swings outwards, clear of the belly and the sleeve
                 if (!done) arm.now.wrist += new Vector3(.13f, 0, .15f) * (far * Mathf.Sin(Mathf.PI * Smooth(since / pace)));
                 Solve(arm, arm.now, headTurn, headNow, out var collar, out var upper, out var fore, out var hand);
+                if (home) { collar = arm.collar.Turn; upper = arm.upper.Turn; fore = arm.fore.Turn; hand = arm.hand.Turn; }
+                if (under < 1) { collar = Quaternion.Slerp(arm.oCollar, collar, under); upper = Quaternion.Slerp(arm.oUpper, upper, under); fore = Quaternion.Slerp(arm.oFore, fore, under); hand = Quaternion.Slerp(arm.oHand, hand, under); }
                 if (snap || still) { arm.sCollar.Rest(collar); arm.sUpper.Rest(upper); arm.sFore.Rest(fore); arm.sHand.Rest(hand); }
                 else
                 {
@@ -313,8 +330,8 @@ namespace Lingmu.World
                         arm.sCollar.Follow(collar, 3.2f, 1, h); arm.sUpper.Follow(upper, 2.6f, .84f, h); arm.sFore.Follow(fore, 3.1f, .74f, h); arm.sHand.Follow(hand, 3.6f, .62f, h);
                     }
                 }
-                if (weight > 0) { arm.collar.Put(arm.sCollar.turn, weight); arm.upper.Put(arm.sUpper.turn, weight); arm.fore.Put(arm.sFore.turn, weight); arm.hand.Put(arm.sHand.turn, weight); }
-                Curl(arm, dt, snap || still); float grip = Mathf.Max(weight, fingers); if (grip > 0) Close(arm, grip);
+                if (weight > 0) { arm.collar.Put(arm.sCollar.turn, share); arm.upper.Put(arm.sUpper.turn, share); arm.fore.Put(arm.sFore.turn, share); arm.hand.Put(arm.sHand.turn, share); }
+                Curl(arm, dt, snap || still); float grip = Mathf.Max(share, fingers); if (grip > 0) Close(arm, grip);
                 if (palm != 1) arm.hand.bone.localScale = arm.size * palm;
             }
         }
@@ -351,7 +368,7 @@ namespace Lingmu.World
     {
         sealed class Leg
         {
-            public Transform thigh, shin, foot; public Quaternion a, b, c, ra, rb, rc; public bool written;
+            public Transform thigh, shin, foot, toes; public Quaternion a, b, c, ra, rb, rc; public bool written, raised; public float low = 9;      // low: how high the ball of the foot is on the ground
             public Vector3 spot, from; public float yaw, fromYaw, step = -1;
             public void Restore()
             {
@@ -368,8 +385,8 @@ namespace Lingmu.World
             foreach (var j in joints)
                 switch (j.name)
                 {
-                    case "Left_UpperLeg": f.legs[0].thigh = j; break; case "Left_LowerLeg": f.legs[0].shin = j; break; case "Left_Foot": f.legs[0].foot = j; break;
-                    case "Right_UpperLeg": f.legs[1].thigh = j; break; case "Right_LowerLeg": f.legs[1].shin = j; break; case "Right_Foot": f.legs[1].foot = j; break;
+                    case "Left_UpperLeg": f.legs[0].thigh = j; break; case "Left_LowerLeg": f.legs[0].shin = j; break; case "Left_Foot": f.legs[0].foot = j; break; case "Left_Toes": f.legs[0].toes = j; break;
+                    case "Right_UpperLeg": f.legs[1].thigh = j; break; case "Right_LowerLeg": f.legs[1].shin = j; break; case "Right_Foot": f.legs[1].foot = j; break; case "Right_Toes": f.legs[1].toes = j; break;
                 }
             foreach (var l in f.legs) if (!l.thigh || !l.shin || !l.foot) return null;
             f.tall = Vector3.Distance(f.legs[0].thigh.position, f.legs[0].shin.position) + Vector3.Distance(f.legs[0].shin.position, f.legs[0].foot.position);
@@ -386,7 +403,13 @@ namespace Lingmu.World
             if (gap || !standing && weight <= 0) { weight = 0; foreach (var l in legs) { l.spot = l.foot.position; l.yaw = yaw; l.step = -1; } if (!standing) return; }
             if (standing && weight <= 0) foreach (var l in legs) { l.spot = l.foot.position; l.yaw = yaw; l.step = -1; }
             weight = Mathf.MoveTowards(weight, standing ? 1 : 0, dt * 7);
-            bool moving = legs[0].step >= 0 || legs[1].step >= 0;
+            foreach (var l in legs)
+            {
+                if (!l.toes) continue;
+                float up = l.toes.position.y - root.position.y; l.low = Mathf.Min(Mathf.Lerp(l.low, up, .1f * dt), up); l.raised = standing && up - l.low > .030f * tall;
+                if (l.raised) { l.step = -1; float k = 1 - Mathf.Exp(-14 * dt); l.spot = Vector3.Lerp(l.spot, l.foot.position, k); l.yaw = Mathf.LerpAngle(l.yaw, yaw, k); }
+            }
+            bool moving = legs[0].step >= 0 || legs[1].step >= 0 || legs[0].raised || legs[1].raised;
             if (!moving && standing)
             {
                 // the foot on the side they turn to goes first

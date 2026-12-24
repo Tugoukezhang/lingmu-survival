@@ -213,6 +213,7 @@ namespace Lingmu.World
             var f = Get(); if (!f) return;
             if (kind == "water") ToonFx.Splash(at, .34f);
             else if (kind == "dirt") ToonFx.Clods(at, .66f, FlipInk.Soil);
+            else if (kind == "leaf") ToonFx.Mown(at + Vector3.up * .06f, .62f);
         }
 
         // 12-12 (QT, precision round): Project a thin broken ring just above the receiving plane. 建议

@@ -448,6 +448,8 @@ public class QxN_Economy
                     if (Comfort.Paired(s, set.id) && !Comfort.Fitted(s, set.id)) { Buy(set.id, Comfort.Fit(s, set.id)); break; }
             spend += before - s.clover;
             Assert.AreEqual(2, Daily.Check(s).done.Count, "daily " + d);
+            // 12-25 (Claude): the presents of the beginner steps count as income
+            Guide.Check(s);
             int box = Farm.ShippingValue(s);
             Console.WriteLine($"{d} | {open} | {paid} | {s.clover - open - paid + spend} | {spend} | {s.clover} | {box} | {p.level} | {p.affection} | {string.Join("+", purchases)}");
             // 12-13 (QX-N, numbers/story): Report surplus on the comparison route without requiring these purchases. 建议

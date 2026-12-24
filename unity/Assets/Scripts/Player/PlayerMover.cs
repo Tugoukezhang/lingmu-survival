@@ -21,8 +21,8 @@ namespace Lingmu.Player
         public string HeldTool => held ? heldKey : null;
 
         FootDust dust;
-        float walk, bob, yaw, bank, spring, springV, previousPush, idleFor, nextFidget = 6.5f;
-        bool fidgeting;
+        float walk, bob, yaw, bank, spring, springV, previousPush;
+        Lingmu.World.Performance stage;
         Animator animator;
         float actionUntil = -1, nextFrom, nextHold, turnTo = float.NaN, frozenUntil;
         string nextAction;
@@ -96,7 +96,16 @@ namespace Lingmu.Player
         // 12-13 (QX-H, characters): Consume the already chosen interaction instead of scanning the scene twice.
         Lingmu.UI.GameUI hud;
         internal Lingmu.Game.Spot Prompt => hud && hud.isActiveAndEnabled ? hud.CharacterPrompt : null;
-        internal Transform Speaker { get; set; }
+        // Whom he listens to. The page has taken the input away by then, so the stance changes here.
+        Transform speaker;
+        internal Transform Speaker { get => speaker; set { if (speaker == value) return; speaker = value; if (!Acting && HeldTool == null) Attend(value); } }
+        // Into the stance of a talk or a scene, and out of it.
+        internal void Attend(bool on)
+        {
+            if (!animator || !animator.isActiveAndEnabled) return;
+            if (on) Lingmu.Game.NpcIdle.Attend(animator); else animator.CrossFadeInFixedTime(MoveState, .3f, 0);
+            stage?.Forget();
+        }
         internal Vector3 VisualForward => model ? model.rotation * (Quaternion.Inverse(baseRotation) * Vector3.forward) : Facing;
         CharacterLife life;
         System.Func<Vector3, bool> fits;
@@ -117,6 +126,7 @@ namespace Lingmu.Player
             // 12-13 (QX-H, characters): Awake has already swapped in H01. Use the measured contact velocity of its feet. 建议
             hud = FindAnyObjectByType<Lingmu.UI.GameUI>();
             life = CharacterLife.Bind(animator, transform, this, null);
+            stage = animator && animator.isHuman ? new Lingmu.World.Performance(animator) : null;
             gaits = animator && animator.isHuman ? Gait.Hero : new Gait[] { new(0, 0, 368), new(1, walkRef, 56), new(2, runRef, 30) };
             if (animator && animator.isHuman)
             {
@@ -392,10 +402,10 @@ namespace Lingmu.Player
 
 
         // Called after arm IK, including story frames where input is disabled.
-        internal void PoseHands(Vector3 carry, float strap, bool free)
+        internal void PoseHands(Vector3 carry, bool free)
         {
             bool bowl = carry.sqrMagnitude > .5f;
-            bool relaxed = free && isActiveAndEnabled && !held && !Acting && !Speaker && !fidgeting && walk < .05f;
+            bool relaxed = free && isActiveAndEnabled && !held && !Acting && !Speaker && (stage == null || stage.Calm) && walk < .05f;
             relaxedHands = Mathf.MoveTowards(relaxedHands, relaxed ? 1 : 0, Time.deltaTime * 6);
             float loose = free && !held && !Acting ? relaxedHands : 0;
             if (held)
@@ -404,9 +414,8 @@ namespace Lingmu.Player
                 grasp = Mathf.SmoothStep(0, 1, (Time.time - appear) / .12f);
             }
             else grasp = Mathf.MoveTowards(grasp, 0, Time.deltaTime * 7);
-            float pinch = Mathf.SmoothStep(0, .84f, (strap - .46f) / .54f);
             leftFingers.Pose(carry, bowl, 0, loose, 0);
-            rightFingers.Pose(carry, bowl, Mathf.Max(grasp, pinch), loose, pinch > 0 ? 0 : gripWidth);
+            rightFingers.Pose(carry, bowl, grasp, loose, gripWidth);
         }
 
         static void Curl(Transform joint, Vector3 toward, float weight)
@@ -514,8 +523,9 @@ namespace Lingmu.Player
             transform.position = SolidBody.PushOut(p, .25f, map ? fits : null);
             float advance = Vector3.Distance(origin, transform.position);
             walk = drive > 0 && dt > 0 ? Mathf.Min(drive, advance / Mathf.Max(.0001f, groundSpeed * dt)) : 0;
-            float roll = Mathf.Clamp(-Mathf.DeltaAngle(oldYaw, yaw) / Mathf.Max(.001f, dt) * .025f, -5.5f, 5.5f) * walk;
-            bank = Mathf.Lerp(bank, roll, 1 - Mathf.Exp(-dt * 10));
+            // 12-24 (Claude): he throws himself into a corner, and it takes him a moment to come up again
+            float roll = Mathf.Clamp(-Mathf.DeltaAngle(oldYaw, yaw) / Mathf.Max(.001f, dt) * .042f, -10f, 10f) * walk;
+            bank = Mathf.Lerp(bank, roll, 1 - Mathf.Exp(-dt * (Mathf.Abs(roll) > Mathf.Abs(bank) ? 10 : 6)));
             // 12-13 (QX-H, characters): Brake into a pivot and spring forward on actual departure, never move off the interaction tile. 建议
             springV += (walk - previousPush) * 3.0f; previousPush = walk;
             // Keep the same spring step at 30, 60 and 120 Hz, including the instant of release.
@@ -532,37 +542,21 @@ namespace Lingmu.Player
             model.localScale = Vector3.Scale(bindScale, new Vector3(1 + squash * .5f, 1 - squash, 1 + squash * .5f));
             model.localPosition = bindPos + Vector3.up * (animator ? 0 : Mathf.Abs(Mathf.Sin(bob)) * .07f * walk);
             // The running clip has its own forward lean. Tip the whole body only for the start and the stop.
-            model.localRotation = Quaternion.Euler(0, yaw, 0) * Quaternion.Euler(spring * 15 + (animator ? 0 : 6 * walk), 0, bank) * baseRotation;
+            model.localRotation = Quaternion.Euler(0, yaw, 0) * Quaternion.Euler(spring * 22 + (animator ? 0 : 6 * walk), 0, bank) * baseRotation;
             if (animator && Gesturing) animator.SetFloat(SpeedParam, Mathf.MoveTowards(animator.GetFloat(SpeedParam), 0, dt * 14));
-            if (!animator || actionUntil >= 0) { idleFor = 0; fidgeting = false; return; }
+            if (!animator || actionUntil >= 0) { stage?.Forget(); return; }
             float v = walk * groundSpeed;
-            if (push > .06f || v > .08f || (life && life.Caring))
-            {
-                idleFor = 0;
-                nextFidget = 6.5f;
-                if (fidgeting) { fidgeting = false; animator.CrossFadeInFixedTime("Move", .12f); }
-            }
-            else
-            {
-                idleFor += dt;
-                if (!fidgeting && idleFor >= nextFidget && animator.HasState(0, Animator.StringToHash("look_around")))
-                {
-                    fidgeting = true; animator.speed = 1; animator.CrossFadeInFixedTime("look_around", .32f);
-                    nextFidget = idleFor + Random.Range(8.5f, 13f);
-                }
-                else if (fidgeting && idleFor >= nextFidget - 5.2f)
-                {
-                    fidgeting = false; animator.CrossFadeInFixedTime("Move", .35f);
-                }
-            }
+            stage?.Drive(push > .06f || v > .08f || (life && life.Caring), Speaker, true, dt);
             // 12-13 (QX-H, characters): Damp release while the root stays put. 建议
             float param = Gait.Blend(gaits, v);
             float prior = animator.GetFloat(SpeedParam);
-            float blend = Mathf.MoveTowards(prior, param, dt * (param > prior ? 16f : 12f));
+            // 12-25 (Claude): to turn round he dropped into the stand and out of it again within a quarter of a second, and his arms flew. Now he turns on quick small steps. 建议
+            if (pivot) param = Mathf.Max(param, Mathf.Clamp(prior, .8f, 1.15f));
+            float blend = Mathf.MoveTowards(prior, param, dt * (param > prior ? 10f : 9f));
             animator.SetFloat(SpeedParam, blend);
             // 12-13 (QX-H, characters): A good-dream speed bonus scales the playback ceiling as well as world speed. 建议
             float limit = maxPlayback * Mathf.Max(1, SpeedMultiplier);
-            animator.speed = v > .05f ? Mathf.Clamp(v / Mathf.Max(.01f, Gait.Pace(gaits, blend)), .55f, limit) : 1;
+            animator.speed = v > .05f ? Mathf.Clamp(v / Mathf.Max(.01f, Gait.Pace(gaits, blend)), .55f, limit) : pivot ? 1.15f : 1;
         }
 
         static Vector2 ReadInput()

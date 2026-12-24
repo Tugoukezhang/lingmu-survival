@@ -131,9 +131,10 @@ namespace Lingmu.World
                         // 12-12 (QT, precision round): One key edge per role. LitRim mixes pale pigment into it, SkyRim only fills night shadows. Keep the guardian's battle overrides. 建议
                         bool hero = key == "hero" || key == "player", boss = key == "boss_guardian";
                         if (hero || key.StartsWith("pet_fox") || key.StartsWith("pet_pup") ||
-                            key.StartsWith("pet_acorn") || key.StartsWith("pet_shadecat"))
+                            key.StartsWith("pet_acorn") || key.StartsWith("pet_shadecat") || key.StartsWith("pet_starbear"))
                         {
-                            bool down = key.StartsWith("pet_pup") || key.StartsWith("pet_shadecat");
+                            // 12-25 (Claude): the bear was missing here. Its layers of hair stood two pixels apart and drew rings round the arms and ears
+                            bool down = key.StartsWith("pet_pup") || key.StartsWith("pet_shadecat") || key.StartsWith("pet_starbear");
                             t.SetTexture("_Plume", Resources.Load<Texture2D>(down ? "Textures/Down" : "Textures/Plume"));
                             t.SetFloat("_PlumeScale", hero ? 1.12f : .93f);
                         }
@@ -148,6 +149,9 @@ namespace Lingmu.World
                         t.SetVector("_Finish", new Vector4(paint == "pet_shark" ? 1 : 0, paint == "pet_shadecat" ? 1 : 0,
                             paint == "hero" ? 1 : 0, paint == "pet_acorn" ? 1 : 0));
                         if (paint == "hero") t.SetTexture("_Weave", Resources.Load<Texture2D>("Textures/Herringbone"));
+                        // 12-24 (Claude): threads of about 5 mm on everybody, whatever the scale of their atlas (26 threads to a tile). 建议
+                        float tiles = paint switch { "hero" or "player" or "npc_ali" => 17, "npc_granny" => 20.5f, "npc_lumi" => 23.7f, _ => 0 };
+                        if (tiles > 0) { t.SetTexture("_Cloth", Resources.Load<Texture2D>("Textures/Cloth")); t.SetFloat("_Thread", tiles); }
                         SetFace(t, r, key);
                         // 12-13 (QW, owner feedback): Bind the opt-in glow mask only for a matching evolution texture. 建议
                         if (tex && key.EndsWith("_evolved", System.StringComparison.Ordinal) && t.HasProperty("_EvoMask"))

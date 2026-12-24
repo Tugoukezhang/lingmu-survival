@@ -14,8 +14,9 @@ namespace Lingmu.Game
         Spot talk;
         Animator anim;
         WorldTag bubble;
-        int corner, destination, lastClock, move, wave, fidget;
-        float nextFidget, gestureUntil;
+        Performance stage; CharacterLife life;
+        int corner, destination, lastClock, move;
+        float gestureUntil;
         bool nearby, greeting;
         // 12-13 (QX-H, characters): Share the live speaker identity and keep each person's calibrated stride.
         public bool Speaking { get; private set; }
@@ -46,9 +47,9 @@ namespace Lingmu.Game
             Blink.Add(gameObject, ModelLibrary.Get ? ModelLibrary.Get.Find("npc_" + talk.key)?.eyesClosed : null);
             anim = GetComponentInChildren<Animator>();
             if (anim && !anim.runtimeAnimatorController) anim = null;
-            move = State("Move"); wave = State("greet_01", "happy", "wave"); fidget = State("look_around", "look_around_01", "idle_02");
+            move = State("Move"); stage = new Performance(anim);
             // 12-13 (QX-H, characters): Register the resident after Toon and Blink have bound the materials.
-            CharacterLife.Bind(anim, transform, null, this);
+            life = CharacterLife.Bind(anim, transform, null, this);
             if (anim) GroundContact.Add(anim.gameObject);   // on top of the paving stones, not in them
             corner = destination = Stop(GameSession.I.S.clock);
             var at = path[corner];
@@ -56,7 +57,6 @@ namespace Lingmu.Game
             if (town.walk.FootFits(at.pos)) transform.SetPositionAndRotation(at.pos, at.facing);
             talk.pos = transform.position;
             if (move != 0) anim.Play(move, 0, Mathf.Repeat(talk.pos.x * .37f + talk.pos.z * .11f, 1));
-            nextFidget = Time.time + Random.Range(7f, 14f);
         }
 
         int State(params string[] names)
@@ -88,9 +88,8 @@ namespace Lingmu.Game
                 if (!bubble) bubble = WorldTag.Bubble(transform, 1.30f);
                 var line = TownLines.Greeting(session.S, talk.key);
                 bubble.SetMood(line, PropFx.Cream);
-                var life = GetComponentInChildren<CharacterLife>();
                 if (life) life.Greet(line, gestureUntil);
-                if (!(life && life.Play(HandAct.Wave, 2.1f)) && wave != 0) anim.CrossFadeInFixedTime(wave, .16f, 0, 0);
+                if (life) life.Play(HandAct.Wave, 2.1f);
             }
             nearby = close;
             bool moving = false;
@@ -103,7 +102,7 @@ namespace Lingmu.Game
             }
             else if (!paused) moving = Walk();
             // 12-13 (QX-H, characters): Blend without changing schedules. Play gestures at normal speed. 建议
-            if (anim) SetPace(anim, talk.key, moving ? travel : 0, true);
+            if (anim) { SetPace(anim, talk.key, moving ? travel : 0, true); stage.Drive(moving, greeting || Speaking || receiving || life && life.Attended, !paused, Time.deltaTime); }
             talk.pos = transform.position;
         }
 
@@ -121,10 +120,14 @@ namespace Lingmu.Game
         {
             var set = Gaits(key);
             float want = Gait.Blend(set, speed);
-            float param = smooth ? Mathf.MoveTowards(actor.GetFloat(Speed), want, Time.deltaTime * 14) : want;
+            float param = smooth ? Mathf.MoveTowards(actor.GetFloat(Speed), want, Time.deltaTime * 8) : want;
             actor.SetFloat(Speed, param);
             actor.speed = speed > 0 ? Mathf.Clamp(speed / Mathf.Max(.01f, Gait.Pace(set, param)), .55f, 1.35f) : 1;
         }
+
+        // A scene has the actor for itself, and gives it back in the blend tree.
+        internal static void Attend(Animator actor, float fade = .4f) { if (actor && actor.HasState(0, Animator.StringToHash("talk"))) actor.CrossFadeInFixedTime("talk", fade, 0, 0); }
+        void OnDisable() => stage?.Forget();
 
         bool Walk()
         {
@@ -134,11 +137,6 @@ namespace Lingmu.Game
             if (here == stop.pos)
             {
                 Turn(stop.facing);
-                if (fidget != 0 && gestureUntil == 0 && Time.time >= nextFidget)
-                {
-                    anim.CrossFadeInFixedTime(fidget, .25f, 0, 0);
-                    gestureUntil = Time.time + 1.8f; nextFidget = Time.time + Random.Range(14f, 24f);
-                }
                 return false;
             }
             if (gestureUntil > 0) EndGesture();
@@ -157,8 +155,6 @@ namespace Lingmu.Game
         {
             if (greeting && bubble) bubble.SetMood(null, PropFx.Cream);
             greeting = false; gestureUntil = 0;
-            if (move != 0 && anim.GetCurrentAnimatorStateInfo(0).fullPathHash != move)
-                anim.CrossFadeInFixedTime(move, .18f, 0);
         }
 
         // 12-13 (QX-H, characters): A bounded turn avoids the long tail of an asymptotic rotation. 建议

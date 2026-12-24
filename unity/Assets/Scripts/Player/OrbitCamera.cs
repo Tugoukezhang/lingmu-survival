@@ -66,9 +66,13 @@ namespace Lingmu.Player
         public bool HidesAnchor(Vector3 anchor) => occlusion != null && occlusion.Blocks(transform.position, anchor);
 
         // 12-23 (Claude): After a conversation the lens travels back instead of jumping. 建议
-        Vector3 glideEye; Quaternion glideView; float glideStart = -10, glideFor;
-        internal void GlideFrom(Vector3 eye, Quaternion view, float seconds)
-        { glideEye = eye; glideView = view; glideStart = Time.unscaledTime; glideFor = seconds; }
+        Vector3 glideEye; Quaternion glideView; float glideStart = -10, glideFor, glideFov, playFov;
+        // `angle`: the lens the conversation was seen through. It widens to the lens of the game on the way back.
+        internal void GlideFrom(Vector3 eye, Quaternion view, float seconds, float angle = 0)
+        { glideEye = eye; glideView = view; glideStart = Time.unscaledTime; glideFor = seconds; glideFov = angle; }
+        Camera Glass => glass ? glass : glass = GetComponent<Camera>();
+        Camera glass;
+        internal float PlayFov => playFov > 0 ? playFov : playFov = Glass ? Glass.fieldOfView : 50;
 
         // a tool landing on wood or stone (World/Impact): a short jolt that dies away in ~0.2 s
         static float kick;
@@ -93,7 +97,9 @@ namespace Lingmu.Player
             {
                 float u = Mathf.SmoothStep(0, 1, glide);
                 transform.SetPositionAndRotation(Vector3.Lerp(glideEye, transform.position, u), Quaternion.Slerp(glideView, transform.rotation, u));
+                if (glideFov > 0) Glass.fieldOfView = Mathf.Lerp(glideFov, PlayFov, u);
             }
+            else if (glideFov > 0) { if (!Close) Glass.fieldOfView = PlayFov; glideFov = 0; }
             if (props == null)
             {
                 // 12-13 (QU, review round 10): Disable legacy random card thinning even if a previous editor session left its global set. 建议

@@ -95,8 +95,7 @@ namespace Lingmu.World
         // straightened the trunk here only covered for a motion file retargeted through the wrong T-pose (LingmuModelImport).
         void DressStride(int i, ref Node node, Quaternion basis, float push, float breath)
         {
-            float adjust = life.AdjustingStrap;
-            float twist = 8f * torso.x - 4 * adjust;
+            float twist = 8f * torso.x;
             float pitch = 4f * torso.y - 2f * breath + life.Bow;
             float side = i is 5 or 7 ? -1 : 1;
             Vector3 turn;
@@ -111,10 +110,10 @@ namespace Lingmu.World
                 turn = new Vector3(6 * swing, 0, side * 3 * hem.y);
             }
             else if (i >= 7)
-                turn = new Vector3(0, -2f * torso.x, side * (3f * torso.y + 2.5f * breath) + (i == 8 ? 5 * adjust : 0));
+                turn = new Vector3(0, -2f * torso.x, side * (3f * torso.y + 2.5f * breath));
             else if (i <= 2)
                 // Support both the full rig and a two-joint spine.
-                turn = new Vector3(pitch, twist, -3f * torso.x - 3 * adjust) * (chain[2].bone ? 1f / 3f : .5f);
+                turn = new Vector3(pitch, twist, -3f * torso.x) * (chain[2].bone ? 1f / 3f : .5f);
             else
                 // Let the cap dip once at a stop but keep the previous look target through a sharp turn.
                 turn = new Vector3(-.29f * pitch - .45f * life.Bow + 1.6f * hem.y, -.42f * twist, .6f * torso.x);

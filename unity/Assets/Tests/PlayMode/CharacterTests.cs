@@ -821,7 +821,8 @@ public sealed class CharacterTests
                         try
                         {
                             for (int i = 0; i < 16; ++i) yield return null;
-                            yield return Strip(key + "_talk", Vector2.zero);
+                            // 12-25 (Claude): the lens stands where the hero's back would be, so the hero has left the picture. The strip shows the one who talks.
+                            yield return Strip(key + "_talk", Vector2.zero, person.transform);
                             Assert.IsTrue(person.Speaking);
                             Assert.That(life.LookWeight, Is.GreaterThan(.6f));
                             Assert.That(person.GetComponentInChildren<CharacterLife>().LookWeight, Is.GreaterThan(.6f));

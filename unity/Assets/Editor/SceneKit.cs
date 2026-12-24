@@ -320,6 +320,8 @@ public static class SceneKit
         if (hero)
         {
             idle = clips.Single(c => c.name == "idle");
+            // 12-24 (Claude): the motion file has a stand of its own and the performances of tools/acting/people_clips.py
+            var more = HeroMore(); idle = more.FirstOrDefault(c => c.name == "idle") ?? idle; clips.AddRange(more.Where(c => c.name != "idle"));
             var layers = ctrl.layers;
             layers[0].iKPass = true;
             ctrl.layers = layers;
@@ -350,11 +352,41 @@ public static class SceneKit
     static void AddAct(AnimatorStateMachine sm, AnimatorState move, AnimationClip c, bool pet)
     {
         var st = sm.AddState(c.name); st.motion = c; st.iKOnFeet = true;   // humanoids keep their feet planted
+        if (!pet) Standing(st);
         // 12-13 (QX-A r3): Seated takes are released by GaleTin, never by the standing Move transition.
         if (c.isLooping || pet && (c.name == "tin_tuck" || c.name == "tin_pop")) return;
         var back = st.AddTransition(move); back.hasExitTime = true; back.exitTime = 0.95f; back.duration = 0.2f;
         // 12-13 (QW, owner feedback): Pet return fades last the same number of seconds for very short and long actions. 建议
         if (pet) { back.hasFixedDuration = true; back.duration = .12f; }
+    }
+
+    // 12-24 (Claude): a performance on the spot: the boots keep their ground and CharacterLife goes on working (World/Performance.cs)
+    static void Standing(AnimatorState st) { if (st.name is "alive" or "talk" or "happy" || st.name.StartsWith("habit_", System.StringComparison.Ordinal)) { st.tag = "stand"; st.iKOnFeet = false; } }
+    static AnimationClip[] HeroMore() => AssetDatabase.LoadAllAssetsAtPath(Chars + "H01_hero/H01_hero_motion.fbx").OfType<AnimationClip>().Where(c => !c.name.StartsWith("__preview") && c.name is not ("walk" or "jog" or "run")).ToArray();
+
+    // New clips for the hero and the three residents (tools/acting/bake_people.py): import them and put them into the existing controllers, keeping every other state and id.
+    //   Unity.exe -batchmode -projectPath unity -executeMethod SceneKit.UpdatePeople -quit
+    [MenuItem("Lingmu/Update People")]
+    public static void UpdatePeople()
+    {
+        AssetDatabase.Refresh(); LingmuModelImport.FixClips();
+        foreach (var name in new[] { "H01_hero", "B01_npc_granny", "B02_npc_ali", "B03_npc_lumi" })
+        {
+            var ctrl = AssetDatabase.LoadAssetAtPath<AnimatorController>($"{Folder("Animators")}/{name}.controller"); if (!ctrl) { Debug.LogError("[SceneKit] no controller for " + name); continue; }
+            bool hero = name == "H01_hero"; var sm = ctrl.layers[0].stateMachine; var move = sm.states.First(s => s.state.name == "Move").state; var tree = (BlendTree)move.motion;
+            var clips = AssetDatabase.LoadAllAssetsAtPath($"{Chars}{name}/{name}.fbx").OfType<AnimationClip>().Where(c => !c.name.StartsWith("__preview")).ToDictionary(c => c.name);
+            if (hero) { SetGait(tree, HeroMore().First(c => c.name == "idle"), HeroGait() ?? throw new System.InvalidOperationException("no hero gait clips")); foreach (var c in HeroMore()) if (c.name != "idle") clips[c.name] = c; }
+            else { var ch = tree.children; for (int i = 0; i < ch.Length; i++) ch[i].motion = clips[ch[i].threshold < .5f ? "idle" : ch[i].threshold < 1.5f ? "walk" : "run"]; tree.children = ch; }
+            foreach (var c in clips.Values)
+            {
+                if (c.name is "idle" or "walk" or "run" or "jog") continue;
+                var have = sm.states.FirstOrDefault(s => s.state.name == c.name).state;
+                if (!have) AddAct(sm, move, c, false); else { have.motion = c; Standing(have); }
+            }
+            EditorUtility.SetDirty(tree); EditorUtility.SetDirty(ctrl);
+            Debug.Log($"[SceneKit] {name}: " + string.Join(", ", tree.children.Select(c => $"{c.threshold}={c.motion.name} {((AnimationClip)c.motion).length:0.00}s")) + "; standing: " + string.Join(", ", sm.states.Where(s => s.state.tag == "stand").Select(s => $"{s.state.name} {((AnimationClip)s.state.motion).length:0.00}s{(((AnimationClip)s.state.motion).isLooping ? " loop" : "")}")));
+        }
+        AssetDatabase.SaveAssets();
     }
 
     // 12-22 (Claude): H01's walk, jog and run (tools/blender/hero_gait.py). Null, with a warning, if the file did not import

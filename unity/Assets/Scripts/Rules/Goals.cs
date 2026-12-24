@@ -10,6 +10,7 @@ namespace Lingmu.Rules
     {
         public string id, line, text, area, place, panel;   // area null = no place (done in a panel); place = spot kind
         public int have = -1, need;                         // progress for counted goals, -1 = none
+        public string gift;                                 // what it pays, in words
     }
 
     public static class Goals
@@ -40,7 +41,7 @@ namespace Lingmu.Rules
             var g = Guide.Current(s);
             // 12-13 (QX-S, save/flow): The shared reading follows the rule's alternative counters too.
             if (g != null) list.Add(new GoalView { id = "guide:" + g.id, line = "guide", text = g.text, area = g.area, place = g.place, panel = g.panel,
-                have = g.stat == null ? -1 : Guide.Progress(s, g), need = g.n });
+                have = g.stat == null ? -1 : Guide.Progress(s, g), need = g.n, gift = Guide.GiftText(g.clover, g.gift) });
             var chapter = Chapter(s);
             if (chapter != null) list.Add(chapter);
             else if (g == null) list.Add(Main(s));
@@ -270,7 +271,7 @@ namespace Lingmu.Rules
                 if (t.done) continue;
                 DailyPlace.TryGetValue(t.stat, out var at);
                 DailyPanel.TryGetValue(t.stat, out var panel);
-                return new GoalView { id = "daily:" + t.id, line = "daily", text = t.text, area = at.area, place = at.place, panel = panel, have = Daily.Progress(s, t), need = t.n };
+                return new GoalView { id = "daily:" + t.id, line = "daily", text = t.text, area = at.area, place = at.place, panel = panel, have = Daily.Progress(s, t), need = t.n, gift = Guide.GiftText(Daily.TaskReward, null) };
             }
             return null;
         }

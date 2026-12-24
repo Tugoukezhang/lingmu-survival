@@ -10,7 +10,7 @@ namespace Lingmu.World
         public Gait(float at, float speed, float frames) { this.at = at; this.speed = speed; this.frames = frames; }
 
         // tools/blender/hero_gait.py GAITS holds the same numbers
-        public static readonly Gait[] Hero = { new(0, 0, 368), new(1, .74f, 38), new(1.5f, 1.5f, 26), new(2, 2.4f, 22) };
+        public static readonly Gait[] Hero = { new(0, 0, 368), new(1, .80f, 36), new(1.5f, 1.5f, 28), new(2, 2.4f, 24) };
 
         // The blend value whose feet cover v metres a second at normal playback.
         public static float Blend(Gait[] set, float v)

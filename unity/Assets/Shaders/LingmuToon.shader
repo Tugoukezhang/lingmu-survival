@@ -49,6 +49,8 @@ Shader "Lingmu/Toon"
         _PetClosed ("Closed eye reference", 2D) = "black" {}
         _Weave ("Tailoring detail", 2D) = "gray" {}
         _Gouache ("Gouache strokes", 2D) = "gray" {}
+        _Cloth ("Threads (linen, twill, wool)", 2D) = "gray" {}
+        [HideInInspector] _Thread ("Cloth tiles across the atlas", Float) = 0
         [HideInInspector] _FaceBrush ("Brow, lids and cheek", 2D) = "black" {}
         [HideInInspector] _Curtain ("Blink progress", Float) = 0
         [HideInInspector] _HeroPose ("Traveller expression", Float) = 0
@@ -86,6 +88,7 @@ Shader "Lingmu/Toon"
             TEXTURE2D(_PetClosed);
             TEXTURE2D(_Weave); SAMPLER(sampler_Weave);
             TEXTURE2D(_Gouache); SAMPLER(sampler_Gouache);
+            TEXTURE2D(_Cloth); SAMPLER(sampler_Cloth);
             TEXTURE2D(_Vowels);
             TEXTURE2D(_Iris);
             TEXTURE2D(_FaceBrush);
@@ -117,6 +120,7 @@ Shader "Lingmu/Toon"
                 half4 _GaleHitTint;
                 // 12-13 (QW, owner feedback): Evolution glow strength; zero for every other material.
                 half _EvoGain;
+                float _Thread;
             CBUFFER_END
         ENDHLSL
 
@@ -424,6 +428,15 @@ Shader "Lingmu/Toon"
                         * (1 - smoothstep(.119, .195, abs(spot.y - .039)));
                     portrait = max(portrait, corner * smoothstep(.36, .48, depth) * (1 - smoothstep(limit-.015, limit, depth)));
                 }
+                // 12-25 (Claude): Ali's forelock hangs on his brow. What stands off the forehead is hair, pixel by pixel; told by the vertices, the lids of his old
+                // painted eyes came through beside it. The forehead is a fit to its bare part, in hundredths of the body (LingmuFurBake.Brow, the same numbers). 建议
+                UNITY_BRANCH if (_EyePaint.w > 0 && portrait > 0)
+                {
+                    float2 q = float2(abs(i.uv.z), i.uv.w) * 1.48; float a = q.x * q.x, u = q.y;
+                    float brow = 133.687 - 50.276 * a + 10.619 * u - 64.855 * u * u + 13.941 * a * u + 59.154 * a * a + 284.685 * u * u * u - 20.465 * a * u * u - 267.598 * u * u * u * u;
+                    float above = i.tuft.z * 148 + 10 - brow, least = lerp(1.2, 4.6, smoothstep(.27, .33, q.x));
+                    portrait *= 1 - smoothstep(least, least + 1.4, above) * smoothstep(.10, .14, u) * (1 - smoothstep(.42, .46, q.x));
+                }
                 half paintedIris = 0, paintedGlint = 0;
                 UNITY_BRANCH if (portrait > 0)
                 {
@@ -609,7 +622,19 @@ Shader "Lingmu/Toon"
                 UNITY_BRANCH if (_EyePaint.x > 0)
                 {
                     half3 flesh = paint.rgb / max(.02h, dot(paint.rgb, half3(.30h, .59h, .11h))) - _Cheek.rgb / dot(_Cheek.rgb, half3(.30h, .59h, .11h));
-                    skin = max(max(skin, saturate(i.fogDorsal.z)), 1 - smoothstep(.06h, .13h, dot(abs(flesh), half3(.6h, 1, .5h)))) * (1 - iris) * (1 - portrait);
+                    // 12-25 (Claude): only on the neck, the ears, and Lumi's bare legs. The shade in a fold of Ali's cream shirt has that hue as well: it came out in brown blots.
+                    half neck = smoothstep(-1.22h, -1.0h, i.uv.w) + _EyePaint.z * (1.0h - smoothstep(-3.55h, -3.35h, i.uv.w)) * smoothstep(.16h, .32h, paint.r - paint.g);
+                    skin = max(max(skin, saturate(i.fogDorsal.z)), (1 - smoothstep(.06h, .13h, dot(abs(flesh), half3(.6h, 1, .5h)))) * saturate(neck)) * (1 - iris) * (1 - portrait);
+                }
+                // 12-24 (Claude, owner: "贴图很差劲"): close up a sleeve was a smooth yellow shell. Pale cloth is linen, dyed cloth is twill; from playing distance the mips
+                // have averaged the threads away. Everything below the chin that is not skin or a buckle. 建议
+                UNITY_BRANCH if (_Thread > 0)
+                {
+                    half2 threads = SAMPLE_TEXTURE2D(_Cloth, sampler_Cloth, i.uv.xy * _Thread).rg - .5h;
+                    half high = max(paint.r, max(paint.g, paint.b)), low = min(paint.r, min(paint.g, paint.b));
+                    half pale = smoothstep(.42h, .66h, low / max(high, .02h)) * smoothstep(.20h, .42h, high);
+                    half woven = (1.0h - skin) * (1.0h - metalMask) * (1.0h - smoothstep(-1.12h, -.80h, i.uv.w));
+                    base.rgb *= 1.0h + lerp(threads.y * .40h, threads.x * .27h, pale) * woven;
                 }
                 half3 nl = normalize(lerp(n, normalize(i.volWS.xyz + 1e-5), lerp(_Volume, 1.0h, max(face, max(.40h * cap, .45h * skin)))));
                 // 12-05: clamped. The mip-biased tap reaches across UV seams into the next island of the atlas (Tripo packs
@@ -632,6 +657,9 @@ Shader "Lingmu/Toon"
                 half night = lerp(smoothstep(0.42h, 0.96h, _LingmuLamplight), _LingmuNightTone.w, _PetCoat);
                 half3 tone = ToonTone(ndl, side, shadow, face, pile);
                 half3 sunCol = sun.color / max(1.0, max(sun.color.r, max(sun.color.g, sun.color.b)) * 0.90);
+                // 12-24 (Claude): a morning sun as yellow as the lawn likes it makes skin sallow and a white shirt look unwashed. People take half of its colour and all of its light. 建议
+                UNITY_BRANCH if (_EyePaint.x > 0)
+                    sunCol = lerp(sunCol, dot(sunCol, half3(.2126h, .7152h, .0722h)) * half3(1.05h, 1.0h, .965h), .58h * (1.0h - .55h * night));
                 // 12-12 (QT, precision round): Replace the narrow fabric terminator with a broad matte ramp. Tint skin shadows toward #D9A48E before scene lighting. 建议
                 half3 col = base.rgb * tone;
                 UNITY_BRANCH if (_Finish.z > 0.0h)
@@ -643,7 +671,11 @@ Shader "Lingmu/Toon"
                     col *= 1.0h + curls * lerp(half3(-.13h, -.18h, -.13h), half3(.32h, .16h, .05h), lockLight);
                 }
                 UNITY_BRANCH if (_EyePaint.x > 0)
+                {
                     col = lerp(col, _Cheek.rgb * half3(.76h, .628h, .654h) * _BaseColor.rgb, skin * .42h * (1.0h - shadow * smoothstep(0.30h, 0.66h, ndl)));
+                    half rosy = saturate(1.0h - abs(ndl - .50h) * 4.4h);
+                    col += base.rgb * half3(.150h, .012h, -.020h) * (rosy * rosy * (.35h + .65h * shadow) * max(skin, .55h * portrait * (1.0h - iris)));
+                }
                 // 12-13 (QU, review round 10): Compensate the capped sun only on lit planes, preserving warm cheeks. 建议
                 col *= sunCol * (1.0h + _LingmuLightShape.w * shadow * saturate(ndl));
 
@@ -662,7 +694,8 @@ Shader "Lingmu/Toon"
                     col += half3(.082h,.044h,.014h) * (tip * strokeLight * smoothstep(.08h,.32h,fibre));
                 }
                 half keyWash = smoothstep(.35h, .78h, ndl) * shadow;
-                half3 dye = lerp(half3(.82h, .86h, .99h), half3(1.18h, 1.05h, .88h), keyWash);
+                // 12-24 (Claude): the gold wash is for fur. Cloth keeps its own colour in the light and turns a little cooler in the shade. 建议
+                half3 dye = _EyePaint.x > 0 ? lerp(half3(.86h, .88h, 1.0h), half3(1.075h, 1.035h, .98h), keyWash) : lerp(half3(.82h, .86h, .99h), half3(1.18h, 1.05h, .88h), keyWash);
                 col *= lerp(1.0h, dye, fabric * daylight);
                 col *= 1.0h + grain * (.76h + .36h * daylight);
                 half3 sh = SampleSH(nl);
@@ -677,7 +710,7 @@ Shader "Lingmu/Toon"
                 half relief = clamp(i.volWS.w, -0.44h, 0.10h) * (1.0h - iris) * (1.0h - erased);
                 // Carved folds and hat overhangs carry more weight than relief on the soft face.
                 half folded = 1.0h - face;
-                col *= 1 + relief * (.67h + .84h * folded) * half3(.63h, .73h, .78h);
+                col *= 1 + relief * (.67h + .84h * folded) * lerp(half3(.63h, .73h, .78h), half3(.40h, .84h, .96h), skin);     // between fingers it is red, not grey
                 // Bring back the rounded underside of the cheek under a bright sky. Avoid tinting
                 // the pupil or turning the moving silhouette into a fixed, screen-space outline.
                 half turnAway = saturate(.46h - .49h * side - .28h * nl.y);
@@ -693,7 +726,7 @@ Shader "Lingmu/Toon"
                 half3 edge = CoatEdge(base.rgb, sunCol, side, fres, nl.y, shadow, night, pile * (0.32h + 0.14h * _PetCoat));
                 edge *= 1.0h - face * (0.80h * _PetCoat);
                 half sunward = saturate(dot(n, sun.direction) + .18h) * shadow * daylight;
-                edge += half3(.32h, .18h, .065h) * fabric * smoothstep(.30h, .84h, fres) * sunward * (1.0h - .60h * _Finish.y);
+                edge += (_EyePaint.x > 0 ? half3(.27h, .20h, .13h) : half3(.32h, .18h, .065h)) * fabric * smoothstep(.30h, .84h, fres) * sunward * (1.0h - .60h * _Finish.y);
                 col += saturate(1.0h - col) * edge * (1.0h - iris) * (1.0h - metalMask);
                 col *= 1 + tuftShade;
                 UNITY_BRANCH if (_Plush > 0.0h)

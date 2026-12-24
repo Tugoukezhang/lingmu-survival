@@ -161,8 +161,8 @@ public class LingmuFurBake : AssetPostprocessor
         if (soft.Length == vertices.Length) mesh.tangents = soft;
         // Toon.Head and Fur use the original bind box to project eyes and accessories.
         mesh.bounds = rest;
-        if (id is "P06_shadecat" or "P06_shadecat_evo")
-            CatLocks(mesh, id.EndsWith("_evo"), unit, ref lift, ref sweep, ref trail);
+        // 12-24 (Claude): the plumes of the grown cat are combed locks of their own now (tools/blender/pet_grown.py)
+        if (id is "P06_shadecat") CatLocks(mesh, false, unit, ref lift, ref sweep, ref trail);
         mesh.AddBlendShapeFrame(hair ? "FringeLift" : "CoatLift", 100, lift, null, null);
         if (!hair)
         {
@@ -344,6 +344,19 @@ public class LingmuFurBake : AssetPostprocessor
 
 
 
+    // Ali's bare forehead and temple: how far in front of the middle, in thousandths of the body (fits to the mesh; LingmuToon has the first one too).
+    static float Brow(float x, float h)
+    {
+        float a = x * x * 1e-4f, u = h * .01f;
+        return 133.687f - 50.276f * a + 10.619f * u - 64.855f * u * u + 13.941f * a * u + 59.154f * a * a + 284.685f * u * u * u - 20.465f * a * u * u - 267.598f * u * u * u * u;
+    }
+    static readonly Vector2[] TempleLine = { new(84, 118.2f), new(88, 117.6f), new(90, 116.9f), new(91.6f, 115.9f), new(92.6f, 113.9f), new(94.5f, 109.3f), new(97.9f, 102.1f), new(99, 98.8f), new(103, 88.3f) };
+    static float TempleDepth(float x)
+    {
+        int k = 1; while (k < TempleLine.Length - 1 && x > TempleLine[k].x) k++;
+        return Mathf.Lerp(TempleLine[k - 1].y, TempleLine[k].y, Mathf.InverseLerp(TempleLine[k - 1].x, TempleLine[k].x, x));
+    }
+
     // Paint across the original UV seams. Blue is free on the humanoid meshes
     // (red minus green carries relief). Keep UV3 as the undeformed bind surface.
     static void Portrait(Mesh mesh, Vector3[] vertices, string id)
@@ -369,6 +382,11 @@ public class LingmuFurBake : AssetPostprocessor
             colour[i].b = 0;
             var p = (vertices[i] - b.center) / unit;
             float x = Mathf.Abs(p.x), h = 500 - p.z - eye, d = -p.y;
+            // 12-25 (Claude): what is left of Ali's old lashes stood out sideways from the corners of his eyes as two small thorns: laid down on the temple.
+            if (ali && x > 84 && x < 100 && h > 2 && h < 27.5f)
+            {
+                float temple = TempleDepth(x); if (d > temple + .8f && d < 124.9f) { vertices[i].y += (d - temple - .1f) * unit; d = temple + .1f; }
+            }
             if (x >= edge || h >= top || h <= -chin || d <= 48) continue;
             // Stop at the fringe and the two wire frames, including Lumi's
             // small floating nose pads. The lower cheek sits ahead of the brow.
@@ -404,6 +422,8 @@ public class LingmuFurBake : AssetPostprocessor
             // the head. Keep the small nose ridge, even under a side light.
             float nose = Fade(1 - x / 20) * Fade(1 - Mathf.Abs(h + 25) / 18);
             float blend = skin * (Mathf.Lerp(.77f, 1, socket) - .44f * nose);
+            // 12-25 (Claude): the lock over Ali's forehead was lit like the forehead under it. (Its colour is told apart in the shader.)
+            if (ali && x < 46 && h > 10) blend *= 1 - Fade((d - Brow(x, h) - Mathf.Lerp(1.2f, 4.6f, Fade((x - 27) / 6))) / 1.4f) * Fade((h - 10) / 4);
             var arcNormal = new Vector3(.0062f * p.x, -1, -.006f * h - .045f).normalized;
             normals[i] = Vector3.Lerp(normals[i], arcNormal, blend).normalized;
             var n = Vector3.Lerp((Vector3)broad[i], arcNormal, blend).normalized;

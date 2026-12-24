@@ -347,7 +347,9 @@ namespace Lingmu.UI
                 what.enableAutoSizing = true; what.fontSizeMin = FsMin;
                 string where = g.area == null ? "在面板里做" : g.area == session.Area?.Id ? "就在这个岛" : "在" + Goals.AreaName(g.area);
                 // 12-13 (QW, owner feedback): 将指引、地点和操作分列，长内容可换行，选中行单独强调。 建议
-                Single(Label(row, where, FsMin, Muted, false, TextAlignmentOptions.Left)).TopL(16 * GridStep, rowY + whatH, 60 * GridStep, 4.4f * GridStep);
+                // 12-25 (Claude): and what one gets for it
+                if (!string.IsNullOrEmpty(g.gift)) where += "　·　做完得" + g.gift;
+                Single(Label(row, where, FsMin, Muted, false, TextAlignmentOptions.Left)).TopL(16 * GridStep, rowY + whatH, room, 4.4f * GridStep);
                 if (g.area == null)
                 {
                     var captured = g;

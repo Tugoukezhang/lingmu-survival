@@ -44,7 +44,7 @@ public class LingmuModelImport : AssetPostprocessor
     // the rest (Tripo-rigged, e.g. the innkeeper): Humanoid
     static bool IsOwnRig(string p) => (p.StartsWith("Assets/Art/Characters/A0") || p.StartsWith("Assets/Art/Characters/P0") || p.StartsWith("Assets/Art/Characters/B01_") || p.StartsWith("Assets/Art/Characters/B02_") || p.StartsWith("Assets/Art/Characters/B03_") || p.StartsWith("Assets/Art/Characters/B11_")) && !p.Contains("_unrigged");   // B11: innkeeper re-rigged by rig_pet.py (11-23)
     static bool IsRigged(string p) => p.StartsWith("Assets/Art/Characters/") && !p.Contains("_unrigged");
-    static readonly string[] Looping = { "walk", "jog", "trot", "run", "idle", "look_around", "breath", "dig", "shovel", "water", "sleep", "eat", "swim", "fish_wait", "hover", "sit_tame", "perch", "tin_lounge", "tin_wobble" };   // sit_idle loops via "idle"; hover/sit_tame/perch: 雾林之主 (12-05); tin_lounge/tin_wobble: QX-C pet-on-tin loops (12-13, idle_* covered by "idle")
+    static readonly string[] Looping = { "walk", "jog", "trot", "run", "idle", "look_around", "breath", "alive", "talk", "dig", "shovel", "water", "sleep", "eat", "swim", "fish_wait", "hover", "sit_tame", "perch", "tin_lounge", "tin_wobble" };   // sit_idle loops via "idle"; hover/sit_tame/perch: 雾林之主 (12-05); tin_lounge/tin_wobble: QX-C pet-on-tin loops (12-13, idle_* covered by "idle")
     // text-to-motion clips come back named after the Chinese prompt: short names the game asks for
     // Tripo text-to-motion clips are named after their prompt: short names (11-22: tool motions, owner "拿着稿子锤石头的动作也没有")
     static readonly (string key, string name)[] PromptClips = { ("网", "net_throw"), ("浇水", "water"), ("捡起", "pick_up"),
@@ -123,7 +123,7 @@ public class LingmuModelImport : AssetPostprocessor
             // which are copied along when the vertices are split again
             if (mesh && mesh.vertexCount > 0 && LingmuReUV.Wants(assetImporter)) LingmuReUV.Apply(mesh, assetPath);
             // 12-23 (Claude): last, on the finished vertices: arcs for the hero's hair and buttons, the braces held to the shirt
-            if (mesh && mesh.vertexCount > 0 && LingmuHeroRound.Wants(assetImporter)) LingmuHeroRound.Apply(mesh, assetPath);
+            if (mesh && mesh.vertexCount > 0 && LingmuHeroRound.Wants(assetImporter)) LingmuHeroRound.Apply(mesh, assetPath, LingmuHeroRound.Shaves(assetImporter), LingmuHeroRound.Hems(assetImporter));
         }
     }
 
@@ -385,9 +385,11 @@ public class LingmuModelImport : AssetPostprocessor
             var plush = (TextureImporter)assetImporter;
             plush.textureType = TextureImporterType.Default; plush.sRGBTexture = false; plush.alphaIsTransparency = false;
             plush.mipmapEnabled = true; plush.mipMapBias = 0f; plush.wrapMode = TextureWrapMode.Clamp;
-            plush.maxTextureSize = 1024; plush.textureCompression = TextureImporterCompression.CompressedHQ;
+            // 12-24 (Claude): the grown pets carry a strip of new paint under the old square (tools/blender/pet_grown.py), their masks measure 1024 x 1280
+            bool strip = assetPath.Contains("_evo/"); if (strip) plush.npotScale = TextureImporterNPOTScale.None;
+            plush.maxTextureSize = strip ? 2048 : 1024; plush.textureCompression = TextureImporterCompression.CompressedHQ;
             var pa = plush.GetPlatformTextureSettings("Android");
-            pa.overridden = true; pa.maxTextureSize = 1024; pa.format = TextureImporterFormat.ASTC_4x4;
+            pa.overridden = true; pa.maxTextureSize = strip ? 2048 : 1024; pa.format = TextureImporterFormat.ASTC_4x4;
             plush.SetPlatformTextureSettings(pa);
             return;
         }
@@ -488,13 +490,15 @@ public class LingmuModelImport : AssetPostprocessor
         // get ASTC 4x4 (8 bits/pixel, ~5 MB at 2048 with mips) instead of 6x6 (3.6 bits/pixel), which smeared faces and
         // fabric; props and scenery stay 6x6
         bool character = assetPath.StartsWith("Assets/Art/Characters/");
-        android.overridden = true; android.maxTextureSize = 2048; android.format = character ? TextureImporterFormat.ASTC_4x4 : TextureImporterFormat.ASTC_6x6;
+        // 2048 x 2560 for the grown pets: neither squeezed to a square nor shrunk to 1638 x 2048
+        bool grown = character && assetPath.Contains("_evo/"); if (grown) ti.npotScale = TextureImporterNPOTScale.None;
+        android.overridden = true; android.maxTextureSize = grown ? 4096 : 2048; android.format = character ? TextureImporterFormat.ASTC_4x4 : TextureImporterFormat.ASTC_6x6;
         if (character) android.compressionQuality = 100;
         ti.SetPlatformTextureSettings(android);
         // Each pet has several full-body expressions. Keep the entire set at
         // one resolution so the coat does not change detail when the eyes close.
         bool closeUp = character && (assetPath.Contains("/H01_") || assetPath.Contains("_npc_"));
-        WebSize(ti, closeUp ? 1024 : 512, !closeUp);
+        WebSize(ti, grown ? 1280 : closeUp ? 1024 : 512, !closeUp);      // 1024 x 1280: block formats need sides that four divides
     }
 
     // 12-04: run the texture rules again on every character texture (after changing them, or after new textures arrive)
