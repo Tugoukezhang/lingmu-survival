@@ -3,7 +3,7 @@
 ### 怎样试玩
 
 - **在线玩**：打开 <https://tugoukezhang.github.io/lingmu-survival/> 。首次要下载全部资源（约 196 MB），建议连 Wi-Fi；手机请横过来。
-- **下载玩**：下载 `WarmCloud-Ch1-HTML5-R30.zip` 并解压。电脑装有 Python 的话，在解压目录运行 `python -m http.server 8000 --bind 127.0.0.1`，再打开 `http://127.0.0.1:8000/`。直接双击 `index.html` 打不开，浏览器不允许这样读取资源。
+- **下载玩**：打开 [下载页](https://github.com/Tugoukezhang/lingmu-survival/releases/tag/warmcloud-ch1-web-r30)，在 Assets 里下载 **Source code (zip)**，约 195 MB。它就是这个试玩包，不是工程源码。解压后，如果电脑装有 Python，在解压出来的文件夹里运行 `python -m http.server 8000 --bind 127.0.0.1`，再打开 `http://127.0.0.1:8000/`。直接双击 `index.html` 打不开，浏览器不允许这样读取资源。
 
 浏览器需要 Chrome 80 或 Safari 16.4 以上。存档保存在当前浏览器里，换浏览器或清除数据后存档会丢失。
 
@@ -22,5 +22,5 @@
 
 - 规则测试 249 项：247 项通过，2 项跳过，没有失败。
 - 场景测试在改动过程中分批跑过。最后一批小改动之后，只重跑了照片、串门、人物和钓鱼几组。
-- 这个网页包在电脑版 Edge（无头模式）里从头启动两次，没有报错。
+- 这个网页包在电脑版 Edge（无头模式）里启动两次，并从标题一路点到家园：选伙伴、开场飞行、练习战，没有报错。
 - 还没有在真实手机上测过，也没有人从头到尾手玩一遍。
