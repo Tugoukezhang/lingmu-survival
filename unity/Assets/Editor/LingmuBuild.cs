@@ -26,8 +26,10 @@ public static class LingmuBuild
 
         var parked = new System.Collections.Generic.Stack<string>();
         BuildReport report;
+        var metas = new System.Collections.Generic.Dictionary<string, byte[]>();
         try
         {
+            WebPets(metas);
             foreach (var weight in weights)
             {
                 var font = $"NotoSansSC-{weight} SDF.asset";
@@ -39,6 +41,8 @@ public static class LingmuBuild
         finally
         {
             while (parked.Count > 0) MoveFont(parked.Pop(), false);
+            foreach (var m in metas) System.IO.File.WriteAllBytes(m.Key, m.Value);
+            AssetDatabase.Refresh();
         }
         Debug.Log($"[Lingmu] WebGL build: {report.summary.result}, {report.summary.totalSize / 1048576} MB, {report.summary.totalTime}, errors {report.summary.totalErrors}");
         if (report.summary.result != BuildResult.Succeeded) { EditorApplication.Exit(1); return; }
@@ -49,6 +53,23 @@ public static class LingmuBuild
         var page = System.IO.File.ReadAllText(index);
         if (!page.Contains(sync)) throw new System.InvalidOperationException("Check the WebGL template's save setting.");
         System.IO.File.WriteAllText(index, page.Replace("// " + sync, sync));
+    }
+
+    // 12-25 (Claude): the web leaves pictures uncompressed when their sides are no powers of two. The grown pets' 2048 x 2560 atlases alone were 150 MB of the page;
+    // squared (the UVs do not mind) and crunched they are about 8. The small pets go up from 512 to 1024 pixels, their fur was a blur.
+    // For the web build only: the metas are put back afterwards, so the editor, PC and phone versions keep the full pictures. 建议
+    static void WebPets(System.Collections.Generic.Dictionary<string, byte[]> metas)
+    {
+        foreach (var path in AssetDatabase.FindAssets("t:Texture2D", new[] { "Assets/Art/Characters" }).Select(AssetDatabase.GUIDToAssetPath).Distinct())
+        {
+            if (!path.StartsWith("Assets/Art/Characters/P0") || path.Contains("/Plush/") || !(AssetImporter.GetAtPath(path) is TextureImporter t)) continue;
+            metas[path + ".meta"] = System.IO.File.ReadAllBytes(path + ".meta");
+            var web = t.GetPlatformTextureSettings("WebGL");
+            web.overridden = true; web.maxTextureSize = 1024; web.format = TextureImporterFormat.Automatic;
+            web.textureCompression = TextureImporterCompression.Compressed; web.crunchedCompression = true; web.compressionQuality = 76;
+            t.npotScale = TextureImporterNPOTScale.ToNearest; t.SetPlatformTextureSettings(web); t.SaveAndReimport();
+        }
+        Debug.Log($"[Lingmu] web pets: {metas.Count} pictures at 1024");
     }
 
     static void MoveFont(string file, bool exclude)
