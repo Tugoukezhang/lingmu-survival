@@ -306,9 +306,12 @@ namespace Lingmu.UI
         {
             float r = Mathf.Sqrt(x * x + y * y);
             // 11-28 review: feather both sides of a wider band so the spot reads softly on the ground.
-            // 12-08 (QL, Antigravity round 6 #3: "a thin pure-white ring like a debug collider"): 20 soft dashes 建议
-            float dash = Mathf.SmoothStep(0, 1, Mathf.Clamp01(.5f + 2.2f * Mathf.Cos(Mathf.Atan2(y, x) * 20)));
-            return new Color(1, 1, 1, Mathf.SmoothStep(1, 0, Mathf.Abs(r - .87f) / .09f) * dash);
+            // 12-08 (QL, Antigravity round 6 #3: "a thin pure-white ring like a debug collider"): dashes instead of a line 建议
+            // 12-25 (Claude): the twenty dashes were square blocks. Now a sewn ring: ten round-ended stitches with a knot between them. 建议
+            const float pitch = Mathf.PI / 5; float turn = Mathf.Repeat(Mathf.Atan2(y, x), pitch) - pitch * .5f, off = r - .87f;
+            float along = Mathf.Max(0, Mathf.Abs(turn) * .87f - .145f), knot = (pitch * .5f - Mathf.Abs(turn)) * .87f;
+            float stitch = .031f - Mathf.Sqrt(along * along + off * off), dot = .026f - Mathf.Sqrt(knot * knot + off * off);
+            return new Color(1, 1, 1, Mathf.Clamp01(.5f + Mathf.Max(stitch, dot) / .016f));
         }, N);
         // 12-12 (QT, precision round): Reuse a small compass triangle for the stick and a label tail. 建议
         internal static Sprite Direction => Field("direction", (x, y) =>
@@ -910,13 +913,14 @@ namespace Lingmu.UI
             var fillArea = Rect("fill area", track).Fill(3);
             var fill = Panel(fillArea, "fill", Grass, BarFill, false).rectTransform.Fill();
             var area = Rect("handle area", track).Fill();
-            // 12-13 (QW, owner feedback): 滑块沿用云朵轮廓，浅底和缺图时的圆钮都用奶纸色。 建议
-            var knob = Panel(area, "knob", Cream, Kit6("orn_cloud") ?? FlatCircle, false);
-            knob.rectTransform.sizeDelta = new Vector2(8 * GridStep, 6 * GridStep);
+            // 12-25 (Claude): 滑块是我们的小飞艇，拖到哪儿就飞到哪儿（UI/FlyingKnob）。缺图时仍是奶纸色圆钮。 建议
+            var ship = Kit6("act_airship"); var knob = Panel(area, "knob", ship ? Color.white : Cream, ship ? ship : FlatCircle, false);
+            knob.rectTransform.sizeDelta = new Vector2(7.8f * GridStep, 7.6f * GridStep);
             track.gameObject.AddComponent<VolumeGrip>().handle = knob.rectTransform;
             var slider = track.gameObject.AddComponent<Slider>();
             slider.fillRect = fill; slider.handleRect = knob.rectTransform; slider.targetGraphic = knob;
             slider.value = value;
+            track.gameObject.AddComponent<FlyingKnob>().Bind(slider, knob.rectTransform);
             return slider;
         }
 

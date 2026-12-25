@@ -25,7 +25,7 @@ namespace Lingmu.Rules
         {
             { "water", ("home", "plot:water") }, { "plant", ("home", "plot:plant") }, { "harvest", ("home", "plot:harvest") },
             { "shipped", ("home", "ship") }, { "gather", ("expedition", "gather") }, { "wins", ("expedition", "wild") },
-            { "catches", ("expedition", "wild") }, { "chests", ("expedition", "chest") }, { "talk", ("town", "npc") },
+            { "catches", ("expedition", "wild") }, { "chests", ("expedition", "chest") }, { "talk", ("town", "npc") }, { "fish", ("home", "dock") },
         };
 
         static readonly Dictionary<string, string> DailyPanel = new Dictionary<string, string>
@@ -271,7 +271,7 @@ namespace Lingmu.Rules
                 if (t.done) continue;
                 DailyPlace.TryGetValue(t.stat, out var at);
                 DailyPanel.TryGetValue(t.stat, out var panel);
-                return new GoalView { id = "daily:" + t.id, line = "daily", text = t.text, area = at.area, place = at.place, panel = panel, have = Daily.Progress(s, t), need = t.n, gift = Guide.GiftText(Daily.TaskReward, null) };
+                return new GoalView { id = "daily:" + t.id, line = "daily", text = t.text, area = at.area, place = at.place, panel = panel, have = Daily.Progress(s, t), need = t.n, gift = Guide.GiftText(Daily.Reward(s), null) };
             }
             return null;
         }

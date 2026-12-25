@@ -505,7 +505,9 @@ public class UiLayoutAuditTests
         ui.OpenParty("growth"); yield return Visit("party_growth");
         g.Say("灯焰狐学会了「毛茸茸」，回到伙伴面板就能查看这项新技能。再喂一颗浆果，明天一起去远征岛吧！");
         yield return Visit("party_long_toast");
-        yield return Panels("dex");
+        yield return Panels("dex", "fish");
+        s.fishBook = FishBook.All.Take(7).ToDictionary(k => k.id, k => new FishNote { n = 3, best = k.big - 7, day = 2 });
+        ui.Open("fish"); yield return Visit("fish_known"); Press("card " + FishBook.All[9].id); yield return Visit("fish_unknown"); ui.Close();
         ui.OpenParty("skills"); yield return Visit("skills_empty"); ui.Close();
         ui.Celebrate(Resources.Load<Sprite>("UI/Portraits/portrait_fox_evo"), "进化成功！", "灯焰狐学会了新技能，属性也变强了");
         yield return Visit("celebrate"); Click("继续"); yield return new WaitForSeconds(.3f);
@@ -617,6 +619,9 @@ public class UiLayoutAuditTests
         yield return Until(() => g.CurrentSpot()?.label == "!", "等鱼咬钩", 20);
         yield return Visit("fish_bite", 0);
         g.Act(g.CurrentSpot()); yield return Visit("fish_catch");
+        // 12-25 (Claude): the slip of a new kind, alone and with the present for four kinds
+        var kite = FishBook.Of("fish_kite"); g.Landed(new FishBook.Landed { kind = kite, length = 471, first = true, clover = FishBook.FirstClover }); yield return Visit("fish_new", 0);
+        g.Landed(new FishBook.Landed { kind = kite, length = 471, first = true, clover = FishBook.FirstClover + 40, mark = FishBook.Marks[0], stored = true }); yield return Visit("fish_mark", 0);
     }
 
     // 12-13 (QX-U, battle HUD): 使用真实的投影后像素，涵盖 UiPress 的触区补偿和安全区缩放。控件与嵌入的图文分别核对。 建议

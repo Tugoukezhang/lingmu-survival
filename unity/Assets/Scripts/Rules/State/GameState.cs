@@ -173,5 +173,6 @@ namespace Lingmu.Rules
         [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)] public int digSpotsDay;
         public List<int> digTiles;
         public List<string> storedWelcomeFurniture;
+        public Dictionary<string, FishNote> fishBook;      // 12-25: the kinds of fish met so far (Rules/FishBook.cs)
     }
 }

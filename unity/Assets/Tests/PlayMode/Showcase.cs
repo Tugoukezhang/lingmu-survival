@@ -14,7 +14,7 @@
 //   talk:<npc> puts the hero before that resident and opens the conversation; evolve:<species> plays the evolution show, pictures at times=<s>,<s>.
 //   film:<person>/<course|idle|work|acts...> = a film and the path of every bone (ShowcaseFilm.cs).
 //   opening shows the first flight of a new game, pictures at times=<s>,<s> of the story; flag ride plays the battle through (name_ride_...), starter=<species>.
-//   do=camp lights a camp fire beside the hero, do=open lifts the lid of the chest that is the target, do=door swings the doors open, do=panel:<name> opens that panel of the game.
+//   do=camp lights a camp fire beside the hero, do=open lifts the lid of the chest that is the target, do=door swings the doors open, do=panel:<name> opens that panel of the game. do=cast fishes from there (distance yaw pitch = the direction x z of the water), do=fish:<kind> shows the hold-up, do=book:<n> fills the album.
 // Explicit: runs only when it is named. Unity -runTests -testPlatform PlayMode -testFilter Showcase.Photograph
 #if UNITY_EDITOR
 using System.Collections;
@@ -168,11 +168,55 @@ public sealed class Showcase
             }
             var size = (Flag("size") ?? "1600x900").Split('x').Select(int.Parse).ToArray();
             Lingmu.UI.UiKit.AuditDpi = Flag("dpi") != null ? N(Flag("dpi")) : (float?)null;      // dpi=367 : the pages as on a 6.7" phone (2400x1080 at 440)
-            if (Flag("stand") != null) { var p = Flag("stand").Split(',').Select(N).ToArray(); hero.position = new Vector3(p[0], hero.position.y, p[1]); if (orbit) orbit.Snap(); yield return null; }
+            if (Flag("stand") == "bank" && GameSession.I.Area is ExpeditionArea shore)
+            {
+                var isl = shore.Island; bool stood = false;
+                for (int y = 2; y < isl.walk.Length - 3 && !stood; y++) for (int x = 2; x < isl.walk[0].Length - 2 && !stood; x++)
+                    if (isl.walk[y][x] && !isl.water[y][x] && isl.water[y + 1][x] && shore.CanStand(HomeIslandLayout.TileToWorld(x, y))) { hero.position = HomeIslandLayout.TileToWorld(x, y) + Vector3.up * hero.position.y; stood = true; }
+                if (orbit) orbit.Snap(); yield return null;
+            }
+            else if (Flag("stand") != null) { var p = Flag("stand").Split(',').Select(N).ToArray(); hero.position = new Vector3(p[0], hero.position.y, p[1]); if (orbit) orbit.Snap(); yield return null; }
             string deed = Flag("do"), hide = Flag("hide");
             if (hide != null) foreach (var r in Object.FindObjectsByType<Renderer>(FindObjectsSortMode.None)) if (r.name.Contains(hide.Replace('_', ' '))) r.forceRenderingOff = true;      // which thing is that?
             if (deed == "camp" && GameSession.I.Area is ExpeditionArea wild) { wild.PlaceCampfireNear(); yield return null; }
             if (deed == "door") foreach (var door in Object.FindObjectsByType<DoorProp>(FindObjectsSortMode.None)) door.SwingOpen();
+            if (deed != null && deed.StartsWith("book:")) GameSession.I.S.fishBook = FishBook.All.Take((int)N(deed.Substring(5))).ToDictionary(k => k.id, k => new FishNote { n = 3, best = (k.small + k.big) / 2, day = 2 });
+            if (deed != null && deed.StartsWith("fish:"))
+            {
+                // the hold-up, pictures at times= seconds after the pull
+                var part = deed.Substring(5).Split(':'); var kind = FishBook.Of(part[0]); bool mark = part.Length > 1 && part[1] == "4"; var mv = hero.GetComponent<PlayerMover>(); var s = GameSession.I;
+                s.S.fishBook = FishBook.All.Take(mark ? 4 : 2).ToDictionary(k => k.id, k => new FishNote { n = 1, best = k.small, day = 1 });
+                var land = new FishBook.Landed { kind = kind, length = (kind.small + kind.big) / 2, first = true, clover = 12 + (mark ? 40 : 0), mark = mark ? FishBook.Marks[0] : null };
+                mv.FaceTowards(hero.position + new Vector3(v[1], 0, v[2]), true); mv.PlayAction("fish_reel", 0, .8f, tool: "tool_rod"); var water = hero.position + new Vector3(v[1], -.35f, v[2]);
+                GameplayFx.Splash(water, GameplayFx.Fishing.Catch);
+                CatchShow.Play(s, mv, Lingmu.UI.GameUI.FishArt(kind.id), Mathf.Lerp(.34f, .62f, Mathf.InverseLerp(45, 720, land.length)), water, () => s.Landed(land), from => s.Gained("item_fish", from + Vector3.down * .6f, 1, Lingmu.UI.GameUI.FishArt(kind.id)));
+                float told = 0; int nth = 0;
+                foreach (float t in Times(Flag("times") ?? ".3,.6,1.2,1.8,2.6,3.1")) { for (; told < t - .001f; told += 1f / 30) yield return null; HomeIslandPlayTests.Photo(Path.Combine(Root, name + "_" + nth++ + ".jpg"), true, size[0], size[1]); }
+                Debug.Log("[Shots] " + name); now = ""; continue;
+            }
+            if (deed != null && deed.StartsWith("visit:"))
+            {
+                // the morning visit as it happens, through the lens of the game; then the talk
+                var s = GameSession.I; s.Clock.Resume("menu"); var home = (HomeArea)s.Area; home.Welcome(deed.Substring(6)); float t0 = Time.time; int nth = 0;
+                foreach (float t in Times(Flag("times") ?? "1.5,4,7,10,13")) { while (Time.time - t0 < t) yield return null; HomeIslandPlayTests.Photo(Path.Combine(Root, name + "_" + nth++ + ".jpg"), true, size[0], size[1]); }
+                var guest = Object.FindAnyObjectByType<NpcIdle>(); if (!guest) { missing.Add(name + ": nobody came"); continue; }
+                hero.position = new Vector3(guest.transform.position.x + 1f, hero.position.y, guest.transform.position.z - .3f); if (orbit) orbit.Snap(); yield return null; yield return null;
+                Object.FindObjectsByType<UnityEngine.UI.Button>(FindObjectsSortMode.None).First(x => x.name == "button 互动").onClick.Invoke(); for (float t = Time.unscaledTime; Time.unscaledTime - t < 2.4f;) yield return null;
+                HomeIslandPlayTests.Photo(Path.Combine(Root, name + "_talk.jpg"), true, size[0], size[1]); Object.FindAnyObjectByType<Lingmu.UI.GameUI>().Close();
+                Debug.Log("[Shots] " + name); now = ""; continue;
+            }
+            if (deed == "cast")
+            {
+                // a real cast from where he stands: pictures at times= seconds after it; the last one is of the pull
+                Inventory.AddItem(GameSession.I.S.inventory, "item_rod", 1, 99); var mv = hero.GetComponent<PlayerMover>(); mv.FaceTowards(hero.position + new Vector3(v[1], 0, v[2]), true); yield return null;
+                var s = GameSession.I; s.Clock.Resume("menu"); var spot = s.CurrentSpot(); if (spot?.kind != "fish") { missing.Add(name + ": no water, but " + spot?.kind); continue; }
+                s.Act(spot); float t0 = Time.unscaledTime; int nth = 0;
+                foreach (float t in Times(Flag("times") ?? ".6,1,1.4,1.8,2.4")) { while (Time.unscaledTime - t0 < t && s.CurrentSpot()?.label != "!") yield return null; HomeIslandPlayTests.Photo(Path.Combine(Root, name + "_" + nth++ + ".jpg"), true, size[0], size[1]); }
+                while (s.CurrentSpot()?.verb == "收竿" && s.CurrentSpot().label != "!") yield return null; yield return null; yield return null;
+                HomeIslandPlayTests.Photo(Path.Combine(Root, name + "_bite.jpg"), true, size[0], size[1]); s.Act(s.CurrentSpot());
+                for (int i = 0; i < 40; i++) yield return null; HomeIslandPlayTests.Photo(Path.Combine(Root, name + "_held.jpg"), true, size[0], size[1]);
+                Debug.Log("[Shots] " + name); now = ""; continue;
+            }
             if (deed != null && deed.StartsWith("panel:")) { Object.FindAnyObjectByType<Lingmu.UI.GameUI>().Open(deed.Substring(6)); yield return null; }
             // outcome:<win|caught|lose|flee> = the sheet after a fight, day = the diary of the day that ends, chapter = the last page of the chapter, celebrate = the card for a new star
             if (target is "day" or "chapter" or "celebrate" || target.StartsWith("outcome:"))

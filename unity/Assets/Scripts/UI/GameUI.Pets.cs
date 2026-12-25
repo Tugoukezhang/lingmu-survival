@@ -716,6 +716,8 @@ namespace Lingmu.UI
 
             float right = Target + 3*g;
             Button(b, "返回伙伴", Cream, WoodDark, FsBody, () => Open("party")).TopR(right, 0, 23*g, Target).Slim(8.5f*g);
+            // 12-25 (Claude): the other album lies beside this one
+            Button(b, $"鱼谱 {FishBook.Count(s)}/{FishBook.All.Length}", Cream, WoodDark, FsBody, () => Open("fish")).TopR(right + (dSeen ? 57 : 24)*g, 0, 26*g, Target).Slim(8.5f*g);
             if (dSeen)
             {
                 int ready = GameData.Tasks.Count(task => Growth.Research(s, d.id, task.id) is (> 0, false));

@@ -371,6 +371,8 @@ namespace Lingmu.World
             float sun = dusk ? Mathf.InverseLerp(GameTime.NightStart, GameTime.DuskStart, session.S.clock % GameTime.Bedtime) : 1;
             float light = sun * (weather == "sunny" ? 1 : .45f);
             // Keep the near field clear. Pairs of petals ride the same gust, then separate.
+            // 12-25 (Claude): one that comes close to the lens was a big blurred smear across the picture. It is gone before that.
+            var lens = Camera.main; var eye = lens ? lens.transform.position : focus + Vector3.up * 99;
             int leaves = dusk ? 0 : DeviceTier.ReduceParticles ? 3 : 6;
             for (int i = 0; i < 14 + leaves; i++)
             {
@@ -387,6 +389,7 @@ namespace Lingmu.World
                 float edge = Mathf.Max(Mathf.Abs(delta.x), Mathf.Abs(delta.z));
                 float near = Fade(age) * Mathf.Clamp01(6 - edge) * Mathf.InverseLerp(.7f, 1.6f, edge), a = light * near;
                 p.y = focus.y + (dust ? .4f + 1.85f * w + .35f * age : 2.65f - 2.22f * age) + .16f * sway;
+                float clear = Mathf.InverseLerp(4.4f, 6.6f, (p - eye).magnitude); near *= clear; a *= clear;
                 if (dust)
                 {
                     float d = .07f + r * .075f;

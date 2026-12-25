@@ -24,7 +24,7 @@ namespace Lingmu.Rules
                 return s.storage != null && Inventory.CountOf(s.storage, "item_rod") > 0
                     ? "先从家园仓库取出钓竿" : "打开「制作」，随身做一根钓竿";
             NewDay(s);
-            return (place == "home" ? s.homeCatches : s.expeditionCatches) >= DailyLimit ? "今天鱼都不上钩了" : null;
+            return (place == "home" ? s.homeCatches : s.expeditionCatches) >= DailyLimit ? "今天鱼都不上钩了，睡一觉再来" : null;
         }
 
         static Mulberry32 Stream(GameState s, int count, int salt) => new Mulberry32((long)s.seed * 31 + (long)s.day * 1000003 + (long)count * 7919 + salt);
@@ -32,13 +32,18 @@ namespace Lingmu.Rules
         // 12-05 (WP-3C): a quick bite must not tell the player what is on the hook.
         public static float BiteDelay(GameState s, int attempt) => (float)(1.2 + 2.3 * Stream(s, attempt, 317).Next());
 
+        // 12-25 (Claude): what hangs on this cast, told by the save alone. The shadow under the float knows it before the player does.
+        public static string Draw(GameState s, string place, int attempt)
+        {
+            bool home = place == "home"; double roll = Stream(s, attempt, home ? 401 : 503).Next();
+            return roll < (home ? .75 : .70) ? "item_fish" : roll < (home ? .90 : .80) ? "item_bottle" : "item_fish_gold";
+        }
+
         public static (string item, string error) Catch(GameState s, string place, int attempt)
         {
             string error = Blocked(s, place);
             if (error != null) return (null, error);
-            bool home = place == "home";
-            double roll = Stream(s, attempt, home ? 401 : 503).Next();
-            string item = roll < (home ? .75 : .70) ? "item_fish" : roll < (home ? .90 : .80) ? "item_bottle" : "item_fish_gold";
+            bool home = place == "home"; string item = Draw(s, place, attempt);
             if (!Inventory.AddItem(s.inventory, item, 1, Crafting.BagSlots(s))) return (null, "背包满了");
             if (home) s.homeCatches++; else s.expeditionCatches++;
             Guide.Bump(s, "fish");

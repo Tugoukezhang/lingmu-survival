@@ -467,10 +467,10 @@ public class QxS_SaveFlowTests
         Assert.AreEqual(40, Daily.Progress(s, task)); Farm.Ship(s, Fish);
         Assert.AreEqual(60, Daily.Progress(s, task)); Assert.AreEqual(before, s.clover);
         var seed = GameData.Crops[GameData.CropIds[(day * 3) % GameData.CropIds.Count]].seed;
-        int seeds = Checks.Count(s.inventory, seed);
+        int seeds = Checks.Count(s.inventory, seed), pay = Daily.Reward(s) + Daily.Bonus(s);
         var report = Settlement.Run(s);
         Assert.IsTrue(task.done && s.daily.bonus);
-        Assert.AreEqual(before + 60 + Daily.TaskReward + Daily.AllBonus, s.clover);
+        Assert.AreEqual(before + 60 + pay, s.clover);
         Assert.AreEqual(seeds + 1, Checks.Count(s.inventory, seed));
         Assert.AreEqual(1, report.lines.Count(line => line.Contains("全勤")));
         Assert.AreEqual(0, Farm.ShippingValue(s));
@@ -490,8 +490,8 @@ public class QxS_SaveFlowTests
         Assert.IsTrue(Farm.Ship(s, Fish).ok);
         Assert.AreEqual(task.n, Daily.Progress(s, task));
         Assert.IsEmpty(Daily.Check(s).done);
-        Settlement.Run(s);
-        Assert.AreEqual(before + task.n + Daily.TaskReward + Daily.AllBonus, s.clover);
+        int pay = Daily.Reward(s) + Daily.Bonus(s); Settlement.Run(s);
+        Assert.AreEqual(before + task.n + pay, s.clover);
     }
 
     // 12-13 (QX-S, save/flow): Retained counters beat the stale step baseline for all starters, including camping before the catch. 建议

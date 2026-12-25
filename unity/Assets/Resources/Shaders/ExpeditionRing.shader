@@ -3,7 +3,8 @@ Shader "Lingmu/ExpeditionRing"
     Properties { _RingStyle ("Opacity, progress, mist", Vector) = (1,0,0,0) }
     SubShader
     {
-        Tags { "Queue"="Transparent" "RenderType"="Transparent" "RenderPipeline"="UniversalPipeline" }
+        // 12-25 (Claude): dynamic batching bakes the matrix into the vertices; the ring then measured 1 m and its stitches came out five times too big.
+        Tags { "Queue"="Transparent" "RenderType"="Transparent" "RenderPipeline"="UniversalPipeline" "DisableBatching"="True" }
         Pass
         {
             Blend SrcAlpha OneMinusSrcAlpha
@@ -19,7 +20,7 @@ Shader "Lingmu/ExpeditionRing"
                 UNITY_DEFINE_INSTANCED_PROP(float4, _RingStyle)
             UNITY_INSTANCING_BUFFER_END(Ring)
             struct Input { float3 pos : POSITION; float2 uv : TEXCOORD0; UNITY_VERTEX_INPUT_INSTANCE_ID };
-            struct Varyings { float4 pos : SV_POSITION; float2 uv : TEXCOORD0; half3 style : TEXCOORD1; };
+            struct Varyings { float4 pos : SV_POSITION; float2 uv : TEXCOORD0; half3 style : TEXCOORD1; float radius : TEXCOORD2; };
             Varyings vert(Input v)
             {
                 UNITY_SETUP_INSTANCE_ID(v);
@@ -33,16 +34,18 @@ Shader "Lingmu/ExpeditionRing"
                     float edge = max(abs(centre.x), abs(centre.y)) / max(centre.w, .001);
                     o.style.x *= 1.0h - smoothstep(.92, 1.28, edge);
                 }
-                o.pos = TransformObjectToHClip(v.pos); o.uv = v.uv; return o;
+                o.pos = TransformObjectToHClip(v.pos); o.uv = v.uv; o.radius = length(float3(unity_ObjectToWorld._m00, unity_ObjectToWorld._m10, unity_ObjectToWorld._m20)); return o;
             }
             half4 frag(Varyings i) : SV_Target
             {
-                // 建议：16 道虚线，端部在 25%–75% 间渐变；丁香色 RGB(.78,.71,.94)。
-                float r = i.uv.x;
-                float band = 1 - abs(2 * r - 1);
-                float dash = abs(frac(i.uv.y * 16) * 2 - 1);
-                half alpha = smoothstep(0, 1, band) * smoothstep(.25, .75, dash);
-                half3 lilac = half3(.78, .71, .94);
+                // 12-25 (Claude): sixteen wide airbrushed smears read as torn mist, not as a circle. Now it is sewn: round-ended stitches 5 cm wide
+                // with a knot between them, in metres, whatever the radius; it creeps round slowly. 建议
+                float r = i.uv.x, round = 6.2832 * i.radius, n = max(8, floor(round / .62)), pitch = round / n;
+                float along = (frac(i.uv.y * n + _Time.y * .06) - .5) * pitch, off = (r - .5) * .08 * i.radius;
+                float stitch = .026 - length(float2(max(0, abs(along) - .15), off)), knot = .024 - length(float2(pitch * .5 - abs(along), off));
+                float d = max(stitch, knot), soft = max(fwidth(d), .004);
+                half alpha = .86 * saturate(.5 + d / soft);
+                half3 lilac = half3(.93, .88, 1.0);
                 if (i.style.z > 0)
                 {
                     // 建议：雾带同宽 8%，外缘保留半透明；内层由雾蓝 RGB(.56,.75,.94) 渐入丁香色。
@@ -51,7 +54,7 @@ Shader "Lingmu/ExpeditionRing"
                     float rim = 1 - smoothstep(0, width * .5, abs(r - (1 - width * .5)));
                     float wave = 1 - smoothstep(0, width * 2, abs(r - lerp(1 - width, width, p)));
                     alpha = max(.5 * rim, wave * (1 - .5 * p));
-                    lilac = lerp(half3(.56, .75, .94), lilac, r);
+                    lilac = lerp(half3(.56, .75, .94), half3(.78, .71, .94), r);
                 }
                 return half4(lilac, i.style.x * alpha);
             }

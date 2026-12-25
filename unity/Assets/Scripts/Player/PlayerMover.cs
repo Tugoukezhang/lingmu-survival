@@ -180,8 +180,8 @@ namespace Lingmu.Player
         {
             if (held && heldKey == key) return;
             Drop();
-            var e = ModelLibrary.Get ? ModelLibrary.Get.Find(key) : null;
-            if (e == null || !e.model || !animator || !animator.isHuman) return;
+            var e = ModelLibrary.Get ? ModelLibrary.Get.Find(key) : null; bool rod = key == "tool_rod";
+            if (!animator || !animator.isHuman || (!rod && (e == null || !e.model))) return;
             hand = animator.GetBoneTransform(HumanBodyBones.RightHand); if (!hand) return;
             handMid = animator.GetBoneTransform(HumanBodyBones.RightMiddleProximal);
             handIndex = animator.GetBoneTransform(HumanBodyBones.RightIndexProximal);
@@ -190,6 +190,13 @@ namespace Lingmu.Player
             if (!handIndex) handIndex = hand.Find("Right_IndexProximal");
             if (!handLittle) handLittle = hand.Find("Right_PinkyProximal");
             forearm = animator.GetBoneTransform(HumanBodyBones.RightLowerArm);
+            if (rod)
+            {
+                // 12-25 (Claude): a piece of our own kit, in metres, the grip at its origin (World/FishingRod.cs)
+                held = FishingRod.Make(model); if (!held) return;
+                heldKey = key; angler = held.GetComponent<FishingRod>(); heldAlign = Quaternion.identity; tipLocal = angler.TipLocal;
+                heldScale = Vector3.one / Mathf.Max(.0001f, Mathf.Abs(model.lossyScale.x)); appear = Time.time; PositionTool(); return;
+            }
             held = Instantiate(e.model, model); heldKey = held.name = key;
             foreach (var c in held.GetComponentsInChildren<Collider>()) { c.enabled = false; Destroy(c); }
             var mf = held.GetComponentInChildren<MeshFilter>();
@@ -232,6 +239,7 @@ namespace Lingmu.Player
             if (held) { held.SetActive(false); Destroy(held); }
             held = null; heldKey = null; strikeTime = -1;
         }
+        FishingRod angler;
 
         void PositionTool()
         {
@@ -253,6 +261,7 @@ namespace Lingmu.Player
             float pop = age < .105f ? 1.12f * (1 - Mathf.Pow(1 - Mathf.Clamp01(age / .105f), 2)) :
                 Mathf.SmoothStep(1.12f, 1, (age - .105f) / .095f);
             held.transform.localScale = heldScale * pop;
+            if (heldKey == "tool_rod") { held.transform.localScale = heldScale; angler.Lean(VisualForward); tipLocal = angler.TipLocal; return; }
             if (strikeTime < 0 || Time.time < strikeTime - .08f) return;
             // Pivot the rigid head around the real grip instead of letting it plunge through the rock.
             float after = Time.time - strikeTime;
@@ -410,7 +419,7 @@ namespace Lingmu.Player
             float loose = free && !held && !Acting ? relaxedHands : 0;
             if (held)
             {
-                gripWidth = heldKey is "tool_axe" or "tool_hoe" ? 1 : heldKey == "tool_pickaxe" ? PickGrip : CanGrip;
+                gripWidth = heldKey is "tool_axe" or "tool_hoe" or "tool_rod" ? 1 : heldKey == "tool_pickaxe" ? PickGrip : CanGrip;
                 grasp = Mathf.SmoothStep(0, 1, (Time.time - appear) / .12f);
             }
             else grasp = Mathf.MoveTowards(grasp, 0, Time.deltaTime * 7);

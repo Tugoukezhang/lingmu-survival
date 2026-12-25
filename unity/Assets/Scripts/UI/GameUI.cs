@@ -112,7 +112,7 @@ namespace Lingmu.UI
             if (session != null)
             {
                 session.Changed -= RefreshHud; session.Toast -= ShowToast; session.Hurt -= HurtFlash;
-                session.DayEnded -= ShowReport; session.BattleStarted -= ShowBattle; session.ItemGained -= OnItemGained;
+                session.DayEnded -= ShowReport; session.BattleStarted -= ShowBattle; session.ItemGained -= OnItemGained; session.FishLanded -= OnFishLanded;
             }
             if (OrbitCamera.OverUi == (Func<Vector2, bool>)OverUi) OrbitCamera.OverUi = null;
             PlayerMover.Stick = Vector2.zero;
@@ -637,7 +637,7 @@ namespace Lingmu.UI
         }
         // 12-13 (QX-U r2): 同页同帧的操作和奖励合并，跨页或切场清除旧提示。 建议
         string toastPage, toastArea, toastText;
-        int toastFrame = -1;
+        int toastFrame = -1; float toastBorn;
         void RetireToasts()
         {
             while (toasts.Count > 0) RemoveToast(0);
@@ -660,7 +660,8 @@ namespace Lingmu.UI
             // 12-13 (QW, owner feedback): 图标完全收进短纸签，按实际文本宽度和行高测量。 建议
             var r = Panel(toastRoot, "toast", Color.white, bond ? RequestCard : GoalWash, false).rectTransform;
             var stamp = Rect("medallion", r).Dock(0, .5f, 0, .5f, 14, 0, 42, 42);
-            KitImage(stamp, bond ? "heart" : text.Contains("四叶草") ? "clover" : "orn_sprout", 42).rectTransform.Fill();
+            if (toastLook) KitGlyph(stamp, "look", toastLook).rectTransform.Fill(-3);
+            else KitImage(stamp, bond ? "heart" : text.Contains("四叶草") ? "clover" : "orn_sprout", 42).rectTransform.Fill();
             var t = Label(r, text, FsSub, bond ? Hex("925414") : WoodDark, true); t.richText = false;
             t.Pad(66, 6, 22, 4);
             float preferred = GridCeil(t.GetPreferredValues(text).x + 96);
@@ -669,7 +670,7 @@ namespace Lingmu.UI
             r.Dock(.5f, 1, .5f, 1, 0, 0, w, h);
             var g = r.gameObject.AddComponent<CanvasGroup>(); g.alpha = 0; g.interactable = g.blocksRaycasts = false;
             // 12-13 (QW, owner feedback): 按游戏帧计时，慢速截屏不跳过提示。 建议
-            toasts.Add((r, g, Time.time + ToastLife));
+            toastBorn = Time.time; toasts.Add((r, g, Time.time + ToastLife));
             FitModal();
         }
         void RemoveToast(int i)
@@ -691,7 +692,7 @@ namespace Lingmu.UI
                 var (r, g, until) = toasts[i];
                 // 12-12 (QR, review round 9): Fit between the clock or fog warning and menu, falling below the row when a long message cannot fit. 建议
                 // 12-13 (QW, owner feedback): 淡出与慢速帧同步。 建议
-                float left = until - Time.time, enter = Mathf.Clamp01((ToastLife - left) / .16f), exit = Mathf.Clamp01(left / .18f);
+                float left = until - Time.time, enter = Mathf.Clamp01((Time.time - toastBorn) / .16f), exit = Mathf.Clamp01(left / .18f);
                 g.alpha = Mathf.SmoothStep(0, 1, Mathf.Min(enter, exit));
                 r.localScale = Vector3.one * Mathf.Lerp(.96f, 1, g.alpha);
                 float x = 0, y = 0;
@@ -816,7 +817,7 @@ namespace Lingmu.UI
                     "bag" => "hud_bag", "goals" => "hud_quest", "daily" => "hud_daily", "craft" => "hud_craft",
                     "storage" => "act_chest", "ship" => "act_ship", "camp" => "act_fire", "works" => "act_build",
                     // 12-24 (Claude): the sprout stood for four pages that have a sign of their own
-                    "party" => "hud_pets", "dock" => "act_airship", "repair" => "act_build", "expand" => "act_hoe", "research" or "dex" => "hud_dex", "settings" => "hud_settings",
+                    "party" => "hud_pets", "dock" => "act_airship", "repair" => "act_build", "expand" => "act_hoe", "research" or "dex" or "fish" => "hud_dex", "settings" => "hud_settings",
                     "report" => "hud_daily",
                     "confirm" or "leave" => "badge_exclaim_circle", _ => "orn_sprout"
                 };

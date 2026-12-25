@@ -36,7 +36,7 @@ namespace Lingmu.UI
         {
             if (!this || count <= 0) return;
             var player = session.player;
-            var sprite = Icon(itemId);
+            var sprite = session.GainLook ? session.GainLook : Icon(itemId);
             if (!player || !sprite || !Camera.main) { AddPickup(itemId, count); return; }
             int drops = Mathf.Clamp(count, 1, DropsPerGain);
             var toHero = Vector3.ProjectOnPlane(player.position - at, Vector3.up);

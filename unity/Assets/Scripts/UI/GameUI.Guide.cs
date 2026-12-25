@@ -52,7 +52,7 @@ namespace Lingmu.UI
             nightStrip.gameObject.SetActive(false);
             if (session.S.player.area != "expedition") followShip = false;
             HomeArea.SeedPickRequested = OnSeedPickRequested;
-            BuildFeed(); session.ItemGained += OnItemGained; RenderMinimap();
+            BuildFeed(); session.ItemGained += OnItemGained; session.FishLanded += OnFishLanded; RenderMinimap();
         }
         void OnSeedPickRequested(HomeArea home, Spot plot) { if (this) ShowSeedPicker(home, plot); }
         void CampHere()
@@ -163,6 +163,7 @@ namespace Lingmu.UI
         void UpdateGuide()
         {
             bool on = openPanel == null && spot != null && spot.pos != Vector3.zero && session.Battle == null;
+            if (on && spot.kind == "fish" && spot.verb != "钓鱼") on = false;   // 12-25 (Claude): the float, its line and the shadow are the cue now
             ring.gameObject.SetActive(on);
             if (on)
             {

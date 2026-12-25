@@ -152,14 +152,23 @@ namespace Lingmu.World
             return r;
         }
         static readonly Dictionary<string, bool> leafy = new();
+        // Only a twin with the same parts will do: the materials stay where they are.
+        static Mesh Twin(string piece, Mesh mesh)
+        {
+            if (!Has(piece + "_far")) return null;
+            var light = Get(piece + "_far"); return light && light.subMeshCount == mesh.subMeshCount ? light : null;
+        }
         // A welded mesh belongs to its object and leaves with it.
         internal sealed class OwnMesh : MonoBehaviour { public Mesh mesh; void OnDestroy() { if (mesh) Destroy(mesh); } }
 
         // Dress an object in a piece: its mesh and the shared materials.
         public static MeshRenderer Dress(GameObject g, string piece, bool readable = false)
         {
-            var mesh = Get(piece, readable);
-            return Hang(g, mesh, Faces(piece), Cuts(piece), leafy.TryGetValue(piece, out bool only) && only);
+            var mesh = Get(piece, readable); var view = Hang(g, mesh, Faces(piece), Cuts(piece), leafy.TryGetValue(piece, out bool only) && only);
+            // 12-25 (Claude): heavy pieces have a light twin for the distance (KitDetail)
+            var light = !readable && mesh && Application.isPlaying ? Twin(piece, mesh) : null; g.TryGetComponent<KitDetail.KitTwin>(out var twin);
+            if (light || twin) (twin ? twin : g.AddComponent<KitDetail.KitTwin>()).Set(g.GetComponent<MeshFilter>(), view, mesh, light);
+            return view;
         }
 
         public static GameObject Place(string piece, Transform parent, Vector3 at, float yaw = 0, float size = 1, string name = null)

@@ -85,8 +85,8 @@ public static class ShowcaseFilm
                 }
                 if (only == null || only.Contains("钓鱼"))
                 {
-                    trace.Note("钓鱼"); mover.PlayAction("fish_cast", .35f, .65f, "fish_wait", 0, 2.2f, "tool_net"); yield return For(2.7f);
-                    trace.Note("收线"); mover.PlayAction("fish_reel", 0, .8f, tool: "tool_net"); yield return For(1.5f);
+                    trace.Note("钓鱼"); mover.PlayAction("fish_cast", .35f, .65f, "fish_wait", 0, 2.2f, "tool_rod"); yield return For(2.7f);
+                    trace.Note("收线"); mover.PlayAction("fish_reel", 0, .8f, tool: "tool_rod"); yield return For(1.5f);
                 }
                 if (only == null || only.Contains("撒网")) { trace.Note("撒网"); mover.PlayAction("net_throw", 0, 1.5f, "cheer", .3f, 1.8f, "tool_net"); yield return For(4); }
                 break;

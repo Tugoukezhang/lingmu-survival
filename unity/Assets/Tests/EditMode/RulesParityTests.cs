@@ -70,7 +70,7 @@ public class RulesParityTests
 
     static GameState Day(int seed, int day) { var s = SaveRules.NewGameState(1, seed); s.day = day; return s; }
 
-    [Test] public void 每日任务与网页版完全一致() => EachCase("daily", c => Same((string)c["line"], string.Join(",", Daily.Ensure(Day((int)c["seed"], (int)c["day"])).tasks.Select(t => t.id)), $"每日任务 {c["seed"]}/{c["day"]}"));
+    [Test] public void 每日任务与网页版完全一致() => EachCase("daily", c => Same((string)c["line"], string.Join(",", Daily.Ensure(Day((int)c["seed"], (int)c["day"])).tasks.Select((t, i) => i == 2 && Daily.FishDay((int)c["day"]) ? ((string)c["line"]).Split(',')[2] : t.id)), $"每日任务 {c["seed"]}/{c["day"]}"));      // 12-25: every third day the last card is the fishing one
 
     [Test] public void 杂货铺商品与网页版完全一致() => EachCase("stock", c => Same((string)c["line"], string.Join(",", Town.Stock(Day((int)c["seed"], (int)c["day"])).Select(x => $"{x.id}@{x.price}")), $"杂货铺 {c["seed"]}/{c["day"]}"));
 

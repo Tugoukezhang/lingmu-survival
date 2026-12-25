@@ -59,6 +59,9 @@ SOLID = (.56, 1 - .06)                                              # a spot of 
 TOP, MID, LOW = tone(MEAN, 146, 190, 78), tone(MEAN, 84, 148, 72), tone(MEAN, 40, 102, 80)
 
 
+FAR = False                                                          # --far: the light crowns for trees in the distance (World/KitDetail.cs)
+
+
 class Crown:
     """Umbrellas know each other: leaves that would hide inside a neighbour are left out."""
     def __init__(self, seed, high, tint=(1, 1, 1)): self.rng, self.high, self.tint, self.domes = np.random.default_rng(seed), high, np.array(tint, float), []
@@ -95,9 +98,9 @@ class Crown:
             p = np.array([np.cos(ang) * rad * d['r'], y * d['h'] + .015 * d['h'] * (1 - t), np.sin(ang) * rad * d['r']]) * (1 if cap else 1 - .13 * (1 - t) ** 1.4); q = unit(np.array([np.cos(ang) * s / d['r'], max(c, -.1) / d['h'] + .25 / d['r'], np.sin(ang) * s / d['r']])); return p @ d['rot'].T + d['at'], q @ d['rot'].T, more
         for j in range(n):
             if all(self.hidden(at(2 * j + 1, t)[0], own, d.get('bury', .88)) for t in (.35, .95)): continue
-            for half in (0, 1):
-                for s in range(spans):
-                    t0, t1 = s / spans, (s + 1) / spans; c0, c1 = 2 * j + half, 2 * j + half + 1; quad = [(c0, t0), (c1, t0), (c1, t1), (c0, t1)]; P, N = zip(*[at(c, t)[:2] for c, t in quad]); P, N = np.array(P), np.array(N)
+            for half in (0,) if FAR else (0, 1):                    # from afar a leaf is one flat piece, without its fold
+                for s in range(1 if FAR else spans):
+                    t0, t1 = (0, 1) if FAR else (s / spans, (s + 1) / spans); c0, c1 = 2 * j + half, 2 * j + (2 if FAR else half + 1); quad = [(c0, t0), (c1, t0), (c1, t1), (c0, t1)]; P, N = zip(*[at(c, t)[:2] for c, t in quad]); P, N = np.array(P), np.array(N)
                     N = unit(N * .72 + unit(P - (crown - UP * .25 * H)) * .42); T = np.array([(((k0 + j) % LEAVES[row] + c / 2 - j) / LEAVES[row], v1 - (v1 - v0) * t) for c, t in quad]); C = np.array([self.colour(p, d, t, t if last else 0) for p, (c, t) in zip(P, quad)]); W = np.array([(.75 if last else .28) * t ** 1.5 + .08 for c, t in quad])
                     for tri in ((0, 1, 2), (0, 2, 3)):
                         tri = list(tri)
@@ -107,7 +110,7 @@ class Crown:
 
     def under(self, m, own, d, n=9):
         """What one sees from below: a dark ceiling behind the hanging leaves."""
-        a = np.linspace(0, 2 * np.pi, n + 1); rim = np.stack((np.cos(a) * d['r'] * .93, np.full(n + 1, .10 * d['h']), np.sin(a) * d['r'] * .93), 1) @ d['rot'].T + d['at']; mid = d['at'] + d['rot'] @ np.array([0, .42 * d['h'], 0]); dark = tone(MEAN, 44, 92, 62) * d['tint'] * self.tint * .74
+        a = np.linspace(0, 2 * np.pi, n + 1); wide = .78 if FAR else .93; rim = np.stack((np.cos(a) * d['r'] * wide, np.full(n + 1, .10 * d['h']), np.sin(a) * d['r'] * wide), 1) @ d['rot'].T + d['at']; mid = d['at'] + d['rot'] @ np.array([0, .42 * d['h'], 0]); dark = tone(MEAN, 44, 92, 62) * d['tint'] * self.tint * .74
         for i in range(n): q = np.array([mid, rim[i], rim[i + 1]]); q = q if np.cross(q[1] - q[0], q[2] - q[0])[1] < 0 else q[[0, 2, 1]]; m.add(q, -UP + .001, [[SOLID]], dark, 0, 1)
 
     def loose(self, m, count, size=.15, sprout=True):
@@ -195,4 +198,5 @@ PIECES = {**{f'tree_{i}': (lambda i=i: broad(i)) for i in range(3)}, **{f'pine_{
 if __name__ == '__main__':
     import os
     folder = Path(os.environ['KIT_OUT']) if 'KIT_OUT' in os.environ else None; put = (lambda n, m: write(n, m, folder)) if folder else write
+    if '--far' in sys.argv: FAR = True; sys.argv.remove('--far'); _put = put; put = lambda n, m: _put(n + '_far', m) if n.startswith('crown') else None
     for name in sys.argv[1:] or PIECES: wood, crown = PIECES[name](); put(name, wood); put('crown_' + (name[5:] if name.startswith('tree') else name), crown)

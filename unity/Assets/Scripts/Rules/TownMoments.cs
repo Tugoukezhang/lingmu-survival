@@ -35,6 +35,7 @@ namespace Lingmu.Rules
             yield return ("expanded", 1, w.expanded && Said("expanded") == 0);
             yield return ("furnished", 1, Guide.Stat(s, "decorate") > 0 && Said("furnished") == 0);
             yield return ("harvest", Guide.Stat(s, "harvest"), Guide.Stat(s, "harvest") >= Said("harvest") + 6);
+            yield return ("newfish", FishBook.Count(s), FishBook.Count(s) >= Said("newfish") + 2);
             yield return ("bigfish", day, s.fishingDay == day && caught >= 6 && (Said("bigfish") == 0 || day - Said("bigfish") >= 4));
             yield return ("rainfield", day, Weather.Of(s, day) == "rain" && Farm.Of(s).plots.Values.Any(p => p.crop != null) && (Said("rainfield") == 0 || day - Said("rainfield") >= 3));
         }
@@ -50,7 +51,8 @@ namespace Lingmu.Rules
                 {
                     if (!due || !(D["moments"]?[key]?[npc] is JArray lines) || lines.Count == 0) continue;
                     var pet = key == "evolved" ? Grown(s) : s.pets.LastOrDefault();
-                    line = ((string)lines[(day + npc.Length) % lines.Count]).Replace("{pet}", pet == null ? "小伙伴" : PetMath.DisplayName(pet));
+                    line = ((string)lines[(day + npc.Length) % lines.Count]).Replace("{pet}", pet == null ? "小伙伴" : PetMath.DisplayName(pet))
+                        .Replace("{fish}", key == "newfish" ? FishBook.All.Where(k => FishBook.Note(s, k.id) != null).OrderBy(k => FishBook.Note(s, k.id).day).Last().name : "");
                     Mark(s, npc, key, mark); Mark(s, npc, "today", Mark(s, npc, "today") + 1);
                     break;
                 }

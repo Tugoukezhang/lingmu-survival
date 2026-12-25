@@ -724,6 +724,8 @@ namespace Lingmu.World
             else if (gap > 52) hero.FaceTowards(partner.transform.position);
         }
 
+        // Between the two palms, where something he holds up lies.
+        internal bool Palms(out Vector3 p) { bool both = handL && handR; p = both ? (handL.position + handR.position) * .5f + (root ? root.forward * .05f : Vector3.zero) : default; return both; }
         public void Smile() { ahaEnd = 0; happyEnd = Time.time + 1.55f; }
         public void Surprise() { happyEnd = 0; ahaEnd = Time.time + .95f; }
         float ForwardAngle()

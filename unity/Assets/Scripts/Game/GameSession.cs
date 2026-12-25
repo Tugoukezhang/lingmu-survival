@@ -265,11 +265,15 @@ namespace Lingmu.Game
         // docs/28 #3: what an action gathers drops into the world when the tool lands, not when the button is pressed,
         // so gains reported while Act runs are held and released by Land().
         readonly List<(string id, Vector3 at, int n)> heldGains = new List<(string, Vector3, int)>();
-        public void Gained(string itemId, Vector3 at, int count = 1)
+        public void Gained(string itemId, Vector3 at, int count = 1, Sprite look = null)
         {
-            if (actingSpot != null) heldGains.Add((itemId, at, count));
-            else ItemGained?.Invoke(itemId, at, count);
+            if (actingSpot != null) { heldGains.Add((itemId, at, count)); return; }
+            GainLook = look; ItemGained?.Invoke(itemId, at, count); GainLook = null;
         }
+        // 12-25 (Claude): a fish shows its own kind on the way to the bag, though the bag only counts "fish"
+        internal Sprite GainLook { get; private set; }
+        internal event Action<FishBook.Landed> FishLanded;
+        internal void Landed(FishBook.Landed fish) => FishLanded?.Invoke(fish);
         public string LoadProblem { get; private set; }
         public BattleState Battle { get; private set; }
         internal string EndingReward { get; private set; }

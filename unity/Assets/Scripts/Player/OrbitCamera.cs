@@ -26,6 +26,12 @@ namespace Lingmu.Player
         // 60 %, a little lower, aimed between the hero and what the hero faces, so faces and blinking read (docs/22)
         public static bool Close;
         float near;
+        // 12-25 (Claude): half a step closer while something is held up for the lens (World/CatchShow), and back by itself. 建议
+        static float leanUntil; float lean;
+        internal static void LeanIn(float seconds) => leanUntil = Time.time + seconds;
+        // While a line is out the lens looks at both, him and the float, from a little closer and higher. Called every frame. 建议
+        static float watchUntil; static Vector3 watchPoint; float watching;
+        internal static void Watch(Vector3 point) { watchPoint = point; watchUntil = Time.time + .2f; }
         Vector3 dockAim;
         internal Transform Placement { get; set; }
         float drawerShift;
@@ -160,6 +166,14 @@ namespace Lingmu.Player
                 var towards = Vector3.ProjectOnPlane(dockAim - focus, Vector3.up);
                 eye += Vector3.ClampMagnitude(towards, 2.1f) * (.55f * dockWeight);
             }
+            watching = Mathf.Lerp(watching, Time.time < watchUntil && !Close ? 1 : 0, 1 - Mathf.Exp(-Time.deltaTime * 4.6f));
+            if (watching > .001f)
+            {
+                dist *= Mathf.Lerp(1, .68f, watching); pt = Mathf.Lerp(pt, Mathf.Clamp(pt + .10f, .44f, .70f), watching);
+                eye += (Vector3.ClampMagnitude(Vector3.ProjectOnPlane(watchPoint - focus, Vector3.up), 3) * .48f + Vector3.down * .30f) * watching;
+            }
+            lean = Mathf.Lerp(lean, Time.time < leanUntil && !Close ? 1 : 0, 1 - Mathf.Exp(-Time.deltaTime * 4.4f));
+            if (lean > .001f) { dist *= Mathf.Lerp(1, .56f, lean); pt = Mathf.Lerp(pt, Mathf.Max(minPitch, Mathf.Min(pt, .30f)), lean); eye.y -= .26f * lean; }
             float cp = Mathf.Cos(pt), sp = Mathf.Sin(pt);
             var back = new Vector3(Mathf.Sin(useYaw) * cp, sp, -Mathf.Cos(useYaw) * cp);
             // 12-13 (QU, review round 10): Lift by 0.3 hero heights and pull in near the lab, seed stall and farm trees. 建议

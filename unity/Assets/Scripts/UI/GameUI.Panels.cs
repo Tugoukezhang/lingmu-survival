@@ -165,6 +165,7 @@ namespace Lingmu.UI
                 case "dock": FillDock(); break;
                 case "party": FillParty(); break;
                 case "dex": FillDex(); break;
+                case "fish": FillFish(); break;
                 case "research": FillResearch(); break;
                 case "shop": FillStore("shop"); break;
                 case "expand": FillBuild(false); break;
@@ -211,8 +212,15 @@ namespace Lingmu.UI
             var r = Town.Talk(session.S, npc);
             int gain = Town.FriendOf(session.S, npc) - before;
             talkNpc = npc; talkLine = r.line; npcTab = "talk";
+            // 12-25 (Claude): on a visit to the hero's home the first talk is about what there is to see, and something small changes hands
+            var call = r.present == null && session.Area is HomeArea ? HomeVisits.Receive(session.S, npc) : null; string brought = null;
+            if (call != null)
+            {
+                talkLine = call.line; GameAudio.Play("sparkle", .7f);
+                brought = "收到 " + string.Join("、", call.items.Select(i => $"{Name(i.id)} ×{i.n}")) + (call.stored ? "（放进仓库了）" : "");
+            }
             // 12-13 (QX-S, save/flow): Emit the gift and the measured gain once. The existing heart pulse remains visual only.
-            session.AfterAction(ResidentReceipt(session.S, npc, before, null, r.present));
+            session.AfterAction(ResidentReceipt(session.S, npc, before, brought, r.present));
             // 12-13 (QU, review round 10): Only the new conversation consumes this gain. Fall back if Open could not show the row. 建议
             pendingTalkGain = gain;
             Open("npc:" + npc);

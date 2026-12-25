@@ -127,8 +127,8 @@ Material:
     - _GlossMapScale: 0
     - _Glossiness: 0
     - _GlossyReflections: 0
-    - _HazeEndDepth: 7.5
-    - _HazeStartDepth: 5.6
+    - _HazeEndDepth: 6.6
+    - _HazeStartDepth: 4.5
     - _LipShade: 0.28
     - _LipShadeDrop: 0.9
     - _LipSoil: 0.16

@@ -198,7 +198,7 @@ namespace Lingmu.UI
         static string TaskIcon(string stat) => stat switch
         {
             "water" => "act_water", "feed" => "item_berry", "pet" => "heart", "gather" => "act_pick", "plant" => "act_seed", "craft" => "hud_craft",
-            "wins" => "sparkle", "chests" => "act_chest", "shipped" => "act_ship", "harvest" => "act_sickle", "catches" => "act_net", "talk" => "act_talk", _ => "quest_mark",
+            "wins" => "sparkle", "chests" => "act_chest", "shipped" => "act_ship", "harvest" => "act_sickle", "catches" => "act_net", "talk" => "act_talk", "fish" => "item_fish", _ => "quest_mark",
         };
 
         void FillDaily()
@@ -234,7 +234,7 @@ namespace Lingmu.UI
                 {
                     Clover(row, 52).Place(new Vector2(1, 0.5f), new Vector2(1, 0.5f), new Vector2(-150, 0), new Vector2(52, 52));
                     // 12-12 (QR, review round 9): Keep reward digits legible on pale paper. 建议
-                    Label(row, $"+{Daily.TaskReward}", FsBody, goldDistance, true, TextAlignmentOptions.Left).rectTransform.Place(new Vector2(1, 0.5f), new Vector2(1, 0.5f), new Vector2(-30, 0), new Vector2(110, 56));
+                    Label(row, $"+{Daily.Reward(s)}", FsBody, goldDistance, true, TextAlignmentOptions.Left).rectTransform.Place(new Vector2(1, 0.5f), new Vector2(1, 0.5f), new Vector2(-30, 0), new Vector2(110, 56));
                 }
             }
             // all three: the bonus
@@ -243,7 +243,7 @@ namespace Lingmu.UI
             // 12-13 (QW, owner feedback): 每日任务等高分行，数量移到进度条右侧，日记按行高排版。 建议
             var bonus = Panel(b, "bonus", Color.white, d.bonus ? TrackedCard : RequestCard, false).Dock(.5f, 0, .5f, 0, 0, 4 * GridStep, 120 * GridStep, 14 * GridStep);
             // 12-13 (QW, owner feedback): 进度文案在首枚徽章前收口，领完后才使用整行。 建议
-            var bt = Single(Label(bonus, d.bonus ? "今天的奖励都领完了，明天再来！" : $"额外奖励 · 完成 {done}/3",
+            var bt = Single(Label(bonus, d.bonus ? "今天的都领完啦。睡一觉，新的就来了。" : $"额外奖励 · 完成 {done}/3",
                 FsBody, WoodDark, true, TextAlignmentOptions.Left));
             bt.Dock(0, .5f, 0, .5f, 30, 0, d.bonus ? bonus.rect.width - 60 : 416, 56);
             for (int i = 0; i < 3; i++)
@@ -259,7 +259,7 @@ namespace Lingmu.UI
             {
                 Clover(bonus, 52).Place(new Vector2(1, 0.5f), new Vector2(1, 0.5f), new Vector2(-330, 0), new Vector2(52, 52));
                 // 12-13 (QW, owner feedback): 奖励数值两侧分别留出四叶草和种子图标的位置。 建议
-                Label(bonus, $"+{Daily.AllBonus}", FsBody, goldDistance, true, TextAlignmentOptions.Left)
+                Label(bonus, $"+{Daily.Bonus(s)}", FsBody, goldDistance, true, TextAlignmentOptions.Left)
                     .Dock(1, .5f, 1, .5f, -226, 0, 94, 56);
                 var seed = Rect("seed", bonus).Place(new Vector2(1, 0.5f), new Vector2(1, 0.5f), new Vector2(-150, 0), new Vector2(64, 64)).gameObject.AddComponent<Image>(); seed.sprite = Icon("item_seed_carrot"); seed.preserveAspect = true; seed.raycastTarget = false;
                 Label(bonus, "种子", FsSub, WoodDark, true, TextAlignmentOptions.Left).rectTransform.Place(new Vector2(1, 0.5f), new Vector2(1, 0.5f), new Vector2(-30, 0), new Vector2(110, 50));

@@ -9,7 +9,7 @@ using UnityEngine;
 
 namespace Lingmu.Game
 {
-    public class HomeArea : Area
+    public partial class HomeArea : Area
     {
         public override string Id => "home";
         const float InteractRange = 70f / GameSession.PxPerMeter;
@@ -63,7 +63,7 @@ namespace Lingmu.Game
             shape = IslandShape.Home(L);
             void Add(string kind, string verb, string label, float x, float y) =>
                 spots.Add(new Spot { kind = kind, verb = verb, label = label, pos = HomeIslandLayout.TileToWorld(x, y) });
-            Add("tent", "睡觉", "帐篷 · 点互动睡觉", L.Tent.x, L.Tent.y - .15f);
+            Add("tent", "睡觉", "帐篷 · 睡到明天早上", L.Tent.x, L.Tent.y - .15f);
             Add("ship", "出货", "出货箱 · 放进去明早换四叶草", L.ShipBox.x, L.ShipBox.y);
             Add("seeds", "买种子", "种子摊 · 买种子", L.SeedStand.x, L.SeedStand.y);
             Add("storage", "仓库", "仓库 · 点互动打开", L.Storage.x + .35f, L.Storage.y - .35f);
@@ -74,13 +74,12 @@ namespace Lingmu.Game
                 pos = plankApproach };
             spots.Add(boarding);
             // 12-05 (WP-3C): the cloud sea lies below the pier, and the airship is moored on its east side.
-            var sea = FindAnyObjectByType<Backdrop>();
-            var water = HomeIslandLayout.TileToWorld(L.DockTile.x - 1.5f, L.DockTile.y + 1.65f);
-            water.y = sea ? sea.seaHeight : -.38f;
+            // 12-25 (Claude): the sea is nine metres down and the float fell out of the picture. A patch of cloud beside the planks carries it now (FishShadow). 建议
+            var water = pierCentre + new Vector3(-1.75f, CloudTop, -2.6f);
             // Keep the fishing label on the planks. Only the float belongs out over the cloud sea.
             dockFishing = FishingLine.SpotAt(fishingFeet);
             dockFishing.key = "pier"; dockFishing.data = water;
-            OpenPier(water.y);
+            OpenPier();
             // 12-13 (QX-N, numbers/story): Anchor the ring after OpenPier has moved the boarding mark onto the extended deck.
             windFlag.pos = boarding.pos;
             Add("door", "进屋", "小屋 · 进屋", L.CottageRect.x + L.CottageRect.w / 2f - .5f, L.CottageRect.y + L.CottageRect.h);
@@ -150,7 +149,8 @@ namespace Lingmu.Game
             }
         }
 
-        void OpenPier(float seaHeight)
+        const float CloudTop = -.62f;
+        void OpenPier()
         {
             var old = GameObject.Find("Props/C13_dock");
             if (!old || !walk) return;
@@ -173,7 +173,7 @@ namespace Lingmu.Game
             boarding.pos = pierCentre + new Vector3(.25f, 0, -1.9f);
             tipFishing = FishingLine.SpotAt(pierCentre + new Vector3(-.18f, 0, -3.18f));
             tipFishing.key = "pier tip";
-            tipFishing.data = new Vector3(tipFishing.pos.x - .7f, seaHeight, tipFishing.pos.z - 1.15f);
+            tipFishing.data = new Vector3(tipFishing.pos.x - .75f, CloudTop, tipFishing.pos.z - 1.6f);
 
             // 12-07 night: the short west ledge that marked the shore fishing tile is gone. Two review rounds read it as clutter:
             // first "an untextured flat brown board stuck into the grass", then (as three boards) "two flat boards hovering
@@ -330,6 +330,7 @@ namespace Lingmu.Game
         // (before, the rules said it stood while the scene still showed the stump, and offered an invisible tree)
         public override void OnDayEnded()
         {
+            SeeOff();
             foreach (var kv in wild)
             {
                 if (!kv.Value || kv.Value.activeSelf || !HomeWild.Standing(S, kv.Key)) continue;
@@ -359,6 +360,7 @@ namespace Lingmu.Game
                 SyncYard();
             }
             if (yard.Count > 0 && !Session.Clock.Paused && Session.Battle == null) WalkYard();
+            TendVisit();
             // 12-23 (Claude): the store chest stands open while the hero looks into it
             if (store || (store = GameObject.Find("Props/C10_storage")?.GetComponent<LidSwing>()))
             {
@@ -440,7 +442,7 @@ namespace Lingmu.Game
             foreach (var s in spots)
             {
                 if (s == boarding || (s.kind == "expand" && (S.world?.expanded ?? false))) continue;
-                float d = Vector2.Distance(new Vector2(p.x, p.z), new Vector2(s.pos.x, s.pos.z));
+                float d = Vector2.Distance(new Vector2(p.x, p.z), new Vector2(s.pos.x, s.pos.z)) - (s.kind == "npc" ? .35f : 0);      // who waits by the fire comes before the fire
                 if (d < bd) { bd = d; best = s; }
             }
             if (best == null)
@@ -557,6 +559,7 @@ namespace Lingmu.Game
                     Session.Gained(reward.id, s.pos, reward.count);
                     Session.Say($"挖到了{GameData.Item(reward.id).name} ×{reward.count}"); Session.Save();
                     break;
+                case "npc": return "talk:" + s.key;
                 case "tent": Session.EndDay(true); break;
                 case "plot": ok = FarmAt(s); break;
                 case "ship": return "ship";
@@ -913,10 +916,11 @@ namespace Lingmu.Game
     {
         readonly GameSession session;
         readonly PlayerMover mover;
-        Transform rig, bobber, line;
+        Transform rig, bobber; LineRenderer line; static Material thread;
         Vector3 feet;
         int day, attempt;
         float splashAt, biteAt, reelUntil;
+        FishShadow shadow; bool swims; float metres;
         public Spot Prompt { get; private set; }
 
         public FishingLine(GameSession session)
@@ -951,9 +955,19 @@ namespace Lingmu.Game
                             if (icon) WorldDrop.Spawn(icon, at + Vector3.up * .5f, (feet + at) * .5f, session.player, 0, null);
                         }
                         // 12-12 (QT, F5 wiring): the catch breaks the surface before the fish flies to the bag
-                        GameplayFx.Splash(session.Area is ExpeditionArea ? new Vector3(Prompt.pos.x, IslandTerrain.PondY, Prompt.pos.z) : Prompt.pos, GameplayFx.Fishing.Catch);
-                        session.Gained(catchResult.item, at, 1);
-                        session.Save(); session.AfterAction();
+                        var surface = session.Area is ExpeditionArea ? new Vector3(Prompt.pos.x, IslandTerrain.PondY, Prompt.pos.z) : Prompt.pos;
+                        GameplayFx.Splash(surface, GameplayFx.Fishing.Catch);
+                        // 12-25 (Claude): every fish is somebody. A new kind or a new record is held up for the lens before it goes into the bag.
+                        string item = catchResult.item; var fish = FishBook.Land(s, session.Area.Id, item, attempt); var look = fish != null ? UI.GameUI.FishArt(fish.kind.id) : null;
+                        session.Save();
+                        if (fish != null && (fish.first || fish.record))
+                            CatchShow.Play(session, mover, look, Mathf.Lerp(.34f, .62f, Mathf.InverseLerp(45, 720, fish.length)), surface,
+                                () => { session.Landed(fish); UI.GameAudio.Play(fish.first ? "chime" : "sparkle", .8f); },
+                                from => { session.Gained(item, from + Vector3.down * .6f, 1, look); session.AfterAction(); });
+                        else
+                        {
+                            session.Gained(item, at, 1, look); session.AfterAction(); session.Landed(fish);
+                        }
                         reeled = true;
                     }
                 }
@@ -976,12 +990,18 @@ namespace Lingmu.Game
             {
                 mover.FaceTowards(water, true);
                 float total = .24f + wait + Fishing.ReelWindow;
-                if (!mover.PlayAction("fish_cast", .35f, .65f, "fish_wait", 0, Mathf.Max(.3f, total - .65f), "tool_net"))
-                    mover.PlayAction("water", 0, total, tool: "tool_net");
+                if (!mover.PlayAction("fish_cast", .35f, .65f, "fish_wait", 0, Mathf.Max(.3f, total - .65f), "tool_rod"))
+                    mover.PlayAction("water", 0, total, tool: "tool_rod");
             }
+            // 12-25 (Claude): the shadow that comes to the float is as long as whoever hangs on this cast
+            string prey = Fishing.Draw(s, session.Area.Id, attempt); swims = prey != "item_bottle";
+            metres = swims ? Mathf.Clamp(.20f + FishBook.Ask(s, session.Area.Id, prey == "item_fish_gold", attempt).length * .00075f, .24f, .72f) : .26f;
             rig = PropFx.Child(session.transform, "fishing tackle", Vector3.zero);
-            bobber = PropFx.Piece(rig, "float", Vector3.zero, Vector3.one * .19f, new Color(1f, .40f, .22f), PrimitiveType.Sphere).transform;
-            line = PropFx.Piece(rig, "line", Vector3.zero, Vector3.one, PropFx.Cream).transform;
+            // 12-25 (Claude): a red and white float instead of a ball, and a thread that hangs instead of a bar
+            bobber = KitMesh.Place("float_0", rig, Vector3.zero, 0, 1.2f, "float").transform;
+            if (!thread) { thread = new Material(Resources.Load<Material>("Materials/TransparentUnlit")) { name = "fishing thread", hideFlags = HideFlags.DontSave }; thread.SetColor("_BaseColor", new Color(1, .985f, .93f, .92f)); }
+            line = PropFx.Child(rig, "line", Vector3.zero).gameObject.AddComponent<LineRenderer>(); line.sharedMaterial = thread; line.positionCount = 14; line.startWidth = .009f; line.endWidth = .011f;
+            line.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off; line.receiveShadows = false; line.numCornerVertices = 1;
             Prompt = new Spot { kind = "fish", key = spot.key, verb = "收竿", label = "等鱼咬钩", pos = water };
             session.StartCoroutine(Bob(Prompt));
         }
@@ -1007,18 +1027,21 @@ namespace Lingmu.Game
                 {
                     cast.label = "!";
                     reelUntil = now + Fishing.ReelWindow;
+                    if (shadow) shadow.Bite();
                     GameplayFx.Splash(water, GameplayFx.Fishing.Bite);   // 12-12 (QT, F5 wiring): the float dips
                 }
+                OrbitCamera.Watch(water);
                 if (!mover || !mover.TryWorkingTip(out var tip)) tip = feet + Vector3.up * .9f;
                 float t = Mathf.Clamp01(1 + (now - splashAt) / .24f);
                 // 12-12 (QS, review round 10): Anchor the splash on touchdown, without changing the cast or bite timers. 建议
-                if (!landed && t >= 1) { if (pond) pond.PondSplash(water, .08f); GameplayFx.Splash(water); landed = true; }   // + F5 cast rings
-                var surface = water + Vector3.up * (.075f + .035f * Mathf.Sin((now - splashAt) * 6) - (reelUntil > 0 ? .075f : 0));
+                if (!landed && t >= 1) { if (pond) pond.PondSplash(water, .08f); GameplayFx.Splash(water); landed = true; shadow = FishShadow.Come(session.transform, water, feet, metres, biteAt - now - .15f, swims, !pond, attempt); }   // + F5 cast rings
+                bool bites = reelUntil > 0; float swing = now - splashAt;
+                var surface = water + Vector3.up * (.012f + .016f * Mathf.Sin(swing * 3.4f) - (bites ? .085f + .03f * Mathf.Sin(swing * 27) : 0));
                 bobber.position = Vector3.Lerp(tip, surface, t) + Vector3.up * (1.2f * t * (1 - t));
-                var span = bobber.position - tip;
-                line.position = (tip + bobber.position) * .5f;
-                if (span.sqrMagnitude > .00001f) line.rotation = Quaternion.LookRotation(span);
-                line.localScale = new Vector3(.016f, .016f, span.magnitude);
+                bobber.rotation = t < 1 ? Quaternion.Euler(0, 0, 300 * t) : Quaternion.Euler(bites ? 24 : 5 * Mathf.Sin(swing * 2.1f), 0, bites ? 14 * Mathf.Sin(swing * 21) : 7 * Mathf.Cos(swing * 1.7f));
+                if (FishingRod.Held) FishingRod.Held.Pull(bobber.position, t < 1 ? .30f : bites ? .72f + .16f * Mathf.Sin(swing * 23) : .13f);
+                var tied = bobber.TransformPoint(Vector3.up * .21f); float slack = Vector3.Distance(tip, tied) * (bites ? .01f : t < 1 ? .05f : .075f);
+                for (int i = 0; i < line.positionCount; i++) { float k = i / (line.positionCount - 1f); line.SetPosition(i, Vector3.Lerp(tip, tied, k) + Vector3.down * (4 * slack * k * (1 - k))); }
                 yield return null;
             }
         }
@@ -1026,9 +1049,10 @@ namespace Lingmu.Game
         void Finish(bool reeled = false)
         {
             Prompt = null;
+            if (shadow) { if (reeled) UnityEngine.Object.Destroy(shadow.gameObject); else shadow.Leave(); shadow = null; }
             if (rig) { rig.gameObject.SetActive(false); UnityEngine.Object.Destroy(rig.gameObject); }
-            if (mover && reeled && mover.PlayAction("fish_reel", 0, .8f, tool: "tool_net")) return;
-            if (mover && mover.HeldTool == "tool_net") mover.PlayAction("Move", 0, .1f);
+            if (mover && reeled && mover.PlayAction("fish_reel", 0, .8f, tool: "tool_rod")) { if (FishingRod.Held) FishingRod.Held.Reel(); return; }
+            if (mover && mover.HeldTool == "tool_rod") mover.PlayAction("Move", 0, .1f);
         }
     }
 }

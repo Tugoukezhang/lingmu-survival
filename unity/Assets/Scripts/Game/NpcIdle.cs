@@ -10,7 +10,8 @@ namespace Lingmu.Game
     {
         static readonly int Speed = Animator.StringToHash("Speed");
         TownArea.Waypoint[] path;
-        TownArea town;
+        // 12-25 (Claude): the same walk serves in town and for a visit at the hero's home; whose ground, whose timetable and whose words come from outside
+        IslandWalkMap ground; System.Func<string, float, bool> cue; System.Func<int, string> place; System.Func<string> hello; bool visiting;
         Spot talk;
         Animator anim;
         WorldTag bubble;
@@ -26,20 +27,50 @@ namespace Lingmu.Game
 
         internal void SetRoute(Spot spot, TownArea area, TownArea.Waypoint[] waypoints)
         {
-            talk = spot; town = area; path = waypoints;
+            talk = spot; path = waypoints;
+            ground = area.walk; cue = area.TryCue; place = clock => TownArea.ScheduledPlace(spot.key, clock); hello = () => TownLines.Greeting(GameSession.I.S, spot.key);
+        }
+
+        // Somebody who comes to see the hero: enters at way[start] and goes where `where` says.
+        internal void Visit(Spot spot, IslandWalkMap map, TownArea.Waypoint[] way, int start, System.Func<int, string> where, System.Func<string, float, bool> may, System.Func<string> greeting)
+        {
+            talk = spot; path = way; ground = map; place = where; cue = may; hello = greeting; visiting = true; corner = destination = start;
+        }
+
+        // The person outside the town: the library's model in the measure and the place of the town scene (Editor/LingmuScenes: turned round inside a holder).
+        internal static NpcIdle Create(string key, Transform parent, Vector3 at)
+        {
+            var e = ModelLibrary.Get ? ModelLibrary.Get.Find("npc_" + key) : null; if (e == null || !e.model) return null;
+            var (size, off) = key switch { "granny" => (1.2851f, new Vector3(-.005f, 0, -.001f)), "ali" => (1.3034f, new Vector3(-.002f, 0, -.119f)), _ => (1.3257f, new Vector3(.008f, 0, -.045f)) };
+            var holder = new GameObject("visitor_" + key).transform; holder.SetParent(parent, false); holder.position = at;
+            var model = Instantiate(e.model, holder); model.name = "model";
+            model.transform.SetLocalPositionAndRotation(off, Quaternion.Euler(0, 180, 0)); model.transform.localScale = Vector3.one * size;
+            var anim = model.GetComponentInChildren<Animator>(); if (!anim) anim = model.AddComponent<Animator>();
+            anim.runtimeAnimatorController = e.animator; anim.applyRootMotion = false;
+            ContactShadow.Add(model);
+            return holder.gameObject.AddComponent<NpcIdle>();
+        }
+
+        // One line over the head with a gesture, now.
+        internal void Say(string line, HandAct act)
+        {
+            gestureUntil = Time.time + 2.6f; greeting = true;
+            if (!bubble) bubble = WorldTag.Bubble(transform, 1.30f);
+            bubble.SetMood(line, PropFx.Cream);
+            if (life) { life.Greet(line, gestureUntil); life.Play(act, 2.1f); }
         }
 
         int Stop(int clock)
         {
             lastClock = clock;
-            string place = TownArea.ScheduledPlace(talk.key, clock);
-            for (int i = 0; i < path.Length; i++) if (path[i].place == place) return i;
-            return 0;   // 12-05 (polish): Ali's workbench is on his porch, the first point of his path.
+            string where = place(clock);
+            for (int i = 0; i < path.Length; i++) if (path[i].place == where) return i;
+            return visiting ? destination : 0;   // 12-05 (polish): Ali's workbench is on his porch, the first point of his path.
         }
 
         void Start()
         {
-            if (talk == null || !town.walk) { enabled = false; return; }
+            if (talk == null || !ground) { enabled = false; return; }
             SolidBody.Add(gameObject, .32f);
             Toon.Apply(gameObject, "npc_" + talk.key);
             // 12-13 (G5c): townsfolk are placed by the scene builder, not ModelLibrary.Place, so they never got Blink; hook it after the
@@ -51,10 +82,10 @@ namespace Lingmu.Game
             // 12-13 (QX-H, characters): Register the resident after Toon and Blink have bound the materials.
             life = CharacterLife.Bind(anim, transform, null, this);
             if (anim) GroundContact.Add(anim.gameObject);   // on top of the paving stones, not in them
-            corner = destination = Stop(GameSession.I.S.clock);
+            destination = Stop(GameSession.I.S.clock); if (!visiting) corner = destination;
             var at = path[corner];
             // 12-05 (polish): on entry they're already at today's post. Only a clock change sends them walking.
-            if (town.walk.FootFits(at.pos)) transform.SetPositionAndRotation(at.pos, at.facing);
+            if (ground.FootFits(at.pos)) transform.SetPositionAndRotation(at.pos, visiting && corner != destination ? Quaternion.LookRotation(path[corner + 1].pos - at.pos) : at.facing);
             talk.pos = transform.position;
             if (move != 0) anim.Play(move, 0, Mathf.Repeat(talk.pos.x * .37f + talk.pos.z * .11f, 1));
         }
@@ -82,15 +113,7 @@ namespace Lingmu.Game
             Speaking = close && hero && hero.Speaker == transform;
             travel = 0;
             if (gestureUntil > 0 && (paused || Time.time >= gestureUntil)) EndGesture();
-            if (!paused && close && !nearby && town.TryCue(talk.key, 40f))
-            {
-                gestureUntil = Time.time + 2.6f; greeting = true;
-                if (!bubble) bubble = WorldTag.Bubble(transform, 1.30f);
-                var line = TownLines.Greeting(session.S, talk.key);
-                bubble.SetMood(line, PropFx.Cream);
-                if (life) life.Greet(line, gestureUntil);
-                if (life) life.Play(HandAct.Wave, 2.1f);
-            }
+            if (!paused && close && !nearby && cue(talk.key, 40f)) Say(hello(), HandAct.Wave);
             nearby = close;
             bool moving = false;
             // 12-13 (QX-H, characters): At a stop, face a visitor inside the town's talk radius without holding up a patrol. 建议
@@ -145,7 +168,7 @@ namespace Lingmu.Game
             Turn(heading);
             if (Quaternion.Angle(transform.rotation, heading) > 60 || Time.deltaTime <= 0) return false;
             var next = Vector3.MoveTowards(here, stop.pos, Gaits(talk.key)[1].speed * Time.deltaTime);
-            if (!town.walk.FootFits(next)) return false;
+            if (!ground.FootFits(next)) return false;
             travel = Vector3.Distance(here, next) / Time.deltaTime;
             transform.position = next;
             return true;

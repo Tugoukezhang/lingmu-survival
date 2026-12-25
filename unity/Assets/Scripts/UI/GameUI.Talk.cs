@@ -41,7 +41,7 @@ namespace Lingmu.UI
             // A request is read on a sheet of its own. The other two pages are played in the scene.
             dim.color = npcTab != "quest" ? new Color(.14f, .12f, .10f, .05f) : haze.Show() ? Color.clear : Scrim;
             var focus = Rect("stage", scr).LowL(0, 0, 1, 1).gameObject.AddComponent<TalkFocus>();
-            talkResidents ??= FindObjectsByType<NpcIdle>(FindObjectsSortMode.None);
+            if (talkResidents == null || talkResidents.Length == 0 || System.Array.Exists(talkResidents, r => !r)) talkResidents = FindObjectsByType<NpcIdle>(FindObjectsSortMode.None);
             if (npcTab == "quest")
             {
                 // 12-13 (QV, review round 11): Keep the portrait exclusion on subpages without taking over the camera.

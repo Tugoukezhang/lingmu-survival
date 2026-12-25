@@ -191,6 +191,7 @@ namespace Lingmu.Game
         void Start()
         {
             Session.Changed += RefreshTower; RefreshTower();
+            if (HomeVisits.Guest(S) != null) HomeVisits.Over(S);      // 12-25: nobody waits at the hero's fire and stands in the square as well
             HangChimes();
             // 12-13 (QX-S, save/flow): A read-only preview must not start a photo checkpoint that can never be saved.
             if (!GameSession.Store.ReadOnly && S.world.lighthouseBossDone && S.world.endingPhotoDay > 0 && S.world.endingPhotoJpeg == null) ShowEnding(true);

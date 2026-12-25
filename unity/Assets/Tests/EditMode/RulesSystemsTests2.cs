@@ -663,6 +663,10 @@ public class RulesSystemsTests2
         c.Ok("每日任务存档合法", Valid(s), Errs(s));
         var known = new[] { "water", "feed", "pet", "gather", "plant", "craft", "wins", "chests", "shipped", "harvest", "catches", "talk" };
         c.Ok("任务池里的计数名都有系统在累加", Daily.Pool.All(x => known.Contains(x.stat)));
+        var later = SaveRules.NewGameState(3); var paid = new List<int>(); int cards = 0;
+        for (int day = 1; day <= 20; day++) { later.day = day; paid.Add(Daily.Reward(later) * 3 + Daily.Bonus(later)); if (Daily.Ensure(later).tasks.Any(x => x.id == "fish")) { cards++; c.Ok($"第 {day} 天该有钓鱼卡", day is 4 or 7 or 10 or 13 or 16 or 19); } }
+        c.Ok("全部做完一天的收入：开头 90，第 12 天起 138，中间不回落", paid[0] == 90 && paid[11] == 138 && paid[19] == 138 && paid.Zip(paid.Skip(1), (a, b) => b >= a).All(x => x));
+        c.Ok("每三天一张钓鱼卡", cards == 6);
         c.Done();
     }
 
@@ -1001,7 +1005,7 @@ public class RulesSystemsTests2
             c.Ok(place + " 只出三种渔获，三种都能钓到", seen.SetEquals(new[] { "item_fish", "item_bottle", "item_fish_gold" }));
             c.Ok(place + " 每天各能钓八次", Enumerable.Range(1, 8).All(i => Fishing.Catch(s, place, i).item != null));
             s = SaveCodec.Decode(SaveCodec.Encode(s)).state;
-            c.Eq(place + " 读档后第九次仍不能钓", Fishing.Catch(s, place, 9).error, "今天鱼都不上钩了");
+            c.Eq(place + " 读档后第九次仍不能钓", Fishing.Catch(s, place, 9).error, "今天鱼都不上钩了，睡一觉再来");
         }
         c.Eq("只有入包的渔获计数", Guide.Stat(s, "fish"), 16);
         s.day++;

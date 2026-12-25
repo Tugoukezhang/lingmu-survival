@@ -17,7 +17,7 @@ namespace Lingmu.World
         {
             foreach (var label in new[] { Label, Lawn }) { var old = land.transform.Find(label); if (old) { old.name = "retired trim"; Object.Destroy(old.gameObject); } }
             var shape = land.Layout; if (shape == null || !Application.isPlaying) return;
-            var all = shape.PathSegments(); var parts = new List<(string, Matrix4x4)>(); int id = 0; bool paved = shape.home != null;
+            var all = shape.PathSegments(); var parts = new List<(string, Matrix4x4)>(); int id = 0; bool paved = shape.home != null, wild = !paved && land.preset != "town";   // 12-25 (Claude): on a wild track the turf strips came in short bright pieces
             float Roll(int k) => IslandTerrain.Hash(id, k, shape.seed + 77);
             bool Free(Vector2 p)
             {
@@ -59,13 +59,13 @@ namespace Lingmu.World
                     int u = (i + n - 1) % n, v = (i + 1) % n; float r = open[u] && open[i] && open[v] ? (far[u] + 2 * far[i] + far[v]) / 4 : far[i];
                     var (at, way) = ring[i]; var p = at + way * r; line.Add(new TurfRim.Lip { at = new Vector3(p.x, land.SurfaceHeightAt(p.x, p.y), -p.y), away = new Vector3(way.x, 0, -way.y), open = open[i] });
                     id++; float dice = Roll(1); var o = at + way * (r + .10f + .16f * Roll(2));
-                    if (dice < .17f) { if (open[i] && Free(o)) Set("tuft_" + Mathf.Min(3, (int)(4 * Roll(4))), o, .52f + .30f * Roll(5), .85f + .3f * Roll(8), .015f); }
-                    else if (dice < .25f) { o = at + way * (r - .10f - .12f * Roll(2)); if (open[i] && Free(o)) Set("pebbles_" + Mathf.Min(3, (int)(4 * Roll(3))), o, .50f + .38f * Roll(5), .9f, .008f); }
-                    else if (!paved && dice < .29f) { o = at + way * (r * .7f * Roll(2)); if (Free(o)) Set("pebbles_" + Mathf.Min(3, (int)(4 * Roll(3))), o, .34f + .22f * Roll(5), .8f, .010f); }
+                    if (dice < (wild ? .30f : .17f)) { if (open[i] && Free(o)) Set("tuft_" + Mathf.Min(3, (int)(4 * Roll(4))), o, .52f + .30f * Roll(5), .85f + .3f * Roll(8), .015f); }
+                    else if (dice < (wild ? .37f : .25f)) { o = at + way * (r - .10f - .12f * Roll(2)); if (open[i] && Free(o)) Set("pebbles_" + Mathf.Min(3, (int)(4 * Roll(3))), o, .50f + .38f * Roll(5), .9f, .008f); }
+                    else if (!paved && dice < (wild ? .41f : .29f)) { o = at + way * (r * .7f * Roll(2)); if (Free(o)) Set("pebbles_" + Mathf.Min(3, (int)(4 * Roll(3))), o, .34f + .22f * Roll(5), .8f, .010f); }
                 }
                 lines.Add(line);
             }
-            var turf = TurfRim.Borders(lines, shape.seed);
+            var turf = wild ? null : TurfRim.Borders(lines, shape.seed);
             if (turf)
             {
                 var g = Child(land, Lawn); g.AddComponent<MeshFilter>().sharedMesh = turf; g.AddComponent<KitMesh.OwnMesh>().mesh = turf;

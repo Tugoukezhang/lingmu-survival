@@ -122,7 +122,15 @@ namespace Lingmu.Rules
 
     public static class Daily
     {
-        public const int TaskReward = 20, AllBonus = 30;
+        public const int TaskReward = 20, AllBonus = 30;      // on the first day
+        // 12-25 (Claude, owner: "玩法和数值也需要优化"): the shops ask more every week, but a finished task paid twenty to the end. From the fifth day on it is one clover
+        // more a day, three for the bonus, until the twelfth: 28 and 54. 建议
+        static int Later(GameState s) => Math.Min(8, Math.Max(0, s.day - 4));
+        public static int Reward(GameState s) => TaskReward + Later(s);
+        public static int Bonus(GameState s) => AllBonus + 3 * Later(s);
+        // Every third day the last card belongs to the water. The draw itself stays as it was. 建议
+        public static bool FishDay(int day) => day >= 4 && day % 3 == 1;
+        static readonly PoolTask Fish = new PoolTask { id = "fish", stat = "fish", n = 2, text = "在水边钓上 2 样东西", minDay = 4 };
         public class PoolTask { public string id, stat, text; public int n, minDay; }
         public static readonly PoolTask[] Pool =
         {
@@ -163,6 +171,7 @@ namespace Lingmu.Rules
                 }
                 tasks.Add(new DailyTask { id = t.id, stat = t.stat, n = n, text = text, done = false });
             }
+            if (FishDay(s.day) && tasks.Count == 3) tasks[2] = new DailyTask { id = Fish.id, stat = Fish.stat, n = Fish.n, text = Fish.text, done = false };
             return s.daily = new DailyState { day = s.day, tasks = tasks, @base = new Dictionary<string, int>(Guide.Stats(s)), bonus = false };
         }
 
@@ -186,12 +195,12 @@ namespace Lingmu.Rules
         // 12-13 (QX-S, save/flow): Settlements and immediate actions describe the same credits and actual seed destination.
         internal static IEnumerable<string> Receipt(CheckResult result)
         {
-            foreach (var task in result.done) yield return $"每日完成 · {task.text}　四叶草 +{TaskReward}";
+            foreach (var task in result.done) yield return $"每日完成 · {task.text}　四叶草 +{result.each}";
             if (result.bonus) yield return $"全勤 · 四叶草 +{result.bonusClover}，{GameData.Item(result.bonusSeed).name} ×1" +
                 (result.seedStored ? "（已送至家园仓库）" : "");
         }
 
-        public class CheckResult { public List<DailyTask> done = new List<DailyTask>(); public bool bonus, seedStored; public int bonusClover; public string bonusSeed; }
+        public class CheckResult { public List<DailyTask> done = new List<DailyTask>(); public bool bonus, seedStored; public int each, bonusClover; public string bonusSeed; }
 
         // gives rewards for newly finished tasks
         // 12-13 (QX-S, save/flow): Callers cannot opt into paying for pending goods outside the settlement.
@@ -199,24 +208,24 @@ namespace Lingmu.Rules
         static CheckResult Check(GameState s, bool settling)
         {
             var d = Ensure(s);
-            var r = new CheckResult();
+            var r = new CheckResult { each = Reward(s) };
             foreach (var t in d.tasks)
             {
                 // 12-13 (QX-S, save/flow): A confirmed basket sale may pay immediately, a box can still be emptied.
                 if (t.done || (t.stat == "shipped" && !settling && BasketPaid(s) < t.n) || Progress(s, t) < t.n) continue;
                 t.done = true;
-                s.clover += TaskReward;
+                s.clover += r.each;
                 r.done.Add(t);
             }
             if (!d.bonus && d.tasks.Count > 0 && d.tasks.All(t => t.done))
             {
                 d.bonus = true;
-                s.clover += AllBonus;
+                s.clover += Bonus(s);
                 var seed = GameData.Crops[GameData.CropIds[(s.day * 3) % GameData.CropIds.Count]].seed;
                 // audit #25: a full bag can still stack the seed; send only a new stack that won't fit home.
                 r.seedStored = !Inventory.AddItem(s.inventory, seed, 1, Crafting.BagSlots(s));
                 if (r.seedStored) Inventory.AddItem(s.storage ??= new List<ItemStack>(), seed, 1, int.MaxValue);   // review: storage is optional in a save
-                r.bonus = true; r.bonusClover = AllBonus; r.bonusSeed = seed;
+                r.bonus = true; r.bonusClover = Bonus(s); r.bonusSeed = seed;
             }
             return r;
         }
