@@ -118,10 +118,10 @@
       const said = document.querySelector("#unity-progress-bar-full");
       async function join(name, count, type) {
         const parts = await Promise.all(Array.from({ length: count }, async (_, i) => {
-          const r = await fetch(`${buildUrl}/${name}.gz.${i}?v=1798166286`);
+          const r = await fetch(`${buildUrl}/${name}.gz.${i}?v=1798167843`);
           if (!r.ok) throw new Error(`${name} ${i}: ${r.status}`);
           const b = await r.arrayBuffer(); got += b.byteLength;
-          said.style.width = 60 * got / 306583771 + "%";
+          said.style.width = 60 * got / 204552212 + "%";
           return new Response(new Blob([b]).stream().pipeThrough(new DecompressionStream("gzip"))).blob();
         }));
         return URL.createObjectURL(new Blob(parts, { type }));
@@ -130,7 +130,7 @@
       script.src = loaderUrl;
       script.onload = async () => {
         try {
-          [config.dataUrl, config.codeUrl] = await Promise.all([join("WebGL.data", 10, "application/octet-stream"), join("WebGL.wasm", 2, "application/wasm")]);
+          [config.dataUrl, config.codeUrl] = await Promise.all([join("WebGL.data", 7, "application/octet-stream"), join("WebGL.wasm", 2, "application/wasm")]);
         } catch (e) { unityShowBanner("下载失败，请刷新重试：" + e.message, "error"); return; }
         createUnityInstance(canvas, config, (progress) => {
           document.querySelector("#unity-progress-bar-full").style.width = 60 + 40 * progress + "%";
