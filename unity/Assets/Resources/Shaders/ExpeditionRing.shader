@@ -3,8 +3,7 @@ Shader "Lingmu/ExpeditionRing"
     Properties { _RingStyle ("Opacity, progress, mist", Vector) = (1,0,0,0) }
     SubShader
     {
-        // 12-25 (Claude): dynamic batching bakes the matrix into the vertices; the ring then measured 1 m and its stitches came out five times too big.
-        Tags { "Queue"="Transparent" "RenderType"="Transparent" "RenderPipeline"="UniversalPipeline" "DisableBatching"="True" }
+        Tags { "Queue"="Transparent" "RenderType"="Transparent" "RenderPipeline"="UniversalPipeline" }
         Pass
         {
             Blend SrcAlpha OneMinusSrcAlpha
@@ -34,7 +33,9 @@ Shader "Lingmu/ExpeditionRing"
                     float edge = max(abs(centre.x), abs(centre.y)) / max(centre.w, .001);
                     o.style.x *= 1.0h - smoothstep(.92, 1.28, edge);
                 }
-                o.pos = TransformObjectToHClip(v.pos); o.uv = v.uv; o.radius = length(float3(unity_ObjectToWorld._m00, unity_ObjectToWorld._m10, unity_ObjectToWorld._m20)); return o;
+                o.pos = TransformObjectToHClip(v.pos); o.uv = v.uv;
+                // Through the function: drawn as instances the bare unity_ObjectToWorld is empty, the ring then measured 1 m and its stitches came out five times too big.
+                float4x4 m = GetObjectToWorldMatrix(); o.radius = length(float3(m._m00, m._m10, m._m20)); return o;
             }
             half4 frag(Varyings i) : SV_Target
             {

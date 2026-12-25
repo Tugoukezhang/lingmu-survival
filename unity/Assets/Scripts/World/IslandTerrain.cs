@@ -1984,6 +1984,8 @@ x * .21f + 31.7f, y * .21f + 8.3f));
                 // 12-12 (QT, precision round): Taper the rock wobble at the fold so it never pokes through the outer roll. 建议
                 float wob = ring == 0 ? 0 : .14f * Mathf.Sin(p.x * 1.3f + ring) + .09f * Mathf.Sin(p.y * 1.7f - ring);
                 if (ring <= 2) wob *= .22f;
+                // 12-25 (Claude): seen from the pier the corners of the coast were ruled lines, four metres long. The lower courses now sit back by up to 90 cm, each its own way. 建议
+                else if (!ReferencePaint) wob += (ring == 3 ? .3f : .9f) * Mathf.Clamp01(Mathf.PerlinNoise(p.x * .8f + ring * 7.3f, p.y * .8f + ring * 3.1f));
                 var q = p + inward * (Rings[ring].y + wob);
                 if (strength > 0 && (p - notch).sqrMagnitude < 1.45f)
                 {
@@ -2036,7 +2038,7 @@ x * .21f + 31.7f, y * .21f + 8.3f));
                 for (int k = first; k < Rings.Length; ++k)
                 {
                     // At docked islands the deep, cloud-covered slope uses one strip for its last two courses.
-                    if (k == 5 && dockSegment >= 0) continue;
+                    if (k == 5 && dockSegment >= 0 && ReferencePaint) continue;
                     int b = verts.Count - 2;
                     wall.Add(verts.Count); wall.Add(verts.Count + 1);
                     // 12-13 (QV, review round 11): Both sides agree on V at shared ends. Skip collapsed triangles at the foot of a slope. 建议

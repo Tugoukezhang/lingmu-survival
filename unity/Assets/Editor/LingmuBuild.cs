@@ -55,21 +55,21 @@ public static class LingmuBuild
         System.IO.File.WriteAllText(index, page.Replace("// " + sync, sync));
     }
 
-    // 12-25 (Claude): the web leaves pictures uncompressed when their sides are no powers of two. The grown pets' 2048 x 2560 atlases alone were 150 MB of the page;
-    // squared (the UVs do not mind) and crunched they are about 8. The small pets go up from 512 to 1024 pixels, their fur was a blur.
-    // For the web build only: the metas are put back afterwards, so the editor, PC and phone versions keep the full pictures. 建议
+    // 12-25 (Claude): the rules for pictures (LingmuModelImport) square and crunch the pets' atlases for the web, but a rule alone does not import anything again.
+    // This does, and stops the build when a picture still has the wrong size. The metas go back afterwards; the editor, PC and phone versions keep the full pictures. 建议
     static void WebPets(System.Collections.Generic.Dictionary<string, byte[]> metas)
     {
         foreach (var path in AssetDatabase.FindAssets("t:Texture2D", new[] { "Assets/Art/Characters" }).Select(AssetDatabase.GUIDToAssetPath).Distinct())
         {
-            if (!path.StartsWith("Assets/Art/Characters/P0") || path.Contains("/Plush/") || !(AssetImporter.GetAtPath(path) is TextureImporter t)) continue;
+            if (!path.StartsWith("Assets/Art/Characters/P0")) continue;
+            int side = path.Contains("/Plush/") ? 512 : 1024;
+            bool Right() { var t = AssetDatabase.LoadAssetAtPath<Texture2D>(path); return t && t.width == side && t.height == side; }
             metas[path + ".meta"] = System.IO.File.ReadAllBytes(path + ".meta");
-            var web = t.GetPlatformTextureSettings("WebGL");
-            web.overridden = true; web.maxTextureSize = 1024; web.format = TextureImporterFormat.Automatic;
-            web.textureCompression = TextureImporterCompression.Compressed; web.crunchedCompression = true; web.compressionQuality = 76;
-            t.npotScale = TextureImporterNPOTScale.ToNearest; t.SetPlatformTextureSettings(web); t.SaveAndReimport();
+            if (Right()) continue;
+            AssetDatabase.ImportAsset(path, ImportAssetOptions.ForceUpdate);
+            if (!Right()) throw new System.InvalidOperationException($"{path} is not {side} x {side} on the web");
         }
-        Debug.Log($"[Lingmu] web pets: {metas.Count} pictures at 1024");
+        Debug.Log($"[Lingmu] web pets: {metas.Count} pictures checked");
     }
 
     static void MoveFont(string file, bool exclude)

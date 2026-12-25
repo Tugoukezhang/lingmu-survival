@@ -83,6 +83,14 @@ Shader "Lingmu/IslandCliff"
             float4 _LingmuFireLight;
             // 12-23 (Claude): what the cloud sea below shows right now (World/Backdrop), linear; w = 1 while there is one
             half4 _LingmuSeaTone;
+            // 12-25 (Claude): the last two metres of the wall dissolve dot by dot into whatever lies behind them. As a flat sheet in the sea's colour they hid the
+            // real cloud sea and ended in long straight edges when the camera looks down from the pier. 建议
+            float Bayer2(float2 a) { a = floor(a); return frac(a.x * .5 + a.y * a.y * .75); }
+            void Dissolve(float depth, float2 pixel)
+            {
+                float there = lerp(1, 1 - smoothstep(4.4, 6.3, depth), _LingmuSeaTone.w * _Bedding);
+                clip(there - Bayer2(pixel) - Bayer2(pixel * .5) * .25 - Bayer2(pixel * .25) * .0625 - .008);
+            }
         ENDHLSL
 
         Pass
@@ -157,6 +165,7 @@ Shader "Lingmu/IslandCliff"
 
             half4 frag(Varyings i) : SV_Target
             {
+                Dissolve(i.uv.z, i.positionCS.xy);
                 // 12-07 (GPT review "parallel ochre bands trace the entire rim; the island reads as stacked sheets"): the strata
                 // dip and wander with a slow world-space wave, and over broad stretches fade into the sandstone's plain wash
                 // (the texture's own high mip), so a band crosses some faces instead of tracing every metre of the rim. 建议
@@ -343,9 +352,9 @@ Shader "Lingmu/IslandCliff"
             #pragma vertex vert
             #pragma fragment frag
             struct Attributes { float4 positionOS : POSITION; };
-            struct Varyings { float4 positionCS : SV_POSITION; };
-            Varyings vert(Attributes v) { Varyings o; o.positionCS = TransformObjectToHClip(v.positionOS.xyz); return o; }
-            half4 frag(Varyings i) : SV_Target { return 0; }
+            struct Varyings { float4 positionCS : SV_POSITION; float depth : TEXCOORD0; };
+            Varyings vert(Attributes v) { Varyings o; o.positionCS = TransformObjectToHClip(v.positionOS.xyz); o.depth = -v.positionOS.y; return o; }
+            half4 frag(Varyings i) : SV_Target { Dissolve(i.depth, i.positionCS.xy); return 0; }
             ENDHLSL
         }
 
@@ -358,9 +367,9 @@ Shader "Lingmu/IslandCliff"
             #pragma vertex vert
             #pragma fragment frag
             struct Attributes { float4 positionOS : POSITION; float3 normalOS : NORMAL; };
-            struct Varyings { float4 positionCS : SV_POSITION; float3 normalWS : TEXCOORD0; };
-            Varyings vert(Attributes v) { Varyings o; o.positionCS = TransformObjectToHClip(v.positionOS.xyz); o.normalWS = TransformObjectToWorldNormal(v.normalOS); return o; }
-            half4 frag(Varyings i) : SV_Target { return half4(normalize(i.normalWS), 0); }
+            struct Varyings { float4 positionCS : SV_POSITION; float3 normalWS : TEXCOORD0; float depth : TEXCOORD1; };
+            Varyings vert(Attributes v) { Varyings o; o.positionCS = TransformObjectToHClip(v.positionOS.xyz); o.normalWS = TransformObjectToWorldNormal(v.normalOS); o.depth = -v.positionOS.y; return o; }
+            half4 frag(Varyings i) : SV_Target { Dissolve(i.depth, i.positionCS.xy); return half4(normalize(i.normalWS), 0); }
             ENDHLSL
         }
     }

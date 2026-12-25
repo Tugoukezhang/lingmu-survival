@@ -188,6 +188,9 @@ public class LingmuModelImport : AssetPostprocessor
     // Tripo delivers 4096 x 4096 textures. Phones (and the dev PC's 1 GB integrated GPU) want far less:
     // 2048 for every model texture (ASTC 6×6 on Android), compressed, with mipmaps. The original file is left untouched.
     // Ground detail textures (Art/Ground) tile across the islands: grayscale detail and a normal map.
+    // 12-25 (Claude): the web leaves pictures uncompressed when their sides are no powers of two. The grown pets' 2048 x 2560 atlases alone were 150 MB of the page,
+    // so there, and only there, they are squared; the UVs do not mind. LingmuBuild.WebPets has them imported again before a web build.
+    bool ForWeb => context != null && context.selectedBuildTarget == BuildTarget.WebGL;
     static void WebSize(TextureImporter texture, int pixels, bool crunch = false)
     {
         var web = texture.GetPlatformTextureSettings("WebGL");
@@ -386,7 +389,7 @@ public class LingmuModelImport : AssetPostprocessor
             plush.textureType = TextureImporterType.Default; plush.sRGBTexture = false; plush.alphaIsTransparency = false;
             plush.mipmapEnabled = true; plush.mipMapBias = 0f; plush.wrapMode = TextureWrapMode.Clamp;
             // 12-24 (Claude): the grown pets carry a strip of new paint under the old square (tools/blender/pet_grown.py), their masks measure 1024 x 1280
-            bool strip = assetPath.Contains("_evo/"); if (strip) plush.npotScale = TextureImporterNPOTScale.None;
+            bool strip = assetPath.Contains("_evo/"); if (strip) plush.npotScale = ForWeb ? TextureImporterNPOTScale.ToNearest : TextureImporterNPOTScale.None;
             plush.maxTextureSize = strip ? 2048 : 1024; plush.textureCompression = TextureImporterCompression.CompressedHQ;
             var pa = plush.GetPlatformTextureSettings("Android");
             pa.overridden = true; pa.maxTextureSize = strip ? 2048 : 1024; pa.format = TextureImporterFormat.ASTC_4x4;
@@ -491,14 +494,15 @@ public class LingmuModelImport : AssetPostprocessor
         // fabric; props and scenery stay 6x6
         bool character = assetPath.StartsWith("Assets/Art/Characters/");
         // 2048 x 2560 for the grown pets: neither squeezed to a square nor shrunk to 1638 x 2048
-        bool grown = character && assetPath.Contains("_evo/"); if (grown) ti.npotScale = TextureImporterNPOTScale.None;
+        bool grown = character && assetPath.Contains("_evo/"); if (grown) ti.npotScale = ForWeb ? TextureImporterNPOTScale.ToNearest : TextureImporterNPOTScale.None;
         android.overridden = true; android.maxTextureSize = grown ? 4096 : 2048; android.format = character ? TextureImporterFormat.ASTC_4x4 : TextureImporterFormat.ASTC_6x6;
         if (character) android.compressionQuality = 100;
         ti.SetPlatformTextureSettings(android);
         // Each pet has several full-body expressions. Keep the entire set at
         // one resolution so the coat does not change detail when the eyes close.
         bool closeUp = character && (assetPath.Contains("/H01_") || assetPath.Contains("_npc_"));
-        WebSize(ti, grown ? 1280 : closeUp ? 1024 : 512, !closeUp);      // 1024 x 1280: block formats need sides that four divides
+        // 12-25 (Claude): every pet at 1024 on the web; at 512 the fur of the small ones was a blur
+        WebSize(ti, closeUp || character && assetPath.StartsWith("Assets/Art/Characters/P0") ? 1024 : 512, !closeUp);
     }
 
     // 12-04: run the texture rules again on every character texture (after changing them, or after new textures arrive)
